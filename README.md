@@ -2,18 +2,18 @@
 
 # Datum
 
-Someone joins your meetup, answers a question in Slack, then opens their first GitHub pull request. Datum brings those accounts and activities into one member profile, so your community team can see the contribution and thank the person behind it.
-
-Datum is OCMGR’s open-source community data platform. Run it on your own infrastructure under the [Apache 2.0 licence](LICENSE).
+Datum is an open-source community data platform. Run it on your own infrastructure under the [Apache 2.0 licence](LICENSE).
 
 [Explore Datum](https://ocmgr.com/) · [Self-hosting](#self-hosting) · [Documentation](https://ocmgr.com/docs)
 
 ## What you can do with Datum
 
-- **Get to know a member across platforms.** Connect Slack, GitHub, Discourse, event tools or a CSV. See a person’s activity and organisation together. Review uncertain identity matches, see the evidence for a merge, and undo it.
+Track member and organization activity, create segments, workflows and reports.
+
+- **Get to know a member across platforms.** Connect Slack, GitHub, Discourse, event tools, CSV or 20+ more other community sources. See a person’s activity and organization together. Match identities, or review uncertain ones.
 - **Find the people to reach out to.** Save a segment for newcomers, regular contributors or members who have gone quiet. The same membership list feeds your reports, exports and CRM as people join or leave the group.
-- **Follow up where your team works.** Route an unanswered forum question to Slack, notify a teammate when someone joins a segment, or send the event to your own webhook.
-- **Show what changed.** Report on active members, first-time contributors and questions answered, with your own staff excluded from community counts. Query the graph through the REST API, the CLI or an agent such as Claude or ChatGPT using Datum’s 252 MCP tools.
+- **Follow up where your team works.** Route member profiles or activity to a colleague or an agent. Send unanswered forum questions to Slack, notify a teammate when someone joins a segment, or send the event to your own webhook.
+- **Show what changed.** Report on active members, first-time contributors and questions answered, with your own staff excluded from community counts. Query the graph through the REST API, the CLI or an agent such as Claude or ChatGPT using Datum’s MCP tools.
 
 [Connector coverage](docs/connectors.md#sources-and-what-they-can-match-on) · [Workflow examples](docs/mcp-events.md#workflow-recipes) · [Reporting](docs/analytics.md) · [Project status](docs/project-status.md)
 
