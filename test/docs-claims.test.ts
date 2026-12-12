@@ -145,13 +145,6 @@ describe('the MCP tool list in AGENTS.md', () => {
     expect(flat(AGENTS)).toContain('compact by default');
     expect(said.length, 'AGENTS.md no longer states the tool count').toBeGreaterThan(0);
     for (const word of said) expect(word).toBe(spelt(tools.length));
-    /*
-     * README says the number in digits. Its count needs a separate check:
-     * checking AGENTS.md alone would let the first page a reader sees drift.
-     */
-    const inReadme = [...flat(README).matchAll(/\b(\d+) MCP tools\b/g)].map((m) => m[1] as string);
-    expect(inReadme.length, 'README.md no longer states the tool count').toBeGreaterThan(0);
-    for (const digits of inReadme) expect(Number(digits)).toBe(tools.length);
   });
 });
 
@@ -176,6 +169,15 @@ describe('docs/api.md', () => {
       { cli: m[2] as string, route: m[3] as string },
     ]),
   );
+
+  it('states the catalogue size and checks any count repeated in the README', () => {
+    const counts = (text: string) =>
+      [...flat(text).matchAll(/\b(\d+) MCP tools\b/g)].map((match) => Number(match[1]));
+    const catalogue = counts(doc);
+    expect(catalogue.length, 'docs/api.md no longer states the tool count').toBeGreaterThan(0);
+    const total = tools().length;
+    for (const count of [...catalogue, ...counts(README)]) expect(count).toBe(total);
+  });
 
   it('has a row for every tool, with the right command and route', () => {
     expect(rows.size, 'no tool rows found in docs/api.md; fix this parser').toBeGreaterThan(30);
