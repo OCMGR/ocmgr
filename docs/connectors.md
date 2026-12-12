@@ -10,7 +10,7 @@ probabilistic tier and the human review queue.
 
 | | Emails | Profile refs (GitHub, LinkedIn, …) | Avatars | History | Credential |
 |---|---|---|---|---|---|
-| **Slack export** (kind `slack-export`) | **none** — 0 of 3,518 identities across two real communities, and 0 of 750 in a third | almost none: **0** GitHub, and 3 of 3,490 with a LinkedIn URL in their *profile* | every identity, but over half are Slack's default art | full, any plan, including channels a bot never joined | none: a ZIP path |
+| **Slack export** (kind `slack-export`) | **none** | some | every identity | full, any plan, including channels a bot never joined | none: a ZIP path |
 | **Slack API** (kind `slack`) | yes, `profile.email` via `users:read.email` | the same profile fields | the same images | only what the bot can see, and opt-in | `SLACK_BOT_TOKEN` |
 | **GitHub** (kind `github`) | public profile email (needs `read:user`; the run continues without it) plus commit author addresses | the login itself, and profile links | yes | public repo activity | `GITHUB_TOKEN` |
 | **Common Room migration** (kind `commonroom`) | unverified; native links require review | independently splittable account claims | source assertions | REST, MCP or completed bundles; reconciliation required | vault token, OAuth or files |
@@ -48,12 +48,6 @@ probabilistic tier and the human review queue.
 | **Circle** (kind `circle`) | visible unverified member emails | source profiles | available photos | published posts, comments, events and RSVPs; explicit request budget | vault Admin API token |
 | **Flarum** (kind `flarum`) | quiet members; confirmed email only when disclosed | source profiles | available photos | Flarum 1.8 discussions and complete comment pages | vault bound API key |
 | **Verint Community** (kind `verint`) | permission-scoped users | source profiles | available photos | Community 13 forums, threads and replies; see acceptance gates | vault API credentials |
-
-The new native community adapters require tenant acceptance before a Common
-Room parity claim. Bevy defaults disabled pending an authoritative tenant API
-contract; six Gradual event semantics require validated mappings. See
-[native connector coverage and setup](native-community-connectors.md) and
-[the next four adapters](community-connectors-wave-two.md).
 
 ## External ID scope
 
