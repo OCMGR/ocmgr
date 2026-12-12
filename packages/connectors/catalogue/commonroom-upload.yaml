@@ -2,7 +2,7 @@ id: commonroom-upload
 version: 1
 title: Common Room upload template (contacts and organizations)
 source_kind: csv
-docs: docs/migration-from-common-room.md
+docs: https://ocmgr.com/docs/getting-started/migration-checklist
 
 description: >-
   Reads the CSV a customer already builds for Common Room's "Upload Contacts and

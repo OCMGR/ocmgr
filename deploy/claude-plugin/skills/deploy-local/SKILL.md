@@ -176,7 +176,7 @@ https://<host>/mcp/<workspace-id>`, with a consent page and per-person
 attribution instead of a switch in a file (ADR 0009) — needs a public https URL,
 which a local stack does not have. `ocmgr doctor` reports `agent_auth` as
 `skipped` here for exactly that reason, and that is the right answer rather than
-a thing to fix. `docs/mcp-connector.md` is the page for when there is a domain.
+a thing to fix. `https://ocmgr.com/docs/agents/client-setup` is the page for when there is a domain.
 
 ## Outbound events, if they want them (optional)
 
@@ -214,7 +214,7 @@ Nothing is scheduled that the user has to set up — the worker in the app
 container already takes a nightly dump and an hourly decisions-only one. On a
 laptop it writes into the `data` volume and that is fine; say plainly that a
 volume on the same machine is not a backup, and that the bucket and age key in
-`docs/hosting.md` are what make it one.
+`https://ocmgr.com/docs/self-hosting/operations` are what make it one.
 
 ```sh
 docker compose -f deploy/docker-compose.yml exec -T app ocmgr backup --json
@@ -256,7 +256,7 @@ use `act` with write access. Register the vendors as gateway servers; resolve
 references only in the parent and return redacted results to the script.
 Use `dry_run` then a reviewed `plan_hash`; set `act_only` on gateway policies
 when all vendor calls must go through scripts. Connecting a vendor directly is
-outside Datum's control. Follow `docs/mcp-connector.md#multi-vendor-workflows-with-act`
+outside Datum's control. Follow `https://ocmgr.com/docs/agents/client-setup#multi-vendor-workflows-with-act`
 for policies, budgets and a runnable two-vendor example. Do not test deployment
 health by executing a real vendor write.
 

@@ -9,7 +9,7 @@
  * repeatable function of the same breakdown the state carries, with a
  * hash-derived wobble so the calibration table has something to bucket.
  *
- * **The real numbers in `docs/matching.md` come from running the same command
+ * **The real numbers in `https://ocmgr.com/docs/members/matching-rules` come from running the same command
  * with a real key.** The fake's do not go in a report anybody acts on, which is
  * why it refuses to exist unless `OCMGR_JUDGMENT_FAKE=1` is set: an operator
  * cannot select it from a workspace setting, a connection or a flag alone.

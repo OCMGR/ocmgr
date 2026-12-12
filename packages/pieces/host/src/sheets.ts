@@ -18,7 +18,7 @@
  *   The row is addressed by the number the read found. Sheets has no
  *   conditional write, so a person sorting the tab or inserting a row in the
  *   second between the read and the write puts the cells on another member's
- *   row. That is a documented limit (docs/sinks.md, "Do not sort the tab").
+ *   row. That is a documented limit (https://ocmgr.com/docs/sinks/mappings, "Do not sort the tab").
  * - Every write is `valueInputOption=RAW`: a member called `=IMPORTXML(…)` is
  *   a string in a cell, never a formula — and is written as `'=IMPORTXML(…)`,
  *   so it stays text in a CSV downloaded from the tab and opened in Excel.
@@ -46,7 +46,7 @@
  *   429 from Google is a `retry` that does spend an attempt, as for every sink.
  *   The budget is this process's memory: two processes consuming the pieces
  *   partition spend fifty each, so the documented shape is one
- *   (docs/hosting.md); the budget is not shared between processes.
+ *   (https://ocmgr.com/docs/self-hosting/operations); the budget is not shared between processes.
  */
 import type { SinkMapping } from '@ocmgr/connector-catalogue';
 import type { ConnectorContext } from '@ocmgr/core';
@@ -445,7 +445,7 @@ export function unreachable(connectionId: string, spreadsheet: string): string {
     'reaches only spreadsheets ocmgr created, and a spreadsheet named by hand needs a grant ' +
     'made before drive.file. Run `ocmgr connection update ' +
     `${connectionId} --config '{"spreadsheet_id":null}'\` and then \`ocmgr sink verify <sink>\` ` +
-    'to have ocmgr create one, then share it or move it in Drive (docs/sinks.md, Google Sheets).'
+    'to have ocmgr create one, then share it or move it in Drive (https://ocmgr.com/docs/sinks/mappings, Google Sheets).'
   );
 }
 

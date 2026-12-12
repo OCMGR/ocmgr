@@ -23,7 +23,7 @@ description: >-
   Upserts community members as HubSpot contacts, keyed on the custom property
   ocmgr_member_id. Blanks the mapped properties on erasure and re-points the
   losing record on a merge.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-hubspot'

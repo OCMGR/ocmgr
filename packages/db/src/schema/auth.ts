@@ -277,7 +277,7 @@ export const authJwks = pgTable('auth_jwks', {
  * plugin owns. A **DCR** client (RFC 7591, deprecated by the MCP spec but still
  * what older clients do) registered itself at `POST /auth/oauth2/register` and
  * `client_id` is a random string we minted; nothing outside this database
- * vouches for its name. `docs/mcp-connector.md` says which is which in the UI,
+ * vouches for its name. `https://ocmgr.com/docs/agents/client-setup` says which is which in the UI,
  * because "who is this client" is the question consent turns on.
  *
  * `client_secret` is a hash: `storeClientSecret: 'hashed'`, so the value shown

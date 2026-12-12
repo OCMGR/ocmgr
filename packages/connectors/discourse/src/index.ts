@@ -333,7 +333,7 @@ export function createDiscourseConnector(
    * Connection → category `id → slug`, for `topic_created` deliveries.
    *
    * The backfill stores a topic's category as its slug, and a routing rule or a
-   * segment may name it that way (`docs/routing.md`), but the topic payload a
+   * segment may name it that way (`https://ocmgr.com/docs/routing/rules`), but the topic payload a
    * webhook carries has only `category_id` — so a new topic arrived as category
    * `"7"`, a rule naming `support` never fired for it, and the `post_created`
    * for post #1, which does carry the slug, mints the same `topic:<id>` and is

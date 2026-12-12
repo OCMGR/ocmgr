@@ -2,7 +2,7 @@
   "format": "json",
   "version": 2,
   "source_kind": "generic",
-  "docs": "docs/pieces.md",
+  "docs": "https://ocmgr.com/docs/sources/pieces",
   "id": "hubspot",
   "title": "HubSpot contacts and company enrichment",
   "piece": {

@@ -89,7 +89,7 @@ async function main() {
   });
   if (values.help) {
     console.log(
-      'Usage: node scripts/perf/events-publish-count.mjs --repo <built checkout> --events 5000 --timeout-seconds 1800 --isolated-database\nRequires DATABASE_URL, EVENTS_COUNT_ADMIN_URL, OUTPOST_URL, OUTPOST_API_KEY and EVENTS_COUNT_WEBHOOK_URL. See docs/performance/events-publish-count.md.',
+      'Usage: node scripts/perf/events-publish-count.mjs --repo <built checkout> --events 5000 --timeout-seconds 1800 --isolated-database\nRequires DATABASE_URL, EVENTS_COUNT_ADMIN_URL, OUTPOST_URL, OUTPOST_API_KEY and EVENTS_COUNT_WEBHOOK_URL. See docs/README.md.',
     );
     return;
   }

@@ -46,7 +46,10 @@ it.skipIf(databaseUrl() === null)(
         jsonb_build_object('activity_id', ${a?.id}::text, 'ref', 'private'))`);
         return a?.id ?? '';
       });
-      const docs = readFileSync(new URL('../../../docs/connectors.md', import.meta.url), 'utf8');
+      const docs = readFileSync(
+        new URL('../../../packages/mcp/resources/connectors.md', import.meta.url),
+        'utf8',
+      );
       const script = docs.match(/```sql\n( {2}\\set ON_ERROR_STOP on[\s\S]*?)\n {2}```/)?.[1];
       if (!script) throw new Error('cleanup script not found');
       const url = new URL(t.url);

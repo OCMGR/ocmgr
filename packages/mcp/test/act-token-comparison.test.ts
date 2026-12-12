@@ -45,7 +45,10 @@ describe('ADR 0047 whole-conversation measurement', { timeout: 60000 }, () => {
     expect(report.act.messages).toBe(4);
     expect(report.reviewedAct.messages).toBe(6);
     expect(
-      readFileSync(new URL('../../../docs/mcp-connector.md', import.meta.url), 'utf8'),
+      readFileSync(
+        new URL('../../../test/fixtures/site/mcp-connector.md', import.meta.url),
+        'utf8',
+      ),
     ).toContain(ACT_COMPARISON_CODE);
     expect(report.leanAct).toEqual(measureMessages(transcripts.leanAct));
     expect(report.reviewedLeanAct).toEqual(measureMessages(transcripts.reviewedLeanAct));

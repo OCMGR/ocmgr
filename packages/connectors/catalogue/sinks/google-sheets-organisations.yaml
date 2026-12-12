@@ -23,7 +23,7 @@ description: >-
   One row per derived organisation in a Google Sheets tab, keyed on the
   organisation id in column A. A dissolution keeps the row and zeroes the
   community headcount.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-google-sheets'

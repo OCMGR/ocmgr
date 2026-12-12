@@ -2,7 +2,7 @@
   "format": "json",
   "version": 1,
   "source_kind": "generic",
-  "docs": "docs/pieces.md",
+  "docs": "https://ocmgr.com/docs/sources/pieces",
   "id": "posthog",
   "title": "PostHog persons and events",
   "piece": {

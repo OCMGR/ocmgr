@@ -278,7 +278,7 @@ Report: the URL, the workspace id, the MCP URL
 (`/opt/ocmgr`), that `deploy/.env` on that box is the one file holding its
 configuration and must be copied somewhere else, and where the backup key is —
 naming the fact that the private half is the only thing that can read a dump and
-is deliberately not on the droplet. Point at `docs/mcp-connector.md` for
+is deliberately not on the droplet. Point at `https://ocmgr.com/docs/agents/client-setup` for
 adding it to Claude.ai — it is two clicks and no credential. Then offer the
 `connect-sources` skill — an instance with no connections has nothing in it.
 
@@ -312,7 +312,7 @@ use `act` with write access. Register the vendors as gateway servers; resolve
 references only in the parent and return redacted results to the script.
 Use `dry_run` then a reviewed `plan_hash`; set `act_only` on gateway policies
 when all vendor calls must go through scripts. Connecting a vendor directly is
-outside Datum's control. Follow `docs/mcp-connector.md#multi-vendor-workflows-with-act`
+outside Datum's control. Follow `https://ocmgr.com/docs/agents/client-setup#multi-vendor-workflows-with-act`
 for policies, budgets and a runnable two-vendor example. Do not test deployment
 health by executing a real vendor write.
 

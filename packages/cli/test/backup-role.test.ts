@@ -19,7 +19,7 @@
  *
  * The end-to-end proof, taking a real dump as a real non-superuser through this
  * role, is a restore test against a cluster of its own (`ocmgr restore-test`,
- * docs/hosting.md).
+ * test/fixtures/site/hosting.md).
  */
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

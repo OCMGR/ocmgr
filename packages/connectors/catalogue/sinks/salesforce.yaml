@@ -36,7 +36,7 @@ description: >-
   Upserts community members as Salesforce Contacts through the external-id
   endpoint, keyed on ocmgr_member_id__c. Blanks the mapped fields on erasure and
   re-points the losing record on a merge.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-salesforce'
@@ -121,7 +121,7 @@ sink:
     Number(18,0). The standard fields LastName, Email, Title, MailingCity and
     MailingCountry must also be accessible. Keep custom fields optional and grant
     the connecting user read/write field access. Datum cannot create Salesforce
-    fields. Verify again after setup; docs/sinks.md lists the complete field table.
+    fields. Verify again after setup; https://ocmgr.com/docs/sinks/mappings lists the complete field table.
 
   key_property_check:
     action: custom_api_call

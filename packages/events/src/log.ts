@@ -1026,7 +1026,7 @@ export async function releasePublishOwner(tx: TenantTx, id: string, ownerJobId: 
  * How long an owner may go without claiming its row before it is presumed
  * dead. Every run of the owning publish or batch job refreshes the claim: its
  * cap deferrals come back within fifteen minutes, and its retries within the
- * backoff docs/events.md quotes — 42–85 minutes for all eight together, the
+ * backoff https://ocmgr.com/docs/events/operations quotes — 42–85 minutes for all eight together, the
  * longest single wait under 45. Three hours is safely beyond any of them.
  */
 export const PUBLISH_OWNER_STALE_MINUTES = 180;

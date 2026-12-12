@@ -277,7 +277,7 @@ export const CUSTOM_FIELD_PREFIX = 'contact.custom.';
  * does not model, and `SOURCE-SPECIFIC` is per-connector enrichment; both are
  * absent for the same reason as revenue.
  *
- * `docs/segments.md` renders this table for a reader, and
+ * `https://ocmgr.com/docs/segments/language` renders this table for a reader, and
  * `test/docs-claims.test.ts` fails if the two come apart.
  */
 export const SEGMENT_FIELDS: readonly SegmentFieldDescriptor[] = [

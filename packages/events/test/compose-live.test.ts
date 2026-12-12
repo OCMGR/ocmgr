@@ -1,4 +1,4 @@
-/** Opt-in real delivery, signature verification and log retention; see docs/events.md. */
+/** Opt-in real delivery, signature verification and log retention; see test/fixtures/site/events.md. */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';

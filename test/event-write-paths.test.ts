@@ -6,7 +6,7 @@
  * file in the engine or the database layer that inserts a row a subscriber is
  * promised — an activity, a member, an identity, a tag, a segment membership,
  * an organisation — has to either record an event in the same module or be
- * classified below with a reason, and `docs/events.md`'s table has to name
+ * classified below with a reason, and `test/fixtures/site/events.md`'s table has to name
  * exactly the discovered set. A new write path must record events or have a
  * reason to remain silent, and the table must name it.
  *
@@ -45,7 +45,7 @@ const RECORDER =
 /**
  * Write paths that deliberately announce nothing, and why.
  *
- * Every reason here is also a row in `docs/events.md`, asserted below, so the
+ * Every reason here is also a row in `test/fixtures/site/events.md`, asserted below, so the
  * page and this file cannot drift. Adding an entry is a decision about what a
  * subscriber is told, not a way to quieten a failing test.
  */
@@ -167,9 +167,9 @@ function discover(): string[] {
     .sort();
 }
 
-/** The `Event path` column of the table in `docs/events.md`, as file paths. */
+/** The `Event path` column of the table in `test/fixtures/site/events.md`, as file paths. */
 function documented(): Set<string> {
-  const section = read('docs/events.md').split('## Which write paths emit')[1] ?? '';
+  const section = read('test/fixtures/site/events.md').split('## Which write paths emit')[1] ?? '';
   const table = section.split('\n## ')[0] ?? '';
   return new Set(
     [...table.matchAll(/`((?:packages|apps)\/[\w./-]+\.ts)`/g)].map((m) => m[1] as string),
@@ -261,19 +261,20 @@ describe('every write path a subscriber is promised announces itself', () => {
       const reason = SILENT[path];
       if (reason !== undefined) {
         expect(source, `${path} is classified silent but records an event`).not.toMatch(RECORDER);
-        expect(read('docs/events.md'), `${path} is silent; say so in docs/events.md`).toContain(
-          reason,
-        );
+        expect(
+          read('test/fixtures/site/events.md'),
+          `${path} is silent; say so in test/fixtures/site/events.md`,
+        ).toContain(reason);
         return;
       }
       expect(
         source,
-        `${path} writes rows a subscriber is promised. Record the event, or classify it in SILENT with a reason and a docs/events.md row.`,
+        `${path} writes rows a subscriber is promised. Record the event, or classify it in SILENT with a reason and a test/fixtures/site/events.md row.`,
       ).toMatch(RECORDER);
       for (const topic of TOPICS[path] ?? []) expect(source).toContain(`'${topic}'`);
     });
 
-  it('the table in docs/events.md names exactly the write paths that exist', () => {
+  it('the table in test/fixtures/site/events.md names exactly the write paths that exist', () => {
     expect([...documented()].sort()).toEqual(discovered);
   });
 
@@ -283,6 +284,6 @@ describe('every write path a subscriber is promised announces itself', () => {
       'if (!input.historical) await recordEvents',
     );
     expect(read('packages/engine/src/presence.ts')).not.toMatch(/recordEvents?\(/);
-    expect(read('docs/events.md')).toContain('Presence is not contribution activity');
+    expect(read('test/fixtures/site/events.md')).toContain('Presence is not contribution activity');
   });
 });

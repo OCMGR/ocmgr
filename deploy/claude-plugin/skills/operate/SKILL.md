@@ -43,7 +43,7 @@ A crash between posting and completion can duplicate a post on recovery.
 Use the native eventId UUID from get_event_context if a transport ID exceeds
 the 200-character key limit. Keys expire after 30 days. Tag assignments already avoid duplicate transitions
 and need no key. Notes replay their current view; erased sink receipts refuse
-replay. See docs/events.md for retention and erasure details.
+replay. See https://ocmgr.com/docs/events/operations for retention and erasure details.
 
 ## Gateway workflows and act retries
 
@@ -70,7 +70,7 @@ using a checkpoint. A fresh run can repeat writes, and `plan_hash` is not a retr
 key. Journal results expire after 30 days and are nulled on member erasure.
 Upstream idempotency keys are filled when supported and omitted, but a crash
 between upstream success and journaling can still repeat a call. See
-`docs/mcp-connector.md#multi-vendor-workflows-with-act` for the worked example.
+`https://ocmgr.com/docs/agents/client-setup#multi-vendor-workflows-with-act` for the worked example.
 
 ## Piece source health
 
@@ -137,7 +137,7 @@ $COMPOSE exec -T app ocmgr enrichment usage --json
 **Check**: each provider reports `hasKey`, `calls`, `cap` and `remaining` for the
 UTC month. Zero cap is intentionally off. Do not raise a customer's cap while
 diagnosing a lookup; it authorizes provider calls. A queued request needs the
-worker shown by `ocmgr jobs ls`. `docs/enrichment.md` explains network refunds
+worker shown by `ocmgr jobs ls`. `https://ocmgr.com/docs/sources/providers` explains network refunds
 and conservative reservations after an interrupted call.
 
 ## Is it healthy?
@@ -430,7 +430,7 @@ transports are then offered on every surface, with no egress boundary, and
 `doctor`'s `egress_private` check warns. Set `allow` only on a trusted self-host install that delivers to
 private integrations. When upgrading from an image without the proxy, stop every
 old Outpost API/delivery/all process first; preserve RabbitMQ/Redis volumes and
-queued messages (`docs/events.md#delivery-egress-policy`). Then turn it on in
+queued messages (`https://ocmgr.com/docs/events/operations#delivery-egress-policy`). Then turn it on in
 this order:
 
 ```sh
@@ -505,7 +505,7 @@ use bounded JSON batches, not multipart archive uploads.
 | `doctor` says migrations behind | `$COMPOSE up -d` re-runs the entrypoint; if it stays behind, the migration is failing — read the log. |
 | `doctor` says migrations *ahead* | The image was rolled back past a migration. Deploy the newer image. |
 | 401 from the API | The key was revoked or mistyped. `ocmgr apikey list --json` shows prefixes and last use; issue a new one. |
-| An agent connector will not attach | `doctor`'s `agent_auth` check, whose `hint` names which of its four questions failed: the public URL is not https, `/.well-known/oauth-authorization-server` does not answer at the root of it, its `issuer` is not the URL it came from, or the `jwks_uri` has no key. All four are in front of the container rather than in it. `docs/mcp-connector.md`. |
+| An agent connector will not attach | `doctor`'s `agent_auth` check, whose `hint` names which of its four questions failed: the public URL is not https, `/.well-known/oauth-authorization-server` does not answer at the root of it, its `issuer` is not the URL it came from, or the `jwks_uri` has no key. All four are in front of the container rather than in it. `https://ocmgr.com/docs/agents/client-setup`. |
 | An agent works but its writes say "the API did it" | It is holding an API key rather than an OAuth token. Reconnect it with the workspace's MCP URL from Settings → Agents & connectors; a key has no person behind it to attribute to. |
 | 429 | The per-key rate limit (600/minute by default). `serve --rate-limit`/`--rate-interval`. |
 | Ingest failing on one source | `ocmgr connection verify <id> --json` first; it distinguishes a bad credential from an unreachable source. |
@@ -599,7 +599,7 @@ it an existing `--out` is refused with exit 2). Verify the image is 800×450. Us
 `sum(count)` from `analytics.daily_activity` with `count(*)` from
 `analytics.activity` through `ocmgr analytics query`. Cost or timeout failures
 need a narrower period, not higher privileges or caps. The `community-metrics`
-skill and `docs/analytics.md` define the reporting vocabulary and full workflow.
+skill and `https://ocmgr.com/docs/reports/queries` define the reporting vocabulary and full workflow.
 
 ## Event destinations
 
@@ -756,7 +756,7 @@ cannot access them, even if issued before subscription creation. No portal-token
 rotation or subscription-based portal refusal is required. The portal retains
 its existing hosted/private-egress restrictions. Webhook subscriptions require
 OCMGR_EGRESS_PRIVATE=deny and the checked-in Outpost delivery proxy. See
-`docs/mcp-events.md` for signed delivery verification, replay/live IDs and
+`https://ocmgr.com/docs/agents/workflows` for signed delivery verification, replay/live IDs and
 Outpost 1.9's 410/413 retry limitation.
 
 ### Organisation sets and workflow triggers

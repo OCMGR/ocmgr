@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 
-const docs = readFileSync(new URL('../docs/events.md', import.meta.url), 'utf8');
+const docs = readFileSync(new URL('../test/fixtures/site/events.md', import.meta.url), 'utf8');
 it('has one tenant cutover, with verification before disabling and explicit rollback', () => {
   const earlier = docs.split('### Workspace UUID case on upgrade')[1]?.split('### What Outpost')[0];
   expect(earlier).toContain('(#coordinated-tenant-case-cutover)');

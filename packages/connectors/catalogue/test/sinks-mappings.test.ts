@@ -6,7 +6,7 @@
  *    version, and what makes that version safe to run is a review somebody did
  *    once: the licences of everything the install puts on disk, and the
  *    integrity digest npm must match. `SinkHeader.integrity` is what the code
- *    checks and `docs/sinks.md` is where a person reads it, and this file is
+ *    checks and `test/fixtures/site/sinks.md` is where a person reads it, and this file is
  *    what stops the two drifting.
  * 2. **A warehouse keeps its keys on merge.** Erasure is owed downstream, but
  *    a warehouse row is not re-keyed. A sheet may blank the loser's row and
@@ -44,7 +44,7 @@ const byId = (id: string): SinkMapping => {
 const repoFile = (path: string): string =>
   readFileSync(fileURLToPath(new URL(`../../../../${path}`, import.meta.url)), 'utf8');
 
-const docs = repoFile('docs/sinks.md');
+const docs = repoFile('test/fixtures/site/sinks.md');
 
 describe('the launch sinks', () => {
   it('limits Salesforce OAuth to REST access and unattended refresh with PKCE', () => {
@@ -192,11 +192,11 @@ describe('the launch sinks', () => {
   });
 });
 
-describe('docs/sinks.md', () => {
+describe('test/fixtures/site/sinks.md', () => {
   /** `| `x` | … |` → the first cell of every row of the table under a heading. */
   function tableKeys(heading: string): string[] {
     const start = docs.indexOf(heading);
-    expect(start, `docs/sinks.md has no "${heading}"`).toBeGreaterThan(-1);
+    expect(start, `test/fixtures/site/sinks.md has no "${heading}"`).toBeGreaterThan(-1);
     const rest = docs.slice(start + heading.length);
     const end = rest.search(/\n#{2,3} /);
     const section = end === -1 ? rest : rest.slice(0, end);
@@ -216,7 +216,7 @@ describe('docs/sinks.md', () => {
     const section = docs.slice(docs.indexOf('### The field vocabulary'));
     for (const [name, spec] of Object.entries(SINK_SUBJECT_FIELDS)) {
       const row = new RegExp(`^\\| \`${name}\` \\|([^\n]*)$`, 'm').exec(section);
-      expect(row, `docs/sinks.md has no row for ${name}`).not.toBeNull();
+      expect(row, `test/fixtures/site/sinks.md has no row for ${name}`).not.toBeNull();
       expect(/\bpersonal\b/.test(row?.[1] ?? ''), `${name}'s row`).toBe(spec.personal);
     }
   });
@@ -234,9 +234,10 @@ describe('docs/sinks.md', () => {
         `^\\| \`${mapping.id}\` \\|[^\n]*\`${mapping.sink.integrity.replace(/[+/=]/g, '\\$&')}\``,
         'm',
       );
-      expect(row.test(docs), `docs/sinks.md: ${mapping.id}'s digest is not the header's`).toBe(
-        true,
-      );
+      expect(
+        row.test(docs),
+        `test/fixtures/site/sinks.md: ${mapping.id}'s digest is not the header's`,
+      ).toBe(true);
     }
   });
 
@@ -264,7 +265,9 @@ describe('docs/sinks.md', () => {
         `^\\| \`${mapping.id}\` \\| \`${mapping.sink.piece.replace(/[/@-]/g, '\\$&')}\` \\| \`${mapping.sink.version.replace(/\./g, '\\.')}\` \\| \`sha512-[^\`]+\` \\| MIT \\|`,
         'm',
       );
-      expect(row.test(docs), `docs/sinks.md: no pin row for ${mapping.id}`).toBe(true);
+      expect(row.test(docs), `test/fixtures/site/sinks.md: no pin row for ${mapping.id}`).toBe(
+        true,
+      );
     }
   });
 });

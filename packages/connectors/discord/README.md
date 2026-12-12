@@ -34,7 +34,7 @@ An unverified bot cannot join more than 100 servers; scaling requires Discord
 verification and approval of the privileged intent. The global budget is 50
 requests/second: instance connections share a process-wide pacing budget, and
 global 429 responses delay requests by `retry_after`. See the
-[operator and customer setup guide](../../../docs/connectors.md#discord).
+[operator and customer setup guide](https://ocmgr.com/docs/sources/coverage#discord).
 
 For a customer-owned bot, create a bot in the [Developer Portal](https://discord.com/developers/applications), enable **Server Members Intent**, and install it with View Channels and Read Message History. **Message Content Intent is not required or requested**; content that the API nevertheless returns is discarded. Verification checks member-list access. Inaccessible channels produce an explicit warning and the run continues; other errors stop the run. Member `after` and message `before` cursors survive page boundaries, and retry/reset headers are honoured. See the [official guild API](https://docs.discord.com/developers/resources/guild).
 

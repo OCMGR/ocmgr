@@ -40,7 +40,7 @@ description: >-
   One row per derived organisation, merged on organisation_id into a
   Snowflake table. A dissolution keeps the key and zeroes the community
   headcount.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-snowflake'

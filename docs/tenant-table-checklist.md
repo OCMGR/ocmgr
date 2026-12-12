@@ -9,14 +9,14 @@ check that the table's keys and references carry the intended workspace boundary
 2. Review the generated SQL. Follow the adjacent feature's custom SQL for
    `FORCE ROW LEVEL SECURITY`, role grants and any append-only triggers; those
    boundaries are not implied by the TypeScript column helpers.
-3. Add the table to `docs/compliance/data-retention.md`, including its owner,
-   retention and erasure behavior. For a secret, also update
-   `docs/compliance/credentials.md` and the schema's secret-column inventory.
+3. Describe ownership, retention, and erasure in the pull request. Identify
+   any new credential by name and scope only. Update the schema's secret-column
+   inventory. Maintainers use these details to update the private inventories.
 4. Add tenant-isolation and intended-role coverage beside the feature tests.
    Check erasure/export behavior where the table records personal data. A
    column an erasure dates rows by (ADR 0016) is a `writeStamp`, not
    `timestamptz(…).defaultNow()`: `now()` is when the transaction began.
-5. Run `pnpm typecheck`, `pnpm lint`, the repository inventories and the database
+5. Run `pnpm typecheck`, `pnpm lint`, the repository checks and the database
    and feature Vitest projects with `OCMGR_REQUIRE_DOCKER=1`. Review the generated
    migration, snapshot and journal together before committing them.
 
@@ -148,3 +148,23 @@ Add new restricted function owners to the restore ownership inventory in
 `packages/cli/src/commands/restore-analytics.ts` and the archive role check in
 `restore.ts`: restores use `--no-owner`, so verification and repair must put
 these functions back under their restricted role.
+
+## Database schema migrations
+
+Generate schema changes with `pnpm --filter @ocmgr/db db:generate --name NAME`.
+Use `db:generate:custom --name NAME` for grants, triggers or a separate online
+index step; never allocate migration numbers by hand.
+
+The runner uses the Drizzle journal and ledger, serialises runners with a
+session advisory lock, and commits each ordinary migration atomically.
+`--> statement-breakpoint` separates statements; it does not disable transactions.
+An online index migration must start with `-- ocmgr:no-transaction` on its first
+line. Its statements run separately and its ledger entry is written only after
+all succeed. Keep schema changes and grants in an earlier transactional file.
+
+Nontransactional migrations must be safe to retry after partial execution.
+For a new concurrent index, put `DROP INDEX CONCURRENTLY IF EXISTS` before
+`CREATE INDEX CONCURRENTLY`, separated by a breakpoint. This also removes an
+invalid index from an interrupted build; `CREATE ... IF NOT EXISTS` alone would
+silently keep it. Use this only for the new index, never to replace a constraint.
+Run `ocmgr migrate` again after a failure, then `ocmgr doctor --json` to verify.

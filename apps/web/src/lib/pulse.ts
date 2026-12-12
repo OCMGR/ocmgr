@@ -51,7 +51,7 @@ export function connectionActivitySource(kind: string): string {
  * whole degrees, but "one active member in Munich" is a sentence about a
  * person when the community has four people in Germany, and "reads are minimal
  * by default" is the standing rule. Three is the smallest floor
- * at which a dot cannot be one person or one pair; `docs/presence.md` carries
+ * at which a dot cannot be one person or one pair; `https://ocmgr.com/docs/activity/presence-imports` carries
  * the decision.
  *
  * Folding is the *display* rule. `/v1/stats?pulse=true` still returns the areas

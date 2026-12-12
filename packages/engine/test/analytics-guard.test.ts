@@ -53,7 +53,7 @@ const denied = [
 it.each(denied)('refuses %s', (source) => expect(() => validateQuery(source)).toThrow());
 
 /**
- * The constructs docs/analytics.md tells a reader are refused, keyed by the
+ * The constructs test/fixtures/site/analytics.md tells a reader are refused, keyed by the
  * name that page gives each one.
  *
  * `test/docs-claims.test.ts` checks these keys against the documented list,

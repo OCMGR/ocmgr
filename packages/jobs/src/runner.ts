@@ -868,7 +868,7 @@ export function createWorker(options: WorkerOptions): Worker {
       inboundFairShare?.stop();
       // `graceful` lets a delivery in flight finish rather than being retried
       // after a Slack post it already made — which is the exactly-once window
-      // in `docs/routing.md`, and the one this narrows for free. Only a handler
+      // in `https://ocmgr.com/docs/routing/rules`, and the one this narrows for free. Only a handler
       // that listens to the signal above is cut short; routing does not.
       try {
         await boss.stop({ graceful: true, timeout: WORKER_STOP_GRACE_MS });

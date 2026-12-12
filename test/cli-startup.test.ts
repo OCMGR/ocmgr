@@ -204,7 +204,7 @@ describe('compiled CLI entry graph', () => {
 
   it('help stays below the 600 ms startup ceiling (median of five)', () => {
     // The ceiling allows for test-worker contention; it is not a microbenchmark
-    // target. Detailed timings live in docs/performance/cli-startup.md.
+    // target. Detailed timings live in docs/cli-testing.md.
     const times = Array.from({ length: 5 }, () => {
       const start = performance.now();
       const child = spawnSync(process.execPath, [CLI_BIN, '--help'], {
@@ -237,11 +237,16 @@ describe('Fly runbooks', () => {
         return entry.isFile() && keep(entry.name) ? [path] : [];
       });
     const prose = (name: string) => name.endsWith('.md') || name.endsWith('.mdx');
-    const runbooks = [...walk('docs', prose), ...walk('deploy/claude-plugin/skills', () => true)];
+    const runbooks = [
+      ...walk('docs', prose),
+      ...walk('packages/mcp/resources', prose),
+      ...walk('test/fixtures/site', prose),
+      ...walk('deploy/claude-plugin/skills', () => true),
+    ];
     // Nested runbooks must be included for the guard to cover operational guidance.
     expect(runbooks).toEqual(
       expect.arrayContaining([
-        join('docs', 'performance', 'database.md'),
+        join('test', 'fixtures', 'site', 'hosting.md'),
         join('deploy', 'claude-plugin', 'skills', 'operate', 'SKILL.md'),
       ]),
     );

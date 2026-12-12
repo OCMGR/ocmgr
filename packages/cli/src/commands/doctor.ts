@@ -124,7 +124,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv = process.env): Promise<C
     results.push(await envCredentialsCheck(env), egressCheck(env));
     const hint =
       'Set DATABASE_URL in your .env (`ocmgr doctor --init` writes one), or export it for this command.';
-    const docs_url = 'https://github.com/OCMGR/ocmgr/blob/main/docs/setup.md#postgres';
+    const docs_url = 'https://ocmgr.com/docs/self-hosting/setup#postgres';
     for (const name of [
       'postgres',
       'extensions',
