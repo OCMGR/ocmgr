@@ -69,8 +69,7 @@ are kept by the maintainers.
 | 0058 | A shared Hookdeck destination rate for new routes prepared with cell pacing enabled, with optional per-connection delivery-group rates; existing dedicated routes are not migrated and remain outside the aggregate limit; each cell-paced route uses its own token through its own transformation; connection rates accept second, minute or hour periods; concurrency belongs to the cell-wide rate. |
 
 **Not every ADR describes something that exists.** A row marked Draft or
-Proposed is a decision about work that is not finished. The README's status
-banner says what is built in one paragraph.
+Proposed is a decision about work that is not finished. The [project status page](../project-status.md) lists what ships today.
 
 **Amendments change the full record, not this table.** A row is updated only
 when an amendment changes the decision itself.

@@ -459,9 +459,10 @@ describe('the connector kinds', () => {
     );
   });
 
-  it('is the list the README’s source table has a row for', () => {
+  it('is the list the connector guide’s source table has a row for', () => {
+    const guide = read('docs/connectors.md');
     for (const kind of kinds) {
-      expect(README, `the sources table has no row for \`${kind}\``).toContain(`kind \`${kind}\``);
+      expect(guide, `the sources table has no row for \`${kind}\``).toContain(`kind \`${kind}\``);
     }
   });
 });
@@ -536,7 +537,7 @@ describe('docs/decisions/README.md', () => {
 // ---------------------------------------------------------------------------
 
 /**
- * The README's status banner divides the repository in two, and both halves rot
+ * The project status page divides the repository in two, and both halves rot
  * in the same way: something gets written and the banner keeps saying it has
  * not been, or something is named as shipping and never lands.
  *
@@ -617,16 +618,17 @@ const CLAIMS: { phrase: string; present: boolean; evidence: () => boolean }[] = 
   },
 ];
 
-describe('the README status banner', () => {
+describe('the project status page', () => {
   const banner = flat(
-    README.split('\n')
+    read('docs/project-status.md')
+      .split('\n')
       .filter((l) => l.startsWith('> '))
       .map((l) => l.slice(2))
       .join(' '),
   );
 
   it('is present, and says both halves', () => {
-    expect(banner, 'README.md has no `>` status banner').toContain('Running today');
+    expect(banner, 'docs/project-status.md has no status summary').toContain('Running today');
     expect(banner).toContain('Not built');
   });
 
@@ -636,7 +638,7 @@ describe('the README status banner', () => {
         claim.evidence(),
         claim.present
           ? `${claim.phrase} is named as shipping but is not in the tree`
-          : `${claim.phrase} now exists — take it out of the README's "Not built" list, and out of test/docs-claims.test.ts`,
+          : `${claim.phrase} now exists — take it out of the status page's "Not built" list, and out of test/docs-claims.test.ts`,
       ).toBe(claim.present);
       expect(banner.toLowerCase(), `the banner no longer mentions ${claim.phrase}`).toContain(
         claim.phrase.toLowerCase(),

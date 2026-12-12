@@ -83,7 +83,7 @@ it('documents thread message coverage and permission limits', () => {
     expect(doc).toContain('active and archived thread messages');
     expect(doc).toContain('thread_created');
   }
-  expect(readFileSync(new URL('../../../../README.md', import.meta.url), 'utf8')).toContain(
-    'active/archived thread messages',
-  );
+  expect(
+    readFileSync(new URL('../../../../docs/connectors.md', import.meta.url), 'utf8'),
+  ).toContain('active/archived thread messages');
 });

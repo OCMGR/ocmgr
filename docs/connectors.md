@@ -2,6 +2,59 @@
 
 [Community presence](presence.md) records known-account daily visits separately from contribution activity. Discourse snapshots and identified PostHog community pageviews are opt-in; other sources can submit authenticated daily records.
 
+## Sources and what they can match on
+
+Matching is only as good as what a source carries. The deterministic tier is
+mostly verified email; without one, a source's identities can only reach the
+probabilistic tier and the human review queue.
+
+| | Emails | Profile refs (GitHub, LinkedIn, …) | Avatars | History | Credential |
+|---|---|---|---|---|---|
+| **Slack export** (kind `slack-export`) | **none** — 0 of 3,518 identities across two real communities, and 0 of 750 in a third | almost none: **0** GitHub, and 3 of 3,490 with a LinkedIn URL in their *profile* | every identity, but over half are Slack's default art | full, any plan, including channels a bot never joined | none: a ZIP path |
+| **Slack API** (kind `slack`) | yes, `profile.email` via `users:read.email` | the same profile fields | the same images | only what the bot can see, and opt-in | `SLACK_BOT_TOKEN` |
+| **GitHub** (kind `github`) | public profile email (needs `read:user`; the run continues without it) plus commit author addresses | the login itself, and profile links | yes | public repo activity | `GITHUB_TOKEN` |
+| **Common Room migration** (kind `commonroom`) | unverified; native links require review | independently splittable account claims | source assertions | REST, MCP or completed bundles; reconciliation required | vault token, OAuth or files |
+| **CSV** (kind `csv`) | whatever the spreadsheet holds, and never *verified*: a pasted address is a claim, so it can only ever match an address a source proved (ADR 0008) | whatever columns the catalogue mapping names | the `Avatar URL` column, if there is one | one snapshot; a file has no history | none: a file or a directory path |
+| **DEV** (kind `dev`) | none | website, GitHub and Twitter links | yes | organization articles/comments | `DEV_API_KEY` |
+| **Stack Overflow** (kind `stackoverflow`) | none | website links | yes | questions/answers for selected tags | optional `STACKEXCHANGE_KEY` |
+| **HubSpot piece** (kind `piece:hubspot`) | unverified contact emails | none | none | contact backfill and webhook hydration | customer OAuth app |
+| **Reddit piece** (kind `piece:reddit`) | none | subreddit author handles | none | post metadata, backfill and polling | customer OAuth app |
+| **PostHog piece** (kind `piece:posthog`) | unverified person properties | distinct IDs | none | person backfill and event polling | personal API key |
+| **Zoom piece** (kind `piece:zoom`) | unverified registration and attendee addresses | none | none | webinar or Zoom Events registrations and attendance with one event per webinar or Zoom Event; session attendance for Events and, opt-in, past webinar occurrences; backfill and hourly polling; no registration answers | customer OAuth app |
+| **Calendly piece** (kind `piece:calendly`) | unverified invitee addresses | none | none | bookings and cancellations by webhook, backfill walk, one event per scheduled event; no answers | personal access token |
+| **YouTube piece** (kind `piece:youtube`) | none — YouTube exposes no address | commenter channel URLs | channel avatars | comments and inline replies on the channel's uploads; backfill and hourly polling; words never stored | customer OAuth app |
+| **Typeform piece** (kind `piece:typeform`) | the one email answer the operator names, unverified | none | none | one activity per response by webhook and backfill; no answer text stored | customer OAuth app |
+| **Salesforce piece** (kind `piece:salesforce`) | none: sink-only | none | none | none — it writes Contacts, and nothing ingests from it | customer connected app |
+| **Segment** (kind `segment`) | none: sink-only | none | none | none — community events and user properties | source write key and Public API token |
+| **Mixpanel** (kind `mixpanel`) | none: sink-only | none | none | none — community events and user properties | project token and GDPR OAuth token |
+| **PostHog Analytics** (kind `posthog-analytics`) | none: sink-only | none | none | none — community events and user properties | project API key and personal API key |
+| **BigQuery** (kind `bigquery`) | none: sink-only | none | none | none — it writes members, organisations and activity tables for BI | service account JSON (vault only) |
+| **Amplitude** (kind `amplitude`) | none: sink-only | none | none | none — it sends community activity and user properties | project API key and secret key |
+| **Snowflake piece** (kind `piece:snowflake`) | none: sink-only | none | none | none — it writes member, organisation and activity tables | programmatic access token |
+| **Postgres piece** (kind `piece:postgres`) | none: sink-only | none | none | none — it writes a members table, and nothing ingests from it | role and password |
+| **S3 piece** (kind `piece:s3`) | none: sink-only | none | none | none — it writes gzipped JSONL, and nothing ingests from it | AWS access key |
+| **Google Sheets piece** (kind `piece:google-sheets`) | none: sink-only | none | none | none — it writes member and organisation rows keyed on our id, and nothing ingests from it | customer OAuth app |
+| **Enrichment** (kind `enrichment`) | verified email or LinkedIn is input only; returned addresses and phones discarded | optional LinkedIn URL | none | capped, cached PDL/Apollo lookups | customer provider API key in the vault |
+| **Generic** (kind `generic`) | unverified by default; admin trust dial | mapped profile URLs | mapped URL | push or receive JSON | HMAC or secret URL |
+| **Meetup** (kind `meetup`) | none | none | available photos | group events/RSVPs; live API unverified | OAuth or `MEETUP_ACCESS_TOKEN` |
+| **Luma** (kind `luma`) | unverified by default; opt-in self-registration trust | none | none | calendar events, registrations and attendance proxies; fake-tested | calendar API key in vault (Luma Plus) |
+| **Discord** (kind `discord`) | none | none | yes | joins, text/announcement message metadata, active/archived thread messages and creation | `DISCORD_BOT_TOKEN` |
+| **Discourse** (kind `discourse`) | the whole member list, with an admin key — `verified` when the account is activated and not staged | the website slot, the bio, custom user fields, and — uniquely — every login provider the member signed in with, so a "Sign in with GitHub" member links to their GitHub identity **without an address at all** | yes | topics and posts, forum-wide | `DISCOURSE_API_KEY` + `DISCOURSE_API_USERNAME` |
+| **Higher Logic Vanilla** (kind `vanilla`) | users and confirmed emails | source profile URLs | yes | discussions, comments and reactions | `VANILLA_API_TOKEN` |
+| **Bevy** (kind `bevy`) | unverified addresses when provided | source profiles and scoped SSO | available photos | gated tenant API walker; authenticated webhooks | vault API key and webhook secret |
+| **Gainsight Customer Communities** (kind `gainsight-cc`) | unverified user emails | source profiles and scoped SSO | available photos | five topic families, replies and answers | vault client credentials |
+| **Gradual** (kind `gradual`) | unverified member emails | source profiles | available photos | four change feeds; 20 documented webhook semantics | vault client credentials |
+| **Bettermode** (kind `bettermode`) | members and explicit verification status | source profiles | available photos | GraphQL history and signed live events; historical reaction dates unavailable | vault app credentials |
+| **Circle** (kind `circle`) | visible unverified member emails | source profiles | available photos | published posts, comments, events and RSVPs; explicit request budget | vault Admin API token |
+| **Flarum** (kind `flarum`) | quiet members; confirmed email only when disclosed | source profiles | available photos | Flarum 1.8 discussions and complete comment pages | vault bound API key |
+| **Verint Community** (kind `verint`) | permission-scoped users | source profiles | available photos | Community 13 forums, threads and replies; see acceptance gates | vault API credentials |
+
+The new native community adapters require tenant acceptance before a Common
+Room parity claim. Bevy defaults disabled pending an authoritative tenant API
+contract; six Gradual event semantics require validated mappings. See
+[native connector coverage and setup](native-community-connectors.md) and
+[the next four adapters](community-connectors-wave-two.md).
+
 ## External ID scope
 
 The read-only `idScope` in `ocmgr connection kinds --json`, `list_connectors`
