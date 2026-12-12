@@ -9,7 +9,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { sweepSinkEvents } from '../src/sinks/selection.js';
+import { sweepSinkEvents, sweepSinkEventsPage } from '../src/sinks/selection.js';
 import { queryAfter } from './serial-queries.js';
 
 const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
@@ -95,6 +95,8 @@ describe.skipIf(databaseUrl() === null)('sink receipt page plan recovery', () =>
           const initial = (await tx.execute(settings)).rows;
           let pages = 0;
           let offset = 0;
+          const pageSizes: number[] = [];
+          let more = true;
           const proxy = new Proxy(tx, {
             get(target, key, receiver) {
               if (key === 'execute')
@@ -121,9 +123,15 @@ describe.skipIf(databaseUrl() === null)('sink receipt page plan recovery', () =>
               return Reflect.get(target, key, receiver);
             },
           }) as TenantTx;
-          while (pages++ < 8) {
-            const result = await sweepSinkEvents(proxy);
-            expect(result).toHaveLength(Math.min(500, expected.length - offset));
+          // A page admits at most 500 candidates before the receipt check, so
+          // a receipted prefix takes pages that deliver nothing but move the
+          // saved position; ordered delivery and the page bound still hold.
+          while (pages++ < size / 500 + 2) {
+            const page = await sweepSinkEventsPage(proxy);
+            const result = page.created;
+            pageSizes.push(result.length);
+            more = page.more;
+            expect(result.length).toBeLessThanOrEqual(500);
             offset += result.length;
             const delivered = (
               await tx.execute<{ id: string }>(
@@ -132,10 +140,17 @@ describe.skipIf(databaseUrl() === null)('sink receipt page plan recovery', () =>
             ).rows.map((r) => r.id);
             expect(delivered).toEqual(expected.slice(0, offset).sort());
             expect((await tx.execute(settings)).rows).toEqual(initial);
-            if (!result.length) break;
+            if (!page.more) break;
           }
+          // The 2,000 existing receipts occupy four candidate pages. Every
+          // fixture then finishes its 3,000 candidates and one empty final page.
+          // A loop that only checks delivered totals can hide a stuck `more`.
+          expect(more).toBe(false);
+          expect(pageSizes).toEqual(
+            ws === healthy ? [0, 0, 0, 0, 500, 500, 0] : [500, 500, 500, 500, 500, 500, 0],
+          );
           expect(offset).toBe(expected.length);
-          expect(await sweepSinkEvents(proxy)).toEqual([]);
+          expect(await sweepSinkEventsPage(proxy)).toMatchObject({ created: [], more: false });
           expect(
             (await tx.execute<{ n: number }>(sql`select count(*)::int n from sink_event_receipts`))
               .rows[0]?.n,

@@ -1,0 +1,1 @@
+ALTER TABLE "sinks" ADD COLUMN "swept_position" jsonb;

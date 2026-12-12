@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   type ErasureScope,
   erasureSubjects,
@@ -425,50 +426,19 @@ type SweepEvent = {
 };
 
 /**
- * One sink's page, in commit order, and the watermark it earns.
+ * One bounded candidate page in commit order, before eligibility/receipt checks.
+ * Each of at most SWEEP_COMMIT_WINDOW commits contributes at most `limit` rows;
+ * a MATERIALIZED outer page admits at most `limit` candidates to receipt probes.
+ * Thus neither sparse topics nor a receipted prefix can scan a whole commit.
+ * A full candidate page saves its last tuple, including when it delivers nothing.
+ *
+ * The watermark and tuple commit with deliveries and receipts. Only completed
+ * commits advance the watermark; the tuple resumes the unfinished one after a
+ * restart. A late transaction gets a higher commit sequence (migration 0161).
+ * Legacy rows and our own still-open commit retain their separate paths; the
+ * candidate bound applies to committed events, not those compatibility paths
+ * or the downstream subject-selection work.
  * @internal Exported for database-free page-controller tests.
- *
- * The page is read commit by commit from the watermark: `event_commits` in
- * `seq` order, each commit's unreceipted events in `(created_at, id)` order,
- * stopping at `limit`. A full page therefore settles every commit before the
- * one its last event is in, so the watermark moves to just below that commit
- * in the same transaction as the receipts. The next page starts there instead
- * of re-reading every receipted event since the last short page.
- *
- * That is the whole fix for the launch-gate cell g2 (2026-12-11): under a big
- * import the pages were always full, so the watermark stayed at commit 601
- * while the head reached 23,502, and every page anti-joined ~300k receipted
- * events and sorted ~845k candidates until it hit `statement_timeout`.
- *
- * Every commit at or below `head` is visible (migration 0161's lock), so
- * "every commit before the last row's" is exact. The transaction's own
- * uncommitted events are excluded from `head`, even if the deferred trigger
- * already numbered their commit, so they are read last. Rows recorded before
- * 0161 have no commit. Without a watermark they are read first, in
- * `(created_at, id)` order. Once they are settled the commit scan starts at zero.
- *
- * The committed-event statement walks at most {@link SWEEP_COMMIT_WINDOW}
- * commits. A sink already far behind (receipted, but never short-paged) catches up a
- * window per page, each window's end becoming the watermark, rather than in
- * one statement that walks every receipted event since it fell behind.
- *
- * This bounds commits, not event rows or statement time: a single commit can
- * contain arbitrarily many events. `outbound_events_commit_created_idx`
- * (migration 0349) orders each commit by `(created_at, id)`, the order this
- * walk delivers in, so the per-commit LIMIT can stop early; the outer ORDER BY
- * can still require rows from the entire window. Do not rely on either LIMIT
- * to bound receipt probes. The receipt check's `offset 0` prevents a hash
- * anti-join rebuilt per commit, and `readWithReceiptProbePlan` prevents bitmap
- * probes when receipt statistics are proven wrong (migration 0350 also has
- * receipts analysed after 2% change, since a stale estimate lets the workspace
- * retention index answer each probe). Neither supplies an event-row work bound.
- *
- * Within one run, a full page hands the next a {@link SweepCursor}, so a commit
- * split across pages seeks to where the last page stopped instead of probing
- * the receipts of the rows it already settled, or reading past them. One
- * commit of 200k events (2026-12-11, local, analysed receipts): the page read
- * stayed at ~3 ms with the seek; filtering on the cursor instead read the
- * commit from its start, ~24 ms by its end.
  */
 export async function readSweepPage(
   tx: TenantTx,
@@ -477,7 +447,6 @@ export async function readSweepPage(
   predicate: SQL,
   frontier: { head: string | null; own: boolean } | undefined,
   limit: number,
-  cursor?: SweepCursor,
 ): Promise<{
   events: SweepEvent[];
   advanceTo: string | null;
@@ -502,7 +471,7 @@ export async function readSweepPage(
               and split.redacted_at is null
               and (split.payload ->> 'member_id' = e.payload ->> 'member_id'
                 or split.payload -> 'new_member_ids' ? (e.payload ->> 'member_id'))
-          )) as split_covered`;
+          ))`;
   const events: SweepEvent[] = [];
   // One answer for every read below: whether this sink's receipt statistics
   // are proven to underestimate it (ADR 0039).
@@ -515,7 +484,7 @@ export async function readSweepPage(
     const legacy = await withPlanRecovery(tx, underestimated && 'joins', () =>
       tx.execute<SweepEvent>(
         withFreshPlan(sql`
-      select e.id, e.topic, e.payload, ${splitCovered}
+      select e.id, e.topic, e.payload, ${splitCovered} as split_covered
       from outbound_events e
       where e.commit_id is null and ${predicate} ${pruned}
         and not exists (select 1 from ${schema.sinkEventReceipts} r
@@ -530,10 +499,20 @@ export async function readSweepPage(
 
   const from = watermark ?? '0';
   let last: SweepCursor | undefined;
+  let candidatesFull = false;
   const cursorTopics = topicSet(topics).join(',');
-  // Inside the commit the previous page of this run stopped in, skip the rows
-  // up to where it stopped: every one of them already has its receipt, so
-  // only the receipt probes would be repeated. Only for the same topic set.
+  // The database row is authoritative, even if the caller carries a cursor:
+  // a failed/skipped watermark write or a settings edit must invalidate it.
+  const stored = sink.sweptPosition;
+  const eligibility = sweepEligibility(sink);
+  const cursor =
+    watermark !== null &&
+    stored &&
+    stored.topics === cursorTopics &&
+    stored.eligibility === eligibility &&
+    BigInt(stored.seq) === BigInt(watermark) + 1n
+      ? stored
+      : undefined;
   const resume =
     cursor !== undefined && cursor.topics === cursorTopics
       ? // One row comparison, so it is a bound on `outbound_events_commit_created_idx`
@@ -559,36 +538,52 @@ export async function readSweepPage(
         order by c.seq offset ${SWEEP_COMMIT_WINDOW - 1} limit 1`);
       windowEnd = end.rows[0]?.seq ?? head;
     }
+    // Evaluate receipt eligibility once, and run split coverage only for an
+    // eligible row. A receipted prefix must not repeat commit-wide split work.
     const committed = await readWithReceiptProbePlan(tx, underestimated, () =>
-      tx.execute<SweepEvent & { seq: string; created_key: string }>(
+      tx.execute<SweepEvent & { seq: string; created_key: string; eligible: boolean }>(
         withFreshPlan(sql`
-      select e.id, e.topic, e.payload, c.seq::text as seq, e.created_at::text as created_key,
-        ${splitCovered}
-      from event_commits c
-      cross join lateral (
-        select e.id, e.topic, e.payload, e.commit_id, e.created_at
-        from outbound_events e
-        where e.commit_id = c.id and ${predicate} ${pruned} ${resume} and ${unreceipted}
-        order by e.created_at, e.id limit ${limit - events.length}
-      ) e
-      where c.seq > ${from}::bigint and c.seq <= ${windowEnd}::bigint
-      order by c.seq, e.created_at, e.id limit ${limit - events.length}
+      with candidates as materialized (
+        select e.*, c.seq
+        from event_commits c
+        cross join lateral (
+          select e.id, e.topic, e.payload, e.commit_id, e.created_at
+          from outbound_events e
+          where e.commit_id = c.id ${resume}
+          order by e.created_at, e.id limit ${limit - events.length}
+        ) e
+        where c.seq > ${from}::bigint and c.seq <= ${windowEnd}::bigint
+        order by c.seq, e.created_at, e.id limit ${limit - events.length}
+      ), decisions as materialized (
+        select e.*, (${predicate} ${pruned} and ${unreceipted}) as eligible
+        from candidates e
+      )
+      select e.id, e.topic, e.payload, e.seq::text as seq, e.created_at::text as created_key,
+        e.eligible, case when e.eligible then ${splitCovered} else false end as split_covered
+      from decisions e order by e.seq, e.created_at, e.id
     `),
       ),
     );
-    for (const { id, topic, payload, split_covered } of committed.rows)
-      events.push({ id, topic, payload, split_covered });
+    candidatesFull = committed.rows.length === limit - events.length;
+    for (const { id, topic, payload, split_covered, eligible } of committed.rows)
+      if (eligible) events.push({ id, topic, payload, split_covered });
     const tail = committed.rows.at(-1);
     if (tail)
-      last = { seq: tail.seq, createdAt: tail.created_key, id: tail.id, topics: cursorTopics };
+      last = {
+        seq: tail.seq,
+        createdAt: tail.created_key,
+        id: tail.id,
+        topics: cursorTopics,
+        eligibility,
+      };
   }
   const windowed = windowEnd !== head;
   let ownLast = false;
-  if (events.length < limit && frontier?.own && !windowed) {
+  if (!candidatesFull && events.length < limit && frontier?.own && !windowed) {
     const own = await readWithReceiptProbePlan(tx, underestimated, () =>
       tx.execute<SweepEvent>(
         withFreshPlan(sql`
-      select e.id, e.topic, e.payload, ${splitCovered}
+      select e.id, e.topic, e.payload, ${splitCovered} as split_covered
       from outbound_events e
       where e.commit_id = nullif(split_part(current_setting('ocmgr.event_commit', true), '/', 2), '')::uuid
         and ${predicate} ${pruned} and ${unreceipted}
@@ -608,12 +603,12 @@ export async function readSweepPage(
   // the window stopped short of it); a full one ending in this transaction's
   // own events read every commit up to the head.
   let reached: bigint;
-  if (events.length < limit || ownLast) reached = BigInt(windowEnd);
+  if (!candidatesFull || ownLast) reached = BigInt(windowEnd);
   else if (last) reached = BigInt(last.seq) - 1n;
   else return { events, advanceTo: null, more: true };
-  const more = events.length === limit || windowed;
+  const more = candidatesFull || events.length === limit || windowed;
   // A full page that ended inside a commit continues there on the next page.
-  const next = events.length === limit && !ownLast && last ? { cursor: last } : {};
+  const next = candidatesFull && !ownLast && last ? { cursor: last } : {};
   // Without a watermark, zero is a real one: it records that the rows from
   // before 0161 are settled for this topic set.
   if (reached < 0n || (watermark !== null && reached <= BigInt(watermark)))
@@ -621,22 +616,36 @@ export async function readSweepPage(
   return { events, advanceTo: reached.toString(), more, ...next };
 }
 
-/**
- * Where a full page stopped inside a commit: its `seq`, and the last row's
- * `(created_at, id)` there. Carried from one page to the next within one
- * sweep run only, never stored: a page settles the rows up to it in that
- * commit (they were all on the page or already receipted), so the next page
- * need not probe their receipts again. A commit of 200k events otherwise costs
- * every page a receipt probe for each row before the cursor. Ignored when the
- * sink's topic set has changed since.
+/** Durable in-commit position. Timestamp text round-trips without JS Date rounding. */
+export type SweepCursor = NonNullable<SinkRow['sweptPosition']>;
+
+/** Settings that can change eligibility, in addition to the normalized topic set.
+ * Store a digest, never config values (which may contain destination details).
+ * Watermark validity is checked separately, including clearing/resetting it.
  */
-export interface SweepCursor {
-  seq: string;
-  /** `created_at` as Postgres printed it, cast back exactly. */
-  createdAt: string;
-  id: string;
-  /** The sorted topic set the page read. */
-  topics: string;
+function sweepEligibility(sink: SinkRow): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        sink.kind,
+        sink.subject,
+        sink.mapping,
+        sink.mappingVersion,
+        sink.filter,
+        sink.config,
+        sink.fields,
+        sink.enabled,
+        sink.deletedAt,
+        sink.createdAt,
+        // Not `updatedAt`: an analytics backfill page, a sink test or a
+        // verification bumps it without changing what is eligible, and each
+        // bump would send the sweep back to the start of an unfinished commit.
+        sink.backfillStartedAt,
+        sink.backfillCompletedAt,
+        sink.receiptsPrunedThrough,
+      ]),
+    )
+    .digest('hex');
 }
 
 /** Commits of one workspace one sweep statement may walk (see `readSweepPage`). */
@@ -654,7 +663,7 @@ export async function sweepSinkEventsPage(
     limit?: number;
     now?: Date;
     sinkIds?: string[] | undefined;
-    /** Where this run's previous page stopped, per sink. */
+    /** Legacy run-local hint. The reloaded durable position is authoritative. */
     cursors?: ReadonlyMap<string, SweepCursor> | undefined;
   } = {},
 ): Promise<{
@@ -678,6 +687,7 @@ export async function sweepSinkEventsPage(
     topics: string[];
     /** The watermark this page earns once its receipts are written, if any. */
     advanceTo: string | null;
+    position: SweepCursor | null;
     /** A full page, or a commit window that stopped short of the head. */
     more: boolean;
   }[] = [];
@@ -718,17 +728,15 @@ export async function sweepSinkEventsPage(
     // transaction's events may still be waiting for their commit sequence.
     if (head !== null && !frontier?.own && sink.sweptThroughSeq === head && sweptFor(sink, topics))
       continue;
-    const read = await readSweepPage(
-      tx,
+    const read = await readSweepPage(tx, sink, topics, predicate, frontier, limit);
+    pages.push({
       sink,
+      events: read.events,
       topics,
-      predicate,
-      frontier,
-      limit,
-      options.cursors?.get(sink.id),
-    );
-    if (read.cursor) cursors.set(sink.id, read.cursor);
-    pages.push({ sink, events: read.events, topics, advanceTo: read.advanceTo, more: read.more });
+      advanceTo: read.advanceTo,
+      position: read.cursor ?? null,
+      more: read.more,
+    });
   }
   const lockedMembers = await lockSweepMembers(
     tx,
@@ -751,7 +759,7 @@ export async function sweepSinkEventsPage(
     }
     return insertSinkDeliveries(tx, pending);
   };
-  for (const { sink, events, topics, advanceTo, more } of pages) {
+  for (const { sink, events, topics, advanceTo, position, more } of pages) {
     const pending: PendingSinkDelivery[] = [];
     const flush = async () => {
       out.push(...(await insert(tx, await selectedUpserts(tx, sink, pending))));
@@ -804,8 +812,10 @@ export async function sweepSinkEventsPage(
         .insert(schema.sinkEventReceipts)
         .values(events.map((event) => ({ sinkId: sink.id, eventId: event.id })))
         .onConflictDoNothing();
+    const seq = advanceTo ?? (position ? String(BigInt(position.seq) - 1n) : null);
     const advanced =
-      advanceTo !== null && (await advanceSweptThrough(tx, sink.id, advanceTo, topics));
+      seq !== null && (await advanceSweptThrough(tx, sink.id, seq, topics, position));
+    if (advanced && position) cursors.set(sink.id, position);
     // A locked sink can still make progress by writing receipts. With no
     // receipts and no cursor movement the next page would repeat this window.
     if (more && (advanced || events.length > 0)) fullSinkIds.push(sink.id);
@@ -814,9 +824,10 @@ export async function sweepSinkEventsPage(
 }
 
 /**
- * Record that a page left nothing behind it up to `seq`, for exactly
- * the topics it read. Under the sweep lock and in the page's transaction, so
- * the watermark commits with the receipts it summarises or not at all.
+ * Record completed commits and the last candidate in an unfinished commit,
+ * for exactly the topics/settings read. Even a page with no eligible events
+ * saves its position. Under the sweep lock and in the page's transaction, so
+ * progress commits with deliveries and receipts or not at all.
  *
  * `skip locked`: the watermark is an optimisation, and waiting here for a
  * settings edit holding the row would put a row lock after the advisory lock
@@ -827,10 +838,12 @@ async function advanceSweptThrough(
   sinkId: string,
   seq: string,
   topics: readonly string[],
+  position: SweepCursor | null,
 ): Promise<boolean> {
   const updated = await tx.execute(sql`
     update ${sinks} s
-    set swept_through_seq = ${seq}::bigint, swept_topics = ${sql.param(topicSet(topics))}::text[]
+    set swept_through_seq = ${seq}::bigint, swept_topics = ${sql.param(topicSet(topics))}::text[],
+        swept_position = ${position === null ? null : JSON.stringify(position)}::jsonb
     from (select id from ${sinks} where id = ${sinkId}::uuid for no key update skip locked) l
     where s.id = l.id returning s.id`);
   return updated.rows.length > 0;
