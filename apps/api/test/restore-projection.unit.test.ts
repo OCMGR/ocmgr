@@ -45,7 +45,7 @@ it('counts WAL since the base and is unknown, never zero or negative, without bo
 });
 
 it('projects replay seconds using the configured rate or the default', () => {
-  expect(DEFAULT_WAL_REPLAY_BYTES_PER_SECOND).toBe(Math.round(12.7 * 2 ** 20));
+  expect(projectedReplaySeconds(127_000_000, DEFAULT_WAL_REPLAY_BYTES_PER_SECOND)).toBe(10);
   expect(walReplayRate({})).toBe(DEFAULT_WAL_REPLAY_BYTES_PER_SECOND);
   expect(walReplayRate({ OCMGR_WAL_REPLAY_BYTES_PER_SECOND: '' })).toBe(
     DEFAULT_WAL_REPLAY_BYTES_PER_SECOND,
@@ -58,14 +58,14 @@ it('projects replay seconds using the configured rate or the default', () => {
   expect(projectedReplaySeconds(0, 1)).toBe(0);
   expect(projectedReplaySeconds(50_000_000, 10_000_000)).toBe(5);
   expect(projectedReplaySeconds(2 ** 30, DEFAULT_WAL_REPLAY_BYTES_PER_SECOND)).toBeCloseTo(
-    80.63,
+    84.55,
     2,
   );
 });
 
 it('validates the replay rate in doctor', () => {
   const field = EnvSchema.shape.OCMGR_WAL_REPLAY_BYTES_PER_SECOND;
-  for (const value of [undefined, '13316915', '1'])
+  for (const value of [undefined, '12700000', '1'])
     expect(field.safeParse(value).success).toBe(true);
   for (const value of ['0', '-5', 'fast', 'Infinity', 'NaN'])
     expect(field.safeParse(value).success).toBe(false);

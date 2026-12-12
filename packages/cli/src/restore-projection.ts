@@ -9,8 +9,8 @@
  * backup leaves no backup_label in the data directory).
  */
 
-/** Default to 12.7 MiB/s. Operators can override this with their measured replay rate. */
-export const DEFAULT_WAL_REPLAY_BYTES_PER_SECOND = Math.round(12.7 * 2 ** 20);
+/** Default to 12.7 MB/s. Operators can override this with their measured replay rate. */
+export const DEFAULT_WAL_REPLAY_BYTES_PER_SECOND = 12_700_000;
 
 /** Doctor validates the variable; the sampler falls back to the default rather than failing. */
 export function walReplayRate(env: NodeJS.ProcessEnv): number {
