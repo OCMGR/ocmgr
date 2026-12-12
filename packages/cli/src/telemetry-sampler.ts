@@ -16,6 +16,14 @@ import { sql } from 'drizzle-orm';
 import { type CatalogSnapshot, readBarmanCatalog } from './barman-catalog.js';
 import type { s3Request } from './commands/backup-s3.js';
 import {
+  type ArchiveSuccessBaseline,
+  failuresSinceSuccess,
+  parseLsn,
+  projectedReplaySeconds,
+  walBytesSince,
+  walReplayRate,
+} from './restore-projection.js';
+import {
   BACKLOG_SCOPE_CAP,
   guardTelemetryQuery,
   OUTBOUND_BACKLOG_SQL,
@@ -92,6 +100,10 @@ export function createTelemetrySampler(
   const catalogUrl = env.OCMGR_BARMAN_CATALOG_URL;
   let storageSampledAt = Number.NEGATIVE_INFINITY;
   let archivePrevious: { failed: number; reset: number | null; start: number } | undefined;
+  let archiveBaseline: ArchiveSuccessBaseline | undefined;
+  // The newest DONE base's begin_xlog, refreshed with the catalog every fifteen minutes.
+  let baseLsn: bigint | undefined;
+  const replayRate = walReplayRate(env);
   let backlogSampledAt = Number.NEGATIVE_INFINITY;
   const removers: (() => void)[] = [];
   // Counts refresh at most once a minute; runnable ages have a separate, slower cadence.
@@ -142,6 +154,7 @@ export function createTelemetrySampler(
                 { value: Math.max(0, (wallNow() - endTime) / 1000) },
               ]);
             if (snapshot.newest !== undefined) newestBackup = snapshot.newest;
+            if (endTime !== undefined) baseLsn = snapshot.beginLsn;
             if (snapshot.partial) partial.add('baseBackup');
           } finally {
             clearTimeout(timeout);
@@ -337,6 +350,8 @@ export function createTelemetrySampler(
             enabled: boolean;
             lag: number | null;
             failed: number;
+            archived_time: number | null;
+            failed_time: number | null;
             reset_time: number | null;
             start_time: number;
           }>(STATISTICS_SQL.archiver);
@@ -367,9 +382,43 @@ export function createTelemetrySampler(
               : [],
           );
           archivePrevious = current;
+          // The RPO signal beside archive_lag: failures since the archiver last succeeded.
+          const since = failuresSinceSuccess(
+            {
+              enabled: row.enabled,
+              failed: Number(row.failed),
+              archivedTime: row.archived_time == null ? null : Number(row.archived_time),
+              failedTime: row.failed_time == null ? null : Number(row.failed_time),
+              reset: row.reset_time == null ? null : Number(row.reset_time),
+              start: Number(row.start_time),
+            },
+            archiveBaseline,
+          );
+          archiveBaseline = since.baseline;
+          set(
+            'datum.db.archive_failures_since_success',
+            since.value === undefined ? [] : [{ value: since.value }],
+          );
         },
         true,
       );
+      if (catalogUrl)
+        await attempt(
+          'restore',
+          async () => {
+            // WAL a point-in-time restore would replay right now, and how long at the
+            // configured rate. Unknown (absent) without a base LSN or on a standby.
+            const { rows } = await statistics<{ lsn: string | null }>(STATISTICS_SQL.walPosition);
+            if (!rows[0]) return;
+            const bytes = walBytesSince(parseLsn(rows[0].lsn), baseLsn);
+            set('datum.db.restore.wal_bytes', bytes === undefined ? [] : [{ value: bytes }]);
+            set(
+              'datum.db.restore.replay_projected',
+              bytes === undefined ? [] : [{ value: projectedReplaySeconds(bytes, replayRate) }],
+            );
+          },
+          true,
+        );
       await attempt(
         'database',
         async () => {

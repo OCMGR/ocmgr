@@ -6,6 +6,7 @@ import {
   type S3Target,
   s3Request,
 } from './commands/backup-s3.js';
+import { parseLsn } from './restore-projection.js';
 
 /** No input or native URL-parser errors may escape this credential boundary. */
 function catalogTarget(value: string): S3Target | undefined {
@@ -55,6 +56,8 @@ export interface BackupInfo {
   status: string;
   beginTime?: number | undefined;
   endTime?: number | undefined;
+  /** begin_xlog: the LSN a point-in-time restore from this base replays from. */
+  beginLsn?: bigint | undefined;
 }
 
 export function parseBackupInfo(text: string): BackupInfo {
@@ -62,7 +65,7 @@ export function parseBackupInfo(text: string): BackupInfo {
     throw new Error('Catalog object exceeds 64 KiB');
   const fields = new Map<string, string>();
   for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*(status|begin_time|end_time)\s*=(.*)$/.exec(line);
+    const match = /^\s*(status|begin_time|end_time|begin_xlog)\s*=(.*)$/.exec(line);
     if (!match) continue;
     const key = match[1] ?? '';
     if (fields.has(key)) throw new Error('Duplicate catalog field');
@@ -81,6 +84,7 @@ export function parseBackupInfo(text: string): BackupInfo {
     status,
     beginTime: timestamp(fields.get('begin_time')),
     endTime: timestamp(fields.get('end_time')),
+    beginLsn: parseLsn(fields.get('begin_xlog')),
   };
 }
 
@@ -90,6 +94,8 @@ function idTime(id: string): number | undefined {
 
 export interface CatalogSnapshot {
   endTime?: number | undefined;
+  /** The newest DONE base's start LSN; absent when that backup.info lacks one. */
+  beginLsn?: bigint | undefined;
   newest?: { done: boolean; beginTime?: number | undefined };
   partial: boolean;
 }
@@ -128,6 +134,7 @@ export async function readBarmanCatalog(
         result.newest = { done: info.status === 'DONE', beginTime: info.beginTime ?? idTime(id) };
       if (info.status === 'DONE') {
         result.endTime = info.endTime;
+        result.beginLsn = info.beginLsn;
         if (info.endTime === undefined) result.partial = true;
         break;
       }
