@@ -102,7 +102,8 @@ export function createTelemetrySampler(
   let archivePrevious: { failed: number; reset: number | null; start: number } | undefined;
   let archiveBaseline: ArchiveSuccessBaseline | undefined;
   // The newest DONE base's begin_xlog, refreshed with the catalog every fifteen minutes.
-  let baseLsn: bigint | undefined;
+  let restoreBase: CatalogSnapshot | undefined;
+  let restoreSampledAt = Number.NEGATIVE_INFINITY;
   const replayRate = walReplayRate(env);
   let backlogSampledAt = Number.NEGATIVE_INFINITY;
   const removers: (() => void)[] = [];
@@ -142,11 +143,8 @@ export function createTelemetrySampler(
     if (dbGaugesEnabled && catalogUrl) {
       if (now() - baseBackupSampledAt >= BASE_BACKUP_SAMPLE_INTERVAL_MS) {
         baseBackupSampledAt = now();
-        // Unlike backup age, a projection needs a currently confirmed base.
-        // A failed/partial refresh may mean that the old backup was removed.
-        baseLsn = undefined;
-        set('datum.db.restore.wal_bytes', []);
-        set('datum.db.restore.replay_projected', []);
+        const previous = restoreBase;
+        let refreshed: CatalogSnapshot | undefined;
         await attempt('baseBackup', async () => {
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(), 10_000);
@@ -164,12 +162,47 @@ export function createTelemetrySampler(
                 { value: Math.max(0, (wallNow() - endTime) / 1000) },
               ]);
             if (snapshot.newest !== undefined) newestBackup = snapshot.newest;
-            if (!snapshot.partial && endTime !== undefined) baseLsn = snapshot.beginLsn;
+            if (!snapshot.partial && snapshot.beginLsn !== undefined && snapshot.systemId)
+              refreshed = snapshot;
             if (snapshot.partial) partial.add('baseBackup');
           } finally {
             clearTimeout(timeout);
           }
         });
+        restoreBase = refreshed;
+        // Catalog and WAL refreshes run on independent clocks. Keep a fresh sample
+        // for the same base, and re-sample immediately when the base changes.
+        if (
+          restoreBase?.beginLsn !== previous?.beginLsn ||
+          restoreBase?.systemId !== previous?.systemId
+        )
+          restoreSampledAt = Number.NEGATIVE_INFINITY;
+      }
+      if (now() - restoreSampledAt >= STORAGE_SAMPLE_INTERVAL_MS) {
+        restoreSampledAt = now();
+        let bytes: number | undefined;
+        const base = restoreBase;
+        await attempt(
+          'restore',
+          async () => {
+            if (!base) return;
+            const { rows } = await statistics<{ lsn: string | null; system_id: string }>(
+              STATISTICS_SQL.walPosition,
+            );
+            const position = rows[0];
+            if (position && position.system_id === base.systemId)
+              bytes = walBytesSince(parseLsn(position.lsn), base.beginLsn);
+          },
+          true,
+        );
+        setStorageSample(
+          'datum.db.restore.wal_bytes',
+          bytes === undefined ? [] : [{ value: bytes }],
+        );
+        setStorageSample(
+          'datum.db.restore.replay_projected',
+          bytes === undefined ? [] : [{ value: projectedReplaySeconds(bytes, replayRate) }],
+        );
       }
       gauge(
         'datum.db.base_backup.failed',
@@ -414,28 +447,6 @@ export function createTelemetrySampler(
         },
         true,
       );
-      if (catalogUrl)
-        await attempt(
-          'restore',
-          async () => {
-            set('datum.db.restore.wal_bytes', []);
-            set('datum.db.restore.replay_projected', []);
-            // WAL a point-in-time restore would replay right now, and how long at the
-            // configured rate. Unknown (absent) without a base LSN or on a standby.
-            const { rows } = await statistics<{ lsn: string | null }>(STATISTICS_SQL.walPosition);
-            if (!rows[0]) return;
-            const bytes = walBytesSince(parseLsn(rows[0].lsn), baseLsn);
-            setStorageSample(
-              'datum.db.restore.wal_bytes',
-              bytes === undefined ? [] : [{ value: bytes }],
-            );
-            setStorageSample(
-              'datum.db.restore.replay_projected',
-              bytes === undefined ? [] : [{ value: projectedReplaySeconds(bytes, replayRate) }],
-            );
-          },
-          true,
-        );
       await attempt(
         'database',
         async () => {

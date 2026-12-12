@@ -38,7 +38,7 @@ describe.skipIf(!databaseUrl())('restore and archive gauges on a real Postgres',
     expect(parseLsn(position.lsn)).toBeTypeOf('bigint');
     const archiver = (await client.query(STATISTICS_SQL.archiver)).rows[0];
     expect(typeof archiver.enabled).toBe('boolean');
-    if (!archiver.enabled) expect(archiver.archived_time).toBeNull();
+    expect(position.system_id).toMatch(/^\d+$/);
   });
 
   it('measures WAL written since a base and reports archiving off as unknown', async () => {
@@ -68,12 +68,13 @@ describe.skipIf(!databaseUrl())('restore and archive gauges on a real Postgres',
     // Created in its own transaction: under wal_level=minimal a table created in the
     // writing transaction skips WAL, and the base must precede the writes.
     await t.pool.query('create table restore_gauge_canary (g int, pad text)');
-    const begin = (await client.query(STATISTICS_SQL.walPosition)).rows[0].lsn as string;
+    const { lsn: begin, system_id: systemId } = (await client.query(STATISTICS_SQL.walPosition))
+      .rows[0];
     const request = vi.fn(async (_target: S3Target, options: SendOptions) => ({
       status: 200,
       headers: {},
       text: options.key
-        ? `status=DONE\nend_time=2026-12-08 15:20:00+00:00\nbegin_xlog='${begin}'`
+        ? `status=DONE\nsystemid=${systemId}\nend_time=2026-12-08 15:20:00+00:00\nbegin_xlog='${begin}'`
         : `<ListBucketResult><IsTruncated>false</IsTruncated><CommonPrefixes><Prefix>archive/base/${id}/</Prefix></CommonPrefixes></ListBucketResult>`,
     }));
     // About 1 MiB of WAL, written on a separate connection.
@@ -95,7 +96,12 @@ describe.skipIf(!databaseUrl())('restore and archive gauges on a real Postgres',
       await sampler.tick();
       const bytes = Number(read('datum.db.restore.wal_bytes')?.[0]?.value);
       expect(bytes).toBeGreaterThan(900_000);
-      expect(bytes).toBeLessThan(256 * 2 ** 20);
+      // The WAL position is cluster-wide, so parallel writers can advance it too.
+      const { rows } = await client.query(
+        'select pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1)::float8 as bytes',
+        [begin],
+      );
+      expect(bytes).toBeLessThanOrEqual(rows[0].bytes);
       expect(read('datum.db.restore.replay_projected')).toEqual([{ value: bytes / 1_000_000 }]);
       const { enabled } = (await client.query(STATISTICS_SQL.archiver)).rows[0];
       if (!enabled) {

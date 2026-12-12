@@ -28,7 +28,8 @@ export const STATISTICS_SQL = {
   // writer's delay. Null on a standby, where the function raises and a primary's
   // RTO is not this node's to report.
   walPosition: `select case when pg_is_in_recovery() then null
-    else pg_current_wal_insert_lsn()::text end as lsn`,
+    else pg_current_wal_insert_lsn()::text end as lsn,
+    system_identifier::text as system_id from pg_control_system()`,
   // Fixed names; at most 1,000 physical relations per name, plus a cap witness.
   // Statistics functions address OIDs directly rather than joining the all-tables view.
   tables: `select names.name as table,

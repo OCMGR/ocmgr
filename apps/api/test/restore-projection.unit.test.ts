@@ -200,6 +200,7 @@ function harness(env: NodeJS.ProcessEnv, info: string) {
   });
   const state = {
     lsn: '16/B4000028' as string | null,
+    systemId: '7718341052326942146',
     recovery: false,
     refused: new Set<string>(),
     missing: new Set<string>(),
@@ -220,7 +221,7 @@ function harness(env: NodeJS.ProcessEnv, info: string) {
     if (text === STATISTICS_SQL.permission) rows = [{ readable: true }];
     else if (text === STATISTICS_SQL.recovery) rows = [{ recovery: state.recovery }];
     else if (text === STATISTICS_SQL.walPosition)
-      rows = [{ lsn: state.recovery ? null : state.lsn }];
+      rows = [{ lsn: state.recovery ? null : state.lsn, system_id: state.systemId }];
     else if (text === STATISTICS_SQL.archiver)
       rows = [{ ...state.archive, recovery: state.recovery }];
     return { rows: rows as never[] };
@@ -256,7 +257,7 @@ function harness(env: NodeJS.ProcessEnv, info: string) {
 }
 
 const doneInfo =
-  "status=DONE\nbegin_time=2026-12-08 15:00:00+00:00\nend_time=2026-12-08 15:20:00+00:00\nbegin_xlog='16/B4000028'";
+  "status=DONE\nsystemid=7718341052326942146\nbegin_time=2026-12-08 15:00:00+00:00\nend_time=2026-12-08 15:20:00+00:00\nbegin_xlog='16/B4000028'";
 
 it('publishes WAL since the newest DONE base and its projected replay', async () => {
   const h = harness(
@@ -347,6 +348,44 @@ it.each(['refused', 'missing'] as const)(
     }
   },
 );
+
+it('requires a matching database system identifier before projecting replay', async () => {
+  for (const info of [doneInfo, doneInfo.replace(/systemid=.*\n/, '')]) {
+    const h = harness({ OCMGR_BARMAN_CATALOG_URL: url }, info);
+    try {
+      // Adjacent 64-bit identifiers would compare equal as JavaScript numbers.
+      h.state.systemId = '7718341052326942147';
+      h.state.lsn = '16/B5000028';
+      await h.sampler.tick();
+      for (const name of restoreMetrics) expect(h.read(name) ?? []).toEqual([]);
+      expect(h.read('datum.db.base_backup.age')).toHaveLength(1);
+    } finally {
+      h.close();
+    }
+  }
+});
+
+it('keeps a fresh projection when catalog and storage refreshes fall on different ticks', async () => {
+  const h = harness({ OCMGR_BARMAN_CATALOG_URL: url }, doneInfo);
+  try {
+    await h.sampler.tick();
+    h.state.lsn = '16/B6000028';
+    h.advance(BASE_BACKUP_SAMPLE_INTERVAL_MS - 60_000);
+    await h.sampler.tick();
+    h.advance(60_000);
+    await h.sampler.tick();
+    expect(h.read('datum.db.restore.wal_bytes')).toEqual([{ value: 32 * 2 ** 20 }]);
+
+    h.advance(BASE_BACKUP_SAMPLE_INTERVAL_MS - 60_000);
+    await h.sampler.tick();
+    h.request.mockImplementation(catalog(doneInfo.replace('16/B4000028', '16/B5000028')));
+    h.advance(60_000);
+    await h.sampler.tick();
+    expect(h.read('datum.db.restore.wal_bytes')).toEqual([{ value: 16 * 2 ** 20 }]);
+  } finally {
+    h.close();
+  }
+});
 
 it('expires restore and failure values on collection if sampling stalls', async () => {
   const h = harness({ OCMGR_BARMAN_CATALOG_URL: url }, doneInfo);
