@@ -85,34 +85,9 @@ workflow file, and `test/ci-gates.test.ts` keeps it that way. Two commands:
   `tsconfig`, the vitest config, `patches/`, the CI scripts) selects
   everything. `node scripts/ci-changed.mjs` prints the selection without
   running it.
-- **A release follows `pnpm release:train`** on the maintainer's Mac a few times a day
-  (launchd, `--install-schedule`): its driver sends `pnpm ci:local all` (check,
-  zapier and the three shards in `scripts/ci-shards.json`, each posting
-  `local / …`) to `$OCMGR_CI_REMOTE`, in a worktree of main's commit on that
-  machine. After the READY/go handshake, a detached remote supervisor owns
-  the train guard and priority ticket, independently of SSH. The Mac polls
-  commit statuses and short remote receipt/lock probes, then ocmgr-internal's
-  deploy script (`internal/scripts/release-local.mjs`, or `$OCMGR_INTERNAL_DIR`) deploys from this Mac if every status is green — even when main has moved on during the run.
-  Before publication, the train retains the public SHA and an internal SHA
-  reachable from freshly fetched internal `origin/main`. Deployment code and
-  Fly configuration come from an archive of that internal SHA; retries reuse
-  it. Schedule installation persists the resolved `OCMGR_INTERNAL_DIR`.
-  The public `scripts/release-local.mjs` remains a forwarding shim for the
-  previously installed driver and retains the same pair on failed deployment.
-  Fly credentials and deployment stay here. An unset/unreachable remote or
-  startup that does not accept CI within 60 seconds falls back to this Mac,
-  with the reason in the log. Once go is sent, connection loss never triggers
-  fallback or stops CI: polling backs off while offline and resumes after wake.
-  An accepted remote run that fails does not fall back. The accepted SHA is
-  recorded beside the local train worktree; after a driver restart, a later
-  train releases that SHA once green without rerunning CI, even if main moved.
-  A main that fails is fixed forward; `--retry` resumes detached on the remote,
-  where its per-file state lives, with the same startup availability fallback.
-  Targets already green are not rerun. The deploy refuses a commit that is not on
-  main, one without every `local / …` status, and one older than Fly test.
-  If a previous driver or remote train is still running or queued, the next
-  train logs a skip and exits successfully; an unreachable accepted train or
-  pending statuses also prevent overlap. Trains never accumulate.
+- **Releases** run full CI on the public commit before publication. The
+  maintainer's scheduled driver and hosted deployment runbooks live in the
+  internal repository. Contributors can reproduce the checks locally.
 
 `pnpm ci:local all` by hand is the same gate the train applies. A test the
 targeted selection left out shows up on the next train, not on the pull
@@ -135,15 +110,13 @@ Docker, pg_dump 17+, age 1.3+ (post-quantum recipients; Ubuntu's package is
 older, so use the upstream release), jq, zip, GNU time (`/usr/bin/time`) and a `gh` that
 may post statuses, never read access to GitHub. `--on auto` prefers this Mac
 for both detached and foreground PR runs: it uses `$OCMGR_CI_REMOTE` only
-when this Mac is busy and the remote is idle. A train running or queued there
-counts as busy; when both machines are busy, PR runs stay here. The train's
-CI prefers the remote, with local fallback; its driver and deploy stay here.
+when this Mac is busy and the remote is idle. When both machines are busy, PR runs stay here.
 Each machine runs one job at a time, so this machine and the remote can each
 run one at once. Commit first: `ci:local` refuses a dirty tree, and `--on`
 sends only the commit. A remote run's log is in `~/.ocmgr/ci-runs/` on that
 machine (`ssh <host> 'tail -f ~/.ocmgr/ci-runs/<log>'`). When
 `$OCMGR_CI_REMOTE` is not in your shell's environment, `--on auto` fails;
-name the host instead (`--on ci-mac` on the maintainer's setup).
+name the host explicitly with `--on <host>`.
 A shard or targeted run that was interrupted or failed
 resumes on the same commit with only the files that have not passed, and
 reruns failing files once (ADR 0055's 2026-12-01 amendment). Database shards retain the existing
@@ -199,9 +172,8 @@ Not every train is a release. `scripts/release-version.mjs` is the long version.
   `org.opencontainers.image.version`, the Fly image label). Merges after it
   ride the next train. To supersede a failed **untagged** candidate, merge the
   fix on main with an update to that version's notes in `CHANGELOG.md`. The next
-  scheduled train tests that commit, including after a driver restart; `--retry`
-  retests a saved candidate instead. A saved green accepted candidate still
-  releases its exact SHA even if newer notes have merged.
+  scheduled train tests that commit. A previously accepted green candidate
+  still releases its exact SHA even if newer notes have merged.
 - **Publication gates deployment.** The GitHub Release stays draft until the
   optional image push succeeds; a tag alone does not mean publication finished.
   Both local and remote trains save the exact candidate, image repository and

@@ -33,7 +33,7 @@
  * Each result is posted as a `local / <target>` commit status (shards as
  * `local / test (<shard>)`), marked as having run on a workstation.
  * The hosted deploy (ocmgr-internal) deploys a commit only when every target `all` runs is
- * green here, and `pnpm release:train` is what runs `all` on main a few times a
+ * green here, and the maintainer’s release train is what runs `all` on main a few times a
  * day and releases what passes.
  *
  * It refuses a dirty tree (a status must describe a commit), refuses a commit

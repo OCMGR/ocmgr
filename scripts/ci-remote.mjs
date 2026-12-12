@@ -21,12 +21,9 @@
  *   - this machine, whether detached or watched;
  *   - the remote only when this machine is busy and the remote is idle;
  *   - this machine when the remote cannot be reached.
- * Busy includes a live train driver, lock holder or queued ticket. Trains use
- * runRemote directly, with priority on the remote queue and a bounded startup
- * handshake; their driver and Fly deployment stay on the initiating Mac.
+ * Busy includes a live train driver, lock holder or queued ticket.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,14 +97,7 @@ console.log(JSON.stringify({ state: lockState().state, queued: queue().length, t
 }
 
 /** The shell script the remote runs: find or make the worktree, then run ci:local there. */
-export function remoteScript({
-  sha,
-  args,
-  machine,
-  train = false,
-  maxWait = 180,
-  attempt = randomUUID(),
-}) {
+export function remoteScript({ sha, args, machine }) {
   const run = `"$HOME"/${REMOTE_RUNS}/${sha}`;
   const script = [
     'set -e',
@@ -134,7 +124,7 @@ export function remoteScript({
     // credentials, or corepack offering to download pnpm.
     `exec env OCMGR_CI_MACHINE=${shq(machine)} GIT_TERMINAL_PROMPT=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 node scripts/ci-local.mjs ${args.map(shq).join(' ')}`,
   ].join('\n');
-  return train ? remoteTrainScript(script, maxWait, sha, attempt) : script;
+  return script;
 }
 
 /** The URL the remote's bare repository records as origin, for `gh` to name the repository. */
@@ -143,32 +133,13 @@ export function httpsUrl(url) {
   return ssh ? `https://github.com/${ssh[1]}.git` : url;
 }
 
-/**
- * Push the commit (and the refs a targeted run compares against) to `host`
- * and run `ci:local` there. Ordinary runs resolve to their exit code; trains
- * return 0 once go was sent (poll statuses/receipt for completion), null if
- * startup was not acknowledged (safe fallback), or 75 for an overlap. The train's startup
- * budget covers setup, push and ticket acknowledgement, not queued/running CI.
- */
-export async function runRemote(
-  {
-    host,
-    sha,
-    args,
-    base,
-    detach,
-    train = false,
-    maxWait = 180,
-    startTimeout = 60_000,
-    attempt = randomUUID(),
-  },
-  { run = spawnSync, start = spawn } = {},
-) {
-  const deadline = Date.now() + startTimeout;
-  const bounded = () => (train ? { timeout: Math.max(1, deadline - Date.now()) } : {});
+// Prepare the checkout and return the command to run. Callers that have a
+// startup budget pass an absolute deadline covering both Git and SSH.
+export function prepareRemote({ host, sha, args, base }, run = spawnSync, deadline) {
+  const bounded = () => (deadline ? { timeout: Math.max(1, deadline - Date.now()) } : {});
   const unavailable = (message) => {
     console.error(`ci:local: ${message}`);
-    return train ? null : 2;
+    return null;
   };
   const git = (gitArgs, opts = {}) =>
     run('git', gitArgs, {
@@ -188,7 +159,7 @@ export async function runRemote(
       ...bounded(),
     });
 
-  if (!train && base === 'origin/main' && git(['fetch', '-q', 'origin', 'main']).status !== 0)
+  if (!deadline && base === 'origin/main' && git(['fetch', '-q', 'origin', 'main']).status !== 0)
     console.error('ci:local: git fetch origin main failed; pushing the local origin/main');
   const baseSha =
     git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`]).stdout?.trim() || '';
@@ -220,20 +191,18 @@ export async function runRemote(
       `could not push ${sha.slice(0, 8)} to ${host}: ${pushed.error?.message || `git exited ${pushed.status}`}`,
     );
 
-  if (train && Date.now() >= deadline) return unavailable('remote startup exceeded 60 s');
+  if (deadline && Date.now() >= deadline) return unavailable('remote startup exceeded 60 s');
   const script = remoteScript({
     sha,
     args: remoteArgs(args, baseSha || base),
     machine: host,
-    train,
-    maxWait,
-    attempt,
   });
   console.log(`ci:local: running on ${host} in ~/${REMOTE_RUNS}/${sha.slice(0, 12)}…`);
-  // Ordinary foreground runs get a terminal. Trains use pipes for the startup
-  // acknowledgement only. The remote supervisor owns a separate session, log,
-  // guard and ticket; the Mac polls statuses after launch, without holding SSH.
-  const child = start(
+  return script;
+}
+
+export function startRemote(host, script, { tty, stdio }, start = spawn) {
+  return start(
     'ssh',
     [
       '-o',
@@ -244,13 +213,19 @@ export async function runRemote(
       'ServerAliveInterval=15',
       '-o',
       'ServerAliveCountMax=3',
-      ...(train || detach ? [] : ['-tt']),
+      ...(tty ? ['-tt'] : []),
       host,
       script,
     ],
-    { stdio: train ? ['pipe', 'pipe', 'inherit'] : 'inherit' },
+    { stdio },
   );
-  if (train) return waitForRemoteTrain(child, Math.max(1, deadline - Date.now()));
+}
+
+export async function runRemote(input, { run, start } = {}) {
+  const { host, detach } = input;
+  const script = prepareRemote(input, run);
+  if (!script) return 2;
+  const child = startRemote(host, script, { tty: !detach, stdio: 'inherit' }, start);
   const code = await new Promise((resolve) => {
     child.once('error', () => resolve(1));
     child.once('close', (status) => resolve(status ?? 1));
@@ -260,171 +235,4 @@ export async function runRemote(
       `ci:local: the run is on ${host}; read its log there, e.g. ssh ${host} 'tail -f ~/.ocmgr/ci-runs/<log>'`,
     );
   return code;
-}
-
-/** Distinguish startup failure from a CI failure; never retry accepted work locally. */
-export function waitForRemoteTrain(child, timeout) {
-  return new Promise((resolve) => {
-    let accepted = false;
-    let expired = false;
-    let output = '';
-    let finishTimer;
-    const timer = setTimeout(() => {
-      expired = true;
-      child.stdin.destroy();
-      child.kill('SIGTERM');
-      console.error('ci:local: remote startup timed out before accepting CI');
-      resolve(null);
-    }, timeout);
-    child.stdin.on('error', () => {});
-    child.stdout.on('data', (chunk) => {
-      process.stdout.write(chunk);
-      output = (output + chunk.toString()).slice(-4096);
-      if (!accepted && !expired && output.includes('OCMGR_TRAIN_READY\n')) {
-        accepted = true;
-        clearTimeout(timer);
-        // Without this acknowledgement the remote must never start CI, even
-        // if the connection timed out while its shell was still starting.
-        child.stdin.end('go\n');
-        // Once go may have arrived, connection loss is never safe fallback.
-        // Bound this SSH call too; the caller polls the durable remote receipt.
-        finishTimer = setTimeout(() => {
-          child.kill('SIGTERM');
-          resolve(0);
-        }, 10_000);
-      }
-    });
-    child.once('error', () => {
-      clearTimeout(timer);
-      clearTimeout(finishTimer);
-      resolve(accepted ? 0 : null);
-    });
-    child.once('close', (code) => {
-      clearTimeout(timer);
-      clearTimeout(finishTimer);
-      resolve(accepted ? 0 : code === 75 ? 75 : null);
-    });
-  });
-}
-
-/** Read one attempt's durable receipt and live ownership over a short SSH call. */
-export function remoteTrainState(host, sha, attempt, run = spawnSync) {
-  const source = `${readFileSync(join(ROOT, 'scripts/ci-lock.mjs'), 'utf8')}
-const guard = lockState(lockPath() + '.train');
-const held = lockState();
-const active = (guard.state === 'held' && guard.owner?.attempt === ${JSON.stringify(attempt)}) ||
-  (held.state === 'held' && held.owner?.sha === ${JSON.stringify(sha)} && held.owner?.attempt === ${JSON.stringify(attempt)}) ||
-  queue().some(t => t.attempt === ${JSON.stringify(attempt)});
-// Read the receipt after ownership: finishing writes it before releasing the guard.
-let receipt = null;
-try { receipt = JSON.parse(readFileSync(process.env.HOME + '/.ocmgr/ci-runs/train-' + ${JSON.stringify(sha)} + '-' + ${JSON.stringify(attempt)} + '.json', 'utf8')); } catch {}
-console.log(JSON.stringify({ receipt, active }));`;
-  const r = run(
-    'ssh',
-    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', host, 'node --input-type=module -'],
-    { input: source, encoding: 'utf8', timeout: 10_000 },
-  );
-  if (r.status !== 0) return null;
-  try {
-    return JSON.parse(r.stdout.trim().split('\n').at(-1));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The detached supervisor owns the guard and priority ticket before READY.
- * IPC carries only READY/go/accepted: losing it before go cancels startup;
- * losing it after go never signals CI. All output goes to a remote log.
- */
-function remoteTrainScript(script, maxWait, sha, attempt) {
-  const source = `${readFileSync(join(ROOT, 'scripts/ci-lock.mjs'), 'utf8')}
-const { spawn } = await import('node:child_process');
-const receiptFile = process.env.HOME + '/.ocmgr/ci-runs/train-${sha}-${attempt}.json';
-const record = phase => {
-  writeFileSync(receiptFile + '.tmp', JSON.stringify({ sha: ${JSON.stringify(sha)}, attempt: ${JSON.stringify(attempt)}, ...phase }));
-  renameSync(receiptFile + '.tmp', receiptFile);
-};
-// Listen immediately: a wrapper that dies before READY cannot orphan a waiter.
-const go = new Promise(resolve => {
-  const timer = setTimeout(() => resolve(false), 60_000);
-  process.once('message', message => { clearTimeout(timer); resolve(message === 'go'); });
-  process.once('disconnect', () => { clearTimeout(timer); resolve(false); });
-});
-if (trainActive()) process.exit(75);
-const guard = acquire({ targets: ['release:train'], sha: ${JSON.stringify(sha)}, attempt: ${JSON.stringify(attempt)} }, lockPath() + '.train');
-if (!guard.ok) process.exit(75);
-let ticket;
-let code = 2;
-try {
-  ticket = takeTicket({ targets: ['release:train'], sha: ${JSON.stringify(sha)}, attempt: ${JSON.stringify(attempt)}, cwd: process.env.HOME + '/${REMOTE_RUNS}/${sha}/' }, PRIORITY.train);
-  record({ phase: 'ready' });
-  process.send('ready', () => {});
-  if (await go) {
-    record({ phase: 'queued' });
-    if (process.connected) process.send('accepted', () => { if (process.connected) process.disconnect(); });
-    const deadline = Date.now() + ${maxWait} * 60_000;
-    code = 75;
-    while (lockState().state === 'held' || ahead(ticket.name).length) {
-      if (Date.now() >= deadline) break;
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-    if (lockState().state !== 'held' && !ahead(ticket.name).length) {
-      record({ phase: 'running' });
-      const child = spawn('sh', ['-c', ${JSON.stringify(script)}], {
-        stdio: 'inherit', detached: true,
-        env: { ...process.env, OCMGR_CI_TICKET: ticket.name, OCMGR_CI_PRIORITY: 'train', OCMGR_CI_TRAIN_ATTEMPT: ${JSON.stringify(attempt)} },
-      });
-      if (child.pid) guard.update({ step: child.pid });
-      code = await new Promise(resolve => {
-        child.once('error', () => resolve(2));
-        child.once('close', code => resolve(code ?? 1));
-      });
-    } else console.log('release:train: remote CI queue wait exceeded ${maxWait} min; skipping');
-  }
-} finally {
-  record({ phase: 'finished', code });
-  ticket?.release();
-  guard.release();
-}
-process.exit(code);
-`;
-  const wrapper = `
-const { spawn } = await import('node:child_process');
-const { mkdirSync, openSync, closeSync } = await import('node:fs');
-const dir = process.env.HOME + '/.ocmgr/ci-runs';
-mkdirSync(dir, { recursive: true });
-const log = dir + '/train-${sha}-${attempt}.log';
-const fd = openSync(log, 'a');
-const child = spawn(process.execPath, ['--input-type=module', '-e', ${JSON.stringify(source)}], {
-  detached: true, stdio: ['ignore', fd, fd, 'ipc'],
-});
-closeSync(fd);
-let sent = false;
-process.stdin.setEncoding('utf8');
-let input = '';
-process.stdin.on('data', chunk => {
-  input += chunk;
-  if (!sent && input.includes('\\n')) {
-    sent = input === 'go\\n';
-    if (sent && child.connected) child.send('go', () => {});
-    else process.exit(2);
-  }
-});
-process.stdin.on('end', () => { if (!sent && child.connected) child.disconnect(); });
-child.on('message', message => {
-  if (message === 'ready') console.log('OCMGR_TRAIN_READY');
-  if (message === 'accepted') {
-    console.log('release:train: detached remote CI; log ' + log);
-    child.unref();
-    process.exit(0);
-  }
-});
-child.once('error', () => process.exit(2));
-child.once('exit', code => {
-  if (code === 75) console.log('release:train: previous train is running or queued; skipping');
-  process.exit(code ?? 2);
-});
-`;
-  return `exec node --input-type=module -e ${shq(wrapper)}`;
 }

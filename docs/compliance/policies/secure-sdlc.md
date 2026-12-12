@@ -12,7 +12,7 @@ TODO(owner): Define who requests and verifies the independent review, acceptable
 
 Local gates: Docker-required tests, lint, typecheck, matcher harness with unchanged baseline, production audit at high/critical, and the image build. CI runs on a workstation, not GitHub Actions: pull requests merge on targeted checks, and full CI runs on main before every release (ADR 0055). The image, self-host and restore evidence runs are `pnpm ci:local evidence`, which the release train runs every 28 days.
 
-[local CI](../../../scripts/ci-local.mjs), [targeted selection](../../../scripts/ci-changed.mjs), [release train](../../../scripts/release-train.mjs), [matcher baseline](../../../fixtures/baseline.json), [CI gate tests](../../../test/ci-gates.test.ts), ADR 0028, ADR 0055.
+[local CI](../../../scripts/ci-local.mjs), [targeted selection](../../../scripts/ci-changed.mjs), [release publication](../../../scripts/release-version.mjs), [matcher baseline](../../../fixtures/baseline.json), [CI gate tests](../../../test/ci-gates.test.ts), ADR 0028, ADR 0055.
 
 ## Vulnerabilities and separation
 

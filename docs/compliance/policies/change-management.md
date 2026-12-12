@@ -16,4 +16,4 @@ TODO(owner): Define release approval, rollback ownership and how the one-approva
 
 ## Evidence
 
-[local CI](../../../scripts/ci-local.mjs), [release train](../../../scripts/release-train.mjs), [CI gate checks](../../../test/ci-gates.test.ts), ADR 0033, ADR 0055, [secure SDLC](secure-sdlc.md).
+[local CI](../../../scripts/ci-local.mjs), [release publication](../../../scripts/release-version.mjs), [CI gate checks](../../../test/ci-gates.test.ts), ADR 0033, ADR 0055, [secure SDLC](secure-sdlc.md).
