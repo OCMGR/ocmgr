@@ -65,6 +65,26 @@ describe.skipIf(databaseUrl() === null)('signing in with a magic link', () => {
     return cookies;
   }
 
+  it('does not extend the server expiry on use and rejects an expired session', async () => {
+    const headers = headersWith(await signIn('expiry@example.test'));
+    const person = await resolveSession(h.auth, headers);
+    if (!person) throw new Error('Expected a new session');
+    const row = eq(schema.authSession.id, person.sessionId);
+    const expiresAt = new Date(Date.now() + 60_000);
+    await h.auth.db.update(schema.authSession).set({ expiresAt }).where(row);
+    expect(await resolveSession(h.auth, headers)).toMatchObject({ sessionId: person.sessionId });
+    const [stored] = await h.auth.db
+      .select({ expiresAt: schema.authSession.expiresAt })
+      .from(schema.authSession)
+      .where(row);
+    expect(stored?.expiresAt).toEqual(expiresAt);
+    await h.auth.db
+      .update(schema.authSession)
+      .set({ expiresAt: new Date(0) })
+      .where(row);
+    expect(await resolveSession(h.auth, headers)).toBeNull();
+  });
+
   it.each(['owner', 'member', 'removed'] as const)(
     'requires the inviter to remain an owner at acceptance: %s',
     async (state) => {

@@ -75,7 +75,12 @@ it('removes auth-scoped workspace data as well as graph data on sign-out', async
   client.setQueryData(['auth', 'members', 'workspace'], [{ email: 'private@example.com' }]);
   client.setQueryData(['auth', 'invitations', 'workspace'], [{ email: 'invite@example.com' }]);
   client.setQueryData(['members'], ['private-member']);
-  client.setQueryData(SESSION_KEY, { signedIn: true });
+  const methods = { magicLink: true, github: false, slack: false };
+  client.setQueryData(SESSION_KEY, {
+    signedIn: true,
+    methods,
+    user: { email: 'private@example.com' },
+  });
   const { result } = renderHook(() => useSignOut(), { wrapper });
   await act(() => result.current.mutateAsync());
   expect(sessionStorage.getItem('ocmgr.review.pendingReason.ws-1')).toBeNull();
@@ -84,7 +89,7 @@ it('removes auth-scoped workspace data as well as graph data on sign-out', async
   expect(client.getQueryData(['auth', 'members', 'workspace'])).toBeUndefined();
   expect(client.getQueryData(['auth', 'invitations', 'workspace'])).toBeUndefined();
   expect(client.getQueryData(['members'])).toBeUndefined();
-  expect(client.getQueryData(SESSION_KEY)).toBeDefined();
+  expect(client.getQueryData(SESSION_KEY)).toEqual({ signedIn: false, methods });
 });
 
 it.each(['workspace', 'sign-out', 'same-session'] as const)(

@@ -12,7 +12,12 @@ it.each(['/auth/context', '/auth/oauth/connectors', '/auth/oauth/connectors/revo
   async (path) => {
     const getSession = vi.fn(async () => null);
     const handler = vi.fn(async () => new Response('ok'));
-    const auth = { api: { getSession }, handler, methods: {} } as unknown as OcmgrAuth;
+    const auth = {
+      api: { getSession },
+      handler,
+      methods: {},
+      publicUrl: 'https://ocmgr.example',
+    } as unknown as OcmgrAuth;
     const app = new Hono<ApiEnv>();
     app.onError((error, c) => {
       if ('rateLimited' in error) return c.json({ error: 'rate limited' }, 429);
@@ -27,7 +32,7 @@ it.each(['/auth/context', '/auth/oauth/connectors', '/auth/oauth/connectors/revo
     });
     const init = {
       method: path.endsWith('/revoke') ? 'POST' : 'GET',
-      headers: { cookie: 'test=1' },
+      headers: { cookie: 'test=1', origin: 'https://ocmgr.example' },
     };
     expect((await app.request(path, init)).status).not.toBe(429);
     expect((await app.request(path, init)).status).toBe(429);

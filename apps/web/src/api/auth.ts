@@ -1,4 +1,3 @@
-import type { WorkspaceRole } from '@ocmgr/core';
 /**
  * Signing in, from the browser's side.
  *
@@ -14,6 +13,8 @@ import type { WorkspaceRole } from '@ocmgr/core';
  * not read it if it tried.
  */
 
+import type { WorkspaceRole } from '@ocmgr/core';
+import { localCallback } from '../lib/href.js';
 import { workspaceFetch } from './browser-session.js';
 import { BASE_URL } from './client.js';
 
@@ -87,18 +88,19 @@ export class AuthError extends Error {
 
 export async function call<T>(path: string, body?: unknown): Promise<T> {
   const request = new Request(new URL(`auth${path}`, BASE_URL), {
+    cache: 'no-store',
+    mode: 'same-origin',
+    redirect: 'error',
     method: body === undefined ? 'GET' : 'POST',
     ...(body === undefined
       ? {}
       : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   });
-  const response = await (path === '/sign-out' ||
-  path === '/update-user' ||
-  path.startsWith('/oauth/connectors') ||
-  path.startsWith('/organization/') ||
-  path === '/two-factor/reset'
-    ? workspaceFetch(request)
-    : fetch(request));
+  // Only discovery and starting sign-in are independent of the displayed
+  // session. Account and factor operations inherit the same binding as /v1.
+  const publicRequest =
+    path === '/context' || path.startsWith('/sign-in/') || path.startsWith('/sso/lookup?');
+  const response = await (publicRequest ? fetch(request) : workspaceFetch(request));
   // A policy change during a factor challenge redirects the POST to the SSO
   // sign-in page. Fetch followed it in the background; navigate the browser too.
   if (response.redirected && (path.startsWith('/two-factor/') || path.startsWith('/passkey/'))) {
@@ -111,6 +113,7 @@ export async function call<T>(path: string, body?: unknown): Promise<T> {
       globalThis.location.assign(target.href);
       throw new AuthError(403, 'Sign in with your workspace SSO provider.', 'SSO_REQUIRED');
     }
+    throw new AuthError(502, 'Unexpected sign-in redirect.');
   }
   const text = await response.text();
   let parsed: unknown = null;
@@ -177,13 +180,14 @@ export const updateName = (name: string): Promise<unknown> => call('/update-user
  * membership list of somebody's community.
  */
 export const sendMagicLink = (email: string, callbackURL = '/'): Promise<{ status: boolean }> =>
-  call('/sign-in/magic-link', { email, callbackURL });
+  call('/sign-in/magic-link', { email, callbackURL: localCallback(callbackURL) });
 
 /** Start a social round trip; the caller sends the browser to `url`. */
 export const socialSignIn = (
   provider: 'github' | 'slack',
   callbackURL = '/',
-): Promise<{ url: string }> => call('/sign-in/social', { provider, callbackURL });
+): Promise<{ url: string }> =>
+  call('/sign-in/social', { provider, callbackURL: localCallback(callbackURL) });
 
 export const signOut = (): Promise<unknown> => call('/sign-out', {});
 
@@ -324,7 +328,8 @@ export const ssoLookupOptions = (domain: string) => ({
 });
 export const ssoSignInUrl = (providerId: string, callbackURL = '/'): string => {
   const url = new URL(`auth/sso/start?providerId=${encodeURIComponent(providerId)}`, BASE_URL);
-  if (callbackURL !== '/') url.searchParams.set('callbackURL', callbackURL);
+  const callback = localCallback(callbackURL);
+  if (callback !== '/') url.searchParams.set('callbackURL', callback);
   return url.toString();
 };
 

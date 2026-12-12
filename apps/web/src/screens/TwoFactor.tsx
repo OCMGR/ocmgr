@@ -2,14 +2,14 @@ import '@fontsource-variable/inter-tight';
 import '@fontsource-variable/parkinsans';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
-import { signOut, twoFactorStatus, verifyTwoFactor } from '../api/auth.js';
+import { twoFactorStatus, verifyTwoFactor } from '../api/auth.js';
 import {
   addPasskey,
   passkeysSupported,
   signInWithPasskey,
   verifyPasskeyFactor,
 } from '../api/passkeys.js';
-import { useSession } from '../api/session.js';
+import { useSession, useSignOut } from '../api/session.js';
 import { localCallback } from '../api/two-factor.js';
 import { inputClass } from '../ui/Field.js';
 import { ToastHost } from '../ui/Toast.js';
@@ -190,6 +190,7 @@ export function TwoFactorChallenge() {
 
 export function RequiredTwoFactor() {
   const session = useSession();
+  const signOut = useSignOut();
   const [codes, setCodes] = useState(false);
   const [method, setMethod] = useState<'authenticator' | null>(null);
   const [passkeyCodes, setPasskeyCodes] = useState<string[] | null>(null);
@@ -290,10 +291,8 @@ export function RequiredTwoFactor() {
         <button
           type="button"
           className="underline"
-          onClick={async () => {
-            await signOut();
-            globalThis.location.assign('/');
-          }}
+          disabled={signOut.isPending}
+          onClick={() => signOut.mutate(undefined, { onError: setError })}
         >
           Start again
         </button>

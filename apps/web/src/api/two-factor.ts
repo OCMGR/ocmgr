@@ -24,13 +24,4 @@ export function signInLabel(
             ? 'Social sign-in'
             : 'Unknown';
 }
-export function localCallback(value: string | null, fallback = '/') {
-  const origin = globalThis.location?.origin ?? 'http://localhost';
-  const safe = (candidate: string) => {
-    const url = URL.parse(candidate, origin);
-    return url?.origin === origin && !url.pathname.startsWith('//')
-      ? `${url.pathname}${url.search}${url.hash}`
-      : null;
-  };
-  return safe(value ?? fallback) ?? safe(fallback) ?? '/';
-}
+export { localCallback } from '../lib/href.js';

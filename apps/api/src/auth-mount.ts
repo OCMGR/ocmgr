@@ -30,7 +30,6 @@ import {
   mcpResource,
   memberRole,
   resetUserTwoFactor,
-  resolveSession,
   revokeConnector,
   SsoError,
   TWO_FACTOR_FRESH_MS,
@@ -38,11 +37,17 @@ import {
 } from '@ocmgr/auth';
 import { needsWorkspaceFactor, type TenantDb } from '@ocmgr/db';
 import { GrantTargets as GrantTargetsBody, ResetTwoFactorInput } from '@ocmgr/mcp';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { DEFAULT_MAX_BODY_BYTES, readBodyBytes, readJson } from './body.js';
 import { BROWSER_PAGE_STYLE, html, transportSecurity } from './browser-page.js';
 import { ApiError, badRequest, forbidden, unauthenticated } from './errors.js';
-import { type ApiEnv, crossSiteWrite, originOf } from './principal.js';
+import {
+  type ApiEnv,
+  browserSession,
+  crossSiteWrite,
+  originOf,
+  requireWorkspaceSession,
+} from './principal.js';
 import {
   anonymousBucket,
   RateLimiter,
@@ -301,6 +306,21 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
       if (!verdict.allowed)
         throw Object.assign(new Error('rate limit exceeded'), { rateLimited: verdict });
     }
+    // Protocol callbacks carry their own state, or authenticate independently
+    // of the browser. All other cookie mutations share the API's origin check,
+    // including new endpoints mounted by Better Auth plugins.
+    const path = c.req.path.replace(/\/+$/, '');
+    const protocol =
+      path === '/auth/scim/v2' ||
+      path.startsWith('/auth/scim/v2/') ||
+      /^\/auth\/oauth2\/(token|introspect|revoke|register|userinfo)$/.test(path) ||
+      /^\/auth\/sso\/saml2\/sp\/acs\/[^/]+$/.test(path);
+    if (!protocol && c.req.raw.headers.has('cookie')) {
+      if (c.req.raw.headers.has('authorization'))
+        throw forbidden('Use a signed-in browser session without an Authorization header.');
+      if (crossSiteWrite(c.req.raw.headers, c.req.method, auth.publicUrl))
+        throw forbidden('a session cookie cannot authorise a cross-site request');
+    }
     // Outpost gap: subscription delivery has no knowledge of revoked grants.
     // Capture memberships before leave/remove/delete can remove the last one.
     const changesAccess =
@@ -311,15 +331,14 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
         '/auth/organization/update-member-role',
         '/auth/oauth/connectors/revoke',
         '/auth/delete-user',
-      ].includes(c.req.path);
+      ].includes(path);
     const boundSessionRequest =
-      (c.req.path.startsWith('/auth/organization/') ||
-        c.req.path === '/auth/sign-out' ||
-        c.req.path === '/auth/update-user') &&
+      // Discovery has to see the new identity so a stale tab can recover.
+      !protocol &&
+      path !== '/auth/context' &&
       (c.req.raw.headers.has('x-ocmgr-user') || c.req.raw.headers.has('x-ocmgr-workspace'));
     const reconcile = changesAccess && options.reconcileSubscriptions !== undefined;
-    const session =
-      boundSessionRequest || reconcile ? await resolveSession(auth, c.req.raw.headers) : null;
+    const session = boundSessionRequest || reconcile ? await browserSession(c, auth) : null;
     if (boundSessionRequest) {
       if (!session) throw unauthenticated('this endpoint needs a session');
       requireExpectedSession(c.req.raw.headers, session);
@@ -344,7 +363,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
    * instance rather than of its configuration.
    */
   app.get('/auth/context', async (c) => {
-    const session = await resolveSession(auth, c.req.raw.headers);
+    const session = await browserSession(c, auth);
     if (session === null) {
       return c.json({ signedIn: false, methods: auth.methods } satisfies AuthContextBody);
     }
@@ -373,6 +392,12 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
     } satisfies AuthContextBody);
   });
 
+  async function connectorSession(c: Context<ApiEnv>) {
+    const session = await browserSession(c, auth);
+    if (!session) throw unauthenticated('this endpoint needs a session');
+    return requireWorkspaceSession(options.db, session);
+  }
+
   /**
    * The agents connected to the active workspace, for Settings.
    *
@@ -384,18 +409,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
    * agent's own access is revoked from the same screen.
    */
   app.get('/auth/oauth/connectors', async (c) => {
-    const session = await resolveSession(auth, c.req.raw.headers);
-    if (session === null) throw unauthenticated('this endpoint needs a session');
-    requireExpectedSession(c.req.raw.headers, session);
-    if (await needsWorkspaceFactor(options.db, session, session.workspaceId))
-      throw new ApiError('TWO_FACTOR_REQUIRED', 'Complete two-factor sign-in to continue.');
-    if (session.workspaceId === null || session.role === null) {
-      throw forbidden(`${session.email} is signed in but has no active workspace`);
-    }
-    // Every member's agents and email address: the same listing the workspace's
-    // "Require two-factor" withholds from `/auth/organization/list-members`.
-    if (await needsWorkspaceFactor(options.db, session, session.workspaceId))
-      throw new ApiError('TWO_FACTOR_REQUIRED', 'Complete two-factor sign-in to continue.');
+    const session = await connectorSession(c);
     const connectors = await listConnectors(auth, {
       publicUrl: options.publicUrl,
       workspaceId: session.workspaceId,
@@ -433,19 +447,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
    * button is only on the other person's screen.
    */
   app.post('/auth/oauth/connectors/revoke', async (c) => {
-    const session = await resolveSession(auth, c.req.raw.headers);
-    if (session === null) throw unauthenticated('this endpoint needs a session');
-    requireExpectedSession(c.req.raw.headers, session);
-    if (await needsWorkspaceFactor(options.db, session, session.workspaceId))
-      throw new ApiError('TWO_FACTOR_REQUIRED', 'Complete two-factor sign-in to continue.');
-    if (session.workspaceId === null || session.role === null) {
-      throw forbidden(`${session.email} is signed in but has no active workspace`);
-    }
-    if (crossSiteWrite(c.req.raw.headers, c.req.method, auth.publicUrl)) {
-      throw forbidden('a session cookie cannot authorise a cross-site request');
-    }
-    if (await needsWorkspaceFactor(options.db, session, session.workspaceId))
-      throw new ApiError('TWO_FACTOR_REQUIRED', 'Complete two-factor sign-in to continue.');
+    const session = await connectorSession(c);
     // A body that is not an object naming a client is the caller's request to
     // fix: 400 USAGE, like an empty or unparseable one. A 403
     // would send them to look for a permission they do not lack.
@@ -506,14 +508,9 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
 
   app.post('/auth/two-factor/reset', async (c) => {
     if (c.req.header('authorization')) throw forbidden('A human owner session is required.');
-    const session = await resolveSession(auth, c.req.raw.headers);
+    const session = await browserSession(c, auth);
     if (!session) throw unauthenticated('A human owner session is required.');
-    requireExpectedSession(c.req.raw.headers, session);
-    if (
-      session.role !== 'owner' ||
-      !session.workspaceId ||
-      crossSiteWrite(c.req.raw.headers, c.req.method, auth.publicUrl)
-    )
+    if (session.role !== 'owner' || !session.workspaceId)
       throw forbidden('A human owner session is required.');
     if (
       Date.now() - session.createdAt.getTime() >= TWO_FACTOR_FRESH_MS ||
@@ -593,11 +590,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
     }
     if (c.req.path === '/auth/sso/start' && ['GET', 'POST'].includes(c.req.method)) {
       const posting = c.req.method === 'POST';
-      if (
-        posting &&
-        (crossSiteWrite(c.req.raw.headers, c.req.method, auth.publicUrl) ||
-          ['cross-site', 'same-site'].includes(c.req.header('sec-fetch-site') ?? ''))
-      )
+      if (posting && crossSiteWrite(c.req.raw.headers, c.req.method, auth.publicUrl))
         throw forbidden('Start sign-in from this site.');
       const params = posting
         ? new URLSearchParams((await readBodyBytes(c, maxBody)).toString('utf8'))

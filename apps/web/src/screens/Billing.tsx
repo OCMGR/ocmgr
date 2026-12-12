@@ -31,6 +31,7 @@ import { BASE_URL } from '../api/client.js';
 import { useStats, useUsage, useWorkspaceSettings } from '../api/queries/workspace.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { activeWorkspace, useSession, useSwitchWorkspace } from '../api/session.js';
+import { webHref } from '../lib/href.js';
 import { dayMonthYear } from '../lib/language.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
 import { FamilyUsage } from '../ui/FamilyUsage.js';
@@ -73,23 +74,9 @@ async function billingUrl(what: 'checkout' | 'portal', tier: 'starter' | 'pro'):
   if (!response.ok || typeof body.url !== 'string') {
     throw new Error(body.error?.message ?? `That did not go through (${response.status}).`);
   }
-  /*
-   * The one string in this app that becomes a *navigation* rather than an
-   * `href`, and the only one that comes from outside the instance: it is
-   * whatever Polar put in `url`. `lib/href.ts` makes the same argument about
-   * links, and the same allowlist applies with `mailto:` taken out — there is
-   * no version of "pay for this" that is a scheme other than https.
-   */
-  let parsed: URL;
-  try {
-    parsed = new URL(body.url);
-  } catch {
-    throw new Error('That did not go through: the payment page could not be reached.');
-  }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('That did not go through: the payment page could not be reached.');
-  }
-  return parsed.href;
+  const href = webHref(body.url);
+  if (!href) throw new Error('That did not go through: the payment page could not be reached.');
+  return href;
 }
 
 /**

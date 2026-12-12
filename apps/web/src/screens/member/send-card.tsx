@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useDestinations, useSendableSubscriptions } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
+import { webHref } from '../../lib/href.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
@@ -45,7 +46,7 @@ export function agentSendToast(
   destinationId: string,
   result: { sent: boolean; attemptId?: string; sessionUrl?: string; reason?: string },
 ): ToastSpec {
-  const session = result.sessionUrl;
+  const session = webHref(result.sessionUrl);
   return result.sent
     ? {
         message: result.attemptId

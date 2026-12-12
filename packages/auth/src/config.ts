@@ -125,10 +125,8 @@ export const AUTH_BASE_PATH = '/auth';
 export const OAUTH_LOGIN_PATH = '/';
 export const OAUTH_CONSENT_PATH = '/consent';
 
-/** How long a signed-in browser stays signed in without being seen again. */
+/** Fixed lifetime. Reading the session must never extend a browser credential. */
 const SESSION_EXPIRY_SECONDS = 60 * 60 * 24 * 30;
-/** Refresh the expiry at most once a day, so a busy tab is not a write loop. */
-const SESSION_REFRESH_SECONDS = 60 * 60 * 24;
 /** A magic link is a credential in an inbox; it should not be one for long. */
 const MAGIC_LINK_EXPIRY_SECONDS = 60 * 15;
 /**
@@ -626,7 +624,19 @@ export function createAuth(options: CreateAuthOptions) {
     const ids = [active, target].filter(
       (id): id is string => typeof id === 'string' && isWorkspaceId(id),
     );
-    if (!ids.length) return;
+    // Check the target's live role before the plugin reads or changes another
+    // person's membership. Cancellation takes its target from the invitation.
+    const manageAccess = [
+      '/organization/invite-member',
+      '/organization/cancel-invitation',
+      '/organization/update-member-role',
+      '/organization/remove-member',
+    ].includes(ctx.path);
+    if (!ids.length) {
+      if (manageAccess)
+        throw new APIError('FORBIDDEN', { message: 'A workspace is required to manage access.' });
+      return;
+    }
     const memberships = await db
       .select({ id: authSchema.member.organizationId, role: authSchema.member.role })
       .from(authSchema.member)
@@ -636,6 +646,10 @@ export function createAuth(options: CreateAuthOptions) {
           inArray(authSchema.member.organizationId, ids),
         ),
       );
+    if (manageAccess && !memberships.some((m) => m.id === target && m.role === 'owner'))
+      throw new APIError('FORBIDDEN', {
+        message: 'Only a workspace owner can manage members and invitations.',
+      });
     const evidence = { ...human.session, twoFactorEnabled: human.user.twoFactorEnabled };
     for (const member of memberships) {
       // Nonmembers are rejected by Better Auth without disclosing workspace policy.
@@ -921,7 +935,8 @@ export function createAuth(options: CreateAuthOptions) {
     session: {
       additionalFields: TWO_FACTOR_SESSION_FIELDS,
       expiresIn: SESSION_EXPIRY_SECONDS,
-      updateAge: SESSION_REFRESH_SECONDS,
+      disableSessionRefresh: true,
+      cookieCache: { enabled: false },
     },
     /**
      * On, always, rather than "on when `NODE_ENV` says production".

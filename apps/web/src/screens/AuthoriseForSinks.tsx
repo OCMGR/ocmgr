@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { api, unwrap } from '../api/client.js';
+import { providerHref } from '../lib/href.js';
 import { Control } from '../ui/primitives.js';
 import { message } from './settings/shared.js';
 
@@ -27,10 +28,7 @@ export function AuthoriseForSinks({
           body: { scopes: 'sinks' },
         }),
       );
-      const next = new URL(result.human_url, window.location.origin);
-      if (!['https:', 'http:'].includes(next.protocol))
-        throw new Error('The authorization link is not a web address.');
-      return next.href;
+      return providerHref(result.human_url, 'connect');
     },
     onSuccess: (href) => window.location.assign(href),
   });

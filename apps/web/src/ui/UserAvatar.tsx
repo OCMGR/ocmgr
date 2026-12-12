@@ -25,7 +25,14 @@ export function UserAvatar({
   className?: string;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
-  const image = user?.image ?? null;
+  // Only the authenticated avatar route may receive an image request.
+  const photo = user?.image;
+  const image =
+    photo &&
+    /^\/auth\/avatar\/(?:[\w.!~*'()-]|%[a-f0-9]{2})+\?v=[a-f0-9]+$/i.test(photo) &&
+    new URL(photo, globalThis.location.origin).pathname === photo.split('?')[0]
+      ? photo
+      : null;
   const box =
     size === 28 ? 'size-7 text-cap' : size === 40 ? 'size-10 text-row' : 'size-14 text-fact';
   if (image !== null && failed !== image)

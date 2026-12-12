@@ -1,7 +1,7 @@
 /**
  * The same-site check for browser requests with ambient session cookies.
  *
- * `crossSiteWrite` reads `Origin`, then `Sec-Fetch-Site`. A browser can send
+ * `crossSiteWrite` checks both `Origin` and `Sec-Fetch-Site`. A browser can send
  * `Origin: null` on a same-origin form POST under `no-referrer`; null alone
  * proves nothing, so the check needs the other same-site proofs.
  *
@@ -68,6 +68,36 @@ describe.skipIf(databaseUrl() === null)('the same-site check on a session write'
       'sec-fetch-site': 'cross-site',
     });
     expect(res.status).toBe(403);
+  });
+
+  it('requires consistent origin evidence across browser settings and graph writes', async () => {
+    for (const path of [
+      '/v1/tags',
+      '/auth/sign-out',
+      '/auth/update-user',
+      '/auth/avatar',
+      '/auth/organization/set-active',
+      '/auth/passkey/delete-passkey',
+      '/auth/two-factor/enable',
+      '/auth/oauth/connectors/revoke',
+    ]) {
+      for (const headers of [
+        {},
+        { origin: PUBLIC_URL, 'sec-fetch-site': 'same-site' },
+        { origin: PUBLIC_URL, 'sec-fetch-site': 'cross-site' },
+        { origin: `${PUBLIC_URL}/path` },
+      ]) {
+        const response = await h.request(path, {
+          method: 'POST',
+          cookies: owner,
+          origin: null,
+          headers: { 'content-type': 'application/json', ...headers },
+          body: '{}',
+        });
+        expect(response.status, path).toBe(403);
+      }
+    }
+    expect(await h.json('/auth/context', { cookies: owner })).toMatchObject({ signedIn: true });
   });
 
   it('still refuses a write from another origin, and from a sibling subdomain', async () => {

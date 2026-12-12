@@ -32,7 +32,11 @@ import {
   type Workspace,
   type WorkspaceMember,
 } from './auth.js';
-import { notifySessionChange, setWorkspaceDestination } from './browser-session.js';
+import {
+  browserSessionChanged,
+  notifySessionChange,
+  setWorkspaceDestination,
+} from './browser-session.js';
 import { api, unwrap } from './client.js';
 import { clearSessionData, SESSION_KEY } from './session-cache.js';
 
@@ -61,14 +65,15 @@ export function useSignOut() {
   return useMutation({
     mutationFn: signOut,
     async onSuccess() {
-      // Everything that was about the workspace goes, rather than being marked
-      // stale: an invalidated query renders its old data while it refetches,
-      // and the old data here is the previous person's community. The session
-      // query is the exception, and it is *refetched* rather than invalidated
-      // so the shell has the new answer before it redraws.
-      clearSessionData(client);
+      // The server already revoked the cookie. Erase private context even if
+      // the next request fails, and cancel any older response still in flight.
+      await client.cancelQueries({ queryKey: SESSION_KEY, exact: true });
       notifySessionChange(client);
-      await client.refetchQueries({ queryKey: SESSION_KEY });
+      client.setQueryData<AuthContext>(SESSION_KEY, (context) =>
+        context ? { signedIn: false, methods: context.methods } : undefined,
+      );
+      // The installed browser session clears the cache on identity changes.
+      if (!browserSessionChanged(client)) clearSessionData(client);
     },
   });
 }

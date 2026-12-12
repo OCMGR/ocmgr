@@ -4,14 +4,14 @@ import { databaseUrl, freshDatabase } from '../../db/test/harness.js';
 import { createAuth, createAuthPool, type MagicLink } from '../src/config.js';
 
 it.skipIf(databaseUrl() === null)(
-  'keeps session cookies Secure when the configured HTTPS scheme uses uppercase',
+  'keeps HTTPS session cookies secure and host-only on a self-hosted origin with a custom port',
   async () => {
     const t = await freshDatabase();
     const pool = createAuthPool(t.url);
     const links: MagicLink[] = [];
     const auth = createAuth({
       pool,
-      publicUrl: 'HTTPS://ocmgr.test',
+      publicUrl: 'HTTPS://community.example.org:8443',
       secret: `test-secret-${randomUUID()}`,
       rateLimit: false,
       createWorkspace: async () => ({ id: randomUUID() }),
@@ -20,10 +20,16 @@ it.skipIf(databaseUrl() === null)(
     });
     try {
       const start = await auth.handler(
-        new Request('https://ocmgr.test/auth/sign-in/magic-link', {
+        new Request('https://community.example.org:8443/auth/sign-in/magic-link', {
           method: 'POST',
-          headers: { 'content-type': 'application/json', origin: 'https://ocmgr.test' },
-          body: JSON.stringify({ email: 'case@example.com', callbackURL: 'https://ocmgr.test/' }),
+          headers: {
+            'content-type': 'application/json',
+            origin: 'https://community.example.org:8443',
+          },
+          body: JSON.stringify({
+            email: 'case@example.com',
+            callbackURL: 'https://community.example.org:8443/',
+          }),
         }),
       );
       expect(start.status).toBe(200);
@@ -36,6 +42,10 @@ it.skipIf(databaseUrl() === null)(
         .getSetCookie()
         .find((cookie) => cookie.includes('ocmgr.session_token='));
       expect(session).toBeDefined();
+      expect(session).toMatch(/; HttpOnly(?:;|$)/i);
+      expect(session).toMatch(/; SameSite=Lax(?:;|$)/i);
+      expect(session).not.toMatch(/; Domain=/i);
+      expect(session).toMatch(/; Path=\/(?:;|$)/i);
       expect(session).toMatch(/; Secure(?:;|$)/i);
     } finally {
       await auth.close();

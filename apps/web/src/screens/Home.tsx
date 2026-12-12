@@ -20,6 +20,7 @@ import { useVerifyConnection } from '../api/sources.js';
 import { docsUrl } from '../lib/docs.js';
 import { errorCopy } from '../lib/error-copy.js';
 import { encodeFilter } from '../lib/filter-url.js';
+import { providerHref } from '../lib/href.js';
 import { sourceDisplayName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { QUIET_SEARCH } from '../lib/member-views.js';
@@ -634,8 +635,9 @@ function ConnectionAction({ id, slack = false }: { id: string; slack?: boolean }
       const result = unwrap(
         await api.POST('/v1/connections/{id}/connect', { params: { path: { id } }, body: {} }),
       );
-      setApprovalUrl(result.human_url);
-      window.open(result.human_url, '_blank', 'noopener,noreferrer');
+      const href = providerHref(result.human_url, 'connect');
+      setApprovalUrl(href);
+      window.open(href, '_blank', 'noopener,noreferrer');
       setAwaitingReturn(true);
       void client.invalidateQueries({ queryKey: ['digest'] });
     } catch (error) {

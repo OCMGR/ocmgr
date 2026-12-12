@@ -22,45 +22,89 @@
  *   URLs are only followed by the server's bounded image fetcher.
  */
 
-/** The only three schemes that may become an `href`. */
-const ALLOWED = new Set(['http:', 'https:', 'mailto:']);
+import { bindNavigation } from '../api/browser-session.js';
 
-/**
- * The URL, if it is safe to put in an `href`; otherwise `undefined`.
- *
- * Leading control characters and whitespace are stripped before parsing,
- * because browsers strip them too — `"javascript:alert(1)"` is a live
- * `javascript:` URL to a browser and a mystery string to a naive parser, and
- * matching the browser's own leniency is the point of doing this at all. The
- * same goes for case and for embedded tabs and newlines, which browsers remove
- * from URLs entirely ("java\nscript:").
- */
-export function safeHref(raw: string | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  // Written as a codepoint filter rather than a regular expression: a character
-  // class of literal control characters is exactly what the linter's
-  // no-control-characters-in-regex rule exists to catch, and it is right to —
-  // the class is unreadable and one stray byte off being wrong. This says what
-  // it removes: everything below the space, and DEL.
-  const trimmed = Array.from(raw)
-    .filter((ch) => {
-      const code = ch.codePointAt(0) ?? 0;
-      return code > 0x1f && code !== 0x7f;
-    })
-    .join('')
-    .trim();
-  if (trimmed === '') return undefined;
-  let parsed: URL;
-  try {
-    // A bare `example.com/x` has no scheme and is not a URL; it is also what a
-    // Slack "website" field usually contains. Assume https rather than refuse,
-    // which is what every browser address bar does with the same input.
-    parsed = new URL(/^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`);
-  } catch {
+/** Web destinations must be explicit. A provider response may also name
+ * a local path such as /connect/slack/start. Never infer a host from an ID. */
+export function webHref(raw: unknown, allowLocal = false): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const value = raw.trim();
+  if (
+    !value ||
+    /[\\<>]/.test(value) ||
+    Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  )
     return undefined;
+  const local = allowLocal && value.startsWith('/') && !value.startsWith('//');
+  if (!local && !/^https?:\/\/[^/]/i.test(value)) return undefined;
+  const url = URL.parse(value, local ? globalThis.location.origin : undefined);
+  if (!url || url.username || url.password || !['http:', 'https:'].includes(url.protocol))
+    return undefined;
+  return url.href;
+}
+
+/** Connector and gateway authorization always starts on the instance. The
+ * server binds the attempt to the session before redirecting to the vendor. */
+export function connectionHref(raw: unknown): string | undefined {
+  const href = webHref(raw, true);
+  if (!href) return undefined;
+  const url = new URL(href);
+  if (
+    url.origin !== globalThis.location.origin ||
+    !/^\/connect\/(?:[a-z0-9-]|%3a|:)+\/start$/i.test(url.pathname)
+  )
+    return undefined;
+  bindNavigation(url);
+  return url.href;
+}
+
+const SOCIAL_ENDPOINTS = {
+  github: 'https://github.com/login/oauth/authorize',
+  slack: 'https://slack.com/openid/connect/authorize',
+};
+
+/** The caller displays a retryable error if a response names another destination. */
+export function providerHref(
+  raw: unknown,
+  purpose: 'connect' | 'sso' | 'github' | 'slack',
+): string {
+  const href = purpose === 'connect' ? connectionHref(raw) : webHref(raw, purpose === 'sso');
+  if (href) {
+    const url = new URL(href);
+    if (purpose === 'connect') return href;
+    const endpoint =
+      purpose === 'sso'
+        ? `${globalThis.location.origin}/auth/sso/start`
+        : SOCIAL_ENDPOINTS[purpose];
+    if (url.origin + url.pathname === endpoint) return href;
   }
-  if (!ALLOWED.has(parsed.protocol)) return undefined;
-  return parsed.href;
+  throw new Error('The provider returned an invalid authorization URL.');
+}
+
+/** Return only an absolute local path. Re-check after URL dot-segment
+ * normalization, since the result will be parsed again by location.assign. */
+export function localCallback(value: string | null, fallback = '/') {
+  const safe = (candidate: string) => {
+    const href = webHref(candidate, true);
+    if (!href) return null;
+    const url = new URL(href);
+    if (
+      url.origin !== globalThis.location.origin ||
+      /^\/(?:\/|%(?:25)*(?:2f|5c)|l\/)/i.test(url.pathname)
+    )
+      return null;
+    return url.pathname + url.search + url.hash;
+  };
+  return (value && safe(value)) || safe(fallback) || '/';
+}
+
+/** Profiles can also contain mailto links and bare websites such as example.com. */
+export function safeHref(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const value = raw.trim();
+  if (/^mailto:/i.test(value)) return URL.parse(value)?.href;
+  if (!value || /^[/?#]/.test(value)) return undefined;
+  return webHref(/^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`);
 }
 
 /**
@@ -105,11 +149,5 @@ export function profileText(value: unknown): string {
 
 /** Activity refs may be repo names or opaque IDs, never inferred hostnames. */
 export function activityHref(event: { url?: string; ref?: string }): string | undefined {
-  for (const candidate of [event.url, event.ref]) {
-    if (candidate && /^https?:\/\//i.test(candidate.trim())) {
-      const href = safeHref(candidate);
-      if (href) return href;
-    }
-  }
-  return undefined;
+  return webHref(event.url) ?? webHref(event.ref);
 }

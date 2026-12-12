@@ -5,7 +5,7 @@ import type { Member } from '../../api/client.js';
 import { api, unwrap } from '../../api/client.js';
 import { type SourceKind, useActivityFeed, useDeliveriesFor } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
-import { safeHref } from '../../lib/href.js';
+import { activityHref, webHref } from '../../lib/href.js';
 import { sourceName } from '../../lib/language.js';
 import { ViaTag } from '../../ui/LinkVia.js';
 import { cx } from '../../ui/primitives.js';
@@ -176,14 +176,14 @@ export function Contributions({ member }: { member: Member }) {
             <span className="text-fine text-muted">· {rows.length}</span>
           </h3>
           {rows.map((event) => {
-            const href = safeHref(event.url ?? event.ref);
+            const href = activityHref(event);
             const title =
               event.title ||
               (/reply|comment|answer/.test(event.type) ? 'In a thread' : 'Untitled thread');
             const sent = deliveries.data.deliveries.filter(
               (d) => d.activityId === event.id && d.status === 'sent',
             );
-            const place = safeHref(event.ref)
+            const place = webHref(event.ref)
               ? sourceName(event.source)
               : [sourceName(event.source), event.ref].filter(Boolean).join(' · ');
             return (

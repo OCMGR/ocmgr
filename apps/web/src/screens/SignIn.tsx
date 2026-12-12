@@ -14,6 +14,7 @@
  * 3. **It does not offer an API key.** A credential pasted into a text field
  *    on a shared laptop outlives every sign-out there is.
  */
+import { providerHref } from '../lib/href.js';
 import '@fontsource-variable/inter-tight';
 import '@fontsource-variable/parkinsans';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -120,7 +121,7 @@ export function SignIn({ note, next = '/' }: { note?: string; next?: string } = 
     mutationFn: async (provider: 'github' | 'slack') => {
       const { url } = await socialSignIn(provider, next);
       // A full navigation, not a router push: the vendor's page is not ours.
-      globalThis.location.assign(url);
+      globalThis.location.assign(providerHref(url, provider));
     },
   });
 
@@ -405,11 +406,9 @@ export function SignIn({ note, next = '/' }: { note?: string; next?: string } = 
                   </p>
                 </>
               ) : (
-                <>
-                  <p>
-                    New to Datum? <a href="https://ocmgr.com/#waitlist">Join the waitlist ↗</a>
-                  </p>
-                </>
+                <p>
+                  New to Datum? <a href="https://ocmgr.com/#waitlist">Join the waitlist ↗</a>
+                </p>
               )}
             </div>
           </div>
