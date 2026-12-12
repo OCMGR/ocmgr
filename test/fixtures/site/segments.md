@@ -86,8 +86,7 @@ optionally.
 Both `types` and `channel` are compared with case folded on both sides. They
 are closed vocabularies the connectors write — every shipped one emits its
 types in lower case — and two clauses of one `where` disagreeing about case is
-a filter somebody finds by writing it, saving it, and watching it match nobody
-.
+a filter somebody finds by writing it, saving it, and watching it match nobody.
 
 `needs_reply` is the Activity feed's marker as a filter, with one half
 deliberately missing: the feed excludes the team, and here the member *is* the
@@ -236,4 +235,4 @@ is no honest way to put one in a query string. It needs the `read` scope, like
 every other read, and the billing gate agrees: it takes the route's scope off
 the same table `/v1` mounts itself from rather than off the HTTP method, so on a
 hosted workspace whose plan has lapsed a preview keeps answering while the
-writes beside it are `402` (ADR 0018 — reads never stop).
+writes beside it are `402`. Reads remain available.

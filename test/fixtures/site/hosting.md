@@ -226,8 +226,7 @@ audit UUID or a request alone does not satisfy this gate.
 Preserve a restricted reconciliation ledger alongside `erasures.csv`, before
 losing access to the newer database. For each erased account, resolve the
 audit's identity UUIDs there to `identities.external_id` and its connection.
-Record the workspace, connector selector and the **source namespace** defined
-by ADR 0016: the global namespace, or the canonical instance keys, or the
+Record the workspace, connector selector and the **source namespace**. Use the global namespace, or the canonical instance keys, or the
 original connection UUID where no instance keys exist. Preserve only those
 scope keys, never a whole connection config or credentials. Include the
 external id even when the restored graph has no corresponding identity; UUIDs

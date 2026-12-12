@@ -171,9 +171,7 @@ requires a `src/reserved.js` its own tarball omits, `piece-amazon-s3@0.6.1`
 throws on load — because those were the newest releases of each package with no
 runtime dependencies, and `installPiece` refused a piece that had any. The rule
 was the problem rather than the packages: it chose broken code over working code
-with an MIT package beside it. Pieces may now carry reviewed dependencies
-(ADR 0028's 2026-09-14
-amendment), so all five mappings are pinned to a release that loads and all five
+with an MIT package beside it. Pieces may now carry reviewed dependencies, so all five mappings are pinned to a release that loads and all five
 carry an `integrity`.
 
 ## Pinned pieces
@@ -220,9 +218,7 @@ package the install puts on disk and refuses anything the allow-list does not
 cover and no mapping names; `--ignore-scripts` applies to dependencies exactly
 as it does to the piece; and the receipt's SHA-256 is over the whole installed
 tree, so the pin above (which is the piece's published archive) is not the only
-thing watching those bytes. ADR 0028's
-2026-09-14 amendment has the argument: the sandbox is the isolation boundary,
-not the dependency count.
+thing watching those bytes. The sandbox isolates each package.
 
 `SinkHeader.integrity` is the digest the code checks and this table is where a
 person reads it; `packages/connectors/catalogue/test/sinks-mappings.test.ts`

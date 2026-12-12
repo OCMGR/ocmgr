@@ -537,8 +537,7 @@ status, so it allows that recovery window and still exits after 60 seconds of
 check. None is removed: recovery does not cover a hung health server, proxy
 failure, migration connectivity or every permanently failed worker. Under
 `allow` there is still no outer watchdog, so monitor failures and restart a
-persistently failing process when needed; budget exhaustion does not stop retries. No running Fly configuration is changed by
-this repository update; the owner chooses when to apply this default.
+persistently failing process when needed; budget exhaustion does not stop retries.
 
 ### Coordinated tenant case cutover
 
