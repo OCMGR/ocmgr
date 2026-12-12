@@ -15,6 +15,7 @@ export const STATISTICS_SQL = {
   archivePending: `select count(*)::float8 as pending
     from pg_ls_archive_statusdir() where name like '%.ready'`,
   archiver: `select current_setting('archive_mode') <> 'off' as enabled,
+    pg_is_in_recovery() as recovery,
     extract(epoch from now() - last_archived_time)::float8 as lag,
     failed_count::float8 as failed,
     extract(epoch from last_archived_time)::float8 as archived_time,

@@ -74,10 +74,11 @@ export function failuresSinceSuccess(
   sample: ArchiverSample,
   previous: ArchiveSuccessBaseline | undefined,
 ): { value: number | undefined; baseline: ArchiveSuccessBaseline | undefined } {
-  if (!sample.enabled) return { value: undefined, baseline: undefined };
-  const failing =
-    sample.failedTime != null &&
-    (sample.archivedTime == null || sample.failedTime > sample.archivedTime);
+  // A reset erases the last success along with the counters. Failures before
+  // that reset cannot be reconstructed, even when failed_count is now zero.
+  if (!sample.enabled || sample.archivedTime == null)
+    return { value: undefined, baseline: undefined };
+  const failing = sample.failedTime != null && sample.failedTime >= sample.archivedTime;
   const baseline: ArchiveSuccessBaseline = {
     failed: sample.failed,
     archivedTime: sample.archivedTime,
@@ -85,8 +86,6 @@ export function failuresSinceSuccess(
     start: sample.start,
   };
   if (!failing) return { value: 0, baseline };
-  // Nothing archived since the counters began: every counted failure is since.
-  if (sample.archivedTime == null) return { value: sample.failed, baseline: undefined };
   if (
     previous &&
     previous.archivedTime === sample.archivedTime &&

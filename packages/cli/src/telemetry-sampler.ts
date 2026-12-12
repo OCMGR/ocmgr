@@ -116,6 +116,11 @@ export function createTelemetrySampler(
     values.set(name, read);
   };
   const set = (name: MetricName, rows: Observation[]) => observe(name, () => rows);
+  // Restore/RPO samples must not stay reassuringly low if the sampler stalls.
+  const setStorageSample = (name: MetricName, rows: Observation[]) => {
+    const sampledAt = now();
+    observe(name, () => (now() - sampledAt < 2 * STORAGE_SAMPLE_INTERVAL_MS ? rows : []));
+  };
   const gauge = (name: MetricName, value: number) => set(name, [{ value }]);
   const attempt = async (kind: string, run: () => Promise<void>, optional = false) => {
     if (stopped) return;
@@ -137,6 +142,11 @@ export function createTelemetrySampler(
     if (dbGaugesEnabled && catalogUrl) {
       if (now() - baseBackupSampledAt >= BASE_BACKUP_SAMPLE_INTERVAL_MS) {
         baseBackupSampledAt = now();
+        // Unlike backup age, a projection needs a currently confirmed base.
+        // A failed/partial refresh may mean that the old backup was removed.
+        baseLsn = undefined;
+        set('datum.db.restore.wal_bytes', []);
+        set('datum.db.restore.replay_projected', []);
         await attempt('baseBackup', async () => {
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(), 10_000);
@@ -154,7 +164,7 @@ export function createTelemetrySampler(
                 { value: Math.max(0, (wallNow() - endTime) / 1000) },
               ]);
             if (snapshot.newest !== undefined) newestBackup = snapshot.newest;
-            if (endTime !== undefined) baseLsn = snapshot.beginLsn;
+            if (!snapshot.partial && endTime !== undefined) baseLsn = snapshot.beginLsn;
             if (snapshot.partial) partial.add('baseBackup');
           } finally {
             clearTimeout(timeout);
@@ -346,8 +356,10 @@ export function createTelemetrySampler(
       await attempt(
         'archiver',
         async () => {
+          set('datum.db.archive_failures_since_success', []);
           const { rows } = await statistics<{
             enabled: boolean;
+            recovery: boolean;
             lag: number | null;
             failed: number;
             archived_time: number | null;
@@ -385,7 +397,7 @@ export function createTelemetrySampler(
           // The RPO signal beside archive_lag: failures since the archiver last succeeded.
           const since = failuresSinceSuccess(
             {
-              enabled: row.enabled,
+              enabled: row.enabled && row.recovery === false,
               failed: Number(row.failed),
               archivedTime: row.archived_time == null ? null : Number(row.archived_time),
               failedTime: row.failed_time == null ? null : Number(row.failed_time),
@@ -395,7 +407,7 @@ export function createTelemetrySampler(
             archiveBaseline,
           );
           archiveBaseline = since.baseline;
-          set(
+          setStorageSample(
             'datum.db.archive_failures_since_success',
             since.value === undefined ? [] : [{ value: since.value }],
           );
@@ -406,13 +418,18 @@ export function createTelemetrySampler(
         await attempt(
           'restore',
           async () => {
+            set('datum.db.restore.wal_bytes', []);
+            set('datum.db.restore.replay_projected', []);
             // WAL a point-in-time restore would replay right now, and how long at the
             // configured rate. Unknown (absent) without a base LSN or on a standby.
             const { rows } = await statistics<{ lsn: string | null }>(STATISTICS_SQL.walPosition);
             if (!rows[0]) return;
             const bytes = walBytesSince(parseLsn(rows[0].lsn), baseLsn);
-            set('datum.db.restore.wal_bytes', bytes === undefined ? [] : [{ value: bytes }]);
-            set(
+            setStorageSample(
+              'datum.db.restore.wal_bytes',
+              bytes === undefined ? [] : [{ value: bytes }],
+            );
+            setStorageSample(
               'datum.db.restore.replay_projected',
               bytes === undefined ? [] : [{ value: projectedReplaySeconds(bytes, replayRate) }],
             );

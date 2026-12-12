@@ -6,7 +6,7 @@ import {
   STATISTICS_SQL,
 } from '@ocmgr/telemetry';
 import { expect, it, vi } from 'vitest';
-import { parseBackupInfo } from '../../../packages/cli/src/barman-catalog.js';
+import { parseBackupInfo, readBarmanCatalog } from '../../../packages/cli/src/barman-catalog.js';
 import type { S3Target, SendOptions } from '../../../packages/cli/src/commands/backup-s3.js';
 import { EnvSchema } from '../../../packages/cli/src/doctor/env.js';
 import {
@@ -18,6 +18,7 @@ import {
   walReplayRate,
 } from '../../../packages/cli/src/restore-projection.js';
 import {
+  BASE_BACKUP_SAMPLE_INTERVAL_MS,
   createTelemetrySampler,
   STORAGE_SAMPLE_INTERVAL_MS,
 } from '../../../packages/cli/src/telemetry-sampler.js';
@@ -69,7 +70,8 @@ it('validates the replay rate in doctor', () => {
   const field = EnvSchema.shape.OCMGR_WAL_REPLAY_BYTES_PER_SECOND;
   for (const value of [undefined, '13316915', '1'])
     expect(field.safeParse(value).success).toBe(true);
-  for (const value of ['0', '-5', 'fast']) expect(field.safeParse(value).success).toBe(false);
+  for (const value of ['0', '-5', 'fast', 'Infinity', 'NaN'])
+    expect(field.safeParse(value).success).toBe(false);
 });
 
 it('counts failures since the last success, and is unknown without a baseline', () => {
@@ -129,15 +131,33 @@ it('counts failures since the last success, and is unknown without a baseline', 
       healthy,
     ).value,
   ).toBeUndefined();
-  // Nothing archived since the counters began: every counted failure is since the last success.
+  // A reset clears the last success and loses any failures preceding the reset.
   expect(
     failuresSinceSuccess({ ...base, failed: 6, archivedTime: null, failedTime: 200 }, undefined)
       .value,
-  ).toBe(6);
+  ).toBeUndefined();
   expect(
     failuresSinceSuccess({ ...base, failed: 0, archivedTime: null, failedTime: null }, undefined)
       .value,
+  ).toBeUndefined();
+  expect(
+    failuresSinceSuccess(
+      { ...base, reset: 9, failed: 0, archivedTime: null, failedTime: null },
+      healthy,
+    ),
+  ).toEqual({ value: undefined, baseline: undefined });
+  // Once a success is observed in the new epoch, zero is known again.
+  expect(
+    failuresSinceSuccess(
+      { ...base, reset: 9, failed: 0, archivedTime: 300, failedTime: null },
+      healthy,
+    ).value,
   ).toBe(0);
+  // Equal timestamps do not establish that the success followed the failure.
+  expect(
+    failuresSinceSuccess({ ...base, failed: 3, archivedTime: 100, failedTime: 100 }, undefined)
+      .value,
+  ).toBeUndefined();
   // Archiving off is unknown, not zero.
   const off = failuresSinceSuccess(
     { ...base, enabled: false, failed: 0, archivedTime: null, failedTime: null },
@@ -181,6 +201,8 @@ function harness(env: NodeJS.ProcessEnv, info: string) {
   const state = {
     lsn: '16/B4000028' as string | null,
     recovery: false,
+    refused: new Set<string>(),
+    missing: new Set<string>(),
     archive: {
       enabled: true,
       lag: 30 as number | null,
@@ -192,12 +214,15 @@ function harness(env: NodeJS.ProcessEnv, info: string) {
     },
   };
   const query = vi.fn(async (text: string) => {
+    if (state.refused.has(text)) throw new Error('statistics unavailable');
+    if (state.missing.has(text)) return { rows: [] };
     let rows: unknown[] = [];
     if (text === STATISTICS_SQL.permission) rows = [{ readable: true }];
     else if (text === STATISTICS_SQL.recovery) rows = [{ recovery: state.recovery }];
     else if (text === STATISTICS_SQL.walPosition)
       rows = [{ lsn: state.recovery ? null : state.lsn }];
-    else if (text === STATISTICS_SQL.archiver) rows = [{ ...state.archive }];
+    else if (text === STATISTICS_SQL.archiver)
+      rows = [{ ...state.archive, recovery: state.recovery }];
     return { rows: rows as never[] };
   });
   const ops = {
@@ -218,6 +243,7 @@ function harness(env: NodeJS.ProcessEnv, info: string) {
     sampler,
     state,
     query,
+    request,
     read: (name: MetricName) => gauges.get(name)?.(),
     advance(ms: number) {
       clock += ms;
@@ -258,6 +284,7 @@ it('publishes WAL since the newest DONE base and its projected replay', async ()
     await h.sampler.tick();
     expect(h.read('datum.db.restore.wal_bytes')).toEqual([]);
     expect(h.read('datum.db.restore.replay_projected')).toEqual([]);
+    expect(h.read('datum.db.archive_failures_since_success')).toEqual([]);
 
     // Archiving switched off: RPO gauges are unknown, not zero.
     h.state.recovery = false;
@@ -293,5 +320,109 @@ it('leaves restore gauges absent with no catalog, no begin LSN or DB gauges off'
     } finally {
       h.close();
     }
+  }
+});
+
+const restoreMetrics = ['datum.db.restore.wal_bytes', 'datum.db.restore.replay_projected'] as const;
+const newMetrics = [...restoreMetrics, 'datum.db.archive_failures_since_success'] as const;
+
+it.each(['refused', 'missing'] as const)(
+  'drops previous restore and failure values when statistics are %s',
+  async (failure) => {
+    const h = harness({ OCMGR_BARMAN_CATALOG_URL: url }, doneInfo);
+    try {
+      await h.sampler.tick();
+      for (const name of newMetrics) expect(h.read(name)).toEqual([{ value: 0 }]);
+      h.state[failure].add(STATISTICS_SQL.walPosition);
+      h.state[failure].add(STATISTICS_SQL.archiver);
+      h.advance(STORAGE_SAMPLE_INTERVAL_MS);
+      await h.sampler.tick();
+      for (const name of newMetrics) expect(h.read(name)).toEqual([]);
+      h.state[failure].clear();
+      h.advance(STORAGE_SAMPLE_INTERVAL_MS);
+      await h.sampler.tick();
+      for (const name of newMetrics) expect(h.read(name)).toEqual([{ value: 0 }]);
+    } finally {
+      h.close();
+    }
+  },
+);
+
+it('expires restore and failure values on collection if sampling stalls', async () => {
+  const h = harness({ OCMGR_BARMAN_CATALOG_URL: url }, doneInfo);
+  try {
+    await h.sampler.tick();
+    h.advance(2 * STORAGE_SAMPLE_INTERVAL_MS - 1);
+    for (const name of newMetrics) expect(h.read(name)).toEqual([{ value: 0 }]);
+    h.advance(1);
+    for (const name of newMetrics) expect(h.read(name)).toEqual([]);
+  } finally {
+    h.close();
+  }
+});
+
+const prefixes = (ids: string[]) =>
+  `<ListBucketResult><IsTruncated>false</IsTruncated>${ids.map((id) => `<CommonPrefixes><Prefix>archive/base/${id}/</Prefix></CommonPrefixes>`).join('')}</ListBucketResult>`;
+
+it.each(['denied', 'empty', 'incomplete', 'missing LSN', 'unreadable newer backup'])(
+  'invalidates a previously confirmed restore base after a %s catalogue refresh',
+  async (failure) => {
+    const h = harness({ OCMGR_BARMAN_CATALOG_URL: url }, doneInfo);
+    try {
+      await h.sampler.tick();
+      for (const name of restoreMetrics) expect(h.read(name)).toEqual([{ value: 0 }]);
+      h.request.mockImplementation(async (_target, options) => {
+        if (failure === 'denied') return response('AccessDenied', 403);
+        if (!options.key)
+          return response(prefixes(failure === 'empty' ? [] : [doneId, '20261209T150000']));
+        if (options.key.includes(doneId)) return response(doneInfo);
+        if (failure === 'incomplete') return response('status=DONE\nbegin_xlog=16/B5000028');
+        if (failure === 'missing LSN')
+          return response('status=DONE\nend_time=2026-12-09 15:20:00+00:00');
+        return response('AccessDenied', 403);
+      });
+      h.advance(BASE_BACKUP_SAMPLE_INTERVAL_MS);
+      await h.sampler.tick();
+      for (const name of restoreMetrics) expect(h.read(name)).toEqual([]);
+      // A later WAL read must not reuse the old base either.
+      h.advance(STORAGE_SAMPLE_INTERVAL_MS);
+      await h.sampler.tick();
+      for (const name of restoreMetrics) expect(h.read(name)).toEqual([]);
+      h.request.mockImplementation(catalog(doneInfo));
+      h.advance(BASE_BACKUP_SAMPLE_INTERVAL_MS);
+      await h.sampler.tick();
+      for (const name of restoreMetrics) expect(h.read(name)).toEqual([{ value: 0 }]);
+    } finally {
+      h.close();
+    }
+  },
+);
+
+it('uses the newest DONE begin_xlog beneath a failed backup, never an older base LSN', async () => {
+  const ids = ['20261207T150000', doneId, '20261209T150000'];
+  const bodies = new Map([
+    [ids[0], doneInfo.replace('16/B4000028', '16/A4000028')],
+    [doneId, doneInfo],
+    [ids[2], 'status=FAILED'],
+  ]);
+  const request = vi.fn(async (_target: S3Target, options: SendOptions) =>
+    response(options.key ? (bodies.get(options.key.split('/').at(-2)) ?? '') : prefixes(ids)),
+  );
+  const read = () => readBarmanCatalog(url, new AbortController().signal, request);
+  expect((await read()).beginLsn).toBe(parseLsn('16/B4000028'));
+  bodies.set(doneId, doneInfo.replace("begin_xlog='16/B4000028'", 'begin_xlog=None'));
+  expect((await read()).beginLsn).toBeUndefined();
+});
+
+it('bounds the WAL and archiver reads with the statistics statement timeout', async () => {
+  const h = harness({ OCMGR_BARMAN_CATALOG_URL: url }, doneInfo);
+  try {
+    await h.sampler.tick();
+    const calls = h.query.mock.calls.map(([text]) => text);
+    for (const sql of [STATISTICS_SQL.walPosition, STATISTICS_SQL.archiver])
+      expect(calls[calls.indexOf(sql) - 1]).toBe("set local statement_timeout = '2s'");
+    expect(STATISTICS_SQL.archiver).toContain('pg_is_in_recovery() as recovery');
+  } finally {
+    h.close();
   }
 });
