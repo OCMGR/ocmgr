@@ -242,6 +242,8 @@ it.each(['member', 'organisation-shared', 'organisation-only'])(
     );
     const mounted =
       subject === 'member' ? undefined : mountAt('/organisations/domain%3Alattice.dev?tab=about');
+    // Populate the cache only after the session has selected its workspace.
+    if (mounted) await screen.findByRole('button', { name: 'More details' });
     const { client, wrapper } = queryContext(mounted?.queryClient);
     client.setQueryDefaults(['segment-fields'], { gcTime: Infinity });
     const before = renderHook(useSegmentFields, { wrapper });
