@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { bodyOf, recorded, reset, SEGMENTS, server } from './server.js';
+import { bodyOf, recorded, reset, SEGMENTS, server, setAuth, WORKSPACES } from './server.js';
 
 beforeEach(() => {
   reset();
@@ -112,7 +112,7 @@ describe('PR 99 segment review regressions', () => {
 
   it('honours saved columns and persists picker changes with Status always visible', async () => {
     localStorage.setItem(
-      'ocmgr.columns.segment-members',
+      'ocmgr.columns.segment-members.["user-1","ws-1"]',
       JSON.stringify(['organisation', 'activity']),
     );
     const { user, unmount } = mountAt('/segments?open=seg-1');
@@ -146,6 +146,21 @@ describe('PR 99 segment review regressions', () => {
     await screen.findByRole('button', { name: /^Status for / });
     expect(screen.queryByRole('columnheader', { name: 'Tags' })).toBeNull();
     expect(screen.getByRole('columnheader', { name: 'Activity · 12 weeks' })).toBeVisible();
+  });
+
+  it('ignores columns from another workspace, another person and the old shared key', async () => {
+    const key = 'ocmgr.columns.segment-members';
+    localStorage.setItem(key, '["activity"]');
+    localStorage.setItem(`${key}.["user-1","ws-1"]`, '["lastSeen"]');
+    localStorage.setItem(`${key}.["user-2","ws-2"]`, '["organisation"]');
+    setAuth({ activeWorkspaceId: 'ws-2', workspaces: WORKSPACES });
+    mountAt('/segments?open=seg-1');
+    await screen.findByRole('button', { name: /^Status for / });
+    for (const name of ['Activity · 12 weeks', 'Last seen', 'Organization']) {
+      expect(screen.getByRole('columnheader', { name })).toBeVisible();
+    }
+    expect(localStorage.getItem(`${key}.["user-1","ws-2"]`)).toBe('["accounts","tags","segments"]');
+    expect(localStorage.getItem(`${key}.["user-1","ws-1"]`)).toBe('["lastSeen"]');
   });
 
   it.each(['escape', 'save'])(

@@ -53,7 +53,9 @@ export function Chart({
           ast: true,
           renderer: 'svg',
           actions: false,
-          tooltip: true,
+          // Keep Vega's runtime style tags out of the document under CSP.
+          defaultStyle: false,
+          tooltip: { disableDefaultStyle: true },
           loader: {
             http: async () => {
               throw new Error('External chart data is disabled');

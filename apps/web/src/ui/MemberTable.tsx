@@ -10,10 +10,9 @@
  *
  * Three shared constraints:
  *
- * - **The columns picker is per person, in `localStorage`.** Which columns
- *   somebody wants is a preference, not a fact about the workspace, and each
- *   screen keeps its own key so hiding Tags on a segment does not hide it on
- *   Members.
+ * - **Column preferences are per person, workspace and screen.** Custom
+ *   fields belong to one workspace. Hiding Tags on a segment does not hide
+ *   it on Members.
  * - **The table is a real table.** `<table>` with a `<caption>`, row links that
  *   are anchors, and arrow-key navigation between rows — a grid of divs looks
  *   the same and is unusable with a screen reader.
@@ -22,8 +21,10 @@
  *   other columns are not sortable, and their headers are not buttons that
  *   pretend otherwise.
  */
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
+import { workspaceStorageKey } from '../api/browser-session.js';
 import type { MemberRow } from '../api/client.js';
 import type { MemberSort } from '../api/queries.js';
 import { accountSource, accountSourceTitle } from '../lib/language.js';
@@ -65,28 +66,37 @@ const SKELETON_ROWS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
  * touched the picker: the custom-field columns are opt-in, because a workspace
  * with forty imported fields should not open onto a table forty columns wide.
  */
-export function useColumns(
-  storageKey: string,
-  all: readonly string[],
-  defaultHidden: readonly string[] = [],
-) {
-  const [hidden, setHidden] = useState<string[]>(() => {
+function useSavedColumns(key: string, defaultHidden: readonly string[]) {
+  const storageKey = workspaceStorageKey(useQueryClient(), key);
+  const [columns, setColumns] = useState<string[]>(() => {
     try {
+      if (!storageKey) return [...defaultHidden];
       const raw = globalThis.localStorage?.getItem(storageKey);
       if (raw === null || raw === undefined) return [...defaultHidden];
       const parsed: unknown = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter((c): c is string => typeof c === 'string') : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((c): c is string => typeof c === 'string')
+        : [...defaultHidden];
     } catch {
       return [...defaultHidden];
     }
   });
   useEffect(() => {
     try {
-      globalThis.localStorage?.setItem(storageKey, JSON.stringify(hidden));
+      if (storageKey) globalThis.localStorage?.setItem(storageKey, JSON.stringify(columns));
     } catch {
       // Nothing to do and nothing to tell the person: the table still works.
     }
-  }, [storageKey, hidden]);
+  }, [storageKey, columns]);
+  return [columns, setColumns] as const;
+}
+
+export function useColumns(
+  storageKey: string,
+  all: readonly string[],
+  defaultHidden: readonly string[] = [],
+) {
+  const [hidden, setHidden] = useSavedColumns(storageKey, defaultHidden);
   const shown = (key: string) => !hidden.includes(key);
   const toggle = (key: string) =>
     setHidden((h) => (h.includes(key) ? h.filter((k) => k !== key) : [...h, key]));
@@ -110,22 +120,7 @@ export interface Columns {
  * appear in everybody's table unasked.
  */
 export function useOptInColumns(storageKey: string) {
-  const [on, setOn] = useState<string[]>(() => {
-    try {
-      const raw = globalThis.localStorage?.getItem(storageKey);
-      const parsed: unknown = raw === null || raw === undefined ? [] : JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter((c): c is string => typeof c === 'string') : [];
-    } catch {
-      return [];
-    }
-  });
-  useEffect(() => {
-    try {
-      globalThis.localStorage?.setItem(storageKey, JSON.stringify(on));
-    } catch {
-      // The table still works; it just will not remember.
-    }
-  }, [storageKey, on]);
+  const [on, setOn] = useSavedColumns(storageKey, []);
   return {
     on,
     shown: (key: string) => on.includes(key),

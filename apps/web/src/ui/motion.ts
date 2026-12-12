@@ -8,9 +8,8 @@
  * nearly every element at once, and because each of them carries a 120ms
  * transition the page smears between the two schemes instead of snapping.
  *
- * So for the flip itself, every transition is switched off: a style element
- * is injected, a reflow is forced so the new colours commit while it is in
- * force, and it is removed two frames later, before the next interaction.
+ * The bundled stylesheet switches off transitions for two frames while the
+ * new colours commit.
  */
 import { useEffect } from 'react';
 
@@ -18,18 +17,27 @@ export function useThemeSwitchGuard(): void {
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
     const scheme = window.matchMedia('(prefers-color-scheme: dark)');
+    const root = document.documentElement;
+    let frame: number | undefined;
+    const restore = () => {
+      root.classList.remove('theme-switching');
+      frame = undefined;
+    };
     const snap = () => {
-      const style = document.createElement('style');
-      style.append(document.createTextNode('*,*::before,*::after{transition:none !important}'));
-      document.head.append(style);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      root.classList.add('theme-switching');
       // Read for its side effect: a synchronous style flush, so the new
       // scheme resolves while the override still applies.
       void document.body.offsetHeight;
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => style.remove());
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(restore);
       });
     };
     scheme.addEventListener('change', snap);
-    return () => scheme.removeEventListener('change', snap);
+    return () => {
+      scheme.removeEventListener('change', snap);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      restore();
+    };
   }, []);
 }

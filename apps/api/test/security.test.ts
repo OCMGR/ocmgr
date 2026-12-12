@@ -1232,7 +1232,7 @@ describe.skipIf(databaseUrl() === null)('the web UI mount', () => {
     }
   });
 
-  it('allows public HTTP(S) portraits on served review pages while keeping scripts and API requests same-origin', async () => {
+  it('limits SPA resources to the bundle, local API and generated images', async () => {
     for (const path of ['/', '/review']) {
       const res = await h.request(path, { ...html, token: null });
       expect(res.status, path).toBe(200);
@@ -1242,6 +1242,19 @@ describe.skipIf(databaseUrl() === null)('the web UI mount', () => {
       expect(directives, path).toContain("img-src 'self' data: blob:");
       expect(directives, path).toContain("script-src 'self'");
       expect(directives, path).toContain("connect-src 'self'");
+      expect(directives, path).toEqual(
+        expect.arrayContaining([
+          "default-src 'none'",
+          "style-src 'self'",
+          "style-src-attr 'none'",
+          "script-src-attr 'none'",
+          "font-src 'self'",
+          "worker-src 'self'",
+          "frame-src 'none'",
+          "form-action 'self'",
+        ]),
+      );
+      expect(directives.join(';'), path).not.toMatch(/unsafe-|\*/);
       expect(res.headers.get('referrer-policy'), path).toBe('no-referrer');
     }
   });
@@ -1256,7 +1269,7 @@ describe.skipIf(databaseUrl() === null)('the web UI mount', () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("script-src 'self'");
-    expect(csp).toContain("base-uri 'self'");
+    expect(csp).toContain("base-uri 'none'");
     // Nothing anywhere advertises the stack.
     expect(res.headers.get('x-powered-by')).toBeNull();
   });

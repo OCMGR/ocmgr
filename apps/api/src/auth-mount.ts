@@ -40,7 +40,13 @@ import { needsWorkspaceFactor, type TenantDb } from '@ocmgr/db';
 import { GrantTargets as GrantTargetsBody, ResetTwoFactorInput } from '@ocmgr/mcp';
 import type { Hono } from 'hono';
 import { DEFAULT_MAX_BODY_BYTES, readBodyBytes, readJson } from './body.js';
-import { BROWSER_PAGE_STYLE, html, transportSecurity } from './browser-page.js';
+import {
+  BROWSER_PAGE_STYLE,
+  BROWSER_PAGE_STYLE_POLICY,
+  html,
+  isHtmlDocument,
+  transportSecurity,
+} from './browser-page.js';
 import { ApiError, badRequest, forbidden, unauthenticated } from './errors.js';
 import { type ApiEnv, crossSiteWrite, originOf } from './principal.js';
 import {
@@ -326,6 +332,13 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
     }
     const memberships = reconcile && session ? await listMemberships(auth, session.userId) : [];
     await next();
+    // Library-rendered error pages need no active content. Preserve the
+    // flow-specific directives on SSO and SAML documents.
+    if (isHtmlDocument(c.res) && !c.res.headers.has('content-security-policy'))
+      c.header(
+        'Content-Security-Policy',
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      );
     if (!discovery && !c.res.headers.has('cache-control'))
       c.header('Cache-Control', 'private, no-store');
     if (c.res.ok)
@@ -633,8 +646,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
             'cache-control': 'private, no-store',
             'referrer-policy': 'same-origin',
             'x-content-type-options': 'nosniff',
-            'content-security-policy':
-              "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+            'content-security-policy': `default-src 'none'; ${BROWSER_PAGE_STYLE_POLICY}; base-uri 'none'; frame-ancestors 'none'`,
           },
         );
       }

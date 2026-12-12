@@ -7,13 +7,14 @@ vi.mock('@ocmgr/chart-theme', async (original) => ({
   TEAM_FILL: '#Ab12Cd',
   TEAM_HATCH: '<defs><pattern id="ocmgr-team-hatch"><rect fill="#Ab12Cd"/></pattern></defs>',
 }));
-vi.mock('vega-embed', () => ({
-  default: async (target: HTMLElement) => {
+const embed = vi.hoisted(() =>
+  vi.fn(async (target: HTMLElement) => {
     target.innerHTML =
       '<svg><rect data-team="true" fill="#ab12cd"/><rect data-other="true" fill="#D4D4D4"/></svg>';
     return { finalize: () => {} };
-  },
-}));
+  }),
+);
+vi.mock('vega-embed', () => ({ default: embed }));
 it('hatches the shared theme sentinel even when its colour changes', async () => {
   const { container } = render(
     <Chart
@@ -31,4 +32,13 @@ it('hatches the shared theme sentinel even when its colour changes', async () =>
   );
   expect(container.querySelector('[data-other]')).toHaveAttribute('fill', '#D4D4D4');
   expect(container.querySelector('defs rect')).toHaveAttribute('fill', '#Ab12Cd');
+  expect(embed).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    expect.objectContaining({
+      ast: true,
+      defaultStyle: false,
+      tooltip: { disableDefaultStyle: true },
+    }),
+  );
 });

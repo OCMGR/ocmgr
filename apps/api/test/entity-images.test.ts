@@ -15,7 +15,7 @@ import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
 describe.skipIf(databaseUrl() === null)('private binary images', () => {
   let h: ApiHarness, member: string, org: string, foreignToken: string, bytes: Buffer;
   beforeAll(async () => {
-    h = await apiHarness();
+    h = await apiHarness({ auth: true });
     const thumbnail = await imageThumbnail(await photoPng());
     if (!thumbnail) throw new Error('missing thumbnail');
     bytes = thumbnail;
@@ -92,6 +92,36 @@ describe.skipIf(databaseUrl() === null)('private binary images', () => {
         ).status,
       ).toBe(304);
     }
+  });
+  it('revalidates browser images against the active workspace even when the cookie is unchanged', async () => {
+    if (!h.signIn || !h.workspace) throw new Error('Expected an authenticated harness');
+    const cookies = await h.signIn('images@example.com');
+    const second = await h.workspace('Second workspace');
+    await h.signIn('images@example.com', { workspaceId: second });
+    const path = `/v1/members/${member}/avatar`;
+    const response = await h.request(path, { cookies });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-cache');
+    expect(response.headers.get('vary')).toBe(
+      'Cookie, Authorization, X-OCMGR-Workspace, X-OCMGR-User',
+    );
+    const headers = { 'if-none-match': response.headers.get('etag') ?? '' };
+    expect((await h.request(path, { cookies, headers })).status).toBe(304);
+    const switched = await h.request('/auth/organization/set-active', {
+      cookies,
+      method: 'POST',
+      body: JSON.stringify({ organizationId: second }),
+    });
+    expect(switched.status).toBe(200);
+    // A bare URL must re-check access before honoring the old ETag. UI
+    // image URLs also carry a workspace precondition from the first tab.
+    expect((await h.request(path, { cookies, headers })).status).toBe(404);
+    const stale = await h.request(`${path}?expected_workspace=${h.workspaceId}`, {
+      cookies,
+      headers,
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.headers.get('cache-control')).toContain('no-store');
   });
   it('returns 404 after erasure, even with a previously valid ETag', async () => {
     const path = `/v1/members/${member}/avatar`;
