@@ -211,7 +211,7 @@ kinds --json`, `GET /v1/connectors`) reports it as `scheduledWalk`:
   Flarum, Verint and Circle (daily), and Bevy (every 15 minutes, from page one).
   Its runs are `backfill` runs, history to routing: an old reply first seen on
   such a walk, in a category newly readable or one missed earlier, is not
-  announced as new (owner decision 2026-10-01, ). The connector's
+  announced as new. The connector's
   webhooks are its live path. Bevy's `webhookSecret` is optional, but an install
   without it has no authenticated webhook receiver and therefore no live path:
   its scheduled walks remain history. Configure the webhook secret and the
@@ -437,7 +437,7 @@ as if it were the walk, rather than walking everything again as a `poll`:
   the first time `history` is switched on) is read only from the start of the
   last complete walk or poll, less five minutes, and that becomes its mark.
   What was posted before is history: a poll's runs are live to a tag-filtered
-  routing rule (ADR 0037's amendments), so a poll never reads it. A walk does,
+  routing rule, so a poll never reads it. A walk does,
   as a `backfill` run: `ocmgr ingest <slackConnectionId> --cursor
   '{"stream":"users"}' --json`.
 - **The member list, the channel list and channel membership** at most once a
@@ -605,8 +605,7 @@ it unpinned. An existing `details.configuredTeamId` is retained and explicitly
 acknowledged as unverifiable from that archive. `ok:true` does not confirm it.
 
 With the same correct ID on both connections, the matcher treats them as one
-Slack workspace read twice. Same-name pairs still pay the same-source penalty
-(ADR 0006, ), and one address on an account in each counts once
+Slack workspace read twice. Same-name pairs still pay the same-source penalty, and one address on an account in each counts once
 against the "shared mailbox" cap. Without a pin, backfill cannot
 make those cross-connection distinctions; native Slack data webhooks refuse
 the delivery until `teamId` is set.
@@ -825,7 +824,7 @@ a `title`: a short label such as the topic's title, at most 200 characters, stor
 as the activity's title for Title contains, routing cards and Needs a reply. It is
 the same `ActivityTitle` schema as the Manual source's, so a longer one refuses the
 push with `activities[N].title: …` and stores nothing. Never put message text in
-it; `text` is read once and not stored (ADR 0037, amended 2026-11-07).
+it; `text` is read once and not stored.
 
 An `event_registered` or `event_attended` activity can also carry an `event`
 object: `{"id":"workshop-1","name":"Community workshop","startsAt":"2026-12-09T00:00:00Z","capacity":20}`.
@@ -861,7 +860,7 @@ happening now ([routing](https://ocmgr.com/docs/routing/rules#activity-thread-la
 `/webhooks/generic/<connectionId>` is the source's own and is always live.
 On a hosted instance a pushed or webhook-delivered row counts as incoming usage
 from the first event, with no free initial window: bulk-load history with CSV,
-not the push endpoint (ADR 0034, [billing](https://ocmgr.com/docs/self-hosting/billing)).
+not the push endpoint (see [billing](https://ocmgr.com/docs/self-hosting/billing)).
 Vendors send to `/webhooks/generic/<connectionId>` with
 `x-ocmgr-signature: sha256=<hex HMAC-SHA256 of the exact body>`.
 Set `signature` in connection config to change the header, prefix or encoding.
@@ -1406,7 +1405,7 @@ listing, including on a calendar with a fixed historical start date. If an
 event returns, its guest list can be read again from the beginning.
 
 A walk's coverage is trusted only once the next walk lists the same settled
-events (a count and a hash of their ids, ); until then it stands
+events (a count and a hash of their ids); until then it stands
 provisionally, and a mismatch drops all coverage, including older trusted
 coverage, so the walk after re-reads every settled event's guest list. A newly
 listed historical event may fall inside an older trusted band.

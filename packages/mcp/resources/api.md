@@ -478,7 +478,7 @@ are not a shared or rolling-hour quota.
 | `undo_bulk_action` | `ocmgr audit undo` | `POST /v1/audit-groups/{id}/undo` | Reverses a bulk action by the `groupId` it returned: revokes the “not the same person” assertions that action wrote — without which the database itself refuses the re-merge — and re-links every pair, skipping any merged again since and saying so. The reversal is one named action of its own, so it can be reversed in turn. **`admin`**. |
 | `classify_non_person_accounts` | `ocmgr members classify-non-persons` | `POST /v1/non-person-accounts/classify` | Takes members whose every account Slack's own user list says is a bot out of community counts and analytics, without making them staff. `dry_run` counts first and writes nothing. Nothing is deleted here. A member with a bot account and any other is flagged in `mixedMemberIds` and not changed. Accounts somebody cleared stay cleared unless `include_cleared`. Applying it can queue a `dissolve` at an organisation sink for a company left with only staff and bots, which changes a record in a customer's CRM or warehouse: `organisationDissolves` counts them, on a dry run too. **`admin`**: it changes how many people the community has, in one call. |
 | `clear_non_person_account` | `ocmgr members clear-non-person` | `POST /v1/members/{id}/clear-non-person` | Counts one member as community again, undoing the classification, with an audit row. A re-run leaves them alone. **`admin`**. |
-| `set_workspace_settings` | `ocmgr workspace settings set` | `PATCH /v1/settings` | The team domains (**replaced**, not appended to — send every domain you want kept; at a terminal a bare `--team-domains` is refused, and `--clear-team-domains` empties the list), the reply window (whole hours, 1 to 8760 — a year; a longer one is refused as `USAGE` on every surface), the enrichment caps, and the `judgment: {enabled}` opt-out for both judgment and tone (ADR 0035; audited when it changes). Changing either changes what every count on every screen means, so it needs the **`admin`** scope — over stdio MCP, which has no admin, the terminal command is the way. |
+| `set_workspace_settings` | `ocmgr workspace settings set` | `PATCH /v1/settings` | The team domains (**replaced**, not appended to — send every domain you want kept; at a terminal a bare `--team-domains` is refused, and `--clear-team-domains` empties the list), the reply window (whole hours, 1 to 8760 — a year; a longer one is refused as `USAGE` on every surface), the enrichment caps, and the `judgment: {enabled}` opt-out for both judgment and tone (audited when it changes). Changing either changes what every count on every screen means, so it needs the **`admin`** scope — over stdio MCP, which has no admin, the terminal command is the way. |
 | `tag_organisations` | `ocmgr organisations tag-bulk` | `POST /v1/organisations/tags` | Apply one tag to at most 500 companies with one audit record. |
 | `tag_organisation` | `ocmgr organisations tag` | `POST /v1/organisations/{id}/tags` | One assignment on a company, from the same tag vocabulary as people. An unused name creates the tag. |
 | `untag_organisation` | `ocmgr organisations untag` | `POST /v1/organisations/{id}/tags/remove` | Removes the assignment; the tag stays defined. |
@@ -505,19 +505,15 @@ are not a shared or rolling-hour quota.
 
 Observations are append-only — the database rejects UPDATE and DELETE on
 them — and merges are links. The destructive exception within OCMGR is
-`redact_member` for owner-confirmed erasure requests
-(ADR 0016). It reaches every row written against a member id while that id
+`redact_member` for owner-confirmed erasure requests. It reaches every row written against a member id while that id
 held one of the person's accounts — the erased member, the ids merged into it,
 and the survivor of a wrong merge that was later undone — and no row written
 while an id held none of them. Manual,
 `api:<client>` and enrichment facts on such an id follow the same rule, dated
-by when they were written and against the member that carried them then
-(ADR 0016, 2026-10-01). Notes and
+by when they were written and against the member that carried them then. Notes and
 labels on the erased id written about somebody else, before the erased person
-held it, move to that person's member rather than going with the erased record
-(ADR 0016, 2026-10-01). Erasure also nulls event tone labels, probabilities, confidence and keyed hashes, stamps their redaction time and excludes them from summaries. Removing a tag from a member, or a member from a segment, deletes an
-*assignment*: current state, not history, and the same call puts it back
-(ADR 0023).
+held it, move to that person's member rather than going with the erased record. Erasure also nulls event tone labels, probabilities, confidence and keyed hashes, stamps their redaction time and excludes them from summaries. Removing a tag from a member, or a member from a segment, deletes an
+*assignment*: current state, not history, and the same call puts it back.
 
 `resolve_hubspot_conflict` is a separate destructive provider operation: explicit
 owner confirmation clears the email on one proven retired HubSpot contact.
@@ -612,8 +608,7 @@ no retry can succeed, so one queued call leaves one row. Read refusals through `
 
 ## Who is calling: sessions, keys, tokens, and how they relate
 
-Three credentials reach the API, and one `Principal` shape carries all three
-(ADR 0012, ADR 0009). A route never asks how the caller proved themselves.
+Three credentials reach the API, and one `Principal` shape carries all three. A route never asks how the caller proved themselves.
 
 **A person** signs in at `/` and holds a session cookie. There is no password:
 a magic link in an inbox is the credential, and GitHub or Slack sign-in is
@@ -688,7 +683,7 @@ is resolved as that token or refused — it never falls back to a cookie that
 happens to be in the same browser.
 
 **An agent** holds an OAuth 2.1 access token minted by this instance and reaches
-`/mcp/{workspace}` with it (ADR 0009, and [MCP client configuration](https://ocmgr.com/docs/agents/client-setup) for the human
+`/mcp/{workspace}` with it (see [MCP client configuration](https://ocmgr.com/docs/agents/client-setup) for the human
 half). It is the only credential that is a person and a program at the same
 time: the token names the workspace in `aud`, the person in `sub` and the client
 in `client_id`. Its effective scopes are the token's scopes **intersected with
@@ -1211,7 +1206,7 @@ administration decides staff membership.
 The list, detail and organisation export include `activeMembers90d` and
 `activeMembersPrev90d`: distinct members with a contribution in `[now−90d, now)`
 and `[now−180d, now−90d)`. Channel membership and account lifecycle events are
-not contributions (`is_contribution`, ADR 0032). Erased members are excluded;
+not contributions (`is_contribution`). Erased members are excluded;
 staff follow the requested scope. `activity90d` remains the existing event count.
 
 `engagement` compares current active members **a**, previous active members **p**
@@ -1538,9 +1533,7 @@ Slack Web API connection, even without rules: posting, DM and member-read
 permissions, verification time, token/manifest auth, rule count and the first
 observed loss of a previously held scope (`lostAt`). Successful verification
 clears restored scopes; unknown or never-granted scopes have no loss timestamp.
-These reads never verify a token or call Slack. **B13 TODO:** the approved
-routing-only hold on lost `chat:write` is a separate change; B12 reports the
-readiness without changing delivery or ingestion behaviour.
+These reads never verify a token or call Slack. If Slack revokes `chat:write`, Datum holds pending cards and continues importing activity. See [how to resume Slack delivery](https://ocmgr.com/docs/routing/rules#when-it-does-not-work).
 
 `list_routing_rules` accepts `member_id` (CLI `--member`) for rules explicitly
 following that member, resolving merged ids on both sides. Delivery rows include
@@ -1871,8 +1864,7 @@ id for retries, a type word, a title of at most 200 characters, optional URL,
 and ISO date. No body or text field is accepted. A receipt means accepted;
 the normal inbound worker ingests, counts and routes it. Manual activity is a
 person saying something happened, so it is live for tag-filtered routing
-whatever `live` says; any other push is history unless it is marked live
-(ADR 0037's amendment). The explicitly chosen
+whatever `live` says; any other push is history unless it is marked live. The explicitly chosen
 manual actor is attached directly to the existing member graph with a pinned,
 attributed link before ingest. No phantom member or member merge is announced.
 Erased targets are refused before intake and again before ingestion. If that

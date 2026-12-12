@@ -8,7 +8,7 @@ For a failed installation check, find its name under [What doctor checks](#what-
 
 ## What you need
 
-- **Postgres 17** you can create tables in. `DATABASE_URL` points at it.
+- **PostgreSQL 17** with permission to create roles, install extensions and create tables. `DATABASE_URL` points at it.
 - **Node 22.22.2+ in the 22.x line, 24.15.0+ in the 24.x line, or 26+**
   and the `ocmgr` binary. The checkout pins Node **22.23.5**, matching the
   Docker image; run `nvm install && nvm use` before `pnpm install`. Older
@@ -358,8 +358,7 @@ the process runs as. Exports, the avatar cache and pre-upgrade dumps go there.
 
 ### billing
 
-`OCMGR_BILLING`, and when it is `polar`, the four `POLAR_*` variables
-(ADR 0018). **Skipped when billing is off**, which is the default and what a
+`OCMGR_BILLING`, and when it is `polar`, the four `POLAR_*` variables. **Skipped when billing is off**, which is the default and what a
 self-hosted instance is.
 
 It first asks whether the process would bill anybody at all. An incomplete
@@ -443,8 +442,7 @@ runbook, including the role a dump reads with.
 
 ### backup-role
 
-Which role reads past row-level security to take the dump (migration 0042,
-ADR 0014). A backup has to read every tenant's rows; this check is about what
+Which role reads past row-level security to take the dump (migration 0042). A backup has to read every tenant's rows; this check is about what
 else holds that power for the other twenty-three hours of the day.
 
 - **ok** when `ocmgr_backup` is there and privileged, inherits `pg_read_all_data`, and this connection
@@ -482,8 +480,7 @@ situation the encryption exists to prevent.
 
 `OUTPOST_URL` and `OUTPOST_API_KEY` — the two variables of the `events` profile
 that this process reads for itself, alongside `OUTPOST_POSTGRES_PASSWORD`, which
-`ocmgr migrate` reads to put a password on the role Outpost logs in as
-(ADR 0017). **Skipped when `OUTPOST_URL` is unset**, which is most installs and
+`ocmgr migrate` reads to put a password on the role Outpost logs in as. **Skipped when `OUTPOST_URL` is unset**, which is most installs and
 is not a fault: every event is still recorded into `outbound_events` and read
 back with `ocmgr events list` or `GET /v1/events`, and delivery is the
 optional half.
