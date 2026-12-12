@@ -2242,9 +2242,11 @@ export const outboundEvents = pgTable(
       .where(sql`commit_id is not null`),
     /**
      * The sink sweep's walk inside one commit, in the order it delivers:
-     * `(created_at, id)`. With it a page seeks to where the run's previous
-     * page stopped and stops after 500 rows, however large the commit
-     * (2026-12-11, launch gate). The index above orders by `occurred_at`.
+     * `(created_at, id)`. The candidate LIMIT precedes receipt/topic filters:
+     * at most 500 rows per commit, across at most 1,000 commits per statement;
+     * the outer candidate page admits at most 500 rows to receipt probes.
+     * Durable progress seeks past the previous page even after a restart.
+     * The index above orders by `occurred_at`.
      */
     index('outbound_events_commit_created_idx')
       .on(t.workspaceId, t.commitId, t.createdAt, t.id)

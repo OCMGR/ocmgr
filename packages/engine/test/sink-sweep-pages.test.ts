@@ -393,7 +393,7 @@ it.skipIf(databaseUrl() === null)(
 );
 
 it.skipIf(databaseUrl() === null)(
-  'continues a full filtered page without rescanning quiet or locked sinks',
+  "continues a full filtered page and a quiet sink's candidate walk, but not a locked sink",
   async () => {
     const t = await freshDatabase();
     try {
@@ -424,7 +424,12 @@ it.skipIf(databaseUrl() === null)(
       const locks = measured.statements
         .filter((s) => s.text.includes('pg_try_advisory_xact_lock'))
         .map((s) => s.values[1]);
-      expect(locks).toEqual([...[busy.id, quiet.id, locked.id].sort(), busy.id]);
+      // The disabled sink reads only erasure topics, but its first page still
+      // fills with 500 candidates before that filter, so it continues once.
+      expect(locks).toEqual([
+        ...[busy.id, quiet.id, locked.id].sort(),
+        ...[busy.id, quiet.id].sort(),
+      ]);
       expect(await receipts(t, ws)).toBe(501);
       expect(await t.db.tenant(ws, (tx) => tx.select().from(schema.sinkDeliveries))).toHaveLength(
         0,

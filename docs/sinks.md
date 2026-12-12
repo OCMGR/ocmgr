@@ -1303,22 +1303,29 @@ subjects.
 
 `sync.sweep` reads the event log for each sink once a minute and writes a
 receipt per `(sink, event)` — including for an event the sink's filter threw
-away, because a filtered event has to advance the scan too. Each page reads up
-to 500 events per sink. Only sinks that returned a full page are read again in
-the same sweep. After 20 seconds the worker finishes the current page and its
-enqueue. The next minute’s sweep checks every sink again. Receipts are
-bookkeeping rather than history, and they used to be kept for ever.
+away, because a filtered event has to advance the scan too. A committed-event
+page examines at most 500 candidates per commit across at most 1,000 commits,
+then admits at most 500 candidates to topic, creation-time and receipt checks.
+Receipted and unsubscribed rows count toward that outer page limit. A full
+candidate page or an unfinished commit window earns another page even when
+nothing is delivered. After 20 seconds the worker finishes the current page
+and its enqueue; the next minute’s sweep checks every sink again.
 
-After a page returns fewer than 500 events at the default page size, the sink
-records the highest commit sequence visible before the scan and the topics it
-checked. A later sweep with the same topics can start after that commit. A
-transaction that commits late receives a later sequence even if its events have
-older timestamps. If the topics change, the sweep checks receipts again from
-the retention boundary. A full page leaves the previous watermark in place.
+The sink saves a watermark through completed commits and, for an unfinished
+commit, the last candidate’s exact `(created_at, id)` position. These commit
+in the same tenant transaction as the page’s deliveries and receipts. A restart
+resumes from that position without rechecking an ever-growing receipt prefix.
+A transaction that commits late receives a later sequence even if its events
+have older timestamps. A topic-set change invalidates the watermark and position;
+a filter, mapping-version or other eligibility-setting change invalidates the
+in-commit position. Existing receipts still prevent repeated consumption.
+Legacy events without a commit and events in the sweep’s own open transaction
+use their separate compatibility reads; the candidate-work bound applies to
+the committed-event path.
 
 If PostgreSQL rolls back a page because of a deadlock (`40P01`), its delivery
-rows and receipts roll back together. The worker can try that page twice more
-in fresh transactions. A third deadlock fails the job. If the worker is
+rows, receipts, watermark and in-commit position roll back together. The worker
+can try that page twice more in fresh transactions. A third deadlock fails the job. If the worker is
 stopping between attempts, the next sweep picks up the page. Earlier pages
 stay committed, and each page’s deliveries are enqueued only after it commits.
 
