@@ -103,7 +103,11 @@ export function registerJudgment(program: Command) {
             out.result(report);
           } catch (error) {
             if (error instanceof JudgmentProviderUnavailableError) {
-              throw new CliError('CONFIG', error.message, 'See docs/matching.md.');
+              throw new CliError(
+                'CONFIG',
+                error.message,
+                'See https://ocmgr.com/docs/members/matching-rules.',
+              );
             }
             throw error;
           } finally {

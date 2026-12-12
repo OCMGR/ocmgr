@@ -218,7 +218,7 @@ describe('targeted selection (scripts/ci-changed.mjs)', () => {
       projects.length / 2,
     );
     // The CLI's tests read the setup guide.
-    expect(here(['docs/setup.md']).packages).toContain('@ocmgr/cli');
+    expect(here(['packages/mcp/resources/setup.md']).packages).toContain('@ocmgr/cli');
   });
 });
 

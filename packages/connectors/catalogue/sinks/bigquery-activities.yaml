@@ -11,7 +11,7 @@ version: 1
 subject: activity
 title: BigQuery activities table
 description: Writes graph rows into BigQuery using a reviewed REST MERGE adapter.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 sink:
   adapter: bigquery
   version: 1.0.0

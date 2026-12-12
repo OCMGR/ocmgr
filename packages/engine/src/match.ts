@@ -617,7 +617,7 @@ async function loadNegatives(
   // applying an OR across two joined members. The map deduplicates assertions
   // crossing slices.
   //
-  // Cost (docs/matching.md, "What a scoped match costs"): one
+  // Cost (https://ocmgr.com/docs/members/matching-rules, "What a scoped match costs"): one
   // sibling read per 500 scoped members, then one assertion read per 500 of
   // their identities — ceil(M/500) + ceil(I/500) round trips for M members
   // holding I identities between them. That is linear in I and bounded by it,

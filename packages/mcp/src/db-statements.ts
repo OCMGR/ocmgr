@@ -105,7 +105,7 @@ export function dbStatementsAccess(db: StatementsDb): DbStatementsAccess {
         throw new RequestRefusedError(
           'CONFIG',
           'pg_stat_statements must be loaded via shared_preload_libraries.',
-          'Configure shared_preload_libraries and restart Postgres; see docs/performance/database.md.',
+          'Configure shared_preload_libraries and restart Postgres; see https://ocmgr.com/docs/self-hosting/telemetry.',
         );
       if (code === '42P01' || code === '42883')
         throw new RequestRefusedError(

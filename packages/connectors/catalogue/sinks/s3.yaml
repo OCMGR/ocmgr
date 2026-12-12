@@ -32,7 +32,7 @@
 # reader's last-line-per-member rule does the rest. Erasure appends a tombstone
 # line — the member id with every mapped field blank — rather than rewriting
 # yesterday's objects, because a log that can be rewritten is not a log. What
-# the reader must then do with it, docs/sinks.md says: drop that person from
+# the reader must then do with it, https://ocmgr.com/docs/sinks/mappings says: drop that person from
 # whatever it materialises. That is the erasure obligation ADR 0016 passes on.
 id: s3
 version: 1
@@ -41,7 +41,7 @@ description: >-
   Writes one gzipped JSONL object per delivery under a sink/day prefix in the
   customer's own bucket, keyed on member_id. An erasure appends a tombstone line
   rather than rewriting the past.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-amazon-s3'

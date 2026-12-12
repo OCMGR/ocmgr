@@ -23,11 +23,9 @@ remediation targets and credit preferences with the reporter.
 
 ## Handling and evidence
 
-Follow the [incident-response skeleton](docs/compliance/policies/incident-response.md)
-and [secure SDLC](docs/compliance/policies/secure-sdlc.md). Preserve restricted
-incident evidence, revoke exposed credentials using the
-[inventory](docs/compliance/credentials.md), and fulfil erasure obligations to
-sinks and destinations.
+Keep incident evidence private. Revoke exposed credentials and follow the
+[erasure procedure](https://ocmgr.com/docs/admin/erasure) for affected sinks
+and destinations.
 
 Technical evidence includes [tenant isolation tests](packages/db/test/isolation.test.ts),
 [audit history guards](packages/db/migrations/0005_history_guards_redactor_columns_workspace_lock.sql),

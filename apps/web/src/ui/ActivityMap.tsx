@@ -92,7 +92,7 @@ export function ActivityMap({ locations }: { locations: readonly Location[] }) {
       </svg>
       {/*
        * `applyLocationFloor` merges areas below `LOCATION_FLOOR` active members
-       * into their country's dot or leaves them off (see `docs/presence.md`).
+       * into their country's dot or leaves them off (see `https://ocmgr.com/docs/activity/presence-imports`).
        */}
       {mapped.length > 0 && (
         <details className="pt-2 text-fine text-muted">

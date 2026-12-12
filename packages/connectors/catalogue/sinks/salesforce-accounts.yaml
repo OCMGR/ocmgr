@@ -44,7 +44,7 @@ description: >-
   Upserts derived organisations as Salesforce Accounts through the external-id
   endpoint, keyed on OCMGR_Organisation_Id__c. A dissolution clears the key and
   zeroes the community headcount.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-salesforce'
@@ -66,7 +66,7 @@ sink:
     OCMGR_Tags__c as Long Text Area. The standard fields Name and Website must also
     be accessible. Keep custom fields optional and grant the connecting user
     read/write field access. Datum cannot create Salesforce fields. Verify again
-    after setup; docs/sinks.md lists the complete field table.
+    after setup; https://ocmgr.com/docs/sinks/mappings lists the complete field table.
 
   key_property_check:
     action: custom_api_call

@@ -110,7 +110,7 @@ or 10,000-row limits. CSV exports the same capped rows; narrow the query for a
 complete result. For stale rollups run `ocmgr profiles rebuild --json`, then
 repeat the same query; inspect `ocmgr jobs ls --queue analytics.refresh --json`
 for the hourly worker. Report the exclusion, UTC window, source coverage and
-refresh lag with every number. The full contract is `docs/analytics.md`.
+refresh lag with every number. The full contract is `https://ocmgr.com/docs/reports/queries`.
 
 
 ## Weekly scorecard
@@ -152,7 +152,7 @@ today the Tightknit feeds on the Slack connection — and leaves out that
 connection's channels with no feed; say so. Every other connection (a Slack
 workspace without Tightknit, other sources) is the first-known-root proxy:
 unknown roots are omitted. Readers reach
-`visited` only through presence (`docs/presence.md`): for Slack, the member
+`visited` only through presence (`https://ocmgr.com/docs/activity/presence-imports`): for Slack, the member
 analytics export imported with `ocmgr presence import-slack-analytics`. Say
 which weeks have an import behind them, because a week with none reports zero
 visitors, not zero readers. For a **weekly** export the visited count is exact

@@ -951,7 +951,7 @@ export function registerAdmin(program: Command): void {
                 ),
                 {
                   // Only people a rule may direct-message are destinations, so
-                  // only they are listed as targets. See `docs/routing.md`.
+                  // only they are listed as targets. See `https://ocmgr.com/docs/routing/rules`.
                   discovery: DiscoveryOptions.parse({
                     resourceId: opts.resourceId,
                     ...(opts.pageSize !== undefined ? { pageSize: Number(opts.pageSize) } : {}),

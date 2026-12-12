@@ -5,7 +5,7 @@
 #   render blueprints validate deploy/render.yaml     # the CLI's own check
 #   https://render.com/deploy?repo=https://github.com/OCMGR/ocmgr
 #
-# `docs/hosting.md` is the page to read; this file is the declaration.
+# `https://ocmgr.com/docs/self-hosting/operations` is the page to read; this file is the declaration.
 #
 # It is the same image the compose file runs — the repository `Dockerfile`, whose
 # entrypoint is `ocmgr` — so every command in `AGENTS.md` works here as
@@ -31,7 +31,7 @@
 #
 # **`serve` runs without `--embedded-worker`.** Core and pieces workers consume
 # separate queue partitions (ADR 0028). Do not collapse them into the API or give
-# the pieces worker the shared credential group; see docs/hosting.md.
+# the pieces worker the shared credential group; see https://ocmgr.com/docs/self-hosting/operations.
 #
 # **There is no disk.** `/data` holds exports, the avatar cache and pre-upgrade
 # dumps, all of which are regenerable, and a Render service with a disk cannot
@@ -73,7 +73,7 @@ services:
     # leaving a container crash-looping.
     preDeployCommand: ocmgr migrate
     # Long enough for a Slack delivery already in flight to be *recorded*.
-    # `docs/routing.md` documents that window: marking a delivery sent before
+    # `https://ocmgr.com/docs/routing/rules` documents that window: marking a delivery sent before
     # posting turns a crash into a message nobody receives, so the process is
     # given time to finish rather than being killed in the middle of it. The
     # compose file's `stop_grace_period` is the same 45 seconds.
@@ -103,7 +103,7 @@ services:
           type: web
           name: ocmgr-api
           envVarKey: RENDER_EXTERNAL_URL
-      # The only creation prompt. Generate with the command in docs/hosting.md
+      # The only creation prompt. Generate with the command in https://ocmgr.com/docs/self-hosting/operations
       # and retain a separate copy. Both workers reference this same key.
       - key: OCMGR_MASTER_KEYS
         sync: false
@@ -143,7 +143,7 @@ services:
     autoDeployTrigger: "off"
     # pg-boss serialises its own work. This worker consumes only core queues;
     # the pieces worker below consumes the disjoint piece.* partition.
-    # Scale after reading `docs/routing.md` on exactly-once delivery.
+    # Scale after reading `https://ocmgr.com/docs/routing/rules` on exactly-once delivery.
     numInstances: 1
     envVars:
       - fromGroup: ocmgr
@@ -214,7 +214,7 @@ databases:
   # second copy, not the backup: ADR 0014's nightly off-vendor dump is what
   # survives losing the account. `ocmgr backup` takes that dump — the
   # worker schedules it at 03:00 and the decisions-only one hourly — and the
-  # `OCMGR_BACKUP_*` block below is what it needs. `docs/hosting.md` is the
+  # `OCMGR_BACKUP_*` block below is what it needs. `https://ocmgr.com/docs/self-hosting/operations` is the
   # runbook, including the restore test that proves a dump is a database.
   # ---------------------------------------------------------------------------
   - name: ocmgr
@@ -222,7 +222,7 @@ databases:
     user: ocmgr
     region: frankfurt
     # The floor that still has PITR. Move up before it hurts rather than after:
-    # `docs/hosting.md` has the cost table and what each step buys.
+    # `https://ocmgr.com/docs/self-hosting/operations` has the cost table and what each step buys.
     plan: basic-1gb
     # `doctor` refuses anything below 16 — the schema uses generated columns and
     # `NULLS NOT DISTINCT` — and the compose stack is 17, so hosted is 17.
@@ -272,12 +272,12 @@ envVarGroups:
       #
       # So measure it. `ocmgr doctor --json` runs `trusted_proxy`, which
       # asks the instance what it actually saw from outside and names the right
-      # value when this one is wrong; `docs/hosting.md` has the two commands.
+      # value when this one is wrong; `https://ocmgr.com/docs/self-hosting/operations` has the two commands.
       # Too low and every caller shares one bucket, because the address that
       # resolves is a proxy's. Too high is the worse one: the resolver reaches
       # past the entries the proxies wrote and into the part of the header the
       # *caller* sent, so a client that pads `X-Forwarded-For` picks its own
-      # rate-limit bucket. `docs/hosting.md`'s "Who the client is" is the long
+      # rate-limit bucket. `https://ocmgr.com/docs/self-hosting/operations`'s "Who the client is" is the long
       # version; err downwards while measuring.
       - key: OCMGR_TRUST_PROXY
         value: "1"
@@ -295,7 +295,7 @@ envVarGroups:
       # secrets in the environment. Never set it on a multi-workspace instance.
       # Queue destination types under private-egress deny; unset follows
       # OCMGR_EGRESS_PRIVATE. `allow` has no egress boundary and doctor warns
-      # (docs/events.md#delivery-egress-policy).
+      # (https://ocmgr.com/docs/events/operations#delivery-egress-policy).
       # Optional: TYPESAFE_API_KEY
       # Optional: TYPESAFE_JUDGMENT_MODEL
       # Optional: OCMGR_JUDGMENT_CAP_CALLS
@@ -346,7 +346,7 @@ envVarGroups:
       # Intake deadline: 6000ms by default, at most 8000ms (Slack: 2500ms).
       # Zero disables retries while retaining the default deadline.
       # Optional: OCMGR_INTAKE_DB_RETRY_MS
-      # Webhook admission (docs/api.md): bodies arriving per process and per
+      # Webhook admission (https://ocmgr.com/docs/agents/api-reference): bodies arriving per process and per
       # client, database slots (pool size minus 2 by default), slot wait (ms,
       # within the intake deadline) and the slot queue.
       # Optional: OCMGR_WEBHOOK_RECEIVING
@@ -377,7 +377,7 @@ envVarGroups:
       - key: OCMGR_IMPORT_DIR
         value: /data/imports
       # Import limits; unset keeps the defaults (512 CSV columns, 64 MiB per
-      # Slack export entry, 100,000 entries). docs/hosting.md has the bounds.
+      # Slack export entry, 100,000 entries). https://ocmgr.com/docs/self-hosting/operations has the bounds.
       # Optional: OCMGR_CSV_MAX_COLUMNS
       # Optional: OCMGR_SLACK_EXPORT_MAX_ENTRY_BYTES
       # Optional: OCMGR_SLACK_EXPORT_MAX_ENTRIES
@@ -456,7 +456,7 @@ envVarGroups:
       # Optional: DISCORD_BOT_TOKEN
       # Optional hosted Event Gateway provisioning; unset uses direct webhook URLs.
       # Optional: OCMGR_HOOKDECK_API_KEY
-      # Optional gateway delivery pacing (docs/hookdeck.md, ADR 0058).
+      # Optional gateway delivery pacing (https://ocmgr.com/docs/events/gateway, ADR 0058).
       # Optional: OCMGR_HOOKDECK_CONNECTION_RATE
       # Optional: OCMGR_HOOKDECK_CONNECTION_RATES
       # Optional: OCMGR_HOOKDECK_CELL_RATE
@@ -493,7 +493,7 @@ envVarGroups:
       #
       # Set the POLAR_* values manually: two of them are shown once by
       # Polar and never again, and none of them belongs in a repository that
-      # carries a deploy button. `docs/billing.md` is the setup page.
+      # carries a deploy button. `https://ocmgr.com/docs/self-hosting/billing` is the setup page.
       # Optional: OCMGR_BILLING
       # Optional: POLAR_ACCESS_TOKEN
       # Cells forwarded by the control plane use this instead of the Polar secret.
@@ -504,7 +504,7 @@ envVarGroups:
       # Optional: POLAR_PRODUCT_STARTER
       # Optional: POLAR_PRODUCT_PRO
       # Workspaces this instance allows in total; unset is unlimited.
-      # Managed customer cells set 3 (docs/hosting.md).
+      # Managed customer cells set 3 (https://ocmgr.com/docs/self-hosting/operations).
       # Optional: OCMGR_MAX_WORKSPACES
       # Optional: POLAR_METER_EVENTS_IN
       # Optional: POLAR_METER_EVENTS_OUT
@@ -530,12 +530,12 @@ previews:
 # translation of `deploy/docker-compose.yml`'s profile, resource for resource
 # and variable for variable. It stays commented for one reason: it is off by
 # default, and a Blueprint cannot declare a resource conditionally. Uncommenting
-# this block is the switch, and it costs about $26.50/month (`docs/hosting.md`
+# this block is the switch, and it costs about $26.50/month (`https://ocmgr.com/docs/self-hosting/operations`
 # has the table).
 #
 # The events image runs delivery behind its egress proxy under the hosted deny
 # setting, and the app reaches it through the one origin
-# OUTPOST_URL names. See docs/events.md#delivery-egress-policy.
+# OUTPOST_URL names. See https://ocmgr.com/docs/events/operations#delivery-egress-policy.
 #
 # Do it in one go — a half-uncommented block is three services that start,
 # cannot find each other and retry for ever. `test/render-blueprint.test.ts`
@@ -634,7 +634,7 @@ previews:
 #       - key: PORTAL_REFERER_URL
 #         sync: false                # = OCMGR_PUBLIC_URL; no interpolation
 #       # NOT optional and not cosmetic: Outpost's default signature scheme is
-#       # its own (`x-outpost-signature: v0=<hex>`), and `docs/events.md` tells
+#       # its own (`x-outpost-signature: v0=<hex>`), and `https://ocmgr.com/docs/events/operations` tells
 #       # subscribers to verify Standard Webhooks. A consumer written against
 #       # the `standardwebhooks` library silently rejects every delivery
 #       # otherwise, and `doctor` cannot see this value from outside.
@@ -677,7 +677,7 @@ previews:
 
 # Optional retention process settings (deploy/events/retain.sh). These tune a
 # separately hosted retention process; setting them on the API alone does not
-# run retention. The expiry age is 14 days. See docs/events.md.
+# run retention. The expiry age is 14 days. See https://ocmgr.com/docs/events/operations.
 # Optional: EVENT_LOG_RETENTION_BATCH_SIZE
 # Default 1000; range 1000–10000 rows per committed batch.
 # Optional: EVENT_LOG_RETENTION_MAX_BATCHES

@@ -77,13 +77,16 @@ it('reads text/announcement channels and forum/media thread messages without tre
   ]);
 });
 it('documents thread message coverage and permission limits', () => {
-  for (const path of ['../README.md', '../../../../docs/connectors.md']) {
+  for (const path of ['../README.md', '../../../../packages/mcp/resources/connectors.md']) {
     const doc = readFileSync(new URL(path, import.meta.url), 'utf8');
     expect(doc).toContain('Forum (type 15) and media (type 16)');
     expect(doc).toContain('active and archived thread messages');
     expect(doc).toContain('thread_created');
   }
   expect(
-    readFileSync(new URL('../../../../docs/connectors.md', import.meta.url), 'utf8'),
+    readFileSync(
+      new URL('../../../../packages/mcp/resources/connectors.md', import.meta.url),
+      'utf8',
+    ),
   ).toContain('active/archived thread messages');
 });

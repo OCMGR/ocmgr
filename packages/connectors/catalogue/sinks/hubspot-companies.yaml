@@ -52,7 +52,7 @@ description: >-
   Upserts derived organisations as HubSpot companies, keyed on the custom
   property ocmgr_organisation_id. A dissolution clears the key and zeroes the
   community headcount.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-hubspot'

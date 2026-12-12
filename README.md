@@ -10,52 +10,18 @@ Datum is an open-source community data platform. Run it on your own infrastructu
 
 Track member and organization activity, create segments, workflows and reports.
 
-- **Get to know a member across platforms.** Connect Slack, GitHub, Discourse, event tools, CSV or 20+ more other community sources. See a person’s activity and organization together. Match identities, or review uncertain ones.
+- **Get to know a member across platforms.** Connect Slack, GitHub, Discourse, event tools, CSV or more than 20 other sources. See a person’s activity and organization together. Match identities, or review uncertain ones.
 - **Find the people to reach out to.** Save a segment for newcomers, regular contributors or members who have gone quiet. The same membership list feeds your reports, exports and CRM as people join or leave the group.
 - **Follow up where your team works.** Route member profiles or activity to a colleague or an agent. Send unanswered forum questions to Slack, notify a teammate when someone joins a segment, or send the event to your own webhook.
 - **Show what changed.** Report on active members, first-time contributors and questions answered, with your own staff excluded from community counts. Query the graph through the REST API, the CLI or an agent such as Claude or ChatGPT using Datum’s MCP tools.
 
-[Connector coverage](docs/connectors.md#sources-and-what-they-can-match-on) · [Workflow examples](docs/mcp-events.md#workflow-recipes) · [Reporting](docs/analytics.md) · [Project status](docs/project-status.md)
+[Connector coverage](https://ocmgr.com/docs/sources/coverage#sources-and-what-they-can-match-on) · [Workflow examples](https://ocmgr.com/docs/agents/workflows#workflow-recipes) · [Reporting](https://ocmgr.com/docs/reports/queries) · [Project status](https://ocmgr.com/docs/getting-started/status)
 
 ## Self-hosting
 
-You’ll need Git, Docker with Compose v2, and a shell on macOS or Linux. The default installation runs two containers on your machine, one for Datum and one for PostgreSQL 17.
+[Install Datum with Docker Compose](https://ocmgr.com/docs/self-hosting/install) to create a workspace and sign in as its first owner. The default stack runs the app and PostgreSQL 17.
 
-**1. Get the source and build the image.**
-
-```sh
-git clone https://github.com/OCMGR/ocmgr.git
-cd ocmgr
-docker build -t ocmgr:local .
-```
-
-**2. Generate the local configuration and start Datum.** The first command generates the database password and instance secrets in `deploy/.env`. The app applies its database migrations on startup.
-
-```sh
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/deploy:/env" \
-  --entrypoint ocmgr ocmgr:local doctor --init --out /env/.env --json
-docker compose -f deploy/docker-compose.yml up -d --wait
-curl -fsS http://localhost:3000/healthz
-docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json
-```
-
-**3. Create a workspace and sign in.** Create your workspace, then copy the `id` from the result.
-
-```sh
-docker compose -f deploy/docker-compose.yml exec -T app \
-  ocmgr workspace create --name "My community" --json
-```
-
-Replace `WORKSPACE_ID` with that ID and `you@example.com` with your email address.
-
-```sh
-docker compose -f deploy/docker-compose.yml exec -T app \
-  ocmgr --workspace WORKSPACE_ID admin user create --email you@example.com --json
-```
-
-Open the private `signInUrl` from the result. In **Sources → Connect a source**, choose your first community platform and follow its setup steps. [Source setup guide](docs/setup.md)
-
-The default address is `http://localhost:3000`. To give teammates access on your own domain, configure the public URL and HTTPS. [Hosting, HTTPS and backups](docs/hosting.md)
+[Connect your first source](https://ocmgr.com/docs/sources/connect) · [Set up HTTPS](https://ocmgr.com/docs/self-hosting/profiles) · [Back up and restore](https://ocmgr.com/docs/self-hosting/backups)
 
 ## Contribute
 

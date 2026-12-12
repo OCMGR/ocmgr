@@ -571,7 +571,7 @@ export function legacyGrantNote(
     ` This connection holds the older ${held.join(', ')} grant and keeps working as it is. ` +
     `Do not reconnect it to change scope: a new grant is ${current.join(', ') || 'narrower'}, ` +
     'which reaches only what ocmgr created, so the connection would lose this one. ' +
-    'docs/sinks.md says how to move to it.'
+    'https://ocmgr.com/docs/sinks/mappings says how to move to it.'
   );
 }
 

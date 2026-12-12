@@ -374,7 +374,7 @@ export async function applyOutpostPassword(pool: Pool, password: string): Promis
              raise exception using
                errcode = sqlstate,
                message = 'could not set the ocmgr_outpost password: ' || sqlerrm,
-               hint = 'The role is created by migration 0039. See docs/setup.md, "Outbound events".';
+               hint = 'The role is created by migration 0039. See https://ocmgr.com/docs/self-hosting/setup, "Outbound events".';
          end $$`,
       );
       await client.query('commit');

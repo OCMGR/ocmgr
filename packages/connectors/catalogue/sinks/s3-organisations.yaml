@@ -40,7 +40,7 @@ description: >-
   One gzipped JSON line per derived organisation, partitioned by sink and
   day. Take the largest delivery_sequence per organisation_id; a dissolution
   arrives as a line with members 0 and dissolved true.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-amazon-s3'

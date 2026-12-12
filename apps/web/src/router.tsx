@@ -491,7 +491,7 @@ const linkRoute = createRoute({
  * Presence is a view of Activity: both answer what the community has been
  * doing, from contributions or from visits. `?view=presence` makes it a
  * linkable state of that screen. The legacy address redirects so links in
- * people's notes and `docs/presence.md` keep working.
+ * people's notes and `https://ocmgr.com/docs/activity/presence-imports` keep working.
  */
 const presenceRoute = createRoute({
   getParentRoute: () => rootRoute,

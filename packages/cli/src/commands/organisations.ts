@@ -849,7 +849,7 @@ export function registerWorkspaceSettings(program: Command): void {
     // uses for `--enabled` / `--disabled`.
     .option(
       '--events-include-personal-data',
-      'Let outbound event bodies carry email addresses, profile URLs, avatar URLs and city and country (ADR 0017). Off by default; read docs/events.md first',
+      'Let outbound event bodies carry email addresses, profile URLs, avatar URLs and city and country (ADR 0017). Off by default; read https://ocmgr.com/docs/events/operations first',
     )
     .option('--no-events-include-personal-data', 'Hold them back again (the default)')
     .action(

@@ -11,7 +11,7 @@ version: 1
 subject: activity
 title: Postgres activities table
 description: Community activity rows keyed on activity_id, with erasure tombstones.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 sink:
   piece: '@activepieces/piece-postgres'
   version: 0.3.1

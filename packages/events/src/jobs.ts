@@ -37,7 +37,7 @@
  * retries from ten seconds: the n-th wait is 10 s × 2^n to 10 s × 2^(n+1), so
  * the eight waits total roughly 42–85 minutes, plus attempt time. Longer
  * outages need `ocmgr events publish` recovery (test/jobs.test.ts pins the
- * figure docs/events.md quotes).
+ * figure https://ocmgr.com/docs/events/operations quotes).
  *
  * **A 4xx is not retried.** Outpost refusing a topic it was not configured with
  * will refuse it identically on the eighth attempt; the row keeps `last_error`,

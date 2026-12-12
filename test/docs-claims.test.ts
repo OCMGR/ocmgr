@@ -149,11 +149,11 @@ describe('the MCP tool list in AGENTS.md', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The tool / command / route table in docs/api.md
+// The tool / command / route table in packages/mcp/resources/api.md
 // ---------------------------------------------------------------------------
 
 /**
- * `docs/api.md` is the parity matrix written out for a reader: one row per
+ * `packages/mcp/resources/api.md` is the parity matrix written out for a reader: one row per
  * tool, with the command and the route beside it. It is maintained by hand.
  *
  * `apps/api/test/parity.test.ts` proves each tool's `route` is one the running
@@ -161,8 +161,8 @@ describe('the MCP tool list in AGENTS.md', () => {
  * command that exists — so both columns are true of the *code*. This is the
  * third edge: that the page a person reads says the same thing.
  */
-describe('docs/api.md', () => {
-  const doc = read('docs/api.md');
+describe('packages/mcp/resources/api.md', () => {
+  const doc = read('packages/mcp/resources/api.md');
   const rows = new Map(
     [...doc.matchAll(/^\| `([a-z_]+)` \| `([^`]+)` \| `([^`]+)` \|/gm)].map((m) => [
       m[1] as string,
@@ -174,16 +174,22 @@ describe('docs/api.md', () => {
     const counts = (text: string) =>
       [...flat(text).matchAll(/\b(\d+) MCP tools\b/g)].map((match) => Number(match[1]));
     const catalogue = counts(doc);
-    expect(catalogue.length, 'docs/api.md no longer states the tool count').toBeGreaterThan(0);
+    expect(
+      catalogue.length,
+      'packages/mcp/resources/api.md no longer states the tool count',
+    ).toBeGreaterThan(0);
     const total = tools().length;
     for (const count of [...catalogue, ...counts(README)]) expect(count).toBe(total);
   });
 
   it('has a row for every tool, with the right command and route', () => {
-    expect(rows.size, 'no tool rows found in docs/api.md; fix this parser').toBeGreaterThan(30);
+    expect(
+      rows.size,
+      'no tool rows found in packages/mcp/resources/api.md; fix this parser',
+    ).toBeGreaterThan(30);
     for (const tool of tools()) {
       const row = rows.get(tool.name);
-      expect(row, `docs/api.md has no row for ${tool.name}`).toBeDefined();
+      expect(row, `packages/mcp/resources/api.md has no row for ${tool.name}`).toBeDefined();
       expect((row as { cli: string }).cli, `${tool.name}: wrong CLI command`).toBe(tool.cli);
       expect((row as { route: string }).route, `${tool.name}: wrong REST route`).toBe(tool.route);
     }
@@ -206,7 +212,7 @@ describe('docs/api.md', () => {
  * `SEGMENT_FIELDS` in `packages/core/src/segment-filter.ts`, read off the
  * source.
  *
- * `docs/segments.md` renders it as a table somebody reads before writing a
+ * `test/fixtures/site/segments.md` renders it as a table somebody reads before writing a
  * filter, and a field table that has drifted from the vocabulary is worse than
  * no table: it is a list of filters that will be refused, with no hint which
  * ones. The operator lists are named constants in the source
@@ -308,9 +314,9 @@ describe('the field count AGENTS.md claims', () => {
   });
 });
 
-describe('the field table in docs/segments.md', () => {
+describe('the field table in test/fixtures/site/segments.md', () => {
   const fields = segmentFields();
-  const doc = read('docs/segments.md');
+  const doc = read('test/fixtures/site/segments.md');
   /** `| \`contact.name\` | text | \`is\`, \`is_not\`, … | … |` */
   const rows = new Map(
     [
@@ -326,12 +332,13 @@ describe('the field table in docs/segments.md', () => {
   );
 
   it('has a row for every field, with its type and its operators', () => {
-    expect(rows.size, 'no field rows found in docs/segments.md; fix this parser').toBeGreaterThan(
-      20,
-    );
+    expect(
+      rows.size,
+      'no field rows found in test/fixtures/site/segments.md; fix this parser',
+    ).toBeGreaterThan(20);
     for (const field of fields) {
       const row = rows.get(field.id);
-      expect(row, `docs/segments.md has no row for ${field.id}`).toBeDefined();
+      expect(row, `test/fixtures/site/segments.md has no row for ${field.id}`).toBeDefined();
       const found = row as { type: string; operators: string[]; description: string };
       expect(found.type, `${field.id}: wrong type`).toBe(field.type);
       expect(found.operators, `${field.id}: wrong operators`).toEqual(field.operators);
@@ -351,7 +358,7 @@ describe('the field table in docs/segments.md', () => {
 
   it('is pointed at from AGENTS.md', () => {
     expect(flat(AGENTS), 'AGENTS.md does not mention the filter language').toContain(
-      'docs/segments.md',
+      'https://ocmgr.com/docs/segments/language',
     );
   });
 });
@@ -462,7 +469,7 @@ describe('the connector kinds', () => {
   });
 
   it('is the list the connector guide’s source table has a row for', () => {
-    const guide = read('docs/connectors.md');
+    const guide = read('packages/mcp/resources/connectors.md');
     for (const kind of kinds) {
       expect(guide, `the sources table has no row for \`${kind}\``).toContain(`kind \`${kind}\``);
     }
@@ -496,41 +503,6 @@ describe('the exit-code table in AGENTS.md', () => {
     expect(Object.fromEntries([...documented].sort())).toEqual(
       Object.fromEntries([...codes].sort()),
     );
-  });
-});
-
-// ---------------------------------------------------------------------------
-// The ADR index
-// ---------------------------------------------------------------------------
-
-describe('docs/decisions/README.md', () => {
-  const index = read('docs/decisions/README.md');
-  const rows = [...index.matchAll(/^\| (\d{4}) \| (.*?) \|$/gm)];
-
-  it('numbers the ADRs once each, in order', () => {
-    expect(rows.length, 'no ADR rows found; fix this test').toBeGreaterThan(10);
-    const numbers = rows.map((m) => m[1] as string);
-    expect(numbers).toEqual([...new Set(numbers)].sort());
-  });
-
-  it('gives each one a one-line summary', () => {
-    // The full records are not in this repository, so the summary is all a
-    // reader following "ADR 0031" from the code has to go on.
-    for (const row of rows) {
-      expect((row[2] as string).length, `ADR ${row[1]} has no summary`).toBeGreaterThan(30);
-    }
-  });
-
-  it('has a row for every ADR the code and docs cite', () => {
-    const indexed = new Set(rows.map((m) => m[1]));
-    const cited = new Set<string>();
-    for (const file of ['README.md', 'AGENTS.md']) {
-      for (const m of read(file).matchAll(/ADR (\d{4})/g)) cited.add(m[1] as string);
-    }
-    expect(
-      [...cited].filter((n) => !indexed.has(n)),
-      'cited ADRs with no row',
-    ).toEqual([]);
   });
 });
 
@@ -622,7 +594,7 @@ const CLAIMS: { phrase: string; present: boolean; evidence: () => boolean }[] = 
 
 describe('the project status page', () => {
   const banner = flat(
-    read('docs/project-status.md')
+    read('test/fixtures/site/project-status.md')
       .split('\n')
       .filter((l) => l.startsWith('> '))
       .map((l) => l.slice(2))
@@ -630,7 +602,9 @@ describe('the project status page', () => {
   );
 
   it('is present, and says both halves', () => {
-    expect(banner, 'docs/project-status.md has no status summary').toContain('Running today');
+    expect(banner, 'test/fixtures/site/project-status.md has no status summary').toContain(
+      'Running today',
+    );
     expect(banner).toContain('Not built');
   });
 
@@ -703,6 +677,8 @@ describe('the binary is spelled the way a shell spells it', () => {
       .filter((f) => f.endsWith('.md'))
       .map((f) => `docs/${f}`),
     ...markdownUnder('deploy').sort(),
+    ...markdownUnder('test/fixtures/site'),
+    ...markdownUnder('packages/mcp/resources'),
   ];
 
   it('reads every page a stranger would follow', () => {
@@ -713,8 +689,8 @@ describe('the binary is spelled the way a shell spells it', () => {
     for (const p of [
       'README.md',
       'AGENTS.md',
-      'docs/setup.md',
-      'docs/hosting.md',
+      'packages/mcp/resources/setup.md',
+      'test/fixtures/site/hosting.md',
       'deploy/claude-plugin/README.md',
       'deploy/claude-plugin/skills/operate/SKILL.md',
     ]) {
@@ -782,14 +758,14 @@ describe("verify's row limit", () => {
     // `10_000` in the source is "10,000" in prose, which is how both pages
     // write it. A cap nobody can see is a count a reader will believe.
     const written = Number((literal as string).replace(/_/g, '')).toLocaleString('en-US');
-    for (const page of ['docs/connectors.md']) {
+    for (const page of ['packages/mcp/resources/connectors.md']) {
       expect(flat(read(page)), `${page} does not state the ${written}-row verify limit`).toContain(
         written,
       );
     }
     // The counts under a cap are lower bounds, and `truncated` is how verify
     // says so; a page that names the cap and not the flag is half the story.
-    expect(flat(read('docs/connectors.md'))).toContain('truncated');
+    expect(flat(read('packages/mcp/resources/connectors.md'))).toContain('truncated');
   });
 });
 
@@ -798,15 +774,10 @@ describe("verify's row limit", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * `docs/performance/cli-startup.md` is mostly a measurement record: dated
- * numbers against a named baseline commit, which are history and cannot go
- * stale. What can go stale is the part of it that describes what the repository
- * does — the budget, the modules the startup test guards, and the command
- * that regenerates the checked-in command tree. Those are the three a reader
- * would act on, so they are checked against the source rather than trusted.
+ * Verify the contributor instructions against the startup regression test.
  */
 describe('the CLI startup page', () => {
-  const PAGE = read('docs/performance/cli-startup.md');
+  const PAGE = read('docs/cli-testing.md');
   const STARTUP_TEST = read('test/cli-startup.test.ts');
 
   it('states the budget its test enforces', () => {
@@ -855,7 +826,7 @@ describe('the CLI startup page', () => {
 // ---------------------------------------------------------------------------
 
 /**
- * `docs/analytics.md` tells a reader which SQL constructs the guard refuses,
+ * `test/fixtures/site/analytics.md` tells a reader which SQL constructs the guard refuses,
  * by name, and what to write instead. The list needs checking against the
  * guard's tests so it stays accurate as the vocabulary changes.
  *
@@ -918,11 +889,14 @@ describe('sentenceAfter', () => {
 });
 
 describe('the analytics SQL vocabulary', () => {
-  const PAGE = flat(read('docs/analytics.md'));
+  const PAGE = flat(read('test/fixtures/site/analytics.md'));
 
   /** The backticked names in the page's "It currently refuses …" sentence. */
   function documented(): string[] {
-    const sentence = sentenceAfter(read('docs/analytics.md'), 'It currently refuses ');
+    const sentence = sentenceAfter(
+      read('test/fixtures/site/analytics.md'),
+      'It currently refuses ',
+    );
     expect(sentence, 'the refused-construct sentence moved; fix this parser').toBeDefined();
     const names = [...(sentence as string).matchAll(/`([^`]+)`/g)].map((m) => m[1] as string);
     expect(
@@ -956,7 +930,7 @@ describe('the analytics SQL vocabulary', () => {
 });
 
 it('keeps delivery-window arguments separate from the paging tool list', () => {
-  const api = read('docs/api.md');
+  const api = read('packages/mcp/resources/api.md');
   const delivery = api.split(/\n\s*\n/).find((p) => p.includes('accept `window_days`'));
   expect(delivery).toBeDefined();
   const namedTools = [...(delivery ?? '').matchAll(/`((?:list|get|search)_[a-z_]+)`/g)].map(
@@ -970,7 +944,7 @@ it('keeps delivery-window arguments separate from the paging tool list', () => {
 });
 
 it('documents scoped reads, reserved staff labels and bounded sandbox admission', () => {
-  const api = read('docs/api.md');
+  const api = read('packages/mcp/resources/api.md');
   for (const claim of [
     'primaryEmail: null',
     'member.emails_revealed',

@@ -31,7 +31,7 @@
  * put-bucket-lifecycle-configuration`, not a delete loop in this process. A
  * backup writer that can also delete is one compromised credential away from
  * deleting the backups, and an expiry the storage provider enforces keeps
- * working on the night nothing runs. `docs/hosting.md` has the JSON.
+ * working on the night nothing runs. `https://ocmgr.com/docs/self-hosting/operations` has the JSON.
  */
 import { createHash, createHmac } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';

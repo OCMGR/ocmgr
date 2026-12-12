@@ -8,7 +8,7 @@ describe('OAuth retention documentation', () => {
     const jobs = read('packages/engine/src/oauth-jobs.ts');
     const queue = jobs.match(/OAUTH_SWEEP_QUEUE = '([^']+)'/)?.[1];
     expect(queue).toBe('oauth.sweep');
-    for (const path of ['AGENTS.md', 'docs/setup.md']) {
+    for (const path of ['AGENTS.md', 'packages/mcp/resources/setup.md']) {
       const doc = read(path);
       expect(doc).toContain(`ocmgr jobs ls --queue ${queue} --state completed --json`);
       expect(doc).toContain('minute 23');

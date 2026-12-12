@@ -34,7 +34,7 @@ if (process.argv[1]?.endsWith('/scripts/role-addresses.ts')) {
     new URL('../src/normalise/role-addresses.generated.ts', import.meta.url),
     generated,
   );
-  const docs = new URL('../../../docs/connectors.md', import.meta.url);
+  const docs = new URL('../../mcp/resources/connectors.md', import.meta.url);
   const text = readFileSync(docs, 'utf8');
   writeFileSync(
     docs,

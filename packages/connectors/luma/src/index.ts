@@ -251,7 +251,7 @@ function coveredWhenComplete(c: LumaCursor, event: CommunityEvent): boolean {
  * A resumed cursor without coverage fields records nothing; the next fresh
  * walk supplies them.
  *
- * Coverage limits (docs/connectors.md): an event both walks miss
+ * Coverage limits (https://ocmgr.com/docs/sources/coverage): an event both walks miss
  * counts as covered; and if every walk disagrees with the one before, nothing
  * is ever trusted, so each mismatch re-reads every settled guest list
  * (bounded by the listing window, since a walk prunes the marks

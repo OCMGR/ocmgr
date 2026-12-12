@@ -6,7 +6,7 @@ description: Push the community into Amplitude, Segment, Mixpanel or PostHog pro
 # Connect a sink
 
 A sink keeps a **record** on somebody else's system in step with this one
-(ADR 0031, `docs/sinks.md`). That makes it different from every other write in
+(ADR 0031, `https://ocmgr.com/docs/sinks/mappings`). That makes it different from every other write in
 Datum, and it changes how you work:
 
 - **Three of these commands reach into a system the user owns and you do not.**
@@ -181,7 +181,7 @@ $CF sink create "Accounts → HubSpot" \
 
 **Check**: `enabled: false`, no `verifiedAt`, and `subject` saying which of the
 two this sink writes. That is correct, not a failure. `--mapping` is one of the
-twelve in `docs/sinks.md`; an unknown one is refused at this call with the list.
+twelve in `https://ocmgr.com/docs/sinks/mappings`; an unknown one is refused at this call with the list.
 Passing `--segment` to an organisation mapping is refused with the reason, and
 so is a `member.*` topic.
 
@@ -384,7 +384,7 @@ and cannot be used to post again. REST/MCP accept `idempotency_key` in the body.
   community that is not there. Every other field on it — including anything the
   customer's own staff typed — is left alone, except for an organisation last
   sent with one person in the community: its name, domain, key and GitHub login
-  are blanked too, because they may be that person's (`docs/sinks.md`).
+  are blanked too, because they may be that person's (`https://ocmgr.com/docs/sinks/mappings`).
 
 ## Before you ship a CRM sink
 
@@ -417,7 +417,7 @@ nullable. These checks retain their sandbox objects, print the synthetic
 
 This terminal diagnostic has a documented REST/MCP parity exception because it
 prints vendor response evidence and creates synthetic data outside the graph.
-See `docs/sinks.md` → “Before you ship a CRM sink” for prerequisites and results.
+See `https://ocmgr.com/docs/sinks/mappings` → “Before you ship a CRM sink” for prerequisites and results.
 
 
 ## Amplitude analytics
@@ -573,7 +573,7 @@ After confirmation (or automatically for member-ID keys), report REQUESTED
 with Segment regulateId, Mixpanel task/tracking
 ID, or PostHog counts and distinct IDs. PostHog supplies no request ID;
 deletion_errors remain owed. Never equate a request receipt with completion.
-See `docs/sinks.md` for exact hosts, limits and status interpretation.
+See `https://ocmgr.com/docs/sinks/mappings` for exact hosts, limits and status interpretation.
 
 ## Warehouse activity tables and BigQuery
 
@@ -583,7 +583,7 @@ the existing `piece:snowflake`, `piece:postgres`, `piece:s3` connections.
 BigQuery uses the native `bigquery` connection, no piece install. Explain the
 vault-only `serviceAccountJson` input and the service account's dataset
 `roles/bigquery.dataEditor` / project `roles/bigquery.jobUser` roles. Follow
-`docs/sinks.md` for target schemas and secure credential entry; do not put the
+`https://ocmgr.com/docs/sinks/mappings` for target schemas and secure credential entry; do not put the
 JSON key into a report.
 
 Every operation below has a proof command. Replace IDs with returned values:
@@ -621,11 +621,11 @@ ocmgr_activities excluding redacted rows; keep member and organisation tables
 for joins. With default Owner's credentials, only the data source owner needs
 roles/bigquery.dataViewer on the dataset and roles/bigquery.jobUser on the
 project. Viewers do not each need them. Use the weekly active-member query in
-docs/sinks.md and verify its output before describing the chart as ready.
+https://ocmgr.com/docs/sinks/mappings and verify its output before describing the chart as ready.
 
 For one-off HubSpot contact actions through agent references, register a piece
 gateway using the same vaulted `piece:hubspot` connection: `ocmgr gateway create
 --kind piece --connection <id> --mapping hubspot-contacts --slug crm --display-name
 CRM --policy '{"fields":["email","first_name","last_name"]}' --json`. The
 connection needs `crm.objects.contacts.write`. Discover `create_contact` through
-the gateway or act; see `docs/mcp-connector.md` for policy and ephemeral lifetime.
+the gateway or act; see `https://ocmgr.com/docs/agents/client-setup` for policy and ephemeral lifetime.

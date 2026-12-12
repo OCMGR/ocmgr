@@ -35,7 +35,7 @@ describe('pieces licence and mapping gate', () => {
       n.endsWith('.yaml'),
     );
     expect(files).toHaveLength(7);
-    const docs = read('docs/connectors.md');
+    const docs = read('packages/mcp/resources/connectors.md');
     for (const file of files) {
       // Parse as YAML to accept both YAML and JSON mappings.
       const mapping = parseYaml(read(`packages/connectors/catalogue/pieces/${file}`)) as {
@@ -53,7 +53,7 @@ describe('pieces licence and mapping gate', () => {
    * which kind, and which pin.
    */
   it('documents every sink-only kind and its pin', () => {
-    const docs = read('docs/connectors.md');
+    const docs = read('packages/mcp/resources/connectors.md');
     const ingest = readdirSync(join(ROOT, 'packages/connectors/catalogue/pieces'))
       .filter((n) => n.endsWith('.yaml'))
       .map(

@@ -8,3 +8,5 @@ Thanks for looking. Keep it short and we will too.
 - **Licence**: contributions are accepted under Apache-2.0 with a Developer Certificate of Origin sign-off (`git commit -s`). No CLA.
 - **Support** is async only: GitHub issues and email.
 - Read `AGENTS.md` (it applies to humans too).
+
+See the [development and testing guides](docs/README.md) for commands and contribution checklists.

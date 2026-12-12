@@ -10,9 +10,8 @@ coverage/
 .DS_Store
 /data/
 /fixtures/out/
-# Spike outputs (real-community review HTML holds names); only fixture summaries are kept.
-/docs/spike/*
-!/docs/spike/fixture-*.summary.json
+# Generated benchmark files can contain personal data.
+/docs/spike/
 
 # Fiberplane local issue tracking
 .fp/
