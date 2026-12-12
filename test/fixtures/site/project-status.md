@@ -3,7 +3,7 @@
 
 > **Running today.** The web UI, the CLI, REST API and per-workspace OAuth 2.1 endpoint for MCP all use the same community graph.
 > Sources include GitHub, Slack, Discourse, the generic webhook/push source and connectors that run in the isolated pieces host. The `packages/vault` module encrypts connection credentials. Enrichment adapters use the operator’s provider keys.
-> A worker runs the pg-boss queue. It handles ingestion, matching, routing to Slack and outbound events. The self-host stack includes an optional backup schedule and restore test. The Render Blueprint describes a managed deployment, including optional billing.
+> A worker runs the pg-boss queue. It handles ingestion, matching, routing to Slack and outbound events. The self-host stack includes an optional backup schedule and restore test. We recommend [Fly.io](https://ocmgr.com/docs/self-hosting/fly) for self-hosting. The Render Blueprint is an alternative. Billing is optional.
 >
 > **Not built.** This repository does not provide a hosted deployment you can sign up for. Datum offers a [managed hosting waitlist](https://ocmgr.com/).
 

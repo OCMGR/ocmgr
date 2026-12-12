@@ -2,6 +2,7 @@
 # CLI setup and doctor checks
 
 These instructions use the Datum CLI (`ocmgr`) with a local database.
+For our recommended deployment, follow [Deploy on Fly.io](https://ocmgr.com/docs/self-hosting/fly).
 For Docker Compose, follow [Install with Docker](https://ocmgr.com/docs/self-hosting/install).
 For a failed installation check, find its name under [What doctor checks](#what-doctor-checks).
 
@@ -195,7 +196,7 @@ npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --me
 ## Where things are
 
 - `AGENTS.md` — the ground rules, the CLI reference and the error contract.
-- [Deployment and recovery](https://ocmgr.com/docs/self-hosting/operations) — the same stack on Render, from `deploy/render.yaml`, and the runbook for moving off it.
+- [Deployment and recovery](https://ocmgr.com/docs/self-hosting/operations) — worker upgrades, custom domains, backups and restore procedures.
 - `ocmgr://docs/connectors` — what each source gives you.
 - `ocmgr://docs/api` — every capability with its tool, command and route.
 
@@ -539,9 +540,10 @@ makes a request to `${OCMGR_PUBLIC_URL}/healthz?whoami=1` from wherever
 `doctor` is standing and reports what the instance made of it.
 
 The variable is a **hop count** — `1` when one reverse proxy terminates TLS (the
-`tls` profile's Caddy, Render's load balancer, your own nginx) — or a
+`tls` profile's Caddy or your own nginx) — or a
 comma-separated **list of the proxies' addresses and CIDR ranges** when those are
-fixed. Unset means nothing is in front, and then no `X-Forwarded-For` is read at
+fixed. The [Fly guide](https://ocmgr.com/docs/self-hosting/fly) starts at `2`. Verify the count with doctor.
+Unset means nothing is in front, and then no `X-Forwarded-For` is read at
 all.
 
 It decides who a request is *from*, and that is what the unauthenticated
