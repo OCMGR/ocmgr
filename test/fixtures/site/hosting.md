@@ -12,17 +12,7 @@ Each deployment needs the encrypted off-site backups and restore tests below.
 
 When `DATABASE_URL` enables TLS, backup and restore use the database client’s certificate verification policy. For a private certificate authority, set `sslrootcert` in the URL to its PEM file on the backup host. The shipped PostgreSQL tools use system trust for hostname verification when no CA file is configured.
 
-**Render's point-in-time recovery** comes with every paid Postgres plan. The
-*window* is set by your Render workspace plan, not the database plan: Hobby
-gives 3 days, Pro or higher 7. Logical backups are kept 7 days regardless.
-Recovery is Recovery → Point-in-Time in the dashboard, and it restores into a
-**new** database — so the runbook is: restore, point `DATABASE_URL` at the
-restored instance, redeploy, verify with `ocmgr doctor`.
-
-That copy protects you against a bad migration or a bad afternoon. It does not
-protect you against losing the Render account, which is why ADR 0014 asks for a
-nightly encrypted dump somewhere else — and why the rest of this section is
-about the other copy.
+On Fly, monitor the database volume and test recovery separately from your off-site backups. On Render, check the recovery window in your dashboard. Point-in-time recovery creates a new database. Update `DATABASE_URL` and run `ocmgr doctor` before reopening access.
 
 ### What runs on its own
 
@@ -409,8 +399,7 @@ lifecycle rule below. Take a new full backup and run `ocmgr restore-test`
 with the new identity on the restore runner. Rotation applies to future
 dumps. Existing copies still need the old identity.
 
-Then add these optional values to the environment group in Render’s dashboard
-(the Blueprint documents their names but does not store their values):
+Set these values on the process that runs the backup jobs. On Fly, [import them as secrets](https://ocmgr.com/docs/self-hosting/configuration#on-flyio). For Docker Compose use `deploy/.env`. On Render use the environment group.
 
 ```sh
 OCMGR_BACKUP_PUBKEY=age1pq1…                    # the public half
