@@ -19,3 +19,9 @@ version, check out its tag (`deploy/droplet/install.sh --ref v<version>`).
 This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
+
+## [0.1.0] - 2026-12-12
+
+The first versioned release.
+
+[0.1.0]: https://github.com/OCMGR/ocmgr/releases/tag/v0.1.0
