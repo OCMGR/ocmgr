@@ -7,7 +7,7 @@ import { expect, it } from 'vitest';
 it('blocks source reopening until every scoped erasure has verified suppression evidence', ({
   onTestFinished,
 }) => {
-  const doc = readFileSync(new URL('../docs/hosting.md', import.meta.url), 'utf8');
+  const doc = readFileSync(new URL('../test/fixtures/site/hosting.md', import.meta.url), 'utf8');
   const script = doc.match(/python3 - erasure-reconciliation\.json <<'PY'\n([\s\S]*?)\nPY/);
   expect(script, 'the recovery procedure must provide an executable reopening gate').not.toBeNull();
   const dir = mkdtempSync(join(tmpdir(), 'restore-erasure-'));

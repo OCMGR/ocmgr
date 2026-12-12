@@ -139,6 +139,19 @@ export const sinks = pgTable(
     sweptThroughSeq: bigintText('swept_through_seq'),
     /** The sorted topic set `swept_through_seq` speaks for. */
     sweptTopics: text('swept_topics').array(),
+    /**
+     * Last candidate examined in an unfinished commit, saved atomically with
+     * receipts and the watermark. Timestamp text preserves PostgreSQL's full
+     * precision. Only valid with that watermark, topic set and sink settings.
+     * No payload or credential is stored here; null means start at the commit's beginning.
+     */
+    sweptPosition: jsonb('swept_position').$type<{
+      seq: string;
+      createdAt: string;
+      id: string;
+      topics: string;
+      eligibility: string;
+    }>(),
     createdByType: actorType('created_by_type').notNull().default('user'),
     createdById: text('created_by_id'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),

@@ -56,7 +56,7 @@ description: >-
   One row per community member in a Google Sheets tab, keyed on the member id
   in column A. Erasure blanks the row and keeps the id; a merge points the
   losing row at the survivor.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-google-sheets'

@@ -69,7 +69,7 @@ if [ "${OCMGR_OUTPOST_MIGRATE_ON_START-}" = 1 ] && [ -z "$serving" ]; then
 fi
 
 # The egress mode is the first line a starting container logs, before any
-# migration: docs/events.md tells an operator to read it there.
+# migration: https://ocmgr.com/docs/events/operations tells an operator to read it there.
 if [ "${OCMGR_EGRESS_PRIVATE-}" = allow ]; then
   echo 'ocmgr-outpost: egress mode allow: no egress proxy; delivery can reach private destinations' >&2
 else

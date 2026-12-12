@@ -1,5 +1,5 @@
 /**
- * Restore-time (RTO) and data-loss (RPO) arithmetic for the telemetry sampler.
+ * WAL replay estimates and archive failure counts for the telemetry sampler.
  *
  * A point-in-time restore fetches the newest completed base backup and then
  * replays every WAL byte written after it began. The base's start LSN is
@@ -9,7 +9,7 @@
  * backup leaves no backup_label in the data directory).
  */
 
-/** The launch gate's F10 measurement: 12.7 MiB/s, about 48 sixteen-MiB segments a minute. */
+/** Default to 12.7 MiB/s. Operators can override this with their measured replay rate. */
 export const DEFAULT_WAL_REPLAY_BYTES_PER_SECOND = Math.round(12.7 * 2 ** 20);
 
 /** Doctor validates the variable; the sampler falls back to the default rather than failing. */

@@ -61,7 +61,7 @@ export function registerJobs(program: Command): void {
           const queue = await queueSnapshot(h.pool, { workspaceId: ws });
           const workspace = await h.db.tenant(ws, (tx) => workspaceOps(tx));
           /*
-           * Sinks (ADR 0031) share `get_ops_status`'s shape: `docs/sinks.md` and
+           * Sinks (ADR 0031) share `get_ops_status`'s shape: `https://ocmgr.com/docs/sinks/mappings` and
            * the `connect-sinks` skill read `sinks.pending` and
            * `sinks.oldestPendingSeconds` here when a CRM has gone stale. A queue
            * backlog means a customer's CRM is not being written to, so it

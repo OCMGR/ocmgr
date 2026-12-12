@@ -161,7 +161,7 @@ export async function enqueueBehindKeyRebuilds(
  * `SignalContribution` carries `evidence`, and an email signal's evidence is
  * the address, in words (`packages/core/src/score.ts`). A job payload lives in
  * `pgboss.job` and then in `pgboss.archive` — tables `redact_member()` does not
- * reach and `docs/compliance/data-retention.md` does not list — so the only
+ * reach and `the retention inventory` does not list — so the only
  * thing that may travel on one is what would have been sent to the provider
  * anyway. Stripping it here also keeps `judgment-state.ts` the one place that
  * decides what leaves the instance.

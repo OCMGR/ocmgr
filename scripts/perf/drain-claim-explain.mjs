@@ -63,7 +63,7 @@ async function main() {
   });
   if (values.help) {
     console.log(
-      'Usage: node scripts/perf/drain-claim-explain.mjs --repo <built branch checkout> --isolated-database\nRequires DATABASE_URL and EVENTS_COUNT_ADMIN_URL for the same isolated migrated Postgres 17 database. See docs/performance/drain-claim-explain.md.',
+      'Usage: node scripts/perf/drain-claim-explain.mjs --repo <built branch checkout> --isolated-database\nRequires DATABASE_URL and EVENTS_COUNT_ADMIN_URL for the same isolated migrated Postgres 17 database. See docs/README.md.',
     );
     return;
   }

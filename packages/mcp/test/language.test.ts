@@ -1,13 +1,13 @@
 /**
  * The delivery engine's product name stays out of customer-facing text.
  *
- * `test/destination-language.test.ts` checks the web UI and `docs/events.md`'s
+ * `test/destination-language.test.ts` checks the web UI and `test/fixtures/site/events.md`'s
  * customer sections by grepping files. Runtime hints need checks against the
  * values themselves: tool text as `TOOLS` carries it, and error classes as
  * they construct messages and hints for REST, MCP and CLI callers.
  *
  * Self-host operator material may name it — the compose file, `.env.example`,
- * `doctor`'s hints, `docs/hosting.md`. None of those is in this file.
+ * `doctor`'s hints, `test/fixtures/site/hosting.md`. None of those is in this file.
  */
 import {
   DestinationEgressError,

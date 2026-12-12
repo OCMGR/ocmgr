@@ -22,7 +22,6 @@
     "typecheck": "tsc -p tsconfig.json && pnpm -r typecheck",
     "lint": "biome check .",
     "ci:local": "node scripts/ci-local.mjs",
-    "release:train": "node scripts/release-train.mjs",
     "release:prepare": "node scripts/release-version.mjs prepare",
     "release:publish": "node scripts/release-version.mjs publish",
     "format": "biome format --write ."

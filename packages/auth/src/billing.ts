@@ -146,7 +146,7 @@ export function billingConfigProblem(env: NodeJS.ProcessEnv): string | null {
       (env.POLAR_PRODUCT_ID ?? '').trim() === ''
         ? ''
         : ' POLAR_PRODUCT_ID is no longer read; its value moves to POLAR_PRODUCT_STARTER and POLAR_PRODUCT_PRO, which name two different products.';
-    return `OCMGR_BILLING=polar needs ${missing}; see docs/billing.md.${superseded}`;
+    return `OCMGR_BILLING=polar needs ${missing}.${superseded}`;
   }
   if (
     env.OCMGR_POLAR_FORWARD_SECRET !== undefined &&

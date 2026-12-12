@@ -97,7 +97,7 @@ COPY tsconfig.base.json tsconfig.json ./
 COPY apps ./apps
 COPY fixtures ./fixtures
 COPY packages ./packages
-COPY docs ./docs
+RUN ln -s packages/mcp/resources ./docs
 COPY AGENTS.md README.md LICENSE NOTICE ./
 
 RUN pnpm -r build

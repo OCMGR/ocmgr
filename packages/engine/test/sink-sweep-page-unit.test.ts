@@ -15,11 +15,21 @@ const sink = (overrides: Partial<SinkRow> = {}) =>
     id: '018f0000-0000-7000-8000-000000000001',
     kind: 'crm',
     subject: 'member',
+    mapping: 'hubspot',
+    mappingVersion: 1,
+    filter: {},
+    config: {},
+    fields: [],
+    enabled: true,
+    deletedAt: null,
+    backfillStartedAt: null,
+    backfillCompletedAt: null,
     topics: ['member.updated'],
     createdAt: new Date('2020-01-01'),
     receiptsPrunedThrough: null,
     sweptThroughSeq: '10',
     sweptTopics: topics,
+    sweptPosition: null,
     ...overrides,
   }) as SinkRow;
 const event = (id: string, seq?: string) => ({
@@ -27,6 +37,8 @@ const event = (id: string, seq?: string) => ({
   topic: 'member.updated',
   payload: {},
   split_covered: false,
+  eligible: true,
+  created_key: '2026-12-11 12:00:00.123456+00',
   ...(seq === undefined ? {} : { seq }),
 });
 
@@ -83,6 +95,87 @@ describe('sink sweep page boundaries', () => {
     expect(r.queries[1]?.params).toContain('14');
   });
 
+  it('advances on candidates even when every row is receipted or ineligible', async () => {
+    const r = reader([[1, 2, 3].map((n) => ({ ...event(String(n), '15'), eligible: false }))]);
+    const page = await r.read();
+    expect(page).toMatchObject({
+      events: [],
+      advanceTo: '14',
+      more: true,
+      cursor: { seq: '15', id: '3', createdAt: '2026-12-11 12:00:00.123456+00' },
+    });
+    const query = r.queries[0]?.sql ?? '';
+    const materializedEnd = query.indexOf('), decisions as materialized');
+    expect(materializedEnd).toBeGreaterThan(0);
+    expect(query).toContain('with candidates as materialized');
+    expect(query.slice(0, materializedEnd)).not.toContain('sink_event_receipts');
+    expect(query.slice(0, materializedEnd)).not.toContain('e.topic in');
+    expect(query.slice(0, materializedEnd).match(/limit /g)).toHaveLength(2);
+    expect(query.slice(materializedEnd)).toContain('sink_event_receipts');
+    expect(query).toContain('case when e.eligible then');
+  });
+
+  it('uses durable progress after restart, retaining timestamp precision', async () => {
+    const r = reader([[event('1', '15'), event('2', '15'), event('3', '15')], []]);
+    const first = await r.read();
+    await r.read(sink({ sweptThroughSeq: '14', sweptPosition: first.cursor ?? null }));
+    const resumed = r.queries[1];
+    expect(resumed?.sql).toContain('(e.created_at, e.id) >=');
+    expect(resumed?.sql).toMatch(/e\.id <> \$\d+::uuid/);
+    expect(resumed?.sql).toContain("else '-infinity'::timestamptz end");
+    expect(resumed?.sql).toContain("else '00000000-0000-0000-0000-000000000000'::uuid end");
+    expect(resumed?.params).toContain('2026-12-11 12:00:00.123456+00');
+    expect(resumed?.params).toContain(first.cursor?.id);
+    expect(resumed?.params.filter((value) => value === first.cursor?.seq)).toHaveLength(2);
+  });
+
+  it.each([
+    { sweptThroughSeq: null },
+    { sweptThroughSeq: '13' },
+    { sweptTopics: ['member.redacted'] },
+    { topics: ['member.created'] },
+    { kind: 'analytics' },
+    { subject: 'organisation' },
+    { mapping: 'salesforce' },
+    { filter: { segmentId: 'changed' } },
+    { mappingVersion: 2 },
+    { config: { group_type: 'company' } },
+    { fields: ['email'] },
+    { createdAt: new Date('2021-01-01') },
+    { enabled: false },
+    { deletedAt: new Date('2026-12-11') },
+    { backfillStartedAt: new Date('2026-12-11') },
+    { backfillCompletedAt: new Date('2026-12-11') },
+    { receiptsPrunedThrough: new Date('2026-11-11') },
+  ])('invalidates durable progress when eligibility changes: %j', async (change) => {
+    const first = await reader([[event('1', '15'), event('2', '15'), event('3', '15')]]).read();
+    const r = reader([[], [], []]);
+    await r.read(sink({ sweptThroughSeq: '14', sweptPosition: first.cursor ?? null, ...change }));
+    expect(r.queries.every((q) => !q.sql.includes('(e.created_at, e.id) >='))).toBe(true);
+  });
+
+  it.each([
+    { updatedAt: new Date('2026-12-12') },
+    { lastTestAt: new Date('2026-12-12') },
+    { verifiedAt: new Date('2026-12-12') },
+    { lastError: 'verification failed' },
+    { backfillCursor: 'next-subject' },
+    { name: 'Renamed sink' },
+    { topics: ['member.updated', 'member.redacted', 'member.updated'] },
+    { sweptTopics: [...topics].reverse() },
+  ])('keeps durable progress for bookkeeping or equivalent topics: %j', async (change) => {
+    const first = await reader([[event('1', '15'), event('2', '15'), event('3', '15')]]).read();
+    const r = reader([[], [], []]);
+    await r.read(
+      sink({
+        sweptThroughSeq: '14',
+        sweptPosition: first.cursor ?? null,
+        ...change,
+      }),
+    );
+    expect(r.queries.some((q) => q.sql.includes('(e.created_at, e.id) >='))).toBe(true);
+  });
+
   it('settles only commits before the last event, with exact bigint subtraction and gaps', async () => {
     const r = reader([
       [
@@ -125,7 +218,7 @@ describe('sink sweep page boundaries', () => {
     const page = await r.read(sink({ sweptThroughSeq: null }));
     expect(page.events.map((e) => e.id)).toEqual(['legacy', '1', '2']);
     expect(page).toMatchObject({ advanceTo: '14', more: true });
-    expect(r.queries[1]?.params.at(-1)).toBe(2);
+    expect(r.queries[1]?.params.filter((v) => v === 2)).toHaveLength(2);
   });
 
   it('reads own events last and settles the head even when they fill the page', async () => {

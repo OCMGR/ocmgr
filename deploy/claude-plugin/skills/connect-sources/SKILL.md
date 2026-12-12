@@ -471,7 +471,7 @@ $CF connection verify <id> --json
 ```
 
 **Check**: `details.polling.enabled` is `true`. Each poll after the first walk
-reads only what is new (`docs/connectors.md`, "Slack polling").
+reads only what is new (`https://ocmgr.com/docs/sources/coverage`, "Slack polling").
 
 ### The export
 
@@ -717,8 +717,8 @@ only when requested with `--judgment-enabled`; verify the same field is true.
 The instance key must also be present and its allowance positive to send data.
 The operator runs `$CF judgment eval --limit 300 --json` against labelled pairs;
 read its calibration table, not fake-provider numbers, before relying on it.
-The assist and veto gates remain unbuilt. See `docs/matching.md` for the field
-list and `docs/tone.md` for transient message-body processing.
+The assist and veto gates remain unbuilt. See `https://ocmgr.com/docs/members/matching-rules` for the field
+list and `https://ocmgr.com/docs/activity/tone-settings` for transient message-body processing.
 
 ## Last — one card in a channel
 
@@ -880,7 +880,7 @@ not a new automatic history poll. No real-key validation has been performed.
 ## Zoom, Calendly, YouTube and Typeform (reviewed pieces)
 
 These four are `piece:*` kinds: reviewed Activepieces mappings run in the pieces
-host (`docs/pieces.md`, "Hand-off 28 sources", says what each reads and never
+host (`https://ocmgr.com/docs/sources/pieces`, "Hand-off 28 sources", says what each reads and never
 reads). Confirm the current live-test evidence for each connector; do not infer a
 passed import from account setup. Every address they produce is unverified.
 Start every one with its setup descriptor:

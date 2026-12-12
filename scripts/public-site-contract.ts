@@ -44,13 +44,13 @@ export function publicSiteContract() {
   }
 
   urls.add('https://ocmgr.com/docs/self-hosting/profiles');
-  const sinks = readFileSync(join(root, 'docs/sinks.md'), 'utf8');
+  const sinks = readFileSync(join(root, 'test/fixtures/site/sinks.md'), 'utf8');
   const snowflake = [
     ...sinks.matchAll(
       /^CREATE TABLE IF NOT EXISTS OCMGR_TEST\.PUBLIC\.OCMGR_(?:MEMBERS|ORGANISATIONS) \([\s\S]*?^\);|^GRANT SELECT, INSERT, UPDATE ON TABLE OCMGR_TEST\.PUBLIC\.OCMGR_(?:MEMBERS|ORGANISATIONS) TO ROLE OCMGR_WRITER;$/gm,
     ),
   ].map((match) => match[0]);
   if (snowflake.length !== 4)
-    throw new Error('Expected two example tables and two grants in docs/sinks.md');
+    throw new Error('Expected two example tables and two grants in test/fixtures/site/sinks.md');
   return { links: [...urls].sort(), snowflake };
 }

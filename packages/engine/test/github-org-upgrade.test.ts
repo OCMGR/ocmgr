@@ -418,7 +418,10 @@ describe.skipIf(databaseUrl() === null)('documented GitHub organisation upgrade'
   it('documented GitHub upgrade repair should retain a real organisation id', async () => {
     const { ws, before, bodies, drain } = await setupUpgrade();
     // Execute the repair operations in the order the operator is told to use.
-    const docs = readFileSync(new URL('../../../docs/api.md', import.meta.url), 'utf8');
+    const docs = readFileSync(
+      new URL('../../../packages/mcp/resources/api.md', import.meta.url),
+      'utf8',
+    );
     const repair = docs
       .split('**Repairing older GitHub organisation counts')[1]
       ?.split('The aggregate is materialised')[0];

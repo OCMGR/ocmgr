@@ -496,8 +496,7 @@ const GRACE_MS = GRACE_DAYS * 24 * 60 * 60 * 1000;
 /**
  * What a workspace on this plan may do, right now.
  *
- * Three states, and the shape of them is the product decision (see
- * `docs/billing.md`):
+ * Three billing states (ADR 0018).
  *
  * - **open** — `trialing` or `active`. Everything works.
  * - **grace** — `past_due`, or `canceled` with time left on `plan_ends_at`.

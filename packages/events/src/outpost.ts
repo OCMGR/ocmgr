@@ -242,7 +242,7 @@ export function outpostConfig(env: NodeJS.ProcessEnv = process.env): OutpostConf
  */
 export class OutpostNotConfiguredError extends Error {
   readonly hint =
-    'Outbound webhooks need the events profile. Every event is still recorded: poll `ocmgr events list` or GET /v1/events. See docs/events.md.';
+    'Outbound webhooks need the events profile. Every event is still recorded: poll `ocmgr events list` or GET /v1/events. See https://ocmgr.com/docs/events/operations.';
 
   constructor() {
     super('Event delivery is not configured on this instance');
@@ -276,7 +276,7 @@ export class OutpostEgressDeniedError extends OutpostConfigError {
   constructor() {
     super(
       'The event delivery service is not the origin this process admitted while private egress is denied',
-      'Under OCMGR_EGRESS_PRIVATE=deny the events client reaches only the origin OUTPOST_URL named when the process started, and no other private address. Set OUTPOST_URL in the environment serve and worker start with, then restart them; see docs/events.md#delivery-egress-policy.',
+      'Under OCMGR_EGRESS_PRIVATE=deny the events client reaches only the origin OUTPOST_URL named when the process started, and no other private address. Set OUTPOST_URL in the environment serve and worker start with, then restart them; see https://ocmgr.com/docs/events/operations#delivery-egress-policy.',
     );
     this.name = 'OutpostEgressDeniedError';
   }
@@ -681,7 +681,8 @@ function createOutpostClientImpl(
      * `DestinationError`, which says the service refused and maps to
      * CONNECTOR — "retry, or fix the credentials" for a misspelt field.
      */
-    const fieldsHint = 'list_destination_types names each type’s fields; see docs/events.md.';
+    const fieldsHint =
+      'list_destination_types names each type’s fields; see https://ocmgr.com/docs/events/operations.';
     const schema = (await destinationTypes()).find((s) => s.type === type);
     if (!schema)
       throw new DestinationConfigError(
@@ -1338,7 +1339,7 @@ function createOutpostClientImpl(
         if (current.type !== 'webhook')
           throw new DestinationConfigError(
             `Only a webhook destination has a signing secret to rotate; this one is ${current.type}.`,
-            'Rotate a queue destination’s credentials with update_destination; see docs/events.md.',
+            'Rotate a queue destination’s credentials with update_destination; see https://ocmgr.com/docs/events/operations.',
           );
         beforeDestinationWrite();
         const d = await sdk.destinations.update(workspaceId, id, {
@@ -1414,7 +1415,7 @@ function createOutpostClientImpl(
  * The topics Outpost must be configured with, as its `TOPICS` variable wants
  * them: comma-separated, in catalogue order.
  *
- * Exported because the compose file and `docs/events.md` both quote it, and a
+ * Exported because the compose file and `https://ocmgr.com/docs/events/operations` both quote it, and a
  * list typed out twice is a list that disagrees with itself. `events.test.ts`
  * asserts the compose file's value is this string.
  */

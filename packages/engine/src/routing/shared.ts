@@ -15,7 +15,7 @@
  *    and one post. What is left is a *window*: `chat.postMessage` returns, and
  *    the process dies before the row is marked `sent`. The retry then posts
  *    again. That window is milliseconds wide and it is documented and measured
- *    in `docs/routing.md` rather than papered over, because the alternative —
+ *    in `https://ocmgr.com/docs/routing/rules` rather than papered over, because the alternative —
  *    marking sent *before* posting — turns a crash into a message nobody ever
  *    receives, and a duplicate is a smaller harm than a silence.
  * 2. **The Slack call is outside the transaction.** `deliver` opens a

@@ -750,7 +750,7 @@ export const CATALOGUE: TopicDefinition[] = [
   // from their webhook documentation (`../test/fixtures/commonroom-webhooks.json`
   // holds the examples). Everything they carry that we do not collect is
   // absent, which their own compatibility policy requires consumers to
-  // tolerate — `docs/events.md` lists what never appears.
+  // tolerate — `https://ocmgr.com/docs/events/operations` lists what never appears.
   //
   // A destination subscribes to these *instead of* the native family, not as
   // well: `commonroom.contact` and `member.created` are the same event said

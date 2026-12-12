@@ -2,7 +2,7 @@ id: commonroom-export
 version: 2
 title: Common Room export (contacts and activities)
 source_kind: csv
-docs: docs/migration-from-common-room.md
+docs: https://ocmgr.com/docs/getting-started/migration-checklist
 
 description: >-
   Legacy flat CSV adapter for Common Room exports. S3 lists use commas.

@@ -100,7 +100,7 @@ export const EnvSchema = z.object({
     .positive()
     .optional()
     .describe(
-      'WAL replay rate a point-in-time restore achieves, in bytes per second, for datum.db.restore.replay_projected. Default 13316915 (12.7 MiB/s, measured at the launch gate). Needs OCMGR_BARMAN_CATALOG_URL.',
+      'WAL replay rate in bytes per second for datum.db.restore.replay_projected. Defaults to 13316915 (12.7 MiB/s). Requires OCMGR_BARMAN_CATALOG_URL. The estimate excludes backup transfer, startup and verification.',
     ),
   OCMGR_METRICS_HOST: z.string().optional(),
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),

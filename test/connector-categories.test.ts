@@ -9,6 +9,8 @@ it('documents the registry category count for every installable kind', () => {
   expect(categories).toHaveLength(38);
   for (const category of new Set(categories)) {
     const count = categories.filter((c) => c === category).length;
-    expect(read('docs/connectors.md')).toContain(`| \`${category}\` | ${count} |`);
+    expect(read('packages/mcp/resources/connectors.md')).toContain(
+      `| \`${category}\` | ${count} |`,
+    );
   }
 });

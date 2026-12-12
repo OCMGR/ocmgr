@@ -40,7 +40,7 @@ description: >-
   One row per derived organisation in the customer’s own Postgres, written
   with INSERT … ON CONFLICT (organisation_id) DO UPDATE. A dissolution keeps
   the key and zeroes the community headcount.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-postgres'

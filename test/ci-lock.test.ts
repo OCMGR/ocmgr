@@ -186,18 +186,6 @@ it('recognises an overrun by its driver, queued train or surviving CI step', () 
   const driver = acquire({ targets: ['release:train'] }, `${lock}.train`);
   expect(driver.ok).toBe(true);
   expect(trainActive(lock)).toBe(true);
-  const next = spawnSync(
-    process.execPath,
-    [join(import.meta.dirname, '../scripts/release-train.mjs')],
-    {
-      env: { ...process.env, TMPDIR: dir, PATH: '', OCMGR_CI_REMOTE: 'must-not-contact' },
-      encoding: 'utf8',
-    },
-  );
-  expect(next.status, next.stderr).toBe(0);
-  expect(next.stdout).toContain('previous train is still running or queued here; skipping');
-  expect(existsSync(`${lock}.train`)).toBe(true);
-
   if (driver.ok) driver.release();
   const ticket = takeTicket({}, PRIORITY.train, lock);
   expect(trainActive(lock)).toBe(true);

@@ -511,9 +511,9 @@ describe.skipIf(databaseUrl() === null)('ocmgr segments', () => {
     expect(missing.error.code).toBe('NOT_FOUND');
   });
 
-  it('the commands are documented in docs/segments.md as they are spelt here', () => {
+  it('the commands are documented in test/fixtures/site/segments.md as they are spelt here', () => {
     // The page is agent-first and its commands are meant to be run as written.
-    const doc = readFileSync(join(ROOT, 'docs', 'segments.md'), 'utf8');
+    const doc = readFileSync(join(ROOT, 'test/fixtures/site/segments.md'), 'utf8');
     for (const command of [
       'ocmgr segments fields',
       'ocmgr segments preview',
@@ -523,7 +523,7 @@ describe.skipIf(databaseUrl() === null)('ocmgr segments', () => {
       'ocmgr segments update',
       'ocmgr segments refresh',
     ]) {
-      expect(doc, `docs/segments.md does not show \`${command}\``).toContain(command);
+      expect(doc, `test/fixtures/site/segments.md does not show \`${command}\``).toContain(command);
     }
   });
   it('appends statuses without losing automatic filters and reports duplicate-name reuse', () => {

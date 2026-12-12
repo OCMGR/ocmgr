@@ -254,7 +254,7 @@ export class UnpublishedEventRetryError extends Error {
  * A retry of an event an erasure has since redacted (ADR 0016).
  *
  * Our row was tombstoned, but the delivery service still holds the body it was
- * sent — its API has no way to delete one (docs/events.md, "Erasure and
+ * sent — its API has no way to delete one (https://ocmgr.com/docs/events/operations, "Erasure and
  * retention") — and a retry delivers *that* body again: a fresh copy of the
  * erased person's data at a subscriber, after the erasure that was owed to
  * them. Refused as `CONFLICT`, the code the error table gives an erased member:

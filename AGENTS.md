@@ -4,7 +4,7 @@ Instructions for coding agents working in this repository. `CLAUDE.md` points he
 
 ## What this project is
 
-OCMGR is an open-source (Apache-2.0) community identity graph: connectors ingest members and activity, a matcher links identities into members with a human review queue, activity routes to Slack, and the graph is exposed over REST, MCP and outbound events. Read `docs/decisions/README.md` — the index, one line per ADR — for why things are the way they are.
+OCMGR is an open-source (Apache-2.0) community identity graph: connectors ingest members and activity, a matcher links identities into members with a human review queue, activity routes to Slack, and the graph is exposed over REST, MCP and outbound events. See [the contributor guides](docs/README.md) for development and testing. ADR numbers refer to the maintainers’ decision records.
 
 **Thirty-eight connector kinds exist today**, grouped as `community`, `developer`, `data`, `enrichment` `crm-warehouse` and `analytics` by the registry: `github`, `slack` (the Web API), `slack-export` (a ZIP), `discourse` (an admin API key), `vanilla`, `bevy`, `gainsight-cc`, `gradual`, `bettermode`, `circle`, `flarum`, `verint` (native community APIs), `dev` (a DEV organization), `stackoverflow` (tags), `meetup` (a group), `luma` (a calendar), `discord` (a server), `enrichment` (BYO PDL, Apollo or a catalogue-mapped provider MCP), `piece:hubspot`, `piece:reddit`, `piece:posthog`, `piece:zoom` (webinar or Zoom Events registrations and attendance, with session attendance), `piece:calendly` (bookings), `piece:youtube` (video comments), `piece:typeform` (form responses) (reviewed Activepieces mappings) and `piece:salesforce`, `piece:snowflake`, `piece:postgres`, `piece:s3`, `piece:google-sheets` (the same, write-only: a sink's credentials live on one of these and nothing ingests from them) and `bigquery` (write-only reviewed warehouse adapter, service account JSON) and `amplitude`, `segment`, `mixpanel`, `posthog-analytics` (write-only product analytics, vault project keys) and `generic` (JSON push or webhook receive) and `commonroom` (reconciled historical migration) and `csv` (a file or a directory, read through a catalogue mapping), plus `fixture-*` stand-ins for the synthetic community. The Slack Web API connector is the outbound *messaging* path: `chat:write`, `im:write` and `packages/connectors/slack/src/chat.ts`. Sinks also write CRM and warehouse records through reviewed piece actions (ADR 0031), and Outpost delivers outbound events (ADR 0017). The generic webhook/push source has durable intake, log inspection and replay. The Activepieces pieces host executes isolated subprocesses, with pins and samples in `packages/connectors/catalogue/{pieces,sinks}` — a piece named by a mapping in *either* directory is an installable kind, and a reviewed release may carry runtime dependencies (ADR 0028); `ocmgr connection create --kind` is the list that is true. Generic pushes use `POST /v1/sources/{id}/push`; Common Room pushes retain their compatibility surface (ADR 0022).
 
@@ -27,7 +27,7 @@ counts once `ocmgr members classify-non-persons` has run, though they are not te
 `isOutsideCommunitySql` is the count's test, `isTeamMemberSql` still means staff.
 Neither reaches the matcher.
 `packages/engine/src/{organisations,team,provenance}.ts` and the "Who counts as
-the community" section of `docs/api.md` are the long versions.
+the community" section of `https://ocmgr.com/docs/agents/api-reference` are the long versions.
 
 ## Ground rules
 
@@ -40,7 +40,7 @@ the community" section of `docs/api.md` are the long versions.
 7. **Secrets** go through `packages/vault`. Never log them; pino redaction is configured, keep it that way.
 
 What a *served* request (REST, hosted MCP, a queued job) may reach is narrower
-than what a terminal may (review 2026-09-22, CF-vvkxuauu; `docs/hosting.md`
+than what a terminal may (review 2026-09-22, CF-vvkxuauu; `https://ocmgr.com/docs/self-hosting/operations`
 has the table). Remote CSV and Slack-export paths must resolve inside
 `OCMGR_IMPORT_DIR/<workspaceId>` (base `$OCMGR_DATA_DIR/imports`), checked again before a queued
 backfill opens anything. Connector secrets come from the vault only; the
@@ -63,14 +63,11 @@ idempotently inside that migration's transaction before its first statement.
 
 ## Working here
 
-Compliance evidence lives in [docs/compliance/](docs/compliance/README.md) (ADR
-0033). Update [data-retention.md](docs/compliance/data-retention.md) with every
-new tenant table and [credentials.md](docs/compliance/credentials.md) with every
-new secret name; `test/data-retention.test.ts` and
-`test/credential-inventory.test.ts` fail when a row is missing. Inventories hold
-names, owners, scopes and procedures only, never credential values. Policy
-skeletons marked `policy (owner)` require owner drafting and approval; repository
-checks do not establish certification.
+Keep the public [contributor guides](docs/README.md) and tests in this repository.
+Product guides, including self-hosting, live at https://ocmgr.com/docs.
+For new tables or credentials, document retention, erasure, and credential
+names in the pull request. Never include credential values. Maintainers update
+the private inventories and validate them against the merged source tree.
 
 CI runs on a workstation, never on GitHub Actions (ADR 0055): there is no
 workflow file, and `test/ci-gates.test.ts` keeps it that way. Two commands:
@@ -85,34 +82,9 @@ workflow file, and `test/ci-gates.test.ts` keeps it that way. Two commands:
   `tsconfig`, the vitest config, `patches/`, the CI scripts) selects
   everything. `node scripts/ci-changed.mjs` prints the selection without
   running it.
-- **A release follows `pnpm release:train`** on the maintainer's Mac a few times a day
-  (launchd, `--install-schedule`): its driver sends `pnpm ci:local all` (check,
-  zapier and the three shards in `scripts/ci-shards.json`, each posting
-  `local / …`) to `$OCMGR_CI_REMOTE`, in a worktree of main's commit on that
-  machine. After the READY/go handshake, a detached remote supervisor owns
-  the train guard and priority ticket, independently of SSH. The Mac polls
-  commit statuses and short remote receipt/lock probes, then ocmgr-internal's
-  deploy script (`internal/scripts/release-local.mjs`, or `$OCMGR_INTERNAL_DIR`) deploys from this Mac if every status is green — even when main has moved on during the run.
-  Before publication, the train retains the public SHA and an internal SHA
-  reachable from freshly fetched internal `origin/main`. Deployment code and
-  Fly configuration come from an archive of that internal SHA; retries reuse
-  it. Schedule installation persists the resolved `OCMGR_INTERNAL_DIR`.
-  The public `scripts/release-local.mjs` remains a forwarding shim for the
-  previously installed driver and retains the same pair on failed deployment.
-  Fly credentials and deployment stay here. An unset/unreachable remote or
-  startup that does not accept CI within 60 seconds falls back to this Mac,
-  with the reason in the log. Once go is sent, connection loss never triggers
-  fallback or stops CI: polling backs off while offline and resumes after wake.
-  An accepted remote run that fails does not fall back. The accepted SHA is
-  recorded beside the local train worktree; after a driver restart, a later
-  train releases that SHA once green without rerunning CI, even if main moved.
-  A main that fails is fixed forward; `--retry` resumes detached on the remote,
-  where its per-file state lives, with the same startup availability fallback.
-  Targets already green are not rerun. The deploy refuses a commit that is not on
-  main, one without every `local / …` status, and one older than Fly test.
-  If a previous driver or remote train is still running or queued, the next
-  train logs a skip and exits successfully; an unreachable accepted train or
-  pending statuses also prevent overlap. Trains never accumulate.
+- **Releases** run full CI on the public commit before publication. The
+  maintainer's scheduled driver and hosted deployment runbooks live in the
+  internal repository. Contributors can reproduce the checks locally.
 
 `pnpm ci:local all` by hand is the same gate the train applies. A test the
 targeted selection left out shows up on the next train, not on the pull
@@ -135,15 +107,13 @@ Docker, pg_dump 17+, age 1.3+ (post-quantum recipients; Ubuntu's package is
 older, so use the upstream release), jq, zip, GNU time (`/usr/bin/time`) and a `gh` that
 may post statuses, never read access to GitHub. `--on auto` prefers this Mac
 for both detached and foreground PR runs: it uses `$OCMGR_CI_REMOTE` only
-when this Mac is busy and the remote is idle. A train running or queued there
-counts as busy; when both machines are busy, PR runs stay here. The train's
-CI prefers the remote, with local fallback; its driver and deploy stay here.
+when this Mac is busy and the remote is idle. When both machines are busy, PR runs stay here.
 Each machine runs one job at a time, so this machine and the remote can each
 run one at once. Commit first: `ci:local` refuses a dirty tree, and `--on`
 sends only the commit. A remote run's log is in `~/.ocmgr/ci-runs/` on that
 machine (`ssh <host> 'tail -f ~/.ocmgr/ci-runs/<log>'`). When
 `$OCMGR_CI_REMOTE` is not in your shell's environment, `--on auto` fails;
-name the host instead (`--on ci-mac` on the maintainer's setup).
+name the host explicitly with `--on <host>`.
 A shard or targeted run that was interrupted or failed
 resumes on the same commit with only the files that have not passed, and
 reruns failing files once (ADR 0055's 2026-12-01 amendment). Database shards retain the existing
@@ -167,7 +137,7 @@ run `pnpm ci:local performance` on the branch before merging.
 - For docs, write steps that can be executed and verified; docs are run in CI.
 - `pnpm test` starts **one** `postgres:17` container for the whole run, shared by the ten database-backed projects (`db`, `engine`, `events`, `cli`, `mcp`, `api`, `auth`, `jobs`, `connectors/csv`, `vault`) and refcounted between their global setups in `packages/db/test/postgres.ts`; each fixture gets a private database. Ordinary fixtures clone a sealed database migrated once per disposable cluster. Explicit migration chains, custom locales, watch runs and caller-supplied databases run migrations directly. Its data directory is a 4 GiB tmpfs (allocated on demand), so throwaway databases create no anonymous Docker volume. Cleanup and the orphan sweep remove anonymous volumes with their containers, and the sweep only accepts the harness’s test naming pattern, including names read from stale state files. Running one package on its own still starts a container of its own. `DATABASE_URL` is reused instead when it is set. The container's name carries the pid that owes its stop; a run killed outright (a harness timeout, a stall watchdog) cannot stop it, so the next run to start one sweeps every `*-test-<pid>-*` container whose pid is gone, and SIGINT/SIGTERM/SIGHUP remove a run's own container before the signal proceeds. Without Docker those suites skip, so the root `test` script sets `OCMGR_REQUIRE_DOCKER=default` and the run fails instead, telling you to start Docker (`open -a Docker`); `OCMGR_ALLOW_NO_DOCKER=1 pnpm test` is the opt-out for a laptop without Docker. CI sets `OCMGR_REQUIRE_DOCKER=1` explicitly, which the script leaves alone and the opt-out cannot override. The opt-out and closes with `db suites: N ran, M skipped` and a loud partial-run line. A single-package run (`pnpm --filter @ocmgr/db test`) sets neither variable, still skips, and prints that same partial-run line.
 - The projects that drive the compiled CLI share `test/binary-setup.ts`. Vitest runs their global setups before starting test files. The first selected binary-driving project checks the build and marks it ready on the root Vitest context; the others use the same binary. Local CI records the same source fingerprint after its workspace build, so the shards can reuse it. Package-only runs use the same setup, and unit-only runs skip the build. Keep compilation out of test files: another build can truncate a module while a running CLI subprocess imports it (CF-uvtndxpf). The MCP smoke test drives the real `ocmgr mcp` over a stdio pipe; the `api` suite drives Hono's `fetch` directly, so only `serve.test.ts` binds a port.
-- `test/` at the repository root is a vitest project of its own (`@ocmgr/repo`) holding the checks that make sure the other checks run: that every `vitest.config.ts` is matched by a glob in the root `projects` list, that a package with a `test/` folder has one, that the Dockerfile copies a manifest for every workspace package, that `deploy/.env.example` documents every variable `doctor` validates and every credential a connector's setup descriptor names, and — `test/docs-claims.test.ts` — that the claims README.md and this file make about what exists are still true: the connector kinds, the MCP tool list and count, the exit-code table, the ADR index's numbering, and every "not built yet" named in the README's status banner.
+- `test/` at the repository root is a vitest project of its own (`@ocmgr/repo`) holding the checks that make sure the other checks run: that every `vitest.config.ts` is matched by a glob in the root `projects` list, that a package with a `test/` folder has one, that the Dockerfile copies a manifest for every workspace package, that `deploy/.env.example` documents every variable `doctor` validates and every credential a connector's setup descriptor names, and — `test/docs-claims.test.ts` — that the README, connector guide and this file describe the available connectors, MCP tools and exit codes accurately.
 
 ## Releases and the changelog
 
@@ -199,9 +169,8 @@ Not every train is a release. `scripts/release-version.mjs` is the long version.
   `org.opencontainers.image.version`, the Fly image label). Merges after it
   ride the next train. To supersede a failed **untagged** candidate, merge the
   fix on main with an update to that version's notes in `CHANGELOG.md`. The next
-  scheduled train tests that commit, including after a driver restart; `--retry`
-  retests a saved candidate instead. A saved green accepted candidate still
-  releases its exact SHA even if newer notes have merged.
+  scheduled train tests that commit. A previously accepted green candidate
+  still releases its exact SHA even if newer notes have merged.
 - **Publication gates deployment.** The GitHub Release stays draft until the
   optional image push succeeds; a tag alone does not mean publication finished.
   Both local and remote trains save the exact candidate, image repository and
@@ -259,7 +228,7 @@ docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json
   matching queues **burst** (ADR 0003), the flag also means the two slots
   draining a backlog are busy for its length and share the api's
   ten-connection default pool (`OCMGR_DB_POOL_SIZE`) with every HTTP request; there is no throttle between
-  the two shapes, and `docs/hosting.md`'s "Two services, not one" is the
+  the two shapes, and `https://ocmgr.com/docs/self-hosting/operations`'s "Two services, not one" is the
   operator's version of the trade.
 - **What the queue actually carries.** The main ingestion and routing queues below
   apply according to what an install has switched on:
@@ -367,7 +336,7 @@ docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json
   `organisation.dissolved` is swept the same way, for the neighbouring reason: a
   Company record that goes on claiming a community that is not there is a wrong
   answer an account team acts on, whoever switched the sink off.
-- **Presence collection** (ADR 0030) adds `presence.sweep` and `presence.poll` for hourly Discourse last-seen snapshots, with a separate page checkpoint. `ocmgr presence sync <connectionId>` processes one page synchronously; repeat until complete. PostHog uses its existing `piece.poll` job. Slack's member analytics CSV is a file import, not a poll (`ocmgr presence import-slack-analytics`, hand-off 27): it records only days the export states and creates nobody. Presence never enters `route.evaluate`; [docs/presence.md](docs/presence.md) covers configuration, coverage and erasure cutoffs.
+- **Presence collection** (ADR 0030) adds `presence.sweep` and `presence.poll` for hourly Discourse last-seen snapshots, with a separate page checkpoint. `ocmgr presence sync <connectionId>` processes one page synchronously; repeat until complete. PostHog uses its existing `piece.poll` job. Slack's member analytics CSV is a file import, not a poll (`ocmgr presence import-slack-analytics`, hand-off 27): it records only days the export states and creates nobody. Presence never enters `route.evaluate`; [https://ocmgr.com/docs/activity/presence-imports](https://ocmgr.com/docs/activity/presence-imports) covers configuration, coverage and erasure cutoffs.
 - **`ocmgr ingest` holds an enqueue-only handle** (`createIngestRouter`),
   which is what turns newly ingested rows into `route.evaluate`, `match.identity`
   and one `avatars.hash` without the ingesting process becoming a second queue
@@ -428,7 +397,7 @@ the `jwks_uri` behind it has a key — all four from outside, over the public UR
 because that is where Claude.ai will be standing. Skipped with no
 `OCMGR_AUTH_SECRET`, where an agent connects with an API key instead.
 
-Every check's `docs_url` points at a heading in `docs/setup.md` ("What `doctor`
+Every check's `docs_url` points at a heading in `https://ocmgr.com/docs/self-hosting/setup` ("What `doctor`
 checks"), and a test walks the report asserting each anchor is a real heading —
 a hint that costs the reader a 404 is worse than no hint.
 
@@ -487,7 +456,7 @@ The `ocmgr` binary lives in `packages/cli` and runs against any Postgres 17.
    ocmgr connection create --kind github --config '{"org":"<org>"}'
    ocmgr connection create --kind slack-export --config '{"path":"/path/to/export.zip"}'
    ocmgr connection create --kind slack --config '{"history": false}'      # the Web API; needs SLACK_BOT_TOKEN
-   ocmgr connection create --kind commonroom --config '{"sourceWorkspace":"ROOM_ID"}'  # inspect and import with ocmgr migration; docs/migration.md
+   ocmgr connection create --kind commonroom --config '{"sourceWorkspace":"ROOM_ID"}'  # inspect and import with ocmgr migration; https://ocmgr.com/docs/getting-started/migration
    ocmgr connection verify <connectionId>
    ocmgr connection update <connectionId> --config '{"teamId":"T0123"}' [--replace]   # merged into the stored config; what `verify`'s hints tell you to run
    ocmgr ingest <connectionId> [--pages N] [--cursor '<json>' | --cursor null]   # resumes from the stored cursor
@@ -664,7 +633,7 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
 - **admin** (it decides whether a forwarded link's clicks are a member's): `clear_link_click_suspect`
 
 Resources `ocmgr://docs/{setup,connectors,api}`, prompt
-`setup_ocmgr` and the five `workflow_*` recipes documented in `docs/mcp-events.md`. `docs/api.md` is the full table with each tool's CLI command
+`setup_ocmgr` and the five `workflow_*` recipes documented in `https://ocmgr.com/docs/agents/workflows`. `https://ocmgr.com/docs/agents/api-reference` is the full table with each tool's CLI command
 and its REST route; `docs/mcp-smoke.md` is the checklist, with an
 `@modelcontextprotocol/inspector --cli` line for every one of the two hundred and fifty-two
 tools (a test asserts the count in the doc matches `TOOLS.length`, so it cannot
@@ -685,7 +654,7 @@ stats. Limit stops and partial returns carry a signed one-hour continuation toke
 pass it with identical code, read progress with `ocmgr.resume()` and use the fixed
 `ocmgr.cutoff()` in date filters. Member/activity/thread/organisation cursors bind
 filters and sort, but pagination is not a historical snapshot.
-`OCMGR_EXPLORE=off` refuses it across REST, CLI and MCP. See `docs/api.md` for
+`OCMGR_EXPLORE=off` refuses it across REST, CLI and MCP. See `https://ocmgr.com/docs/agents/api-reference` for
 limits and `packages/mcp/src/explore/allowlist.ts` for every exclusion reason.
 
 Three rules hold across the surface and are tested, not just documented:
@@ -717,8 +686,8 @@ The tool catalogue, compact by default and filtered by live scopes for `tools/li
 ChatGPT, Cursor or `claude mcp add --transport http`. The instance is its own
 OAuth 2.1 authorization server (`@better-auth/mcp` + `@better-auth/cimd` + the
 JWT plugin, all in `packages/auth`); the endpoint is the protected resource
-(`apps/api/src/mcp.ts`). `docs/mcp-connector.md` is the page for whoever is
-connecting one; `docs/api.md` has the address table.
+(`apps/api/src/mcp.ts`). `https://ocmgr.com/docs/agents/client-setup` is the page for whoever is
+connecting one; `https://ocmgr.com/docs/agents/api-reference` has the address table.
 
 Hosted compact discovery lists `explore`, eleven essential reads, `submit_feedback`
 (so every connection can report a problem) and every write or admin tool allowed
@@ -825,7 +794,7 @@ create` at a terminal stays as the bootstrap — whoever runs it already has
 `DATABASE_URL`. Keys record who issued them, and a key issued by a person is
 revoked when that person leaves the workspace (every membership ending goes
 through `endWorkspaceMembership`; terminal-minted keys have no issuer and stay);
-`docs/api.md` has the whole story.
+`https://ocmgr.com/docs/agents/api-reference` has the whole story.
 
 `apikey create` prints the secret exactly once — it is stored as a SHA-256 and
 exists nowhere else — along with the `curl` that proves it works. `apikey list`
@@ -859,7 +828,7 @@ a running app; `packages/cli/test/parity.test.ts` checks tool ↔ CLI.
 | Rate limits | Per key, 600/minute by default (`--rate-limit`, `--rate-interval`), in-process. |
 | Erasure | `POST /v1/members/{id}/erase`, CLI/MCP `redact_member` and owner UI preview then confirm; compatibility `DELETE /community/v1/user/{email}` remains. Admin scope only. |
 
-`docs/api-compat.md` is the migration page: what is drop-in, what is partial,
+`https://ocmgr.com/docs/agents/compatibility` is the migration page: what is drop-in, what is partial,
 both 501 lists, and the trusted-connection policy that decides whether a pushed
 email address can merge two people. `/api/v2`'s 501 list is a product position
 rather than a backlog — lead scores, prospector data, website visits, news,
@@ -903,7 +872,7 @@ path with no token, so a rule pointed at one is refused rather than created and
 left silently broken. `verify` reports `details.chatWrite`, which decides
 whether a rule may be enabled at all, and `details.imWrite` beside it, which
 decides whether one may be pointed at a *person* rather than a channel;
-`docs/routing.md` is the page.
+`https://ocmgr.com/docs/routing/rules` is the page.
 
 Both are worth running together on a workspace with real history: the export
 brings years of activity, the API brings the addresses that link it to GitHub.
@@ -943,13 +912,13 @@ to EXISTS subqueries only — a join would return a member once per account and
 make `count(*)` lie — and `within_last` is evaluated against `now()` in SQL, so
 a materialised membership may go stale and be re-evaluated. A segment may not
 reach itself through `contact.segments`, checked when it is saved and again
-when it is compiled. `docs/segments.md` is the page, with the field table; a
+when it is compiled. `https://ocmgr.com/docs/segments/language` is the page, with the field table; a
 repo test keeps that table and `SEGMENT_FIELDS` in step.
 
 ## Routing to Slack
 
 The retention hook, and the path that posts activity cards to a customer's
-colleagues in Slack. `docs/routing.md` is the page; five things are
+colleagues in Slack. `https://ocmgr.com/docs/routing/rules` is the page; five things are
 worth knowing before touching it.
 
 **A rule direct-messages your team, never the community.** A card in a channel
@@ -1010,7 +979,7 @@ that routing is broken.
 `OCMGR_BILLING` is `off` by default and that is what a self-hosted
 OCMGR is: no `/webhooks/polar`, no `/v1/billing/*`, no Billing section in
 Settings, no gate on any write and no Polar client in the process. Everything
-below is the hosted instance. `docs/billing.md` is the page.
+below is the hosted instance.
 
 **Two products, one status.** `workspace_settings` carries the plan columns —
 `plan_status` (`none`, `trialing`, `active`, `past_due`, `canceled`),
@@ -1094,7 +1063,7 @@ committed before bounded pinned upstream I/O. Responses apply injected-value and
 graph-email redaction, encrypted 24-hour same-server ephemeral references and binary withholding. `embed: true` permits embedded references with preview/plan positions. `phone` is ephemeral-only. `ephemeral_refs` is vault-encrypted with a keyed per-server deduplication hash; rotation refreshes hashes. A `kind: piece` gateway names an existing piece connection and reviewed `catalogue/actions` mapping; props need their own field allowlist as well as policy. HubSpot create_contact uses the existing pinned custom_api_call through the isolated action runner. `tools/list` needs
 read; all upstream calls need write. Admin configuration/preview and read-only
 resolution history have CLI/REST/MCP parity (252 tools).
-See `docs/api.md` and `docs/mcp-connector.md` for the policy and setup.
+See `https://ocmgr.com/docs/agents/api-reference` and `https://ocmgr.com/docs/agents/client-setup` for the policy and setup.
 
 **Act** (ADR 0047 Phase 3): `act` / `ocmgr act --code <js>|--file <path> --json` /
 `POST /v1/act` is the write-scoped code-mode sibling of explore and an agent
@@ -1119,4 +1088,4 @@ bytes and `ceil(chars/4)` estimate, including a separate reviewed-plan compariso
 
 **Observed event attendance** (draft ADR 0044): `list_event_attendance` / `ocmgr attendance list` / `GET /v1/event-attendance` pages confirmations for one member across current accounts and events, or one configured Circle event. `export_event_attendance` / `ocmgr attendance export` / `GET /v1/export/event-attendance` streams all matching pages as admin-only CSV/JSON. Occurrence time is unknown; original receipt observation time survives replay. These insert-only, erasure-aware facts do not create contribution activity.
 
-**Tracked links** (ADR 0046): off unless `OCMGR_LINKS=on`, and while off every link tool refuses with `CONFIG` naming the switch and ingest stores no attribution. `create_tracked_link` / `ocmgr links create` / `POST /v1/tracked-links` and ten siblings (`docs/api.md`) keep workspace-owned short links on the `OCMGR_LINK_POOL_HOSTS` domains or the instance's own `/l/<slug>`. A slug, once used, is held forever by its link (`link_slugs` is unique on `(host, slug)` across workspaces and insert-only); custom slugs are refused on the instance host and against a reserved list. On a hosted instance (`OCMGR_HOSTED=1` or `OCMGR_BILLING=polar`) a pool domain, or the instance host, needs a workspace owner with a verified email, and is refused `FORBIDDEN` otherwise; a custom slug on a pool domain also needs an active plan where billing is on; a self-host operator's pool domains are their own and carry no bar. `takedown_tracked_link` (admin scope, or `ocmgr links takedown` by id or short URL at a terminal) stops one link without touching its host, and only the operator restores it. Recipient tokens are minted per segment as CSV only, stored as SHA-256 and capped per day (`OCMGR_LINK_DAILY_MINT_CAP`); a token opened from three networks in a UTC day stops being evidence that day, so that day's clicks are marked `suspect` (`clear_link_click_suspect` undoes it). A connector may hand a registration `ActivityAttribution` (five UTMs, a click token, a referrer host; an email-shaped value is refused), stored insert-only in `activity_attributions`; a value that does not conform is dropped rather than refusing the delivery. `resolve_tracked_link(host, slug)` is the one pre-tenant read, executable only by `ocmgr_sweeper`. The redirect (`apps/api/src/link-redirect.ts`) answers `/l/<slug>`, `/l/<slug>/q` (a QR scan, `via = qr`) and `/l/<slug>/<token>` on the instance host, and the same three at the root of a pool or verified custom host, chosen by `Host` before any router so a link domain serves nothing else of the app (they are in `REST_WITHOUT_TOOL`); with the switch off all of it is 404. A 302 with the link's own UTMs; retired slugs still redirect, archived links answer 410. Resolutions are cached in-process for 60 seconds and a stale entry still redirects when the database cannot answer; a cached miss costs nothing; an uncached slug or `Host` is charged to the client (its /64 on IPv6), or past that to a small global overflow, before any lookup and coalesced per key, a stale entry stands in for five minutes at most, and lookups and inserts together hold at most a quarter of the pool (`sidePathSlots`); the click insert has a 250 ms budget and fails open into `clicksDropped` on `/healthz?deep=1`, with no queue job per click. A recipient token is looked up by hash and never forwarded; `Sec-GPC: 1` records an anonymous, hashless click; no client address is stored or logged for a redirect. User agents are classified from data in `packages/core/src/link-user-agents.ts` (preview, bot, scanner rows are kept and never counted). `links.compact` folds anonymous clicks older than 13 months into `link_click_days`; `doctor`'s `link_host` check asks every pool domain's `/healthz` for this instance's fingerprint. The resolver (hand-off 30) credits each conversion — an event registration, a join, a form, a sign-up — to a link in strict precedence: a reported click token, then a reported `utm_content` carrying exactly one link's first slug (or, for an overridden `utm_content`, a UTM tuple naming exactly one link), then the member's own latest click inside a fixed window (seven days before an event registration on a link to that event, 24 hours before anything else); anonymous, bot and suspect clicks never attribute. Answers live in `conversion_attributions`, `attribution.sweep` resolves new conversions every five minutes (a week's lookback), and a merge or split re-resolves its members inside the profile recompute that made it. `get_attribution_report` reads the last 90 days unless given `since` or an event, and `rebuild_attribution` commits a page at a time. `get_attribution_report`, `list_conversion_attributions`, `explain_attribution` and the admin `rebuild_attribution` (`ocmgr attribution report|conversions|explain|rebuild`) refuse with `CONFIG` while the switch is off, and leave your team out unless `team: true`.
+**Tracked links** (ADR 0046): off unless `OCMGR_LINKS=on`, and while off every link tool refuses with `CONFIG` naming the switch and ingest stores no attribution. `create_tracked_link` / `ocmgr links create` / `POST /v1/tracked-links` and ten siblings (`https://ocmgr.com/docs/agents/api-reference`) keep workspace-owned short links on the `OCMGR_LINK_POOL_HOSTS` domains or the instance's own `/l/<slug>`. A slug, once used, is held forever by its link (`link_slugs` is unique on `(host, slug)` across workspaces and insert-only); custom slugs are refused on the instance host and against a reserved list. On a hosted instance (`OCMGR_HOSTED=1` or `OCMGR_BILLING=polar`) a pool domain, or the instance host, needs a workspace owner with a verified email, and is refused `FORBIDDEN` otherwise; a custom slug on a pool domain also needs an active plan where billing is on; a self-host operator's pool domains are their own and carry no bar. `takedown_tracked_link` (admin scope, or `ocmgr links takedown` by id or short URL at a terminal) stops one link without touching its host, and only the operator restores it. Recipient tokens are minted per segment as CSV only, stored as SHA-256 and capped per day (`OCMGR_LINK_DAILY_MINT_CAP`); a token opened from three networks in a UTC day stops being evidence that day, so that day's clicks are marked `suspect` (`clear_link_click_suspect` undoes it). A connector may hand a registration `ActivityAttribution` (five UTMs, a click token, a referrer host; an email-shaped value is refused), stored insert-only in `activity_attributions`; a value that does not conform is dropped rather than refusing the delivery. `resolve_tracked_link(host, slug)` is the one pre-tenant read, executable only by `ocmgr_sweeper`. The redirect (`apps/api/src/link-redirect.ts`) answers `/l/<slug>`, `/l/<slug>/q` (a QR scan, `via = qr`) and `/l/<slug>/<token>` on the instance host, and the same three at the root of a pool or verified custom host, chosen by `Host` before any router so a link domain serves nothing else of the app (they are in `REST_WITHOUT_TOOL`); with the switch off all of it is 404. A 302 with the link's own UTMs; retired slugs still redirect, archived links answer 410. Resolutions are cached in-process for 60 seconds and a stale entry still redirects when the database cannot answer; a cached miss costs nothing; an uncached slug or `Host` is charged to the client (its /64 on IPv6), or past that to a small global overflow, before any lookup and coalesced per key, a stale entry stands in for five minutes at most, and lookups and inserts together hold at most a quarter of the pool (`sidePathSlots`); the click insert has a 250 ms budget and fails open into `clicksDropped` on `/healthz?deep=1`, with no queue job per click. A recipient token is looked up by hash and never forwarded; `Sec-GPC: 1` records an anonymous, hashless click; no client address is stored or logged for a redirect. User agents are classified from data in `packages/core/src/link-user-agents.ts` (preview, bot, scanner rows are kept and never counted). `links.compact` folds anonymous clicks older than 13 months into `link_click_days`; `doctor`'s `link_host` check asks every pool domain's `/healthz` for this instance's fingerprint. The resolver (hand-off 30) credits each conversion — an event registration, a join, a form, a sign-up — to a link in strict precedence: a reported click token, then a reported `utm_content` carrying exactly one link's first slug (or, for an overridden `utm_content`, a UTM tuple naming exactly one link), then the member's own latest click inside a fixed window (seven days before an event registration on a link to that event, 24 hours before anything else); anonymous, bot and suspect clicks never attribute. Answers live in `conversion_attributions`, `attribution.sweep` resolves new conversions every five minutes (a week's lookback), and a merge or split re-resolves its members inside the profile recompute that made it. `get_attribution_report` reads the last 90 days unless given `since` or an event, and `rebuild_attribution` commits a page at a time. `get_attribution_report`, `list_conversion_attributions`, `explain_attribution` and the admin `rebuild_attribution` (`ocmgr attribution report|conversions|explain|rebuild`) refuse with `CONFIG` while the switch is off, and leave your team out unless `team: true`.

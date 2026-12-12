@@ -100,7 +100,7 @@ export function communityV1Router(deps: ServerDeps): Hono<ApiEnv> {
   /**
    * Their `{jti, communityName, communityId}`. It is the endpoint every
    * integration calls first to check its credentials, and the three-line
-   * migration in `docs/api-compat.md` ends on it, so it answers with our own
+   * migration in `https://ocmgr.com/docs/agents/compatibility` ends on it, so it answers with our own
    * facts under their names: the key id, and the workspace's name and id.
    */
   app.get('/api-token-status', requireScope('read'), async (c) => {

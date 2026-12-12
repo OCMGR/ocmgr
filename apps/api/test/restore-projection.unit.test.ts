@@ -35,8 +35,8 @@ it('parses LSNs as 64-bit byte positions and refuses anything else', () => {
 it('counts WAL since the base and is unknown, never zero or negative, without both ends', () => {
   const base = parseLsn('A/0');
   expect(walBytesSince(parseLsn('A/1000'), base)).toBe(4096);
-  // The gate's backlog: ~83 GB of WAL after the 16:43 base.
-  expect(walBytesSince((0xan << 32n) + 83_000_000_000n, base)).toBe(83_000_000_000);
+  // Cross multiple 32-bit boundaries.
+  expect(walBytesSince((0xan << 32n) + 10_000_000_000n, base)).toBe(10_000_000_000);
   expect(walBytesSince(base, base)).toBe(0);
   // A catalog from another cluster (or a restored, rewound primary) is not "no WAL".
   expect(walBytesSince(parseLsn('9/FFFFFFFF'), base)).toBeUndefined();
@@ -44,8 +44,7 @@ it('counts WAL since the base and is unknown, never zero or negative, without bo
   expect(walBytesSince(base, undefined)).toBeUndefined();
 });
 
-it('projects replay seconds from the configured rate, defaulting to the gate measurement', () => {
-  // 12.7 MiB/s is the F10 measurement: 48 sixteen-MiB segments a minute.
+it('projects replay seconds using the configured rate or the default', () => {
   expect(DEFAULT_WAL_REPLAY_BYTES_PER_SECOND).toBe(Math.round(12.7 * 2 ** 20));
   expect(walReplayRate({})).toBe(DEFAULT_WAL_REPLAY_BYTES_PER_SECOND);
   expect(walReplayRate({ OCMGR_WAL_REPLAY_BYTES_PER_SECOND: '' })).toBe(
@@ -58,12 +57,10 @@ it('projects replay seconds from the configured rate, defaulting to the gate mea
     );
   expect(projectedReplaySeconds(0, 1)).toBe(0);
   expect(projectedReplaySeconds(50_000_000, 10_000_000)).toBe(5);
-  // 83 GB at the gate's rate is about 1.7 hours of replay, over a 1 h RTO.
-  const gate = projectedReplaySeconds(83_000_000_000, DEFAULT_WAL_REPLAY_BYTES_PER_SECOND);
-  expect(gate).toBeGreaterThan(6000);
-  expect(gate).toBeLessThan(6300);
-  // The proposed 2,700 s alert is about 36 GB of WAL at the default rate.
-  expect(projectedReplaySeconds(36e9, DEFAULT_WAL_REPLAY_BYTES_PER_SECOND)).toBeGreaterThan(2700);
+  expect(projectedReplaySeconds(2 ** 30, DEFAULT_WAL_REPLAY_BYTES_PER_SECOND)).toBeCloseTo(
+    80.63,
+    2,
+  );
 });
 
 it('validates the replay rate in doctor', () => {

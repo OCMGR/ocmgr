@@ -376,32 +376,130 @@ describe.skipIf(databaseUrl() === null)('sink sweep commit watermark', () => {
     }
     expect(got.sort()).toEqual([...ids].sort());
     // Pages after the first skip the rows the run already settled.
-    expect(statements[0]).not.toContain('(e.created_at, e.id) >');
-    expect(statements.slice(1, 4).every((q) => q.includes('(e.created_at, e.id) >'))).toBe(true);
+    expect(statements[0]).not.toContain('(e.created_at, e.id) >=');
+    expect(statements.slice(1, 4).every((q) => q.includes('(e.created_at, e.id) >='))).toBe(true);
     const done = await watermark(f);
     expect(String(done.seq)).toBe(done.head);
   });
 
-  it('includes the lowest event key when a resumed page reaches another commit', async () => {
+  it('includes the lowest event key across commits with a hint or a cursorless restart', async () => {
     const f = await seed();
     await record(f, 2);
     const first = await t.db.tenant(f.ws, (tx) => sweepSinkEventsPage(tx, { limit: 1 }));
     expect(first.cursors.has(f.sink)).toBe(true);
+    // A one-candidate restart must exclude the stored cursor itself; otherwise
+    // its receipt hides the event but the cursor never makes progress.
+    const resumed = await t.db.tenant(f.ws, (tx) => sweepSinkEventsPage(tx, { limit: 1 }));
+    expect(resumed.created).toHaveLength(1);
+    expect(resumed.cursors.get(f.sink)?.id).not.toBe(first.cursors.get(f.sink)?.id);
     // Cleanup topics remain eligible even if their creation predates the sink.
     const id = '00000000-0000-0000-0000-000000000000';
     await t.db.tenant(f.ws, (tx) =>
       tx.execute(sql`insert into outbound_events(id, topic, created_at, payload)
         values (${id}::uuid, 'member.redacted', '-infinity', jsonb_build_object('member_id', gen_random_uuid()))`),
     );
-    const next = await t.db.tenant(f.ws, (tx) =>
-      sweepSinkEventsPage(tx, { cursors: first.cursors }),
-    );
-    expect(next.more).toBe(false);
-    const receipts = await t.db.tenant(f.ws, (tx) =>
-      tx.execute(sql`select event_id from sink_event_receipts
-        where sink_id = ${f.sink}::uuid and event_id = ${id}::uuid`),
-    );
-    expect(receipts.rows).toEqual([{ event_id: id }]);
+    const consume = async (tx: TenantTx, restart: boolean) => {
+      const next = await sweepSinkEventsPage(tx, restart ? {} : { cursors: resumed.cursors });
+      expect(next.more).toBe(false);
+      const receipts = await tx.execute(sql`select event_id from sink_event_receipts
+        where sink_id = ${f.sink}::uuid and event_id = ${id}::uuid`);
+      expect(receipts.rows).toEqual([{ event_id: id }]);
+    };
+    // Roll back the hinted read so the restart must reach the same minimum key
+    // itself. Event IDs are globally unique, including across test workspaces.
+    const rollback = new Error('rollback hinted cleanup');
+    await expect(
+      t.db.tenant(f.ws, async (tx) => {
+        await consume(tx, false);
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    await t.db.tenant(f.ws, (tx) => consume(tx, true));
+  });
+
+  it('restarts through a large receipted prefix and rolls back position with page decisions', async () => {
+    const f = await seed();
+    const prefix = 2_500;
+    const tail = 7;
+    const ids = await t.db.tenant(f.ws, async (tx) => {
+      // Equal timestamps force UUID tie-breaking; the microseconds must survive
+      // JSON storage and reload without passing through a JavaScript Date.
+      const rows = await tx.execute<{ id: string }>(sql`
+        with m as (insert into members(id)
+          select gen_random_uuid() from generate_series(1, ${prefix + tail}) returning id)
+        insert into outbound_events(topic, payload, created_at)
+        select 'member.updated', jsonb_build_object('member_id', id),
+          '2026-12-11 12:00:00.123456+00'::timestamptz from m returning id`);
+      const ordered = rows.rows.map((r) => r.id).sort();
+      await tx.execute(sql`insert into sink_event_receipts(sink_id, event_id)
+        select ${f.sink}::uuid, unnest(${sql.param(ordered.slice(0, prefix))}::uuid[])`);
+      return ordered;
+    });
+    const state = () =>
+      t.db.tenant(f.ws, async (tx) => {
+        const [row] = await tx
+          .select({ position: schema.sinks.sweptPosition, seq: schema.sinks.sweptThroughSeq })
+          .from(schema.sinks)
+          .where(eq(schema.sinks.id, f.sink));
+        const counts = await tx.execute<{ receipts: number; deliveries: number }>(sql`
+        select (select count(*)::int from sink_event_receipts where sink_id = ${f.sink}::uuid) as receipts,
+          (select count(*)::int from sink_deliveries where sink_id = ${f.sink}::uuid) as deliveries`);
+        return { ...row, ...counts.rows[0] };
+      });
+    const statements: string[] = [];
+    // Every invocation has a new tenant transaction and NO in-memory cursor.
+    for (let n = 0; n < prefix / 500; n++) {
+      const page = await t.db.tenant(f.ws, (tx) => {
+        const spy = new Proxy(tx, {
+          get(target, key, receiver) {
+            if (key === 'execute')
+              return (q: string | SQLWrapper) => {
+                if (text(q).includes('with candidates as materialized')) statements.push(text(q));
+                return target.execute(q);
+              };
+            return Reflect.get(target, key, receiver);
+          },
+        }) as TenantTx;
+        return sweepSinkEventsPage(spy);
+      });
+      expect(page).toMatchObject({ created: [], more: true, fullSinkIds: [f.sink] });
+      expect((await state()).position).toMatchObject({ id: ids[(n + 1) * 500 - 1] });
+    }
+    expect(statements[0]).not.toContain('(e.created_at, e.id) >=');
+    expect(statements.slice(1).every((q) => q.includes('(e.created_at, e.id) >='))).toBe(true);
+    const before = await state();
+    expect(before.position?.createdAt).toContain('.123456');
+    expect(before).toMatchObject({ receipts: prefix, deliveries: 0 });
+    const rollback = new Error('rollback page');
+    await expect(
+      t.db.tenant(f.ws, async (tx) => {
+        const page = await sweepSinkEventsPage(tx, { limit: 3 });
+        expect(await delivered(tx, page.created)).toEqual(ids.slice(prefix, prefix + 3));
+        const [inside] = await tx
+          .select({ position: schema.sinks.sweptPosition })
+          .from(schema.sinks)
+          .where(eq(schema.sinks.id, f.sink));
+        expect(inside?.position?.id).toBe(ids[prefix + 2]);
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(await state()).toEqual(before);
+    const got: string[] = [];
+    for (let n = 0; n < 3; n++) {
+      const page = await t.db.tenant(f.ws, async (tx) => {
+        const read = await sweepSinkEventsPage(tx, { limit: 3 });
+        got.push(...(await delivered(tx, read.created)));
+        return read;
+      });
+      expect(page.more).toBe(n < 2);
+    }
+    expect(got).toEqual(ids.slice(prefix));
+    expect(await state()).toMatchObject({
+      position: null,
+      receipts: prefix + tail,
+      deliveries: tail,
+    });
+    expect(await sweep(f)).toEqual([]);
   });
 
   it('ignores a cursor recorded for another topic set', async () => {
@@ -473,9 +571,11 @@ describe.skipIf(databaseUrl() === null)('sink sweep commit watermark', () => {
     expect(BigInt(moved.seq ?? '0')).toBeGreaterThan(BigInt(start ?? '0'));
     expect(BigInt(moved.seq ?? '0')).toBeLessThan(BigInt(moved.head ?? '0'));
     const second = await t.db.tenant(f.ws, (tx) => sweepSinkEventsPage(tx));
-    expect(second.more).toBe(false);
-    expect(second.created.map((row) => row.deliveryId)).toHaveLength(2);
-    expect(await t.db.tenant(f.ws, (tx) => delivered(tx, second.created))).toEqual(
+    expect(second).toMatchObject({ created: [], more: true });
+    const third = await t.db.tenant(f.ws, (tx) => sweepSinkEventsPage(tx));
+    expect(third.more).toBe(false);
+    expect(third.created.map((row) => row.deliveryId)).toHaveLength(2);
+    expect(await t.db.tenant(f.ws, (tx) => delivered(tx, third.created))).toEqual(
       [...fresh].sort(),
     );
     const done = await watermark(f);
@@ -592,8 +692,14 @@ describe.skipIf(databaseUrl() === null)('sink sweep commit watermark', () => {
         });
       await recordReceipted(size / 2);
       for (let n = 0; n < 100; n++) await recordReceipted(size / 200);
+      // Empty delivery pages still need draining: candidates, not eligible
+      // events, determine whether the durable scan has finished.
+      for (;;) {
+        const page = await t.db.tenant(f.ws, (tx) => sweepSinkEventsPage(tx));
+        expect(page.created).toEqual([]);
+        if (!page.more) break;
+      }
       // Settle the watermark, then commit a handful of new events.
-      expect(await sweep(f)).toEqual([]);
       await record(f, 5);
       await t.superuser.query('vacuum analyze outbound_events, sink_event_receipts, event_commits');
       type Explained = {
@@ -646,7 +752,7 @@ describe.skipIf(databaseUrl() === null)('sink sweep commit watermark', () => {
         for (const watermarked of [false, true])
           runs.push({ nestloop, watermarked, ...(await measure(watermarked, nestloop)) });
       writeFileSync(join(tmpdir(), 'ocmgr-sink-watermark-ab.json'), JSON.stringify(runs));
-      for (const run of runs) expect(run.rows).toBe(5);
+      for (const run of runs) expect(run.rows).toBe(run.watermarked ? 5 : 500);
       const blocks = (r: { sharedHit: number; sharedRead: number }) => r.sharedHit + r.sharedRead;
       for (const nestloop of [true, false]) {
         const [before, after] = runs.filter((r) => r.nestloop === nestloop);
@@ -658,6 +764,141 @@ describe.skipIf(databaseUrl() === null)('sink sweep commit watermark', () => {
       }
     },
     600_000,
+  );
+
+  it.skipIf(!benchmark)(
+    'bounds first, deep resumed and cursorless restart pages in a large commit',
+    async () => {
+      const f = await seed();
+      const size = 20_000;
+      const prefix = 15_000;
+      const limit = 500;
+      await t.db.tenant(f.ws, async (tx) => {
+        await tx.execute(sql`set local statement_timeout = '120s'`);
+        await insertEvents(tx, size);
+      });
+      await t.superuser.query('vacuum analyze outbound_events, sink_event_receipts, event_commits');
+      type Node = Record<string, unknown> & { Plans?: Node[] };
+      const nodes = (node: Node): Node[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
+      const work = (node: Node) =>
+        (Number(node['Actual Rows'] ?? 0) +
+          Number(node['Rows Removed by Filter'] ?? 0) +
+          Number(node['Rows Removed by Index Recheck'] ?? 0)) *
+        Number(node['Actual Loops'] ?? 0);
+      const plans: { scenario: string; plan: Node }[] = [];
+      let cursors: Awaited<ReturnType<typeof sweepSinkEventsPage>>['cursors'] | undefined;
+      const page = (scenario?: string, restart = false) =>
+        t.db.tenant(f.ws, async (tx) => {
+          const proxy = new Proxy(tx, {
+            get(target, key, receiver) {
+              if (key === 'execute')
+                return async (q: string | SQLWrapper) => {
+                  if (
+                    scenario &&
+                    text(q).includes('with candidates as materialized') &&
+                    typeof q !== 'string'
+                  ) {
+                    const explained = await target.execute<{ 'QUERY PLAN': { Plan: Node }[] }>(
+                      sql`explain (analyze, buffers, format json) ${q.getSQL()}`,
+                    );
+                    const plan = explained.rows[0]?.['QUERY PLAN'][0]?.Plan;
+                    if (!plan) throw Error('missing plan');
+                    plans.push({ scenario, plan });
+                  }
+                  return target.execute(q);
+                };
+              return Reflect.get(target, key, receiver);
+            },
+          }) as TenantTx;
+          return sweepSinkEventsPage(proxy, { limit, ...(restart ? {} : { cursors }) });
+        });
+      // Measure page zero, before any cursor or receipts exist.
+      const first = await page('first');
+      expect(first.created).toHaveLength(limit);
+      cursors = first.cursors;
+      // Model an older worker that receipted a large prefix without durable
+      // in-commit progress. The new worker must cross it in bounded pages.
+      await t.db.tenant(f.ws, (tx) =>
+        tx.execute(sql`
+        insert into sink_event_receipts(sink_id, event_id)
+        select ${f.sink}::uuid, id from outbound_events
+        order by created_at, id limit ${prefix} on conflict do nothing`),
+      );
+      await t.superuser.query('vacuum analyze sink_event_receipts');
+      for (let n = 1; n < prefix / limit; n++) {
+        const read = await page();
+        expect(read).toMatchObject({ created: [], more: true });
+        cursors = read.cursors;
+      }
+      const deep = await page('deep');
+      expect(deep.created).toHaveLength(limit);
+      // Drop all run-local cursor state: the tuple must come from the sink row.
+      cursors = undefined;
+      expect((await page('restart', true)).created).toHaveLength(limit);
+      // Upgrade/recovery without a stored position must also be bounded,
+      // even though its first page contains nothing but old receipts.
+      await t.db.tenant(f.ws, (tx) =>
+        tx.update(schema.sinks).set({ sweptPosition: null }).where(eq(schema.sinks.id, f.sink)),
+      );
+      expect(await page('restart-without-position', true)).toMatchObject({
+        created: [],
+        more: true,
+      });
+      expect(plans.map((p) => p.scenario)).toEqual([
+        'first',
+        'deep',
+        'restart',
+        'restart-without-position',
+      ]);
+      writeFileSync(join(tmpdir(), 'ocmgr-sink-candidate-pages.json'), JSON.stringify(plans));
+      for (const { scenario, plan } of plans) {
+        const all = nodes(plan);
+        const scans = all.filter((n) => n['Relation Name'] === 'outbound_events');
+        expect(scans, scenario).toHaveLength(1);
+        const scan = scans[0];
+        if (!scan) throw Error('missing candidate scan');
+        expect(scan['Index Name'], scenario).toBe('outbound_events_commit_created_idx');
+        const cond = String(scan['Index Cond']);
+        expect(cond, scenario).toMatch(/workspace_id =/);
+        expect(cond, scenario).toMatch(/commit_id = c.id/);
+        if (scenario === 'first' || scenario === 'restart-without-position')
+          expect(cond).not.toMatch(/ROW\(created_at, id\) >=/);
+        else expect(cond, scenario).toMatch(/ROW\(created_at, id\) >= ROW\(/);
+        // PostgreSQL reports per-loop averages. Include filtered/rechecked rows
+        // and multiply by loops so repeated prefix probes cannot hide here.
+        // An inclusive seek may inspect the cursor once, then excludes its ID.
+        const resumed = scenario === 'deep' || scenario === 'restart';
+        expect(Number(scan['Rows Removed by Filter'] ?? 0), scenario).toBeLessThan(100);
+        expect(work(scan), scenario).toBeLessThanOrEqual(limit + (resumed ? 1 : 0));
+        expect(Number(scan['Actual Rows']) * Number(scan['Actual Loops']), scenario).toBe(limit);
+        const probes = all.filter((n) => n['Relation Name'] === 'sink_event_receipts');
+        expect(probes, scenario).toHaveLength(1);
+        expect(Number(probes[0]?.['Actual Loops']), scenario).toBeGreaterThan(0);
+        expect(
+          probes.reduce((n, p) => n + Number(p['Actual Loops']), 0),
+          scenario,
+        ).toBeLessThanOrEqual(limit);
+        expect(
+          probes.reduce((n, p) => n + work(p), 0),
+          scenario,
+        ).toBeLessThanOrEqual(limit);
+        expect(String(probes[0]?.['Index Cond']), scenario).toMatch(/sink_id =/);
+        expect(String(probes[0]?.['Index Cond']), scenario).toMatch(/event_id = e(?:_\d+)?\.id/);
+        // Sorts above the candidate LIMIT may sort this page; none may consume
+        // the whole commit/suffix. Inspect input rows, not top-N output rows.
+        for (const sort of all.filter((n) => String(n['Node Type']).includes('Sort'))) {
+          for (const input of sort.Plans ?? [])
+            expect(work(input), scenario).toBeLessThanOrEqual(limit);
+        }
+        const blocks =
+          Number(plan['Shared Hit Blocks'] ?? 0) + Number(plan['Shared Read Blocks'] ?? 0);
+        expect(blocks, scenario).toBeLessThan(limit * 20);
+        expect(
+          Number(plan['Temp Read Blocks'] ?? 0) + Number(plan['Temp Written Blocks'] ?? 0),
+        ).toBe(0);
+      }
+    },
+    300_000,
   );
 
   it.skipIf(!benchmark)(
@@ -690,7 +931,11 @@ describe.skipIf(databaseUrl() === null)('sink sweep commit watermark', () => {
                     if (!top) throw Error('missing plan');
                     seeks.push(
                       ...nodes(top.Plan).filter(
-                        (n) => n['Relation Name'] === 'outbound_events' && n.Alias === 'e',
+                        // CTE scopes can suffix the candidate alias. Include
+                        // every candidate scan, even one that missed the index.
+                        (n) =>
+                          n['Relation Name'] === 'outbound_events' &&
+                          /^e(?:_\d+)?$/.test(String(n.Alias)),
                       ),
                     );
                   }

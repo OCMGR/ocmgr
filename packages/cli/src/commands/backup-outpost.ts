@@ -22,7 +22,8 @@ export async function outpostTableOwners(client: Reader): Promise<Record<string,
   return Object.fromEntries(rows.map((row) => [row.name, row.owner]));
 }
 
-const recover = 'See docs/events.md, “Restoring Outpost delivery tables”, for the DBA procedure.';
+const recover =
+  'See https://ocmgr.com/docs/events/operations, “Restoring Outpost delivery tables”, for the DBA procedure.';
 
 export async function checkOutpostOwnership(
   client: Reader,

@@ -33,7 +33,7 @@ services:
     # pg_stat_statements. Operators may enable auto_explain in a diagnostic
     # session with synthetic input. ADR 0052 logs slow statements, lock waits and
     # long autovacuums with I/O timing; no bound values (literals can appear).
-    # See docs/performance/database.md.
+    # See https://ocmgr.com/docs/self-hosting/telemetry.
     command:
       - postgres
       - -c
@@ -143,7 +143,7 @@ services:
     # Long enough for a delivery in flight to finish. `serve` stops the server,
     # then stops the worker gracefully, which lets a `chat.postMessage` that has
     # already been sent be *recorded* rather than retried after the fact —
-    # exactly the exactly-once window documented in `docs/routing.md`. Compose's
+    # exactly the exactly-once window documented in `https://ocmgr.com/docs/routing/rules`. Compose's
     # default is 10 seconds, and SIGKILL in the middle of that window is how a
     # duplicate card gets posted on the next deploy.
     stop_grace_period: 45s
@@ -350,7 +350,7 @@ services:
       PORTAL_REFERER_URL: ${OCMGR_PUBLIC_URL:-http://localhost:3000}
       PORTAL_ORGANIZATION_NAME: ${OUTPOST_ORGANIZATION_NAME:-ocmgr}
       # Standard Webhooks, which is what ADR 0017 promised and what
-      # `docs/events.md` tells a subscriber to verify against. Outpost's own
+      # `https://ocmgr.com/docs/events/operations` tells a subscriber to verify against. Outpost's own
       # default is a different scheme (`x-outpost-signature: v0=<hex>`), and the
       # difference is not cosmetic: a consumer written against the
       # `standardwebhooks` library would silently reject every delivery. Set

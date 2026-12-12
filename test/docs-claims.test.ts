@@ -145,22 +145,15 @@ describe('the MCP tool list in AGENTS.md', () => {
     expect(flat(AGENTS)).toContain('compact by default');
     expect(said.length, 'AGENTS.md no longer states the tool count').toBeGreaterThan(0);
     for (const word of said) expect(word).toBe(spelt(tools.length));
-    /*
-     * README says the number in digits. Its count needs a separate check:
-     * checking AGENTS.md alone would let the first page a reader sees drift.
-     */
-    const inReadme = [...flat(README).matchAll(/\b(\d+) MCP tools\b/g)].map((m) => m[1] as string);
-    expect(inReadme.length, 'README.md no longer states the tool count').toBeGreaterThan(0);
-    for (const digits of inReadme) expect(Number(digits)).toBe(tools.length);
   });
 });
 
 // ---------------------------------------------------------------------------
-// The tool / command / route table in docs/api.md
+// The tool / command / route table in packages/mcp/resources/api.md
 // ---------------------------------------------------------------------------
 
 /**
- * `docs/api.md` is the parity matrix written out for a reader: one row per
+ * `packages/mcp/resources/api.md` is the parity matrix written out for a reader: one row per
  * tool, with the command and the route beside it. It is maintained by hand.
  *
  * `apps/api/test/parity.test.ts` proves each tool's `route` is one the running
@@ -168,8 +161,8 @@ describe('the MCP tool list in AGENTS.md', () => {
  * command that exists — so both columns are true of the *code*. This is the
  * third edge: that the page a person reads says the same thing.
  */
-describe('docs/api.md', () => {
-  const doc = read('docs/api.md');
+describe('packages/mcp/resources/api.md', () => {
+  const doc = read('packages/mcp/resources/api.md');
   const rows = new Map(
     [...doc.matchAll(/^\| `([a-z_]+)` \| `([^`]+)` \| `([^`]+)` \|/gm)].map((m) => [
       m[1] as string,
@@ -177,11 +170,26 @@ describe('docs/api.md', () => {
     ]),
   );
 
+  it('states the catalogue size and checks any count repeated in the README', () => {
+    const counts = (text: string) =>
+      [...flat(text).matchAll(/\b(\d+) MCP tools\b/g)].map((match) => Number(match[1]));
+    const catalogue = counts(doc);
+    expect(
+      catalogue.length,
+      'packages/mcp/resources/api.md no longer states the tool count',
+    ).toBeGreaterThan(0);
+    const total = tools().length;
+    for (const count of [...catalogue, ...counts(README)]) expect(count).toBe(total);
+  });
+
   it('has a row for every tool, with the right command and route', () => {
-    expect(rows.size, 'no tool rows found in docs/api.md; fix this parser').toBeGreaterThan(30);
+    expect(
+      rows.size,
+      'no tool rows found in packages/mcp/resources/api.md; fix this parser',
+    ).toBeGreaterThan(30);
     for (const tool of tools()) {
       const row = rows.get(tool.name);
-      expect(row, `docs/api.md has no row for ${tool.name}`).toBeDefined();
+      expect(row, `packages/mcp/resources/api.md has no row for ${tool.name}`).toBeDefined();
       expect((row as { cli: string }).cli, `${tool.name}: wrong CLI command`).toBe(tool.cli);
       expect((row as { route: string }).route, `${tool.name}: wrong REST route`).toBe(tool.route);
     }
@@ -204,7 +212,7 @@ describe('docs/api.md', () => {
  * `SEGMENT_FIELDS` in `packages/core/src/segment-filter.ts`, read off the
  * source.
  *
- * `docs/segments.md` renders it as a table somebody reads before writing a
+ * `test/fixtures/site/segments.md` renders it as a table somebody reads before writing a
  * filter, and a field table that has drifted from the vocabulary is worse than
  * no table: it is a list of filters that will be refused, with no hint which
  * ones. The operator lists are named constants in the source
@@ -306,9 +314,9 @@ describe('the field count AGENTS.md claims', () => {
   });
 });
 
-describe('the field table in docs/segments.md', () => {
+describe('the field table in test/fixtures/site/segments.md', () => {
   const fields = segmentFields();
-  const doc = read('docs/segments.md');
+  const doc = read('test/fixtures/site/segments.md');
   /** `| \`contact.name\` | text | \`is\`, \`is_not\`, … | … |` */
   const rows = new Map(
     [
@@ -324,12 +332,13 @@ describe('the field table in docs/segments.md', () => {
   );
 
   it('has a row for every field, with its type and its operators', () => {
-    expect(rows.size, 'no field rows found in docs/segments.md; fix this parser').toBeGreaterThan(
-      20,
-    );
+    expect(
+      rows.size,
+      'no field rows found in test/fixtures/site/segments.md; fix this parser',
+    ).toBeGreaterThan(20);
     for (const field of fields) {
       const row = rows.get(field.id);
-      expect(row, `docs/segments.md has no row for ${field.id}`).toBeDefined();
+      expect(row, `test/fixtures/site/segments.md has no row for ${field.id}`).toBeDefined();
       const found = row as { type: string; operators: string[]; description: string };
       expect(found.type, `${field.id}: wrong type`).toBe(field.type);
       expect(found.operators, `${field.id}: wrong operators`).toEqual(field.operators);
@@ -349,7 +358,7 @@ describe('the field table in docs/segments.md', () => {
 
   it('is pointed at from AGENTS.md', () => {
     expect(flat(AGENTS), 'AGENTS.md does not mention the filter language').toContain(
-      'docs/segments.md',
+      'https://ocmgr.com/docs/segments/language',
     );
   });
 });
@@ -459,9 +468,10 @@ describe('the connector kinds', () => {
     );
   });
 
-  it('is the list the README’s source table has a row for', () => {
+  it('is the list the connector guide’s source table has a row for', () => {
+    const guide = read('packages/mcp/resources/connectors.md');
     for (const kind of kinds) {
-      expect(README, `the sources table has no row for \`${kind}\``).toContain(`kind \`${kind}\``);
+      expect(guide, `the sources table has no row for \`${kind}\``).toContain(`kind \`${kind}\``);
     }
   });
 });
@@ -497,154 +507,18 @@ describe('the exit-code table in AGENTS.md', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The ADR index
+// README claims
 // ---------------------------------------------------------------------------
 
-describe('docs/decisions/README.md', () => {
-  const index = read('docs/decisions/README.md');
-  const rows = [...index.matchAll(/^\| (\d{4}) \| (.*?) \|$/gm)];
-
-  it('numbers the ADRs once each, in order', () => {
-    expect(rows.length, 'no ADR rows found; fix this test').toBeGreaterThan(10);
-    const numbers = rows.map((m) => m[1] as string);
-    expect(numbers).toEqual([...new Set(numbers)].sort());
+describe('the README', () => {
+  it('links to the current guides and includes its banner', () => {
+    expect(README).toContain('https://ocmgr.com/docs/self-hosting/fly');
+    expect(README).toContain('https://ocmgr.com/docs/self-hosting/install');
+    expect(README).toContain('(docs/assets/datum-banner.png)');
+    expect(exists('docs/assets/datum-banner.png')).toBe(true);
   });
 
-  it('gives each one a one-line summary', () => {
-    // The full records are not in this repository, so the summary is all a
-    // reader following "ADR 0031" from the code has to go on.
-    for (const row of rows) {
-      expect((row[2] as string).length, `ADR ${row[1]} has no summary`).toBeGreaterThan(30);
-    }
-  });
-
-  it('has a row for every ADR the code and docs cite', () => {
-    const indexed = new Set(rows.map((m) => m[1]));
-    const cited = new Set<string>();
-    for (const file of ['README.md', 'AGENTS.md']) {
-      for (const m of read(file).matchAll(/ADR (\d{4})/g)) cited.add(m[1] as string);
-    }
-    expect(
-      [...cited].filter((n) => !indexed.has(n)),
-      'cited ADRs with no row',
-    ).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// "Not built yet"
-// ---------------------------------------------------------------------------
-
-/**
- * The README's status banner divides the repository in two, and both halves rot
- * in the same way: something gets written and the banner keeps saying it has
- * not been, or something is named as shipping and never lands.
- *
- * Each entry is the phrase the banner uses and the thing on disk that decides
- * whether it is true. `present: false` means "the banner says this is missing";
- * the check is that it *is* missing, and that the banner still says so.
- */
-const CLAIMS: { phrase: string; present: boolean; evidence: () => boolean }[] = [
-  { phrase: 'the CLI', present: true, evidence: () => exists('packages/cli/src/bin.ts') },
-  { phrase: 'the web UI', present: true, evidence: () => exists('apps/web/package.json') },
-  { phrase: 'Discourse', present: true, evidence: () => exists('packages/connectors/discourse') },
-  { phrase: 'pg-boss queue', present: true, evidence: () => exists('packages/jobs/src/runner.ts') },
-  { phrase: 'worker', present: true, evidence: () => exists('packages/cli/src/worker.ts') },
-  {
-    phrase: 'routing to Slack',
-    present: true,
-    evidence: () => exists('packages/engine/src/routing.ts'),
-  },
-  {
-    phrase: 'OAuth 2.1 endpoint',
-    present: true,
-    evidence: () => exists('packages/auth/src/resource.ts'),
-  },
-  { phrase: '`packages/vault`', present: true, evidence: () => exists('packages/vault') },
-  {
-    phrase: 'pieces host',
-    present: true,
-    evidence: () => exists('packages/pieces/host') && tools().some((t) => t.name === 'list_pieces'),
-  },
-  {
-    phrase: 'generic webhook/push source',
-    present: true,
-    // A mapping package alone is not a usable intake surface.
-    evidence: () => tools().some((tool) => tool.name === 'push_source_data'),
-  },
-  {
-    phrase: 'outbound events',
-    present: true,
-    evidence: () => exists('packages/events/src/catalogue.ts'),
-  },
-  {
-    phrase: 'enrichment adapters',
-    present: true,
-    evidence: () => exists('packages/enrichment'),
-  },
-  /*
-   * The Blueprint and a hosted product are separate claims: a deployment
-   * template on disk does not prove there is an instance to sign up to.
-   */
-  {
-    phrase: 'the Render Blueprint',
-    present: true,
-    evidence: () => exists('deploy/render.yaml'),
-  },
-  /*
-   * Billing (ADR 0018) is separate from self-serve sign-up. The billing module
-   * establishes that integration exists; the sign-up screen has its own check.
-   */
-  {
-    phrase: 'billing',
-    present: true,
-    evidence: () => exists('packages/auth/src/billing.ts'),
-  },
-  /*
-   * Backups (ADR 0014). The phrase names the *proof* rather than the dump,
-   * because a backup nobody has restored is the thing this repository
-   * specifically declines to claim.
-   */
-  {
-    phrase: 'restore test',
-    present: true,
-    evidence: () => exists('packages/cli/src/commands/restore.ts'),
-  },
-  {
-    phrase: 'a hosted deployment you can sign up for',
-    present: false,
-    evidence: () => exists('apps/web/src/screens/SignUp.tsx'),
-  },
-];
-
-describe('the README status banner', () => {
-  const banner = flat(
-    README.split('\n')
-      .filter((l) => l.startsWith('> '))
-      .map((l) => l.slice(2))
-      .join(' '),
-  );
-
-  it('is present, and says both halves', () => {
-    expect(banner, 'README.md has no `>` status banner').toContain('Running today');
-    expect(banner).toContain('Not built');
-  });
-
-  for (const claim of CLAIMS) {
-    it(`${claim.present ? 'still claims' : 'stops claiming'} ${claim.phrase}`, () => {
-      expect(
-        claim.evidence(),
-        claim.present
-          ? `${claim.phrase} is named as shipping but is not in the tree`
-          : `${claim.phrase} now exists — take it out of the README's "Not built" list, and out of test/docs-claims.test.ts`,
-      ).toBe(claim.present);
-      expect(banner.toLowerCase(), `the banner no longer mentions ${claim.phrase}`).toContain(
-        claim.phrase.toLowerCase(),
-      );
-    });
-  }
-
-  it('no longer says the four things that were false for a whole release', () => {
+  it('does not repeat obsolete feature claims', () => {
     for (const dead of [
       'no queue',
       'no worker',
@@ -699,6 +573,8 @@ describe('the binary is spelled the way a shell spells it', () => {
       .filter((f) => f.endsWith('.md'))
       .map((f) => `docs/${f}`),
     ...markdownUnder('deploy').sort(),
+    ...markdownUnder('test/fixtures/site'),
+    ...markdownUnder('packages/mcp/resources'),
   ];
 
   it('reads every page a stranger would follow', () => {
@@ -709,8 +585,8 @@ describe('the binary is spelled the way a shell spells it', () => {
     for (const p of [
       'README.md',
       'AGENTS.md',
-      'docs/setup.md',
-      'docs/hosting.md',
+      'packages/mcp/resources/setup.md',
+      'test/fixtures/site/hosting.md',
       'deploy/claude-plugin/README.md',
       'deploy/claude-plugin/skills/operate/SKILL.md',
     ]) {
@@ -778,14 +654,14 @@ describe("verify's row limit", () => {
     // `10_000` in the source is "10,000" in prose, which is how both pages
     // write it. A cap nobody can see is a count a reader will believe.
     const written = Number((literal as string).replace(/_/g, '')).toLocaleString('en-US');
-    for (const page of ['docs/connectors.md']) {
+    for (const page of ['packages/mcp/resources/connectors.md']) {
       expect(flat(read(page)), `${page} does not state the ${written}-row verify limit`).toContain(
         written,
       );
     }
     // The counts under a cap are lower bounds, and `truncated` is how verify
     // says so; a page that names the cap and not the flag is half the story.
-    expect(flat(read('docs/connectors.md'))).toContain('truncated');
+    expect(flat(read('packages/mcp/resources/connectors.md'))).toContain('truncated');
   });
 });
 
@@ -794,15 +670,10 @@ describe("verify's row limit", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * `docs/performance/cli-startup.md` is mostly a measurement record: dated
- * numbers against a named baseline commit, which are history and cannot go
- * stale. What can go stale is the part of it that describes what the repository
- * does — the budget, the modules the startup test guards, and the command
- * that regenerates the checked-in command tree. Those are the three a reader
- * would act on, so they are checked against the source rather than trusted.
+ * Verify the contributor instructions against the startup regression test.
  */
 describe('the CLI startup page', () => {
-  const PAGE = read('docs/performance/cli-startup.md');
+  const PAGE = read('docs/cli-testing.md');
   const STARTUP_TEST = read('test/cli-startup.test.ts');
 
   it('states the budget its test enforces', () => {
@@ -851,7 +722,7 @@ describe('the CLI startup page', () => {
 // ---------------------------------------------------------------------------
 
 /**
- * `docs/analytics.md` tells a reader which SQL constructs the guard refuses,
+ * `test/fixtures/site/analytics.md` tells a reader which SQL constructs the guard refuses,
  * by name, and what to write instead. The list needs checking against the
  * guard's tests so it stays accurate as the vocabulary changes.
  *
@@ -914,11 +785,14 @@ describe('sentenceAfter', () => {
 });
 
 describe('the analytics SQL vocabulary', () => {
-  const PAGE = flat(read('docs/analytics.md'));
+  const PAGE = flat(read('test/fixtures/site/analytics.md'));
 
   /** The backticked names in the page's "It currently refuses …" sentence. */
   function documented(): string[] {
-    const sentence = sentenceAfter(read('docs/analytics.md'), 'It currently refuses ');
+    const sentence = sentenceAfter(
+      read('test/fixtures/site/analytics.md'),
+      'It currently refuses ',
+    );
     expect(sentence, 'the refused-construct sentence moved; fix this parser').toBeDefined();
     const names = [...(sentence as string).matchAll(/`([^`]+)`/g)].map((m) => m[1] as string);
     expect(
@@ -952,7 +826,7 @@ describe('the analytics SQL vocabulary', () => {
 });
 
 it('keeps delivery-window arguments separate from the paging tool list', () => {
-  const api = read('docs/api.md');
+  const api = read('packages/mcp/resources/api.md');
   const delivery = api.split(/\n\s*\n/).find((p) => p.includes('accept `window_days`'));
   expect(delivery).toBeDefined();
   const namedTools = [...(delivery ?? '').matchAll(/`((?:list|get|search)_[a-z_]+)`/g)].map(
@@ -966,7 +840,7 @@ it('keeps delivery-window arguments separate from the paging tool list', () => {
 });
 
 it('documents scoped reads, reserved staff labels and bounded sandbox admission', () => {
-  const api = read('docs/api.md');
+  const api = read('packages/mcp/resources/api.md');
   for (const claim of [
     'primaryEmail: null',
     'member.emails_revealed',

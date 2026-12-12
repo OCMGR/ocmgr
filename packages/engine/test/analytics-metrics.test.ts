@@ -29,7 +29,10 @@ const recipeRoot = new URL(
 );
 const recipe = (name: string) =>
   readFileSync(new URL(`sql/${name.replaceAll(' ', '-')}.sql`, recipeRoot), 'utf8');
-const analyticsGuide = readFileSync(new URL('../../../docs/analytics.md', import.meta.url), 'utf8');
+const analyticsGuide = readFileSync(
+  new URL('../../../test/fixtures/site/analytics.md', import.meta.url),
+  'utf8',
+);
 const start = '2026-08-01';
 const end = '2026-09-01';
 const gap = '2026-07-01';
