@@ -32,6 +32,7 @@ import {
 import { passkeysSupported, signInWithPasskey } from '../api/passkeys.js';
 import { SESSION_KEY, useSession } from '../api/session.js';
 import { localCallback } from '../api/two-factor.js';
+import { providerHref } from '../lib/redirect.js';
 import { ssoProviderInfo } from '../lib/sso.js';
 import { Control } from '../ui/primitives.js';
 import styles from './SignIn.module.css';
@@ -120,7 +121,7 @@ export function SignIn({ note, next = '/' }: { note?: string; next?: string } = 
     mutationFn: async (provider: 'github' | 'slack') => {
       const { url } = await socialSignIn(provider, next);
       // A full navigation, not a router push: the vendor's page is not ours.
-      globalThis.location.assign(url);
+      globalThis.location.assign(providerHref(url, provider));
     },
   });
 

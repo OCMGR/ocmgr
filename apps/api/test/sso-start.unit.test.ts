@@ -49,17 +49,22 @@ it.each(['/', '/invitations/invite-1', '/oauth/authorize?client_id=one&scope=rea
     });
   },
 );
-it.each(['https://elsewhere.test', '//elsewhere.test', '/\\elsewhere.test', '/\n/elsewhere.test'])(
-  'rejects unsafe callback %j before starting SSO',
-  async (callbackURL) => {
-    const { app, handler } = harness();
-    const response = await app.request(
-      `/auth/sso/start?providerId=provider-1&callbackURL=${encodeURIComponent(callbackURL)}`,
-    );
-    expect(response.status).toBe(400);
-    expect(handler).not.toHaveBeenCalled();
-  },
-);
+it.each([
+  '/%2felsewhere.test',
+  '/a/..//elsewhere.test',
+  '/l/public-link',
+  'https://elsewhere.test',
+  '//elsewhere.test',
+  '/\\elsewhere.test',
+  '/\n/elsewhere.test',
+])('rejects unsafe callback %j before starting SSO', async (callbackURL) => {
+  const { app, handler } = harness();
+  const response = await app.request(
+    `/auth/sso/start?providerId=provider-1&callbackURL=${encodeURIComponent(callbackURL)}`,
+  );
+  expect(response.status).toBe(400);
+  expect(handler).not.toHaveBeenCalled();
+});
 
 it('renders a POST-only SAML request with escaped fields, state cookies and a scoped CSP', async () => {
   const { app, handler } = harness();

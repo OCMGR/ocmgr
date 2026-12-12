@@ -13,6 +13,7 @@ import { installBrowserSession } from './api/browser-session.js';
 import { ApiError } from './api/client.js';
 import { reloadForMissingChunk } from './lib/chunk-reload.js';
 import { router } from './router.js';
+import { Boundary } from './ui/Boundary.js';
 import './theme.css';
 
 window.addEventListener('vite:preloadError', (event) => {
@@ -36,10 +37,13 @@ const root = document.getElementById('root');
 installBrowserSession(queryClient);
 if (root === null) throw new Error('index.html has no #root');
 
-createRoot(root).render(
+// React's default caught-error handler prints the original exception.
+createRoot(root, import.meta.env.PROD ? { onCaughtError: () => {} } : undefined).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    <Boundary>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </Boundary>
   </StrictMode>,
 );

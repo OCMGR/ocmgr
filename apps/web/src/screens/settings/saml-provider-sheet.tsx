@@ -5,6 +5,7 @@ import {
   useSetSsoProvider,
   useTestSsoProvider,
 } from '../../api/sso.js';
+import { providerHref } from '../../lib/redirect.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Field, inputClass } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
@@ -285,7 +286,7 @@ export function SamlProviderSheet({
                     await persist();
                     const diagnostics = await test.mutateAsync();
                     if (!popup) throw new Error('Allow pop-ups, then test sign-in again.');
-                    popup.location.href = diagnostics.signInUrl;
+                    popup.location.href = providerHref(diagnostics.signInUrl, 'sso');
                     setStep(2);
                     setResult(
                       'Metadata checked. Complete sign-in in the new tab, then return here to turn on SSO.',

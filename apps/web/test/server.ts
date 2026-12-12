@@ -1581,7 +1581,7 @@ export const handlers = [
   http.post('/v1/connections/:id/connect', async ({ request }) => {
     await record(request);
     return HttpResponse.json({
-      human_url: 'https://ocmgr.example/connect/slack/start?connection=created-source',
+      human_url: 'http://ocmgr.test/connect/slack/start?connection=created-source',
       what_to_say: 'Approve the requested scopes in Slack.',
     });
   }),

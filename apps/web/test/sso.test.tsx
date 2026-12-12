@@ -78,7 +78,7 @@ function mockSecurity(
         authorizationEndpoint: 'https://acme.okta.com/authorize',
         tokenEndpoint: 'https://acme.okta.com/token',
         jwksUri: 'https://acme.okta.com/jwks',
-        signInUrl: 'https://ocmgr.test/auth/sso/start?providerId=sso-1',
+        signInUrl: 'http://ocmgr.test/auth/sso/start?providerId=sso-1',
       }),
     ),
   );

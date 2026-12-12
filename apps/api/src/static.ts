@@ -32,7 +32,7 @@ import { createReadStream, realpathSync, statSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import type { Hono } from 'hono';
-import { transportSecurityHeaders } from './browser-page.js';
+import { PAGE_HEADERS, transportSecurityHeaders } from './browser-page.js';
 import type { ApiEnv } from './principal.js';
 
 /** Reserved API paths. A request under these is never a file. */
@@ -90,10 +90,7 @@ const typeOf = (path: string): string => {
  * matters, since a framed UI is a framed session against that API.
  */
 export const SECURITY_HEADERS: Record<string, string> = {
-  'x-content-type-options': 'nosniff',
-  'referrer-policy': 'no-referrer',
-  // Belt and braces beside `frame-ancestors`, for anything still reading it.
-  'x-frame-options': 'DENY',
+  ...PAGE_HEADERS,
   'content-security-policy': [
     "default-src 'self'",
     "base-uri 'self'",
