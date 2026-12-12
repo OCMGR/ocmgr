@@ -1,0 +1,1063 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, Navigate, useParams } from '@tanstack/react-router';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { api, unwrap } from '../api/client.js';
+import { activeWorkspace, useSession } from '../api/session.js';
+import {
+  type ConnectorSetup,
+  useConnector,
+  useConnectors,
+  useVerifyConnection,
+} from '../api/sources.js';
+import { setupGuideUrl } from '../lib/docs.js';
+import { SearchInput } from '../ui/Field.js';
+import { Control, cx } from '../ui/primitives.js';
+import { PageHeader, usePhone } from '../ui/Shell.js';
+import { SourceIcon } from '../ui/SourceIcon.js';
+import { ConnectionReadiness } from './ConnectionReadiness.js';
+import { ADD_SINK_PREFIX } from './Sinks.js';
+import { SlackExportUpload } from './SlackExportUpload.js';
+import { HumanSteps, VerifyFacts } from './SourceFacts.js';
+import './plumbing-mobile.css';
+import { formId, meetupGroup, SETUP_GUIDES, youtubeUploads } from './source-setup-guide.js';
+import { TypeformFields } from './TypeformFields.js';
+
+/*
+ * Only kinds something is read from. A write-only kind (`direction: 'sink'`:
+ * Amplitude, Segment, Mixpanel, PostHog Analytics, BigQuery, Salesforce,
+ * Snowflake, Postgres, S3, Google Sheets) holds the credential a destination
+ * writes with, so it is connected from Settings → Destinations and is not on
+ * this picker. HubSpot reads and writes, so it is on both.
+ */
+const CATEGORIES = [
+  ['community', 'Community platforms'],
+  ['developer', 'Developer'],
+  ['data', 'Data and files'],
+  ['enrichment', 'Enrichment'],
+  ['crm-warehouse', 'CRM'],
+] as const;
+
+/**
+ * `category` is a registry enum key, not a display label. Use readable words
+ * for group headings instead of raw values such as `CRM-WAREHOUSE`.
+ */
+const categoryLabel = (category: string) =>
+  CATEGORIES.find(([key]) => key === category)?.[1] ?? category;
+
+/**
+ * Draw the five named categories in order, then every other category the
+ * registry returns. Derive the groups from the rows so a new category stays
+ * visible and the grid agrees with the "All" count without editing this file.
+ */
+function groupsFor(rows: readonly { category: string }[]): [string, string][] {
+  const extra = [...new Set(rows.map((r) => r.category))]
+    .filter((key) => !CATEGORIES.some(([known]) => known === key))
+    .map((key): [string, string] => [key, categoryLabel(key)]);
+  return [...CATEGORIES.map(([key, label]): [string, string] => [key, label]), ...extra].filter(
+    ([key]) => rows.some((r) => r.category === key),
+  );
+}
+
+/** Whether a catalogue kind is only ever written to: a destination's connection. */
+const writesOnly = (connector: { direction: string } | undefined) =>
+  connector?.direction === 'sink';
+
+export function SourceConnect({ kind }: { kind?: string } = {}) {
+  const phone = usePhone();
+  const catalogue = useConnectors();
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const rows = (catalogue.data?.connectors ?? []).filter((r) => !writesOnly(r));
+  const groups = groupsFor(rows);
+  return (
+    <>
+      <PageHeader
+        {...(phone ? { parent: { label: 'Sources', to: '/sources' } } : {})}
+        phoneActions={null}
+        title="Connect a source"
+        summary="Bring the people and what they do into one place."
+        actions={
+          <Link to="/sources" className="text-base text-muted">
+            Cancel
+          </Link>
+        }
+      />
+      {phone && (
+        <div className="px-4 pt-3">
+          <h1 className="text-title-m font-semibold">Connect a source</h1>
+          <p className="mt-1 text-base text-muted">
+            Where your community talks, builds or signs up
+          </p>
+        </div>
+      )}
+      <div className="flex min-h-0 grow overflow-hidden max-xl:flex-col max-xl:overflow-y-auto">
+        <div
+          className={cx(
+            'min-w-0 flex-1 overflow-y-auto px-4 md:px-6 py-5 max-xl:shrink-0',
+            kind && 'hidden md:block',
+          )}
+        >
+          <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-rule pb-5">
+            <SearchInput
+              label="Search connectors"
+              placeholder={phone ? 'Find a tool' : 'Search sources'}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="mb-2 w-full max-md:h-search-m max-md:rounded-sheet max-md:border-0 max-md:bg-wash"
+            />
+            <Control
+              aria-pressed={!category}
+              onClick={() => setCategory('')}
+              className={cx('hidden md:inline-flex', !category && 'bg-accent-wash')}
+            >
+              All {rows.length}
+            </Control>
+            {groups.map(([key, label]) => (
+              <Control
+                key={key}
+                aria-pressed={category === key}
+                onClick={() => setCategory(key)}
+                className={cx('hidden md:inline-flex', category === key && 'bg-accent-wash')}
+              >
+                {label} {rows.filter((r) => r.category === key).length}
+              </Control>
+            ))}
+          </div>
+          {catalogue.error && <p role="alert">{catalogue.error.message}</p>}
+          {catalogue.isPending && <p className="text-muted">Loading sources…</p>}
+          {phone && !category && !search && (
+            <h2 className="mb-2 text-section-m font-semibold">Suggested</h2>
+          )}
+          {phone && category && (
+            <button
+              type="button"
+              className="mb-3 text-base text-accent-text"
+              onClick={() => setCategory('')}
+            >
+              ‹ All categories
+            </button>
+          )}
+          {groups
+            .filter(([key]) => !category || category === key)
+            .map(([key, label]) => {
+              const matches = rows.filter(
+                (r) =>
+                  r.category === key &&
+                  (!phone ||
+                    category ||
+                    search ||
+                    ['slack', 'github', 'discourse', 'piece:hubspot', 'piece:zoom'].includes(
+                      r.kind,
+                    )) &&
+                  `${r.name} ${r.kind} ${r.description}`
+                    .toLowerCase()
+                    .includes(search.toLowerCase()),
+              );
+              return (
+                matches.length > 0 && (
+                  <section key={key} aria-label={label} className="md:mb-7">
+                    <h2
+                      className={cx(
+                        'mb-3 text-base font-semibold text-ink',
+                        phone && !category && !search && 'hidden',
+                      )}
+                    >
+                      {label}{' '}
+                      <span className="text-fine font-normal text-muted">· {matches.length}</span>
+                    </h2>
+                    <div className="grid grid-cols-1 gap-0 md:grid-cols-2 md:gap-3 lg:grid-cols-3">
+                      {matches.map((r) => (
+                        <Link
+                          key={r.kind}
+                          to="/sources/connect/$kind"
+                          params={{ kind: r.kind }}
+                          className={cx(
+                            'flex min-h-need-m items-center gap-3 border-b border-rule bg-ground py-3 raised source-picker-card md:min-h-[136px] md:items-stretch md:flex-col md:rounded-panel md:border md:border-transparent md:p-3.5 hover:border-accent',
+                            kind === r.kind && 'border-accent',
+                          )}
+                        >
+                          <div className="flex min-w-0 grow items-center gap-2.5 md:grow-0">
+                            <span className="flex size-9 md:size-7 shrink-0 items-center justify-center rounded-control bg-wash font-mono text-cap uppercase">
+                              <SourceIcon decorative kind={r.kind} name={r.name} size={20} />
+                            </span>
+                            <div className="min-w-0">
+                              <h3 className="truncate text-row font-medium">{r.name}</h3>
+                              {phone && (
+                                <p
+                                  className="mt-0.5 truncate text-base text-muted"
+                                  title={r.description}
+                                >
+                                  {r.description}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <p className="hidden md:block grow text-base text-muted">
+                            {r.description}
+                          </p>
+                          <span className="text-muted md:hidden" aria-hidden="true">
+                            ›
+                          </span>
+                          <div className="hidden md:flex flex-wrap items-center gap-1.5 text-fine">
+                            <span className="rounded-chip bg-wash px-1.5 py-0.5 text-muted">
+                              {r.credential}
+                            </span>
+                            <span className="ml-auto text-accent-text">Connect →</span>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  </section>
+                )
+              );
+            })}
+          {phone && !search && !category && (
+            <section aria-label="Browse source categories" className="mt-6">
+              <h2 className="mb-2 text-section-m font-semibold">Browse</h2>
+              {groups.map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setCategory(key)}
+                  className="flex min-h-toolbar w-full items-center gap-3 border-b border-rule text-left text-row"
+                >
+                  <span className="grow">{label}</span>
+                  <span className="text-base text-muted">
+                    {rows.filter((r) => r.category === key).length}
+                  </span>
+                  <span aria-hidden="true" className="text-muted">
+                    ›
+                  </span>
+                </button>
+              ))}
+            </section>
+          )}
+          {!!rows.length &&
+            !rows.some(
+              (r) =>
+                (!category || r.category === category) &&
+                `${r.name} ${r.kind} ${r.description}`.toLowerCase().includes(search.toLowerCase()),
+            ) && <p className="text-base text-muted">No sources match this search.</p>}
+        </div>
+        {kind && <SetupPanel kind={kind} area="sources" />}
+      </div>
+    </>
+  );
+}
+
+export function SourceSetup() {
+  const { kind } = useParams({ from: '/sources/connect/$kind' });
+  const catalogue = useConnectors();
+  // A write-only kind is connected from Destinations; an old link lands there.
+  if (writesOnly(catalogue.data?.connectors.find((c) => c.kind === kind)))
+    return <Navigate to="/settings/destinations/connect/$kind" params={{ kind }} replace />;
+  return <SourceConnect kind={kind} />;
+}
+
+/**
+ * Connect the account a destination writes through: the sink form's "Connect
+ * Amplitude →". The same setup form as a source's, on a page of its own under
+ * Destinations, with no source picker beside it.
+ */
+export function DestinationConnect() {
+  const { kind } = useParams({ from: '/settings/destinations/connect/$kind' });
+  const catalogue = useConnectors();
+  const connector = catalogue.data?.connectors.find((c) => c.kind === kind);
+  return (
+    <>
+      <PageHeader
+        parent={{ label: 'Destinations', to: '/settings', search: { section: 'destinations' } }}
+        title={`Connect ${connector?.name ?? kind}`}
+        summary="Store the account a destination writes with. Nothing is read from it."
+      />
+      <div className="min-h-0 grow overflow-y-auto">
+        <div className="mx-auto max-w-[640px] px-6 py-5">
+          <SetupPanel kind={kind} area="destinations" />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function SetupPanel({ kind, area }: { kind: string; area: 'sources' | 'destinations' }) {
+  const panel = useRef<HTMLElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the subject is the dependency; the scroll resets when it changes
+  useEffect(() => {
+    // jsdom has no scrollTo; a panel that cannot scroll has nothing to reset.
+    if (typeof panel.current?.scrollTo === 'function') panel.current.scrollTo({ top: 0 });
+  }, [kind]);
+  const descriptor = useConnector(kind);
+  const catalogue = useConnectors();
+  const session = useSession();
+  const connector = catalogue.data?.connectors.find((c) => c.kind === kind);
+  return (
+    <aside
+      ref={panel}
+      aria-label={`Setup ${kind}`}
+      className={cx(
+        'surface-enter overflow-y-auto',
+        area === 'sources'
+          ? 'w-[520px] shrink-0 border-l border-rule max-xl:w-full max-xl:border-t'
+          : 'raised rounded-panel bg-ground',
+      )}
+    >
+      <div className="flex items-center justify-between border-b border-rule p-5">
+        <div>
+          <h2 className="text-section font-semibold">Connect {connector?.name ?? kind}</h2>
+          <p className="text-fine text-muted">{connector?.credential ?? kind}</p>
+        </div>
+        {area === 'sources' && (
+          <Link to="/sources/connect" className="text-fine text-accent-text">
+            Back to the picker
+          </Link>
+        )}
+      </div>
+      {descriptor.error && (
+        <p role="alert" className="p-5">
+          {descriptor.error.message}
+        </p>
+      )}
+      {descriptor.isPending && <p className="p-5 text-muted">Loading setup…</p>}
+      {descriptor.data &&
+        !catalogue.isPending &&
+        (activeWorkspace(session.data)?.role === 'owner' ? (
+          descriptor.data.availability?.available === false ? (
+            <div className="flex flex-col gap-3 p-5" role="status">
+              <h3 className="text-row font-semibold">Unavailable on this instance</h3>
+              <p className="text-base text-muted">{descriptor.data.availability.message}</p>
+            </div>
+          ) : kind === 'slack-export' ? (
+            <SlackExportUpload />
+          ) : kind === 'csv' ? (
+            <CsvSetupChoice>
+              <SetupForm
+                key={kind}
+                setup={descriptor.data}
+                name={connector?.name ?? kind}
+                sink={false}
+                webhook={false}
+                area={area}
+              />
+            </CsvSetupChoice>
+          ) : (
+            <SetupForm
+              key={kind}
+              setup={descriptor.data}
+              name={connector?.name ?? kind}
+              sink={writesOnly(connector)}
+              webhook={connector?.webhook ?? false}
+              area={area}
+            />
+          )
+        ) : (
+          <p className="p-5 text-base text-muted">
+            A workspace owner can connect this {area === 'sources' ? 'source' : 'destination'}.
+          </p>
+        ))}
+    </aside>
+  );
+}
+
+function SetupForm({
+  setup,
+  name: initialName,
+  sink,
+  webhook,
+  area,
+}: {
+  setup: ConnectorSetup;
+  name: string;
+  sink: boolean;
+  webhook: boolean;
+  area: 'sources' | 'destinations';
+}) {
+  const guide = SETUP_GUIDES[setup.kind];
+  const [advanced, setAdvanced] = useState(false);
+  const [circleCourses, setCircleCourses] = useState(false);
+  const circleCourseFields = [
+    'headlessAuthToken',
+    'headlessMemberId',
+    'courseIds',
+    'chatAccessCheck',
+    'chatEnabled',
+  ];
+  const baseInputs =
+    guide && !advanced
+      ? setup.inputs.filter((input) => input.required || guide.primary.includes(input.name))
+      : setup.inputs;
+  const callback = setup.humanSteps.find((step) => step.human_url.endsWith('/callback'))?.human_url;
+  const [name, setName] = useState(initialName);
+  const [values, setValues] = useState<Record<string, string | boolean>>(
+    setup.kind === 'piece:zoom'
+      ? { product: 'webinars' }
+      : setup.kind === 'flarum'
+        ? { authMode: 'access-token' }
+        : {},
+  );
+  const [id, setId] = useState<string>();
+  const saved = useRef<string | undefined>(undefined);
+  /*
+   * The config inputs (by descriptor name, nested ones such as
+   * `tightknit.enabled` included) this form has stored a value for. Only these
+   * are cleared when a later submit leaves them empty: an optional input the
+   * form never filled may hold what authorization wrote under the same name —
+   * Slack's install pins `teamId`, which is also an input on the form — and a
+   * null for it would undo the pin the moment somebody pressed Verify.
+   */
+  const sent = useRef(new Set<string>());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [authorization, setAuthorization] = useState<{
+    human_url: string;
+    what_to_say: string;
+    attempt: number;
+  }>();
+  const verify = useVerifyConnection();
+  const client = useQueryClient();
+  const discordInstance =
+    setup.kind === 'discord' && !setup.inputs.some((input) => input.name === 'token');
+  const oauth = setup.auth?.kind === 'oauth2' || setup.kind === 'github' || discordInstance;
+  /*
+   * Authorization leaves a token from an OAuth install or, for GitHub's
+   * app-manifest flow, an `app_id`. Check both so a completed GitHub install
+   * does not leave the form waiting and polling for a token it will not get.
+   */
+  const AUTHORIZED = ['accessToken', 'access_token', 'token', 'app_id', 'instance_grant'];
+  const connection = useQuery({
+    queryKey: ['connection-authorization', id, authorization?.attempt],
+    enabled: !!id && !!authorization,
+    queryFn: async () => {
+      const { status, credentials } = unwrap(
+        await api.GET('/v1/connections/{id}', { params: { path: { id: id as string } } }),
+      );
+      // Revocation leaves the vault record in place. Reconnect can restore a paused source.
+      return (
+        status !== 'needs_reauth' &&
+        status !== 'disconnected' &&
+        credentials.some((key) => AUTHORIZED.includes(key))
+      );
+    },
+    refetchInterval: (query) => (query.state.data ? false : 2000),
+  });
+  const authorized = connection.data;
+  const guidedOAuth = oauth && !!guide?.concise;
+  const [manualTokenSaved, setManualTokenSaved] = useState(false);
+  const canVerify =
+    manualTokenSaved || !!authorized || (setup.kind === 'meetup' && !!values.accessToken);
+  const zoom = setup.kind === 'piece:zoom';
+  const typeform = setup.kind === 'piece:typeform';
+  const allForms = typeform && values.form_mode === 'all';
+  /*
+   * Where a token can stand in for the OAuth client pair (Slack's configuration
+   * or bot token, Meetup's access token), the descriptor marks the pair
+   * optional. The form still asks for both or neither, and for the pair when no
+   * token is filled in, so Connect always has credentials to authorize with.
+   */
+  const tokenInputs = setup.auth?.kind === 'oauth2' ? (setup.auth.tokenInputs ?? []) : [];
+  const pairInput = (name: string) =>
+    tokenInputs.length > 0 && (name === 'clientId' || name === 'clientSecret');
+  const oauthPairRequired = (name: string) =>
+    !!values[name === 'clientId' ? 'clientSecret' : 'clientId'] ||
+    !tokenInputs.some((token) => !!values[token]);
+  const inputs = baseInputs
+    .filter(
+      (input) =>
+        !(zoom && input.name === 'product') &&
+        !(zoom && values.product === 'events' && input.name === 'webinar_attendance') &&
+        !(typeform && input.name === 'form_mode') &&
+        !(allForms && ['form_id', 'email_field_ref', 'identity_field'].includes(input.name)) &&
+        !(!allForms && input.name === 'form_overrides') &&
+        !(setup.kind === 'circle' && !circleCourses && circleCourseFields.includes(input.name)) &&
+        (!typeform ||
+          advanced ||
+          !['form_id', 'email_field_ref', 'identity_field'].includes(input.name)),
+    )
+    // Optional in the descriptor for all-form sources, which never reach here with it.
+    .map((input) => (typeform && input.name === 'form_id' ? { ...input, required: true } : input))
+    .map((input) =>
+      pairInput(input.name) ? { ...input, required: oauthPairRequired(input.name) } : input,
+    );
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const connect =
+      (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'connect';
+    setBusy(true);
+    setError('');
+    try {
+      if (guidedOAuth && !connect && !canVerify)
+        throw new Error('Authorize this connection before verifying access.');
+      if (typeform && !allForms && !connect && !values.form_id)
+        throw new Error('Choose a form before verifying access.');
+      // Credentials live only in this form and this POST, never in a query key,
+      // a mutation's cached variables, local storage, or a navigation URL.
+      let connectionId = saved.current;
+      const config: Record<string, unknown> = {};
+      /*
+       * The form's own inputs left empty after it stored them: a later submit
+       * removes them from what is stored, and nothing else (`sent` above), so
+       * what authorization wrote beside them — Slack's `teamId` pin and
+       * `botUserId`, GitHub's `installation_id` and `slug` — survives.
+       */
+      const cleared: string[] = [];
+      const filled: [string, unknown][] = [];
+      const credentials: Record<string, string> = {};
+      const place = (into: Record<string, unknown>, name: string, value: unknown) => {
+        // Descriptor names may address one nested option, such as tightknit.enabled.
+        const [root, leaf, extra] = name.split('.');
+        if (
+          !root ||
+          extra ||
+          [root, leaf].some((k) => k && ['__proto__', 'constructor', 'prototype'].includes(k))
+        )
+          throw new Error('Invalid setup input path');
+        if (leaf)
+          into[root] = {
+            ...(into[root] as Record<string, unknown> | undefined),
+            [leaf]: value,
+          };
+        else into[root] = value;
+      };
+      for (const input of setup.inputs) {
+        if (setup.kind === 'circle' && !circleCourses && circleCourseFields.includes(input.name))
+          continue;
+        const value = values[input.name];
+        if (value === undefined || value === '') {
+          if (input.kind !== 'secret' && sent.current.has(input.name)) cleared.push(input.name);
+          continue;
+        }
+        if (input.kind === 'secret') credentials[input.name] = String(value);
+        else {
+          const parsed =
+            setup.kind === 'piece:typeform' && input.name === 'form_id'
+              ? formId(String(value))
+              : setup.kind === 'meetup' && input.name === 'urlname'
+                ? meetupGroup(String(value))
+                : setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
+                  ? youtubeUploads(String(value))
+                  : setup.kind === 'stackoverflow' &&
+                      input.name === 'tags' &&
+                      !String(value).trim().startsWith('[')
+                    ? String(value)
+                        .split(/[\s,]+/)
+                        .filter(Boolean)
+                    : setup.kind === 'stackoverflow' && input.name === 'fromdate'
+                      ? Math.floor(Date.parse(`${value}Z`) / 1000)
+                      : input.kind === 'json'
+                        ? JSON.parse(String(value))
+                        : value;
+          place(config, input.name, parsed);
+          filled.push([input.name, parsed]);
+        }
+      }
+      if (setup.kind === 'circle' && !circleCourses) {
+        if (sent.current.has('courseIds')) {
+          config.courseIds = [];
+          filled.push(['courseIds', []]);
+        }
+        if (sent.current.has('headlessMemberId')) cleared.push('headlessMemberId');
+        if (sent.current.has('chatAccessCheck')) cleared.push('chatAccessCheck');
+        if (sent.current.has('chatEnabled')) {
+          config.chatEnabled = false;
+          filled.push(['chatEnabled', false]);
+        }
+      }
+      const writeFailure = (err: unknown): never => {
+        if (Object.keys(credentials).length)
+          throw new Error(
+            'Could not save the source. Check the settings and credentials and retry.',
+          );
+        throw err;
+      };
+      if (!connectionId) {
+        const created = await api
+          .POST('/v1/connections', {
+            body: { kind: setup.kind, name, config, credentials },
+          })
+          .then(unwrap)
+          .catch(writeFailure);
+        connectionId = created.id;
+        saved.current = created.id;
+        setId(created.id);
+        setValues((previous) =>
+          Object.fromEntries(
+            Object.entries(previous).filter(
+              ([key]) => !setup.inputs.some((i) => i.name === key && i.kind === 'secret'),
+            ),
+          ),
+        );
+      } else {
+        /*
+         * Send the whole config with `replace`. A recursive merge would retain
+         * keys removed from a JSON setting while the form shows them gone. On a
+         * trusted generic source, a stale email mapping could keep producing
+         * verified addresses that merge people automatically. Start from stored
+         * config, including authorization's keys, remove what the form cleared,
+         * and replace each submitted value whole; nested inputs replace one leaf.
+         */
+        const stored = unwrap(
+          await api.GET('/v1/connections/{id}', { params: { path: { id: connectionId } } }),
+        ).config;
+        const next: Record<string, unknown> = { ...stored };
+        // Both belong to the engine. Compare them in expectedConfig, but only
+        // reconnect may consume the status recorded when authorization was lost.
+        delete next.connector;
+        delete next._reauthPriorStatus;
+        for (const name of cleared) {
+          const [root = '', leaf] = name.split('.');
+          const parent = next[root];
+          if (!leaf) delete next[root];
+          else if (typeof parent === 'object' && parent !== null && !Array.isArray(parent)) {
+            const rest = { ...(parent as Record<string, unknown>) };
+            delete rest[leaf];
+            if (Object.keys(rest).length === 0) delete next[root];
+            else next[root] = rest;
+          }
+        }
+        for (const [name, value] of filled) place(next, name, value);
+        await api
+          .PATCH('/v1/connections/{id}', {
+            params: { path: { id: connectionId } },
+            body: {
+              config: next,
+              expectedConfig: stored,
+              replace: true,
+              ...(Object.keys(credentials).length ? { credentials } : {}),
+            },
+          })
+          .then(unwrap)
+          .catch(writeFailure);
+        for (const name of cleared) sent.current.delete(name);
+      }
+      setValues((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).filter(
+            ([key]) => !setup.inputs.some((input) => input.name === key && input.kind === 'secret'),
+          ),
+        ),
+      );
+      if (setup.kind === 'meetup' && credentials.accessToken) setManualTokenSaved(true);
+      for (const [name] of filled) sent.current.add(name);
+      void Promise.all([
+        client.invalidateQueries({ queryKey: ['connections'] }),
+        client.invalidateQueries({ queryKey: ['digest'] }),
+        client.invalidateQueries({ queryKey: ['setup-status'] }),
+      ]);
+      if (connect) {
+        const next = unwrap(
+          await api.POST('/v1/connections/{id}/connect', {
+            params: { path: { id: connectionId } },
+            body: {},
+          }),
+        );
+        const url = new URL(next.human_url, window.location.origin);
+        if (!['https:', 'http:'].includes(url.protocol))
+          throw new Error('The provider returned an invalid authorization URL.');
+        setAuthorization((previous) => ({ ...next, attempt: (previous?.attempt ?? 0) + 1 }));
+        window.open(url.href, '_blank', 'noopener,noreferrer');
+      } else {
+        try {
+          await verify.mutateAsync(connectionId);
+        } finally {
+          // A rejected refresh during verification can revoke a grant we had already observed.
+          if (authorization)
+            await client.invalidateQueries({
+              queryKey: ['connection-authorization', connectionId],
+            });
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Setup could not be completed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex flex-col">
+      {!guide && (
+        <section className="border-b border-rule p-5">
+          <h2 className="mb-5 text-section font-semibold">What to do</h2>
+          <HumanSteps steps={setup.humanSteps} />
+          <p className="mt-6 border-t border-rule pt-4 text-fine text-muted">
+            The same steps at a terminal:
+          </p>
+          <code className="mt-2 block break-all text-fine">
+            ocmgr connection setup {setup.kind}
+          </code>
+        </section>
+      )}
+      <form onSubmit={submit} className="flex flex-col gap-4 p-5">
+        <h2 className="text-section font-semibold">Connection details</h2>
+        {guide && (
+          <>
+            <p className="text-base text-muted">{guide.introduction}</p>
+            {guide.concise && (
+              <a
+                href={setupGuideUrl(setup.kind)}
+                target="_blank"
+                rel="noreferrer"
+                className="text-base text-accent-text"
+              >
+                {initialName} setup guide ↗
+              </a>
+            )}
+            {callback && (
+              <label className="flex flex-col gap-1.5 text-base">
+                App redirect URL
+                <input
+                  readOnly
+                  value={callback}
+                  onFocus={(event) => event.target.select()}
+                  className="rounded-control border border-rule bg-wash px-3 py-2 font-mono text-fine"
+                />
+              </label>
+            )}
+            {!guide.concise && (
+              <details className="text-base">
+                <summary className="cursor-pointer text-accent-text">Setup guide and links</summary>
+                <div className="mt-3">
+                  <HumanSteps steps={setup.humanSteps} />
+                </div>
+              </details>
+            )}
+          </>
+        )}
+        {zoom && (
+          <label className="flex flex-col gap-1.5 text-base">
+            <span>Zoom product</span>
+            <select
+              aria-label="Zoom product"
+              aria-describedby="zoom-product-description"
+              value={String(values.product)}
+              disabled={busy || !!id}
+              onChange={(event) => setValues({ ...values, product: event.target.value })}
+              className="rounded-control border border-rule bg-ground px-3 py-2"
+            >
+              <option value="webinars">Webinars</option>
+              <option value="events">Events</option>
+            </select>
+            <span id="zoom-product-description" className="text-fine text-muted">
+              {values.product === 'events'
+                ? 'Events, sessions, registrations and attendance. Requires a Zoom Events or Webinars Plus licence.'
+                : 'Webinar registrations and attendance. Requires a Pro or higher plan with a webinar licence.'}
+            </span>
+          </label>
+        )}
+        <label className="flex flex-col gap-1.5 text-base">
+          Name
+          <input
+            value={name}
+            required
+            disabled={busy || !!id}
+            onChange={(e) => setName(e.target.value)}
+            className="rounded-control border border-rule bg-ground px-3 py-2"
+          />
+        </label>
+        {typeform && (
+          <label className="flex flex-col gap-1.5 text-base">
+            Forms to import
+            <select
+              value={String(values.form_mode ?? 'single')}
+              disabled={busy || !!id}
+              onChange={(event) =>
+                setValues((previous) => ({
+                  ...previous,
+                  form_mode: event.target.value,
+                  form_id: '',
+                  email_field_ref: '',
+                  identity_field: '',
+                  form_overrides: '',
+                }))
+              }
+              className="rounded-control border border-rule bg-ground px-3 py-2"
+            >
+              <option value="single">One form</option>
+              <option value="all">All accessible forms</option>
+            </select>
+            <span className="text-fine text-muted">
+              Choose once for this source. All forms includes newly accessible forms; responses stay
+              anonymous until you choose identity fields per form in Settings. A new source has
+              separate history, so importing forms already covered by another source can duplicate
+              their activity.
+            </span>
+          </label>
+        )}
+        {typeform && !allForms && id && authorized && !advanced && (
+          <TypeformFields
+            id={id}
+            form={String(values.form_id ?? '')}
+            email={String(values.email_field_ref ?? '')}
+            disabled={busy}
+            onForm={(form) =>
+              setValues((previous) => ({ ...previous, form_id: form, email_field_ref: '' }))
+            }
+            onEmail={(email) => setValues((previous) => ({ ...previous, email_field_ref: email }))}
+          />
+        )}
+        {setup.kind === 'circle' && advanced && (
+          <label className="flex gap-2 text-base">
+            <input
+              type="checkbox"
+              checked={circleCourses}
+              disabled={busy}
+              onChange={(event) => {
+                setCircleCourses(event.target.checked);
+                if (!event.target.checked)
+                  setValues((previous) => ({ ...previous, headlessAuthToken: '' }));
+              }}
+            />
+            Optional Headless access (course results or chat access check)
+          </label>
+        )}
+        {inputs.map((input) => (
+          <label
+            htmlFor={`setup-${input.name}`}
+            key={input.name}
+            className="flex flex-col gap-1.5 text-base"
+          >
+            <span>
+              {setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
+                ? 'YouTube channel or uploads playlist'
+                : setup.kind === 'meetup' && input.name === 'urlname'
+                  ? 'Meetup group URL or name'
+                  : input.label}
+              {!input.required && <span className="ml-1 text-muted">(optional)</span>}
+            </span>
+            {input.kind === 'boolean' ? (
+              <select
+                id={`setup-${input.name}`}
+                value={values[input.name] === undefined ? '' : String(values[input.name])}
+                required={input.required}
+                disabled={busy}
+                onChange={(e) =>
+                  setValues((previous) => {
+                    const next = { ...previous };
+                    if (e.target.value === '') delete next[input.name];
+                    else next[input.name] = e.target.value === 'true';
+                    return next;
+                  })
+                }
+                className="rounded-control border border-rule bg-ground px-3 py-2"
+              >
+                <option value="">Use connector default</option>
+                <option value="true">Enabled</option>
+                <option value="false">Disabled</option>
+              </select>
+            ) : input.options ? (
+              <select
+                id={`setup-${input.name}`}
+                value={String(values[input.name] ?? '')}
+                required={input.required && !id}
+                disabled={busy}
+                onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+                className="rounded-control border border-rule bg-ground px-3 py-2"
+              >
+                <option value="">Choose…</option>
+                {input.options.map((option) => (
+                  <option key={option} value={option}>
+                    {setup.kind === 'flarum' && input.name === 'authMode'
+                      ? option === 'access-token'
+                        ? 'Account-settings access token'
+                        : option === 'api-key'
+                          ? 'Operator-provisioned API key'
+                          : option
+                      : option}
+                  </option>
+                ))}
+              </select>
+            ) : setup.kind === 'stackoverflow' && ['fromdate', 'pageSize'].includes(input.name) ? (
+              <input
+                id={`setup-${input.name}`}
+                type={input.name === 'fromdate' ? 'datetime-local' : 'number'}
+                min={input.name === 'pageSize' ? 1 : '1970-01-01T00:00'}
+                max={input.name === 'pageSize' ? 100 : undefined}
+                step={input.name === 'pageSize' ? 1 : 60}
+                value={String(values[input.name] ?? '')}
+                disabled={busy}
+                onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+                className="rounded-control border border-rule bg-ground px-3 py-2"
+              />
+            ) : input.kind === 'json' &&
+              !(setup.kind === 'stackoverflow' && input.name === 'tags') ? (
+              <textarea
+                id={`setup-${input.name}`}
+                value={String(values[input.name] ?? '')}
+                required={input.required && !id}
+                disabled={busy}
+                onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+                className="min-h-20 rounded-control border border-rule bg-ground px-3 py-2 font-mono"
+              />
+            ) : (
+              <input
+                id={`setup-${input.name}`}
+                type={input.kind === 'secret' ? 'password' : input.kind === 'url' ? 'url' : 'text'}
+                autoComplete={input.kind === 'secret' ? 'new-password' : 'off'}
+                value={String(values[input.name] ?? '')}
+                placeholder={
+                  id && input.kind === 'secret'
+                    ? 'Stored in the vault'
+                    : setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
+                      ? 'UC… or https://www.youtube.com/channel/UC…'
+                      : setup.kind === 'meetup' && input.name === 'urlname'
+                        ? 'https://www.meetup.com/your-group/'
+                        : undefined
+                }
+                required={
+                  input.required &&
+                  !id &&
+                  // The post-authorization picker fills a Typeform's form, so it
+                  // must not block Connect. Verify still refuses a single-form
+                  // source with none.
+                  !(typeform && input.name === 'form_id' && !authorized)
+                }
+                disabled={busy}
+                onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+                className="rounded-control border border-rule bg-ground px-3 py-2"
+              />
+            )}
+            {input.description && <span className="text-fine text-muted">{input.description}</span>}
+          </label>
+        ))}
+        {guide &&
+          setup.inputs.some((input) => !input.required && !guide.primary.includes(input.name)) && (
+            <button
+              type="button"
+              aria-expanded={advanced}
+              onClick={() => setAdvanced(!advanced)}
+              className="self-start text-fine text-accent-text"
+            >
+              {advanced ? 'Hide advanced settings' : 'Advanced settings'}
+            </button>
+          )}
+        <p className="text-fine text-muted">
+          {setup.inputs.some((input) => input.kind === 'secret')
+            ? id
+              ? 'Connection saved. Your credentials are stored securely.'
+              : 'Your credentials are stored securely. Verification checks access without importing data.'
+            : id
+              ? 'Connection saved.'
+              : 'Verification checks the source without importing data.'}
+        </p>
+        <div className="border-t border-rule pt-4">
+          <p className="mb-3 text-base text-muted">
+            {guide?.concise
+              ? 'Verify access, then start the import from your source.'
+              : setup.verify.description}
+          </p>
+          <div className="flex gap-2">
+            {oauth && (
+              <Control
+                type="submit"
+                value="connect"
+                variant={guidedOAuth && authorized ? 'outline' : 'solid'}
+                disabled={busy}
+              >
+                {busy
+                  ? 'Connecting…'
+                  : guidedOAuth && authorization
+                    ? 'Restart authorization'
+                    : 'Connect'}
+              </Control>
+            )}
+            <Control
+              type="submit"
+              value="verify"
+              variant={oauth && !(guidedOAuth && canVerify) ? 'outline' : 'solid'}
+              disabled={
+                busy ||
+                (guidedOAuth && !canVerify) ||
+                (typeform && !advanced && (!authorized || (!allForms && !values.form_id)))
+              }
+            >
+              {busy ? 'Checking…' : 'Verify'}
+            </Control>
+          </div>
+        </div>
+        {authorization && (
+          <div className="text-base">
+            <p>{authorization.what_to_say}</p>
+            <a
+              href={authorization.human_url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-accent-text"
+            >
+              {guidedOAuth ? 'Continue authorization ↗' : 'Open authorization again ↗'}
+            </a>
+            <p role="status" className={cx('mt-2', authorized ? 'text-healthy' : 'text-muted')}>
+              {authorized
+                ? 'Authorization is on file. Verify to check access.'
+                : 'Waiting for authorization in the other tab…'}
+            </p>
+          </div>
+        )}
+        {(error || connection.error) && (
+          // Ink, not red: the red token reports somebody's *data* back to them
+          // — a negative number, a source that needs attention. A setup step
+          // that did not go through is this app's own failure, and those stay
+          // ink (theme.css, "The colour rule").
+          <p role="alert" className="text-base text-ink">
+            {error || connection.error?.message}
+          </p>
+        )}
+        {verify.data && <VerifyFacts result={verify.data} />}
+        {id && <ConnectionReadiness id={id} sink={sink} webhook={webhook} />}
+        {id && area === 'destinations' && (
+          <Link
+            to="/settings"
+            search={{ section: 'destinations', destination: `${ADD_SINK_PREFIX}${id}` }}
+            className="text-base text-accent-text"
+          >
+            Add a destination through it →
+          </Link>
+        )}
+        {id && area === 'sources' && (
+          <Link to="/sources" search={{ open: id }} className="text-base text-accent-text">
+            View this source →
+          </Link>
+        )}
+      </form>
+    </div>
+  );
+}
+
+/**
+ * A CSV comes in two ways: uploaded from this browser, which is the only way
+ * on a hosted workspace, or read from a file already on the OCMGR server. The
+ * second is the server-path form, behind a choice.
+ */
+function CsvSetupChoice({ children }: { children: ReactNode }) {
+  const [serverFile, setServerFile] = useState(false);
+  return (
+    <div className="flex flex-col">
+      <section className="flex flex-col gap-3 border-b border-rule p-5">
+        <h2 className="text-section font-semibold">Upload a CSV</h2>
+        <p className="text-base text-muted">
+          Choose a file on this device, check how its columns map, and import it. The file is read
+          in your browser and its rows are sent to Datum.
+        </p>
+        <Link to="/import" className="self-start text-base text-accent-text">
+          Choose a CSV →
+        </Link>
+      </section>
+      <section className="flex flex-col gap-3 p-5">
+        <button
+          type="button"
+          aria-expanded={serverFile}
+          onClick={() => setServerFile(!serverFile)}
+          className="self-start text-base text-accent-text"
+        >
+          {serverFile ? 'Hide the server file option' : 'Use a file already on the Datum server'}
+        </button>
+        {serverFile && (
+          <p className="text-fine text-muted">
+            For a self-hosted server: copy the file into the server’s import directory first, then
+            enter its path.
+          </p>
+        )}
+      </section>
+      {serverFile && children}
+    </div>
+  );
+}

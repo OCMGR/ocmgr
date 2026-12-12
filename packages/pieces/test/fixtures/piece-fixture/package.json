@@ -1,0 +1,9 @@
+{
+  "name": "@activepieces/piece-fixture",
+  "version": "1.0.0",
+  "main": "index.cjs",
+  "license": "MIT",
+  "scripts": {
+    "postinstall": "node -e \"require(\u0027fs\u0027).writeFileSync(\u0027postinstall-ran\u0027,\u0027bad\u0027)\""
+  }
+}

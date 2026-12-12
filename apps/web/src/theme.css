@@ -1,0 +1,1808 @@
+@import "tailwindcss";
+
+/*
+ * ===========================================================================
+ * The colour rule. One highlight, and everything else is structure.
+ * ===========================================================================
+ *
+ * **#FF2D8A is the product's single highlight colour**, and it is spent on
+ * exactly one class of thing: *where you are, what you are about to touch, and
+ * what is new*. Concretely —
+ *
+ *   selection      the selected nav row, the selected list row, the selected
+ *                  report, the selected review card's left rail
+ *   focus          `:focus-visible`, and an input's border while it has focus
+ *   link           a link or a link-shaped button inside a screen, and the
+ *                  hover that promises one
+ *   action         the primary button (`Control variant="accent"`)
+ *   new / live     the pinned badge, the candidate a matcher is proposing, the
+ *                  single-series bar on Home and in the review breakdown
+ *
+ * Nothing else is allowed a hue. **Ink, muted, faint, rule, wash and panel**
+ * carry every structural job — borders, dividers, disabled states, secondary
+ * type, empty bars, the "this failed" message that the rest of this app
+ * deliberately sets in ink rather than in red.
+ *
+ * Three tokens exist beside the accent and each has exactly one meaning:
+ *
+ *   --color-healthy   a thing is running, or a count went up. Status, never
+ *                     emphasis: a green that means "good" and a pink that means
+ *                     "here" can sit in the same row without competing.
+ *   --color-danger    a number that is negative, and a query that failed on the
+ *                     Reports screen; a source that needs attention, a
+ *                     filter control with a validation error, and a segment
+ *                     status its owner gave the danger tone (ADR 0036). These
+ *                     report somebody's data back to them and red is the
+ *                     convention the reader already has. It is not a general
+ *                     error colour: other failures in this app remain ink.
+ *                     Phone artboards 02/06 also use it for overdue reply waits
+ *                     and conflicting match evidence, and the phone Account
+ *                     Sign out row uses it (board 29).
+ *   --color-clay      a stand-in avatar, and nothing else.
+ *
+ * There is deliberately no `--color-warn` or extra attention token. Sources
+ * use `--color-danger` for the attention dot and word; pink stays selection,
+ * focus, link and new.
+ *
+ * On light ground the distinction between the two accent tokens matters and is
+ * not cosmetic: `--color-accent-text` (#C91C68, 5.45:1 on white) is for
+ * accent-coloured *type*, and `--color-accent` (#FF2D8A, 3.5:1) is for fills,
+ * rings, and strokes of 2px and up. Type in the raw accent fails WCAG AA at the
+ * 13px this app sets everything in.
+ *
+ * --color-accent-on-solid is --color-accent-text for the inverted surface:
+ * the link in a tooltip or on the bulk bar, nothing else.
+ *
+ * Charts are not an exception and do not get their own palette: they draw
+ * through `@ocmgr/chart-theme`, whose first categorical series, sequential top
+ * and diverging warm arm are all this same accent.
+ *
+ * What this replaced (CF colour-consistency): the Home and Reports screens
+ * swapped the whole shell — sidebar included — to `#0000EE` hypertext blue, so
+ * the selected nav row was pink on seven screens and blue on two; the Reports
+ * list painted its own `#0000EE` / `#F6F7FE` selection; and the chart palette
+ * was based on blue and purple. All of it is now the one accent.
+ */
+
+/* Shared app tokens from the approved Paper artboards. */
+
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Ink: three weights of the same black, plus the ground it sits on. */
+  --color-ground: #ffffff;
+  --color-ink: #111111;
+  --color-muted: #6b6b6b;
+  --color-faint: #cccccc;
+  /* Pencil rule, and the wash a selected row or a dead bar sits in. */
+  --color-rule: #e5e5e5;
+  --color-input-rule: #d4d4d4;
+  --color-wash: #f2f2f2;
+  /* A band inside the page: a table header, a group head, a strip. */
+  --color-panel: #fafafa;
+  /* The chrome the page sits on (DESIGN.md rule 1): the sidebar and the margin
+     around the sheet. Grey, so the white sheet reads as the page. */
+  --color-chrome: #f4f4f4;
+  /* A card on the page: the profile's property cards, Home's action cards. In
+     light it is the same white as the page and its ring does the separating;
+     in dark it is a step lighter, because elevation there is lightness. */
+  --color-raised: #ffffff;
+  /* The accent at chart-history strength: past periods in a column chart,
+     with the current period in full --color-accent (DESIGN.md, charts). */
+  --color-accent-tint: #f6c6da;
+  /* The ground a column of cards sits on: the member profile's context rail. */
+  --color-rail: #fafafa;
+  /* The one saturated moment, and the paper density of it the active nav sits on. */
+  --color-accent: #ff2d8a;
+  /* Small text: 5.45:1 on white; the highlight itself stays #FF2D8A. */
+  --color-accent-text: #c91c68;
+  --color-accent-on-solid: #ff8fc0;
+  --color-accent-wash: #fff0f6;
+  /* Not an emphasis, a state: the connectors are running. */
+  --color-healthy: #1da462;
+  /* A negative number, and a report that would not run. 6.5:1 on white. */
+  --color-danger: #c00000;
+  /* Filled controls: the primary button, and the type that survives on it. */
+  --color-solid: #111111;
+  --color-solid-ink: #ffffff;
+  /* Type on the accent itself. Ink is 5.39:1 on #FF2D8A where white is 3.50:1,
+     so the primary button's label is black in both themes — the accent does not
+     change between them, and neither does what survives on it. */
+  --color-on-accent: #111111;
+  /* A stand-in avatar, the one warm thing on the page. */
+  --color-clay: #b9ae98;
+
+  /* The wire's type scale: eight sizes, each with the leading it was drawn at. */
+  /* Phone chrome and headings (Paper mobile boards, December 2026). */
+  --text-title-m: 26px;
+  --text-title-m--line-height: 32px;
+  --text-title-m--letter-spacing: -0.02em;
+  --text-row-m: 15px;
+  --text-row-m--line-height: 18px;
+  --text-section-m: 18px;
+  --text-section-m--line-height: 24px;
+  --text-admin-row-m: 15px;
+  --text-admin-row-m--line-height: 20px;
+  --spacing-admin-row-m: 52px;
+  --spacing-admin-chip-m: 36px;
+  --spacing-profile-avatar-m: 64px;
+  --radius-admin-card-m: 10px;
+  --text-tab-m: 11px;
+  --text-tab-m--line-height: 13px;
+  --text-unread-m: 10px;
+  --text-unread-m--line-height: 12px;
+  --spacing-topbar-m: 48px;
+  --spacing-tabs-m: 52px;
+  --spacing-daily-actions-m: 112px;
+  --spacing-presence-chart-m: 40px;
+  --spacing-workspace-m: 26px;
+  --spacing-account-m: 30px;
+  --spacing-tab-icon-m: 22px;
+  --spacing-search-m: 40px;
+  --spacing-more-tile-m: 84px;
+  --radius-more-tile-m: 12px;
+  --spacing-need-m: 68px;
+  --radius-bottom-sheet: 16px;
+  --color-scrim: rgb(17 17 17 / 36%);
+  --text-cap: 11px;
+  --text-cap--line-height: 16px;
+  --text-fine: 12px;
+  --text-fine--line-height: 16px;
+  --text-badge: 12px;
+  --text-badge--line-height: 14px;
+  --text-base: 13px;
+  --text-base--line-height: 16px;
+  --text-cell: 13px;
+  --text-cell--line-height: 18px;
+  --text-row: 14px;
+  --text-row--line-height: 18px;
+  --text-nav: 14px;
+  --text-nav--line-height: 20px;
+  /* The page header's title. Deliberately far below the detail head: the shell
+     names where you are, the detail asks the question. */
+  --text-title: 15px;
+  --text-title--line-height: 20px;
+  /* DESIGN.md rule 2. A section's heading inside a page (History, Needs you),
+     a key fact's value, and a detail page's hero name. */
+  --text-section: 16px;
+  --text-section--line-height: 22px;
+  --text-fact: 20px;
+  --text-fact--line-height: 26px;
+  --text-fact--letter-spacing: -0.01em;
+  --text-hero: 24px;
+  --text-hero--line-height: 30px;
+  --text-hero--letter-spacing: -0.015em;
+  --text-head: 22px;
+  --text-head--line-height: 28px;
+  --text-head--letter-spacing: -0.01em;
+  --text-display: 44px;
+  --text-display--line-height: 48px;
+  --text-display--letter-spacing: -0.02em;
+  --text-figure: 28px;
+  --text-figure--line-height: 34px;
+  --text-figure--letter-spacing: -0.02em;
+
+  --radius-kbd: 3px;
+  --radius-chip: 4px;
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  /* The sheet beside the sidebar, and the cards on it (DESIGN.md). */
+  --radius-sheet: 10px;
+  --radius-pill: 10px;
+
+  /* Fixed lanes. Repeated rows align because these are widths, not gaps. */
+  /* 340, not the artboard's 420: at 420 the find box sat eighty pixels away
+     from the sort menu it belongs beside, and the eighty pixels were doing
+     nothing but making the detail pane — the thing being decided — narrower. */
+  --spacing-queue: 340px;
+  --spacing-lane: 120px;
+  /* The verdict column is a glyph now, not a glyph and a word. */
+  --spacing-verdict: 32px;
+  /* The activity strip's count column: "126 contributions" is the longest
+     string any source produces, and it is fixed so a row that says "128 posts"
+     does not hand its spare width to the bars and make them look longer. */
+  --spacing-count: 112px;
+  /*
+   * DESIGN.md, "Measures". One value per job, so a row on one screen is the row
+   * on every screen: `h-row`, `h-row-compact`, `h-thead`, `min-h-toolbar`,
+   * `h-footer`, `h-control`.
+   */
+  --spacing-row: 56px;
+  --spacing-row-compact: 44px;
+  --spacing-thead: 36px;
+  --spacing-toolbar: 52px;
+  --spacing-footer: 44px;
+  --spacing-control: 32px;
+  --spacing-sidebar: 240px;
+  --spacing-header: 56px;
+  /* The sub-nav's hanging indent: saved filters line up with their parent's
+     label, not with its icon, so the icon column stays a column. */
+  --spacing-subnav: 35px;
+}
+
+/*
+ * Plain custom properties on `:root`, not a second `@theme`.
+ *
+ * Tailwind v4 hoists `@theme` to the top level wherever it is written, so an
+ * `@theme` nested in a media query does not become a conditional theme — it
+ * becomes the theme, and these values silently replace the ones above for
+ * everybody. (They did: the first render of this file was dark in both
+ * schemes.) The utilities all resolve `var(--color-…)` at use time, so
+ * redefining the variables in an ordinary rule is both the documented way and
+ * the one that actually stays inside the media query.
+ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-accent-on-solid: #a3165a;
+    /* The sheet. A step above --color-chrome so the page reads as raised. */
+    --color-ground: #141414;
+    --color-ink: #ededed;
+    --color-muted: #9a9a9a;
+    --color-faint: #565656;
+    --color-rule: #2a2a2a;
+    --color-input-rule: #3d3d3d;
+    --color-wash: #222222;
+    /* Bands go a step lighter than the sheet, the same direction a card goes. */
+    --color-panel: #191919;
+    --color-chrome: #0a0a0a;
+    --color-raised: #1c1c1c;
+    --color-accent-tint: #5a1f3a;
+    --color-rail: #111111;
+    --color-accent: #ff2d8a;
+    --color-accent-text: #ff2d8a;
+    --color-accent-wash: #351322;
+    --color-healthy: #35c07f;
+    --color-danger: #ff6b6b;
+    --color-solid: #ededed;
+    --color-solid-ink: #0d0d0d;
+    --color-clay: #7c7466;
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: light dark;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-chrome);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: var(--text-fine);
+    line-height: var(--text-fine--line-height);
+    -webkit-font-smoothing: antialiased;
+    font-synthesis: none;
+    overflow-wrap: anywhere;
+  }
+
+  /*
+   * One focus treatment everywhere, in the accent, offset so it never sits on
+   * the glyphs. The wire draws no focus states — but the wire is not operated
+   * by keyboard the way this screen is.
+   */
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /*
+   * A figure never breaks. `overflow-wrap: anywhere` on the body lets a long
+   * URL wrap, and it also let "4,718" wrap after the comma in a narrow lane.
+   */
+  .tabular-nums {
+    white-space: nowrap;
+  }
+
+  ::selection {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+}
+
+/*
+ * ===========================================================================
+ * The motion rule. Feedback, not decoration, and the same values everywhere.
+ * ===========================================================================
+ *
+ * This app is a dense tool people use hundreds of times a day, so motion is
+ * spent the way the accent is: on a few jobs, with one value for each.
+ *
+ *   press      every button scales to 0.96 while it is held (`.pressable`),
+ *              150ms, so the interface is seen to hear the click. Never on a
+ *              row, a link in a sentence, or a keyboard-driven action.
+ *   hover      colour, background and border change over 120ms with plain
+ *              `ease`. Instant enough to feel direct, slow enough not to
+ *              flicker when the pointer crosses a table.
+ *   enter      a surface that appears in answer to a click — a menu, a
+ *              picker, a dialog, a detail panel, a toast — fades in from
+ *              0.97 scale or a 4px rise over 150–200ms with `--ease-out`,
+ *              through `@starting-style`, so nothing arrives from nowhere
+ *              and nothing needs JavaScript to arrive. Exits are shorter and
+ *              softer (150ms, no scale), or instant where the element is
+ *              simply gone.
+ *   disclose   a chevron on an `aria-expanded` control turns over 150ms.
+ *   swap       an icon that appears in place (the tick on a chosen menu row)
+ *              cross-fades with scale 0.25 → 1, opacity 0 → 1, blur 4px → 0,
+ *              300ms on `cubic-bezier(0.2, 0, 0, 1)`. These four numbers are
+ *              exact, not a range.
+ *
+ * What never animates: the page itself on load, a keyboard shortcut's
+ * result, list rows arriving, text, layout (only `opacity`, `scale`,
+ * `translate`, `rotate`, `filter`, colour and shadow ever transition).
+ * `transition: all` is forbidden and a test grepping for it keeps it so.
+ *
+ * Elevation is a shadow and structure is a border: a floating surface (menu,
+ * picker, toast, dialog) carries `--shadow-float`; a card that lifts on hover
+ * carries `--shadow-raised`. Dividers, table rules and input outlines stay
+ * borders. In the dark scheme the layered shadows are invisible, so they
+ * keep their 1px ring of white at low opacity and, for floating surfaces, a
+ * single soft drop beneath.
+ *
+ * What never animates by keyboard: the review queue is driven by J/K/M/N/S/
+ * B/R/E/?, hundreds of times a session, so its rows do not fade their
+ * selection, its dialogs open with `instant`, and its decision toasts appear
+ * at once. `.pressable` and `.raised` list their durations per property so a
+ * button's hover colour keeps the 120ms ease the base rule gives it.
+ *
+ * Reduced motion keeps every opacity and colour change (they aid
+ * comprehension) and removes the movement: press scale becomes 1, the rise
+ * becomes 0, popovers and dialogs fade in place, icons cross-fade without
+ * scaling. A theme flip disables every transition for one frame
+ * (`useThemeSwitchGuard`), or the whole page smears between schemes.
+ */
+:root {
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --motion-hover: 120ms;
+  --motion-press: 150ms;
+  --motion-popover: 150ms;
+  --motion-exit: 150ms;
+  --motion-enter: 200ms;
+  --motion-swap: 300ms;
+  --press-scale: 0.96;
+  --enter-rise: 4px;
+  --popover-scale: 0.97;
+  --swap-scale: 0.25;
+  --shadow-raised:
+    0 0 0 1px oklch(0 0 0 / 0.06), 0 1px 2px -1px oklch(0 0 0 / 0.06),
+    0 2px 4px 0 oklch(0 0 0 / 0.04);
+  --shadow-raised-hover:
+    0 0 0 1px oklch(0 0 0 / 0.08), 0 1px 2px -1px oklch(0 0 0 / 0.08),
+    0 2px 4px 0 oklch(0 0 0 / 0.06);
+  --shadow-float:
+    0 0 0 1px oklch(0 0 0 / 0.06), 0 4px 12px -2px oklch(0 0 0 / 0.1),
+    0 12px 32px -8px oklch(0 0 0 / 0.12);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shadow-raised: 0 0 0 1px oklch(1 0 0 / 0.08);
+    --shadow-raised-hover: 0 0 0 1px oklch(1 0 0 / 0.13);
+    --shadow-float: 0 0 0 1px oklch(1 0 0 / 0.08), 0 12px 32px -8px oklch(0 0 0 / 0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --press-scale: 1;
+    --enter-rise: 0px;
+    --popover-scale: 1;
+    --swap-scale: 1;
+  }
+  /* A turn is movement; the chevron still ends up turned. */
+  .disclosure {
+    transition-duration: 0ms;
+  }
+}
+
+@layer base {
+  /* Hover is a colour change and colour changes are eased, everywhere. */
+  button,
+  a,
+  summary,
+  label,
+  [role="menuitem"],
+  [role="menuitemradio"],
+  [role="tab"] {
+    transition-property: color, background-color, border-color, opacity, box-shadow;
+    transition-duration: var(--motion-hover);
+    transition-timing-function: ease;
+  }
+  /* A row's own type changes with its selection; it eases with the ground. */
+  button span,
+  a span,
+  tr span,
+  tr td {
+    transition: color var(--motion-hover) ease;
+  }
+  /* The review queue's rows are moved by J and K: they never fade. */
+  [role="option"],
+  [role="option"] span {
+    transition: none;
+  }
+  tr,
+  [role="row"] {
+    transition: background-color var(--motion-hover) ease;
+  }
+  input,
+  textarea,
+  select {
+    transition:
+      border-color var(--motion-hover) ease,
+      box-shadow var(--motion-hover) ease;
+  }
+}
+
+@layer components {
+  .tip-trigger {
+    text-decoration: underline dotted var(--color-faint);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
+  .pressable {
+    transition-property: scale, color, background-color, border-color, opacity, box-shadow;
+    transition-duration:
+      var(--motion-press), var(--motion-hover), var(--motion-hover), var(--motion-hover),
+      var(--motion-hover), var(--motion-hover);
+    transition-timing-function: var(--ease-out), ease, ease, ease, ease, ease;
+  }
+  .pressable:active:not(:disabled) {
+    scale: var(--press-scale);
+  }
+
+  /* A panel that opens beside a list: rises 4px into place. */
+  .surface-enter {
+    transition:
+      opacity var(--motion-enter) var(--ease-out),
+      translate var(--motion-enter) var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      translate: 0 var(--enter-rise);
+    }
+  }
+
+  /* A menu or a picker hanging off its trigger: scales from the trigger's corner. */
+  .popover-enter {
+    transform-origin: var(--popover-origin, top left);
+    transition:
+      opacity var(--motion-popover) var(--ease-out),
+      scale var(--motion-popover) var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      scale: var(--popover-scale);
+    }
+  }
+
+  /* A dialog: centred, so it scales from its own centre, and a little slower. */
+  .dialog-enter {
+    transform-origin: center;
+    transition:
+      opacity var(--motion-enter) var(--ease-out),
+      scale var(--motion-enter) var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      scale: var(--popover-scale);
+    }
+  }
+  /* A sheet down the right edge: slides in from the edge it is anchored to. */
+  .sheet-enter {
+    transition:
+      opacity var(--motion-enter) var(--ease-out),
+      translate var(--motion-enter) var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      translate: calc(var(--enter-rise) * 4) 0;
+    }
+  }
+  .backdrop-enter {
+    transition: opacity var(--motion-enter) ease;
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  /* The toast: in from below, out the same way but shorter and shallower. */
+  .toast-enter {
+    transition:
+      opacity var(--motion-enter) ease,
+      translate var(--motion-enter) var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      translate: 0 calc(var(--enter-rise) * 3);
+    }
+  }
+  .toast-leave {
+    opacity: 0;
+    translate: 0 calc(var(--enter-rise) * 2);
+    transition-duration: var(--motion-exit);
+  }
+
+  .disclosure {
+    display: inline-flex;
+    transition: rotate var(--motion-press) var(--ease-out);
+  }
+  [aria-expanded="true"] > .disclosure {
+    rotate: 180deg;
+  }
+
+  .icon-swap {
+    display: inline-flex;
+    transition-property: opacity, scale, filter;
+    transition-duration: var(--motion-swap);
+    transition-timing-function: var(--ease-out);
+  }
+  .icon-swap[data-shown="false"] {
+    opacity: 0;
+    scale: var(--swap-scale);
+    filter: blur(4px);
+  }
+
+  .raised {
+    box-shadow: var(--shadow-raised);
+    transition-property: box-shadow, color, background-color, border-color, opacity;
+    transition-duration:
+      var(--motion-press), var(--motion-hover), var(--motion-hover), var(--motion-hover),
+      var(--motion-hover);
+    transition-timing-function: var(--ease-out), ease, ease, ease, ease;
+  }
+  .raised:hover {
+    box-shadow: var(--shadow-raised-hover);
+  }
+  .floating {
+    box-shadow: var(--shadow-float);
+  }
+}
+
+/* Settings follows the Paper workspace and access artboards. The inner nav
+   becomes horizontal when two columns would crowd the form. */
+.settings-layout {
+  display: flex;
+  gap: 56px;
+  padding: 40px 48px;
+}
+.settings-nav {
+  display: flex;
+  flex: 0 0 176px;
+  flex-direction: column;
+  gap: 28px;
+}
+.settings-nav-link {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-muted);
+}
+.settings-nav-link:hover {
+  background: var(--color-panel);
+  color: var(--color-ink);
+}
+/* The sidebar's selected state (DESIGN.md rule 1): a neutral fill and ink,
+   with no pink wash and no rail. */
+.settings-nav-active,
+.settings-nav-active:hover {
+  background: var(--color-wash);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.settings-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  max-width: 880px;
+  flex-direction: column;
+  gap: 32px;
+}
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
+  gap: 40px;
+  border-top: 1px solid var(--color-rule);
+  padding-top: 28px;
+}
+.settings-table-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px 180px 112px;
+  align-items: center;
+  gap: 16px;
+  min-height: var(--spacing-row);
+  padding: 8px 16px;
+}
+@media (max-width: 1439px) {
+  .settings-table-row {
+    grid-template-columns: minmax(0, 1fr) 150px 130px 100px;
+  }
+}
+@media (max-width: 1279px) {
+  .settings-layout {
+    gap: 32px;
+    padding: 32px 24px;
+  }
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .settings-table-row {
+    grid-template-columns: minmax(0, 1fr) 100px 90px 100px;
+    gap: 12px;
+  }
+}
+@media (max-width: 1023px) {
+  .settings-layout {
+    flex-direction: column;
+    gap: 32px;
+  }
+  .settings-nav {
+    flex: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+}
+@media (max-width: 767px) {
+  .settings-layout {
+    padding: 4px 16px 24px;
+    gap: 24px;
+  }
+  .settings-nav {
+    flex-direction: column;
+    gap: 24px;
+  }
+  .settings-group-heading {
+    padding: 0;
+    color: var(--color-muted);
+    font-size: var(--text-base);
+    font-weight: 400;
+  }
+  .settings-group-links {
+    flex-direction: column;
+    gap: 0;
+    overflow: hidden;
+    border-radius: var(--radius-admin-card-m);
+    background: var(--color-panel);
+  }
+  .settings-nav-link {
+    min-height: var(--spacing-admin-row-m);
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 0;
+    color: var(--color-ink);
+    font-size: var(--text-admin-row-m);
+    line-height: var(--text-admin-row-m--line-height);
+  }
+  .settings-nav-link + .settings-nav-link {
+    border-top: 1px solid var(--color-rule);
+  }
+  .settings-nav-active {
+    background: transparent;
+    font-weight: 400;
+  }
+  .settings-search {
+    height: var(--spacing-search-m);
+    border: 0;
+    border-radius: var(--radius-admin-card-m);
+    background: var(--color-wash);
+  }
+  .settings-search input {
+    font-size: var(--text-admin-row-m);
+  }
+  .settings-search-miss,
+  .settings-layout[data-phone-section="true"] .settings-find,
+  .settings-layout[data-phone-section="true"] .settings-nav,
+  .settings-layout[data-phone-section="false"] .settings-content {
+    display: none;
+  }
+  .settings-table-row {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .settings-table-row.hidden {
+    display: none;
+  }
+  .settings-table-row > :first-child {
+    flex-basis: 100%;
+  }
+}
+
+.settings-table-row.api-key-row {
+  grid-template-columns: minmax(0, 1fr) 110px 130px 110px 90px;
+}
+@media (max-width: 1279px) {
+  .settings-table-row.api-key-row {
+    grid-template-columns: minmax(0, 1fr) 100px 110px 90px 90px;
+  }
+}
+@media (max-width: 767px) {
+  .settings-table-row.api-key-row {
+    display: flex;
+  }
+  .settings-table-row.api-key-row.hidden {
+    display: none;
+  }
+}
+
+/* Agents & privacy: gateways and the disclosure log (ADR 0047). */
+.gateway-row,
+.disclosure-row {
+  display: grid;
+  align-items: center;
+  gap: 16px;
+  min-height: var(--spacing-row);
+  padding: 8px 16px;
+}
+.gateway-row {
+  grid-template-columns: minmax(0, 1fr) 140px 210px 170px 32px;
+}
+.disclosure-row {
+  grid-template-columns: 76px minmax(0, 1fr) 190px 110px 170px;
+  min-height: var(--spacing-row-compact);
+}
+@media (max-width: 1279px) {
+  .gateway-row {
+    grid-template-columns: minmax(0, 1fr) 110px 170px 150px 32px;
+    gap: 12px;
+  }
+  .disclosure-row {
+    grid-template-columns: 76px minmax(0, 1fr) 150px 100px 130px;
+    gap: 12px;
+  }
+}
+@media (max-width: 767px) {
+  .gateway-row,
+  .disclosure-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  .gateway-row.hidden,
+  .disclosure-row.hidden {
+    display: none;
+  }
+  .gateway-row > :first-child {
+    flex-basis: 100%;
+  }
+}
+
+.settings-content input,
+.settings-content textarea,
+.settings-content select {
+  border-color: var(--color-input-rule);
+}
+.settings-content input:focus,
+.settings-content textarea:focus,
+.settings-content select:focus {
+  border-color: var(--color-accent);
+}
+.settings-table-head {
+  min-height: var(--spacing-thead);
+  padding-block: 0;
+}
+.settings-table-row button {
+  white-space: nowrap;
+}
+
+/*
+ * Home and Reports used to redefine `--color-accent` here, to Paper Dashboard
+ * 01's link blue, on the whole shell rather than on the pane — so the sidebar's
+ * selected row was blue on two screens and pink on the other nine. There is one
+ * accent now and no screen overrides it; the analytical feel those artboards
+ * were after is carried by the chart theme's own restraint, not by a second
+ * highlight colour.
+ */
+
+/* Reports — Paper Charts 01–03. Chart drawing tokens live in @ocmgr/chart-theme. */
+.reports-screen {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  background: var(--color-ground);
+  overflow: hidden;
+}
+.report-list {
+  width: 400px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--color-rule);
+  overflow: auto;
+}
+.report-list-controls {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-bottom: 1px solid var(--color-rule);
+  font-size: 13px;
+}
+.report-list-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-muted);
+}
+.report-list-row {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  width: 100%;
+  gap: 7px;
+  padding: 22px 20px;
+  border-bottom: 1px solid var(--color-rule);
+  font-size: 12px;
+  color: var(--color-muted);
+  border-left: 3px solid transparent;
+}
+/* The same selected state the sidebar has: the accent wash, and the accent on
+   the row's one marker — here a 3px rail, because a report row has no icon. */
+.report-list-row.selected {
+  border-left-color: var(--color-accent);
+  background: var(--color-accent-wash);
+}
+.report-list-row:hover {
+  background: var(--color-wash);
+}
+.report-list-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+/* "Pinned": a state worth spotting, drawn exactly like `SourceChip lead`. */
+.report-list-name small {
+  font-size: 10px;
+  line-height: 18px;
+  border: 1px solid var(--color-accent);
+  border-radius: 3px;
+  padding: 0 5px;
+  font-weight: 400;
+  color: var(--color-accent-text);
+}
+.report-list-empty,
+.report-list-loading {
+  padding: 28px 22px;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.report-list-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.report-detail {
+  flex: 1;
+  min-width: 0;
+  padding: 30px 36px;
+  overflow: auto;
+}
+.report-detail-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.report-detail h2,
+.report-welcome h2 {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.report-detail-header p {
+  font-size: 13px;
+  color: var(--color-muted);
+  margin-top: 7px;
+}
+.report-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.report-parameters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 0 0 26px;
+  border-bottom: 1px solid var(--color-rule);
+}
+.report-param {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  background: var(--color-panel);
+  border: 1px solid var(--color-rule);
+  border-radius: 20px;
+  padding: 5px 10px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+}
+.report-param input {
+  max-width: 150px;
+  width: 110px;
+  background: transparent;
+  outline-offset: 3px;
+}
+.report-param input[type="number"] {
+  width: 50px;
+}
+.report-param select {
+  background: transparent;
+}
+.report-palette,
+.report-timing {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+.report-palette select {
+  background: var(--color-ground);
+  border: 1px solid var(--color-rule);
+  padding: 6px;
+}
+.report-timing {
+  margin-left: auto;
+}
+.report-chart {
+  padding-top: 25px;
+  min-width: 0;
+}
+.report-chart h3 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.report-definition {
+  font-size: 13px;
+  color: var(--color-muted);
+  margin: 6px 0 22px;
+}
+.chart-canvas {
+  width: 100%;
+  min-height: 300px;
+  overflow: hidden;
+}
+.chart-canvas .vega-embed {
+  width: 100%;
+  padding-right: 0;
+}
+.chart-canvas svg {
+  max-width: 100%;
+  height: auto;
+}
+.chart-message {
+  min-height: 220px;
+  padding: 65px 0;
+  border-top: 1px dashed var(--color-rule);
+  border-bottom: 1px solid var(--color-rule);
+  font-size: 14px;
+}
+.chart-message :where(p + p) {
+  font-size: 13px;
+  color: var(--color-muted);
+  margin-top: 8px;
+}
+.chart-message button {
+  margin-top: 12px;
+  color: var(--color-accent-text);
+  text-decoration: underline;
+}
+.chart-ghost {
+  height: 300px;
+  position: relative;
+  overflow: hidden;
+}
+.chart-ghost div {
+  height: 75px;
+  border-bottom: 1px dashed var(--color-rule);
+}
+.chart-ghost span {
+  position: absolute;
+  bottom: 0;
+  left: 5%;
+  height: 110px;
+  width: 90%;
+  background: var(--color-rule);
+  opacity: 0.35;
+  clip-path: polygon(0 70%, 15% 50%, 30% 65%, 50% 20%, 65% 35%, 82% 0, 100% 12%, 100% 100%, 0 100%);
+}
+.report-table-wrap {
+  overflow: auto;
+  margin-top: 28px;
+  border-top: 1px solid var(--color-rule);
+}
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.report-table th {
+  text-align: left;
+  color: var(--color-muted);
+  font-weight: 400;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--color-rule);
+}
+.report-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-rule);
+  max-width: 400px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.report-table .numeric {
+  text-align: right;
+}
+.report-table .negative,
+.report-error {
+  color: var(--color-danger);
+}
+.report-error {
+  font-size: 13px;
+  margin: 12px 0;
+}
+.report-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  font-size: 12px;
+  padding: 14px;
+}
+.report-sql {
+  margin-top: 30px;
+  border-top: 1px solid var(--color-rule);
+  padding-top: 16px;
+}
+.report-sql summary {
+  font-size: 13px;
+  cursor: pointer;
+}
+.report-sql summary span {
+  font-size: 11px;
+  color: var(--color-muted);
+  margin-left: 12px;
+}
+.report-sql pre {
+  background: var(--color-panel);
+  padding: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 20px;
+}
+/* A Home pin's values: structure only, like the SQL disclosure beside a report. */
+.report-values {
+  /* One rule only: the chart above already ends on its own baseline. */
+  margin-top: 10px;
+}
+.report-values summary {
+  font-size: 12px;
+  cursor: pointer;
+}
+.report-values summary span {
+  font-size: 11px;
+  color: var(--color-muted);
+  margin-left: 8px;
+}
+.report-values .report-table-wrap {
+  margin-top: 10px;
+}
+.report-values .report-table th,
+.report-values .report-table td {
+  padding: 6px 10px;
+}
+.report-truncated {
+  border-top: 1px dashed var(--color-ink);
+  color: var(--color-muted);
+  font-size: 12px;
+  padding-top: 10px;
+}
+.report-edit {
+  border: 1px solid var(--color-rule);
+  padding: 18px;
+  margin-bottom: 22px;
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.report-edit label {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  font-size: 12px;
+  gap: 6px;
+}
+.report-edit input,
+.report-edit textarea {
+  padding: 8px;
+  border: 1px solid var(--color-rule);
+  background: var(--color-ground);
+}
+.report-edit p {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.report-welcome {
+  padding: 60px 40px;
+}
+.report-welcome p {
+  font-size: 14px;
+  color: var(--color-muted);
+  margin-top: 16px;
+}
+.pinned-reports {
+  padding-bottom: 40px;
+  border-bottom: 1px solid var(--color-rule);
+  margin-bottom: 32px;
+}
+.pinned-reports > h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.pinned-reports > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+}
+.pinned-reports article {
+  min-width: 0;
+}
+.pinned-reports a {
+  float: right;
+  font-size: 12px;
+  color: var(--color-accent-text);
+  margin-top: 25px;
+}
+@media (max-width: 1100px) {
+  .report-list {
+    width: 280px;
+  }
+  .report-detail {
+    padding: 24px;
+  }
+  .report-actions {
+    flex-wrap: wrap;
+  }
+  .pinned-reports > div {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 760px) {
+  .reports-screen {
+    display: block;
+    overflow: auto;
+  }
+  .report-list {
+    width: 100%;
+    max-height: 280px;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .report-detail {
+    overflow: visible;
+  }
+  .report-timing {
+    margin-left: 0;
+  }
+}
+/* No dark block here any more: every rule above names a token, and the tokens
+   are already redefined for the dark scheme at the top of this file. */
+
+/*
+ * One scroll for a detail page (`ScrollPage`). Its children keep their height
+ * instead of shrinking to share the viewport, and a list inside that was drawn
+ * to scroll on its own grows to its content, so the page has one scrollbar.
+ */
+.page-scroll {
+  /* 42px sticky detail tabs plus clearance for a focused control's outline. */
+  scroll-padding-top: 46px;
+}
+.page-scroll > * {
+  flex-shrink: 0;
+}
+.page-scroll .grow.overflow-y-auto {
+  overflow-y: visible;
+}
+
+/*
+ * Every native select draws the same chevron in the same place. Left to the
+ * platform, each one put its arrow and its text where the browser liked, so a
+ * select sat off-centre beside the buttons around it. Unlayered on purpose:
+ * it outranks a utility's right padding, which the chevron needs.
+ */
+select:not([multiple]):not(.appearance-none) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 28px;
+  line-height: 20px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2.5 3.8 5 6.3 7.5 3.8' fill='none' stroke='%23888888' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 10px 10px;
+  cursor: pointer;
+}
+select:not([multiple]):not(.appearance-none):disabled {
+  cursor: not-allowed;
+}
+
+/* Routing: Paper's fixed lanes become stacked rows within narrow settings panes. */
+.routing-list {
+  container-type: inline-size;
+}
+.routing-agent-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 176px 192px 132px 32px;
+}
+.routing-slack-grid {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 204px 120px 132px 32px;
+}
+.routing-agent-row[open] > summary {
+  background: var(--color-accent-wash);
+}
+.routing-agent-row > summary:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+@container (max-width: 780px) {
+  .routing-agent-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 24px;
+    gap: 12px;
+  }
+  .routing-agent-grid > :first-child {
+    grid-column: 1 / 3;
+  }
+  .routing-agent-grid .routing-chevron {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .routing-agent-grid .routing-last {
+    grid-column: 1 / 3;
+    text-align: left;
+  }
+  .routing-slack-grid {
+    grid-template-columns: 44px minmax(0, 1fr) 32px;
+    gap: 12px 0;
+  }
+  .routing-slack-grid > :last-child {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .routing-slack-grid .routing-destination,
+  .routing-slack-grid .routing-deliveries,
+  .routing-slack-grid .routing-last {
+    grid-column: 2;
+    text-align: left;
+  }
+  .routing-column-headings {
+    display: none;
+  }
+}
+
+/*
+ * A settings tab (DESIGN.md, the settings form): each section is two lanes,
+ * its heading on the left and its controls on the right, separated by space
+ * rather than rules (rule 4). The connector panels each render a
+ * `<section>` with an `<h3>` first, so the lanes are drawn here rather than
+ * in twenty components. Below 900px the lanes stack. Unlayered on purpose:
+ * the sections carry `flex` utilities, which a layered rule cannot outrank.
+ */
+.settings-sections > section,
+.settings-sections > div > section {
+  @media (min-width: 900px) {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    column-gap: 40px;
+    row-gap: 0;
+    align-items: start;
+    & > h3 {
+      grid-column: 1;
+      grid-row: 1 / span 40;
+    }
+    & > :not(h3) {
+      grid-column: 2;
+    }
+    /* biome-ignore lint/style/noDescendingSpecificity: the spacing rule for the lane is meant to sit after the lane rule. */
+    & > :not(h3) + :not(h3) {
+      margin-top: 12px;
+    }
+  }
+}
+
+/* The source overview and settings share the same verification snapshot. */
+.source-history-section {
+  border-bottom: 1px solid var(--color-rule);
+  padding: 24px 0;
+  @media (min-width: 900px) {
+    & > section {
+      display: grid;
+      grid-template-columns: 202px minmax(0, 1fr);
+      column-gap: 24px;
+      align-items: baseline;
+    }
+    & > section > h3 {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+    }
+    & > section > :not(h3) {
+      grid-column: 2;
+    }
+  }
+}
+
+/* Frame owns the only phone scroll and the fixed, safe-area-aware footer. */
+.mobile-bottom-bar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 30;
+  border-top: 1px solid var(--color-rule);
+  background: color-mix(in srgb, var(--color-chrome) 96%, transparent);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (max-width: 767px) {
+  .mobile-main {
+    padding-bottom: calc(var(--spacing-tabs-m) + 1px + env(safe-area-inset-bottom, 0px));
+    scroll-padding-top: var(--spacing-topbar-m);
+  }
+  .mobile-main > *,
+  .mobile-main .grow.overflow-y-auto > * {
+    flex-shrink: 0;
+  }
+  .mobile-main .grow.overflow-y-auto {
+    flex: 1 0 auto;
+    overflow-y: visible;
+  }
+  .mobile-main .page-scroll {
+    overflow: visible;
+  }
+  .mobile-main .sticky.top-0:not(.h-topbar-m) {
+    top: var(--spacing-topbar-m);
+  }
+  .mobile-overlay {
+    align-items: flex-end;
+    padding: 0;
+    overflow: hidden;
+  }
+  .mobile-overlay > button {
+    background: var(--color-scrim);
+  }
+  .mobile-overlay-panel {
+    max-width: none;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px));
+    height: auto;
+    overflow-y: auto;
+    border: 0;
+    border-radius: var(--radius-bottom-sheet) var(--radius-bottom-sheet) 0 0;
+    padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  .mobile-overlay-fullscreen .mobile-overlay-panel {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding-top: max(12px, env(safe-area-inset-top, 0px));
+  }
+  .mobile-overlay-no-heading .mobile-overlay-heading,
+  .mobile-overlay-fullscreen .mobile-overlay-heading {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .home-need-row {
+    box-shadow: none;
+  }
+  .home-need-action a,
+  .home-need-action button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-row-compact);
+    min-height: var(--spacing-row-compact);
+    font-size: 0;
+  }
+  .home-need-action a::after,
+  .home-need-action button::after {
+    content: "›";
+    font-size: var(--text-hero);
+  }
+  .home-kpi:nth-child(1),
+  .home-kpi:nth-child(4) {
+    border-right: 1px solid var(--color-rule);
+  }
+  .home-kpi:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .home-page h2 {
+    font-size: var(--text-section-m);
+    line-height: var(--text-section-m--line-height);
+  }
+}
+
+/* Daily-loop phone presentations. Every selector is opt-in and below md. */
+@media (max-width: 767px) {
+  body:has(.daily-actions) .mobile-main {
+    padding-bottom: calc(var(--spacing-daily-actions-m) + env(safe-area-inset-bottom, 0px));
+  }
+  .daily-member-filters,
+  .daily-member-search {
+    display: contents;
+  }
+  .daily-member-search > label:first-child {
+    order: -2;
+    width: auto;
+    margin: 0 1rem;
+  }
+  .daily-member-views {
+    order: -1;
+  }
+  .daily-members > header,
+  .daily-members > .h-topbar-m {
+    order: -3;
+  }
+  .daily-member-search > :not(:first-child) {
+    margin: 0.25rem 1rem;
+    align-self: flex-start;
+  }
+  .daily-member-sort {
+    width: 100%;
+    padding: 0.5rem 1rem;
+    background: var(--color-panel);
+  }
+  .daily-member-sort > span,
+  .daily-member-sort > div:nth-of-type(2) {
+    display: none;
+  }
+  .daily-member-table tr[data-testid="member-skeleton"] > td:first-child,
+  .daily-member-table tr[data-testid="member-skeleton"] > td:nth-child(n + 3),
+  .daily-member-table tr:has([data-row-link]) > td:first-child {
+    display: none;
+  }
+  .daily-member-table.daily-member-selecting tr:has([data-row-link]) > td:first-child {
+    display: table-cell;
+    width: 2.75rem;
+    padding-left: 1rem;
+  }
+  /* Most columns are hidden here; a fixed layout would still share the width
+     out between them all. */
+  .daily-member-table,
+  .daily-member-table table {
+    table-layout: auto;
+  }
+  .daily-member-table tr:has([data-row-link]) > td:nth-child(2) {
+    width: 100%;
+    max-width: 0;
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
+  }
+  .daily-member-table.daily-member-selecting tr:has([data-row-link]) > td:nth-child(2) {
+    padding-left: 0.25rem;
+  }
+  .daily-member-table tr:has([data-row-link]) > td:nth-child(n + 4) {
+    display: none;
+  }
+  .daily-member-table .daily-member-figure {
+    width: 4.5rem;
+    padding-right: 1rem;
+  }
+  .daily-member-table input[type="checkbox"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  .daily-member-bulk {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.25rem;
+    width: 100%;
+    max-width: none;
+    /* Tailwind's -translate-x-1/2 sets the translate property, not transform. */
+    translate: none;
+    border-radius: var(--radius-bottom-sheet) var(--radius-bottom-sheet) 0 0;
+    padding: 0.75rem 1rem;
+    box-shadow: none;
+  }
+  .daily-member-bulk > span[aria-hidden="true"] {
+    display: none;
+  }
+  .daily-selection-count {
+    grid-column: 1 / span 2;
+  }
+  .daily-member-bulk .daily-select-all {
+    grid-column: 3 / span 2;
+    text-align: right;
+    color: var(--color-accent-on-solid);
+  }
+  .daily-member-bulk
+    > :not(.daily-selection-count):not(.daily-select-all):not([aria-hidden="true"]) {
+    grid-row: 2;
+  }
+  .daily-member-bulk .disclosure {
+    display: none;
+  }
+  .daily-member-bulk > button:not(.daily-select-all),
+  .daily-member-bulk > a,
+  .daily-member-bulk > div > button,
+  .daily-member-bulk > span > button {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    min-height: 2.75rem;
+  }
+  .daily-member-bulk > button.hidden {
+    display: none;
+  }
+  .mobile-bottom-bar:has(.daily-member-bulk) {
+    background: var(--color-solid);
+    border-radius: var(--radius-bottom-sheet) var(--radius-bottom-sheet) 0 0;
+  }
+  .daily-presence-stats > :not(:has(.text-display)) {
+    display: none;
+  }
+  .daily-presence-cohorts [data-cohort="lurkers"] > div:has(a[href^="/members/"]) {
+    display: none;
+  }
+  .daily-presence-table thead,
+  .daily-presence-table tr > :nth-child(2),
+  .daily-presence-table tr > :nth-child(3),
+  .daily-presence-table tr > :nth-child(5) {
+    display: none;
+  }
+  .daily-presence-table td {
+    height: 3.5rem;
+  }
+  .daily-presence-table tr > :nth-child(4),
+  .daily-presence-table tr > :nth-child(6) {
+    width: 4rem;
+  }
+  .daily-member-hero dl > div:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .daily-member-hero dl > div:nth-child(odd) {
+    border-right: 1px solid var(--color-rule);
+  }
+  .daily-member-body > aside > :not(:first-child) {
+    order: 4;
+  }
+  .daily-member-body > aside > .order-3 {
+    order: 3;
+  }
+  .daily-member-body > aside section {
+    box-shadow: none;
+    padding: 0;
+    background: transparent;
+  }
+  .daily-contribution > :where(:nth-child(2)) {
+    display: none;
+  }
+  .daily-review-detail > div:first-child {
+    order: 4;
+  }
+  .daily-review-detail > section:not([aria-label="Match evidence"]) {
+    order: 5;
+  }
+  .daily-review-actions {
+    display: grid;
+    grid-template-columns: 1fr 0.65fr 1fr;
+    width: 100%;
+    padding: 0.75rem 1rem;
+    background: var(--color-ground);
+  }
+  .daily-review-actions > :where(button),
+  .daily-review-actions > span > button {
+    width: 100%;
+    justify-content: center;
+    min-height: 3rem;
+    border: 1px solid var(--color-input-rule);
+    border-radius: var(--radius-sheet);
+  }
+  .daily-review-actions > :is(button, span):first-child {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .daily-review-actions > :is(button, span):nth-child(2) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .daily-review-actions > :is(button, span):nth-child(3) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .daily-review-undo {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .daily-review-field > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 767px) {
+  .daily-member-buttons > button {
+    height: 2.75rem;
+    flex: 1;
+    justify-content: center;
+  }
+  .daily-presence-cohorts [data-cohort="lurkers"] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+  .daily-presence-cohorts [data-cohort="lurkers"] > .daily-cohort-heading {
+    display: contents;
+  }
+  .daily-presence-cohorts [data-cohort="lurkers"] .daily-cohort-heading > h2 {
+    grid-column: 1;
+    white-space: nowrap;
+  }
+  .daily-presence-cohorts [data-cohort="lurkers"] .daily-cohort-heading > .grow {
+    display: none;
+  }
+  .daily-presence-cohorts [data-cohort="lurkers"] .daily-cohort-description {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .daily-presence-cohorts [data-cohort="lurkers"] .daily-cohort-save,
+  .daily-presence-cohorts
+    [data-cohort="lurkers"]
+    .daily-cohort-heading
+    > span:has(.daily-cohort-save) {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .daily-presence-cohorts [data-cohort="lurkers"] > a {
+    grid-column: 2;
+    grid-row: 3;
+    justify-content: center;
+    margin: 0;
+  }
+}
+@media (max-width: 767px) {
+  .daily-members:not(.daily-member-filters-open) .daily-member-search > :not(:first-child) {
+    display: none;
+  }
+  .daily-members > header > div:last-child {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .daily-presence [aria-label="People present each day"] > div[role="group"] {
+    height: var(--spacing-presence-chart-m);
+    gap: 0.25rem;
+  }
+  .daily-presence [aria-label="People present each day"] button[data-current="false"] {
+    background: var(--color-accent-tint);
+  }
+}
+
+/* The existing saved-report rows become chart cards on phones. */
+@media (max-width: 767px) {
+  .reports-screen {
+    display: block;
+    flex: none;
+    overflow: visible;
+    padding-inline: 16px;
+  }
+  .reports-screen .report-list {
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    border: 0;
+  }
+  .reports-screen .report-list-controls {
+    display: none;
+  }
+  .reports-screen .report-list-row {
+    margin-bottom: 12px;
+    gap: 10px;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-sheet);
+    padding: 16px;
+    background: var(--color-ground);
+  }
+}
+
+/* Admin phone lists retain their desktop controls and row data. */
+@media (max-width: 767px) {
+  .history-filters {
+    scrollbar-width: none;
+  }
+  .history-filters::-webkit-scrollbar {
+    display: none;
+  }
+  .history-filters button {
+    height: var(--spacing-admin-chip-m);
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 999px;
+    padding: 0 14px;
+    background: var(--color-wash);
+    color: var(--color-ink);
+    font-size: var(--text-row);
+    font-weight: 400;
+  }
+  .history-filters button[aria-pressed="true"] {
+    background: var(--color-ink);
+    color: var(--color-ground);
+    font-weight: 500;
+  }
+  .history-list {
+    border: 0;
+    border-radius: 0;
+  }
+  .history-undo {
+    padding: 0;
+    min-height: var(--spacing-search-m);
+    color: var(--color-accent-text);
+    font-size: var(--text-row);
+    font-weight: 500;
+  }
+}
+
+@media (max-width: 767px) {
+  .account-avatar {
+    width: var(--spacing-profile-avatar-m);
+    height: var(--spacing-profile-avatar-m);
+    font-size: var(--text-hero);
+  }
+}
+
+@media (max-width: 767px) {
+  .settings-search:focus-within {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  .settings-phone-table,
+  .settings-phone-table tbody {
+    display: block;
+  }
+  .settings-phone-table thead,
+  .settings-phone-table colgroup {
+    display: none;
+  }
+  .settings-phone-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    height: auto;
+    padding: 12px 16px;
+  }
+  .settings-phone-table td {
+    grid-column: 1;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .settings-phone-table td:last-child {
+    grid-column: 2;
+    grid-row: 1 / span 4;
+    align-self: start;
+  }
+  .settings-phone-table td[data-phone-label]::before {
+    content: attr(data-phone-label) " · ";
+    color: var(--color-muted);
+    font-size: var(--text-base);
+    font-weight: 400;
+  }
+  .settings-phone-table td:empty {
+    display: none;
+  }
+  .settings-phone-table td > .flex {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+}

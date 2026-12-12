@@ -1,0 +1,1 @@
+ALTER TABLE "routine_destinations" ADD COLUMN "enabled_at" timestamp with time zone;

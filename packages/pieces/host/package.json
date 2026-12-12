@@ -1,0 +1,32 @@
+{
+  "name": "@ocmgr/pieces-host",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "ACTIVEPIECES-LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "4.6.6",
+    "@ocmgr/pieces-runner": "workspace:*",
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/connector-catalogue": "workspace:*",
+    "undici": "8.12.2",
+    "@ocmgr/egress": "workspace:*",
+    "@ocmgr/telemetry": "workspace:*"
+  }
+}

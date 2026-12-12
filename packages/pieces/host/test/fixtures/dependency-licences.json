@@ -1,0 +1,9 @@
+{
+  "openpgp": {
+    "name": "openpgp",
+    "version": "6.3.0",
+    "license": "LGPL-3.0+",
+    "source": "https://registry.npmjs.org/openpgp/6.3.0",
+    "integrity": "sha512-pLzCU8IgyKXPSO11eeharQkQ4GzOKNWhXq79pQarIRZEMt1/ssyr+MIuWBv1mNoenJLg04gvPx+fi4gcKZ4bag=="
+  }
+}

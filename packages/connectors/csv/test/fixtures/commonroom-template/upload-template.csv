@@ -1,0 +1,2 @@
+Email or Identifier (Required),First Name,Last Name,Company Name,Company Domain,LinkedIn URL / Handle,GitHub URL / Handle,Twitter URL / Handle,Discord Username,Website URL,<Custom Field>
+test@example.com,Test,User,Example Corp,https://example.com,test OR https://www.linkedin.com/in/test/,test OR https://github.com/test,@test OR https://www.twitter.com/test,test#1234,https://example.com/blog/,custom value

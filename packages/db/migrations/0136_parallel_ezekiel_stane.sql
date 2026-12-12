@@ -1,0 +1,1 @@
+ALTER TABLE "judgment_usage" ADD COLUMN "refunded" integer DEFAULT 0 NOT NULL;

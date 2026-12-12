@@ -1,0 +1,232 @@
+{
+  "format": "json",
+  "version": 2,
+  "source_kind": "generic",
+  "docs": "docs/pieces.md",
+  "id": "hubspot",
+  "title": "HubSpot contacts and company enrichment",
+  "piece": {
+    "name": "@activepieces/piece-hubspot",
+    "version": "0.9.0",
+    "integrity": "sha512-J1oU+8a2psrfbnH34c9AU6R9ZRqnHcGUaGe2HWJlxWvpVl/GJnSPmV5aaCiSf00TNad0FueR2No7KlYrp65daA==",
+    "lockfile": "pieces/hubspot.lock.json",
+    "framework": "0.32.0",
+    "licence_override": {
+      "licence": "MIT",
+      "reason": "Published bundles omit the licence field. Reviewed upstream Activepieces LICENSE: packages/pieces are MIT; enterprise exclusions cover only packages/ee and server/api/src/app/ee. https://github.com/activepieces/activepieces/blob/main/LICENSE"
+    },
+    "auth_type": "OAUTH2",
+    "identity_scope": {
+      "keys": [
+        "hubspotPortalId"
+      ],
+      "pinnable": [
+        "hubspotPortalId"
+      ]
+    },
+    "setup": {
+      "auth": {
+        "kind": "oauth2",
+        "authorizeUrl": "https://app.hubspot.com/oauth/authorize",
+        "tokenUrl": "https://api.hubapi.com/oauth/v1/token",
+        "scopes": [
+          "crm.objects.contacts.read",
+          "crm.objects.companies.read"
+        ],
+        "pkce": "none",
+        "tokenAuth": "body",
+        "refresh": "standard",
+        "extraAuthorizeParams": {
+          "optional_scope": "crm.objects.contacts.write crm.schemas.contacts.write crm.objects.companies.write crm.schemas.companies.write"
+        }
+      },
+      "inputs": [
+        {
+          "name": "hubspotProperties",
+          "label": "Enrichment property mappings",
+          "kind": "json",
+          "required": false,
+          "description": "Optional contact/company maps from canonical field names to HubSpot internal property names. See https://ocmgr.com/docs/sources/hubspot."
+        },
+        {
+          "name": "hubspotPortalId",
+          "label": "HubSpot account ID",
+          "kind": "string",
+          "required": false,
+          "description": "Pin webhook receipts to this account ID."
+        },
+        {
+          "name": "crmClears",
+          "label": "Explicit CRM clears",
+          "kind": "string",
+          "required": false,
+          "description": "retain (default) keeps earlier values in current profiles when a HubSpot field is cleared. retract stops this source's value showing and can dissolve derived organisations, which writes to sinks. See https://ocmgr.com/docs/sources/hubspot."
+        },
+        {
+          "name": "secret",
+          "kind": "secret",
+          "required": false,
+          "label": "Webhook URL secret",
+          "description": "Generated securely when the connection is created. Override only for an existing webhook setup."
+        }
+      ],
+      "humanSteps": [
+        {
+          "human_url": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/app-configuration",
+          "what_to_say": "Create a HubSpot developer project with an OAuth app and install it in your test account. Set the redirect URL shown here and request crm.objects.contacts.read and crm.objects.companies.read. Use the developer-platform CLI when the account does not offer legacy app creation. Copy the app client ID and secret, then connect."
+        },
+        {
+          "human_url": "https://developers.hubspot.com/docs/api/webhooks",
+          "what_to_say": "After authorization, prepare the webhook URL in Datum and register it in your HubSpot app. Subscribe to contact.creation, contact.propertyChange, contact.associationChange, company.creation and company.propertyChange; name the mapped properties for property-change subscriptions. Datum generates the URL secret and also reconciles contacts and companies periodically. Configure optional write scopes only when setting up a HubSpot destination; see https://ocmgr.com/docs/sources/hubspot."
+        }
+      ],
+      "verify": {
+        "description": "Check access to contacts and companies without importing data."
+      }
+    },
+    "backfill": [
+      {
+        "action": "custom_api_call",
+        "props": {
+          "method": "GET",
+          "url": {
+            "url": "/crm/v3/objects/contacts"
+          },
+          "headers": {},
+          "queryParams": {
+            "limit": 100,
+            "properties": "email,firstname,lastname,company,jobtitle"
+          },
+          "body_type": "none",
+          "failsafe": false,
+          "timeout": 60,
+          "followRedirects": false
+        },
+        "stream": "contacts",
+        "records": "/body/results",
+        "page": {
+          "cursor_from": "/body/paging/next/after",
+          "cursor_prop": "after",
+          "mode": "value"
+        }
+      }
+    ],
+    "triggers": [
+      {
+        "name": "contact-events",
+        "kind": "gateway",
+        "stream": "contacts",
+        "hydrate": {
+          "id": "/objectId",
+          "path": "/crm/v3/objects/contacts/{id}",
+          "records": "/body"
+        }
+      }
+    ]
+  },
+  "streams": {
+    "contacts": {
+      "records": "",
+      "external_id": {
+        "from": [
+          "id"
+        ],
+        "fallback": "drop"
+      },
+      "unknown_columns": "ignore",
+      "columns": {
+        "id": {
+          "aliases": [
+            "id"
+          ],
+          "pointer": "/id",
+          "skip": true
+        },
+        "email": {
+          "aliases": [
+            "email"
+          ],
+          "pointer": "/properties/email",
+          "field": "email",
+          "transform": "email"
+        },
+        "first": {
+          "aliases": [
+            "firstname"
+          ],
+          "pointer": "/properties/firstname",
+          "skip": true
+        },
+        "last": {
+          "aliases": [
+            "lastname"
+          ],
+          "pointer": "/properties/lastname",
+          "skip": true
+        },
+        "company": {
+          "aliases": [
+            "company"
+          ],
+          "pointer": "/properties/company",
+          "field": "company",
+          "transform": "text"
+        },
+        "title": {
+          "aliases": [
+            "jobtitle"
+          ],
+          "pointer": "/properties/jobtitle",
+          "field": "title",
+          "transform": "text"
+        }
+      },
+      "derived": [
+        {
+          "field": "name",
+          "join": [
+            "first",
+            "last"
+          ]
+        }
+      ]
+    }
+  },
+  "samples": [
+    {
+      "name": "contact",
+      "stream": "contacts",
+      "json": {
+        "id": "1",
+        "properties": {
+          "email": "ada@example.org",
+          "firstname": "Ada",
+          "lastname": "Lovelace",
+          "company": "Acme",
+          "jobtitle": "Engineer"
+        }
+      },
+      "expect": {
+        "externalId": "id:1",
+        "fragments": [
+          {
+            "field": "email",
+            "value": "ada@example.org"
+          },
+          {
+            "field": "name",
+            "value": "Ada Lovelace"
+          },
+          {
+            "field": "company",
+            "value": "Acme"
+          },
+          {
+            "field": "title",
+            "value": "Engineer"
+          }
+        ]
+      }
+    }
+  ]
+}

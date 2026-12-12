@@ -1,0 +1,118 @@
+import * as fs from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Hono } from 'hono';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ApiEnv } from '../src/principal.js';
+import { mountWebUi } from '../src/static.js';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, createReadStream: vi.fn(actual.createReadStream) };
+});
+
+const directories: string[] = [];
+function directory() {
+  const root = mkdtempSync(join(tmpdir(), 'ocmgr-static-test-'));
+  directories.push(root);
+  return root;
+}
+function appFor(root: string) {
+  const app = new Hono<ApiEnv>();
+  mountWebUi(app, { root });
+  return app;
+}
+afterEach(() => {
+  for (const root of directories.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe('SPA fallback confinement', () => {
+  it('answers repeated asset and navigation HEAD requests without opening streams', async () => {
+    const root = directory();
+    const content = 'x'.repeat(1024 * 1024);
+    writeFileSync(join(root, 'index.html'), '<title>app</title>');
+    writeFileSync(join(root, 'bundle-abcdefgh.js'), content);
+    const app = appFor(root);
+    const openStream = vi.mocked(fs.createReadStream);
+    openStream.mockClear();
+    try {
+      for (let n = 0; n < 5; n++) {
+        for (const path of ['/bundle-abcdefgh.js', '/members/123']) {
+          const response = await app.request(path, {
+            method: 'HEAD',
+            headers: { accept: 'text/html' },
+          });
+          expect(response.status).toBe(200);
+          expect(response.headers.get('cache-control')).toBe(
+            path.endsWith('.js') ? 'public, max-age=31536000, immutable' : 'no-cache',
+          );
+          expect(response.headers.get('content-type')).toBe(
+            path.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8',
+          );
+          expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+          expect(await response.text()).toBe('');
+        }
+      }
+      expect(openStream).not.toHaveBeenCalled();
+      const get = await app.request('/bundle-abcdefgh.js');
+      expect(await get.text()).toBe(content);
+      expect(openStream).toHaveBeenCalledTimes(1);
+    } finally {
+      // Close any leaked streams when the assertion fails.
+      for (const result of openStream.mock.results) {
+        if (result.type === 'return') result.value.destroy();
+      }
+    }
+  });
+
+  it('does not serve an index symlink outside the build root', async () => {
+    const root = directory();
+    const outside = directory();
+    writeFileSync(join(outside, 'secret.html'), 'outside-secret');
+    symlinkSync(join(outside, 'secret.html'), join(root, 'index.html'));
+    const app = appFor(root);
+    for (const path of ['/', '/members/123', '/index.html']) {
+      const response = await app.request(path, { headers: { accept: 'text/html' } });
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain('outside-secret');
+    }
+  });
+
+  it('serves a contained index symlink as an uncached navigation', async () => {
+    const root = directory();
+    writeFileSync(join(root, 'page-abcdefgh.html'), '<title>app</title>');
+    symlinkSync(join(root, 'page-abcdefgh.html'), join(root, 'index.html'));
+    const response = await appFor(root).request('/members/123', {
+      headers: { accept: 'text/html' },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-cache');
+    expect(await response.text()).toContain('<title>app</title>');
+  });
+
+  it.each(['*/*', 'application/json, */*', 'text/html;q=0, */*'])(
+    'does not turn a fetch miss accepting %s into a successful page',
+    async (accept) => {
+      const root = directory();
+      writeFileSync(join(root, 'index.html'), '<title>app</title>');
+      const response = await appFor(root).request('/missing', { headers: { accept } });
+      expect(response.status).toBe(404);
+    },
+  );
+});
+
+it.each(['https://datum.example', 'http://localhost:3000'])(
+  'scopes app transport headers to %s',
+  async (publicUrl) => {
+    const root = directory();
+    writeFileSync(join(root, 'index.html'), '<title>Datum</title>');
+    const app = new Hono<ApiEnv>();
+    mountWebUi(app, { root, publicUrl });
+    const response = await app.request('/', { headers: { accept: 'text/html' } });
+    expect(response.headers.get('strict-transport-security')).toBe(
+      publicUrl.startsWith('https:') ? 'max-age=31536000; includeSubDomains' : null,
+    );
+    await response.text();
+  },
+);

@@ -1,0 +1,20 @@
+{
+  "name": "ocmgr-piece-install",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "ocmgr-piece-install",
+      "version": "1.0.0",
+      "dependencies": {
+        "@activepieces/piece-salesforce": "0.7.8"
+      }
+    },
+    "node_modules/@activepieces/piece-salesforce": {
+      "version": "0.7.8",
+      "resolved": "https://registry.npmjs.org/@activepieces/piece-salesforce/-/piece-salesforce-0.7.8.tgz",
+      "integrity": "sha512-GqBR3MH7w7v0mVEMIgYDxAYAoZNfXpTnUeZuubSIZCDuvzG0H2ZCgBQPoFcWXKM+My8u1iQuF6ysIGhrwrJHdA=="
+    }
+  }
+}

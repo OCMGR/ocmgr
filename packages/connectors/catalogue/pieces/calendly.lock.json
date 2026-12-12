@@ -1,0 +1,20 @@
+{
+  "name": "ocmgr-piece-install",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "ocmgr-piece-install",
+      "version": "1.0.0",
+      "dependencies": {
+        "@activepieces/piece-calendly": "0.6.0"
+      }
+    },
+    "node_modules/@activepieces/piece-calendly": {
+      "version": "0.6.0",
+      "resolved": "https://registry.npmjs.org/@activepieces/piece-calendly/-/piece-calendly-0.6.0.tgz",
+      "integrity": "sha512-MbpvY1fxOu7DeHDwzSUTEaJYaoU6oUwc/1aWuoMBQDT8EV57TMzJYFe+OY9WJbV2tboaGu0bw4AGFAQgdQxG+g=="
+    }
+  }
+}

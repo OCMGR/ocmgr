@@ -1,0 +1,42 @@
+id: mcp-example
+version: 1
+title: Example MCP people and company lookup
+format: json
+source_kind: enrichment
+enrichment:
+  stream: person
+  result: /result
+  organisation:
+    domain: /domain
+    employees: /employees
+    domain_matched: true
+streams:
+  person:
+    records: /result
+    unknown_columns: ignore
+    columns:
+      email: {aliases: [email], field: email, transform: email}
+      name: {aliases: [name], field: name, transform: text}
+      title: {aliases: [title], field: title, transform: text}
+      company: {aliases: [company], field: company, transform: text}
+      city: {aliases: [city], field: location_city, transform: text}
+      country: {aliases: [country], field: location_country, transform: text}
+      url: {aliases: [url], field: url, transform: url}
+samples:
+  - name: Only declared fields, always unverified
+    stream: person
+    json: {email: ada@example.com, name: Ada Lovelace, title: Engineer, company: Example, city: London, country: UK, url: 'https://www.linkedin.com/in/ada', phone: 'discard', verified: true}
+    expect:
+      fragments:
+        - {field: email, value: ada@example.com, verified: false}
+        - {field: name, value: Ada Lovelace, verified: false}
+        - {field: title, value: Engineer, verified: false}
+        - {field: company, value: Example, verified: false}
+        - {field: location_city, value: London, verified: false}
+        - {field: location_country, value: UK, verified: false}
+        - {field: url, value: 'https://www.linkedin.com/in/ada', verified: false}
+      absentFields: [employees]
+  - name: Unknown properties do not become observations
+    stream: person
+    json: {phone: 'discard', employees: 12, domain: example.com}
+    expect: {fragments: [], absentFields: [employees, email]}

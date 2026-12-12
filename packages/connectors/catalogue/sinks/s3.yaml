@@ -1,0 +1,335 @@
+# S3: gzipped JSONL, one object per delivery, partitioned by sink and day (ADR 0031).
+#
+# The cheapest warehouse there is, and the one a customer can point anything at
+# afterwards — Athena, Snowpipe, DuckDB, a script. One line per delivery, one
+# object per delivery, `member_id` on every line: the reader keeps the latest
+# line per member and has the table.
+#
+# THE PIN. `@activepieces/piece-amazon-s3@0.7.0`, the newest release. It carries
+# one runtime dependency, `openpgp@6.3.0`, which serves the piece's
+# `decrypt-pgp-file` action and nothing this mapping calls; `installPiece` now
+# installs it into the piece's own prefix and digests it with the rest of the
+# tree (ADR 0028 amendment, 2026-09-14). The rule that refused any dependency
+# chose 0.6.1 instead, and 0.6.1 throws on load — its CommonJS bundle calls
+# `createRequire(import.meta.url)` where there is no `import.meta` — so the
+# refusal bought a piece that cannot be described at all. openpgp is LGPL-3.0,
+# outside the allow-list and therefore named in `licence_override.dependencies`
+# below with its real identifier. The action is `upload-file`, props `file`,
+# `fileName`, `acl` and `type`; the bucket comes from the connection's own auth.
+# Read out of the bundle.
+#
+# One immutable object per delivery under a sink/day prefix. S3 has no atomic
+# append; rewriting a shared daily object loses concurrent member deliveries.
+# The durable delivery ID fixes the object name across retries. Readers order
+# each member's rows by delivery_sequence and apply redacted tombstones.
+#
+# JSONL, NOT PARQUET. Parquet needs a dependency, a schema and a writer; JSONL
+# needs none of the three, and this is v1. The hand-off asks the owner which and
+# recommends this.
+#
+# NO `merge`. An append-only log is the last place a key should be rewritten:
+# the survivor's line is appended and the loser's stops being appended, and the
+# reader's last-line-per-member rule does the rest. Erasure appends a tombstone
+# line — the member id with every mapped field blank — rather than rewriting
+# yesterday's objects, because a log that can be rewritten is not a log. What
+# the reader must then do with it, docs/sinks.md says: drop that person from
+# whatever it materialises. That is the erasure obligation ADR 0016 passes on.
+id: s3
+version: 1
+title: S3 JSONL export
+description: >-
+  Writes one gzipped JSONL object per delivery under a sink/day prefix in the
+  customer's own bucket, keyed on member_id. An erasure appends a tombstone line
+  rather than rewriting the past.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-amazon-s3'
+  version: 0.7.0
+  lockfile: sinks/amazon-s3.lock.json
+  kind: warehouse
+  key_property: member_id
+
+  # The reviewed pin, in the file rather than in a documentation table:
+  # no *ingest* mapping names this package, so `pieces/` has no header to
+  # carry its digest and `installPiece` had nothing to check it against.
+  # Without these three lines `sinkPieceMapping` refuses the mapping
+  # outright — a piece with no digest is a piece with no pin — so a sink
+  # against it could not be created, delivered or put in the image.
+  integrity: sha512-EJiPcOcAd+CkWkdJuAHuKHAGqnDxR1AZppoDzLdfDcHvCqpnkLo4MZKdPHuUlsrfHzkto48GDnqQJEs3u3kngQ==
+  auth_type: CUSTOM_AUTH
+  licence_override:
+    licence: MIT
+    reason: >-
+      Published bundles omit the licence field. Reviewed upstream Activepieces
+      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
+      packages/ee and server/api/src/app/ee.
+      https://github.com/activepieces/activepieces/blob/main/LICENSE
+    dependencies:
+      openpgp:
+        licence: LGPL-3.0-or-later
+        reason: >-
+          openpgp@6.3.0 is LGPL-3.0-or-later, which is outside the allow-list and
+          is recorded here rather than relabelled. It is a separate library
+          that Datum's own Apache-2.0 code may use; it is used unmodified and
+          only by this piece's decrypt-pgp-file action, which no sink mapping calls, and it is
+          installed into the piece's private prefix rather than linked into
+          ocmgr. Anyone redistributing the image carries the LGPL obligations for
+          that package, which its own bundled notices state.
+
+  # What a `piece:s3` connection holds, read off the pinned
+  # bundle's own PieceAuth. The piece also offers an OIDC auth against a role
+  # ARN, and an `endpoint` for S3-compatible stores; neither is offered here,
+  # because an `auth_props` value has no way to be absent and an endpoint nobody
+  # set would be an empty string rather than a missing prop.
+  auth_props:
+    accessKeyId:
+      credential: accessKeyId
+    secretAccessKey:
+      credential: secretAccessKey
+    region:
+      value: '{region}'
+    bucket:
+      value: '{bucket}'
+  props:
+    prefix:
+      pattern: '^[A-Za-z0-9][A-Za-z0-9_/-]*$'
+      default: ocmgr
+    region:
+      pattern: '^[a-z0-9-]+$'
+      default: us-east-1
+    bucket:
+      pattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+  setup:
+    auth:
+      kind: secret
+    inputs:
+      - name: prefix
+        kind: string
+        required: false
+        label: Object prefix (default ocmgr)
+      - name: accessKeyId
+        kind: secret
+        required: true
+        label: AWS access key ID
+      - name: secretAccessKey
+        kind: secret
+        required: true
+        label: AWS secret access key
+      - name: bucket
+        kind: string
+        required: true
+        label: Bucket the day's object is written to
+      - name: region
+        kind: string
+        required: false
+        label: Region (default us-east-1)
+    humanSteps:
+      - human_url: https://console.aws.amazon.com/iam/home#/policies
+        what_to_say: >-
+          The credentials need s3:PutObject on the chosen prefix. Each delivery
+          writes a separate private object; no shared object is read or rewritten.
+    verify:
+      description: >-
+        Run the pinned piece in isolation and check the credentials are accepted.
+        This is a sink-only connection: it has no backfill recipe and no trigger,
+        so there is nothing to read a page of.
+
+  key_property_hint: >-
+    Nothing to create on the far side: the object is written under the prefix
+    the sink's connection names, and `member_id` is a key in every line rather
+    than a column somebody has to define. Check the connected credentials can
+    write that prefix.
+
+  actions:
+    # `path` is not an HTTP path — this piece has no HTTP surface. See the
+    # header. `line` is the mapped record; the adapter writes one gzipped JSON
+    # line per durable delivery object and fixes private ACL and gzip type.
+    upsert:
+      action: upload-file
+      path: /
+      body:
+        line: '{fields}'
+
+    redact:
+      action: upload-file
+      path: /
+      body:
+        line: '{fields}'
+
+fields:
+  - from: /member_id
+    to: member_id
+    when: always
+    note: On every line, because the reader's whole algorithm is "last line per member id".
+  - from: /name
+    to: name
+  - from: /handle
+    to: handle
+  - from: /company
+    to: company
+  - from: /title
+    to: title
+  - from: /location
+    to: location
+  - from: /location_city
+    to: location_city
+  - from: /location_country
+    to: location_country
+  - from: /primary_email
+    to: email
+    note: Personal data. It matters more here than anywhere else — an object in a bucket outlives every process that wrote it.
+  - from: /profile_url
+    to: profile_url
+    note: Personal data.
+  - from: /tags
+    to: tags
+    when: always
+    note: No `join`, so the line carries a JSON array — a file format that has arrays should use them.
+  - from: /segments
+    to: segments
+    when: always
+  - from: /sources
+    to: sources
+    when: always
+  - from: /first_seen
+    to: first_seen
+  - from: /last_seen
+    to: last_seen
+  - from: /activity_90d
+    to: activity_90d
+  - from: /organisation_name
+    to: organisation_name
+  - from: /organisation_domain
+    to: organisation_domain
+  - from: /organisation_github
+    to: organisation_github
+
+samples:
+  - name: a champion, with personal data allowed
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      company: Acme
+      title: Engineer
+      location: London, United Kingdom
+      location_city: London
+      location_country: United Kingdom
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion, speaker]
+      segments: [Champions]
+      sources: [github, slack]
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      activity_90d: 42
+      organisation_name: Acme
+      organisation_domain: acme.io
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        company: Acme
+        title: Engineer
+        location: London, United Kingdom
+        location_city: London
+        location_country: United Kingdom
+        email: ada@acme.io
+        profile_url: https://github.com/ada
+        tags: [champion, speaker]
+        segments: [Champions]
+        sources: [github, slack]
+        first_seen: '2025-02-01T09:00:00.000Z'
+        last_seen: '2026-09-01T09:00:00.000Z'
+        activity_90d: 42
+        organisation_name: Acme
+        organisation_domain: acme.io
+
+  - name: the same person with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion]
+      segments: [Champions]
+      sources: [github]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        tags: [champion]
+        segments: [Champions]
+        sources: [github]
+      absent: [email, profile_url]
+
+  - name: somebody who has just entered a segment
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+      name: Grace Hopper
+      tags: []
+      segments: [Champions, Speakers]
+      sources: [discourse]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000011
+        name: Grace Hopper
+        tags: []
+        segments: [Champions, Speakers]
+        sources: [discourse]
+
+  - name: an erasure, which appends a tombstone line
+    action: redact
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: null
+        handle: null
+        company: null
+        title: null
+        location: null
+        location_city: null
+        location_country: null
+        email: null
+        profile_url: null
+        tags: null
+        segments: null
+        sources: null
+        first_seen: null
+        last_seen: null
+        activity_90d: null
+        organisation_name: null
+        organisation_domain: null
+        organisation_github: null
+
+  - name: the survivor of a merge
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      tags: [champion]
+      segments: []
+      sources: [github, slack]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        tags: [champion]
+        segments: []
+        sources: [github, slack]

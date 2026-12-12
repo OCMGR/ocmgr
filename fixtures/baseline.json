@@ -1,0 +1,51 @@
+{
+  "note": "Wrong-merge ratchet for pnpm test:matcher. impureClusters, impureIdentities and humansWronglyMerged may not rise and oracleRecall may not fall; moving one is an edit to this file in the same commit as the change, with the reason in the message. Regenerate with pnpm test:matcher:baseline, which refuses to loosen (BASELINE=write-loosen if you mean it).",
+  "generatedAt": "2026-10-08T08:36:31.172Z",
+  "runs": [
+    {
+      "seed": "7",
+      "noise": "low",
+      "fixture": {
+        "humans": 20000,
+        "identities": 49095,
+        "truthPairs": 44309
+      },
+      "impureClusters": 9,
+      "impureIdentities": 43,
+      "humansWronglyMerged": 18,
+      "pairPrecision": 0.9987,
+      "autoRecall": 0.9075,
+      "oracleRecall": 0.9696
+    },
+    {
+      "seed": "7",
+      "noise": "medium",
+      "fixture": {
+        "humans": 20000,
+        "identities": 49882,
+        "truthPairs": 45618
+      },
+      "impureClusters": 19,
+      "impureIdentities": 89,
+      "humansWronglyMerged": 40,
+      "pairPrecision": 0.997,
+      "autoRecall": 0.7992,
+      "oracleRecall": 0.917
+    },
+    {
+      "seed": "7",
+      "noise": "high",
+      "fixture": {
+        "humans": 20000,
+        "identities": 50492,
+        "truthPairs": 46769
+      },
+      "impureClusters": 24,
+      "impureIdentities": 125,
+      "humansWronglyMerged": 52,
+      "pairPrecision": 0.9944,
+      "autoRecall": 0.6635,
+      "oracleRecall": 0.8279
+    }
+  ]
+}

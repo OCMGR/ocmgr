@@ -1,0 +1,166 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, type TagPage, unwrap } from '../client.js';
+import { SEGMENT_DERIVED_TOUCHES, TAG_TOUCHES } from './keys.js';
+import { invalidate } from './shared.js';
+
+// ---------------------------------------------------------------------------
+// Tags and settings
+// ---------------------------------------------------------------------------
+
+export function useTags(query = '', includeArchived = false) {
+  return useQuery<TagPage, Error>({
+    queryKey: ['tags', query, includeArchived],
+    staleTime: 30_000,
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/v1/tags', {
+          params: {
+            query: {
+              limit: 200,
+              ...(includeArchived ? { include_archived: true } : {}),
+              ...(query !== '' ? { query } : {}),
+            },
+          },
+        }),
+      ),
+  });
+}
+
+/** Load matching tags as the member filter opens further pages. */
+export function useTagOptions(query: string) {
+  return useInfiniteQuery({
+    queryKey: ['tags', 'options', query],
+    staleTime: 30_000,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET('/v1/tags', {
+          params: {
+            query: { limit: 30, ...(query && { query }), ...(pageParam && { cursor: pageParam }) },
+          },
+          signal,
+        }),
+      ),
+    getNextPageParam: (page) => page.nextCursor,
+  });
+}
+
+/**
+ * Every tag, walked page by page with the route's cursor (it pages at most
+ * 200). The Tags screen lists the whole set — and its Archived tab can only
+ * filter what it has read, since the route has no "archived only". Reading
+ * just the first page would hide later archived tags and undercount the
+ * header.
+ */
+export function useAllTags(query = '', includeArchived = false) {
+  return useQuery<TagPage['tags'], Error>({
+    queryKey: ['tags', 'every', query, includeArchived],
+    staleTime: 30_000,
+    queryFn: async ({ signal }) => {
+      const rows: TagPage['tags'] = [];
+      let cursor: string | undefined;
+      do {
+        const page = unwrap(
+          await api.GET('/v1/tags', {
+            params: {
+              query: {
+                limit: 200,
+                ...(includeArchived ? { include_archived: true } : {}),
+                ...(query !== '' ? { query } : {}),
+                ...(cursor !== undefined ? { cursor } : {}),
+              },
+            },
+            signal,
+          }),
+        );
+        rows.push(...page.tags);
+        cursor = page.tags.length > 0 ? page.nextCursor : undefined;
+      } while (cursor !== undefined);
+      return rows;
+    },
+  });
+}
+
+/** The workspace's custom fields: the column picker's optional columns (ADR 0036). */
+export function useCustomFields(enabled = true) {
+  return useQuery({
+    queryKey: ['custom-fields', 'member'],
+    enabled,
+    staleTime: 60_000,
+    // Member columns only: an organisation-only definition (ADR 0037) would be
+    // a column that is always empty and a value the server refuses to set.
+    queryFn: async () =>
+      unwrap(await api.GET('/v1/custom-fields', { params: { query: { subject: 'member' } } })),
+  });
+}
+
+/** One custom-field value, written inline from the Profile card (ADR 0036, decision 10). */
+export function useSetCustomField() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { memberId: string; field: string; value: string | null }) =>
+      unwrap(
+        await api.POST('/v1/members/{id}/custom-fields', {
+          params: { path: { id: input.memberId } },
+          body: { field: input.field, value: input.value },
+        }),
+      ),
+    onSettled: () => {
+      // A custom field is a segment condition too (`contact.custom.*`), and
+      // setting one re-evaluates this person's segments as it is written.
+      for (const key of [
+        ...SEGMENT_DERIVED_TOUCHES,
+        ['custom-fields'],
+        ['segment-fields'],
+        ['segments'],
+        ['segment'],
+        ['segment-history'],
+      ]) {
+        void client.invalidateQueries({ queryKey: key });
+      }
+    },
+  });
+}
+
+/** Rename a tag or change its description — `update_tag`. */
+export function useUpdateTag() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { tag: string; name?: string; description?: string }) =>
+      unwrap(
+        await api.PATCH('/v1/tags/{id}', {
+          params: { path: { id: input.tag } },
+          body: {
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.description !== undefined ? { description: input.description } : {}),
+          },
+        }),
+      ),
+    onSettled: () => {
+      invalidate(client, TAG_TOUCHES);
+    },
+  });
+}
+
+export function useTagMember() {
+  const client = useQueryClient();
+  return useMutation<unknown, Error, { memberId: string; tag: string; remove?: boolean }>({
+    mutationFn: async ({ memberId, tag, remove }) =>
+      remove === true
+        ? unwrap(
+            await api.POST('/v1/members/{id}/tags/remove', {
+              params: { path: { id: memberId } },
+              body: { tag },
+            }),
+          )
+        : unwrap(
+            await api.POST('/v1/members/{id}/tags', {
+              params: { path: { id: memberId } },
+              body: { tag },
+            }),
+          ),
+    onSettled: () => {
+      invalidate(client, TAG_TOUCHES);
+    },
+  });
+}

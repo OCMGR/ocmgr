@@ -1,0 +1,277 @@
+{
+  "format": "json",
+  "version": 1,
+  "source_kind": "generic",
+  "docs": "docs/pieces.md",
+  "id": "posthog",
+  "title": "PostHog persons and events",
+  "piece": {
+    "name": "@activepieces/piece-posthog",
+    "version": "0.5.4",
+    "integrity": "sha512-fO51y+FZ1GuIudIjbww9U7VF8dOu/3nGG5AZQiD6bwaTVIPIvfMQA84NVcQOLUxg9h3UTH8rVtG6pzSu40Lgqw==",
+    "lockfile": "pieces/posthog.lock.json",
+    "framework": "0.32.0",
+    "licence_override": {
+      "licence": "MIT",
+      "reason": "Published bundles omit the licence field. Reviewed upstream Activepieces LICENSE: packages/pieces are MIT; enterprise exclusions cover only packages/ee and server/api/src/app/ee. https://github.com/activepieces/activepieces/blob/main/LICENSE"
+    },
+    "auth_type": "CUSTOM_AUTH",
+    "identity_scope": {"keys": ["projectId", "region"]},
+    "auth_props": {
+      "personal_api_key": {
+        "credential": ["apiKey", "access_token"]
+      },
+      "project_id": {
+        "value": "{projectId}"
+      },
+      "api_host": {
+        "value": "https://{region}.posthog.com"
+      },
+      "ingestion_host": {
+        "value": "https://us.i.posthog.com"
+      }
+    },
+    "setup": {
+      "auth": {
+        "kind": "oauth2",
+        "authorizeUrl": "https://{region}.posthog.com/oauth/authorize/",
+        "tokenUrl": "https://{region}.posthog.com/oauth/token/",
+        "scopes": ["person:read", "query:read", "project:read"],
+        "pkce": "S256",
+        "tokenAuth": "none",
+        "refresh": "standard",
+        "clientIdMetadata": true,
+        "extraAuthorizeParams": {"required_access_level": "project"},
+        "tokenInputs": ["apiKey"]
+      },
+      "inputs": [
+        {
+          "name": "apiKey",
+          "kind": "secret",
+          "required": false,
+          "label": "PostHog personal API key"
+        },
+        {
+          "name": "projectId",
+          "kind": "string",
+          "required": false,
+          "label": "Numeric project ID"
+        },
+        {
+          "name": "region",
+          "kind": "string",
+          "required": false,
+          "label": "Cloud region",
+          "options": ["us", "eu"],
+          "description": "Match your PostHog URL. Defaults to us."
+        }
+      ],
+      "humanSteps": [{
+        "human_url": "https://posthog.com/docs/api/overview#personal-api-keys",
+        "what_to_say": "Connect to approve Datum in PostHog and choose one project (requires an https OCMGR_PUBLIC_URL), or paste a personal API key with person:read, query:read and project:read restricted to your project. For a personal key, copy the numeric project ID from your PostHog URL. Choose the matching cloud region."
+      }],
+      "verify": {
+        "description": "Checks access to the project without importing data."
+      }
+    },
+    "props": {
+      "projectId": {
+        "pattern": "^[0-9]+$",
+        "required": false
+      },
+      "region": {
+        "values": [
+          "us",
+          "eu"
+        ],
+        "default": "us"
+      }
+    },
+    "backfill": [
+      {
+        "action": "custom_api_call",
+        "props": {
+          "method": "GET",
+          "url": {
+            "url": "/api/projects/{projectId}/persons/"
+          },
+          "headers": {},
+          "queryParams": {
+            "limit": 100
+          },
+          "body_type": "none",
+          "failsafe": false,
+          "timeout": 60,
+          "followRedirects": false
+        },
+        "stream": "persons",
+        "records": "/body/results",
+        "page": {
+          "cursor_from": "/body/next",
+          "cursor_prop": "offset",
+          "mode": "url-query",
+          "origin": "https://{region}.posthog.com"
+        }
+      }
+    ],
+    "triggers": [
+      {
+        "name": "events",
+        "kind": "recipe-poll",
+        "stream": "events",
+        "recipe": {
+          "action": "custom_api_call",
+          "props": {
+            "method": "GET",
+            "url": {
+              "url": "/api/projects/{projectId}/events/"
+            },
+            "headers": {},
+            "queryParams": {
+              "limit": 100
+            },
+            "body_type": "none",
+            "failsafe": false,
+            "timeout": 60,
+            "followRedirects": false
+          },
+          "stream": "events",
+          "records": "/body/results",
+          "page": {
+            "cursor_from": "/body/next",
+            "cursor_prop": "after",
+            "mode": "url-query",
+            "origin": "https://{region}.posthog.com"
+          }
+        },
+        "cadence_minutes": 15
+      }
+    ]
+  },
+  "streams": {
+    "persons": {
+      "records": "",
+      "external_id": {
+        "from": [
+          "id"
+        ],
+        "fallback": "drop"
+      },
+      "unknown_columns": "ignore",
+      "columns": {
+        "id": {
+          "aliases": [
+            "0"
+          ],
+          "pointer": "/distinct_ids/0",
+          "skip": true
+        },
+        "email": {
+          "aliases": [
+            "email"
+          ],
+          "pointer": "/properties/email",
+          "field": "email",
+          "transform": "email"
+        },
+        "name": {
+          "aliases": [
+            "name"
+          ],
+          "pointer": "/properties/name",
+          "field": "name",
+          "transform": "text"
+        }
+      }
+    },
+    "events": {
+      "records": "",
+      "kind": "activity",
+      "actor_from": [
+        "id"
+      ],
+      "activity_id": "eventId",
+      "activity_type": "event",
+      "occurred_at": "time",
+      "unknown_columns": "ignore",
+      "columns": {
+        "id": {
+          "aliases": [
+            "distinct_id"
+          ],
+          "pointer": "/distinct_id",
+          "skip": true
+        },
+        "eventId": {
+          "aliases": [
+            "uuid"
+          ],
+          "pointer": "/uuid",
+          "skip": true
+        },
+        "event": {
+          "aliases": [
+            "event"
+          ],
+          "pointer": "/event",
+          "skip": true
+        },
+        "time": {
+          "aliases": [
+            "timestamp"
+          ],
+          "pointer": "/timestamp",
+          "skip": true
+        }
+      }
+    }
+  },
+  "samples": [
+    {
+      "name": "person",
+      "stream": "persons",
+      "json": {
+        "id": "uuid",
+        "distinct_ids": [
+          "user-1"
+        ],
+        "properties": {
+          "email": "ada@example.org",
+          "name": "Ada"
+        }
+      },
+      "expect": {
+        "externalId": "id:user-1",
+        "fragments": [
+          {
+            "field": "email",
+            "value": "ada@example.org"
+          },
+          {
+            "field": "name",
+            "value": "Ada"
+          }
+        ]
+      }
+    },
+    {
+      "name": "event",
+      "stream": "events",
+      "json": {
+        "uuid": "event-1",
+        "distinct_id": "user-1",
+        "event": "joined",
+        "timestamp": "2026-09-11T12:00:00Z",
+        "properties": {
+          "$current_url": "https://example.org"
+        }
+      },
+      "expect": {
+        "activity": {
+          "type": "joined",
+          "identityExternalId": "id:user-1"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,384 @@
+# Google Sheets: one row per community member in a tab the operator names,
+# keyed on our member id in column A (ADR 0031).
+#
+# THE PIN. `@activepieces/piece-google-sheets@0.17.0`, a self-contained bundle
+# with no dependencies. Its row actions (`sheets_find_rows`,
+# `sheets_find_or_create_row`, `sheets_update_row`) find a row by reading the
+# *whole* sheet and reach Google through googleapis/gaxios rather than the
+# runner's egress-guarded fetch, so this mapping names none of them: every
+# request is the piece's `custom_api_call` on
+# https://sheets.googleapis.com/v4/spreadsheets, composed by the host
+# (`packages/pieces/host/src/sheets.ts`) from the `op` below. No range, formula
+# or URL is written in this file.
+#
+# KEYED ON OUR ID. A row is found by a bounded read of column A (A2:A20001) for
+# the member id, never by an email, a name or a row number we remembered; a tab
+# longer than that is refused rather than searched, because "not found" in a
+# truncated read would append a duplicate. An existing row is updated cell by
+# cell for the columns a delivery carries, a new member is appended, and every
+# value is written RAW, so a name that starts with `=` is text, not a formula.
+#
+# ERASURE AND MERGES. `redact` writes blanks into every mapped column, keeps the
+# id and sets `redacted` (ADR 0016: owed downstream). `merge` blanks the losing
+# member's row and writes the survivor's id into `merged_into`; the survivor's
+# own row is rewritten by its own update. There is no delete: removing rows
+# from somebody's sheet is their decision.
+#
+# VERIFY. A connection that names no spreadsheet gets one: `provision` creates
+# it (titled below, with both tabs) through the Sheets API and records its id in
+# the connection's `spreadsheet_id`. Then the tab's header row is read; an empty
+# tab is given this mapping's header, and a tab whose header differs is refused
+# rather than written over.
+#
+# PACING. Google allows 60 Sheets requests a minute per user, and every
+# delivery here is two (find, then write). The host spends at most fifty a
+# minute per connection and holds the rest back with the wait, without
+# spending a delivery attempt; upserts may use forty, so an erasure is never
+# queued behind a backfill. A backfill of thousands of members therefore takes
+# minutes per thousand rather than tripping the quota, and a 429 is a retry
+# like any sink's.
+#
+# SCOPE. https://www.googleapis.com/auth/drive.file: the grant reaches only files this app created, not every
+# spreadsheet the person can open. So the sink creates its own spreadsheet at
+# `verify` and the operator shares it or moves it in Drive afterwards. The
+# pinned piece supports this as it stands: its OAuth2 auth hands the token to
+# `custom_api_call` unchanged (the scope is the one this setup asks Google for,
+# not the piece's own list of spreadsheets, drive, drive.readonly and email),
+# and `custom_api_call` accepts the full URL that `POST /v4/spreadsheets`
+# needs. A connection granted the older `spreadsheets` scope keeps working
+# against the spreadsheet it names (`legacy_scopes`); reconnecting it grants
+# drive.file, which cannot reach a spreadsheet named by hand, and `verify` says
+# exactly that and what to run.
+id: google-sheets
+version: 1
+title: Google Sheets members tab
+description: >-
+  One row per community member in a Google Sheets tab, keyed on the member id
+  in column A. Erasure blanks the row and keeps the id; a merge points the
+  losing row at the survivor.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-google-sheets'
+  version: 0.17.0
+  lockfile: sinks/google-sheets.lock.json
+  kind: warehouse
+  key_property: member_id
+  integrity: sha512-E7CEFy6OeLfjcJnmcv1Cy1FWZUCv1HZ5N+Pb1nZty0MyyeJlhHY2kX9KpCkq5O6sBPa7ta6spDi5fU2fZrvU3g==
+  auth_type: OAUTH2
+  licence_override:
+    licence: MIT
+    reason: >-
+      Published bundles omit the licence field. Reviewed upstream Activepieces
+      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
+      packages/ee and server/api/src/app/ee.
+      https://github.com/activepieces/activepieces/blob/main/LICENSE
+  props:
+    spreadsheet_id:
+      pattern: '^[A-Za-z0-9_-]{20,128}$'
+      # `verify` fills it in on a connection created without one.
+      required: false
+    sheet:
+      pattern: '^[A-Za-z0-9 _.-]{1,100}$'
+      default: ocmgr_members
+    organisations_sheet:
+      pattern: '^[A-Za-z0-9 _.-]{1,100}$'
+      default: ocmgr_organisations
+  setup:
+    auth:
+      kind: oauth2
+      authorizeUrl: https://accounts.google.com/o/oauth2/auth
+      tokenUrl: https://oauth2.googleapis.com/token
+      scopes:
+        - https://www.googleapis.com/auth/drive.file
+      pkce: S256
+      tokenAuth: body
+      refresh: standard
+      extraAuthorizeParams:
+        access_type: offline
+        prompt: consent
+    inputs:
+      - name: spreadsheet_id
+        kind: string
+        required: false
+        label: >-
+          Leave empty: `ocmgr sink verify` creates the spreadsheet and records
+          its id here. Set only on a connection granted the older spreadsheets
+          scope.
+      - name: sheet
+        kind: string
+        required: false
+        label: Tab for members (default ocmgr_members)
+      - name: organisations_sheet
+        kind: string
+        required: false
+        label: Tab for organisations (default ocmgr_organisations)
+    humanSteps:
+      - human_url: https://console.cloud.google.com/apis/library/sheets.googleapis.com
+        what_to_say: >-
+          In a Google Cloud project, enable the Google Sheets API, configure the
+          OAuth consent screen with only the drive.file scope (it reaches only
+          files this app creates), and create an OAuth client of type Web
+          application. Copy its client ID and secret into the connection. Then
+          run `ocmgr sink verify`: it creates a spreadsheet named "Datum
+          community" with the ocmgr_members and ocmgr_organisations tabs in the
+          connecting account's Drive. Share it or move it there afterwards.
+    verify:
+      description: >-
+        Run the pinned piece in isolation and check the credentials are
+        accepted. This is a sink-only connection: it has no backfill recipe and
+        no trigger, so there is nothing to read a page of.
+
+  key_property_hint: >-
+    The tab must exist and be empty, or carry exactly this mapping's header row
+    (member_id first). On a spreadsheet ocmgr created, add an empty tab with the
+    name the connection names (default ocmgr_members) and run
+    `ocmgr sink verify <sink>` again; Datum writes the header. A tab with a
+    different header is someone else's and is never written over.
+
+  # `verify` on a connection with no spreadsheet_id: create one the drive.file
+  # grant can reach, with both tabs, and record its id on the connection.
+  provision:
+    config_key: spreadsheet_id
+    action:
+      action: custom_api_call
+      transport: sheet
+      path: /spreadsheets
+      body:
+        op: provision
+        title: Datum community
+
+  # A grant made before drive.file: it still reaches the spreadsheet it names.
+  legacy_scopes:
+    - https://www.googleapis.com/auth/spreadsheets
+
+  # `verify`: read the header row; an empty tab is a 404 the engine answers
+  # with `key_property_create`, which writes the header and nothing else.
+  key_property_check:
+    action: custom_api_call
+    transport: sheet
+    path: /values
+    body:
+      op: check
+  key_property_create:
+    action: custom_api_call
+    transport: sheet
+    path: /values
+    body:
+      op: create
+
+  actions:
+    upsert:
+      action: custom_api_call
+      transport: sheet
+      path: /values
+      body:
+        op: upsert
+        key: '{key}'
+        row: '{fields}'
+    redact:
+      action: custom_api_call
+      transport: sheet
+      path: /values
+      body:
+        op: redact
+        key: '{key}'
+        row: '{fields}'
+    merge:
+      action: custom_api_call
+      transport: sheet
+      path: /values
+      body:
+        op: merge
+        key: '{key}'
+        survivor: '{survivor}'
+
+fields:
+  - from: /member_id
+    to: member_id
+    when: always
+    note: Column A. Our id, and the only thing a row is found by.
+  - from: /name
+    to: name
+  - from: /handle
+    to: handle
+  - from: /company
+    to: company
+  - from: /title
+    to: title
+  - from: /location
+    to: location
+  - from: /location_city
+    to: location_city
+  - from: /location_country
+    to: location_country
+  - from: /primary_email
+    to: email
+    note: Personal data; absent unless the workspace has turned it on.
+  - from: /profile_url
+    to: profile_url
+    note: Personal data.
+  - from: /tags
+    to: tags
+    join: ','
+    when: always
+  - from: /segments
+    to: segments
+    join: ','
+    when: always
+  - from: /sources
+    to: sources
+    join: ','
+    when: always
+  - from: /first_seen
+    to: first_seen
+  - from: /last_seen
+    to: last_seen
+  - from: /activity_90d
+    to: activity_90d
+  - from: /organisation_name
+    to: organisation_name
+  - from: /organisation_domain
+    to: organisation_domain
+  - from: /organisation_github
+    to: organisation_github
+
+
+samples:
+  - name: a champion, with personal data allowed
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      company: Acme
+      title: Engineer
+      location: London, United Kingdom
+      location_city: London
+      location_country: United Kingdom
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion, speaker]
+      segments: [Champions]
+      sources: [github, slack]
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      activity_90d: 42
+      organisation_name: Acme
+      organisation_domain: acme.io
+      organisation_github: acme
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        company: Acme
+        title: Engineer
+        location: London, United Kingdom
+        location_city: London
+        location_country: United Kingdom
+        email: ada@acme.io
+        profile_url: https://github.com/ada
+        tags: champion,speaker
+        segments: Champions
+        sources: github,slack
+        first_seen: '2025-02-01T09:00:00.000Z'
+        last_seen: '2026-09-01T09:00:00.000Z'
+        activity_90d: 42
+        organisation_name: Acme
+        organisation_domain: acme.io
+        organisation_github: acme
+
+  - name: the same person with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion]
+      segments: [Champions]
+      sources: [github]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        tags: champion
+        segments: Champions
+        sources: github
+      absent: [email, profile_url]
+
+  - name: somebody who has just entered a segment
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+      name: Grace Hopper
+      tags: []
+      segments: [Champions, Speakers]
+      sources: [discourse]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000011
+        name: Grace Hopper
+        tags: ''
+        segments: Champions,Speakers
+        sources: discourse
+
+  - name: an erasure, which leaves a tombstone row
+    action: redact
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: null
+        handle: null
+        company: null
+        title: null
+        location: null
+        location_city: null
+        location_country: null
+        email: null
+        profile_url: null
+        tags: null
+        segments: null
+        sources: null
+        first_seen: null
+        last_seen: null
+        activity_90d: null
+        organisation_name: null
+        organisation_domain: null
+        organisation_github: null
+
+  - name: the losing row of a merge sends no mapped property
+    action: merge
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+    expect:
+      properties: {}
+
+  - name: the survivor of a merge
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      tags: [champion]
+      segments: []
+      sources: [github, slack]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        tags: champion
+        segments: ''
+        sources: github,slack

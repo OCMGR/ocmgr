@@ -1,0 +1,108 @@
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { schema } from '@ocmgr/db';
+import { changeMigrationState, startMigration } from '@ocmgr/engine';
+import { expect, it } from 'vitest';
+import { CLI_BIN } from '../../db/test/cli-build.js';
+import { databaseUrl, freshDatabase, seedWorkspace } from '../../db/test/harness.js';
+
+const exec = promisify(execFile);
+
+it.skipIf(databaseUrl() === null)(
+  'previews each bundle page against the run and its receipts without storing it',
+  async () => {
+    const t = await freshDatabase();
+    const dir = await mkdtemp(join(tmpdir(), 'ocmgr-stage-preview-'));
+    try {
+      const ws = await seedWorkspace(t.system);
+      const run = await t.db.tenant(ws, async (tx) => {
+        const connectionId = randomUUID();
+        await tx.insert(schema.connections).values({
+          id: connectionId,
+          name: 'Common Room export',
+          kind: 'csv',
+          config: { connector: 'commonroom', sourceWorkspace: 'room' },
+        });
+        return startMigration(tx, {
+          connectionId,
+          sourceWorkspace: 'room',
+          datasets: [{ dataset: 'contacts', transport: 'bundle' }],
+        });
+      });
+      const contacts = Array.from({ length: 501 }, (_, i) => ({ fullName: `Contact ${i}` }));
+      async function writeBundle() {
+        const name = 'contacts.jsonl';
+        const body = contacts.map((c) => JSON.stringify(c)).join('\n');
+        await writeFile(join(dir, name), body);
+        await writeFile(
+          join(dir, 'manifest.json'),
+          JSON.stringify({
+            version: 1,
+            sourceWorkspace: 'room',
+            extractedAt: '2026-09-11T12:00:00.000Z',
+            files: [
+              {
+                name,
+                dataset: 'contacts',
+                format: 'jsonl',
+                dialect: 'api',
+                complete: true,
+                records: contacts.length,
+                sha256: createHash('sha256').update(body).digest('hex'),
+              },
+            ],
+          }),
+        );
+      }
+      await writeBundle();
+      const stage = async (...flags: string[]) =>
+        JSON.parse(
+          (
+            await exec(
+              process.execPath,
+              [CLI_BIN, 'migration', 'stage', run.id, '--bundle', dir, '--json', ...flags],
+              { env: { ...process.env, DATABASE_URL: t.url, OCMGR_WORKSPACE: ws } },
+            )
+          ).stdout,
+        );
+      const receipts = () =>
+        t.db.tenant(ws, (tx) =>
+          tx
+            .select({ id: schema.migrationPages.id })
+            .from(schema.migrationPages)
+            .orderBy(schema.migrationPages.id),
+        );
+
+      expect(await stage('--dry-run')).toMatchObject({ pages: 2, records: 501, dryRun: true });
+      expect(await receipts()).toHaveLength(0);
+      expect(await stage()).toMatchObject({ pages: 2, records: 501, dryRun: false });
+      const original = await receipts();
+      expect(original).toHaveLength(2);
+      expect(await stage('--dry-run')).toMatchObject({ pages: 2, records: 501 });
+      expect(await stage()).toMatchObject({ pages: 2, records: 501 });
+      expect(await receipts()).toEqual(original);
+
+      contacts[0] = { fullName: 'Updated' };
+      await writeBundle();
+      for (const flags of [['--dry-run'], []]) {
+        await expect(stage(...flags)).rejects.toMatchObject({
+          stderr: expect.stringContaining('A different page already uses this cursor'),
+        });
+      }
+      await t.db.tenant(ws, (tx) => changeMigrationState(tx, run.id, 'cancel'));
+      for (const flags of [['--dry-run'], []]) {
+        await expect(stage(...flags)).rejects.toMatchObject({
+          stderr: expect.stringContaining('This migration is not accepting pages'),
+        });
+      }
+      expect(await receipts()).toEqual(original);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      await t.close();
+    }
+  },
+);

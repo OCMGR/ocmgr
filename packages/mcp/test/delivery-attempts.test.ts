@@ -1,0 +1,270 @@
+import { schema } from '@ocmgr/db';
+import {
+  type AttemptQuery,
+  type AttemptView,
+  createRoutine,
+  type EventsClient,
+  mcpTenantId,
+  recordEvent,
+} from '@ocmgr/events';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { directContext } from '../src/context.js';
+import { get_delivery_attempt, list_delivery_attempts } from '../src/tools/events.js';
+
+const day = new Date();
+day.setUTCHours(12, 0, 0, 0);
+const time = (seconds: number) => new Date(+day + seconds * 1000);
+const remoteAttempt = (i: number, destinationId = 'webhook-1'): AttemptView => ({
+  id: `outpost-${i}`,
+  destinationId,
+  eventId: `event-${i}`,
+  topic: null,
+  status: 'failed',
+  time: time(2 * i).toISOString(),
+  code: '503',
+  attemptNumber: 1,
+  manual: false,
+});
+
+describe.skipIf(databaseUrl() === null)('combined delivery history', () => {
+  let t: TestDatabase;
+  let workspaceId: string;
+  let routineId: string;
+  const actor = { type: 'user' as const, id: 'history-reader' };
+  beforeAll(async () => {
+    vi.stubEnv('OCMGR_MASTER_KEYS', `test:${Buffer.alloc(32, 7).toString('base64')}`);
+    t = await freshDatabase();
+    workspaceId = await seedWorkspace(t.system);
+    await t.db.tenant(workspaceId, async (tx) => {
+      const { destination } = await createRoutine(
+        tx,
+        {
+          type: 'claude_routine',
+          topics: ['member.created'],
+          config: { url: 'https://api.anthropic.com/v1/claude_code/routines/trig_TEST/fire' },
+          credentials: { token: 'test-routine-token' },
+        },
+        actor,
+      );
+      routineId = destination.id;
+      for (let i = 0; i < 33; i++) {
+        await tx.insert(schema.routineDeliveries).values({
+          id: `rd_history_${i}`,
+          destinationId: routineId,
+          eventId: `event-${i}`,
+          status: i === 0 ? 'success' : 'failed',
+          attempts: 1,
+          createdAt: time(100 - i),
+          lastAttemptAt: time(3 * i),
+          finishedAt: time(3 * i + 1),
+        });
+      }
+    });
+  });
+  afterAll(async () => {
+    await t?.close();
+    vi.unstubAllEnvs();
+  });
+  const context = (client?: EventsClient, adminEnabled = true, ws = workspaceId) => ({
+    ...directContext({ db: t.db, workspaceId: ws, actor, writeEnabled: false, adminEnabled }),
+    eventsClient: () => client ?? null,
+  });
+  const remoteRows = Array.from({ length: 25 }, (_, i) => remoteAttempt(24 - i));
+  const client = (rows = remoteRows) => {
+    const attempts = vi.fn(async (_tenant: string, query: AttemptQuery) => {
+      const selected = rows.filter(
+        (r) =>
+          (!query.eventId || r.eventId === query.eventId) &&
+          (!query.status || r.status === query.status),
+      );
+      const start = Number(query.cursor ?? 0);
+      return {
+        attempts: selected.slice(start, start + 20),
+        ...(selected.length > start + 20 ? { nextCursor: String(start + 20) } : {}),
+      };
+    });
+    return { attempts } as Pick<EventsClient, 'attempts'> as EventsClient;
+  };
+  it.each([false, true])(
+    'pages every local attempt with Outpost configured=%s, newest first without duplicates',
+    async (configured) => {
+      const ctx = context(configured ? client() : undefined);
+      const rows: AttemptView[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = await list_delivery_attempts.handler(ctx, { cursor });
+        expect(page.attempts.length).toBeLessThanOrEqual(20);
+        rows.push(...page.attempts);
+        cursor = page.nextCursor;
+        expect(++pages).toBeLessThan(6);
+      } while (cursor);
+      expect(rows).toHaveLength(configured ? 58 : 33);
+      expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length);
+      expect(rows.map((r) => r.time)).toEqual(
+        rows
+          .map((r) => r.time)
+          .sort()
+          .reverse(),
+      );
+      expect(rows.filter((r) => r.destinationId === routineId)).toHaveLength(33);
+    },
+  );
+  it('filters both sources by event and status, works with no delivery service, and isolates workspaces', async () => {
+    for (const remote of [undefined, client()]) {
+      const ctx = context(remote, false);
+      const event = await list_delivery_attempts.handler(ctx, {
+        eventId: 'event-1',
+        status: 'failed',
+      });
+      expect(event.attempts.map((r) => r.id).sort()).toEqual(
+        remote ? ['outpost-1', 'rd_history_1'] : ['rd_history_1'],
+      );
+      const success = await list_delivery_attempts.handler(ctx, { status: 'success' });
+      expect(success.attempts.map((r) => r.id)).toEqual(['rd_history_0']);
+    }
+    const other = await seedWorkspace(t.system);
+    expect(await list_delivery_attempts.handler(context(undefined, true, other), {})).toEqual({
+      attempts: [],
+    });
+  });
+  it('keeps the subscriber principal tenant and hides other subscribers on the workspace log', async () => {
+    const foreign = remoteAttempt(30, 'sub_foreign');
+    const remote = client([foreign, ...remoteRows]);
+    const unowned = await list_delivery_attempts.handler(context(remote, false), {});
+    expect(unowned.attempts.some((r) => r.destinationId === 'sub_foreign')).toBe(false);
+    await t.db.tenant(workspaceId, (tx) =>
+      tx.insert(schema.mcpSubscriptions).values({
+        id: 'sub_own',
+        principal: `user:${actor.id}`,
+        eventName: 'member.created',
+        arguments: {},
+        callbackHash: 'test',
+        expiresAt: new Date(Date.now() + 86400_000),
+      }),
+    );
+    const own = remoteAttempt(40, 'sub_own');
+    const tenant = mcpTenantId(workspaceId, `user:${actor.id}`);
+    const attempts = vi.fn(async (id: string) => ({ attempts: id === tenant ? [own] : [foreign] }));
+    const ctx = context({ attempts } as unknown as EventsClient, false);
+    const page = await list_delivery_attempts.handler(ctx, {});
+    expect(page.attempts).toContainEqual(own);
+    expect(page.attempts.some((r) => r.destinationId === routineId)).toBe(true);
+    expect(page.attempts).not.toContainEqual(foreign);
+    expect(attempts).toHaveBeenCalledWith(tenant, expect.anything());
+    await expect(
+      list_delivery_attempts.handler(ctx, { destinationId: 'sub_foreign' }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+  it('scopes principal-tenant history to the acting client, including across a filtered page', async () => {
+    const ws = await seedWorkspace(t.system);
+    const calendar = remoteAttempt(90, 'sub_calendar');
+    const chat = remoteAttempt(91, 'sub_chat');
+    const rows = [calendar, chat];
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.mcpSubscriptions).values(
+        ['calendar', 'chat'].map((name) => ({
+          id: `sub_${name}`,
+          principal: `user:${actor.id}`,
+          clientId: `oauth:${name}`,
+          eventName: 'member.created',
+          arguments: {},
+          callbackHash: 'fixture',
+          expiresAt: time(100),
+        })),
+      ),
+    );
+    const remote = {
+      attempts: vi.fn(async (_tenant: string, query: AttemptQuery) =>
+        query.destinationId
+          ? { attempts: rows.filter((r) => r.destinationId === query.destinationId) }
+          : query.cursor
+            ? { attempts: [chat] }
+            : { attempts: [calendar], nextCursor: 'next' },
+      ),
+      attempt: vi.fn(async (_tenant: string, id: string) => rows.find((r) => r.id === id)),
+    } as unknown as EventsClient;
+    const ctx = { ...context(remote, false, ws), actor: { ...actor, clientId: 'oauth:chat' } };
+    const first = await list_delivery_attempts.handler(ctx, {});
+    expect(first.attempts).toEqual([]);
+    expect(first.nextCursor).toBeDefined();
+    expect(
+      (await list_delivery_attempts.handler(ctx, { cursor: first.nextCursor })).attempts,
+    ).toEqual([chat]);
+    expect(
+      (await list_delivery_attempts.handler(ctx, { destinationId: chat.destinationId })).attempts,
+    ).toEqual([chat]);
+    expect(await get_delivery_attempt.handler(ctx, { id: chat.id })).toEqual(chat);
+    await expect(
+      list_delivery_attempts.handler(ctx, { destinationId: calendar.destinationId }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    for (const destinationId of [undefined, calendar.destinationId, chat.destinationId])
+      await expect(
+        get_delivery_attempt.handler(ctx, { id: calendar.id, destinationId }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const browser = { ...context(remote, false, ws), surface: 'web' as const };
+    for (const viewer of [browser, context(remote, true, ws)]) {
+      expect(
+        (await list_delivery_attempts.handler(viewer, { destinationId: calendar.destinationId }))
+          .attempts,
+      ).toEqual([calendar]);
+      expect(
+        await get_delivery_attempt.handler(viewer, {
+          id: calendar.id,
+          destinationId: calendar.destinationId,
+        }),
+      ).toEqual(calendar);
+    }
+  });
+  it('rejects malformed combined cursors without passing them to a provider', async () => {
+    await expect(
+      list_delivery_attempts.handler(context(client()), { cursor: 'history1:invalid' }),
+    ).rejects.toThrow('Invalid delivery history cursor');
+  });
+  it('keeps routine topics and inclusive since filters through list and detail', async () => {
+    const event = await t.db.tenant(workspaceId, (tx) =>
+      recordEvent(tx, {
+        topic: 'member.updated',
+        data: { member_id: crypto.randomUUID(), changed: ['name'] },
+      }),
+    );
+    await t.db.tenant(workspaceId, (tx) =>
+      tx.insert(schema.routineDeliveries).values({
+        id: 'rd_native_topic',
+        destinationId: routineId,
+        eventId: event.id,
+        status: 'success',
+        createdAt: time(200),
+        lastAttemptAt: time(200),
+      }),
+    );
+    for (const destinationId of [undefined, routineId]) {
+      const page = await list_delivery_attempts.handler(context(), {
+        destinationId,
+        since: time(200).toISOString(),
+      });
+      expect(page.attempts).toMatchObject([
+        { id: 'rd_native_topic', eventId: event.id, topic: 'member.updated' },
+      ]);
+      expect(page.attempts).toHaveLength(1);
+      expect(
+        (
+          await list_delivery_attempts.handler(context(), {
+            destinationId,
+            since: time(201).toISOString(),
+          })
+        ).attempts,
+      ).toEqual([]);
+    }
+    expect(await get_delivery_attempt.handler(context(), { id: 'rd_native_topic' })).toMatchObject({
+      topic: 'member.updated',
+      eventId: event.id,
+    });
+  });
+});

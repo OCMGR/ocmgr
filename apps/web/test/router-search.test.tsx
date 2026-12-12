@@ -1,0 +1,104 @@
+/**
+ * Search parameters a route's validator refuses must never reach its
+ * screen. TanStack Router lays validated search over the raw query string,
+ * so omission alone is not enough. Numeric values reaching text controls
+ * would break `.trim()` or `.split()`; invalid score floors would cause a
+ * 400 from the queue.
+ */
+import { screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { mountAt } from './render.js';
+import { recorded, reset } from './server.js';
+
+beforeEach(reset);
+
+const sent = (path: string) =>
+  recorded.find((r) => r.path === path && (path !== '/v1/members' || r.search.has('include')))
+    ?.search;
+
+describe('/members', () => {
+  it('reads ?q=404 as the text 404 rather than crashing the search box', async () => {
+    mountAt('/members?q=404');
+    expect(await screen.findByRole('searchbox', { name: 'Search members' })).toHaveValue('404');
+    await waitFor(() => expect(sent('/v1/members')?.get('query')).toBe('404'));
+  });
+
+  it('drops an activity window Date cannot hold and a sort it does not know', async () => {
+    // `?seen=1e9` exceeds the range of `Date`, so `toISOString` would throw.
+    mountAt('/members?seen=1e9&sort=bogus&tag=%5B1%5D');
+    await waitFor(() => expect(sent('/v1/members')).toBeDefined());
+    const search = sent('/v1/members');
+    expect(search?.has('seen_since')).toBe(false);
+    expect(search?.has('tags')).toBe(false);
+    expect(search?.get('sort')).toBe('most_active');
+    // Nothing kept narrows the list, so it is not offered as a segment.
+    expect(screen.queryByRole('button', { name: 'Save as segment' })).toBeNull();
+  });
+});
+
+describe('/review', () => {
+  it('opens the open queue on its first pair when the link names a bogus status, floor and item', async () => {
+    mountAt('/review?status=bogus&min=5&item=%5B1%5D');
+    await screen.findByText('Priya Raghunathan ↔ priyar');
+    const search = sent('/v1/review');
+    expect(search?.get('status')).toBe('open');
+    expect(search?.has('min_score')).toBe(false);
+    expect(screen.queryByText(/The item you followed is not in this queue/)).toBeNull();
+  });
+
+  it('still keeps a real floor and a real item', async () => {
+    mountAt('/review?status=open&min=0.5&item=rev-3');
+    await waitFor(() => expect(sent('/v1/review')?.get('min_score')).toBe('0.5'));
+  });
+});
+
+describe('/settings', () => {
+  it('draws the routing form when the hand-off carries values of the wrong type', async () => {
+    // `?uncarried=5` must not reach `.split(',')` as a number.
+    mountAt('/settings?section=routing&rule=new&uncarried=5&source=%5B%5D&tone=bogus');
+    expect(await screen.findByLabelText('Name')).toBeVisible();
+    expect(screen.queryByText(/Not carried into this rule:/)).toBeNull();
+    // A tone the router refused is not carried as a condition.
+    expect(screen.queryByLabelText('Tone')).toBeNull();
+  });
+});
+
+/*
+ * Numeric-looking title text must remain searchable, just as it is on
+ * Members: `?title=404` means the text "404".
+ */
+describe('numeric text on the routes that read text', () => {
+  it('/activity?title=404 searches the title "404" and keeps a numeric tag', async () => {
+    mountAt('/activity?title=404&tag=2024');
+    await waitFor(() => expect(sent('/v1/activity')?.get('title')).toBe('404'));
+    expect(sent('/v1/activity')?.get('tags')).toBe('2024');
+  });
+
+  /*
+   * Keep numeric-looking search text verbatim: JSON parsing would turn
+   * `1.0` into `1`, `1e3` into `1000`, and lose digits in long numbers.
+   */
+  it('keeps numeric-looking text exactly as typed', async () => {
+    mountAt('/activity?title=1e3&tag=1.0');
+    await waitFor(() => expect(sent('/v1/activity')?.get('title')).toBe('1e3'));
+    expect(sent('/v1/activity')?.get('tags')).toBe('1.0');
+  });
+
+  it('keeps every digit of a long numeric search', async () => {
+    mountAt('/members?q=12345678901234567890');
+    await waitFor(() => expect(sent('/v1/members')?.get('query')).toBe('12345678901234567890'));
+  });
+
+  it('/organisations keeps ?q=404 and a whole floor', async () => {
+    mountAt('/organisations?q=404&min=3');
+    await waitFor(() => expect(sent('/v1/organisations')).toBeDefined());
+    expect(sent('/v1/organisations')?.get('query')).toBe('404');
+    expect(sent('/v1/organisations')?.get('min_members')).toBe('3');
+  });
+
+  it('/organisations drops ?min=2.5 rather than sending a floor the API refuses', async () => {
+    mountAt('/organisations?min=2.5');
+    await waitFor(() => expect(sent('/v1/organisations')).toBeDefined());
+    expect(sent('/v1/organisations')?.get('min_members')).toBe('2');
+  });
+});

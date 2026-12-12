@@ -1,0 +1,2 @@
+ALTER TABLE "judgments" ADD COLUMN "requested_model" text;--> statement-breakpoint
+CREATE INDEX "judgments_newest_idx" ON "judgments" USING btree ("workspace_id","provider","question","created_at" DESC NULLS LAST);

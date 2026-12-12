@@ -1,0 +1,269 @@
+{
+  "version": "16.0.0",
+  "kinds": {
+    "github": {
+      "name": "GitHub",
+      "slug": "github",
+      "fallback": "code",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "slack": {
+      "name": "Slack",
+      "slug": "slack",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "slack-export": {
+      "name": "Slack export",
+      "slug": "slack",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "discourse": {
+      "name": "Discourse",
+      "slug": "discourse",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "vanilla": {
+      "name": "Vanilla",
+      "slug": null,
+      "fallback": "community",
+      "reason": "No matching community-platform brand selected; do not substitute a similarly named product."
+    },
+    "bevy": {
+      "name": "Bevy",
+      "slug": null,
+      "fallback": "community",
+      "reason": "No matching community-platform brand selected; do not substitute a similarly named product."
+    },
+    "gainsight-cc": {
+      "name": "Gainsight Customer Communities",
+      "slug": null,
+      "fallback": "community",
+      "reason": "No matching community-platform brand selected; do not substitute a similarly named product."
+    },
+    "gradual": {
+      "name": "Gradual",
+      "slug": null,
+      "fallback": "community",
+      "reason": "No matching community-platform brand selected; do not substitute a similarly named product."
+    },
+    "bettermode": {
+      "name": "Bettermode",
+      "slug": null,
+      "fallback": "community",
+      "reason": "No matching community-platform brand selected; do not substitute a similarly named product."
+    },
+    "circle": {
+      "name": "Circle",
+      "slug": null,
+      "fallback": "community",
+      "reason": "No matching community-platform brand selected; do not substitute a similarly named product."
+    },
+    "flarum": {
+      "name": "Flarum",
+      "slug": "flarum",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "verint": {
+      "name": "Verint",
+      "slug": null,
+      "fallback": "community",
+      "reason": "No matching community-platform brand selected; do not substitute a similarly named product."
+    },
+    "dev": {
+      "name": "DEV",
+      "slug": "devdotto",
+      "fallback": "code",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "stackoverflow": {
+      "name": "Stack Overflow",
+      "slug": "stackoverflow",
+      "fallback": "code",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "meetup": {
+      "name": "Meetup",
+      "slug": "meetup",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "luma": {
+      "name": "Luma",
+      "slug": null,
+      "fallback": "community",
+      "reason": "No matching community-platform brand selected; do not substitute a similarly named product."
+    },
+    "discord": {
+      "name": "Discord",
+      "slug": "discord",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "enrichment": {
+      "name": "Enrichment",
+      "slug": null,
+      "fallback": "enrichment",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "generic": {
+      "name": "Push API",
+      "slug": null,
+      "fallback": "webhook",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "commonroom": {
+      "name": "Common Room migration",
+      "slug": null,
+      "fallback": "migration",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "csv": {
+      "name": "CSV import",
+      "slug": null,
+      "fallback": "file",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "piece:hubspot": {
+      "name": "HubSpot",
+      "slug": "hubspot",
+      "fallback": "database",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:reddit": {
+      "name": "Reddit",
+      "slug": "reddit",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:posthog": {
+      "name": "PostHog",
+      "slug": "posthog",
+      "fallback": "database",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:zoom": {
+      "name": "Zoom",
+      "slug": "zoom",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:calendly": {
+      "name": "Calendly",
+      "slug": "calendly",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:youtube": {
+      "name": "YouTube",
+      "slug": "youtube",
+      "fallback": "community",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:typeform": {
+      "name": "Typeform",
+      "slug": "typeform",
+      "fallback": "file",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:salesforce": {
+      "name": "Salesforce",
+      "slug": "salesforce",
+      "fallback": "database",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:snowflake": {
+      "name": "Snowflake",
+      "slug": "snowflake",
+      "fallback": "database",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:postgres": {
+      "name": "Postgres",
+      "slug": "postgresql",
+      "fallback": "database",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:s3": {
+      "name": "S3",
+      "slug": "amazons3",
+      "fallback": "database",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "piece:google-sheets": {
+      "name": "Google Sheets",
+      "slug": "googlesheets",
+      "fallback": "file",
+      "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
+    },
+    "fixture-slack": {
+      "name": "Fixture slack",
+      "slug": null,
+      "fallback": "fixture",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "fixture-discourse": {
+      "name": "Fixture discourse",
+      "slug": null,
+      "fallback": "fixture",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "fixture-github": {
+      "name": "Fixture github",
+      "slug": null,
+      "fallback": "fixture",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "fixture-csv": {
+      "name": "Fixture csv",
+      "slug": null,
+      "fallback": "fixture",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "fixture-slack-2": {
+      "name": "Fixture slack 2",
+      "slug": null,
+      "fallback": "fixture",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "fixture-discourse-2": {
+      "name": "Fixture discourse 2",
+      "slug": null,
+      "fallback": "fixture",
+      "reason": "Generic, migration or synthetic source; deliberately unbranded."
+    },
+    "amplitude": {
+      "name": "Amplitude",
+      "slug": null,
+      "fallback": "database",
+      "reason": "Product analytics destination; use the neutral data glyph."
+    },
+    "segment": {
+      "name": "Segment",
+      "slug": null,
+      "fallback": "database",
+      "reason": "Product analytics destination; use the neutral data glyph."
+    },
+    "mixpanel": {
+      "name": "Mixpanel",
+      "slug": null,
+      "fallback": "database",
+      "reason": "Product analytics destination; use the neutral data glyph."
+    },
+    "posthog-analytics": {
+      "name": "PostHog Analytics",
+      "slug": null,
+      "fallback": "database",
+      "reason": "Product analytics destination; use the neutral data glyph."
+    },
+    "bigquery": {
+      "name": "BigQuery",
+      "slug": null,
+      "fallback": "database",
+      "reason": "Reviewed warehouse adapter; deliberate database glyph."
+    }
+  }
+}

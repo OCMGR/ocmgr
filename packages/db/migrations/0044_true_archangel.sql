@@ -1,0 +1,2 @@
+ALTER TABLE "audit_events" ADD COLUMN "group_id" uuid;--> statement-breakpoint
+CREATE INDEX "audit_events_group_idx" ON "audit_events" USING btree ("workspace_id","group_id") WHERE group_id is not null;

@@ -1,0 +1,29 @@
+{
+  "name": "@ocmgr/connector-luma",
+  "version": "0.0.0",
+  "description": "Native Luma calendar events and guests connector",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/connector-http": "workspace:*",
+    "zod": "4.6.6",
+    "@ocmgr/egress": "workspace:*"
+  }
+}

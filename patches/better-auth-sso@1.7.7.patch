@@ -1,0 +1,296 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -357,7 +357,7 @@
+ 	const { issuer, existingConfig, timeout = DEFAULT_DISCOVERY_TIMEOUT } = params;
+ 	const discoveryUrl = params.discoveryEndpoint || existingConfig?.discoveryEndpoint || computeDiscoveryUrl(issuer);
+ 	validateDiscoveryUrl(discoveryUrl, params.isTrustedOrigin);
+-	const discoveryDoc = await fetchDiscoveryDocument(discoveryUrl, timeout, params.isTrustedOrigin);
++	const discoveryDoc = await fetchDiscoveryDocument(discoveryUrl, timeout, params.isTrustedOrigin, params.oidcFetch);
+ 	validateDiscoveryDocument(discoveryDoc, issuer);
+ 	const normalizedDoc = normalizeDiscoveryUrls(discoveryDoc, issuer, params.isTrustedOrigin);
+ 	const tokenEndpointAuth = selectTokenEndpointAuthMethod(normalizedDoc, existingConfig?.tokenEndpointAuthentication);
+@@ -540,12 +540,13 @@
+ * checks and redirect handling stay consistent across discovery, token, and
+ * userinfo calls.
+ */
+-async function fetchOIDCEndpoint(name, endpoint, options, isTrustedOrigin) {
++async function fetchOIDCEndpoint(name, endpoint, options, isTrustedOrigin, oidcFetch) {
+ 	await assertOIDCEndpointAllowed(name, endpoint, isTrustedOrigin);
+ 	let redirectLocation = null;
+ 	const { onError, ...fetchOptions } = options;
+ 	const response = await betterFetch(endpoint, {
+ 		...fetchOptions,
++		customFetchImpl: oidcFetch,
+ 		redirect: "manual",
+ 		onError: async (context) => {
+ 			if (isHttpRedirectStatus(context.response.status)) redirectLocation = context.response.headers.get("location");
+@@ -559,9 +560,9 @@
+ * Native-fetch variant for libraries that require a `fetch` implementation,
+ * such as jose's remote JWKS loader.
+ */
+-async function fetchOIDCEndpointResponse(name, endpoint, init, isTrustedOrigin) {
++async function fetchOIDCEndpointResponse(name, endpoint, init, isTrustedOrigin, oidcFetch) {
+ 	await assertOIDCEndpointAllowed(name, endpoint, isTrustedOrigin);
+-	const response = await fetch(endpoint, {
++	const response = await (oidcFetch ?? fetch)(endpoint, {
+ 		...init,
+ 		redirect: "manual"
+ 	});
+@@ -576,8 +577,8 @@
+ * Validate an OIDC ID token using the same endpoint fetch policy as the rest of
+ * the SSO OIDC flow.
+ */
+-async function validateOIDCIdToken(token, jwksEndpoint, options, isTrustedOrigin) {
+-	const verified = await jwtVerify(token, createRemoteJWKSet(new URL(jwksEndpoint), { [customFetch]: (url, init) => fetchOIDCEndpointResponse("jwksEndpoint", url, init, isTrustedOrigin) }), {
++async function validateOIDCIdToken(token, jwksEndpoint, options, isTrustedOrigin, oidcFetch) {
++	const verified = await jwtVerify(token, createRemoteJWKSet(new URL(jwksEndpoint), { [customFetch]: (url, init) => fetchOIDCEndpointResponse("jwksEndpoint", url, init, isTrustedOrigin, oidcFetch) }), {
+ 		audience: options.audience,
+ 		issuer: options.issuer
+ 	});
+@@ -592,12 +593,12 @@
+ * @returns The parsed discovery document
+ * @throws DiscoveryError on network errors, timeouts, or invalid responses
+ */
+-async function fetchDiscoveryDocument(url, timeout = DEFAULT_DISCOVERY_TIMEOUT, isTrustedOrigin = () => false) {
++async function fetchDiscoveryDocument(url, timeout = DEFAULT_DISCOVERY_TIMEOUT, isTrustedOrigin = () => false, oidcFetch) {
+ 	try {
+ 		const response = await fetchOIDCEndpoint("discoveryEndpoint", url, {
+ 			method: "GET",
+ 			timeout
+-		}, isTrustedOrigin);
++		}, isTrustedOrigin, oidcFetch);
+ 		if (response.error) {
+ 			const { status } = response.error;
+ 			if (status === 404) throw new DiscoveryError("discovery_not_found", "Discovery endpoint not found", {
+@@ -765,12 +766,13 @@
+ * endpoints, and merges the hydrated fields back into the config.
+ * Throws if discovery fails.
+ */
+-async function ensureRuntimeDiscovery(config, issuer, isTrustedOrigin) {
++async function ensureRuntimeDiscovery(config, issuer, isTrustedOrigin, oidcFetch) {
+ 	let resolved = config;
+ 	if (needsRuntimeDiscovery(config)) {
+ 		const hydrated = await discoverOIDCConfig({
+ 			issuer,
+ 			existingConfig: config,
++			oidcFetch,
+ 			isTrustedOrigin
+ 		});
+ 		resolved = {
+@@ -1470,6 +1472,10 @@
+ 	const response = getResponseNode(parsed);
+ 	const assertion = getAssertionNode(parsed, response);
+ 	validateAudienceRestrictions(assertion, expectedAudiences);
++	if (response?.["@_InResponseTo"] && !getBearerSubjectConfirmationData(assertion).some((data) =>
++		data["@_InResponseTo"] === response["@_InResponseTo"] && expectedRecipients.has(data["@_Recipient"]) &&
++		Date.parse(data["@_NotOnOrAfter"]) + (options.clockSkew ?? 3e5) > Date.now()))
++		throw new APIError("BAD_REQUEST", { message: "No current bearer confirmation for this AuthnRequest" });
+ 	validateBearerRecipient(assertion, expectedRecipients);
+ 	validateResponseDestination(response, expectedRecipients);
+ }
+@@ -1517,6 +1523,8 @@
+ 			});
+ 			throw c.redirect(errorRedirectUrl(ctx.redirectUrl, "invalid_saml_response", "Unknown or expired request ID"));
+ 		}
++		if (!storedRequest.relayState || c.body.RelayState !== storedRequest.relayState)
++			throw c.redirect(errorRedirectUrl(ctx.redirectUrl, "invalid_state", "SAML request state mismatch"));
+ 		if (storedRequest.providerId !== ctx.providerId) {
+ 			c.context.logger.error("SAML InResponseTo validation failed: provider mismatch", {
+ 				inResponseTo,
+@@ -2628,7 +2636,7 @@
+ };
+ //#endregion
+ //#region src/saml-state.ts
+-async function generateRelayState(c, link, providerReference) {
++async function generateRelayState(c, link, providerReference, ttl) {
+ 	const callbackURL = c.body.callbackURL;
+ 	if (!callbackURL) throw new APIError("BAD_REQUEST", { message: "callbackURL is required" });
+ 	const stateData = {
+@@ -2640,12 +2648,12 @@
+ 		/**
+ 		* This is the actual expiry time of the state
+ 		*/
+-		expiresAt: Date.now() + 600 * 1e3,
++		expiresAt: Date.now() + ttl,
+ 		requestSignUp: c.body.requestSignUp,
+ 		serverContext: providerReference ? { [SSO_PROVIDER_STATE_KEY]: providerReference } : void 0
+ 	};
+ 	try {
+-		return generateGenericState(c, stateData, { cookieName: "relay_state" });
++		return generateGenericState(c, stateData, { cookieName: "relay_state", ttl });
+ 	} catch (error) {
+ 		c.context.logger.error("Failed to create verification for relay state", error);
+ 		throw new APIError("INTERNAL_SERVER_ERROR", {
+@@ -2661,11 +2669,7 @@
+ 	try {
+ 		parsedData = await parseGenericState(c, state, {
+ 			cookieName: "relay_state",
+-			/**
+-			* SAML ACS receives a POST from the IdP, which is typically cross-origin.
+-			* SameSite=Lax (default) cookies are not sent on cross-site POST requests.
+-			*/
+-			skipStateCookieCheck: true
++			skipStateCookieCheck: false
+ 		});
+ 	} catch (error) {
+ 		c.context.logger.error("Failed to parse relay state", error);
+@@ -2887,6 +2891,7 @@
+ 			metadata: idp.entityMeta,
+ 			signatureAlgorithm: idp.entitySetting.requestSignatureAlgorithm
+ 		});
++			clockSkew: options?.saml?.clockSkew,
+ 		validateSAMLResponseBinding(samlBindingContent, {
+ 			expectedAudiences,
+ 			expectedRecipients
+@@ -2977,10 +2982,12 @@
+ 		const value = attributes[key];
+ 		return Array.isArray(value) ? value[0] : value;
+ 	};
++	const nameIdNode = new DOMParser().parseFromString(samlBindingContent, "text/xml").getElementsByTagNameNS(SAML_ASSERTION_NAMESPACE, "NameID").item(0);
++	const emailNameId = nameIdNode?.getAttribute("Format") === "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" ? extract.nameID : "";
+ 	const userInfo = {
+ 		...Object.fromEntries(Object.entries(mapping.extraFields || {}).map(([key, value]) => [key, attributes[value]])),
+ 		id: extract.nameID,
+-		email: (attr(mapping.email || "email") || extract.nameID || "").toLowerCase(),
++		email: (attr(mapping.email || "email") || emailNameId || "").toLowerCase(),
+ 		name: [attr(mapping.firstName || "givenName"), attr(mapping.lastName || "surname")].filter(Boolean).join(" ") || attr(mapping.name || "displayName") || extract.nameID,
+ 		emailVerified: options?.trustEmailVerified && mapping.emailVerified ? parseProviderEmailVerified(attr(mapping.emailVerified)) : false
+ 	};
+@@ -2991,7 +2998,10 @@
+ 			hasNameId: Boolean(userInfo.id),
+ 			hasEmail: Boolean(userInfo.email)
+ 		});
+-		throw new APIError("BAD_REQUEST", { message: "Unable to extract user ID or email from SAML response" });
++		throw ctx.redirect(buildSAMLRedirectUrl(samlErrorRedirectUrl, {
++			error: userInfo.email ? "MISSING_SSO_NAME_ID" : "MISSING_SSO_EMAIL",
++			error_description: "Send an emailAddress NameID or the configured email attribute, and a stable NameID."
++		}));
+ 	}
+ 	const providerUserAttributes = Object.fromEntries(Object.entries(userInfo).filter(([key]) => key !== "id"));
+ 	const providerUser = {
+@@ -3398,6 +3408,7 @@
+ 		if (body.oidcConfig && !body.oidcConfig.skipDiscovery) try {
+ 			hydratedOIDCConfig = await discoverOIDCConfig({
+ 				issuer: body.issuer,
++				oidcFetch: options?.oidcFetch,
+ 				existingConfig: {
+ 					discoveryEndpoint: body.oidcConfig.discoveryEndpoint,
+ 					authorizationEndpoint: body.oidcConfig.authorizationEndpoint,
+@@ -3406,7 +3417,7 @@
+ 					userInfoEndpoint: body.oidcConfig.userInfoEndpoint,
+ 					tokenEndpointAuthentication: body.oidcConfig.tokenEndpointAuthentication
+ 				},
+-				isTrustedOrigin: (url) => ctx.context.isTrustedOrigin(url)
++				isTrustedOrigin: options?.isTrustedOidcEndpoint ?? ((url) => ctx.context.isTrustedOrigin(url))
+ 			});
+ 		} catch (error) {
+ 			if (error instanceof DiscoveryError) throw mapDiscoveryErrorToAPIError(error);
+@@ -3695,7 +3706,7 @@
+ 		if (provider.oidcConfig && body.providerType !== "saml") {
+ 			let config = provider.oidcConfig;
+ 			try {
+-				config = await ensureRuntimeDiscovery(provider.oidcConfig, provider.issuer, (url) => ctx.context.isTrustedOrigin(url));
++				config = await ensureRuntimeDiscovery(provider.oidcConfig, provider.issuer, options?.isTrustedOidcEndpoint ?? ((url) => ctx.context.isTrustedOrigin(url)), options?.oidcFetch);
+ 			} catch (error) {
+ 				if (error instanceof DiscoveryError) throw mapDiscoveryErrorToAPIError(error);
+ 				throw error;
+@@ -3734,14 +3745,16 @@
+ 			if (!parsedSamlConfig) throw new APIError("BAD_REQUEST", { message: "Invalid SAML configuration" });
+ 			if (parsedSamlConfig.authnRequestsSigned && !parsedSamlConfig.spMetadata?.privateKey && !parsedSamlConfig.privateKey) throw new APIError("BAD_REQUEST", { message: "authnRequestsSigned is enabled but no privateKey provided in spMetadata or samlConfig" });
+ 			const providerReference = await computeSSOProviderReference(provider);
+-			const { state: relayState } = await generateRelayState(ctx, void 0, providerReference);
++			const { state: relayState } = await generateRelayState(ctx, void 0, providerReference, options?.saml?.requestTTL ?? 3e5);
+ 			const sp = createSP(parsedSamlConfig, ctx.context.baseURL, provider.providerId, { relayState });
+ 			const idp = createIdP(parsedSamlConfig);
+-			const loginRequest = sp.createLoginRequest(idp, "redirect");
++			const binding = typeof idp.entityMeta.getSingleSignOnService("redirect") === "string" ? "redirect" : "post";
++			const loginRequest = sp.createLoginRequest(idp, binding);
+ 			if (!loginRequest) throw new APIError("BAD_REQUEST", { message: "Invalid SAML request" });
+ 			if (loginRequest.id && options?.saml?.enableInResponseToValidation !== false) {
+ 				const ttl = options?.saml?.requestTTL ?? 3e5;
+ 				const record = {
++					relayState,
+ 					id: loginRequest.id,
+ 					providerId: provider.providerId,
+ 					providerReference,
+@@ -3755,7 +3768,8 @@
+ 				});
+ 			}
+ 			return ctx.json({
+-				url: loginRequest.context,
++				url: binding === "post" ? loginRequest.entityEndpoint : loginRequest.context,
++				...(binding === "post" ? { samlPost: { SAMLRequest: loginRequest.context, RelayState: relayState } } : {}),
+ 				redirect: true
+ 			});
+ 		}
+@@ -3817,7 +3831,7 @@
+ 	let config = provider.oidcConfig;
+ 	if (!config) return redirectOIDCError("invalid_provider", "provider not found");
+ 	try {
+-		config = await ensureRuntimeDiscovery(config, provider.issuer, (url) => ctx.context.isTrustedOrigin(url));
++		config = await ensureRuntimeDiscovery(config, provider.issuer, options?.isTrustedOidcEndpoint ?? ((url) => ctx.context.isTrustedOrigin(url)), options?.oidcFetch);
+ 	} catch (error) {
+ 		if (error instanceof DiscoveryError) return redirectOIDCError("discovery_failed", error.message);
+ 		return redirectOIDCError("discovery_failed", "unexpected_discovery_error");
+@@ -3871,7 +3885,7 @@
+ 			method: "POST",
+ 			body,
+ 			headers
+-		}, (url) => ctx.context.isTrustedOrigin(url));
++		}, options?.isTrustedOidcEndpoint ?? ((url) => ctx.context.isTrustedOrigin(url)), options?.oidcFetch);
+ 		if (error) return redirectOIDCError("invalid_provider", getOIDCErrorDescription(error, "token_response_error"));
+ 		if (!data) throw new Error("Token endpoint returned an empty response");
+ 		return getOAuth2Tokens(data);
+@@ -3896,7 +3910,7 @@
+ 		const verified = await validateOIDCIdToken(tokenResponse.idToken, jwksEndpoint, {
+ 			audience: config.clientId,
+ 			issuer: provider.issuer
+-		}, (url) => ctx.context.isTrustedOrigin(url)).catch((error) => {
++		}, options?.isTrustedOidcEndpoint ?? ((url) => ctx.context.isTrustedOrigin(url)), options?.oidcFetch).catch((error) => {
+ 			if (error instanceof DiscoveryError) return redirectOIDCError("invalid_provider", error.message);
+ 			ctx.context.logger.error(error);
+ 			return null;
+@@ -3907,7 +3921,7 @@
+ 	}
+ 	if (options?.resolveUser && !verifiedIdToken) return redirectOIDCError("invalid_provider", "id_token_required_for_user_resolution");
+ 	if (config.userInfoEndpoint) {
+-		const userInfoResponse = await fetchOIDCEndpoint("userInfoEndpoint", config.userInfoEndpoint, { headers: { Authorization: `Bearer ${tokenResponse.accessToken}` } }, (url) => ctx.context.isTrustedOrigin(url)).catch((e) => {
++		const userInfoResponse = await fetchOIDCEndpoint("userInfoEndpoint", config.userInfoEndpoint, { headers: { Authorization: `Bearer ${tokenResponse.accessToken}` } }, options?.isTrustedOidcEndpoint ?? ((url) => ctx.context.isTrustedOrigin(url)), options?.oidcFetch).catch((e) => {
+ 			if (e instanceof DiscoveryError) return redirectOIDCError("invalid_provider", e.message);
+ 			throw e;
+ 		});
+@@ -4111,7 +4125,7 @@
+ 	if (!provider?.oidcConfig?.allowIdpInitiated) return;
+ 	let config = provider.oidcConfig;
+ 	try {
+-		config = await ensureRuntimeDiscovery(config, provider.issuer, (url) => ctx.context.isTrustedOrigin(url));
++		config = await ensureRuntimeDiscovery(config, provider.issuer, options?.isTrustedOidcEndpoint ?? ((url) => ctx.context.isTrustedOrigin(url)), options?.oidcFetch);
+ 	} catch (error) {
+ 		ctx.context.logger.error("IDP-initiated bounce skipped: OIDC discovery failed", {
+ 			providerId: provider.providerId,
+@@ -4527,7 +4541,7 @@
+ 			}],
+ 			after: [{
+ 				matcher(context) {
+-					return context.path?.startsWith("/callback/") ?? false;
++					return options?.provisionOnSocialCallback !== false && (context.path?.startsWith("/callback/") ?? false);
+ 				},
+ 				handler: createAuthMiddleware(async (ctx) => {
+ 					const newSession = ctx.context.newSession;
+diff --git a/dist/index-sM6JWXeV.d.mts b/dist/index-sM6JWXeV.d.mts
+--- a/dist/index-sM6JWXeV.d.mts
++++ b/dist/index-sM6JWXeV.d.mts
+@@ -318,6 +318,12 @@
+   database: DBTransactionAdapter;
+ }
+ interface SSOOptions {
++  /** Instance transport for every server-side OIDC endpoint. */
++  oidcFetch?: typeof fetch;
++  /** Validates IdP endpoints independently of browser CSRF trust. */
++  isTrustedOidcEndpoint?: (url: string) => boolean;
++  /** Provision only from the configured IdP when false. */
++  provisionOnSocialCallback?: boolean;
+   /**
+    * Resolve a verified provider identity to a Better Auth user.
+    *

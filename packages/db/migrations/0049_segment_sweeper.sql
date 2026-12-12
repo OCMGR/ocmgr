@@ -1,0 +1,41 @@
+-- The third wide read, and the last one this feature needs: which workspaces
+-- have a segment due a re-evaluation (CF-ujbvgysj, ADR 0025).
+--
+-- `segment.sweep` exists for the one case no hook covers — a filter that says
+-- "active in the last 30 days" stops matching somebody at midnight with not a
+-- single row changing anywhere, so there is nothing to react to and the answer
+-- has to be a clock. Until this migration the sweep could only ask the one
+-- workspace `OCMGR_WORKSPACE` names, which is every self-host stack and is not
+-- the hosted instance. There, every relative filter on every workspace but none
+-- was silently never re-evaluated, and nothing in any log said so: the sweep ran
+-- to completion each hour and enqueued nothing.
+--
+-- Same shape as migration 0037's, for the same reason and with the same role.
+-- `segments` carries FORCE ROW LEVEL SECURITY, so the table owner sees zero rows
+-- until it names a tenant — and the tenant is the thing the sweep is trying to
+-- discover.
+--
+--   * Four columns: `workspace_id` (whose), `id`, `evaluated_at` (when it was
+--     last walked, which is the whole question) and `deleted_at`. Not `name`,
+--     not `description`, and above all not `definition` — a saved filter names
+--     a customer's tags, their custom fields and sometimes an email domain, and
+--     none of that is something a cross-tenant read has any business seeing.
+--     The GRANT is column-scoped, so that is enforced by Postgres rather than by
+--     the query we happen to have written today.
+--   * The sweep therefore learns *workspaces*, not segments. Which of a
+--     workspace's segments are actually due — the `definition <> '{}'` half,
+--     which needs the column this role cannot read — is answered by
+--     `staleSegments` inside an ordinary `db.tenant()` transaction, as
+--     `ocmgr_app`, exactly as `events.sweep` publishes from inside one.
+--   * `ocmgr_sweeper` already exists (migration 0037), is NOLOGIN NOBYPASSRLS
+--     NOINHERIT, and is granted to the migrating role WITH INHERIT FALSE. This
+--     adds one table to it and takes nothing away.
+--
+-- `migrations.test.ts` enumerates every permissive policy that widens a read
+-- past one workspace, by name and by role. This is the third entry in that list
+-- and its header calls a third entry a design decision. This is that decision,
+-- written down.
+GRANT SELECT ("workspace_id", "id", "evaluated_at", "deleted_at") ON "segments" TO ocmgr_sweeper;
+--> statement-breakpoint
+CREATE POLICY "segment_sweep" ON "segments"
+  AS PERMISSIVE FOR SELECT TO ocmgr_sweeper USING (true);

@@ -1,0 +1,33 @@
+{
+  "name": "ocmgr-zapier",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Community operations in OCMGR from Zapier",
+  "license": "Apache-2.0",
+  "main": "index.js",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "validate": "zapier-platform validate"
+  },
+  "dependencies": {
+    "zapier-platform-core": "19.1.0"
+  },
+  "devDependencies": {
+    "zapier-platform-cli": "19.1.0"
+  },
+  "overrides": {
+    "form-data": "4.0.6",
+    "adm-zip": "0.6.1",
+    "tmp": "0.2.7",
+    "yeoman-environment": "6.0.1",
+    "simple-git": "4.0.2",
+    "brace-expansion@1": "1.1.21",
+    "brace-expansion@2": "2.1.7",
+    "http-cache-semantics": "4.3.0",
+    "ip-address": "10.7.4",
+    "undici@>=6.0.0 <6.29.1": "6.29.1"
+  }
+}

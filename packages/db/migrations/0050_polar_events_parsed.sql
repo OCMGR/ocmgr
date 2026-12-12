@@ -1,0 +1,1 @@
+ALTER TABLE "polar_events" ADD COLUMN "parsed" boolean DEFAULT true NOT NULL;

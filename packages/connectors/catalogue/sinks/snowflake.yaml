@@ -1,0 +1,395 @@
+# Snowflake: one row per member, MERGE on member_id (ADR 0031).
+#
+# WHAT A WAREHOUSE SINK IS FOR. A CRM row is a person somebody will email; a
+# warehouse row is a join key. So this mapping writes the ids, the labels and
+# the counts a query wants, keyed on `member_id` — never on an address, for the
+# reason every sink shares: an address moves, and a key that moves is not a key.
+#
+# THE PIN. `@activepieces/piece-snowflake@0.3.5`, dependency-free, one release
+# behind the newest. 0.3.6 adds `open@10.2.0`, a desktop-browser launcher whose
+# `is-wsl` reads `/proc/sys/fs/binfmt_misc/WSLInterop` the moment the module
+# loads — and the sandbox's file-system read allow-list refuses that path, so
+# `describe` fails with ERR_ACCESS_DENIED before a single action is reached. The
+# rule that let reviewed dependencies in (ADR 0028 amendment, 2026-09-14) still
+# stands; this one is refused by the sandbox, not by the count. Note the trap:
+# `is-wsl` short-circuits on macOS, so the OCMGR_PIECES_LIVE=1 pins test passed
+# 0.3.6 on a laptop and only the Linux image build saw the failure. The image
+# build is the gate; the laptop run is a rehearsal.
+# The action below is `upsert_row`, which is Snowflake's MERGE INTO — read
+# out of the bundle, whose props are `database`, `schema`, `table`,
+# `match_column` and `table_column_values`. The first three come from the sink's
+# connection; the last two are the request this mapping describes.
+#
+# HOW IT IS CALLED. The host implements the mapped operations through the
+# Snowflake SQL API using DNS-pinned policyFetch. The original SDK is never
+# given credentials. The pin remains catalogue metadata; upsert_row is a
+# reviewed host adapter with bound values and validated qualified identifiers.
+#
+# NO `merge` ACTION, AND THAT IS DELIBERATE. A warehouse row is keyed by ocmgr's
+# member id, so a merge is the survivor's row being written and the loser's
+# ceasing to be written to; the reader joins on the ids it already has, and
+# `GET /v1/members/{old}` still follows the merge. Rewriting the key in the one
+# store whose value is that it is not rewritten would be the wrong trade. The
+# same is true of `postgres.yaml` and `s3.yaml`.
+#
+# ERASURE IS A TOMBSTONE. The redact action writes the same row with every
+# mapped column blank, so the row still says "this member id was known and is
+# now empty". It is not deleted: a reader that saw it vanish could not tell an
+# erasure from a row that never arrived, which is exactly the thing they have to
+# act on.
+id: snowflake
+version: 1
+title: Snowflake members table
+description: >-
+  One row per community member, merged on member_id into a Snowflake table.
+  Erasure blanks the row rather than deleting it, so a reader can act on it.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-snowflake'
+  version: 0.3.5
+  lockfile: sinks/snowflake.lock.json
+  kind: warehouse
+  key_property: member_id
+
+  # The reviewed pin, in the file rather than in a documentation table:
+  # no *ingest* mapping names this package, so `pieces/` has no header to
+  # carry its digest and `installPiece` had nothing to check it against.
+  # Without these three lines `sinkPieceMapping` refuses the mapping
+  # outright — a piece with no digest is a piece with no pin — so a sink
+  # against it could not be created, delivered or put in the image.
+  integrity: sha512-diaSpNzJB9qY5QANW8qBSdvVZHGAiIMlwQl4rgMY8i4BvS47c8a7xv80G1FGWOyaDRBrtZE6qdvWrxH36Mz/hQ==
+  auth_type: CUSTOM_AUTH
+  licence_override:
+    licence: MIT
+    reason: >-
+      Published bundles omit the licence field. Reviewed upstream Activepieces
+      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
+      packages/ee and server/api/src/app/ee.
+      https://github.com/activepieces/activepieces/blob/main/LICENSE
+
+  # PAT authentication is handled by the first-party SQL API adapter.
+  # Legacy username/password vault fields remain stored but are never sent.
+  auth_props:
+    account:
+      value: '{account}'
+    programmaticAccessToken:
+      credential: programmaticAccessToken
+    database:
+      value: '{database}'
+    warehouse:
+      value: '{warehouse}'
+    role:
+      value: '{role}'
+  props:
+    activities_table:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+      default: OCMGR_ACTIVITIES
+    schema:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+      default: PUBLIC
+    table:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+      default: OCMGR_MEMBERS
+    # The organisation sink's table on a connection both subjects share (E-L4,
+    # review of the bug sweep). No default here: unset, an organisation row
+    # goes to OCMGR_ORGANISATIONS, or to `table` when that names something other than
+    # the members default (a connection only an organisation sink uses). A
+    # connection that would send both subjects to one table is refused.
+    organisations_table:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+      required: false
+    account:
+      pattern: '^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*$'
+    database:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+    warehouse:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+    role:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+      default: PUBLIC
+  setup:
+    auth:
+      kind: secret
+    inputs:
+      - name: activities_table
+        kind: string
+        required: false
+        label: Activities table (default ocmgr_activities)
+      - name: schema
+        kind: string
+        required: false
+        label: Target schema (default PUBLIC)
+      - name: table
+        kind: string
+        required: false
+        label: Target table (default OCMGR_MEMBERS)
+      - name: organisations_table
+        kind: string
+        required: false
+        label: Organisations table, for an organisation sink (default OCMGR_ORGANISATIONS)
+      - name: programmaticAccessToken
+        kind: secret
+        required: true
+        label: Programmatic access token
+        description: A role-restricted Snowflake service-user PAT. Passwords and key pairs are not accepted by this connection.
+      - name: account
+        kind: string
+        required: true
+        label: Account identifier
+        description: URL-compatible organisation-account form, e.g. myorg-account1. Use the documented hyphen form for account names containing underscores.
+      - name: database
+        kind: string
+        required: true
+        label: Destination database
+      - name: warehouse
+        kind: string
+        required: true
+        label: Warehouse the MERGE runs on
+      - name: role
+        kind: string
+        required: false
+        label: Role to assume (default PUBLIC)
+    humanSteps:
+      - human_url: https://ocmgr.com/docs/sinks/crm-and-warehouse#snowflake-tables-and-permission-checks
+        what_to_say: Prepare separate member and organisation tables using the setup SQL, grant a dedicated role access only to those tables, then create a role-restricted service-user PAT. Connection verification checks authentication; verify each destination to check its columns, and use a scratch live check to prove writes.
+    verify:
+      description: >-
+        Check the PAT and SQL context through the Snowflake SQL API without writing data.
+        Then verify the sink to check its target columns; a live check proves write access.
+
+  key_property_hint: >-
+    Create the target table with a MEMBER_ID column (string, unique) and one
+    nullable column per non-key field this mapping writes, plus VERSION (string)
+    and REDACTED (boolean). Erasure writes NULL to mapped non-key columns. Point the connection at
+    its database, schema and table. Sink verification selects the mapped columns
+    with no rows and makes no writes. Use sink live-check to prove write access.
+
+  # Read-only target validation through the same SQL API transport.
+  key_property_check:
+    action: upsert_row
+    path: /
+    body:
+      ocmgr_check: true
+      match_column: '{key_property}'
+      table_column_values:
+        member_id: null
+        name: null
+        handle: null
+        company: null
+        title: null
+        location: null
+        location_city: null
+        location_country: null
+        email: null
+        profile_url: null
+        tags: null
+        segments: null
+        sources: null
+        first_seen: null
+        last_seen: null
+        organisation_name: null
+        organisation_domain: null
+        organisation_github: null
+        activity_90d: null
+        version: null
+        redacted: null
+
+  actions:
+    # The host maps these props to a bound SQL API MERGE.
+    upsert:
+      action: upsert_row
+      path: /
+      body:
+        match_column: '{key_property}'
+        table_column_values: '{fields}'
+
+    redact:
+      action: upsert_row
+      path: /
+      body:
+        match_column: '{key_property}'
+        table_column_values: '{fields}'
+
+fields:
+  - from: /member_id
+    to: member_id
+    when: always
+    note: The match column of the MERGE, and the only column a row cannot be written without.
+  - from: /name
+    to: name
+  - from: /handle
+    to: handle
+  - from: /company
+    to: company
+  - from: /title
+    to: title
+  - from: /location
+    to: location
+  - from: /location_city
+    to: location_city
+  - from: /location_country
+    to: location_country
+  - from: /primary_email
+    to: email
+    note: Personal data; absent unless the workspace has turned it on.
+  - from: /profile_url
+    to: profile_url
+    note: Personal data.
+  - from: /tags
+    to: tags
+    join: ','
+    when: always
+    note: Always, so a member who has lost their last tag has the column cleared.
+  - from: /segments
+    to: segments
+    join: ','
+    when: always
+  - from: /sources
+    to: sources
+    join: ','
+    when: always
+  - from: /first_seen
+    to: first_seen
+  - from: /last_seen
+    to: last_seen
+  - from: /activity_90d
+    to: activity_90d
+  - from: /organisation_name
+    to: organisation_name
+  - from: /organisation_domain
+    to: organisation_domain
+  - from: /organisation_github
+    to: organisation_github
+
+samples:
+  - name: a champion, with personal data allowed
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      company: Acme
+      title: Engineer
+      location: London, United Kingdom
+      location_city: London
+      location_country: United Kingdom
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion, speaker]
+      segments: [Champions]
+      sources: [github, slack]
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      activity_90d: 42
+      organisation_name: Acme
+      organisation_domain: acme.io
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        company: Acme
+        title: Engineer
+        location: London, United Kingdom
+        location_city: London
+        location_country: United Kingdom
+        email: ada@acme.io
+        profile_url: https://github.com/ada
+        tags: champion,speaker
+        segments: Champions
+        sources: github,slack
+        first_seen: '2025-02-01T09:00:00.000Z'
+        last_seen: '2026-09-01T09:00:00.000Z'
+        activity_90d: 42
+        organisation_name: Acme
+        organisation_domain: acme.io
+
+  - name: the same person with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      company: Acme
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion]
+      segments: [Champions]
+      sources: [github]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        company: Acme
+        tags: champion
+        segments: Champions
+        sources: github
+      absent: [email, profile_url]
+
+  - name: somebody who has just entered a segment
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+      name: Grace Hopper
+      tags: []
+      segments: [Champions, Speakers]
+      sources: [discourse]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000011
+        name: Grace Hopper
+        tags: ''
+        segments: Champions,Speakers
+        sources: discourse
+
+  - name: an erasure, which leaves a tombstone row
+    action: redact
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: null
+        handle: null
+        company: null
+        title: null
+        location: null
+        location_city: null
+        location_country: null
+        email: null
+        profile_url: null
+        tags: null
+        segments: null
+        sources: null
+        first_seen: null
+        last_seen: null
+        activity_90d: null
+        organisation_name: null
+        organisation_domain: null
+        organisation_github: null
+
+  # There is no merge action; the survivor's row is written like any other.
+  - name: the survivor of a merge
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      tags: [champion]
+      segments: []
+      sources: [github, slack]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        tags: champion
+        segments: ''
+        sources: github,slack

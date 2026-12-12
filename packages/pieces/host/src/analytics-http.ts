@@ -1,0 +1,145 @@
+/** Fixed errors and bounded bodies: vendor prose and credentials never become diagnostics. */
+import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import type { AnalyticsContext } from './analytics.js';
+import type { SinkOutcome } from './sinks.js';
+export const record = (v: unknown): Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+export const basic = (key: string) => `Basic ${Buffer.from(`${key}:`).toString('base64')}`;
+export type AnalyticsResponse = { status: number; data: unknown; wait: number };
+export async function analyticsRequest(
+  ctx: AnalyticsContext,
+  url: string,
+  authorization: string | undefined,
+  body?: unknown,
+): Promise<AnalyticsResponse> {
+  try {
+    const response = await (ctx.fetch ?? policyFetch)(url, {
+      method: body === undefined ? 'GET' : 'POST',
+      redirect: 'error',
+      signal: ctx.signal
+        ? AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)])
+        : AbortSignal.timeout(30_000),
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(authorization ? { Authorization: authorization } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const now = (ctx.now?.() ?? new Date()).getTime();
+    const retry = response.headers.get('Retry-After');
+    const reset = Number(response.headers.get('X-RateLimit-Reset'));
+    const retrySeconds =
+      retry === null
+        ? 0
+        : Number.isFinite(Number(retry))
+          ? Number(retry)
+          : (Date.parse(retry) - now) / 1000;
+    // Check each rounded deadline before combining them: one malformed header
+    // must not hide a valid cooldown supplied by the other.
+    const wait = Math.max(
+      0,
+      ...[retrySeconds, reset - now / 1000]
+        .map(Math.ceil)
+        .filter((seconds) => Number.isFinite(new Date(now + seconds * 1000).getTime())),
+    );
+    let data: unknown;
+    try {
+      data = await readJsonBounded(response, { maxBytes: 2 * 1024 * 1024, timeoutMs: 30_000 });
+    } catch {
+      data = undefined;
+    }
+    return { status: response.status, data, wait };
+  } catch {
+    return { status: 503, data: undefined, wait: 0 };
+  }
+}
+export function analyticsFailure(
+  vendor: string,
+  result: AnalyticsResponse,
+  ctx?: AnalyticsContext,
+): SinkOutcome {
+  const { status } = result;
+  if (status === 401 || status === 403)
+    return {
+      status: 'retry',
+      paced: true,
+      credentialRefused: true,
+      seconds: 3600,
+      reason: `${vendor} credentials were refused. Repair the connection and run sink verify.`,
+    };
+  if (status === 429 || status >= 500)
+    return {
+      status: 'retry',
+      seconds: Math.max(
+        result.wait,
+        vendor === 'Mixpanel'
+          ? Math.min(60, 2 ** Math.min(6, ctx?.attempt ?? 1)) + 1 + Math.floor(Math.random() * 5)
+          : 60,
+      ),
+      reason: `${vendor} ${status}: retry later`,
+      ...(vendor === 'Mixpanel' ? { retryAfterExact: true as const } : {}),
+      ...(status === 429 ? { paced: true as const, analyticsThrottle: 'project' as const } : {}),
+    };
+  return { status: 'skipped', code: status, reason: `${vendor} request refused (${status})` };
+}
+export const invalid = (vendor: string): SinkOutcome => ({
+  status: 'skipped',
+  code: 400,
+  reason: `${vendor} record failed local validation`,
+});
+export const ok = (id?: string): SinkOutcome => ({
+  status: 'ok',
+  ...(id === undefined ? {} : { farId: id }),
+  response: {},
+});
+export type WireItem = { id: string; body: Record<string, unknown>; valid?: boolean };
+/** Split before sending, then on 413. Preserve result positions and hold unsent
+ * chunks on quota/auth errors. No successful subset is replayed by this helper. */
+export async function sendAnalyticsItems(input: {
+  ctx: AnalyticsContext;
+  vendor: string;
+  items: readonly WireItem[];
+  maxItems: number;
+  maxBytes: number;
+  itemBytes: number;
+  body(items: readonly WireItem[]): unknown;
+  send(body: unknown): Promise<AnalyticsResponse>;
+  results?(response: AnalyticsResponse, items: readonly WireItem[]): SinkOutcome[];
+}): Promise<SinkOutcome[]> {
+  const { items, vendor } = input;
+  if (!items.length) return [];
+  const bad = items.map(
+    (i) => i.valid === false || Buffer.byteLength(JSON.stringify(i.body)) >= input.itemBytes,
+  );
+  if (bad.some(Boolean)) {
+    const good = await sendAnalyticsItems({ ...input, items: items.filter((_, i) => !bad[i]) });
+    let next = 0;
+    return items.map((_, i) => (bad[i] ? invalid(vendor) : (good[next++] as SinkOutcome)));
+  }
+  const body = input.body(items);
+  const split = async () => {
+    if (items.length === 1) return [invalid(vendor)];
+    const mid = Math.min(input.maxItems, Math.ceil(items.length / 2));
+    const first = await sendAnalyticsItems({ ...input, items: items.slice(0, mid) });
+    const hold = first.find(
+      (o) => o.status === 'retry' && (o.analyticsThrottle || o.credentialRefused),
+    );
+    return [
+      ...first,
+      ...(hold
+        ? items.slice(mid).map(() => hold)
+        : await sendAnalyticsItems({ ...input, items: items.slice(mid) })),
+    ];
+  };
+  if (items.length > input.maxItems || Buffer.byteLength(JSON.stringify(body)) >= input.maxBytes)
+    return split();
+  const response = await input.send(body);
+  if (response.status === 413 && items.length > 1) return split();
+  if (input.results) return input.results(response, items);
+  return items.map((i) =>
+    response.status >= 200 && response.status < 300
+      ? ok(i.id)
+      : analyticsFailure(vendor, response, input.ctx),
+  );
+}

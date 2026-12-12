@@ -1,0 +1,2 @@
+ALTER TABLE public.reports FORCE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT, UPDATE ON public.reports TO ocmgr_app;

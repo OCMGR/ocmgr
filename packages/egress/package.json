@@ -1,0 +1,27 @@
+{
+  "name": "@ocmgr/egress",
+  "version": "0.0.0",
+  "description": "Outbound-request policy: reserved-address classification, DNS-pinned dispatchers, and the fetch that refuses private destinations.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "undici": "8.12.2",
+    "@ocmgr/telemetry": "workspace:*"
+  }
+}

@@ -1,0 +1,1 @@
+ALTER TABLE "outbound_events" ADD COLUMN "publish_job_id" uuid;

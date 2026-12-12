@@ -1,0 +1,392 @@
+id: discourse-users-export
+version: 1
+title: Discourse admin user export (user_list CSV)
+source_kind: csv
+docs: packages/connectors/discourse/README.md
+
+description: >-
+  Imports the CSV a Discourse admin gets from Admin → Users → Export, which is
+  the whole member list with addresses, profile fields, Discourse Connect
+  identifiers and group memberships. It is the migration path for a forum whose
+  API key we do not have — or do not want — and it is the only way to reach a
+  Discourse instance that is behind a VPN, since the file is exported by a human
+  and handed over.
+
+provenance: >-
+  Read from Discourse's own source on 2026-09-08, not from a sample file:
+  `app/jobs/regular/export_csv_file.rb` declares the header set as data, in
+  `HEADER_ATTRS_FOR`, and `user_list_header` assembles it. That makes this the
+  rare export whose columns are *pinned by the vendor's code* rather than by a
+  per-workspace column picker, which is why a mapping is worth writing at all
+  (compare `commonroom-export.yaml`, whose in-app export has no fixed header set
+  by design).
+
+  The order is: `user_list` (20 columns) + `user_stats` (7) + `user_profile` (3),
+  then — **only when the forum has Discourse Connect enabled** — `user_sso` (5),
+  then one column per custom user field named `<field name> (custom user field)`,
+  then `group_names`. Two of those blocks are conditional, which is exactly why
+  this mapping is header-driven: a fixed column *order* would break on any forum
+  that has Discourse Connect off, or that has added a profile question.
+
+  Two separators are also from the source, not guessed: `secondary_emails` is
+  `secondary_emails.join(";")` and `group_names` is `groups.map(&:name).join(";")`.
+
+streams:
+  users:
+    kind: identity
+    description: >-
+      The user_list export. One row per member, including staged users and bots
+      — Discourse exports `User.all` with no filter at all.
+
+    # `username` and `trust_level` together are the pair no other export in a
+    # migration carries; `id` alone is too generic to anchor on.
+    detect:
+      columns: [id, username, trust_level, staged, secondary_emails, post_count]
+      min_matches: 3
+      requires_one_of: [username]
+
+    # Discourse's numeric user id is stable across username changes and is what
+    # the API connector keys its identities on too — so a forum ingested both
+    # ways lands on the same external id and the two runs are the same people
+    # rather than two copies of them.
+    external_id:
+      from: [id, username, email]
+      fallback: drop
+
+    dedupe_key: [id, username]
+    unknown_columns: custom
+
+    columns:
+      id:
+        aliases: [id, user_id, User ID]
+        skip: true
+        note: The external id, used as the identity key rather than stored as an observation.
+
+      username:
+        aliases: [username, Username, user_name]
+        field: handle
+        transform: handle
+
+      name:
+        aliases: [name, Name, full_name, Full Name]
+        field: name
+        transform: text
+
+      email:
+        aliases: [email, Email, primary_email, Primary Email]
+        field: email
+        transform: email
+        # ADR 0008: an export is a file somebody handed us, so nothing in it is
+        # verified — not even an address the forum itself confirmed. The API
+        # connector reads the same address with `active` and `staged` beside it
+        # and can say more; a CSV cannot, and must not pretend to.
+        verified: false
+
+      secondary_emails:
+        aliases: [secondary_emails, Secondary Emails, secondary_email]
+        field: email
+        transform: email
+        split: ';'
+        note: >-
+          `secondary_emails.join(";")` in the exporter. Unverified like the
+          primary, and for the same reason.
+
+      title:
+        aliases: [title, Title]
+        field: title
+        transform: text
+
+      created_at:
+        aliases: [created_at, Created At, registered_at]
+        field: joined_at
+        transform: datetime
+        note: >-
+          A real arrival date, unlike a GitHub account birthday:
+          a Discourse account is created *on this forum*, so it is when the
+          person turned up in this community.
+
+      location:
+        aliases: [location, Location]
+        field: location_city
+        transform: location_city
+
+      website:
+        aliases: [website, Website, website_name]
+        field: xref
+        transform: profile_ref
+        note: >-
+          The profile's website slot. `profile_ref` puts a github.com or
+          twitter.com URL into the same namespace the GitHub and Slack
+          connectors use, so the value blocks and scores against them — though
+          ADR 0008 still forbids it linking on its own from a CSV.
+
+      trust_level:
+        aliases: [trust_level, Trust Level, tl]
+        custom_key: discourse_trust_level
+
+      active:
+        aliases: [active, Active]
+        custom_key: discourse_active
+        note: >-
+          Kept as a custom value rather than used to verify the address. The
+          API connector combines it with `staged` to decide `verified`; here
+          ADR 0008 has already decided, so it is reported and not acted on.
+
+      staged:
+        aliases: [staged, Staged]
+        custom_key: discourse_staged
+        note: >-
+          A staged row is an address Discourse harvested from an incoming mail
+          header, not a member. The export includes them with no way to filter,
+          so the value is surfaced for a human to see in the run report.
+
+      admin:
+        aliases: [admin, Admin]
+        custom_key: discourse_admin
+
+      moderator:
+        aliases: [moderator, Moderator]
+        custom_key: discourse_moderator
+
+      approved:
+        aliases: [approved, Approved]
+        custom_key: discourse_approved
+
+      group_names:
+        aliases: [group_names, Group Names, groups, Groups]
+        custom_key: discourse_group
+        label_kind: tag
+        split: ';'
+        note: >-
+          `groups.map(&:name).join(";")`. A forum group is the community's own
+          label for a member, which is precisely ADR 0023's `tag`: it never
+          reaches the matcher, because two people sharing a group is not
+          evidence they are one person.
+
+      external_id:
+        aliases: [external_id, External ID, sso_external_id]
+        custom_key: discourse_connect_external_id
+        note: >-
+          The Discourse Connect (SSO) id — the customer's own identifier for
+          this person. The API connector emits it as an `xref`,
+          `sso-v2:discourse_connect@<estate>:<id>`, with encoded components,
+          so it can bridge the forum to the same subject in the same estate.
+          It is only a custom value here because
+          building that ref needs a named transform, and ADR 0008 stops a CSV
+          `xref` from linking deterministically anyway — so the transform would
+          buy blocking and nothing else. Say so rather than quietly dropping it.
+
+      external_email:
+        aliases: [external_email, External Email]
+        field: email
+        transform: email
+        note: The address the customer's IdP holds for this member.
+
+      external_username:
+        aliases: [external_username, External Username]
+        field: handle
+        transform: handle
+
+      external_name:
+        aliases: [external_name, External Name]
+        field: name
+        transform: text
+
+      external_avatar_url:
+        aliases: [external_avatar_url, External Avatar Url, External Avatar URL]
+        field: avatar_url
+        transform: url
+
+      last_seen_at:
+        aliases: [last_seen_at, Last Seen At]
+        custom_key: discourse_last_seen_at
+      last_posted_at:
+        aliases: [last_posted_at, Last Posted At]
+        custom_key: discourse_last_posted_at
+
+      last_emailed_at:
+        aliases: [last_emailed_at, Last Emailed At]
+        skip: true
+        note: When Discourse last sent this person mail. An operational fact, not an observation.
+
+      suspended_at:
+        aliases: [suspended_at, Suspended At]
+        custom_key: discourse_suspended_at
+      suspended_till:
+        aliases: [suspended_till, Suspended Till, suspended_until]
+        skip: true
+        note: Read with suspended_at; the end date alone says nothing on its own.
+      silenced_till:
+        aliases: [silenced_till, Silenced Till, silenced_until]
+        skip: true
+        note: As suspended_till.
+
+      ip_address:
+        aliases: [ip_address, IP Address, registration_ip_address]
+        skip: true
+        note: >-
+          Deliberately dropped. An IP address is personal data Datum has no
+          use for — nothing in the matcher reads one, there is no observation
+          field for it, and importing it would put it in the erasure surface for
+          no gain.
+
+      topics_entered:
+        aliases: [topics_entered, Topics Entered]
+        skip: true
+        note: A counter, not an observation about who this person is. As below.
+      posts_read_count:
+        aliases: [posts_read_count, Posts Read Count, posts_read]
+        skip: true
+      time_read:
+        aliases: [time_read, Time Read]
+        skip: true
+      topic_count:
+        aliases: [topic_count, Topic Count, topics]
+        skip: true
+      post_count:
+        aliases: [post_count, Post Count, posts]
+        skip: true
+      likes_given:
+        aliases: [likes_given, Likes Given]
+        skip: true
+      likes_received:
+        aliases: [likes_received, Likes Received]
+        skip: true
+      views:
+        aliases: [views, Views, profile_views]
+        skip: true
+        note: Profile page views. A metric of other people's behaviour, not of this member's.
+
+    derived:
+      # Discourse writes one free-text `location` line, and members write
+      # "London, United Kingdom" into it far more often than they write a bare
+      # city. Reading the trailing segment as a country costs nothing when there
+      # is only one segment (the rule yields nothing) and gains a real signal
+      # when there is more.
+      - field: location_country
+        join: [location]
+        transform: location_country
+
+samples:
+  - name: the documented user_list header set, Discourse Connect enabled
+    stream: users
+    row:
+      id: '482'
+      name: 'Ada Lovelace'
+      username: 'ada'
+      email: 'Ada@Example.Test'
+      title: 'Analyst'
+      created_at: '2024-02-03 10:15:00 UTC'
+      last_seen_at: '2026-09-01 08:00:00 UTC'
+      last_posted_at: '2026-08-30 17:04:00 UTC'
+      last_emailed_at: '2026-08-31 06:00:00 UTC'
+      trust_level: '3'
+      approved: 'true'
+      suspended_at: ''
+      suspended_till: ''
+      silenced_till: ''
+      active: 'true'
+      admin: 'false'
+      moderator: 'true'
+      ip_address: '203.0.113.9'
+      staged: 'false'
+      secondary_emails: 'ada.lovelace@work.test;ada@analytical.test'
+      topics_entered: '412'
+      posts_read_count: '9021'
+      time_read: '184000'
+      topic_count: '31'
+      post_count: '288'
+      likes_given: '640'
+      likes_received: '1204'
+      location: 'London, United Kingdom'
+      website: 'https://github.com/adalovelace'
+      views: '77'
+      external_id: 'EMP-4471'
+      external_email: 'a.lovelace@corp.test'
+      external_username: 'alovelace'
+      external_name: 'Ada B. Lovelace'
+      external_avatar_url: 'https://cdn.corp.test/avatars/ada.png'
+      'GitHub username (custom user field)': 'adalovelace'
+      group_names: 'trust_level_3;moderators'
+    expect:
+      externalId: 'id:482'
+      fragments:
+        - { field: handle, value: 'ada' }
+        - { field: name, value: 'Ada Lovelace' }
+        - { field: email, value: 'ada@example.test', verified: false }
+        - { field: email, value: 'ada.lovelace@work.test', verified: false }
+        - { field: email, value: 'ada@analytical.test', verified: false }
+        - { field: email, value: 'a.lovelace@corp.test', verified: false }
+        - { field: title, value: 'Analyst' }
+        - { field: xref, value: 'github:adalovelace' }
+        - { field: location_city, value: 'London' }
+        - { field: location_country, value: 'United Kingdom' }
+        - { field: handle, value: 'alovelace' }
+        - { field: name, value: 'Ada B. Lovelace' }
+        - { field: avatar_url, value: 'https://cdn.corp.test/avatars/ada.png' }
+      custom:
+        discourse_trust_level: '3'
+        discourse_active: 'true'
+        discourse_staged: 'false'
+        discourse_moderator: 'true'
+        discourse_group: 'trust_level_3'
+        discourse_connect_external_id: 'EMP-4471'
+        # A forum's own profile question, which no header set can predict:
+        # `unknown_columns: custom` keeps it instead of dropping it.
+        'GitHub username (custom user field)': 'adalovelace'
+
+  - name: an address is never verified from an export (ADR 0008)
+    stream: users
+    row:
+      id: '77'
+      username: 'grace'
+      email: 'grace@example.test'
+      active: 'true'
+      staged: 'false'
+    expect:
+      externalId: 'id:77'
+      fragments:
+        - { field: email, value: 'grace@example.test', verified: false }
+
+  - name: a Discourse Connect-less export, which is the shorter header set
+    stream: users
+    row:
+      id: '90'
+      name: 'Katherine Johnson'
+      username: 'katherine'
+      email: 'katherine@example.test'
+      created_at: '2025-04-01 09:00:00 UTC'
+      trust_level: '2'
+      staged: 'false'
+      active: 'true'
+      location: 'Hampton, Virginia, United States'
+      website: 'katherine.example.net'
+      group_names: ''
+    expect:
+      externalId: 'id:90'
+      fragments:
+        - { field: handle, value: 'katherine' }
+        - { field: name, value: 'Katherine Johnson' }
+        - { field: joined_at, value: '2025-04-01T09:00:00.000Z' }
+        - { field: location_city, value: 'Hampton' }
+        - { field: location_country, value: 'United States' }
+        # A host core does not recognise is still a real, weaker key: two
+        # members listing the same personal site are worth comparing.
+        - { field: xref, value: 'site:katherine.example.net' }
+      absentFields: [avatar_url]
+
+  - name: a staged row is still imported, and says so
+    stream: users
+    row:
+      id: '150'
+      username: 'mailer_9f21'
+      email: 'someone@partner.test'
+      staged: 'true'
+      active: 'true'
+      trust_level: '0'
+    expect:
+      externalId: 'id:150'
+      fragments:
+        - { field: email, value: 'someone@partner.test', verified: false }
+      custom:
+        discourse_staged: 'true'

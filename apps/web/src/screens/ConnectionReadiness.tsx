@@ -1,0 +1,170 @@
+import { useQuery } from '@tanstack/react-query';
+import { api, unwrap } from '../api/client.js';
+import { Control } from '../ui/primitives.js';
+
+export function useSetupStatus(enabled = true) {
+  return useQuery({
+    queryKey: ['setup-status'],
+    enabled,
+    queryFn: async () => unwrap(await api.GET('/v1/setup')),
+    refetchInterval: 15000,
+  });
+}
+
+export function ConnectionReadiness({
+  id,
+  sink = false,
+  webhook = true,
+  authRepair,
+  actions,
+}: {
+  id: string;
+  sink?: boolean;
+  webhook?: boolean;
+  authRepair?: { action: 'reconnect' | 'replace_token'; href: string } | undefined;
+  actions?:
+    | {
+        settings(): void;
+        verify(): void;
+        runs?(): void;
+        import?(): void;
+        delivery?(): void;
+        webhook?(): void;
+        busy?: boolean;
+      }
+    | undefined;
+}) {
+  const state = useSetupStatus();
+  const connection = state.data?.connections.find((row) => row.id === id);
+  if (state.error)
+    return (
+      <p className="text-fine text-muted">Setup progress could not be checked. Refresh to retry.</p>
+    );
+  if (!connection)
+    return state.isPending ? (
+      <p className="text-fine text-muted">Checking setup progress…</p>
+    ) : null;
+  const heading =
+    connection.auth.configured && connection.lastVerify?.ok
+      ? 'Connection checks'
+      : 'Setup progress';
+  const fileUpload = connection.kind === 'slack-export';
+  const runLabel = (run: typeof connection.lastImport) =>
+    !run
+      ? 'Not tested yet'
+      : run.status === 'succeeded'
+        ? 'Last run succeeded'
+        : run.status === 'failed'
+          ? 'Last run failed'
+          : run.status === 'running'
+            ? 'In progress'
+            : run.status === 'deferred'
+              ? 'Waiting to retry'
+              : run.status;
+  return (
+    <section aria-label={heading} className="rounded-panel border border-rule p-4">
+      <h3 className="mb-3 text-section font-semibold">{heading}</h3>
+      <dl className="flex flex-col gap-2 text-base">
+        <div className="flex justify-between gap-3">
+          <dt>Authorization</dt>
+          <dd>{connection.auth.configured ? 'Configured' : 'Action needed'}</dd>
+        </div>
+        {/* A ZIP upload has no API to check; a CSV's check reads its files. */}
+        {!fileUpload && (
+          <div className="flex justify-between gap-3">
+            <dt>{connection.kind === 'csv' ? 'File check' : 'API access'}</dt>
+            <dd>
+              {!connection.lastVerify
+                ? 'Not checked yet'
+                : connection.lastVerify.ok
+                  ? 'Check passed'
+                  : 'Check failed'}
+            </dd>
+          </div>
+        )}
+        {!sink && (
+          <div className="flex justify-between gap-3">
+            <dt>Import</dt>
+            <dd>{runLabel(connection.lastImport)}</dd>
+          </div>
+        )}
+        {!sink && webhook && (
+          <div className="flex justify-between gap-3">
+            <dt>Webhook processing</dt>
+            <dd>{runLabel(connection.lastDelivery)}</dd>
+          </div>
+        )}
+      </dl>
+      <p className="mt-3 text-fine text-muted">
+        {sink
+          ? 'Verify and send a test record from Destinations to check writing.'
+          : 'An access check does not import data. A successful run can contain no new records; check the imported accounts and activity after sending test data.'}
+      </p>
+      {connection.warnings?.map((warning) => (
+        <p key={warning} className="mt-2 text-fine text-ink">
+          {warning}
+        </p>
+      ))}
+      {connection.missing.length > 0 && (
+        <p className="mt-2 text-fine text-muted">
+          {connection.missing.includes('authorization')
+            ? 'Finish authorization with the provider, then verify access.'
+            : 'Complete the missing setup inputs before testing.'}
+        </p>
+      )}
+      {actions && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {!connection.auth.configured && (
+            <Control type="button" onClick={actions.settings}>
+              Review credentials
+            </Control>
+          )}
+          {connection.auth.configured &&
+            !fileUpload &&
+            connection.lastVerify?.ok !== true &&
+            (authRepair ? (
+              <a href={authRepair.href} className="text-base text-accent-text hover:underline">
+                {authRepair.action === 'reconnect' ? 'Reconnect' : 'Replace token'}
+              </a>
+            ) : (
+              <Control type="button" disabled={actions.busy} onClick={actions.verify}>
+                Check API access
+              </Control>
+            ))}
+          {!sink && connection.lastImport?.status === 'failed' && actions.runs && (
+            <Control type="button" onClick={actions.runs}>
+              Review failed import
+            </Control>
+          )}
+          {!sink &&
+            connection.auth.configured &&
+            connection.lastVerify?.ok === true &&
+            (!connection.lastImport || connection.lastImport.status === 'failed') &&
+            actions.import && (
+              <Control type="button" disabled={actions.busy} onClick={actions.import}>
+                {connection.lastImport ? 'Retry import' : 'Start import'}
+              </Control>
+            )}
+          {!sink && webhook && !connection.lastDelivery && actions.webhook && (
+            <Control type="button" disabled={actions.busy} onClick={actions.webhook}>
+              Configure live delivery
+            </Control>
+          )}
+          {!sink && webhook && connection.lastDelivery?.status === 'failed' && actions.delivery && (
+            <Control type="button" onClick={actions.delivery}>
+              Review failed delivery
+            </Control>
+          )}
+        </div>
+      )}
+      {connection.lastVerify?.ok === false && (
+        <p className="mt-2 text-fine text-muted">{connection.lastVerify.result?.message}</p>
+      )}
+      {connection.lastDelivery?.status === 'failed' && (
+        <p className="mt-2 text-fine text-muted">
+          Inspect the intake log, correct the failure, then replay the delivery.
+        </p>
+      )}
+    </section>
+  );
+}

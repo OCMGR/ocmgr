@@ -1,0 +1,303 @@
+import { proposalFor } from '@ocmgr/connector-catalogue/browser';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { csvMappings, csvMappingsFrom, importCommands, shellQuote } from '../src/csv-import.js';
+import { mountAt } from './render.js';
+
+async function choose(content: string, name = 'contacts.csv') {
+  const file = new File([content], name, { type: 'text/csv' });
+  fireEvent.change(await screen.findByLabelText('Choose a CSV'), { target: { files: [file] } });
+  await waitFor(() => expect(screen.getByText(new RegExp(`${name} ·`))).toBeInTheDocument());
+}
+describe('Import column proposal', () => {
+  it('keeps the import commands visible when the browser denies copying', async () => {
+    const { user } = mountAt('/import');
+    await choose('email,full_name\nada@example.test,Ada\n');
+    await user.click(screen.getByText('Use suggested mapping'));
+    const commandBlock = screen.getByText(/ocmgr connection create/, { selector: 'pre' });
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'));
+    await user.click(screen.getByRole('button', { name: 'Copy commands' }));
+    expect(
+      await screen.findByText('Copy failed. Select the commands and copy them manually.'),
+    ).toBeVisible();
+    expect(commandBlock).toBeVisible();
+  });
+  it('allows a correction before explicit acceptance, and revokes acceptance on another edit', async () => {
+    mountAt('/import');
+    await choose('mail,Full Nme,Employer\nada@example.test,Ada,Acme\n');
+    expect(screen.getByText(/Suggested mapping: commonroom-upload/)).toBeInTheDocument();
+    expect(screen.getByText(/fuzzy ·/)).toBeInTheDocument();
+    expect(screen.queryByText('Copy commands')).not.toBeInTheDocument();
+    expect(screen.getByText('Use suggested mapping')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Map Full Nme'), { target: { value: '' } });
+    // Edited, it is no longer the suggestion.
+    expect(screen.queryByText('Use suggested mapping')).toBeNull();
+    fireEvent.click(screen.getByText('Use this mapping'));
+    expect(screen.getByText('Copy commands')).toBeInTheDocument();
+    const commands = document.querySelector('pre')?.textContent;
+    expect(commands).toContain('ocmgr connection create --kind csv --config');
+    expect(commands).toContain('ocmgr ingest CONNECTION_ID --dry-run --json');
+    expect(commands).toContain('"header":"Full Nme","field":null');
+    expect(commands).not.toContain('pipeline ingest');
+    fireEvent.change(screen.getByLabelText('CSV path on the machine running Datum'), {
+      target: { value: '/data/new.csv' },
+    });
+    expect(screen.queryByText('Copy commands')).not.toBeInTheDocument();
+  });
+  it('parses quoted headers and BOM without splitting a comma inside a name', async () => {
+    mountAt('/import');
+    await choose('\ufeffEmail,"Full, Name",Company\nada@example.test,Ada,Acme\n');
+    expect(screen.getByText('contacts.csv · 3 columns')).toBeInTheDocument();
+    expect(screen.getByLabelText('Map Full, Name')).toHaveValue('full_name');
+  });
+  it('refuses acceptance without a key and can recover through manual field selection', async () => {
+    mountAt('/import');
+    await choose('Full Name,Reference\nAda,ada@example.test\n');
+    expect(screen.getByText('Use suggested mapping')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Catalogue mapping and stream'), {
+      target: { value: 'commonroom-upload/contacts' },
+    });
+    fireEvent.change(screen.getByLabelText('Map Reference'), { target: { value: 'email' } });
+    expect(screen.getByText('Use this mapping')).toBeEnabled();
+  });
+  it('does not accept duplicate assignments', async () => {
+    mountAt('/import');
+    await choose('Email,Full Name,Company\nada@example.test,Ada,Acme\n');
+    fireEvent.change(screen.getByLabelText('Map Full Name'), { target: { value: 'email' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Two headers target the same column');
+    expect(screen.getByText('Use this mapping')).toBeDisabled();
+  });
+  it('quotes generated arguments as shell literals and includes the full saved plan', () => {
+    const proposal = proposalFor(csvMappings, ['mail', 'Full Name']);
+    const path = "/data/O'Brien $(printf unsafe).csv";
+    const commands = importCommands(path, proposal);
+    expect(commands[0]).toContain("O'\\''Brien $(printf unsafe).csv");
+    expect(commands[0]).toContain('"assignments":');
+    expect(shellQuote("a'b")).toBe("'a'\\''b'");
+  });
+});
+
+it('ignores arbitrary non-mapping catalogue YAML and non-CSV mappings', () => {
+  const csv = csvMappings[0];
+  expect(csv).toBeDefined();
+  expect(
+    csvMappingsFrom({
+      'invalid.yaml': 'mapping: [unterminated',
+      'another-policy.yaml': 'version: 1\nentries: [one, two]',
+      'empty.yaml': '',
+      'csv.yaml': JSON.stringify(csv),
+      'json.yaml': JSON.stringify({ ...csv, format: 'json' }),
+    }),
+  ).toEqual([csv]);
+});
+
+it('prepares an explicit add-to-segment step after CSV ingest, with shell-safe names', () => {
+  const proposal = proposalFor(csvMappings, ['mail', 'Full Nme', 'Employer']);
+  const commands = importCommands('contacts.csv', proposal, "O'Brien");
+  expect(commands.at(-2)).toBe(
+    "ocmgr segments add 'O'\\''Brien' --connection CONNECTION_ID --json",
+  );
+  expect(commands.at(-1)).toContain('ocmgr segments status');
+  expect(commands.indexOf('ocmgr ingest CONNECTION_ID --json')).toBeLessThan(commands.length - 2);
+});
+
+// A hosted workspace imports a CSV from the browser; the file does not
+// need to be copied to the server.
+it('imports an accepted file from the browser into a new upload CSV source', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { recorded, server } = await import('./server.js');
+  const uploads: unknown[] = [];
+  server.use(
+    http.post('/v1/connections/:id/csv-upload', async ({ request }) => {
+      const body = (await request.json()) as { rows: string[][] };
+      uploads.push(body);
+      return HttpResponse.json(
+        {
+          inbound_event_id: '00000000-0000-4000-8000-000000000001',
+          duplicate: false,
+          rows: body.rows.length,
+          accounts: body.rows.length,
+        },
+        { status: 202 },
+      );
+    }),
+  );
+  const content =
+    'Email,Full Name,Company\nada@example.test,Ada,Acme\ncleo@example.test,Cleo,Contoso\n';
+  mountAt('/import');
+  await choose(content);
+  expect(screen.queryByRole('combobox', { name: /segment/i })).toBeNull();
+  fireEvent.click(screen.getByText('Use suggested mapping'));
+  const terminal = screen.getByRole('region', { name: 'Or import at a terminal' });
+  const picker = within(terminal).getByRole('combobox', {
+    name: 'Add to segment after terminal import',
+  });
+  const segment = await within(picker).findByRole<HTMLOptionElement>('option', {
+    name: 'Champions',
+  });
+  fireEvent.change(picker, { target: { value: segment.value } });
+  expect(terminal).toHaveTextContent(
+    `ocmgr segments add '${segment.value}' --connection CONNECTION_ID`,
+  );
+  const upload = screen.getByRole('button', { name: 'Import rows' });
+  expect(terminal).not.toContainElement(upload);
+  fireEvent.click(upload);
+  expect(await screen.findByText(/2 rows sent/)).toBeInTheDocument();
+  const created = recorded.find((r) => r.method === 'POST' && r.path === '/v1/connections');
+  expect(created?.body).toMatchObject({
+    kind: 'csv',
+    name: 'contacts',
+    config: {
+      browserUpload: true,
+      columns: [{ file: 'contacts.csv', mapping: 'commonroom-upload' }],
+    },
+  });
+  expect(recorded.some((r) => r.path.includes('/segments/') && r.method === 'POST')).toBe(false);
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0]).toMatchObject({
+    file: 'contacts.csv',
+    headers: ['Email', 'Full Name', 'Company'],
+    rows: [
+      ['ada@example.test', 'Ada', 'Acme'],
+      ['cleo@example.test', 'Cleo', 'Contoso'],
+    ],
+  });
+  expect((uploads[0] as { batchId: string }).batchId).toMatch(/^[a-f0-9]{64}$/);
+});
+
+it('saves and uploads the same complete header across a quoted multiline UTF-8 boundary', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { recorded, server } = await import('./server.js');
+  let uploaded: string[] | undefined;
+  server.use(
+    http.post('/v1/connections/:id/csv-upload', async ({ request }) => {
+      const batch = (await request.json()) as { headers: string[]; rows: string[][] };
+      uploaded = batch.headers;
+      return HttpResponse.json({ rows: batch.rows.length }, { status: 202 });
+    }),
+  );
+  const headers = ['Email', 'Full Name', 'Company'];
+  const prefix = `${headers.join(',')},`;
+  // First chunk ends partway through a three-byte character inside a quoted
+  // field. Blank lines are valid before CSV headers and do not consume columns.
+  const leading = `\ufeff${'\n'.repeat(65_536 - new TextEncoder().encode(prefix).length - 5)}`;
+  const quoted = '名,"billing"\nregion';
+  const content = `${leading}${prefix}"名,""billing""\nregion",Last\nada@example.test,Ada,Acme,west,yes`;
+  const complete = [...headers, quoted, 'Last'];
+  mountAt('/import');
+  await choose(content);
+  fireEvent.click(screen.getByRole('button', { name: 'Use suggested mapping' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Import rows' }));
+  expect(await screen.findByText(/1 rows sent/)).toBeInTheDocument();
+  expect(uploaded).toEqual(complete);
+  expect(
+    recorded.find((r) => r.method === 'POST' && r.path === '/v1/connections')?.body,
+  ).toMatchObject({
+    config: { columns: [{ assignments: complete.map((header) => ({ header })) }] },
+  });
+});
+
+it('reads the full unquoted header before offering a plan', async () => {
+  // A truncated plain header is itself syntactically valid CSV.
+  const head = 'Email,';
+  const leading = '\n'.repeat(65_536 - head.length - 3);
+  mountAt('/import');
+  await choose(`${leading}${head}Company,Last\nada@example.test,Acme,yes`);
+  expect(screen.getByLabelText('Map Company')).toBeInTheDocument();
+  expect(screen.getByLabelText('Map Last')).toBeInTheDocument();
+});
+
+it.each([
+  { header: `Email,${'x'.repeat(1001)}`, message: /1,000 characters/ },
+  { header: Array.from({ length: 513 }, (_, i) => `field${i}`).join(','), message: /512 columns/ },
+  { header: 'Email,Company,Email', message: /Repeated header names/ },
+  { header: 'Email,"unfinished', message: /Quote Not Closed/i },
+])(
+  'refuses invalid headers before a source can be created or edited ($message)',
+  async ({ header, message }) => {
+    const { recorded } = await import('./server.js');
+    mountAt('/import');
+    fireEvent.change(await screen.findByLabelText('Choose a CSV'), {
+      target: { files: [new File([`${header}\n`], 'contacts.csv')] },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByRole('button', { name: 'Use suggested mapping' })).toBeNull();
+    expect(
+      recorded.some(
+        (r) => ['POST', 'PATCH'].includes(r.method) && r.path.startsWith('/v1/connections'),
+      ),
+    ).toBe(false);
+  },
+);
+
+it('validates uploaded rows against an existing source without changing its mapping', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { recorded, server } = await import('./server.js');
+  const uploads: unknown[] = [];
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [
+          {
+            id: 'csv-existing',
+            name: 'Saved CSV',
+            kind: 'csv',
+            connector: 'csv',
+            browserUpload: true,
+          },
+        ],
+      }),
+    ),
+    http.post('/v1/connections/:id/csv-upload', async ({ request }) => {
+      uploads.push(await request.json());
+      return HttpResponse.json(
+        { dryRun: true, rows: 1, accounts: 1, duplicate: false },
+        { status: 202 },
+      );
+    }),
+  );
+  mountAt('/import');
+  await choose('Email,Full Name\nada@example.test,Ada\n');
+  fireEvent.click(screen.getByText('Use suggested mapping'));
+  fireEvent.change(await screen.findByLabelText('Import into'), {
+    target: { value: 'csv-existing' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Validate rows with saved source mapping' }));
+  expect(await screen.findByText(/1 rows validated. Nothing saved./)).toBeInTheDocument();
+  expect(uploads).toEqual([expect.objectContaining({ dry_run: true })]);
+  expect(
+    recorded.filter(
+      (r) =>
+        ['POST', 'PATCH'].includes(r.method) &&
+        /^\/v1\/connections(?:\/csv-existing)?$/.test(r.path),
+    ),
+  ).toEqual([]);
+});
+
+it('retries a failed batch against the source created by the first attempt', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { recorded, server } = await import('./server.js');
+  let uploads = 0;
+  server.use(
+    http.post('/v1/connections/:id/csv-upload', () => {
+      uploads++;
+      if (uploads === 1)
+        return HttpResponse.json(
+          { error: { code: 'CONNECTOR', message: 'Try again' } },
+          { status: 503 },
+        );
+      return HttpResponse.json({ rows: 1 }, { status: 202 });
+    }),
+    http.patch('/v1/connections/created-source', () => HttpResponse.json({ id: 'created-source' })),
+  );
+  mountAt('/import');
+  await choose('Email,Full Name\nada@example.test,Ada\n');
+  fireEvent.click(screen.getByText('Use suggested mapping'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Import rows' }));
+  expect(await screen.findByText('Try again')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Import rows' }));
+  expect(await screen.findByText(/1 rows sent/)).toBeInTheDocument();
+  expect(recorded.filter((r) => r.method === 'POST' && r.path === '/v1/connections')).toHaveLength(
+    1,
+  );
+});

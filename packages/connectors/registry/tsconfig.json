@@ -1,0 +1,37 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../../..",
+    "types": ["node"],
+    "paths": {
+      "@ocmgr/connector-generic": ["../generic/src/index.ts"],
+      "@ocmgr/connector-catalogue": ["../catalogue/src/index.ts"],
+      "@ocmgr/connector-csv": ["../csv/src/index.ts"],
+      "@ocmgr/connector-discourse": ["../discourse/src/index.ts"],
+      "@ocmgr/connector-github": ["../github/src/index.ts"],
+      "@ocmgr/connector-slack": ["../slack/src/index.ts"],
+      "@ocmgr/core": ["../../core/src/index.ts"],
+      "@ocmgr/fixtures": ["../../../fixtures/src/index.ts"],
+      "@ocmgr/connector-stackoverflow": ["../stackoverflow/src/index.ts"],
+      "@ocmgr/connector-dev": ["../dev/src/index.ts"],
+      "@ocmgr/connector-discord": ["../discord/src/index.ts"],
+      "@ocmgr/connector-meetup": ["../meetup/src/index.ts"],
+      "@ocmgr/enrichment-core": ["../../enrichment/core/src/index.ts"],
+      "@ocmgr/judgment": ["../../judgment/src/index.ts"],
+      "@ocmgr/enrichment-pdl": ["../../enrichment/pdl/src/index.ts"],
+      "@ocmgr/enrichment-mcp": ["../../enrichment/mcp/src/index.ts"],
+      "@ocmgr/enrichment-apollo": ["../../enrichment/apollo/src/index.ts"],
+      "@ocmgr/connector-vanilla": ["../vanilla/src/index.ts"],
+      "@ocmgr/connector-bettermode": ["../bettermode/src/index.ts"],
+      "@ocmgr/connector-circle": ["../circle/src/index.ts"],
+      "@ocmgr/connector-flarum": ["../flarum/src/index.ts"],
+      "@ocmgr/connector-verint": ["../verint/src/index.ts"],
+      "@ocmgr/connector-bevy": ["../bevy/src/index.ts"],
+      "@ocmgr/connector-gainsight-cc": ["../gainsight-cc/src/index.ts"],
+      "@ocmgr/connector-gradual": ["../gradual/src/index.ts"],
+      "@ocmgr/connector-http": ["../http/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}

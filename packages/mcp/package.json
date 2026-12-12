@@ -1,0 +1,43 @@
+{
+  "name": "@ocmgr/mcp",
+  "version": "0.0.0",
+  "description": "ocmgr's MCP surface: Zod tool schemas, resources and prompts over the engine, plus the stdio server behind `ocmgr mcp`.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.0",
+    "@ocmgr/connector-oauth": "workspace:*",
+    "@ocmgr/connectors": "workspace:*",
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/db": "workspace:*",
+    "@ocmgr/engine": "workspace:*",
+    "@ocmgr/events": "workspace:*",
+    "@ocmgr/judgment": "workspace:*",
+    "@ocmgr/pieces-host": "workspace:*",
+    "@ocmgr/vault": "workspace:*",
+    "drizzle-orm": "0.45.2",
+    "pg": "8.23.0",
+    "quickjs-emscripten": "0.32.0",
+    "zod": "4.6.6",
+    "@ocmgr/telemetry": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
+}

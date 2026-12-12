@@ -1,0 +1,48 @@
+-- What drizzle-kit does not model for `outbound_events` (ADR 0017): FORCE ROW
+-- LEVEL SECURITY — it emits ENABLE only, which the table owner is exempt from —
+-- and the DML grants.
+--
+-- SELECT, INSERT and UPDATE, and **no DELETE**. The insert is the hook writing
+-- the event in the same transaction as the change; the update is the publisher
+-- marking a row published, or recording why it could not. There is no path that
+-- removes one: this is a log of what we told the outside world, which is
+-- exactly the sort of thing somebody asks about six weeks later ("did you send
+-- us the merge?"), and AGENTS.md ground rule 2 means the only destructive path
+-- in this repository stays `redact_member()`. Trimming it eventually is
+-- `system.sweep`'s job, running as a role that is not this one.
+--
+-- The redactor gets SELECT and nothing else. That is not an oversight, and it
+-- is the one thing about this table worth reading twice: `redact_member()`
+-- cannot reach inside `payload`, so an event body must never carry anything an
+-- erasure request would have to remove. The catalogue enforces that from the
+-- other end — ids and shapes by default, contact details only behind a
+-- workspace setting, and `member.redacted` itself carries ids alone — and the
+-- SELECT grant is here so that the redactor's own audit can *see* that the row
+-- exists and what topic it was, which is how somebody answers "what did you
+-- publish about me" without the row being a second copy of the answer.
+ALTER TABLE "outbound_events" FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE ON "outbound_events" TO ocmgr_app;
+--> statement-breakpoint
+GRANT SELECT ON "outbound_events" TO ocmgr_redactor;
+--> statement-breakpoint
+-- One empty schema for Outpost's own tables (ADR 0017), created here rather
+-- than by the `events` compose profile.
+--
+-- Outpost stores its delivery logs in a Postgres of its own choosing, and the
+-- compose file points it at *this* database with `search_path=outpost` so the
+-- optional profile adds no fourth thing to back up. Its migrator uses
+-- golang-migrate, which resolves `current_schema()` before it does anything —
+-- so against a schema that does not exist yet it fails with `no schema` and the
+-- profile never starts.
+--
+-- Something has to create it, and the choices were: a fourth container in the
+-- profile whose whole job is one DDL statement, a documented `psql` step that
+-- half of people will get wrong at 11pm, or this line. This line costs an empty
+-- schema on every install — no tables, no rows, nothing to back up, nothing to
+-- lint — and makes `--profile events up -d` a single command that works. It is
+-- `if not exists`, so it is a no-op on an install that already ran the profile.
+--
+-- Nothing in ocmgr reads or writes it. If Outpost is ever swapped out
+-- (ADR 0017's consequence line), this and the schema go together.
+CREATE SCHEMA IF NOT EXISTS "outpost";

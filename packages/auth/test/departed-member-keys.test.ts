@@ -1,0 +1,383 @@
+/**
+ * A person's API keys end with their membership (ocmgr-internal #41).
+ *
+ * Every path that ends a membership revokes the keys that person issued in
+ * that workspace, in the same transaction: SCIM deactivation and deletion,
+ * an owner removing a member, and a member leaving. A key minted at a
+ * terminal (no issuer), another member's key, and the same person's key in
+ * another workspace all keep working.
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  ApiKeyIssuerMembershipError,
+  type ApiScope,
+  createApiKey,
+  endWorkspaceMembership,
+  resolveApiKey,
+  schema,
+  type Tx,
+} from '@ocmgr/db';
+import { and, eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { scimAccess } from '../src/scim.js';
+import { type AuthHarness, authHarness, databaseUrl, jar, PUBLIC_URL } from './harness.js';
+import { emailSignIn } from './two-factor-helpers.js';
+
+const USER = 'urn:ietf:params:scim:schemas:core:2.0:User';
+const PATCH = 'urn:ietf:params:scim:api:messages:2.0:PatchOp';
+
+describe.skipIf(!databaseUrl())('a departing person’s API keys', () => {
+  let h: AuthHarness;
+  beforeAll(async () => {
+    h = await authHarness();
+  });
+  afterAll(async () => {
+    await h?.close();
+  });
+
+  async function mint(workspaceId: string, userId: string | null, scope: ApiScope = 'admin') {
+    const key = await h.t.db.tenant(workspaceId, (tx) =>
+      createApiKey(tx, {
+        name: userId ? `issued by ${userId}` : 'terminal',
+        scopes: [scope],
+        createdBy: userId ? { type: 'user', id: userId } : { type: 'operator' },
+        createdByUserId: userId,
+      }),
+    );
+    return key;
+  }
+  const resolves = async (token: string) => (await resolveApiKey(h.t.db, token)).ok;
+
+  /**
+   * A workspace with a verified SSO domain (so SCIM can run), its owner, a
+   * person who is a member of it and of a second workspace, and one key of each
+   * kind the issue names.
+   */
+  async function fixture() {
+    const suffix = randomUUID();
+    const domain = `${suffix}.test`;
+    const workspaceId = await h.workspace(`Keys ${suffix}`);
+    const otherWorkspaceId = await h.workspace(`Elsewhere ${suffix}`);
+    const ownerId = randomUUID();
+    await h.auth.db
+      .insert(schema.authUser)
+      .values({ id: ownerId, email: `owner@${domain}`, name: 'Owner', emailVerified: true });
+    await h.auth.db
+      .insert(schema.authMember)
+      .values({ id: randomUUID(), userId: ownerId, organizationId: workspaceId, role: 'owner' });
+    await h.auth.db.insert(schema.authSsoDomain).values({
+      id: randomUUID(),
+      organizationId: workspaceId,
+      domain,
+      domainVerified: true,
+      domainVerificationToken: 'test',
+    });
+    await h.auth.db.insert(schema.authSsoProvider).values({
+      id: randomUUID(),
+      providerId: suffix,
+      organizationId: workspaceId,
+      userId: ownerId,
+      domain,
+      domainVerified: true,
+      issuer: 'https://idp.example.test',
+      enabled: true,
+    });
+    const email = `person@${domain}`;
+    const personId = randomUUID();
+    await h.auth.db
+      .insert(schema.authUser)
+      .values({ id: personId, email, name: 'Person', emailVerified: true });
+    for (const organizationId of [workspaceId, otherWorkspaceId])
+      await h.auth.db
+        .insert(schema.authMember)
+        .values({ id: randomUUID(), userId: personId, organizationId, role: 'owner' });
+    const keys = {
+      person: await mint(workspaceId, personId),
+      personRead: await mint(workspaceId, personId, 'read'),
+      personWrite: await mint(workspaceId, personId, 'write'),
+      terminal: await mint(workspaceId, null),
+      owner: await mint(workspaceId, ownerId),
+      elsewhere: await mint(otherWorkspaceId, personId),
+    };
+    for (const key of Object.values(keys)) expect(await resolves(key.token)).toBe(true);
+    return { workspaceId, otherWorkspaceId, domain, ownerId, personId, email, keys };
+  }
+  type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+  async function expectRevoked(f: Fixture, actor: { type: string; id: string | null }) {
+    for (const key of [f.keys.person, f.keys.personRead, f.keys.personWrite])
+      expect(await resolveApiKey(h.t.db, key.token)).toEqual({ ok: false, reason: 'revoked' });
+    expect(await resolves(f.keys.terminal.token)).toBe(true);
+    expect(await resolves(f.keys.owner.token)).toBe(true);
+    expect(await resolves(f.keys.elsewhere.token)).toBe(true);
+    const audits = await h.t.db.tenant(f.workspaceId, (tx) =>
+      tx.select().from(schema.auditEvents).where(eq(schema.auditEvents.action, 'api_key.revoked')),
+    );
+    expect(audits).toHaveLength(3);
+    expect(audits.map((audit) => audit.subjects)).toEqual(
+      expect.arrayContaining(
+        [f.keys.person, f.keys.personRead, f.keys.personWrite].map((key) => ({ apiKeyId: key.id })),
+      ),
+    );
+    for (const audit of audits)
+      expect(audit).toMatchObject({
+        workspaceId: f.workspaceId,
+        actorType: actor.type,
+        actorId: actor.id,
+        after: { reason: 'issuer_left_workspace', userId: f.personId },
+      });
+    expect(JSON.stringify(audits)).not.toContain(
+      f.keys.person.token.slice(f.keys.person.prefix.length),
+    );
+  }
+
+  async function scim(f: Fixture) {
+    const credential = await scimAccess(h.auth, {
+      workspaceId: f.workspaceId,
+      userId: f.ownerId,
+    }).create();
+    const request = async (path: string, method: string, body?: unknown) => {
+      const response = await h.auth.handler(
+        new Request(`${PUBLIC_URL}/auth/scim/v2${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${credential.token}`,
+            'content-type': 'application/scim+json',
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+      );
+      return {
+        status: response.status,
+        body: (await response.json().catch(() => null)) as { id?: string } | null,
+      };
+    };
+    // Linking the existing account keeps its membership; demote it so the
+    // workspace's real owner is not the last one SCIM would refuse to remove.
+    await h.auth.db
+      .update(schema.authMember)
+      .set({ role: 'member' })
+      .where(
+        and(
+          eq(schema.authMember.organizationId, f.workspaceId),
+          eq(schema.authMember.userId, f.personId),
+        ),
+      );
+    const created = await request('/Users', 'POST', {
+      schemas: [USER],
+      userName: f.email,
+      displayName: 'Person',
+      emails: [{ value: f.email, primary: true }],
+      active: true,
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect.assert(created.body?.id);
+    const { connectionId } = await scimAccess(h.auth, {
+      workspaceId: f.workspaceId,
+      userId: f.ownerId,
+    }).status();
+    return { id: created.body.id, connectionId, request };
+  }
+
+  async function signIn(f: Fixture, email: string) {
+    const signedIn = await emailSignIn(h, email);
+    const cookies = jar([], signedIn.cookies);
+    const active = await h.call('/auth/organization/set-active', {
+      cookies,
+      body: { organizationId: f.workspaceId },
+    });
+    expect(active.status).toBe(200);
+    return cookies;
+  }
+
+  it('SCIM deactivation revokes the person’s keys in that workspace only', async () => {
+    const f = await fixture();
+    const directory = await scim(f);
+    expect(await resolves(f.keys.person.token)).toBe(true);
+    const response = await directory.request(`/Users/${directory.id}`, 'PATCH', {
+      schemas: [PATCH],
+      Operations: [{ op: 'replace', path: 'active', value: false }],
+    });
+    expect(response.status).toBe(200);
+    await expectRevoked(f, { type: 'scim', id: directory.connectionId });
+  });
+
+  it('SCIM deletion revokes the person’s keys in that workspace only', async () => {
+    const f = await fixture();
+    const directory = await scim(f);
+    expect(await resolves(f.keys.person.token)).toBe(true);
+    expect((await directory.request(`/Users/${directory.id}`, 'DELETE')).status).toBe(204);
+    await expectRevoked(f, { type: 'scim', id: directory.connectionId });
+  });
+
+  it('an owner removing a member revokes that member’s keys in that workspace only', async () => {
+    const f = await fixture();
+    const cookies = await signIn(f, `owner@${f.domain}`);
+    const removed = await h.call('/auth/organization/remove-member', {
+      cookies,
+      body: { organizationId: f.workspaceId, memberIdOrEmail: f.email },
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    await expectRevoked(f, { type: 'user', id: f.ownerId });
+  });
+
+  it('leaving a workspace revokes the leaver’s keys in that workspace only', async () => {
+    const f = await fixture();
+    const cookies = await signIn(f, f.email);
+    const left = await h.call('/auth/organization/leave', {
+      cookies,
+      body: { organizationId: f.workspaceId },
+    });
+    expect(left.status, JSON.stringify(left.body)).toBe(200);
+    await expectRevoked(f, { type: 'user', id: f.personId });
+  });
+
+  async function ending(f: Fixture) {
+    const [member] = await h.auth.db
+      .select({ id: schema.authMember.id })
+      .from(schema.authMember)
+      .where(
+        and(
+          eq(schema.authMember.organizationId, f.workspaceId),
+          eq(schema.authMember.userId, f.personId),
+        ),
+      );
+    expect.assert(member);
+    return {
+      memberId: member.id,
+      workspaceId: f.workspaceId,
+      userId: f.personId,
+      actor: { type: 'system' as const },
+    };
+  }
+
+  it('uses the production pool role shape and restores the auth role after commit', async () => {
+    const f = await fixture();
+    const input = await ending(f);
+    const client = await h.pool.connect();
+    try {
+      const { rows } = await client.query(`select current_user as role,
+        r.rolsuper, r.rolbypassrls,
+        pg_has_role(session_user, 'ocmgr_app', 'SET') as app,
+        pg_has_role(session_user, 'ocmgr_auth', 'SET') as auth
+        from pg_roles r where rolname = session_user`);
+      expect(rows).toEqual([
+        { role: 'ocmgr_auth', rolsuper: false, rolbypassrls: false, app: true, auth: true },
+      ]);
+    } finally {
+      client.release();
+    }
+    await h.auth.db.transaction(async (tx) => {
+      await endWorkspaceMembership(tx as unknown as Tx, input);
+      const result = await tx.execute(sql`select current_user as role`);
+      expect(result.rows).toEqual([{ role: 'ocmgr_auth' }]);
+    });
+    await expectRevoked(f, { type: 'system', id: null });
+    expect((await h.pool.query('select current_user as role')).rows).toEqual([
+      { role: 'ocmgr_auth' },
+    ]);
+  });
+
+  it('attributes a non-endpoint adapter removal to system', async () => {
+    const f = await fixture();
+    const input = await ending(f);
+    await (await h.auth.scimContext()).adapter.delete({
+      model: 'member',
+      where: [{ field: 'id', value: input.memberId }],
+    });
+    await expectRevoked(f, { type: 'system', id: null });
+  });
+
+  it('rolls back keys and audit with membership, and retries without duplicate audit', async () => {
+    const f = await fixture();
+    const input = await ending(f);
+    await expect(
+      h.auth.db.transaction(async (tx) => {
+        await endWorkspaceMembership(tx as unknown as Tx, input);
+        throw new Error('abort membership ending');
+      }),
+    ).rejects.toThrow('abort membership ending');
+    expect(await resolves(f.keys.person.token)).toBe(true);
+    expect(await ending(f)).toEqual(input);
+    expect(
+      await h.t.db.tenant(f.workspaceId, (tx) =>
+        tx
+          .select()
+          .from(schema.auditEvents)
+          .where(eq(schema.auditEvents.action, 'api_key.revoked')),
+      ),
+    ).toHaveLength(0);
+    const remove = () =>
+      h.auth.db.transaction((tx) => endWorkspaceMembership(tx as unknown as Tx, input));
+    expect(await remove()).toEqual({ ended: true, apiKeysRevoked: 3 });
+    expect(await remove()).toEqual({ ended: false, apiKeysRevoked: 0 });
+    await expectRevoked(f, { type: 'system', id: null });
+  });
+
+  it('holds issuance membership locks until commit, then removal revokes the new key', async () => {
+    const f = await fixture();
+    const input = await ending(f);
+    const key = await h.t.db.tenant(f.workspaceId, async (tx) => {
+      const minted = await createApiKey(tx, {
+        name: 'in flight',
+        scopes: ['read'],
+        createdBy: { type: 'user', id: f.personId },
+        createdByUserId: f.personId,
+      });
+      // A separate auth transaction must wait for the issuer's transaction.
+      await expect(
+        h.auth.db.transaction(async (removal) => {
+          await removal.execute(sql`set local lock_timeout = '100ms'`);
+          await endWorkspaceMembership(removal as unknown as Tx, input);
+        }),
+      ).rejects.toMatchObject({ cause: { code: '55P03' } });
+      return minted;
+    });
+    await h.auth.db.transaction((tx) => endWorkspaceMembership(tx as unknown as Tx, input));
+    expect(await resolveApiKey(h.t.db, key.token)).toEqual({ ok: false, reason: 'revoked' });
+  });
+
+  it('blocks issuance behind a removal and refuses a stale session after it commits', async () => {
+    const f = await fixture();
+    const input = await ending(f);
+    await h.auth.db.transaction(async (tx) => {
+      await endWorkspaceMembership(tx as unknown as Tx, input);
+      await expect(
+        h.t.db.tenant(f.workspaceId, async (issuance) => {
+          await issuance.execute(sql`set local lock_timeout = '100ms'`);
+          await createApiKey(issuance, {
+            name: 'stale session',
+            scopes: ['admin'],
+            createdBy: { type: 'user', id: f.personId },
+            createdByUserId: f.personId,
+          });
+        }),
+      ).rejects.toMatchObject({ cause: { code: '55P03' } });
+    });
+    await expect(mint(f.workspaceId, f.personId)).rejects.toBeInstanceOf(
+      ApiKeyIssuerMembershipError,
+    );
+    await expectRevoked(f, { type: 'system', id: null });
+  });
+
+  it('a refused removal revokes nothing', async () => {
+    const f = await fixture();
+    // The owner removing themselves while another owner exists is allowed, so
+    // make the person the only owner and have them try to leave.
+    await h.auth.db
+      .delete(schema.authMember)
+      .where(
+        and(
+          eq(schema.authMember.organizationId, f.workspaceId),
+          eq(schema.authMember.userId, f.ownerId),
+        ),
+      );
+    const cookies = await signIn(f, f.email);
+    const left = await h.call('/auth/organization/leave', {
+      cookies,
+      body: { organizationId: f.workspaceId },
+    });
+    expect(left.status).toBe(400);
+    expect(await resolves(f.keys.person.token)).toBe(true);
+  });
+});

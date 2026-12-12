@@ -1,0 +1,43 @@
+{
+  "data": {
+    "repository": {
+      "discussions": {
+        "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29yOjI=" },
+        "nodes": [
+          {
+            "number": 10,
+            "url": "https://github.com/acme/widgets/discussions/10",
+            "createdAt": "2026-02-01T08:00:00Z",
+            "author": {
+              "login": "carol",
+              "databaseId": 1003,
+              "avatarUrl": "https://avatars.githubusercontent.com/u/1003?v=4",
+              "url": "https://github.com/carol"
+            },
+            "comments": {
+              "nodes": [
+                {
+                  "id": "DC_1",
+                  "url": "https://github.com/acme/widgets/discussions/10#discussioncomment-1",
+                  "createdAt": "2026-02-02T08:00:00Z",
+                  "author": {
+                    "login": "alice",
+                    "databaseId": 1001,
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/1001?v=4",
+                    "url": "https://github.com/alice"
+                  }
+                },
+                {
+                  "id": "DC_2",
+                  "url": "https://github.com/acme/widgets/discussions/10#discussioncomment-2",
+                  "createdAt": "2026-02-03T08:00:00Z",
+                  "author": null
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,901 @@
+/** Disabled-destination accounting. No payload is copied into this ledger. */
+import type { Actor } from '@ocmgr/core';
+import { readUsageLimit, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { and, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { assertEventRetryable } from './availability.js';
+import { renderCommonRoom } from './commonroom.js';
+import {
+  type AttemptQuery,
+  type AttemptView,
+  DestinationConfigError,
+  type DestinationView,
+} from './destinations.js';
+import { getEvent } from './log.js';
+import { type EventsClient, publishCurrent } from './outpost.js';
+import { acquirePublicationSlots, releasePublicationSlots, type TenantRunner } from './publish.js';
+import { publicationTimestamp } from './publish-stamp.js';
+import { redactedEventPayload } from './redaction.js';
+
+export const HELD_HOURS = 72;
+export const HELD_MS = HELD_HOURS * 3_600_000;
+export const HELD_PAGE = 32;
+const holds = schema.destinationHolds;
+const deliveries = schema.destinationHeldDeliveries;
+type Hold = typeof holds.$inferSelect;
+type Receipt = typeof deliveries.$inferSelect;
+const compat: Record<string, string> = {
+  'member.created': 'commonroom.contact',
+  'organisation.created': 'commonroom.organization',
+  'activity.created': 'commonroom.activity',
+};
+
+/** Minimum lookback for a disable we initiate; pending publication can extend it. */
+const OBSERVED_FLOOR_MS = 15 * 60_000;
+
+export function heldSince(
+  disabledAt: Date,
+  backlogAt: Date | null,
+  now: Date,
+  createdAt?: string | null,
+): Date {
+  return new Date(
+    Math.max(
+      now.getTime() - HELD_MS,
+      disabledAt.getTime() - HELD_MS,
+      Math.min(disabledAt.getTime() - OBSERVED_FLOOR_MS, backlogAt?.getTime() ?? Infinity),
+      createdAt ? Date.parse(createdAt) : 0,
+    ),
+  );
+}
+export function heldTopics(topics: readonly string[]): string[] {
+  return [
+    ...new Set([
+      ...topics,
+      ...Object.entries(compat)
+        .filter(([, value]) => topics.includes(value))
+        .map(([key]) => key),
+    ]),
+  ];
+}
+const topicPredicate = (topics: readonly string[]) =>
+  topics.includes('*') ? sql`true` : sql`e.topic = any(${sql.param(heldTopics(topics))}::text[])`;
+
+async function findHold(tx: TenantTx, d: DestinationView): Promise<Hold | undefined> {
+  if (!d.disabledAt) return undefined;
+  return (
+    await tx
+      .select()
+      .from(holds)
+      .where(and(eq(holds.destinationId, d.id), eq(holds.disabledAt, new Date(d.disabledAt))))
+  )[0];
+}
+async function windowFor(tx: TenantTx, d: DestinationView, now: Date, observedAtDisable = false) {
+  const existing = await findHold(tx, d);
+  if (existing) return existing;
+  const disabledAt = new Date(d.disabledAt as string);
+  if (!observedAtDisable) {
+    // Current unpublished rows cannot reconstruct the queue at a past disable:
+    // accepted events have already left that query even without any attempt.
+    // Neither prompt discovery nor a fixed floor bounds the remote queue age.
+    // Use our retention clock, not a difference between unsynchronised clocks;
+    // a future remote disabledAt must not shrink the eligible local window.
+    return {
+      destinationId: d.id,
+      disabledAt,
+      since: new Date(Math.max(now.getTime() - HELD_MS, d.createdAt ? Date.parse(d.createdAt) : 0)),
+      topics: d.topics,
+    };
+  }
+  const backlog =
+    (
+      await tx.execute<{ at: string | Date | null }>(sql`
+      select min(created_at) as at from outbound_publications
+      where published_at is null and unpublished_at is null and publish_stopped_at is null
+        and created_at >= ${new Date(now.getTime() - HELD_MS)}
+    `)
+    ).rows[0]?.at ?? null;
+  return {
+    destinationId: d.id,
+    disabledAt,
+    since: heldSince(disabledAt, backlog === null ? null : new Date(backlog), now, d.createdAt),
+    topics: d.topics,
+  };
+}
+export async function destinationWithHeld<T extends DestinationView>(
+  run: TenantRunner,
+  d: T,
+  now = new Date(),
+): Promise<T> {
+  if (!d.disabledAt || d.type === 'claude_routine') return { ...d, held: null };
+  const held = await run(async (tx) => {
+    const window = await windowFor(tx, d, now);
+    const row = (
+      await tx.execute<{ count: number; oldestAt: string | null }>(sql`
+      select count(*)::integer as count, min(e.created_at)::text as "oldestAt"
+      from outbound_events e where e.created_at >= ${window.since}
+        and e.created_at >= ${new Date(now.getTime() - HELD_MS)}
+        -- created_at is the database clock: an app clock behind it must not
+        -- drop just-created events from the count (and so skip the prompt).
+        and e.created_at < greatest(${now}::timestamptz, clock_timestamp())
+        and ${topicPredicate(window.topics)}
+        and not exists (select 1 from destination_held_deliveries h
+          where h.event_id = e.id and h.destination_id = ${d.id} and h.state = 'attempted')
+    `)
+    ).rows[0];
+    return {
+      count: row?.count ?? 0,
+      oldestAt: row?.oldestAt ? new Date(row.oldestAt).toISOString() : null,
+      keepHours: 72 as const,
+    };
+  });
+  return { ...d, held };
+}
+async function retainWindow(
+  run: TenantRunner,
+  d: DestinationView,
+  now: Date,
+  observedAtDisable = false,
+): Promise<Hold> {
+  return run(async (tx) => {
+    const window = await windowFor(tx, d, now, observedAtDisable);
+    await tx.insert(holds).values(window).onConflictDoNothing();
+    const saved = await findHold(tx, d);
+    if (!saved) throw new Error('Held destination window was not retained');
+    return saved;
+  });
+}
+async function audit(
+  tx: TenantTx,
+  actor: Actor,
+  action: string,
+  destinationId: string,
+  detail: Record<string, unknown> = {},
+) {
+  await tx.insert(schema.auditEvents).values({
+    actorType: actor.type,
+    actorId: actor.id ?? null,
+    action,
+    subjects: { destinationId, ...detail },
+  });
+}
+
+/** Hold the mutex across remote calls, but commit the decision in a separate
+ * tenant transaction so a failed filter/enable remains recoverable. The mutex
+ * transaction never reads a hold: lock ordering stays destination then hold. */
+function withDestinationLock<T>(
+  run: TenantRunner,
+  workspaceId: string,
+  id: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return run(async (tx) => {
+    // Share the external-checkout budget used by credential refreshes: reserve
+    // the mutex connection and its independent decision writer, without waiting
+    // while checked out. Distinct destinations must not exhaust the pool either.
+    const guard = tx.tryReserveCredentialRefresh?.();
+    const writer = guard === null ? null : tx.tryReserveCredentialRefresh?.();
+    try {
+      if (guard === null || writer === null)
+        throw new DestinationConfigError(
+          'Destination changes are busy.',
+          'Retry shortly; destination changes need two database connections.',
+        );
+      // A waiting lock must not occupy the holder's decision-writing connection.
+      const lock = await tx.execute<{ locked: boolean }>(
+        sql`select pg_try_advisory_xact_lock(20261209, hashtext(${`${workspaceId.toLowerCase()}:${id}`})) as locked`,
+      );
+      if (!lock.rows[0]?.locked)
+        throw new DestinationConfigError(
+          'A destination change is already in progress.',
+          'Retry after that change completes.',
+        );
+      return await fn();
+    } finally {
+      writer?.();
+      guard?.();
+    }
+  });
+}
+
+async function enableHeld(
+  run: TenantRunner,
+  client: EventsClient,
+  workspaceId: string,
+  hold: Hold,
+  actor: Actor,
+  recovered = false,
+): Promise<DestinationView> {
+  // Never round-trip decided_at through a millisecond Date, including recovery.
+  const decidedAt = await run(async (tx) => {
+    await tx
+      .update(holds)
+      .set({ decidedAt: sql`coalesce(${holds.decidedAt}, now())` })
+      .where(eq(holds.id, hold.id));
+    return (
+      await tx
+        .select({ at: publicationTimestamp(holds.decidedAt) })
+        .from(holds)
+        .where(eq(holds.id, hold.id))
+    )[0]?.at;
+  });
+  if (!decidedAt) throw new Error('Held destination decision has no timestamp');
+  // Earlier skip decisions on this destination: the only unmarked fences that
+  // are provably Datum's (written by builds before the ownership marker).
+  const ownedFences = await run(async (tx) =>
+    (
+      await tx
+        .select({ at: publicationTimestamp(holds.decidedAt) })
+        .from(holds)
+        .where(
+          and(
+            eq(holds.destinationId, hold.destinationId),
+            eq(holds.choice, 'skip'),
+            sql`${holds.decidedAt} is not null`,
+          ),
+        )
+    ).flatMap((row) => (row.at ? [row.at] : [])),
+  );
+  await client.setDestinationFence(
+    workspaceId,
+    hold.destinationId,
+    hold.choice === 'deliver' ? null : decidedAt,
+    ownedFences,
+  );
+  const result = await client.setDestinationEnabled(workspaceId, hold.destinationId, true);
+  await run(async (tx) => {
+    await tx
+      .update(holds)
+      // Database clock: recordPage compares it with event created_at, so an
+      // app clock behind the database would leave late events out of catch-up.
+      .set({ enabledAt: sql`clock_timestamp()` })
+      .where(and(eq(holds.id, hold.id), sql`${holds.enabledAt} is null`));
+    await audit(
+      tx,
+      actor,
+      hold.choice === 'deliver'
+        ? 'destination.held_delivery_requested'
+        : 'destination.held_skipped',
+      hold.destinationId,
+      { count: hold.selectedCount, holdId: hold.id, ...(recovered ? { recovered: true } : {}) },
+    );
+    await audit(
+      tx,
+      actor,
+      'destination.enabled',
+      hold.destinationId,
+      recovered ? { recovered: true } : {},
+    );
+  });
+  return { ...result, held: null };
+}
+
+/** Persist the decision before the external mutation: the sweep repairs a crashed request. */
+export async function setDestinationHeld(
+  run: TenantRunner,
+  client: EventsClient,
+  workspaceId: string,
+  id: string,
+  enabled: boolean,
+  actor: Actor,
+  choice?: 'deliver' | 'skip',
+  now = () => new Date(),
+): Promise<DestinationView> {
+  return withDestinationLock(run, workspaceId, id, async () => {
+    const current = await client.destination(workspaceId, id);
+    if (!enabled) {
+      if (current.archivedAt) return destinationWithHeld(run, current, now());
+      const disabled = current.disabledAt
+        ? current
+        : await client.setDestinationEnabled(workspaceId, id, false);
+      await retainWindow(run, disabled, now(), !current.disabledAt);
+      await run((tx) => audit(tx, actor, 'destination.disabled', id));
+      return destinationWithHeld(run, disabled, now());
+    }
+    if (!current.disabledAt) return { ...current, held: null };
+    const view = await destinationWithHeld(run, current, now());
+    const count = view.held?.count ?? 0;
+    if (count > 0 && choice === undefined) {
+      const age = Math.max(
+        0,
+        Math.floor((now().getTime() - Date.parse(view.held?.oldestAt ?? '')) / 60_000),
+      );
+      throw new DestinationConfigError(
+        `Up to ${count} events were held while this destination was off (oldest ${age} minutes ago).`,
+        'Choose held: "deliver" or held: "skip"; at a terminal use --held deliver or --held skip. Skip: events created while it was disabled are never delivered to it. A retry of an earlier event, already scheduled before you disabled it, may still complete. Events older than 72 hours will not be delivered.',
+      );
+    }
+    // With no retained hold, no candidates and no choice, preserve any existing fence.
+    if (count === 0 && choice === undefined && !(await run((tx) => findHold(tx, current)))) {
+      const result = await client.setDestinationEnabled(workspaceId, id, true);
+      await run((tx) => audit(tx, actor, 'destination.enabled', id));
+      return { ...result, held: null };
+    }
+    const hold = await retainWindow(run, current, now());
+    await run(async (tx) => {
+      const saved = (await tx.select().from(holds).where(eq(holds.id, hold.id)).for('update'))[0];
+      if (saved?.choice && saved.choice !== (choice ?? 'skip'))
+        throw new DestinationConfigError(
+          'A held-event decision is already in progress.',
+          'Retry the same held choice.',
+        );
+      await tx
+        .update(holds)
+        .set({
+          choice: choice ?? 'skip',
+          selectedCount: count,
+          nextScanAt: now(),
+          decidedAt: sql`coalesce(${holds.decidedAt}, now())`,
+        })
+        .where(eq(holds.id, hold.id));
+    });
+    return enableHeld(
+      run,
+      client,
+      workspaceId,
+      { ...hold, choice: choice ?? 'skip', selectedCount: count },
+      actor,
+    );
+  });
+}
+
+/** One bounded event-ID-filtered history walk; never a destination-wide count scan. */
+export async function attemptedIds(
+  client: EventsClient,
+  workspaceId: string,
+  destinationId: string,
+  eventIds: string[],
+  since: Date,
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await client.attempts(workspaceId, {
+      destinationId,
+      eventIds,
+      since,
+      pageLimit: 1000,
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const a of page.attempts)
+      if (a.destinationId === destinationId && eventIds.includes(a.eventId)) found.add(a.eventId);
+    if (page.nextCursor && page.nextCursor === cursor)
+      throw new Error('Delivery history cursor did not advance');
+    cursor = page.nextCursor;
+  } while (cursor);
+  return found;
+}
+export function heldDeliveryId(holdId: string, eventId: string, topic: string): string {
+  return `held_${holdId}_${eventId}${topic.startsWith('commonroom.') ? '.commonroom' : ''}`;
+}
+export function heldOriginalId(id: string): string | undefined {
+  const value = /^held_[0-9a-f-]{36}_([0-9a-f-]{36})(\.commonroom)?$/.exec(id);
+  return value && z.uuid().safeParse(value[1]).success ? `${value[1]}${value[2] ?? ''}` : undefined;
+}
+
+/** Page checkpoints are receipts committed before advancing. Late commits remain discoverable. */
+async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<number> {
+  return run(async (tx) => {
+    const rows = (
+      await tx.execute<{ id: string; topic: string }>(sql`
+      select e.id, e.topic from outbound_events e
+      where e.created_at >= ${hold.since}
+        and e.created_at < ${hold.enabledAt ? sql`${hold.enabledAt}::timestamptz` : sql`greatest(${now}::timestamptz, clock_timestamp())`}
+        and ${topicPredicate(hold.topics)}
+        and not exists (select 1 from destination_held_deliveries h where h.hold_id = ${hold.id} and h.event_id = e.id)
+      order by e.created_at, e.id limit ${HELD_PAGE}
+    `)
+    ).rows;
+    for (const row of rows) {
+      const topics = [row.topic, compat[row.topic]].filter(
+        (topic): topic is string =>
+          !!topic &&
+          (hold.topics.includes(topic) ||
+            (hold.topics.includes('*') && !topic.startsWith('commonroom.'))),
+      );
+      for (const topic of topics)
+        await tx
+          .insert(deliveries)
+          .values({
+            id: heldDeliveryId(hold.id, row.id, topic),
+            holdId: hold.id,
+            destinationId: hold.destinationId,
+            eventId: row.id,
+            topic,
+            originalId: `${row.id}${topic.startsWith('commonroom.') ? '.commonroom' : ''}`,
+          })
+          .onConflictDoNothing();
+    }
+    return rows.length;
+  });
+}
+async function setState(run: TenantRunner, receipt: Receipt, state: Receipt['state']) {
+  await run((tx) =>
+    tx
+      .update(deliveries)
+      .set({ state })
+      .where(eq(deliveries.id, receipt.id))
+      .then(() => undefined),
+  );
+}
+
+export async function deliverHeldReceipt(
+  run: TenantRunner,
+  client: EventsClient,
+  workspaceId: string,
+  receipt: Receipt,
+  now: () => Date,
+  publicUrl?: string,
+  manual = false,
+): Promise<void> {
+  await acquirePublicationSlots();
+  try {
+    // A previously accepted send is never republished after its progress commit.
+    const saved = await run(
+      async (tx) => (await tx.select().from(deliveries).where(eq(deliveries.id, receipt.id)))[0],
+    );
+    if (!saved || !['held', 'cancelled', 'sending'].includes(saved.state)) return;
+    if (saved.firstSentAt && now().getTime() - saved.firstSentAt.getTime() >= 55 * 60_000) {
+      await setState(run, saved, 'uncertain');
+      return;
+    }
+    await run((tx) =>
+      tx
+        .update(deliveries)
+        .set({ state: 'sending', firstSentAt: saved.firstSentAt ?? now() })
+        .where(eq(deliveries.id, saved.id))
+        .then(() => undefined),
+    );
+    const result = await publishCurrent(
+      client,
+      workspaceId,
+      async () => {
+        const destination = await client.destination(workspaceId, saved.destinationId);
+        if (destination.disabledAt || destination.archivedAt)
+          throw new DestinationConfigError(
+            'This destination is off again.',
+            'Enable it and choose what to do with held events.',
+          );
+        const row = await run((tx) => getEvent(tx, saved.eventId, { lockForDelivery: true }));
+        if (!row || (!manual && row.createdAt.getTime() < now().getTime() - HELD_MS)) return null;
+        const data = row.redactedAt
+          ? redactedEventPayload(row.payload, row.redactedAt)
+          : row.payload;
+        const rendered = saved.topic.startsWith('commonroom.')
+          ? renderCommonRoom(row.topic, data, { publicUrl })
+          : undefined;
+        if (saved.topic.startsWith('commonroom.') && !rendered) return null;
+        return {
+          id: saved.id,
+          workspaceId,
+          destinationId: saved.destinationId,
+          topic: saved.topic,
+          occurredAt: row.occurredAt,
+          createdAt: row.createdAtIso,
+          data: rendered?.body ?? data,
+        };
+      },
+      { freshDestinations: true },
+    );
+    if (result === null) await setState(run, saved, 'expired');
+    else if (!result) throw new Error('Held delivery acceptance was not confirmed');
+    else if (!result.duplicate && !result.destinationIds.includes(saved.destinationId))
+      await setState(run, saved, 'skipped');
+    else await setState(run, saved, 'published');
+  } finally {
+    releasePublicationSlots();
+  }
+}
+
+/** A short slice; the durable window is also the enqueue outbox and recovery checkpoint. */
+export async function processHeldPage(
+  run: TenantRunner,
+  client: EventsClient,
+  workspaceId: string,
+  holdId: string,
+  now: () => Date,
+  publicUrl?: string,
+  options: { signal?: AbortSignal | undefined; billingMode?: 'off' | 'polar' | undefined } = {},
+): Promise<boolean> {
+  let hold = await run(
+    async (tx) => (await tx.select().from(holds).where(eq(holds.id, holdId)))[0],
+  );
+  if (!hold || hold.resolvedAt) return false;
+  const startedAt = now().getTime();
+  const destinationId = hold.destinationId;
+  const latest = await run(
+    async (tx) =>
+      (
+        await tx
+          .select()
+          .from(holds)
+          .where(eq(holds.destinationId, destinationId))
+          .orderBy(sql`${holds.disabledAt} desc`)
+          .limit(1)
+      )[0],
+  );
+  // A later disable supersedes an earlier catch-up choice. It gets its own
+  // prompt; an old deliver job must not override a newer skip decision.
+  if (latest && latest.id !== hold.id)
+    hold = { ...hold, choice: 'skip', enabledAt: hold.enabledAt ?? latest.disabledAt };
+  // Move discovery past a failing window, so it cannot starve other tenants.
+  await run((tx) =>
+    tx
+      .update(holds)
+      .set({ nextScanAt: new Date(now().getTime() + 60_000) })
+      .where(eq(holds.id, holdId))
+      .then(() => undefined),
+  );
+  if (hold.choice && !hold.enabledAt) {
+    const recoveredId = hold.id;
+    const recovered = await withDestinationLock(run, workspaceId, destinationId, async () => {
+      const saved = await run(
+        async (tx) =>
+          (
+            await tx
+              .select()
+              .from(holds)
+              .where(eq(holds.destinationId, destinationId))
+              .orderBy(sql`${holds.disabledAt} desc`)
+              .limit(1)
+          )[0],
+      );
+      if (!saved || saved.id !== recoveredId) return undefined;
+      if (saved.enabledAt) return saved;
+      const current = await client.destination(workspaceId, destinationId);
+      if (
+        current.disabledAt &&
+        new Date(current.disabledAt).getTime() !== saved.disabledAt.getTime()
+      )
+        return undefined;
+      await enableHeld(run, client, workspaceId, saved, { type: 'system' }, true);
+      const enabled = await run(
+        async (tx) =>
+          (
+            await tx
+              .select({ enabledAt: holds.enabledAt })
+              .from(holds)
+              .where(eq(holds.id, saved.id))
+          )[0]?.enabledAt,
+      );
+      return { ...saved, enabledAt: enabled ?? now() };
+    });
+    if (!recovered) return false;
+    hold = recovered;
+  }
+
+  // Manual recovery may reopen a partly pruned hold. Its summary is also a
+  // durable scan fence: never recreate the receipts already compacted away.
+  const recorded = Object.keys(hold.prunedCounts).length ? 0 : await recordPage(run, hold, now());
+  const pending = await run((tx) =>
+    tx
+      .select()
+      .from(deliveries)
+      .where(
+        and(
+          eq(deliveries.holdId, holdId),
+          sql`(${deliveries.state} in ('held', 'sending') or (${hold.choice !== null} and ${deliveries.state} = 'cancelled'))`,
+        ),
+      )
+      .orderBy(deliveries.createdAt, deliveries.id)
+      .limit(HELD_PAGE),
+  );
+  // A second disable window must also recognize attempts from earlier catch-ups.
+  const aliases = pending.length
+    ? await run((tx) =>
+        tx
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.destinationId, hold.destinationId),
+              sql`${deliveries.eventId} = any(${sql.param(pending.map((r) => r.eventId))}::uuid[])`,
+            ),
+          ),
+      )
+    : [];
+  const seen = pending.length
+    ? await attemptedIds(
+        client,
+        workspaceId,
+        hold.destinationId,
+        [...new Set([...pending.map((r) => r.originalId), ...aliases.map((r) => r.id)])],
+        hold.since,
+      )
+    : new Set<string>();
+  const capped =
+    options.billingMode === 'polar' &&
+    (await run((tx) => readUsageLimit(tx, 'polar', now())))?.state === 'capped';
+  let yielded = false;
+  for (const receipt of pending) {
+    if (options.signal?.aborted || now().getTime() - startedAt >= 10_000) {
+      yielded = true;
+      break;
+    }
+    if (
+      seen.has(receipt.originalId) ||
+      aliases.some(
+        (a) => a.eventId === receipt.eventId && a.topic === receipt.topic && seen.has(a.id),
+      )
+    ) {
+      await setState(run, receipt, 'attempted');
+      continue;
+    }
+    const row = await run((tx) => getEvent(tx, receipt.eventId));
+    if (!row || row.createdAt.getTime() < now().getTime() - HELD_MS) {
+      await setState(run, receipt, 'expired');
+      continue;
+    }
+    if (!hold.choice) {
+      await setState(run, receipt, 'cancelled');
+      continue;
+    }
+    if (hold.choice === 'skip') {
+      await setState(run, receipt, 'skipped');
+      continue;
+    }
+    if (capped && receipt.topic !== 'member.redacted') continue;
+    await deliverHeldReceipt(run, client, workspaceId, receipt, now, publicUrl);
+  }
+  const more = yielded || recorded === HELD_PAGE || (!capped && pending.length === HELD_PAGE);
+  // Keep scanning for late commits for 72 hours after enable. Resolve only
+  // after every recorded receipt has left the automatic-work states; a usage
+  // cap must not turn pending work into a completed hold.
+  await run(async (tx) => {
+    // Serialize resolution with manual recovery and the retention sweeper.
+    await tx.select({ id: holds.id }).from(holds).where(eq(holds.id, holdId)).for('update');
+    const unsettled =
+      (
+        await tx
+          .select({ id: deliveries.id })
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.holdId, holdId),
+              sql`${deliveries.state} in ('held', 'sending', 'cancelled')`,
+            ),
+          )
+          .limit(1)
+      ).length > 0;
+    const resolved =
+      !more && !unsettled && hold.enabledAt && now().getTime() - hold.enabledAt.getTime() > HELD_MS;
+    await tx
+      .update(holds)
+      .set({
+        ...(resolved ? { resolvedAt: now() } : {}),
+        nextScanAt: resolved
+          ? sql`'infinity'::timestamptz`
+          : new Date(now().getTime() + (more ? 5_000 : 60_000)),
+      })
+      .where(eq(holds.id, holdId));
+  });
+  return more;
+}
+
+function receiptAttempt(row: Receipt): AttemptView {
+  return {
+    id: row.id.replace(/\.commonroom$/, '_cr'),
+    eventId: row.id,
+    originalEventId: row.eventId,
+    destinationId: row.destinationId,
+    topic: row.topic,
+    status: 'failed',
+    deliveryStatus:
+      row.state === 'cancelled'
+        ? 'held'
+        : row.state === 'sending' || row.state === 'published'
+          ? 'pending'
+          : 'skipped',
+    reason:
+      row.state === 'cancelled'
+        ? 'Cancelled by disable; held for up to 72 hours.'
+        : row.state === 'uncertain'
+          ? 'Delivery acceptance is uncertain; inspect history before retrying.'
+          : row.state === 'published'
+            ? 'Accepted for delivery; see delivery attempts for the outcome.'
+            : `Held delivery ${row.state}.`,
+    code: row.state === 'cancelled' ? 'cancelled_by_disable' : `held_${row.state}`,
+    time: row.createdAt.toISOString(),
+    attemptNumber: null,
+    manual: false,
+  };
+}
+const historyCursor = z.object({ at: z.string(), id: z.string() });
+export async function heldAttempts(tx: TenantTx, query: AttemptQuery) {
+  if (query.status === 'success' || query.destinationId?.startsWith('sub_'))
+    return { attempts: [] };
+  let cursor: z.infer<typeof historyCursor> | undefined;
+  if (query.cursor) {
+    try {
+      cursor = historyCursor.parse(
+        JSON.parse(Buffer.from(query.cursor.replace(/^hd_/, ''), 'base64url').toString()),
+      );
+    } catch {
+      throw new DestinationConfigError(
+        'Invalid held delivery cursor.',
+        'Restart from the first page.',
+      );
+    }
+  }
+  const rows = (
+    await tx.execute<
+      Omit<Receipt, 'firstSentAt' | 'createdAt'> & {
+        firstSentAt: string | Date | null;
+        createdAt: string | Date;
+        cursorAt: string;
+      }
+    >(sql`
+    select id, workspace_id as "workspaceId", hold_id as "holdId", destination_id as "destinationId",
+      event_id as "eventId", topic, original_id as "originalId", state, first_sent_at as "firstSentAt", created_at as "createdAt", created_at::text as "cursorAt"
+    from destination_held_deliveries where state not in ('held', 'attempted')
+      ${query.destinationId ? sql`and destination_id = ${query.destinationId}` : sql``}
+      ${query.eventId ? sql`and (id = ${query.eventId} or original_id = ${query.eventId})` : sql``}
+      ${query.since ? sql`and created_at >= ${query.since}::timestamptz` : sql``}
+      ${cursor ? sql`and (created_at, id) < (${cursor.at}::timestamptz, ${cursor.id})` : sql``}
+    order by created_at desc, id desc limit 20
+  `)
+  ).rows.map((row): Receipt & { cursorAt: string } => ({
+    ...row,
+    firstSentAt: row.firstSentAt === null ? null : new Date(row.firstSentAt),
+    createdAt: new Date(row.createdAt),
+  }));
+  const last = rows.at(-1);
+  return {
+    attempts: rows.map(receiptAttempt),
+    ...(rows.length === 20 && last
+      ? {
+          nextCursor: `hd_${Buffer.from(JSON.stringify({ at: last.cursorAt, id: last.id })).toString('base64url')}`,
+        }
+      : {}),
+  };
+}
+export async function heldAttempt(
+  tx: TenantTx,
+  id: string,
+  destinationId?: string,
+): Promise<AttemptView> {
+  const row = (
+    await tx
+      .select()
+      .from(deliveries)
+      .where(eq(deliveries.id, id.replace(/_cr$/, '.commonroom')))
+  )[0];
+  if (!row || (destinationId && destinationId !== row.destinationId))
+    throw new DestinationConfigError(
+      'Held delivery not found.',
+      'List delivery attempts in this workspace.',
+    );
+  return receiptAttempt(row);
+}
+
+/** Individual recovery uses the same tenant ledger and erasure guard as batch catch-up. */
+export async function retryHeldDelivery(
+  run: TenantRunner,
+  client: EventsClient,
+  workspaceId: string,
+  eventId: string,
+  destinationId: string,
+  actor: Actor,
+  now = () => new Date(),
+): Promise<{ success: boolean } | undefined> {
+  const receipt = await run(
+    async (tx) =>
+      (
+        await tx
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.destinationId, destinationId),
+              sql`(${deliveries.id} = ${eventId} or ${deliveries.originalId} = ${eventId})`,
+            ),
+          )
+          .orderBy(sql`${deliveries.createdAt} desc`)
+          .limit(1)
+      )[0],
+  );
+  if (!receipt) return undefined;
+  const hold = await run(
+    async (tx) => (await tx.select().from(holds).where(eq(holds.id, receipt.holdId)))[0],
+  );
+  if (hold?.choice === 'skip')
+    throw new DestinationConfigError(
+      'This hold was skipped; that decision is final.',
+      'Only events from an unskipped hold can be retried.',
+    );
+  const check = () => run((tx) => assertEventRetryable(tx, receipt.originalId));
+  await check();
+  const destination = await client.destination(workspaceId, destinationId);
+  if (destination.disabledAt)
+    throw new DestinationConfigError(
+      'This destination is disabled.',
+      'Enable the destination with held: "deliver" or held: "skip" first.',
+    );
+  const seen = await attemptedIds(
+    client,
+    workspaceId,
+    destinationId,
+    [receipt.id, receipt.originalId],
+    new Date(0),
+  );
+  if (seen.has(receipt.id) || seen.has(receipt.originalId)) {
+    await client.retry(
+      workspaceId,
+      seen.has(receipt.id) ? receipt.id : receipt.originalId,
+      destinationId,
+      check,
+    );
+  } else {
+    // Explicit retry authorizes another try after an uncertain acceptance.
+    // A confirmed accepted publish is left to its existing delivery task.
+    if (receipt.state === 'published')
+      throw new DestinationConfigError(
+        'Delivery is already accepted and has no recorded attempt yet.',
+        'Wait for its delivery attempt. If another disable interrupted delivery, enable with held: "deliver" to recover that disable window.',
+      );
+    await run(async (tx) => {
+      // Same lock order as retention: a manual recovery reopens the hold
+      // before changing its receipt, so it receives a fresh retention period.
+      await tx
+        .select({ id: holds.id })
+        .from(holds)
+        .where(eq(holds.id, receipt.holdId))
+        .for('update');
+      const updated = await tx
+        .update(deliveries)
+        .set({ state: 'held', firstSentAt: null })
+        .where(eq(deliveries.id, receipt.id))
+        .returning({ id: deliveries.id });
+      if (!updated.length)
+        throw new DestinationConfigError(
+          'This held delivery has expired from history.',
+          'Inspect the destination delivery history before retrying the original event.',
+        );
+      await tx
+        .update(holds)
+        .set({ resolvedAt: null, nextScanAt: now() })
+        .where(eq(holds.id, receipt.holdId));
+    });
+    await deliverHeldReceipt(
+      run,
+      client,
+      workspaceId,
+      { ...receipt, state: 'held', firstSentAt: null },
+      now,
+      undefined,
+      true,
+    );
+  }
+  await run((tx) =>
+    audit(tx, actor, 'destination.delivery_retried', destinationId, { eventId: receipt.eventId }),
+  );
+  return { success: true };
+}
+
+/** Catch auto-disables too. Identifier-only workspace discovery; tenant work stays local. */
+export async function discoverDestinationHolds(
+  db: TenantDb,
+  client: EventsClient,
+  after?: string,
+  now = () => new Date(),
+): Promise<string | undefined> {
+  if (!client.disabledDestinations) return undefined;
+  const rows = await db.sweeper(
+    async (tx) =>
+      (
+        await tx.execute<{ id: string }>(sql`
+    select id from workspaces ${after ? sql`where id > ${after}::uuid` : sql``} order by id limit 10
+  `)
+      ).rows,
+  );
+  const started = now().getTime();
+  let last = after;
+  for (const row of rows) {
+    for (const destination of await client.disabledDestinations(row.id)) {
+      await retainWindow((fn) => db.tenant(row.id, fn), destination, now());
+    }
+    last = row.id;
+    if (now().getTime() - started >= 10_000) return last;
+  }
+  return rows.length === 10 ? last : undefined;
+}

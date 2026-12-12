@@ -1,0 +1,9 @@
+{
+  "name": "ocmgr",
+  "version": "0.1.0",
+  "description": "Install, connect and operate a Datum community identity graph — on a droplet, on this machine, or against one that is already running.",
+  "author": { "name": "OCMGR", "url": "https://github.com/OCMGR/ocmgr" },
+  "homepage": "https://ocmgr.com",
+  "license": "Apache-2.0",
+  "keywords": ["community", "identity-graph", "self-host", "docker", "mcp"]
+}

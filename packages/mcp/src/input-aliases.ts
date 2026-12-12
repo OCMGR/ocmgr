@@ -1,0 +1,74 @@
+import { z } from 'zod';
+
+/** Compatibility spellings for the inconsistent person/source selectors. */
+const ALIASES: Record<string, Record<string, string>> = {
+  list_presence: { member_id: 'memberId', connection_id: 'connectionId' },
+  set_segment_member_status: { member_id: 'memberId', member_ids: 'memberIds' },
+  inspect_migration: { connection_id: 'connectionId' },
+  list_activity: { memberId: 'member_id' },
+  merge_members: { memberId: 'member_id', otherMemberId: 'other_member_id' },
+  tag_member: { memberId: 'member_id' },
+  explain_link: { memberId: 'member_id' },
+  'bulk_unmerge.filter': { connectionId: 'connection_id', memberId: 'member_id' },
+  get_review_queue: { connectionId: 'connection', connection_id: 'connection' },
+};
+
+/** Include compatibility spellings when a REST path supplies a canonical input. */
+export function providedInputKeys(name: string, keys: readonly string[] = []): string[] {
+  return [
+    ...new Set([
+      ...keys,
+      ...Object.entries(ALIASES[name] ?? {})
+        .filter(([, canonical]) => keys.includes(canonical))
+        .map(([alias]) => alias),
+    ]),
+  ];
+}
+
+export function inputAliases<I extends z.ZodType>(name: string, input: I): I {
+  if (name === 'bulk_unmerge' && input instanceof z.ZodObject)
+    return input.safeExtend({
+      filter: inputAliases('bulk_unmerge.filter', input.shape.filter),
+    }) as unknown as I;
+  const aliases = ALIASES[name];
+  if (!aliases || !(input instanceof z.ZodObject)) return input;
+  const original: z.ZodObject = input;
+  const shape = { ...original.shape };
+  const active = Object.entries(aliases).filter(([, key]) => shape[key]);
+  for (const [alias, key] of active) {
+    shape[alias] = original.shape[key]
+      .optional()
+      .describe(`Alias for ${key}; use either spelling.`);
+    shape[key] = original.shape[key].optional();
+  }
+  const normalize = (value: Record<string, unknown>) => {
+    const result = { ...value };
+    for (const [alias, key] of active) {
+      if (result[alias] !== undefined) result[key] ??= result[alias];
+      delete result[alias];
+    }
+    return result;
+  };
+  // overwrite preserves an object schema on the SDK wire while passing the
+  // canonical shape to existing handlers. Conflicting spellings never win silently.
+  const result = z
+    .strictObject(shape)
+    .superRefine((value, ctx) => {
+      const seen = { ...value };
+      for (const [alias, key] of active) {
+        if (seen[alias] === undefined) continue;
+        if (seen[key] !== undefined && JSON.stringify(seen[key]) !== JSON.stringify(seen[alias]))
+          ctx.addIssue({
+            code: 'custom',
+            path: [alias],
+            message: `${alias} and ${key} must agree; supply one spelling.`,
+          });
+        seen[key] ??= seen[alias];
+      }
+      const parsed = original.safeParse(normalize(value));
+      if (!parsed.success) for (const issue of parsed.error.issues) ctx.addIssue({ ...issue });
+    })
+    .overwrite((value) => original.parse(normalize(value)));
+  const metadata = original.meta();
+  return (metadata ? result.meta(metadata) : result) as unknown as I;
+}

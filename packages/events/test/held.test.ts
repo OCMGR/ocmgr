@@ -1,0 +1,495 @@
+import { randomUUID } from 'node:crypto';
+import { schema } from '@ocmgr/db';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { sweepHeldDeliveries } from '../../engine/src/oauth-jobs.js';
+import type { DestinationView } from '../src/destinations.js';
+import {
+  destinationWithHeld,
+  heldAttempts,
+  processHeldPage,
+  setDestinationHeld,
+} from '../src/held.js';
+import { getEvent, recordEvent } from '../src/log.js';
+import type { EventsClient, PublishInput } from '../src/outpost.js';
+
+// Run by the maintainer: no Postgres or Docker is started by the unit config.
+describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boundary', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  it('records the pre-disable queue, excludes attempted rows, and resumes deliver without duplicates', async () => {
+    const ws = await seedWorkspace(t.system),
+      other = await seedWorkspace(t.system);
+    const now = new Date();
+    const old = new Date(now.getTime() - 60_000);
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++)
+      ids.push(
+        (
+          await t.db.tenant(ws, (tx) =>
+            recordEvent(tx, {
+              topic: 'member.created',
+              data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+            }),
+          )
+        ).id,
+      );
+    await t.superuser.query('update outbound_events set created_at = $1 where workspace_id = $2', [
+      old,
+      ws,
+    ]);
+    let d: DestinationView = {
+      id: 'one',
+      type: 'webhook',
+      topics: ['member.created'],
+      disabledAt: null,
+      createdAt: new Date(now.getTime() - 86_400_000).toISOString(),
+      target: 'https://example.test',
+      config: {},
+      recentFailures: 0,
+      lastAttemptStatus: null,
+    };
+    const sent = new Map<string, PublishInput>();
+    const client = {
+      destination: async () => d,
+      setDestinationFence: async () => undefined,
+      setDestinationEnabled: async (_ws: string, _id: string, enabled: boolean) => {
+        d = { ...d, disabledAt: enabled ? null : now.toISOString() };
+        return d;
+      },
+      attempts: async () => ({ attempts: [{ eventId: ids[0], destinationId: 'one' }] }),
+      publish: async (input: PublishInput) => {
+        const duplicate = sent.has(input.id);
+        sent.set(input.id, input);
+        return { duplicate, destinationIds: ['one'] };
+      },
+    } as unknown as EventsClient;
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    await setDestinationHeld(
+      run,
+      client,
+      ws,
+      'one',
+      false,
+      { type: 'system' },
+      undefined,
+      () => now,
+    );
+    const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
+    if (!hold || !ids[1]) throw new Error('Missing test hold or event');
+    expect(hold.disabledAt).toBeInstanceOf(Date);
+    expect(hold.since).toBeInstanceOf(Date);
+    expect(hold.createdAt).toBeInstanceOf(Date);
+    const secondId = ids[1];
+    expect((await destinationWithHeld(run, d, now)).held?.count).toBe(3);
+    await processHeldPage(run, client, ws, hold.id, () => now);
+    const history = await run((tx) => heldAttempts(tx, { destinationId: 'one' }));
+    expect(history.attempts).toHaveLength(2);
+    expect(history.attempts.every((a) => a.code === 'cancelled_by_disable')).toBe(true);
+    expect((await destinationWithHeld(run, d, now)).held?.count).toBe(2);
+    expect(await t.db.tenant(other, (tx) => tx.select().from(schema.destinationHolds))).toEqual([]);
+    await expect(
+      t.db.sweeper((tx) => tx.execute(sql`select topics from destination_holds`)),
+    ).rejects.toThrow();
+    const discovered = await t.db.sweeper((tx) =>
+      tx.execute(sql`select workspace_id, id, next_scan_at from destination_holds`),
+    );
+    expect(discovered.rows.some((row) => row.id === hold.id)).toBe(true);
+    expect(
+      await t.db.tenant(other, (tx) => tx.select().from(schema.destinationHeldDeliveries)),
+    ).toEqual([]);
+    await expect(
+      t.db.tenant(other, (tx) =>
+        tx.insert(schema.destinationHeldDeliveries).values({
+          id: 'foreign',
+          holdId: hold.id,
+          destinationId: 'one',
+          eventId: secondId,
+          topic: 'member.created',
+          originalId: secondId,
+        }),
+      ),
+    ).rejects.toThrow();
+    await setDestinationHeld(
+      run,
+      client,
+      ws,
+      'one',
+      true,
+      { type: 'system' },
+      'deliver',
+      () => now,
+    );
+    await processHeldPage(run, client, ws, hold.id, () => now);
+    await processHeldPage(run, client, ws, hold.id, () => now);
+    expect(sent.size).toBe(2);
+    expect([...sent.values()].every((p) => p.destinationId === 'one')).toBe(true);
+    const receipts = await run((tx) =>
+      tx
+        .select()
+        .from(schema.destinationHeldDeliveries)
+        .where(eq(schema.destinationHeldDeliveries.holdId, hold.id)),
+    );
+    const published = receipts.filter((r) => r.state === 'published');
+    expect(published).toHaveLength(2);
+    expect(
+      published.every((r) => r.createdAt instanceof Date && r.firstSentAt instanceof Date),
+    ).toBe(true);
+    const [enabledHold] = await run((tx) => tx.select().from(schema.destinationHolds));
+    expect(enabledHold?.enabledAt).toBeInstanceOf(Date);
+    // enabledAt is the database clock (recordPage compares it with created_at).
+    const late = new Date((enabledHold?.enabledAt ?? now).getTime() + 72 * 3_600_000 + 1);
+    await processHeldPage(run, client, ws, hold.id, () => late);
+    const [resolvedHold] = await run((tx) => tx.select().from(schema.destinationHolds));
+    expect(resolvedHold?.resolvedAt).toEqual(late);
+  });
+  it('counts just-created events when the app clock is behind the database', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    await run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+      }),
+    );
+    const behind = new Date(Date.now() - 30_000);
+    const d: DestinationView = {
+      id: 'skewed',
+      type: 'webhook',
+      topics: ['member.created'],
+      disabledAt: new Date(behind.getTime() - 60_000).toISOString(),
+      createdAt: new Date(behind.getTime() - 86_400_000).toISOString(),
+      target: 'https://example.test',
+      config: {},
+      recentFailures: 0,
+      lastAttemptStatus: null,
+    };
+    // created_at is the database clock; a 30 s skew must not hide the event,
+    // or enabling would skip the prompt and fence it out as a silent skip.
+    expect((await destinationWithHeld(run, d, behind)).held?.count).toBe(1);
+  });
+  it('reads the pre-disable backlog from the publication rows current workers write', async () => {
+    const ws = await seedWorkspace(t.system);
+    const now = new Date();
+    const fiveHoursAgo = new Date(now.getTime() - 5 * 3_600_000);
+    const { id } = await t.db.tenant(ws, (tx) =>
+      recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+      }),
+    );
+    // Current code marks publication only in outbound_publications; the legacy
+    // outbound_events columns stay null and must not read as a five-hour backlog.
+    await t.superuser.query('update outbound_events set created_at = $1 where id = $2', [
+      fiveHoursAgo,
+      id,
+    ]);
+    await t.superuser.query(
+      'update outbound_publications set created_at = $1, published_at = $2, attempts = 1 where id = $3',
+      [fiveHoursAgo, now, id],
+    );
+    let d: DestinationView = {
+      id: 'operator',
+      type: 'webhook',
+      topics: ['member.created'],
+      disabledAt: null,
+      createdAt: new Date(now.getTime() - 86_400_000).toISOString(),
+      target: 'https://example.test',
+      config: {},
+      recentFailures: 0,
+      lastAttemptStatus: null,
+    };
+    const client = {
+      destination: async () => d,
+      setDestinationEnabled: async (_ws: string, _id: string, enabled: boolean) => {
+        d = { ...d, disabledAt: enabled ? null : now.toISOString() };
+        return d;
+      },
+    } as unknown as EventsClient;
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    await setDestinationHeld(
+      run,
+      client,
+      ws,
+      'operator',
+      false,
+      { type: 'system' },
+      undefined,
+      () => now,
+    );
+    const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
+    expect(hold?.since).toEqual(new Date(now.getTime() - 15 * 60_000));
+  });
+  it('includes accepted events for promptly or belatedly discovered disables despite clock skew', async () => {
+    const ws = await seedWorkspace(t.system);
+    const now = new Date();
+    const at = (ms: number) => new Date(now.getTime() + ms);
+    for (const ago of [73 * 3_600_000, 71 * 3_600_000, 2 * 3_600_000, 20 * 60_000]) {
+      const { id } = await t.db.tenant(ws, (tx) =>
+        recordEvent(tx, {
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+        }),
+      );
+      await t.superuser.query(
+        'update outbound_events set created_at = $1, published_at = $1 where id = $2',
+        [at(-ago), id],
+      );
+    }
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const view = (disabledAgo: number): DestinationView => ({
+      id: `auto-${disabledAgo}`,
+      type: 'webhook',
+      topics: ['member.created'],
+      disabledAt: at(-disabledAgo).toISOString(),
+      createdAt: at(-7 * 86_400_000).toISOString(),
+      target: 'https://example.test',
+      config: {},
+      recentFailures: 5,
+      lastAttemptStatus: 'failed',
+    });
+    // All rows are already published, so the local drain backlog is empty.
+    // The provider may still have dropped any of these without an attempt.
+    for (const disabledAgo of [60_000, 600_000 - 1, 600_000, 600_000 + 1, 1_200_000, -7_200_000]) {
+      const held = (await destinationWithHeld(run, view(disabledAgo), now)).held;
+      expect(held).toEqual({
+        count: 3,
+        oldestAt: at(-71 * 3_600_000).toISOString(),
+        keepHours: 72,
+      });
+    }
+  });
+  it('serializes a racing disable across the saved decision and remote enable', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    let d: DestinationView = {
+      id: 'racing',
+      type: 'webhook',
+      topics: ['member.created'],
+      disabledAt: new Date(Date.now() - 60_000).toISOString(),
+      createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+      target: 'https://example.test',
+      config: {},
+      recentFailures: 0,
+      lastAttemptStatus: null,
+    };
+    let entered!: () => void, release!: () => void;
+    const atFilter = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const releaseFilter = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const mutations: string[] = [];
+    const client = {
+      destination: async () => d,
+      setDestinationFence: async () => {
+        mutations.push('filter');
+        entered();
+        await releaseFilter;
+      },
+      setDestinationEnabled: async (_ws: string, _id: string, enabled: boolean) => {
+        mutations.push(enabled ? 'enable' : 'disable');
+        d = { ...d, disabledAt: enabled ? null : new Date().toISOString() };
+        return d;
+      },
+    } as unknown as EventsClient;
+    const enabling = setDestinationHeld(run, client, ws, d.id, true, { type: 'system' }, 'skip');
+    try {
+      await atFilter;
+      await expect(
+        setDestinationHeld(run, client, ws, d.id, false, { type: 'system' }),
+      ).rejects.toThrow(/busy|already in progress/);
+      expect(mutations).toEqual(['filter']);
+    } finally {
+      release();
+      await enabling;
+    }
+    await setDestinationHeld(run, client, ws, d.id, false, { type: 'system' });
+    expect(mutations).toEqual(['filter', 'enable', 'disable']);
+    expect(d.disabledAt).not.toBeNull();
+  });
+
+  it('fences a late commit using database creation time, retaining all six digits', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const now = new Date();
+    let d: DestinationView = {
+      id: 'late',
+      type: 'webhook',
+      topics: ['member.created'],
+      disabledAt: new Date(now.getTime() - 60_000).toISOString(),
+      createdAt: new Date(now.getTime() - 86_400_000).toISOString(),
+      target: 'https://example.test',
+      config: {},
+      recentFailures: 0,
+      lastAttemptStatus: null,
+    };
+    const fences: (string | null)[] = [];
+    const owned: (readonly string[] | undefined)[] = [];
+    let failFilter = true;
+    const client = {
+      destination: async () => d,
+      setDestinationFence: async (
+        _ws: string,
+        _id: string,
+        fence: string | null,
+        ownedFences?: readonly string[],
+      ) => {
+        fences.push(fence);
+        owned.push(ownedFences);
+        if (failFilter) throw new Error('filter failed');
+      },
+      setDestinationEnabled: async () => {
+        d = { ...d, disabledAt: null };
+        return d;
+      },
+    } as unknown as EventsClient;
+    let release!: () => void;
+    let inserted!: (id: string) => void;
+    const insertedId = new Promise<string>((resolve) => {
+      inserted = resolve;
+    });
+    const commit = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const late = run(async (tx) => {
+      const event = await recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+      });
+      inserted(event.id);
+      await commit;
+      return event.id;
+    });
+    try {
+      const id = await insertedId;
+      await expect(
+        setDestinationHeld(run, client, ws, d.id, true, { type: 'system' }, 'skip'),
+      ).rejects.toThrow('filter failed');
+      expect(d.disabledAt).not.toBeNull();
+      const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
+      expect(hold?.decidedAt).toBeInstanceOf(Date);
+      expect(hold?.enabledAt).toBeNull();
+      failFilter = false;
+      await setDestinationHeld(run, client, ws, d.id, true, { type: 'system' }, 'skip');
+      expect(fences[1]).toBe(fences[0]);
+      // The destination's own skip decision is passed as an owned fence time.
+      expect(owned[1]).toEqual([fences[0]]);
+      expect(fences[0]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
+      release();
+      await late;
+      const row = await run((tx) => getEvent(tx, id));
+      expect(row?.createdAtIso).toMatch(/\.\d{6}Z$/);
+      expect((row?.createdAtIso as string) < (fences[0] as string)).toBe(true);
+      const [precision] = await run(
+        async (tx) =>
+          (
+            await tx.execute<{ at: string }>(sql`
+        select to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at
+        from outbound_events where id = ${id}
+      `)
+          ).rows,
+      );
+      expect(row?.createdAtIso).toBe(precision?.at);
+    } finally {
+      release();
+      await late;
+    }
+  });
+  it('prunes only resolved holds after thirty days, preserves counts atomically, and bounds batches', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const now = new Date(),
+      old = new Date(now.getTime() - 31 * 86_400_000);
+    const windows = await run((tx) =>
+      tx
+        .insert(schema.destinationHolds)
+        .values([
+          {
+            destinationId: 'old',
+            disabledAt: old,
+            since: old,
+            topics: ['*'],
+            enabledAt: old,
+            resolvedAt: old,
+          },
+          {
+            destinationId: 'young',
+            disabledAt: old,
+            since: old,
+            topics: ['*'],
+            enabledAt: now,
+            resolvedAt: now,
+          },
+          { destinationId: 'unresolved', disabledAt: old, since: old, topics: ['*'] },
+        ])
+        .returning(),
+    );
+    const [resolved, young, unresolved] = windows;
+    if (!resolved || !young || !unresolved) throw new Error('Missing hold fixtures');
+    await run((tx) =>
+      tx.insert(schema.destinationHeldDeliveries).values([
+        ...Array.from({ length: 1001 }, (_, i) => ({
+          id: `prune-${i}`,
+          holdId: resolved.id,
+          destinationId: 'old',
+          eventId: randomUUID(),
+          topic: 'member.created',
+          originalId: randomUUID(),
+          state: i % 2 ? ('skipped' as const) : ('expired' as const),
+        })),
+        ...[young, unresolved].map((h) => ({
+          id: h.id,
+          holdId: h.id,
+          destinationId: h.destinationId,
+          eventId: randomUUID(),
+          topic: 'member.created',
+          originalId: randomUUID(),
+          state: 'skipped' as const,
+        })),
+      ]),
+    );
+    await expect(run((tx) => tx.delete(schema.destinationHeldDeliveries))).rejects.toThrow();
+    await expect(
+      t.db.sweeper((tx) => tx.execute(sql`select event_id from destination_held_deliveries`)),
+    ).rejects.toThrow();
+    await expect(
+      t.db.sweeper(async (tx) => {
+        expect(await sweepHeldDeliveries(tx)).toBe(1000);
+        throw new Error('rollback retention');
+      }),
+    ).rejects.toThrow('rollback retention');
+    let [saved] = await run((tx) =>
+      tx.select().from(schema.destinationHolds).where(eq(schema.destinationHolds.id, resolved.id)),
+    );
+    expect(saved?.prunedCounts).toEqual({});
+    expect(await t.db.sweeper(sweepHeldDeliveries)).toBe(1000);
+    expect(await t.db.sweeper(sweepHeldDeliveries)).toBe(1);
+    expect(await t.db.sweeper(sweepHeldDeliveries)).toBe(0);
+    [saved] = await run((tx) =>
+      tx.select().from(schema.destinationHolds).where(eq(schema.destinationHolds.id, resolved.id)),
+    );
+    expect(saved?.prunedCounts).toEqual({ expired: 501, skipped: 500 });
+    const remaining = await run((tx) => tx.select().from(schema.destinationHeldDeliveries));
+    expect(remaining.map((r) => r.holdId).sort()).toEqual([young.id, unresolved.id].sort());
+    // Even a sweeper transaction carrying tenant context cannot widen expiry.
+    expect(
+      await t.db.sweeper(async (tx) => {
+        await tx.execute(sql`select set_config('app.workspace_id', ${ws}, true)`);
+        return tx.execute(sql`delete from destination_held_deliveries returning id`);
+      }),
+    ).toMatchObject({ rows: [] });
+  });
+});

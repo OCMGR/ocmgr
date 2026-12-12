@@ -1,0 +1,495 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { ActivityEvent } from '../src/api/client.js';
+import { feedKey } from '../src/api/queries/keys.js';
+import { collapseActivity } from '../src/screens/Activity.js';
+import { mountAt } from './render.js';
+import { reset, server } from './server.js';
+
+const now = new Date();
+const day = (offset: number) => {
+  const d = new Date(now);
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const event = (id: string, extra = {}) => ({
+  id,
+  memberId: 'mem-1',
+  identityId: 'i1',
+  actor: 'github:ada',
+  actorName: 'Ada',
+  source: 'github',
+  type: 'issue',
+  ref: 'org/sdk',
+  title: `Question ${id}`,
+  url: `https://github.com/org/sdk/issues/${id}`,
+  occurredAt: new Date(Date.now() - 3 * 86400000).toISOString(),
+  needsReply: true,
+  tags: [],
+  tone: null,
+  toneCalibrated: false,
+  ...extra,
+});
+const daily = Array.from({ length: 30 }, (_, i) => ({ date: day(i - 29), count: i + 1 }));
+let handled = new Set<string>();
+let calls: { method: string; url: URL; body?: unknown }[] = [];
+let rows = [event('a')];
+beforeEach(() => {
+  reset();
+  handled = new Set();
+  calls = [];
+  rows = [event('a')];
+  server.use(
+    http.get('/v1/activity', ({ request }) => {
+      const url = new URL(request.url);
+      calls.push({ method: 'GET', url });
+      const list = rows.filter(
+        (e) => !url.searchParams.has('exclude_activity_tags') || !handled.has(e.id),
+      );
+      return HttpResponse.json({
+        events: url.searchParams.get('include')?.includes('actor')
+          ? list.map((e) => ({ ...e, tags: handled.has(e.id) ? ['handled'] : e.tags }))
+          : [],
+        total: list.length,
+        limit: 25,
+        daily,
+      });
+    }),
+    http.post('/v1/activity/:id/tags', async ({ request, params }) => {
+      calls.push({ method: 'POST', url: new URL(request.url), body: await request.json() });
+      handled.add(String(params.id));
+      return HttpResponse.json({ tag: 'handled' });
+    }),
+    http.delete('/v1/activity/:id/tags/handled', ({ request, params }) => {
+      calls.push({ method: 'DELETE', url: new URL(request.url) });
+      handled.delete(String(params.id));
+      return HttpResponse.json({ removed: true });
+    }),
+  );
+});
+it('defaults to unanswered, with exact job filters and unbounded old questions', async () => {
+  mountAt('/activity');
+  expect(await screen.findByRole('button', { name: 'Needs a reply 1' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await screen.findByText('Question a');
+  const list = calls.find((c) => c.url.searchParams.get('sort') === 'oldest')?.url.searchParams;
+  expect(list?.get('needs_reply')).toBe('true');
+  expect(list?.get('exclude_activity_tags')).toBe('handled');
+  expect(list?.has('since')).toBe(false);
+  expect(list?.get('team')).toBe('false');
+  expect(screen.queryByLabelText('Since')).toBeNull();
+  expect(screen.queryByText('Not routed')).toBeNull();
+});
+it('switches jobs and commits the keyboard brush as inclusive local calendar dates', async () => {
+  const { user, router } = mountAt('/activity?view=all');
+  await user.click(await screen.findByRole('button', { name: 'First contributions 1' }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ view: 'first' }));
+  expect(calls.some((c) => c.url.searchParams.get('first_contribution') === 'true')).toBe(true);
+  const handle = await screen.findByRole('slider', { name: 'End date' });
+  handle.focus();
+  await user.keyboard('{ArrowLeft}');
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({ since: day(-29), until: day(-1) }),
+  );
+  expect(
+    calls.some(
+      (c) => c.url.searchParams.get('until') === new Date(`${day(0)}T00:00:00`).toISOString(),
+    ),
+  ).toBe(true);
+});
+it('marks a run handled through every activity and can undo after the rows unmount', async () => {
+  rows = [event('a'), event('b')];
+  const { user } = mountAt('/activity?view=reply');
+  await user.click(await screen.findByRole('button', { name: 'Mark handled' }));
+  expect(await screen.findByText('Marked handled')).toBeVisible();
+  expect(calls.filter((c) => c.method === 'POST').map((c) => c.url.pathname)).toEqual([
+    '/v1/activity/a/tags',
+    '/v1/activity/b/tags',
+  ]);
+  expect(
+    calls
+      .filter((c) => c.method === 'POST')
+      .every((c) => JSON.stringify(c.body) === '{"tag":"handled"}'),
+  ).toBe(true);
+  await user.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(2));
+  expect(await screen.findByRole('button', { name: 'show 2' })).toBeVisible();
+});
+it('restores an optimistic row when tagging fails', async () => {
+  server.use(
+    http.post('/v1/activity/:id/tags', () =>
+      HttpResponse.json({ error: { code: 'FORBIDDEN', message: 'Denied' } }, { status: 403 }),
+    ),
+  );
+  const { user } = mountAt('/activity?view=reply');
+  await user.click(await screen.findByRole('button', { name: 'Mark handled' }));
+  expect(await screen.findByText('You need write access to mark handled.')).toBeVisible();
+  expect(await screen.findByText('Question a')).toBeVisible();
+});
+it('keeps handled activity on All, and opens only safe source links', async () => {
+  const { user } = mountAt('/activity?view=all');
+  const open = await screen.findByRole('link', { name: 'Open ↗' });
+  expect(open).toHaveAttribute('href', 'https://github.com/org/sdk/issues/a');
+  expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(open).toHaveTextContent(/^Open ↗$/);
+  await user.click(screen.getByRole('button', { name: 'Mark handled' }));
+  expect(await screen.findByText('Marked handled')).toBeVisible();
+  expect(screen.getByText('Question a')).toBeVisible();
+});
+it('collapses only consecutive same-person, same-source, same-type, same-place, same-day events', () => {
+  const a = event('a');
+  const b = event('b');
+  const c = event('c', { memberId: 'other' });
+  const d = event('d');
+  expect(collapseActivity([a, b, c, d] as ActivityEvent[]).map((run) => run.length)).toEqual([
+    2, 1, 1,
+  ]);
+  for (const extra of [
+    { source: 'slack' },
+    { type: 'pr' },
+    { ref: 'org/other' },
+    { occurredAt: new Date(Date.now() - 6 * 86400000).toISOString() },
+  ])
+    expect(collapseActivity([a, event('b', extra)] as ActivityEvent[])).toHaveLength(2);
+});
+it('expands a run with the keyboard and opens tab and action explanations on hover and focus', async () => {
+  rows = [event('a'), event('b')];
+  const { user } = mountAt('/activity?view=reply');
+  const expand = await screen.findByRole('button', { name: 'show 2' });
+  expand.focus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('button', { name: 'hide' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await user.hover(screen.getByRole('button', { name: 'First contributions 2' }));
+  expect(
+    await screen.findByText('Someone outside the team contributing for the first time.'),
+  ).toBeVisible();
+  await user.unhover(screen.getByRole('button', { name: 'First contributions 2' }));
+  const mark = screen.getAllByRole('button', { name: 'Mark handled' })[0] as HTMLElement;
+  const matches = mark.matches.bind(mark);
+  vi.spyOn(mark, 'matches').mockImplementation(
+    (selector) => selector === ':focus-visible' || matches(selector),
+  );
+  act(() => mark.focus());
+  expect(await screen.findByText(/Tags the thread “handled”/)).toBeVisible();
+});
+it('has distinct empty, error and loading states', async () => {
+  rows = [];
+  const view = mountAt('/activity?view=reply');
+  expect(await screen.findByText('Nothing is waiting.')).toBeVisible();
+  view.unmount();
+  server.use(
+    http.get('/v1/activity', () =>
+      HttpResponse.json({ error: { code: 'DATABASE', message: 'offline' } }, { status: 503 }),
+    ),
+  );
+  const error = mountAt('/activity?view=all');
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Activity could not be read right now.',
+  );
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+  error.unmount();
+  server.use(http.get('/v1/activity', () => new Promise<never>(() => {})));
+  const loading = mountAt('/activity');
+  await screen.findByRole('button', { name: 'All' });
+  expect(loading.container.querySelectorAll('.animate-pulse').length).toBeGreaterThan(5);
+  expect(screen.queryByText('Nothing is waiting.')).toBeNull();
+});
+it('passes the activity id to send-card only after destination confirmation', async () => {
+  let sent: unknown;
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [{ id: 'slack-1', name: 'Team Slack', kind: 'slack', connector: 'slack' }],
+      }),
+    ),
+    http.get('/v1/connections/slack-1/discover', () =>
+      HttpResponse.json({
+        targets: [{ id: 'C1', name: 'support', kind: 'channel', selectable: true }],
+      }),
+    ),
+    http.post('/v1/members/:id/send-card', async ({ request }) => {
+      sent = await request.json();
+      return HttpResponse.json({
+        sent: true,
+        memberId: 'mem-1',
+        channelId: 'C1',
+        slackTs: '123.456',
+      });
+    }),
+  );
+  const { user } = mountAt('/activity?view=all');
+  await user.click(await screen.findByRole('button', { name: 'Route…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.selectOptions(within(dialog).getByLabelText('Channel'), 'C1');
+  expect(sent).toBeUndefined();
+  await user.click(within(dialog).getByRole('button', { name: 'Send to #support' }));
+  await waitFor(() =>
+    expect(sent).toMatchObject({
+      connection_id: 'slack-1',
+      channel_id: 'C1',
+      activity_id: 'a',
+      idempotency_key: expect.any(String),
+    }),
+  );
+  expect(await screen.findByText('Sent to #support')).toBeVisible();
+  expect(screen.getByText('· Sent → #support')).toBeVisible();
+});
+it('opens every safe source link on a collapsed run', async () => {
+  rows = [event('a'), event('b'), event('c', { url: 'javascript:alert(1)' })];
+  const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+  const { user } = mountAt('/activity?view=all');
+  await user.click(await screen.findByRole('button', { name: 'Open ↗' }));
+  expect(open.mock.calls.map((call) => call[0])).toEqual([
+    'https://github.com/org/sdk/issues/a',
+    'https://github.com/org/sdk/issues/b',
+  ]);
+});
+it('deep-links a possible duplicate through the member review read', async () => {
+  rows = [event('a', { pendingReview: 1 })];
+  let read = false;
+  server.use(
+    http.get('/v1/members/mem-1/review', () => {
+      read = true;
+      return HttpResponse.json({ memberId: 'mem-1', items: [{ id: 'pair-1' }] });
+    }),
+  );
+  const { user, router } = mountAt('/activity?view=all');
+  await user.click(await screen.findByRole('button', { name: 'possible duplicate' }));
+  await waitFor(() => expect(router.state.location.pathname).toBe('/review'));
+  expect(read).toBe(true);
+  expect(router.state.location.search).toMatchObject({ item: 'pair-1' });
+});
+it('downloads the active job and brush filters, and retains empty job tabs', async () => {
+  const { user } = mountAt(`/activity?view=reply&since=${day(-21)}&until=${day(-17)}`);
+  const link = await screen.findByRole('link', { name: 'Export CSV' });
+  const url = new URL(link.getAttribute('href') ?? '', 'http://localhost');
+  expect(url.searchParams.get('needs_reply')).toBe('true');
+  expect(url.searchParams.get('exclude_activity_tags')).toBe('handled');
+  expect(url.searchParams.get('until')).toBe(new Date(`${day(-16)}T00:00:00`).toISOString());
+  rows = [];
+  await user.click(screen.getByRole('button', { name: 'All' }));
+  expect(await screen.findByText('No activity matches these filters.')).toBeVisible();
+  expect(screen.getByRole('button', { name: /Needs a reply/ })).toBeVisible();
+});
+
+it('gives every server-side job, brush and ordering filter its own cache entry', () => {
+  const base = feedKey({ team: false });
+  for (const extra of [
+    { firstContribution: true },
+    { until: new Date(`${day(1)}T00:00:00`).toISOString() },
+    { excludeActivityTags: ['handled'] },
+    { sort: 'oldest' as const },
+  ])
+    expect(feedKey({ team: false, ...extra })).not.toEqual(base);
+});
+it('pages the active job without losing its exclusions or ordering', async () => {
+  server.use(
+    http.get('/v1/activity', ({ request }) => {
+      const url = new URL(request.url);
+      calls.push({ method: 'GET', url });
+      return HttpResponse.json({
+        events: url.searchParams.has('cursor') ? [event('b', { ref: 'other' })] : [event('a')],
+        total: 2,
+        ...(url.searchParams.get('include')?.includes('actor') && !url.searchParams.has('cursor')
+          ? { nextCursor: 'next-events' }
+          : {}),
+      });
+    }),
+  );
+  const { user } = mountAt('/activity?view=reply');
+  await user.click(await screen.findByRole('button', { name: 'Show more' }));
+  expect(await screen.findByText('Question b')).toBeVisible();
+  const page = calls.find((call) => call.url.searchParams.has('cursor'))?.url.searchParams;
+  expect(page?.get('cursor')).toBe('next-events');
+  expect(page?.get('sort')).toBe('oldest');
+  expect(page?.get('exclude_activity_tags')).toBe('handled');
+});
+
+// Exercise the rendered rows, not the tab labels.
+it('re-enables handling when the handled tag is removed from All', async () => {
+  const { user } = mountAt('/activity?view=all');
+  await user.click(await screen.findByRole('button', { name: 'Mark handled' }));
+  await screen.findByText('Marked handled');
+  const row = screen.getByText('Question a').closest('article') as HTMLElement;
+  expect(within(row).getByRole('button', { name: 'Mark handled' })).toBeDisabled();
+  await user.click(within(row).getByRole('button', { name: /Remove.*handled/i }));
+  await waitFor(() =>
+    expect(within(row).getByRole('button', { name: 'Mark handled' })).toBeEnabled(),
+  );
+  expect(within(row).queryByText(/· handled/)).toBeNull();
+});
+it.each([
+  '/activity?view=all',
+  '/activity?view=first',
+  '/organisations/domain%3Alattice.com?tab=activity',
+])('shows unanswered status inside a row on %s', async (path) => {
+  mountAt(path);
+  const row = (await screen.findByText('Question a')).closest('article') as HTMLElement;
+  expect(within(row).getByText('Needs a reply')).toBeVisible();
+});
+it.each([
+  [5, '5 hours'],
+  [1, '1 hour'],
+  [24, '1 day'],
+  [48, '2 days'],
+])('formats a waiting question aged %i hours as %s', async (hours, label) => {
+  rows = [event('a', { occurredAt: new Date(Date.now() - Number(hours) * 3600000).toISOString() })];
+  mountAt('/activity?view=reply');
+  const row = (await screen.findByText('Question a')).closest('article') as HTMLElement;
+  expect(within(row).getByText(`open ${label}`)).toBeVisible();
+});
+it('uses the oldest event age in a collapsed waiting run', async () => {
+  const at = new Date();
+  at.setHours(12, 0, 0, 0);
+  vi.spyOn(Date, 'now').mockReturnValue(at.getTime());
+  rows = [
+    event('a', { occurredAt: new Date(at.getTime() - 3600000).toISOString() }),
+    event('b', { occurredAt: new Date(at.getTime() - 5 * 3600000).toISOString() }),
+  ];
+  mountAt('/activity?view=reply');
+  await screen.findByRole('button', { name: 'show 2' });
+  expect(screen.getByText('oldest open 5 hours')).toBeVisible();
+});
+it('paces a run, follows Retry-After, and resumes only unsent cards after an error', async () => {
+  rows = [event('a'), event('b'), event('c')];
+  const requests: { activity_id: string; idempotency_key: string }[] = [];
+  let cooldown = true;
+  let failure = true;
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [{ id: 'slack-1', name: 'Team Slack', kind: 'slack', connector: 'slack' }],
+      }),
+    ),
+    http.get('/v1/connections/slack-1/discover', () =>
+      HttpResponse.json({
+        targets: [{ id: 'C1', name: 'support', kind: 'channel', selectable: true }],
+      }),
+    ),
+    http.post('/v1/members/:id/send-card', async ({ request }) => {
+      const body = (await request.json()) as (typeof requests)[number];
+      requests.push(body);
+      if (body.activity_id === 'b' && cooldown) {
+        cooldown = false;
+        return HttpResponse.json(
+          { error: { code: 'RATE_LIMITED', message: 'Wait before sending another card.' } },
+          { status: 429, headers: { 'Retry-After': '2' } },
+        );
+      }
+      if (body.activity_id === 'c' && failure) {
+        failure = false;
+        return HttpResponse.json(
+          { error: { code: 'CONNECTOR', message: 'Slack unavailable' } },
+          { status: 502 },
+        );
+      }
+      return HttpResponse.json({
+        sent: true,
+        memberId: 'mem-1',
+        channelId: 'C1',
+        slackTs: '123.456',
+      });
+    }),
+  );
+  const { user } = mountAt('/activity?view=all');
+  await user.click(await screen.findByRole('button', { name: 'Route…' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.selectOptions(within(dialog).getByLabelText('Channel'), 'C1');
+  // Control only the cooldown clock; network and React timers keep running normally.
+  const waits: { ms: number; resume: () => void }[] = [];
+  const schedule = globalThis.setTimeout;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+    callback: () => void,
+    ms?: number,
+    ...args: unknown[]
+  ) => {
+    if (ms === 60000 || ms === 2000) {
+      waits.push({ ms, resume: callback });
+      return schedule(() => {}, 0);
+    }
+    return schedule(callback, ms, ...args);
+  }) as typeof setTimeout);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Send 3 cards to #support' }));
+  await waitFor(() => expect(waits).toHaveLength(1));
+  expect(requests.map((r) => r.activity_id)).toEqual(['a']);
+  expect(within(dialog).getByRole('status')).toHaveTextContent('1 of 3 cards sent');
+  expect(waits[0]?.ms).toBe(60000);
+  await act(async () => waits[0]?.resume());
+  await waitFor(() => expect(waits).toHaveLength(2));
+  expect(waits[1]?.ms).toBe(2000);
+  await act(async () => waits[1]?.resume());
+  await waitFor(() => expect(waits).toHaveLength(3));
+  expect(within(dialog).getByRole('status')).toHaveTextContent('2 of 3 cards sent');
+  await act(async () => waits[2]?.resume());
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Slack unavailable');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Send 3 cards to #support' }));
+  await screen.findByText('Sent to #support');
+  expect(requests.map((r) => r.activity_id)).toEqual(['a', 'b', 'b', 'c', 'c']);
+  expect(requests[1]?.idempotency_key).toBe(requests[2]?.idempotency_key);
+  expect(requests[3]?.idempotency_key).toBe(requests[4]?.idempotency_key);
+});
+it('says when the feed is narrowed to an organisation, with its thread tone (F-activity-8)', async () => {
+  let tone: URLSearchParams | undefined;
+  server.use(
+    http.get('/v1/activity/tone-summary', ({ request }) => {
+      tone = new URL(request.url).searchParams;
+      return HttpResponse.json({ threads: 2, by_label: {}, unclear: 0, negative_threads: [] });
+    }),
+  );
+  const { user, router } = mountAt('/activity?view=all&organisation=domain:example.com');
+  expect(await screen.findByText('Organization: example.com')).toBeVisible();
+  expect(await screen.findByText('2 judged threads')).toBeVisible();
+  expect(tone?.get('organisation')).toBe('domain:example.com');
+  expect(calls.some((c) => c.url.searchParams.get('organisation') === 'domain:example.com')).toBe(
+    true,
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Remove filter: Organization: example.com' }),
+  );
+  await waitFor(() => expect(router.state.location.search.organisation).toBeUndefined());
+});
+it('counts one contribution in the singular (F-activity-3)', async () => {
+  mountAt('/activity?view=all');
+  expect(await screen.findByText(/^1 contribution in the last 30 days/)).toBeVisible();
+});
+it('applies the displayed threads scope to counts and export, restoring Everyone in the feed', async () => {
+  const threads: URLSearchParams[] = [];
+  server.use(
+    http.get('/v1/activity/threads', ({ request }) => {
+      threads.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ threads: [], limit: 25 });
+    }),
+    http.get('/v1/members', () => HttpResponse.json({ members: [], total: 2, limit: 1 })),
+  );
+  const { user } = mountAt('/activity?view=threads&team=true');
+  const exported = () =>
+    new URL((screen.getByRole('link', { name: 'Export CSV' }) as HTMLAnchorElement).href)
+      .searchParams;
+  expect(await screen.findByText('No threads match these filters.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Community' })).toBeVisible();
+  expect(await screen.findByText('community only, excludes 2 team')).toBeVisible();
+  expect(calls.some((c) => c.url.searchParams.get('include') === 'daily')).toBe(true);
+  expect(calls.every((c) => c.url.searchParams.get('team') === 'false')).toBe(true);
+  expect(exported().get('team')).toBe('false');
+  expect(exported().get('initiated_by_member')).toBe('true');
+
+  await user.click(screen.getByRole('button', { name: 'Filter' }));
+  await user.click(screen.getByRole('button', { name: 'Remove filter: Started by the member' }));
+  await waitFor(() => expect(threads.at(-1)?.get('initiated_by_member')).toBe('false'));
+  expect(exported().get('initiated_by_member')).toBe('false');
+  await user.keyboard('{Escape}');
+
+  await user.click(screen.getByRole('button', { name: 'All' }));
+  expect(await screen.findByRole('button', { name: 'Everyone' })).toBeVisible();
+  expect(exported().has('team')).toBe(false);
+  expect(await screen.findByText('includes 2 team')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Busiest threads' }));
+  expect(await screen.findByRole('button', { name: 'Community' })).toBeVisible();
+  expect(exported().get('team')).toBe('false');
+});

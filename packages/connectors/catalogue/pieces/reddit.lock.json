@@ -1,0 +1,20 @@
+{
+  "name": "ocmgr-piece-install",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "ocmgr-piece-install",
+      "version": "1.0.0",
+      "dependencies": {
+        "@activepieces/piece-reddit": "0.2.1"
+      }
+    },
+    "node_modules/@activepieces/piece-reddit": {
+      "version": "0.2.1",
+      "resolved": "https://registry.npmjs.org/@activepieces/piece-reddit/-/piece-reddit-0.2.1.tgz",
+      "integrity": "sha512-vJ1rh5fpL9S/ktBF07NQXQ67EK61obFhHFGE67V9Yfq8wFbK3MlPqA+MHHvwkQmCehpu+aWtMPuBMnWXyv4v5w=="
+    }
+  }
+}

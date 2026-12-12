@@ -1,0 +1,196 @@
+import { erasureSubjects, schema, type TenantTx } from '@ocmgr/db';
+import { AnalyticsSinkConfig } from '@ocmgr/pieces-host';
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import { sinkSelects } from './configuration.js';
+import { sinkHasCopy } from './delivery.js';
+import {
+  type EnqueuedSinkDelivery,
+  insertSinkDeliveries,
+  type PendingSinkDelivery,
+} from './queue.js';
+import type { SinkEventInput } from './selection.js';
+import { deterministicId, SinkFilter, type SinkRow } from './shared.js';
+
+/** Analytics shares the same receipts, leases and per-member delivery order. */
+export async function enqueueAnalyticsEvent(
+  tx: TenantTx,
+  sink: SinkRow,
+  event: SinkEventInput,
+  insert = insertSinkDeliveries,
+): Promise<EnqueuedSinkDelivery[]> {
+  const config = AnalyticsSinkConfig.parse(sink.config);
+  const cleanup = event.topic === 'member.redacted' || event.topic === 'organisation.dissolved';
+  if (!cleanup && (!sink.enabled || sink.deletedAt || !sink.topics.includes(event.topic)))
+    return [];
+  const base = {
+    sinkId: sink.id,
+    eventId: event.eventId,
+    action: 'upsert' as const,
+    usageBackfill: false,
+  };
+  if (event.topic.startsWith('organisation.')) {
+    const id = event.payload.organisation_id;
+    if (typeof id !== 'string') return [];
+    if (cleanup) {
+      if (!(await sinkHasCopy(tx, sink.id, 'organisation', id))) return [];
+    } else {
+      if (!config.groups) return [];
+      // Groups only for organisations with selected community members.
+      const selected = await tx
+        .select({ id: schema.organisationMembers.memberId })
+        .from(schema.organisationMembers)
+        .where(eq(schema.organisationMembers.organisationId, id));
+      let match = false;
+      for (const member of selected)
+        if (await sinkSelects(tx, SinkFilter.parse(sink.filter), member.id)) {
+          match = true;
+          break;
+        }
+      if (!match && !(await sinkHasCopy(tx, sink.id, 'organisation', id))) return [];
+    }
+    return insert(tx, [
+      {
+        ...base,
+        subjectKind: 'organisation',
+        subjectId: id,
+        organisationId: id,
+        action: cleanup ? 'dissolve' : 'upsert',
+      },
+    ]);
+  }
+  const id = event.payload.member_id;
+  if (typeof id !== 'string') return [];
+  if (event.topic === 'member.redacted') {
+    const scope = await erasureSubjects(
+      tx,
+      [id],
+      Array.isArray(event.payload.identity_ids)
+        ? { accounts: event.payload.identity_ids as string[] }
+        : {},
+    );
+    const out: EnqueuedSinkDelivery[] = [];
+    for (const memberId of scope.memberIds) {
+      if (!(await sinkHasCopy(tx, sink.id, 'member', memberId, scope))) continue;
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({ sentFields: {} })
+        .where(
+          sql`${schema.sinkDeliveries.sinkId} = ${sink.id}::uuid and ${schema.sinkDeliveries.memberId} = ${memberId}::uuid`,
+        );
+      out.push(
+        ...(await insert(tx, [
+          {
+            ...base,
+            eventId: deterministicId('analytics-redact', event.eventId, memberId),
+            subjectKind: 'member',
+            subjectId: memberId,
+            memberId,
+            action: 'redact',
+          },
+        ])),
+      );
+    }
+    return out;
+  }
+  if (event.topic === 'member.merged') {
+    const losers = Array.isArray(event.payload.merged_member_ids)
+      ? event.payload.merged_member_ids
+      : [];
+    const rows: PendingSinkDelivery[] = [];
+    for (const loser of losers)
+      if (typeof loser === 'string' && (await sinkHasCopy(tx, sink.id, 'member', loser)))
+        rows.push({
+          ...base,
+          eventId: deterministicId('analytics-merge', event.eventId, loser),
+          subjectKind: 'member',
+          subjectId: loser,
+          memberId: loser,
+          action: 'merge',
+        });
+    return insert(tx, rows);
+  }
+  // Activity belongs to the current member, which can differ from its log
+  // payload after matching. Never revive a losing ID from an old event body.
+  let memberId = id;
+  const activityId = event.payload.activity_id;
+  if (event.topic === 'activity.created') {
+    if (typeof activityId !== 'string') return [];
+    const activity = (
+      await tx
+        .select({ memberId: schema.identities.memberId })
+        .from(schema.activityEvents)
+        .innerJoin(schema.identities, eq(schema.identities.id, schema.activityEvents.identityId))
+        .where(eq(schema.activityEvents.id, activityId))
+    )[0];
+    if (!activity) return [];
+    memberId = activity.memberId;
+  }
+  // A segment departure must clear ocmgr_segments even after leaving the very
+  // segment the sink selects, if that sink already holds this person.
+  const filter = SinkFilter.parse(sink.filter);
+  const selected = await sinkSelects(tx, filter, memberId);
+  if (
+    !selected &&
+    !(
+      event.topic === 'segment.member_left' &&
+      filter.segmentId &&
+      typeof event.payload.segment_id === 'string' &&
+      event.payload.segment_id.toLowerCase() === filter.segmentId.toLowerCase() &&
+      (await sinkHasCopy(tx, sink.id, 'member', memberId))
+    )
+  )
+    return [];
+  const identify: PendingSinkDelivery = {
+    ...base,
+    subjectKind: 'member',
+    subjectId: memberId,
+    memberId,
+  };
+  if (event.topic === 'activity.created' && typeof activityId === 'string') {
+    const [identified] = await tx
+      .select({ id: schema.sinkDeliveries.id })
+      .from(schema.sinkDeliveries)
+      .where(
+        and(
+          eq(schema.sinkDeliveries.sinkId, sink.id),
+          eq(schema.sinkDeliveries.memberId, memberId),
+          eq(schema.sinkDeliveries.status, 'sent'),
+          eq(schema.sinkDeliveries.action, 'upsert'),
+          isNull(schema.sinkDeliveries.activityId),
+          isNull(schema.sinkDeliveries.analyticsEvent),
+        ),
+      )
+      .limit(1);
+    return insert(tx, [
+      ...(identified
+        ? []
+        : [{ ...identify, eventId: deterministicId('analytics-identify', sink.id, activityId) }]),
+      {
+        ...identify,
+        eventId: deterministicId('analytics-activity', sink.id, activityId),
+        subjectKind: 'activity',
+        activityId,
+      },
+    ]);
+  }
+  const rows = [identify];
+  if (config.segment_events && event.topic.startsWith('segment.'))
+    rows.push({
+      ...identify,
+      eventId: deterministicId('analytics-segment', event.eventId),
+      analyticsEvent: {
+        type:
+          event.topic === 'segment.member_entered'
+            ? 'Community: Segment entered'
+            : 'Community: Segment left',
+        time:
+          typeof event.payload.occurred_at === 'string'
+            ? Date.parse(event.payload.occurred_at)
+            : Date.now(),
+        ...(typeof event.payload.segment_id === 'string'
+          ? { segmentId: event.payload.segment_id }
+          : {}),
+      },
+    });
+  return insert(tx, rows);
+}

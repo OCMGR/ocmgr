@@ -1,0 +1,186 @@
+# Activity warehouse (ADR 0031, 2026-11-09 PR 3). One row per activity_id.
+# Streaming and backfill share the key; retries upsert the same record.
+# No merge key rewrite: old rows keep member_id, new rows use the survivor.
+# Join the members table for merge history. Erasure writes a tombstone per
+# activity ever delivered, retaining activity_id/member_id/type/occurred_at.
+# Titles require both sink include_titles and workspace personal-data opt-in.
+# Never message text. S3 retains its immutable per-delivery object layout:
+# select the latest delivery_sequence per activity_id and apply tombstones.
+id: bigquery-activities
+version: 1
+subject: activity
+title: BigQuery activities table
+description: Writes graph rows into BigQuery using a reviewed REST MERGE adapter.
+docs: docs/sinks.md
+sink:
+  adapter: bigquery
+  version: 1.0.0
+  kind: warehouse
+  key_property: activity_id
+  topics:
+    - activity.created
+    - member.redacted
+  setup:
+    auth:
+      kind: secret
+    inputs:
+      - name: serviceAccountJson
+        kind: secret
+        required: true
+        label: Service account JSON (vault only)
+      - name: projectId
+        kind: string
+        required: true
+        label: projectId
+      - name: dataset
+        kind: string
+        required: true
+        label: dataset
+      - name: location
+        kind: string
+        required: false
+        label: location
+      - name: table
+        kind: string
+        required: false
+        label: table
+      - name: organisations_table
+        kind: string
+        required: false
+        label: organisations_table
+      - name: activities_table
+        kind: string
+        required: false
+        label: activities_table
+    humanSteps:
+      - human_url: https://console.cloud.google.com/iam-admin/serviceaccounts
+        what_to_say: Use a service account with roles/bigquery.dataEditor on the dataset
+          and roles/bigquery.jobUser on the project. Store its JSON key in the
+          vault.
+    verify:
+      description: Check the mapped table schema, creating a missing table. Refuse
+        schema differences without altering the table. Requires
+        roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on
+        the project.
+  key_property_hint: Check the mapped table schema, creating a missing table.
+    Refuse schema differences without altering the table. Requires
+    roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on the
+    project.
+  key_property_check:
+    action: bigquery
+    path: /verify
+    transport: http
+  actions:
+    upsert:
+      action: bigquery
+      path: /
+      body: "{fields}"
+      transport: http
+    redact:
+      action: bigquery
+      path: /
+      body: "{fields}"
+      transport: http
+fields:
+  - from: /activity_id
+    to: activity_id
+    when: always
+  - from: /member_id
+    to: member_id
+    when: always
+  - from: /version
+    to: version
+    when: always
+  - from: /occurred_at
+    to: occurred_at
+    when: always
+  - from: /type
+    to: type
+    when: always
+  - from: /event_name
+    to: event_name
+    when: always
+  - from: /source
+    to: source
+    when: always
+  - from: /connection_id
+    to: connection_id
+    when: always
+  - from: /container
+    to: container
+    when: always
+  - from: /ref
+    to: ref
+    when: always
+  - from: /url
+    to: url
+    when: always
+  - from: /tags
+    to: tags
+    when: always
+  - from: /title
+    to: title
+    when: always
+  - from: /organisation_ids
+    to: organisation_ids
+    when: always
+  - from: /redacted
+    to: redacted
+    when: always
+samples:
+  - name: A public activity, with no title
+    subject: &a1
+      activity_id: 018f0000-0000-7000-8000-000000000001
+      member_id: 018f0000-0000-7000-8000-000000000010
+      version: 018f0000-0000-7000-8000-000000000020
+      occurred_at: 2026-11-09T12:00:00.000Z
+      type: github.issue_opened
+      event_name: "Community: GitHub issue opened"
+      source: github
+      connection_id: 018f0000-0000-7000-8000-000000000030
+      container: ocmgr/ocmgr
+      ref: ocmgr/ocmgr#1
+      url: null
+      tags: &a2
+        - champion
+      title: null
+      organisation_ids: &a3 []
+      redacted: false
+    expect:
+      properties: *a1
+  - name: An erasure retains structure and clears personal columns
+    action: redact
+    personal_data: true
+    subject:
+      activity_id: 018f0000-0000-7000-8000-000000000001
+      member_id: 018f0000-0000-7000-8000-000000000010
+      version: 018f0000-0000-7000-8000-000000000020
+      occurred_at: 2026-11-09T12:00:00.000Z
+      type: github.issue_opened
+      event_name: "Community: GitHub issue opened"
+      source: github
+      connection_id: 018f0000-0000-7000-8000-000000000030
+      container: org/repo
+      ref: ocmgr/ocmgr#1
+      url: https://example.com/issue/1
+      tags: *a2
+      title: A private title
+      organisation_ids: *a3
+      redacted: false
+    expect:
+      properties:
+        activity_id: 018f0000-0000-7000-8000-000000000001
+        member_id: 018f0000-0000-7000-8000-000000000010
+        version: 018f0000-0000-7000-8000-000000000020
+        occurred_at: 2026-11-09T12:00:00.000Z
+        type: github.issue_opened
+        event_name: "Community: GitHub issue opened"
+        source: github
+        connection_id: 018f0000-0000-7000-8000-000000000030
+        container: null
+        ref: null
+        url: null
+        tags: []
+        title: null
+        organisation_ids: []
+        redacted: true

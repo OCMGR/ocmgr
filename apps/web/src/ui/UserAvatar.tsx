@@ -1,0 +1,54 @@
+import { useState } from 'react';
+import type { AuthContext } from '../api/auth.js';
+import { cx } from './primitives.js';
+
+type User = NonNullable<AuthContext['user']>;
+
+/** The first letter of the name the person goes by, or of their address. */
+export function initialOf(user: Pick<User, 'name' | 'email'> | undefined): string {
+  const label = user?.name !== undefined && user.name !== '' ? user.name : (user?.email ?? '');
+  return label.slice(0, 1).toUpperCase();
+}
+
+/**
+ * A signed-in person's face: their photo when Datum has one, their initial on
+ * ink when it does not, or when the photo will not load. The photo is always a
+ * same-origin `/auth/avatar` URL, never a vendor's.
+ */
+export function UserAvatar({
+  user,
+  size,
+  className,
+}: {
+  user: Pick<User, 'name' | 'email' | 'image'> | undefined;
+  size: 28 | 40 | 56;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const image = user?.image ?? null;
+  const box =
+    size === 28 ? 'size-7 text-cap' : size === 40 ? 'size-10 text-row' : 'size-14 text-fact';
+  if (image !== null && failed !== image)
+    return (
+      <img
+        src={image}
+        alt=""
+        width={size}
+        height={size}
+        onError={() => setFailed(image)}
+        className={cx('shrink-0 rounded-full bg-wash object-cover', box, className)}
+      />
+    );
+  return (
+    <span
+      aria-hidden="true"
+      className={cx(
+        'inline-flex shrink-0 items-center justify-center rounded-full bg-solid font-semibold text-solid-ink',
+        box,
+        className,
+      )}
+    >
+      {initialOf(user)}
+    </span>
+  );
+}

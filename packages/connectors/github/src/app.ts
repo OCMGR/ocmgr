@@ -1,0 +1,321 @@
+/** GitHub App credentials and manifest conversion. Never log credential responses. */
+import { createHash, sign } from 'node:crypto';
+import type { ConnectorContext } from '@ocmgr/core';
+import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import { z } from 'zod';
+import type { GitHubConfig } from './config.js';
+
+import { GitHubAppError } from './errors.js';
+import { githubAppCredentials } from './instance-app.js';
+
+export { GitHubAppError } from './errors.js';
+export { verifyGitHubSignature } from './signature.js';
+
+/** Permissions used by org members and repository streams. */
+export const GITHUB_APP_PERMISSIONS = {
+  members: 'read',
+  metadata: 'read',
+  issues: 'read',
+  pull_requests: 'read',
+  discussions: 'read',
+  contents: 'read',
+} as const;
+export const GITHUB_APP_EVENTS = [
+  'star',
+  'issues',
+  'issue_comment',
+  'pull_request_review_comment',
+  'pull_request',
+  'discussion',
+  'discussion_comment',
+  'push',
+  'fork',
+  'member',
+] as const;
+export function renderGitHubManifest(publicUrl: string, connectionId: string, org: string) {
+  const base = new URL(publicUrl);
+  if (base.protocol !== 'https:')
+    throw new GitHubAppError('GitHub App setup requires a public HTTPS URL');
+  const desiredName = `Datum for ${org}`;
+  // GitHub limits app names to 34 characters; preserve a readable prefix and
+  // distinguish long organisation names that would otherwise truncate alike.
+  const name =
+    desiredName.length <= 34
+      ? desiredName
+      : `${desiredName.slice(0, 27)}-${createHash('sha256').update(`${org}:${connectionId}`).digest('hex').slice(0, 6)}`;
+  return {
+    name,
+    url: base.origin,
+    hook_attributes: {
+      url: new URL(`/webhooks/github/${encodeURIComponent(connectionId)}`, base).href,
+    },
+    redirect_url: new URL('/connect/github/manifest', base).href,
+    public: false,
+    default_permissions: GITHUB_APP_PERMISSIONS,
+    default_events: GITHUB_APP_EVENTS,
+  };
+}
+const Conversion = z.object({
+  id: z.number().int().positive(),
+  slug: z.string().regex(/^[a-zA-Z0-9-]+$/),
+  client_id: z.string().min(1),
+  client_secret: z.string().min(1),
+  webhook_secret: z.string().min(1),
+  pem: z.string().min(1),
+});
+const Installation = z.object({
+  id: z.number().int().positive(),
+  account: z.object({ login: z.string() }),
+  permissions: z.record(z.string(), z.string()),
+  suspended_at: z.string().nullable().optional(),
+});
+type Installation = z.infer<typeof Installation>;
+async function request(
+  path: string,
+  token: string | undefined,
+  method: string,
+  fetcher: typeof fetch,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetcher(`https://api.github.com${path}`, {
+      method,
+      headers: {
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      redirect: 'error',
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+        : AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new GitHubAppError('GitHub App request could not be completed');
+  }
+  if (!response.ok) throw new GitHubAppError(`GitHub App request failed (${response.status})`);
+  try {
+    return await readJsonBounded(response);
+  } catch {
+    throw new GitHubAppError('GitHub returned unreadable app data');
+  }
+}
+export async function convertGitHubManifest(code: string, fetcher: typeof fetch = policyFetch) {
+  const parsed = Conversion.safeParse(
+    await request(
+      `/app-manifests/${encodeURIComponent(code)}/conversions`,
+      undefined,
+      'POST',
+      fetcher,
+    ),
+  );
+  if (!parsed.success)
+    throw new GitHubAppError('GitHub returned an invalid app conversion response');
+  const data = parsed.data;
+  return {
+    config: { slug: data.slug },
+    credentials: {
+      app_id: String(data.id),
+      client_id: data.client_id,
+      client_secret: data.client_secret,
+      webhook_secret: data.webhook_secret,
+      pem: data.pem,
+    },
+    human_url: `https://github.com/apps/${data.slug}/installations/new`,
+  };
+}
+export function githubAppJwt(appId: string, pem: string, now = Date.now()): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({
+      iat: Math.floor(now / 1000) - 60,
+      exp: Math.floor(now / 1000) + 540,
+      iss: appId,
+    }),
+  ).toString('base64url');
+  const input = `${header}.${payload}`;
+  try {
+    return `${input}.${sign('RSA-SHA256', Buffer.from(input), pem).toString('base64url')}`;
+  } catch {
+    throw new GitHubAppError('GitHub App private key is invalid');
+  }
+}
+/** A signed historical installation event must not restore a deleted installation. */
+export async function validateGitHubInstallation(
+  credentials: Readonly<Record<string, string>>,
+  org: string,
+  installationId: number,
+  fetcher: typeof fetch = policyFetch,
+): Promise<void> {
+  if (!credentials.app_id || !credentials.pem)
+    throw new GitHubAppError('GitHub App credentials missing');
+  const token = githubAppJwt(credentials.app_id, credentials.pem);
+  const parsed = Installation.safeParse(
+    await request(`/app/installations/${installationId}`, token, 'GET', fetcher),
+  );
+  if (
+    !parsed.success ||
+    parsed.data.id !== installationId ||
+    parsed.data.suspended_at ||
+    parsed.data.account.login.toLowerCase() !== org.toLowerCase()
+  )
+    throw new GitHubAppError('GitHub installation is not active for this organisation');
+}
+/** Cache partition includes connection, installation and key fingerprint. */
+export function createGitHubAppAuth(options: { fetch?: typeof fetch; now?: () => number } = {}) {
+  const fetcher = options.fetch ?? policyFetch;
+  const now = options.now ?? Date.now;
+  const cache = new Map<string, { token: string; expires: number }>();
+  /** The stored app, or the instance's own while this connection's grant holds. */
+  const appCredentials = (ctx: ConnectorContext<GitHubConfig>) =>
+    githubAppCredentials(ctx.credentials, ctx.connectionId, ctx.config.installation_id);
+  const appToken = (ctx: ConnectorContext<GitHubConfig>) => {
+    const credentials = appCredentials(ctx);
+    if (!credentials.app_id || !credentials.pem)
+      throw new GitHubAppError('GitHub App credentials missing');
+    return githubAppJwt(credentials.app_id, credentials.pem, now());
+  };
+  const installation = async (
+    ctx: ConnectorContext<GitHubConfig>,
+    jwt: string,
+  ): Promise<Installation> => {
+    // A known installation is read directly: an instance app is installed in
+    // every customer's organisation, so listing them all would be the wrong cost.
+    if (ctx.config.installation_id) {
+      const parsed = Installation.safeParse(
+        await request(
+          `/app/installations/${ctx.config.installation_id}`,
+          jwt,
+          'GET',
+          fetcher,
+          ctx.signal,
+        ),
+      );
+      if (
+        !parsed.success ||
+        parsed.data.id !== ctx.config.installation_id ||
+        parsed.data.account.login.toLowerCase() !== ctx.config.org.toLowerCase()
+      )
+        throw new GitHubAppError(`Install the GitHub App in ${ctx.config.org}, then verify again`);
+      if (parsed.data.suspended_at)
+        throw new GitHubAppError('GitHub App installation is suspended');
+      return parsed.data;
+    }
+    // Allow up to 10,000 installations, but never trust full pages to terminate.
+    const maxPages = 100;
+    for (let page = 1; page <= maxPages; page++) {
+      const parsed = z
+        .array(Installation)
+        .safeParse(
+          await request(
+            `/app/installations?per_page=100&page=${page}`,
+            jwt,
+            'GET',
+            fetcher,
+            ctx.signal,
+          ),
+        );
+      if (!parsed.success) throw new GitHubAppError('GitHub returned invalid installations');
+      const found = parsed.data.find(
+        (row) =>
+          row.account.login.toLowerCase() === ctx.config.org.toLowerCase() &&
+          (!ctx.config.installation_id || row.id === ctx.config.installation_id),
+      );
+      if (found) {
+        if (found.suspended_at) throw new GitHubAppError('GitHub App installation is suspended');
+        return found;
+      }
+      if (parsed.data.length < 100) break;
+    }
+    throw new GitHubAppError(`Install the GitHub App in ${ctx.config.org}, then verify again`);
+  };
+  return {
+    async verify(ctx: ConnectorContext<GitHubConfig>) {
+      const jwt = appToken(ctx);
+      await request('/app', jwt, 'GET', fetcher, ctx.signal);
+      const installed = await installation(ctx, jwt);
+      const missing = Object.keys(GITHUB_APP_PERMISSIONS).filter(
+        (key) => !['read', 'write', 'admin'].includes(installed.permissions[key] ?? ''),
+      );
+      let webhookDelivery: 'recent' | 'quiet' | 'failing' | 'unknown' = 'unknown';
+      let lastWebhookDeliveryAt: string | null = null;
+      try {
+        const parsed = z
+          .array(
+            z.object({
+              installation_id: z.number().nullable(),
+              delivered_at: z.iso.datetime(),
+              status_code: z.number().nullable(),
+            }),
+          )
+          .safeParse(
+            await request('/app/hook/deliveries?per_page=100', jwt, 'GET', fetcher, ctx.signal),
+          );
+        if (parsed.success) {
+          const deliveries = parsed.data
+            .filter((d) => d.installation_id === installed.id)
+            .sort((a, b) => Date.parse(b.delivered_at) - Date.parse(a.delivered_at));
+          const latest = deliveries[0];
+          lastWebhookDeliveryAt = latest?.delivered_at ?? null;
+          webhookDelivery =
+            !latest || Date.parse(latest.delivered_at) < now() - 86_400_000
+              ? 'quiet'
+              : latest.status_code !== null && latest.status_code >= 200 && latest.status_code < 400
+                ? 'recent'
+                : 'failing';
+        }
+      } catch {
+        /* An unavailable delivery probe does not invalidate working backfill access. */
+      }
+      return {
+        ok: missing.length === 0,
+        message: missing.length
+          ? `GitHub App installation needs permissions: ${missing.join(', ')}`
+          : `GitHub App installed in ${ctx.config.org}`,
+        details: {
+          auth: 'app',
+          installationId: installed.id,
+          permissions: installed.permissions,
+          missingPermissions: missing,
+          webhookDelivery,
+          lastWebhookDeliveryAt,
+        },
+      };
+    },
+    async token(ctx: ConnectorContext<GitHubConfig>): Promise<string> {
+      const credentials = appCredentials(ctx);
+      if (!credentials.app_id && !credentials.pem) {
+        if (!ctx.credentials.token)
+          throw new GitHubAppError(
+            'GitHub token missing: set GITHUB_TOKEN or connect a GitHub App',
+          );
+        return ctx.credentials.token;
+      }
+      const key = `${ctx.connectionId}:${ctx.config.org.toLowerCase()}:${ctx.config.installation_id ?? ''}:${createHash('sha256').update(`${credentials.app_id}:${credentials.pem}`).digest('hex')}`;
+      const prior = cache.get(key);
+      if (prior && prior.expires > now() + 60_000) return prior.token;
+      const jwt = appToken(ctx);
+      const installed = await installation(ctx, jwt);
+      const result = z
+        .object({ token: z.string().min(1), expires_at: z.iso.datetime() })
+        .safeParse(
+          await request(
+            `/app/installations/${installed.id}/access_tokens`,
+            jwt,
+            'POST',
+            fetcher,
+            ctx.signal,
+          ),
+        );
+      if (!result.success || Date.parse(result.data.expires_at) <= now())
+        throw new GitHubAppError('GitHub returned an invalid installation token');
+      cache.set(key, { token: result.data.token, expires: Date.parse(result.data.expires_at) });
+      while (cache.size > 256) {
+        const oldest = cache.keys().next().value;
+        if (oldest) cache.delete(oldest);
+      }
+      return result.data.token;
+    },
+  };
+}

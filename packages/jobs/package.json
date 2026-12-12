@@ -1,0 +1,29 @@
+{
+  "name": "@ocmgr/jobs",
+  "version": "0.0.0",
+  "description": "The ocmgr job catalogue: one pg-boss queue set, one worker type. `defineJob` opens the tenant transaction before a handler runs; `defineSystemJob` is the handful that have no tenant.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/db": "workspace:*",
+    "pg-boss": "12.30.0",
+    "zod": "4.6.6",
+    "@ocmgr/telemetry": "workspace:*"
+  }
+}

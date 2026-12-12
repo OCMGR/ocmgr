@@ -1,0 +1,280 @@
+# Salesforce Accounts, upserted by external id (ADR 0031).
+#
+# The company beside the Contact. One Account per *derived* organisation, keyed
+# on `OCMGR_Organisation_Id__c`, so an account team sees how much of this
+# community works at a customer on the record they already work in.
+#
+# ACCOUNT ONLY, AND NOT A LOOKUP FROM CONTACT. The owner's decision: this writes
+# Accounts and does not touch the `AccountId` on a Contact the member mapping
+# wrote. Joining the two is a second change with a second set of failure modes
+# — a Contact re-parented under an Account by our derivation is a
+# re-organisation of somebody's CRM that they did not ask for — and it is a
+# later step if it is a step at all.
+#
+# THE KEY IS THE ORGANISATION ID, NOT THE DOMAIN OR THE NAME. Salesforce will
+# happily upsert an Account on `Website` or match on `Name`, and either would
+# re-point somebody else's records on our evidence: an organisation here is
+# derived, and a derivation can change its mind about which domain is canonical.
+# `OCMGR_Organisation_Id__c` is a text field marked External ID and Unique.
+#
+# NO REDACT, AND NO MERGE, for the Companies mapping's reason: there is no
+# `organisation.redacted` and no `organisation.merged`, and erasure reaches an
+# Account through the members it was derived from.
+#
+# `dissolve` CLEARS THE KEY AND ZEROES THE HEADCOUNT, and nothing else. The
+# host resolves the original external ID to its Salesforce record ID, then
+# PATCHes that record. Salesforce refuses the external ID in an external-ID
+# PATCH body. Repeating a dissolution whose key was already cleared is a no-op.
+# An organisation that had at most one person in the community when it was
+# last sent also loses `Name` (to `Redacted`, since an Account requires one),
+# `Website`, the key and the GitHub login, because they may name that person
+# (ADR 0031's second 2026-10-27 amendment).
+#
+# NO PIN OF ITS OWN. `sinks/salesforce.yaml` carries the digest, the licence
+# review and the auth type for `@activepieces/piece-salesforce`, and one
+# installed copy of that piece serves both mappings. One connection kind per
+# package (`piece:salesforce`), one pin per package: a second digest beside the
+# first is how two pins for one package come apart. It is the same arrangement
+# `sinks/hubspot.yaml` has with `pieces/hubspot.yaml`, one direction along.
+id: salesforce-accounts
+version: 1
+subject: organisation
+title: Salesforce accounts
+description: >-
+  Upserts derived organisations as Salesforce Accounts through the external-id
+  endpoint, keyed on OCMGR_Organisation_Id__c. A dissolution clears the key and
+  zeroes the community headcount.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-salesforce'
+  version: 0.7.8
+  lockfile: sinks/salesforce.lock.json
+  kind: crm
+  key_property: ocmgr_organisation_id__c
+  topics:
+    - organisation.created
+    - organisation.updated
+    - organisation.dissolved
+
+  key_property_hint: >-
+    In Salesforce Setup → Object Manager → Account → Fields & Relationships,
+    create OCMGR_Organisation_Id__c (ocmgr_organisation_id__c) as Text(80), Unique and
+    External ID; OCMGR_Organisation_Key__c, OCMGR_Derivation__c and OCMGR_Github__c
+    as Text(255); OCMGR_Community_Members__c, OCMGR_Employees__c and OCMGR_Activity_90d__c
+    as Number(18,0); OCMGR_First_Seen__c and OCMGR_Last_Seen__c as Date/Time;
+    OCMGR_Tags__c as Long Text Area. The standard fields Name and Website must also
+    be accessible. Keep custom fields optional and grant the connecting user
+    read/write field access. Datum cannot create Salesforce fields. Verify again
+    after setup; docs/sinks.md lists the complete field table.
+
+  key_property_check:
+    action: custom_api_call
+    method: GET
+    path: /services/data/v59.0/sobjects/Account/describe
+    ok_status: [200]
+
+  properties_check:
+    action:
+      action: custom_api_call
+      method: GET
+      path: /services/data/v59.0/sobjects/Account/describe
+      ok_status: [200]
+    records: /body/fields
+
+  actions:
+    upsert:
+      action: custom_api_call
+      method: PATCH
+      path: /services/data/v59.0/sobjects/Account/{key_property}/{key}
+      ok_status: [200, 201, 204]
+      far_id: /body/id
+      body: '{fields}'
+
+    # The same endpoint and the same external id, with the properties the engine
+    # builds for a dissolution.
+    dissolve:
+      action: custom_api_call
+      method: PATCH
+      path: /services/data/v59.0/sobjects/Account/{key_property}/{key}
+      ok_status: [200, 201, 204]
+      far_id: /body/id
+      body: '{fields}'
+
+fields:
+  - from: /organisation_id
+    to: OCMGR_Organisation_Id__c
+    when: always
+    note: The key. The host sends it in the external-ID URL, not the PATCH body.
+  - from: /name
+    to: Name
+    redact_value: Redacted
+    note: >-
+      Salesforce requires it on insert. A derived organisation always has one —
+      it is the domain or the GitHub login where nothing better is known — so
+      there is no `default` here for the Contact mapping's reason.
+  - from: /domain
+    to: Website
+    redact_value: null
+  - from: /key
+    to: OCMGR_Organisation_Key__c
+    redact_value: null
+  - from: /kind
+    to: OCMGR_Derivation__c
+  - from: /github_login
+    to: OCMGR_Github__c
+    redact_value: null
+  - from: /members
+    to: OCMGR_Community_Members__c
+    when: always
+    note: People in this community who work there, not a headcount.
+  - from: /employees
+    to: OCMGR_Employees__c
+    note: BYO enrichment only; absent means nobody has told us, never zero.
+  - from: /activity_90d
+    to: OCMGR_Activity_90d__c
+  - from: /first_seen
+    to: OCMGR_First_Seen__c
+  - from: /last_seen
+    to: OCMGR_Last_Seen__c
+  - from: /tags
+    to: OCMGR_Tags__c
+    join: ';'
+    when: always
+
+samples:
+  - name: an organisation derived from a corporate domain
+    action: upsert
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+      key: domain:acme.io
+      kind: email_domain
+      name: Acme
+      domain: acme.io
+      members: 14
+      employees: 400
+      activity_90d: 320
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      tags: [customer, champion]
+    expect:
+      properties:
+        OCMGR_Organisation_Id__c: 018f0000-0000-7000-8000-0000000000a1
+        Name: Acme
+        Website: acme.io
+        OCMGR_Organisation_Key__c: domain:acme.io
+        OCMGR_Derivation__c: email_domain
+        OCMGR_Community_Members__c: 14
+        OCMGR_Employees__c: 400
+        OCMGR_Activity_90d__c: 320
+        OCMGR_First_Seen__c: '2025-02-01T09:00:00.000Z'
+        OCMGR_Last_Seen__c: '2026-09-01T09:00:00.000Z'
+        OCMGR_Tags__c: customer;champion
+      absent: [OCMGR_Github__c]
+
+  # Nothing here is about a person, so the gate has nothing to withhold and the
+  # same subject sends the same fields with the flag either way.
+  - name: the same organisation with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+      key: domain:acme.io
+      kind: email_domain
+      name: Acme
+      domain: acme.io
+      members: 14
+      employees: 400
+      activity_90d: 320
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      tags: [customer, champion]
+    expect:
+      properties:
+        OCMGR_Organisation_Id__c: 018f0000-0000-7000-8000-0000000000a1
+        Name: Acme
+        Website: acme.io
+        OCMGR_Organisation_Key__c: domain:acme.io
+        OCMGR_Derivation__c: email_domain
+        OCMGR_Community_Members__c: 14
+        OCMGR_Employees__c: 400
+        OCMGR_Activity_90d__c: 320
+        OCMGR_First_Seen__c: '2025-02-01T09:00:00.000Z'
+        OCMGR_Last_Seen__c: '2026-09-01T09:00:00.000Z'
+        OCMGR_Tags__c: customer;champion
+      absent: [OCMGR_Github__c]
+
+  - name: a GitHub organisation nobody has enriched
+    action: upsert
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a2
+      key: github:acme-labs
+      kind: github_org
+      name: acme-labs
+      github_login: acme-labs
+      members: 1
+      tags: []
+    expect:
+      properties:
+        OCMGR_Organisation_Id__c: 018f0000-0000-7000-8000-0000000000a2
+        Name: acme-labs
+        OCMGR_Organisation_Key__c: github:acme-labs
+        OCMGR_Derivation__c: github_org
+        OCMGR_Github__c: acme-labs
+        OCMGR_Community_Members__c: 1
+        OCMGR_Tags__c: ''
+      absent:
+        - Website
+        - OCMGR_Employees__c
+        - OCMGR_Activity_90d__c
+        - OCMGR_First_Seen__c
+        - OCMGR_Last_Seen__c
+
+  - name: an organisation that stopped being derived
+    action: dissolve
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+    expect:
+      properties:
+        OCMGR_Organisation_Id__c: ''
+        OCMGR_Community_Members__c: 0
+      absent:
+        - Name
+        - Website
+        - OCMGR_Organisation_Key__c
+        - OCMGR_Derivation__c
+        - OCMGR_Github__c
+        - OCMGR_Employees__c
+        - OCMGR_Activity_90d__c
+        - OCMGR_First_Seen__c
+        - OCMGR_Last_Seen__c
+        - OCMGR_Tags__c
+
+  # The same dissolution for an organisation that had at most one person in the
+  # community when it was last sent (ADR 0031's second 2026-10-27 amendment).
+  # `Name` is required on an Account, so it becomes `Redacted` as a Contact's
+  # `LastName` does; the other three are nulled.
+  - name: a one-person organisation that stopped being derived
+    action: dissolve
+    personal_data: true
+    personal_organisation: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+    expect:
+      properties:
+        OCMGR_Organisation_Id__c: ''
+        Name: Redacted
+        Website: null
+        OCMGR_Organisation_Key__c: null
+        OCMGR_Github__c: null
+        OCMGR_Community_Members__c: 0
+      absent:
+        - OCMGR_Derivation__c
+        - OCMGR_Employees__c
+        - OCMGR_Activity_90d__c
+        - OCMGR_First_Seen__c
+        - OCMGR_Last_Seen__c
+        - OCMGR_Tags__c

@@ -1,0 +1,48 @@
+export const SECTIONS: string[];
+export const LABELS: Record<string, string>;
+export const BREAKING: string;
+export const SKIP: string;
+export interface Entry {
+  number: number;
+  title: string;
+  section: string;
+  breaking: boolean;
+  notes: string | null;
+}
+export function parseVersion(text: string): [number, number, number];
+export function compareVersions(a: string, b: string): number;
+export function nextVersion(current: string | null | undefined, entries: Entry[]): string;
+export function breakingNotes(body: string | null | undefined): string | null;
+export function entryFor(pr: {
+  number: number;
+  title: string;
+  labels: string[];
+  body?: string;
+}): Entry | null;
+export function renderSection(input: {
+  version: string;
+  date: string;
+  entries: Entry[];
+  repo?: string;
+  intro?: string;
+}): string;
+export function latestVersion(changelog: string | null | undefined): string | null;
+export function sectionBody(changelog: string, version: string): string | null;
+export function insertSection(
+  changelog: string,
+  section: string,
+  options: { version: string; previous?: string | null; repo?: string },
+): string;
+export function remoteTag(version: string, cwd?: string): string | null;
+export function pendingRelease(options?: {
+  cwd?: string;
+  ref?: string;
+}): { version: string; commit: string } | null;
+export function imageTags(image: string, version: string): string[];
+export function parseArgs(argv: string[]): {
+  command: 'prepare' | 'publish';
+  dryRun: boolean;
+  image?: string;
+  commit?: string;
+  version?: string;
+};

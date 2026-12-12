@@ -1,0 +1,2264 @@
+/**
+ * Settings → Destinations, the records half: where this community is written
+ * *into* (ADR 0031), and the row layout both halves of the list share.
+ *
+ * Event destinations deliver *messages*; a sink keeps *state* — a contact in a
+ * CRM, a row in a warehouse. Both sit in one list on the Destinations screen,
+ * and the three consequences of that difference stay visible:
+ *
+ * 1. **A sink is created switched off, and the button that turns it on is
+ *    Verify.** Without the key property on the far side every delivery makes a
+ *    new record instead of updating one, so "Not verified" is the status pill
+ *    an unverified sink carries — in place of "Off", which is somebody's choice.
+ * 2. **Three actions write into somebody else's database.** Verify creates a
+ *    custom property, Test upserts one real person, Backfill walks the whole
+ *    filtered community in. Each is behind a `Confirm` naming what lands over
+ *    there, on the Merges screen's argument: a button beside the others is one
+ *    somebody presses by muscle memory.
+ * 3. **Skipped is not failed.** A skipped delivery is the vendor refusing in a
+ *    way another attempt cannot fix, and it is the number to read when somebody
+ *    says the CRM is stale — so the count and the vendor's reason are on the
+ *    row, rather than behind a click.
+ */
+import { AnalyticsSinkConfig } from '@ocmgr/connector-catalogue/browser';
+import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  api,
+  type Connection,
+  type Sink,
+  type SinkMappingId,
+  type SinkTopic,
+  unwrap,
+} from '../api/client.js';
+import {
+  closeSinkErasure,
+  useBackfillSink,
+  useConnections,
+  useCreateSink,
+  useDeleteSink,
+  useHeldSinkErasures,
+  useSendSinkTest,
+  useSinkDeliveries,
+  useSinks,
+  useUpdateSink,
+  useVerifySink,
+  useWorkspaceSettings,
+} from '../api/queries.js';
+import { useSegments } from '../api/segments.js';
+import { useConnector } from '../api/sources.js';
+import { docsUrl } from '../lib/docs.js';
+import { dayMonthYear } from '../lib/language.js';
+import {
+  type BuilderNode,
+  filterIsReady,
+  type SegmentFieldDescriptor,
+  type SegmentFilter,
+  toBuilderRoot,
+  toFilter,
+} from '../lib/segment-filter.js';
+import { Confirm } from '../ui/Confirm.js';
+import { Overlay } from '../ui/Overlay.js';
+import { Control, cx, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
+import { grouped } from '../ui/Shell.js';
+import { SourceIcon } from '../ui/SourceIcon.js';
+import { useToast } from '../ui/Toast.js';
+import { Tooltip } from '../ui/Tooltip.js';
+import { usePopover } from '../ui/usePopover.js';
+import { AuthoriseForSinks } from './AuthoriseForSinks.js';
+import { FilterBuilder, problemsOffTheRows } from './FilterBuilder.js';
+import { HubspotConflictRecovery } from './HubspotConflictRecovery.js';
+
+const message = (err: unknown): string =>
+  err instanceof Error ? err.message : 'That did not go through.';
+
+const SKIPPED_SHOWN = 20;
+// The start of SINK_ERASURE_CLOSED_ERROR: the row keeps the skipped status.
+const CLOSED_ERASURE = 'Closed by an owner';
+
+// ---------------------------------------------------------------------------
+// The row layout and menus both kinds of destination share
+// ---------------------------------------------------------------------------
+
+export type MenuAction = {
+  label: string;
+  onSelect: () => void;
+  disabled?: boolean;
+  title?: string;
+  docsHref?: string;
+  /** A small label drawn above this item, to start a group. */
+  heading?: string;
+};
+
+/**
+ * A menu of actions, as opposed to `Menu`'s pick-one list: its rows are
+ * `menuitem`s with no tick, because nothing in it is a current choice.
+ * Arrow keys move between enabled actions; dismissal restores focus except
+ * on an outside click. Tab leaves the menu for the trigger's neighbour.
+ */
+export function ActionMenu({
+  label,
+  ariaLabel,
+  items,
+  triggerClassName,
+}: {
+  label: ReactNode;
+  ariaLabel?: string;
+  items: MenuAction[];
+  triggerClassName: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const position = usePopover(open, trigger, menu, () => setOpen(false), 'right', 'below', {
+    anchorParent: true,
+    viewport: 'phone',
+  });
+  useEffect(() => {
+    if (open) menu.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
+  }, [open]);
+  return (
+    <div className="relative shrink-0">
+      <button
+        ref={trigger}
+        type="button"
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        onClick={() => setOpen((o) => !o)}
+        className={triggerClassName}
+      >
+        {label}
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={menu}
+            role="menu"
+            onKeyDown={(e) => {
+              if (e.key === 'Tab') {
+                e.stopPropagation();
+                // Let the browser's Tab move from the trigger to its neighbour.
+                setOpen(false);
+                trigger.current?.focus();
+                return;
+              }
+              const items = Array.from(
+                menu.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [],
+              );
+              const index = items.indexOf(document.activeElement as HTMLButtonElement);
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const step = e.key === 'ArrowDown' ? 1 : -1;
+                items[(index + step + items.length) % items.length]?.focus();
+              } else if (e.key === 'Home' || e.key === 'End') {
+                e.preventDefault();
+                items[e.key === 'Home' ? 0 : items.length - 1]?.focus();
+              }
+            }}
+            style={{ ...position, '--popover-origin': 'top right' } as CSSProperties}
+            className="popover-enter floating fixed z-40 max-md:overflow-y-auto flex min-w-[200px] flex-col rounded-panel bg-ground py-1"
+          >
+            {items.map((item) => {
+              const button = (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={item.disabled && !item.title}
+                  aria-disabled={item.disabled || undefined}
+                  onClick={() => {
+                    if (item.disabled) return;
+                    setOpen(false);
+                    trigger.current?.focus();
+                    item.onSelect();
+                  }}
+                  className="px-3 py-1.5 text-left text-base text-ink hover:bg-wash disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-transparent"
+                >
+                  {item.label}
+                </button>
+              );
+              return (
+                <div key={item.label} className="flex flex-col">
+                  {item.heading !== undefined && (
+                    <p className="px-3 pt-2 pb-1 text-fine text-muted">{item.heading}</p>
+                  )}
+                  {item.title ? (
+                    <Tooltip
+                      content={item.title}
+                      docsHref={
+                        item.docsHref ?? docsUrl('events/destinations', 'when-delivery-is-off')
+                      }
+                    >
+                      {button}
+                    </Tooltip>
+                  ) : (
+                    button
+                  )}
+                </div>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+/** The `···` that holds a row's actions. */
+export function RowMenu({ name, items }: { name: string; items: MenuAction[] }) {
+  return (
+    <ActionMenu
+      label="···"
+      ariaLabel={`Actions for ${name}`}
+      items={items}
+      triggerClassName="min-h-0! w-6 rounded-control py-0.5 text-center text-row text-muted hover:bg-wash hover:text-ink"
+    />
+  );
+}
+
+/**
+ * A delivery that is failing, in the danger colour: the last-delivery words
+ * and the Failing dot. Both files of this screen spend it through here, so
+ * the colour rule's allowlist names one file.
+ */
+export const toneText = (tone: 'muted' | 'danger'): string =>
+  tone === 'danger' ? 'text-danger' : 'text-muted';
+
+export type RowStatus = 'active' | 'failing' | 'off' | 'unverified' | 'archived';
+
+const STATUS: Record<RowStatus, { label: string; dot: string }> = {
+  active: { label: 'Active', dot: 'bg-healthy' },
+  failing: { label: 'Failing', dot: 'bg-danger' },
+  off: { label: 'Off', dot: 'bg-faint' },
+  unverified: { label: 'Not verified', dot: 'bg-faint' },
+  archived: { label: 'Archived', dot: 'bg-faint' },
+};
+
+export function StatusPill({ status }: { status: RowStatus }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-pill border border-rule px-2 py-0.5 text-fine text-ink">
+      <span
+        aria-hidden="true"
+        className={cx('size-1.5 shrink-0 rounded-[3px]', STATUS[status].dot)}
+      />
+      {STATUS[status].label}
+    </span>
+  );
+}
+
+const glyph = (children: ReactNode) => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.3"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    {children}
+  </svg>
+);
+export const WebhookIcon = () =>
+  glyph(
+    <path d="M6.5 9.5a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.6.6M9.5 6.5a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.6-.6" />,
+  );
+export const CrmIcon = () =>
+  glyph(
+    <>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <circle cx="6" cy="7.2" r="1.5" />
+      <path d="M3.8 11c.4-1.1 1.2-1.6 2.2-1.6s1.8.5 2.2 1.6M10 6.5h2M10 9h2" />
+    </>,
+  );
+export const WarehouseIcon = () =>
+  glyph(
+    <>
+      <ellipse cx="8" cy="4" rx="5" ry="1.8" />
+      <path d="M3 4v8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V4M3 8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8" />
+    </>,
+  );
+
+export function IconTile({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-wash text-ink">
+      {children}
+    </span>
+  );
+}
+
+/**
+ * One destination of either kind: icon, name, a mono line saying what it
+ * carries, the last delivery, a status pill and a `···`.
+ *
+ * The name is the row's link, stretched over the row with a pseudo-element so
+ * the whole row opens the detail while the menu button stays a real button —
+ * a `<button>` inside an `<a>` is not valid markup.
+ */
+export function DestinationListRow({
+  icon,
+  name,
+  destination,
+  sub,
+  detail,
+  last,
+  lastTone = 'muted',
+  status,
+  menu,
+  children,
+}: {
+  icon: ReactNode;
+  name: string;
+  /** The `destination` search value that opens this row's detail view. */
+  destination: string;
+  sub: string;
+  detail?: ReactNode;
+  last: string;
+  lastTone?: 'muted' | 'danger';
+  status: RowStatus;
+  menu?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="relative flex items-center gap-3.5 border-b border-rule px-4 py-3.5 last:border-b-0 hover:bg-panel">
+      <IconTile>{icon}</IconTile>
+      <div className="flex min-w-0 grow flex-col gap-0.5">
+        <Link
+          to="/settings"
+          search={{ section: 'destinations', destination }}
+          className="truncate text-row leading-5 font-semibold text-ink after:absolute after:inset-0 after:content-['']"
+        >
+          {name}
+        </Link>
+        <span className="truncate font-mono text-fine text-muted">{sub}</span>
+        {detail}
+      </div>
+      <span
+        className={cx(
+          'hidden w-[150px] shrink-0 text-right text-cell sm:block',
+          toneText(lastTone),
+        )}
+      >
+        {last}
+      </span>
+      <span className="flex w-[100px] shrink-0 justify-end">
+        <StatusPill status={status} />
+      </span>
+      <span className="flex w-6 shrink-0 justify-center">{menu}</span>
+      {children}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sinks
+// ---------------------------------------------------------------------------
+
+export type SinkFamily = 'crm' | 'warehouse' | 'analytics';
+export const FAMILY_LABEL: Record<SinkFamily, string> = {
+  crm: 'CRM sync',
+  warehouse: 'Warehouse sync',
+  analytics: 'Analytics',
+};
+
+/** The `destination` search value a sink's detail view lives at. */
+export const SINK_PREFIX = 'sink:';
+export const sinkDestination = (id: string) => `${SINK_PREFIX}${id}`;
+/**
+ * The `destination` search value that opens a new sink's form through one
+ * connection: where "Add a destination through it →" lands after somebody has
+ * just connected Amplitude, Snowflake or Salesforce.
+ */
+export const ADD_SINK_PREFIX = 'add:';
+
+/**
+ * What each mapping is, in a sentence somebody who has not read the catalogue
+ * can act on. Exhaustive by construction: a new `sinks/*.yaml` fails the build
+ * here until it has a line.
+ */
+const MAPPINGS: Record<
+  SinkMappingId,
+  {
+    label: string;
+    what: string;
+    subject: 'member' | 'organisation' | 'activity';
+    family: SinkFamily;
+  }
+> = {
+  'postgres-activities': {
+    label: 'Postgres activities',
+    what: 'one row per activity; titles need personal-data opt-in',
+    subject: 'activity',
+    family: 'warehouse',
+  },
+  'snowflake-activities': {
+    label: 'Snowflake activities',
+    what: 'one row per activity; titles need personal-data opt-in',
+    subject: 'activity',
+    family: 'warehouse',
+  },
+  's3-activities': {
+    label: 'S3 activities',
+    what: 'one row per activity; titles need personal-data opt-in',
+    subject: 'activity',
+    family: 'warehouse',
+  },
+  'bigquery-activities': {
+    label: 'BigQuery activities',
+    what: 'one row per activity; titles need personal-data opt-in',
+    subject: 'activity',
+    family: 'warehouse',
+  },
+  bigquery: {
+    label: 'BigQuery',
+    what: 'one row per member in your dataset',
+    subject: 'member',
+    family: 'warehouse',
+  },
+  'bigquery-organisations': {
+    label: 'BigQuery organizations',
+    what: 'one row per derived organization',
+    subject: 'organisation',
+    family: 'warehouse',
+  },
+  amplitude: {
+    label: 'Amplitude',
+    what: 'community events and user properties, with optional organization groups',
+    subject: 'activity',
+    family: 'analytics',
+  },
+  segment: {
+    label: 'Segment',
+    what: 'community events and user properties, with optional organization groups',
+    subject: 'activity',
+    family: 'analytics',
+  },
+  mixpanel: {
+    label: 'Mixpanel',
+    what: 'community events and user properties, with optional organization groups',
+    subject: 'activity',
+    family: 'analytics',
+  },
+  posthog: {
+    label: 'PostHog',
+    what: 'community events and user properties, with optional organization groups',
+    subject: 'activity',
+    family: 'analytics',
+  },
+  hubspot: {
+    label: 'HubSpot',
+    what: 'a contact per person, upserted on a custom property',
+    subject: 'member',
+    family: 'crm',
+  },
+  salesforce: {
+    label: 'Salesforce',
+    what: 'a Contact, upserted on an external id field',
+    subject: 'member',
+    family: 'crm',
+  },
+  snowflake: {
+    label: 'Snowflake',
+    what: 'a row per person, MERGEd on member_id',
+    subject: 'member',
+    family: 'warehouse',
+  },
+  postgres: {
+    label: 'Postgres',
+    what: 'a row per person, INSERT … ON CONFLICT',
+    subject: 'member',
+    family: 'warehouse',
+  },
+  s3: {
+    label: 'S3',
+    what: 'JSONL, one file a day, appended with a version',
+    subject: 'member',
+    family: 'warehouse',
+  },
+  'google-sheets': {
+    label: 'Google Sheets',
+    what: 'a row per person in a tab, found by member_id in column A',
+    subject: 'member',
+    family: 'warehouse',
+  },
+  'hubspot-companies': {
+    label: 'HubSpot companies',
+    what: 'a Company per derived organization, keyed on the organization id — never the domain',
+    subject: 'organisation',
+    family: 'crm',
+  },
+  'salesforce-accounts': {
+    label: 'Salesforce accounts',
+    what: 'an Account per derived organization, upserted on an external id field',
+    subject: 'organisation',
+    family: 'crm',
+  },
+  'snowflake-organisations': {
+    label: 'Snowflake organizations',
+    what: 'a row per organization, MERGEd on organisation_id',
+    subject: 'organisation',
+    family: 'warehouse',
+  },
+  'postgres-organisations': {
+    label: 'Postgres organizations',
+    what: 'a row per organization, INSERT … ON CONFLICT',
+    subject: 'organisation',
+    family: 'warehouse',
+  },
+  's3-organisations': {
+    label: 'S3 organizations',
+    what: 'JSONL, one line per organization, with a version',
+    subject: 'organisation',
+    family: 'warehouse',
+  },
+  'google-sheets-organisations': {
+    label: 'Google Sheets organizations',
+    what: 'a row per organization in its own tab, found by organisation_id in column A',
+    subject: 'organisation',
+    family: 'warehouse',
+  },
+};
+
+/**
+ * A mapping has one key, one renderer and one set of actions, so its subject
+ * and mapping determine the available topics.
+ * `organisation.dissolved` is the one with no member twin: a company that
+ * stopped being derived, whose far record has to stop claiming a community
+ * that is not there.
+ */
+const MEMBER_TOPICS: { id: SinkTopic; label: string }[] = [
+  { id: 'member.created', label: 'somebody new' },
+  { id: 'member.updated', label: 'a changed record' },
+  { id: 'member.merged', label: 'a merge' },
+  { id: 'member.split', label: 'a split' },
+  { id: 'member.redacted', label: 'an erasure' },
+];
+
+const ORGANISATION_TOPICS: { id: SinkTopic; label: string }[] = [
+  { id: 'organisation.created', label: 'a new organization' },
+  { id: 'organisation.updated', label: 'a changed organization' },
+  { id: 'organisation.dissolved', label: 'one that stopped being derived' },
+];
+
+const ANALYTICS_TOPICS: { id: SinkTopic; label: string }[] = [
+  ...MEMBER_TOPICS.filter((t) => t.id !== 'member.split'),
+  ...ORGANISATION_TOPICS,
+  { id: 'activity.created', label: 'new activity' },
+  { id: 'segment.member_entered', label: 'segment entry' },
+  { id: 'segment.member_left', label: 'segment departure' },
+];
+const topicsFor = (subject: 'member' | 'organisation' | 'activity', mapping?: string) =>
+  mapping?.endsWith('-activities')
+    ? ANALYTICS_TOPICS.filter((t) => ['activity.created', 'member.redacted'].includes(t.id))
+    : subject === 'activity'
+      ? ANALYTICS_TOPICS
+      : subject === 'organisation'
+        ? ORGANISATION_TOPICS
+        : MEMBER_TOPICS;
+
+const sinkSourceKind = (mapping: string): string =>
+  mapping.startsWith('bigquery')
+    ? 'bigquery'
+    : mapping.endsWith('-activities')
+      ? `piece:${mapping.replace(/-activities$/, '')}`
+      : mappingSubject(mapping) === 'activity'
+        ? mapping === 'posthog'
+          ? 'posthog-analytics'
+          : mapping
+        : `piece:${mapping.replace(/-(companies|accounts|organisations)$/, '')}`;
+
+const mappingLabel = (id: string): string => MAPPINGS[id as SinkMappingId]?.label ?? id;
+const mappingSubject = (id: string): 'member' | 'organisation' | 'activity' =>
+  MAPPINGS[id as SinkMappingId]?.subject ?? 'member';
+/** "Snowflake" for `snowflake-organisations`: the subject has its own slot. */
+const vendorOf = (id: string): string =>
+  mappingLabel(id).replace(/ (organisations|companies|accounts)$/, '');
+const mappingsIn = (family: SinkFamily) =>
+  (Object.keys(MAPPINGS) as SinkMappingId[]).filter((id) => MAPPINGS[id].family === family);
+
+/**
+ * The first mapping that writes through a connection of this kind, and its
+ * family: what a new sink's form starts on when it is opened for a connection
+ * somebody has just made. Undefined for a kind no mapping writes through.
+ */
+export function mappingForConnectionKind(
+  kind: string,
+): { mapping: SinkMappingId; family: SinkFamily } | undefined {
+  const mapping = (Object.keys(MAPPINGS) as SinkMappingId[]).find(
+    (id) => sinkSourceKind(id) === kind,
+  );
+  return mapping === undefined ? undefined : { mapping, family: MAPPINGS[mapping].family };
+}
+
+/** A connection that has stopped: every write through it is held until somebody reconnects. */
+const stoppedConnection = (connection: Connection | undefined) =>
+  connection?.status === 'needs_reauth' || connection?.status === 'disconnected';
+
+/**
+ * The connection a sink writes through, by id. A write-only connection has no
+ * row under Sources, so its sink is where somebody learns it has stopped.
+ */
+function useSinkConnection(sink: Sink): Connection | undefined {
+  const connections = useConnections();
+  return connections.data?.connections.find((c) => c.id === sink.connectionId);
+}
+
+/**
+ * An audience this form cannot draw, standing in the segment picker.
+ *
+ * A sink's `filter` is a segment id *or* a saved-filter tree (ADR 0025), and
+ * only the first has a control here. The tree still has to be representable,
+ * because `update_sink` replaces the audience whole: a picker that reads back
+ * as "everybody in the community" would turn a rename into a sink aimed at the
+ * whole community, and the next backfill writes every one of them into
+ * somebody's CRM. So it is an option of its own, it is what the form starts on,
+ * and choosing it sends nothing about the audience at all.
+ */
+const SAVED_FILTER = '\0saved-filter';
+
+/** What a sink is about, in the three shapes `filter` comes in. */
+const audienceOf = (sink: Sink): string =>
+  sink.filter.segmentId !== undefined
+    ? 'one segment'
+    : sink.filter.filter !== undefined
+      ? 'a saved filter'
+      : sink.subject === 'organisation'
+        ? 'every organization'
+        : 'the whole community';
+
+/**
+ * The mono line: "CRM sync · HubSpot · people · one segment". What a sink writes
+ * is on the row rather than behind a click: "Champions → HubSpot" and
+ * "Accounts → HubSpot" are the same mapping family and the same
+ * connection, and telling them apart by their names is telling them apart by
+ * whatever somebody typed.
+ */
+const sinkSubLine = (sink: Sink): string =>
+  [
+    FAMILY_LABEL[sink.kind],
+    vendorOf(sink.mapping),
+    sink.subject === 'organisation'
+      ? 'organizations'
+      : sink.subject === 'activity'
+        ? 'activity'
+        : 'people',
+    audienceOf(sink),
+  ].join(' · ');
+
+/** The field style every Settings form uses; written inline, as they all are. */
+const field =
+  'rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent';
+
+/**
+ * What one sink's row says about its deliveries.
+ *
+ * The deliveries read is per sink and deliberately so: "this sink has written
+ * nothing for a fortnight" is the question somebody has about *one* sink, and a
+ * single workspace-wide count would answer it for none of them. Three reads,
+ * by status, because the newest 25 of every state let a backfill's queued rows
+ * hide every write and cap the skipped count.
+ */
+function useSinkSummary(sink: Sink) {
+  const connection = useSinkConnection(sink);
+  const stopped = stoppedConnection(connection);
+  const deliveries = useSinkDeliveries(sink.id);
+  const wrote = useSinkDeliveries(sink.id, 'sent');
+  const refused = useSinkDeliveries(sink.id, 'skipped');
+  const attempted = (deliveries.data?.total ?? 0) > 0;
+  const skipped = refused.data?.deliveries ?? [];
+  const skippedCount = refused.data?.total ?? 0;
+  const sent = wrote.data?.deliveries ?? [];
+  const verified = sink.verifiedAt != null;
+  const failing = skippedCount > 0 || sink.lastError !== undefined || stopped;
+
+  const status: RowStatus = sink.archivedAt
+    ? 'archived'
+    : !verified
+      ? 'unverified'
+      : !sink.enabled
+        ? 'off'
+        : failing
+          ? 'failing'
+          : 'active';
+  /*
+   * Use "on" before the date, with or without a company name: "Last wrote
+   * Acme on 14 Sep 2026". Without it, the name and date read as one phrase,
+   * suggesting a company called "Acme 14 Sep 2026".
+   */
+  const lastWrote =
+    sent[0]?.sentAt !== undefined
+      ? `Last wrote ${
+          sent[0].organisationName === undefined ? '' : `${sent[0].organisationName} `
+        }on ${dayMonthYear(sent[0].sentAt)}`
+      : undefined;
+  const last =
+    skippedCount > 0
+      ? `${grouped(skippedCount)} skipped`
+      : (lastWrote ??
+        (wrote.data !== undefined && attempted ? 'Nothing written yet' : 'Never sent'));
+
+  const reason = skipped[0]?.lastError;
+  const failure = sink.lastError !== reason ? sink.lastError : undefined;
+  /*
+   * The vendor's own words, on the row: "why is the warehouse empty?" is
+   * answered by that sentence and by nothing else on the screen. When the
+   * skipped count has the last-delivery slot, the last write moves here so
+   * neither fact is behind a click.
+   */
+  const detail = stopped ? (
+    <span className="truncate text-fine text-danger">
+      Reconnect {connection?.name ?? 'its connection'}: writes are held until you do.
+    </span>
+  ) : reason !== undefined || failure !== undefined ? (
+    <span className="truncate text-fine text-danger">
+      {reason !== undefined && (
+        <>
+          Refused: <span>{reason}</span>
+        </>
+      )}
+      {reason !== undefined && failure !== undefined && ' · '}
+      {failure !== undefined && (
+        <>
+          Last failure: <span>{failure}</span>
+        </>
+      )}
+      {skippedCount > 0 && lastWrote !== undefined && (
+        <span className="text-muted"> · {lastWrote}</span>
+      )}
+    </span>
+  ) : skippedCount > 0 && lastWrote !== undefined ? (
+    <span className="truncate text-fine text-muted">{lastWrote}</span>
+  ) : undefined;
+
+  return {
+    status,
+    last,
+    failureReason:
+      [stopped ? 'Connection needs reconnecting' : undefined, reason, failure]
+        .filter(Boolean)
+        .join(' · ') || undefined,
+    lastTone: (skippedCount > 0 ? 'danger' : 'muted') as 'muted' | 'danger',
+    lastWrote,
+    detail,
+  };
+}
+
+/**
+ * The far-side actions, each behind its confirmation, for the row's `···` and
+ * the detail view's buttons alike.
+ */
+function useSinkActions(sink: Sink, onArchived?: () => void) {
+  const verify = useVerifySink();
+  const backfill = useBackfillSink();
+  const remove = useDeleteSink();
+  const update = useUpdateSink();
+  const toast = useToast();
+  const [confirming, setConfirming] = useState<'verify' | 'backfill' | 'archive' | 'enable' | null>(
+    null,
+  );
+  const backfillPreview = useQuery({
+    queryKey: ['sink-backfill-preview', sink.id, sink.updatedAt],
+    enabled: confirming === 'backfill',
+    staleTime: 0,
+    queryFn: async () =>
+      unwrap(
+        await api.POST('/v1/sinks/{id}/backfill', {
+          params: { path: { id: sink.id } },
+          body: { preview: true },
+        }),
+      ),
+  });
+  const verified = sink.verifiedAt != null;
+  const subject = sink.subject === 'organisation' ? 'organisation' : 'member';
+
+  const actions: MenuAction[] = [
+    {
+      label: verify.isPending ? 'Verifying…' : 'Verify',
+      disabled: verify.isPending,
+      onSelect: () => setConfirming('verify'),
+    },
+    {
+      label: backfill.isPending ? 'Starting…' : 'Backfill',
+      disabled: !verified || backfill.isPending,
+      ...(verified ? {} : { title: 'Verify it first' }),
+      onSelect: () => setConfirming('backfill'),
+    },
+    {
+      label: sink.enabled ? 'Switch off' : 'Switch on',
+      disabled: (!verified && !sink.enabled) || update.isPending,
+      onSelect: () =>
+        sink.enabled
+          ? update.mutate(
+              { id: sink.id, enabled: !sink.enabled },
+              {
+                onError: (err) => toast({ message: message(err), tone: 'error' }),
+                onSuccess: () =>
+                  toast({
+                    message: sink.enabled ? 'Switched off.' : 'Switched on.',
+                    detail: sink.enabled
+                      ? 'What it has already written stays where it is.'
+                      : 'Changes from now on are written as they happen.',
+                  }),
+              },
+            )
+          : setConfirming('enable'),
+    },
+    { label: 'Archive', onSelect: () => setConfirming('archive') },
+  ];
+
+  const dialogs = (
+    <>
+      {confirming === 'enable' && (
+        <Confirm
+          title={`Start writing to ${sink.name}?`}
+          action="Switch on"
+          busy={update.isPending}
+          onClose={() => setConfirming(null)}
+          onConfirm={() =>
+            update.mutate(
+              { id: sink.id, enabled: true },
+              {
+                onSuccess: () => setConfirming(null),
+                onError: (err) => toast({ message: message(err), tone: 'error' }),
+              },
+            )
+          }
+        >
+          Every change to the {subject === 'organisation' ? 'organizations' : 'people'} in its
+          audience is written as it happens.
+        </Confirm>
+      )}
+      {confirming === 'verify' && (
+        <Confirm
+          title={`Verify ${sink.name}?`}
+          action="Verify"
+          busy={verify.isPending}
+          onClose={() => setConfirming(null)}
+          onConfirm={() => {
+            setConfirming(null);
+            verify.mutate(sink.id, {
+              onError: (err) => toast({ message: message(err), tone: 'error' }),
+              onSuccess: (result) =>
+                toast({
+                  message: result.ok ? 'Verified.' : 'Not verified.',
+                  detail: result.ok ? result.message : (result.details.hint ?? result.message),
+                  ...(result.ok ? {} : { tone: 'error' as const }),
+                }),
+            });
+          }}
+        >
+          {sink.kind === 'analytics' ? (
+            <>
+              Checks both project keys against the privacy status endpoint for today. No user is
+              created and no deletion is requested.
+            </>
+          ) : sink.mapping === 'snowflake' || sink.mapping === 'snowflake-organisations' ? (
+            <>
+              Checks the target columns and read access without changing the table. Send a test
+              record afterward to check writing.
+            </>
+          ) : sink.mapping === 'salesforce' || sink.mapping === 'salesforce-accounts' ? (
+            <>
+              Checks the unique External ID and every mapped field without changing Salesforce.
+              Create any missing custom fields in Salesforce, then verify again. No records are
+              sent.
+            </>
+          ) : (
+            <>
+              This asks {mappingLabel(sink.mapping)} whether it holds Datum’s{' '}
+              {subject === 'organisation' ? 'organization' : 'member'} id, and creates that property
+              if it does not — a change to the schema of your own {mappingLabel(sink.mapping)}{' '}
+              account. No people are sent. If the account will not allow it, you get back the step
+              to do by hand.
+            </>
+          )}
+        </Confirm>
+      )}
+
+      {confirming === 'backfill' && (
+        <Confirm
+          title={`Backfill ${sink.name}?`}
+          action="Start the backfill"
+          busy={backfill.isPending || backfillPreview.isPending || !backfillPreview.data?.preview}
+          onClose={() => setConfirming(null)}
+          onConfirm={() => {
+            setConfirming(null);
+            backfill.mutate(sink.id, {
+              onError: (err) => toast({ message: message(err), tone: 'error' }),
+              onSuccess: (result) =>
+                toast(
+                  result.queued
+                    ? {
+                        message: 'Walking.',
+                        detail:
+                          sink.kind === 'warehouse' && sink.subject === 'activity'
+                            ? 'One hundred activity rows a page; the row shows what has landed.'
+                            : 'Five hundred records a page; the row shows what has landed.',
+                      }
+                    : {
+                        message: 'Nothing is walking it.',
+                        detail:
+                          'The place was saved, but no worker is running the pieces queue. Start one and press this again.',
+                        tone: 'error' as const,
+                      },
+                ),
+            });
+          }}
+        >
+          {backfillPreview.error
+            ? `Preview failed: ${message(backfillPreview.error)}`
+            : backfillPreview.data?.preview
+              ? sink.kind === 'warehouse' && sink.subject === 'activity'
+                ? `This will send ${backfillPreview.data.preview.events} activity rows. `
+                : sink.subject === 'organisation'
+                  ? `This will send ${backfillPreview.data.preview.groups} organizations. `
+                  : sink.kind !== 'analytics'
+                    ? `This will send ${backfillPreview.data.preview.users} people. `
+                    : `This will send ${backfillPreview.data.preview.users} users and ${backfillPreview.data.preview.events} events (${backfillPreview.data.preview.groups} groups). `
+              : 'Counting users, events and groups… '}
+          Every{' '}
+          {sink.subject === 'activity'
+            ? 'activity by a person'
+            : subject === 'organisation'
+              ? 'organization'
+              : 'person'}{' '}
+          {sink.filter.segmentId !== undefined
+            ? 'in this sink’s segment'
+            : sink.filter.filter !== undefined
+              ? 'this sink’s filter selects'
+              : subject === 'organisation'
+                ? 'this community works at'
+                : 'in the community'}{' '}
+          is written into {mappingLabel(sink.mapping)},{' '}
+          {sink.kind === 'warehouse' && sink.subject === 'activity'
+            ? 'one hundred'
+            : 'five hundred'}{' '}
+          at a time. If this sink has no filter, that is a record over there for every one of them.
+          It resumes where it stopped and running it twice writes nothing new.
+        </Confirm>
+      )}
+
+      {confirming === 'archive' && (
+        <Confirm
+          title={`Archive ${sink.name}?`}
+          action="Archive"
+          busy={remove.isPending}
+          onClose={() => setConfirming(null)}
+          onConfirm={() => {
+            setConfirming(null);
+            remove.mutate(sink.id, {
+              onError: (err) => toast({ message: message(err), tone: 'error' }),
+              onSuccess: () => {
+                toast({
+                  message: 'Archived.',
+                  detail: 'The record of what it wrote, and where, stays.',
+                });
+                onArchived?.();
+              },
+            });
+          }}
+        >
+          Nothing more is written to {mappingLabel(sink.mapping)}. Archiving is not deleting at
+          either end: the sink keeps its id so the record of where these records went stays legible,
+          and the records already over there are untouched — remove those in{' '}
+          {mappingLabel(sink.mapping)} itself. Switching it off instead keeps it in this list.
+        </Confirm>
+      )}
+    </>
+  );
+
+  return { actions: sink.archivedAt ? [] : actions, dialogs };
+}
+
+/** One sink in the Destinations list. */
+export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
+  const { actions, dialogs } = useSinkActions(sink);
+  const summary = useSinkSummary(sink);
+  const navigate = useNavigate();
+  const open = () =>
+    void navigate({
+      to: '/settings',
+      search: { section: 'destinations', destination: sinkDestination(sink.id) },
+    });
+  const toggle = actions.find((a) => a.label === 'Switch on' || a.label === 'Switch off');
+  return (
+    <DeliveryCard
+      name={sink.name}
+      sourceKind={sinkSourceKind(sink.mapping)}
+      kind={`Sink · ${sink.subject === 'organisation' ? 'organizations' : 'members'}`}
+      destination={sinkDestination(sink.id)}
+      topics={sink.topics}
+      stats={sink.deliveryStats}
+      failureReason={summary.failureReason}
+      enabled={sink.enabled}
+      disabled={!!sink.archivedAt || !isOwner || toggle?.disabled === true}
+      disabledReason={
+        sink.archivedAt
+          ? 'Archived. Delivery history remains available.'
+          : !isOwner
+            ? 'Only a workspace owner can change destinations.'
+            : !sink.verifiedAt
+              ? 'Verify this sink before switching it on, so records are matched on our key property.'
+              : undefined
+      }
+      onToggle={() => toggle?.onSelect()}
+      menu={
+        isOwner ? (
+          <RowMenu
+            name={sink.name}
+            items={[
+              ...actions,
+              { label: sink.archivedAt ? 'View history' : 'Edit', onSelect: open },
+            ]}
+          />
+        ) : undefined
+      }
+    >
+      {sink.archivedAt && <span className="text-fine text-muted">Archived</span>}
+      {!sink.verifiedAt && <span className="text-fine text-muted">Not verified</span>}
+      {!sink.deliveryStats && (
+        <>
+          <span className="text-fine text-muted">{summary.last}</span>
+          {summary.detail}
+        </>
+      )}
+      {sink.deliveryStats && sink.lastError && (
+        <Tooltip
+          content={sink.lastError}
+          docsHref={docsUrl('sinks/crm-and-warehouse', 'skipped-versus-failed-deliveries')}
+        >
+          <span className="text-fine text-danger">Last failure</span>
+        </Tooltip>
+      )}
+      {dialogs}
+    </DeliveryCard>
+  );
+}
+
+/** Each refused delivery's IDs and reason: what recovery and support ask for. */
+function SkippedDeliveries({ sinkId }: { sinkId: string }) {
+  const skipped = useSinkDeliveries(sinkId, 'skipped', SKIPPED_SHOWN).data;
+  if (!skipped || skipped.total === 0) return null;
+  return (
+    <section aria-label="Skipped deliveries" className="flex flex-col gap-2 text-base">
+      <h3 className="text-section font-semibold">Skipped deliveries</h3>
+      {skipped.total > skipped.deliveries.length && (
+        <p className="text-fine text-muted">
+          The latest {skipped.deliveries.length} of {grouped(skipped.total)}.
+        </p>
+      )}
+      <ul className="flex flex-col gap-2">
+        {skipped.deliveries.map((delivery) => (
+          <li key={delivery.id} className="border-b border-rule pb-2 text-fine">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 font-mono break-all">
+              <dt className="font-sans text-muted">Delivery</dt>
+              <dd>{delivery.id}</dd>
+              {delivery.memberId && (
+                <>
+                  <dt className="font-sans text-muted">Member</dt>
+                  <dd>{delivery.memberId}</dd>
+                </>
+              )}
+              {delivery.organisationId && (
+                <>
+                  <dt className="font-sans text-muted">Organization</dt>
+                  <dd>{delivery.organisationId}</dd>
+                </>
+              )}
+            </dl>
+            {delivery.lastError?.startsWith(CLOSED_ERASURE) && (
+              <p className="mt-1 font-semibold text-ink">Closed</p>
+            )}
+            {delivery.lastError && <p className="mt-1 text-muted">{delivery.lastError}</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** A delivered privacy request is not a completed erasure. */
+function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
+  const sent = useSinkDeliveries(sinkId, 'sent').data;
+  const requests = sent?.deliveries.filter((d) => d.deletion);
+  if (!requests?.length) return null;
+  return (
+    <section aria-label="Requested erasures" className="flex flex-col gap-2 text-base">
+      <h3 className="text-section font-semibold">Erasure requested</h3>
+      <p className="text-fine text-muted">
+        Analytics vendors process deletion asynchronously. Status is a snapshot from the request and
+        is not refreshed here. These receipts do not confirm completed erasure.
+      </p>
+      <ul>
+        {requests.map((d) => (
+          <li key={d.id} className="text-fine">
+            {d.memberId}: requested; scheduled days:{' '}
+            {(d.deletion?.days ?? (d.deletion?.day ? [d.deletion.day] : [])).join(', ') ||
+              'not supplied'}
+            ; vendor references: {d.deletion?.references?.join(', ') || 'not supplied'}; counts:{' '}
+            {d.deletion?.counts ? JSON.stringify(d.deletion.counts) : 'not supplied'}; vendor status
+            at request time: {d.deletion?.vendorStatus}.
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Erasures a vendor refused or a reconnect holds: only an owner can give up on one. */
+function HeldErasures({ sinkId, isOwner }: { sinkId: string; isOwner: boolean }) {
+  const held = useHeldSinkErasures(sinkId).data;
+  const [closing, setClosing] = useState<string>();
+  const [action, setAction] = useState<'close' | 'confirm_vendor_deletion'>('close');
+  if (!held || held.total === 0) return null;
+  return (
+    <section aria-label="Held erasures" className="flex flex-col gap-2 text-base">
+      <h3 className="text-section font-semibold">Held erasures</h3>
+      <p className="text-fine text-muted">
+        These erasures wait for admin confirmation, vendor repair or a reconnect. Email and
+        custom-field analytics keys need confirmation because deletion includes product data.
+      </p>
+      <ul className="flex flex-col gap-2">
+        {held.deliveries.map((delivery) => (
+          <li key={delivery.id} className="border-b border-rule pb-2 text-fine">
+            <p className="font-mono break-all">{delivery.id}</p>
+            {delivery.lastError && <p className="mt-1 text-muted">{delivery.lastError}</p>}
+            {delivery.hint && <p className="mt-1 text-ink">{delivery.hint}</p>}
+            {delivery.deletion?.confirmation && (
+              <p className="mt-1 break-all">
+                User IDs: {(delivery.deletion.confirmation.userIds ?? []).join(', ')}
+              </p>
+            )}
+            {isOwner && (
+              <div className="flex gap-2">
+                {delivery.lastError === 'awaiting_admin_confirmation' && (
+                  <Control
+                    className="mt-1"
+                    onClick={() => {
+                      setAction('confirm_vendor_deletion');
+                      setClosing(delivery.id);
+                    }}
+                  >
+                    Confirm vendor deletion…
+                  </Control>
+                )}
+                <Control
+                  className="mt-1"
+                  onClick={() => {
+                    setAction('close');
+                    setClosing(delivery.id);
+                  }}
+                >
+                  Close erasure…
+                </Control>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {closing !== undefined && (
+        <CloseErasure
+          key={`${closing}:${action}`}
+          action={action}
+          sinkId={sinkId}
+          deliveryId={closing}
+          onClose={() => setClosing(undefined)}
+        />
+      )}
+    </section>
+  );
+}
+
+function CloseErasure({
+  action,
+  sinkId,
+  deliveryId,
+  onClose,
+}: {
+  action: 'close' | 'confirm_vendor_deletion';
+  sinkId: string;
+  deliveryId: string;
+  onClose: () => void;
+}) {
+  const cache = useQueryClient();
+  const [reason, setReason] = useState('');
+  const preview = useQuery({
+    queryKey: ['close-sink-erasure-preview', deliveryId, action],
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    queryFn: () => closeSinkErasure(deliveryId, undefined, action),
+  });
+  const close = useMutation({
+    mutationFn: () => closeSinkErasure(deliveryId, reason.trim(), action),
+    onSuccess: async () => {
+      await cache.invalidateQueries({ queryKey: ['sink-deliveries', sinkId] });
+      onClose();
+    },
+  });
+  return (
+    <Overlay
+      title={action === 'close' ? 'Close this erasure?' : 'Confirm vendor deletion?'}
+      onClose={() => {
+        if (!close.isPending) onClose();
+      }}
+      width="max-w-[560px]"
+    >
+      <div className="flex flex-col gap-4">
+        {preview.isPending && <p role="status">Checking this delivery…</p>}
+        {preview.error && <p role="alert">{preview.error.message}</p>}
+        {preview.data && <p className="text-base">{preview.data.warning}</p>}
+        {preview.data?.delivery.deletion?.confirmation && (
+          <p className="text-base break-all">
+            User IDs: {(preview.data.delivery.deletion.confirmation.userIds ?? []).join(', ')}
+          </p>
+        )}
+        <label className="flex flex-col gap-1 text-base">
+          Request or ticket reference (no personal details)
+          <input
+            value={reason}
+            maxLength={500}
+            disabled={close.isPending}
+            onChange={(event) => setReason(event.target.value)}
+            className="rounded-control border border-input-rule bg-ground px-3 py-2"
+          />
+        </label>
+        {close.error && <p role="alert">{close.error.message}</p>}
+        <div className="flex justify-end gap-2">
+          <Control variant="ghost" disabled={close.isPending} onClick={onClose}>
+            Cancel
+          </Control>
+          <Control
+            variant="solid"
+            disabled={!preview.data || !reason.trim() || close.isPending}
+            onClick={() => close.mutate()}
+          >
+            {close.isPending
+              ? 'Saving…'
+              : action === 'close'
+                ? 'Close without erasing'
+                : 'Confirm vendor deletion'}
+          </Control>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** The shared destination card uses one scale for successful and failed daily deliveries. */
+export function DeliveryCard({
+  sourceKind,
+  name,
+  kind,
+  destination,
+  topics,
+  stats,
+  failureReason,
+  enabled,
+  disabled,
+  disabledReason,
+  onToggle,
+  menu,
+  subtitle,
+  status,
+  last,
+  children,
+}: {
+  sourceKind?: string;
+  name: string;
+  /** A second line under the name, such as a webhook's full address. */
+  subtitle?: string | undefined;
+  /** The health pill the destination's own page shows. */
+  status?: RowStatus | undefined;
+  /** The words beside the pill: "Awaiting events", "Delivering", a failure. */
+  last?: { text: string; tone: 'muted' | 'danger' } | undefined;
+  kind: string;
+  destination: string;
+  topics: string[];
+  stats?: Sink['deliveryStats'] | null | undefined;
+  failureReason?: string | undefined;
+  enabled: boolean;
+  disabled: boolean;
+  disabledReason?: string | undefined;
+  onToggle: () => void;
+  menu?: ReactNode;
+  children?: ReactNode;
+}) {
+  const max = Math.max(1, ...(stats?.days.map((d) => d.delivered + d.failed) ?? []));
+  const visible = topics.includes('*') ? ['All topics'] : topics.slice(0, 3);
+  const rest = topics.slice(3);
+  const prefix = rest[0]?.split('.')[0];
+  const overflow =
+    prefix && rest.every((t) => t.startsWith(`${prefix}.`)) ? `${prefix}.*` : 'topics';
+  return (
+    <div className="relative flex min-w-0 flex-col gap-2.5 rounded-panel border border-rule px-4 py-3.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <span className="block text-fine text-muted first-letter:uppercase">{kind}</span>
+          <Link
+            to="/settings"
+            search={{ section: 'destinations', destination }}
+            className={cx(
+              'block truncate text-row font-medium hover:underline',
+              kind === 'webhook' && subtitle === undefined && 'font-mono text-cell font-normal',
+            )}
+            title={name}
+          >
+            {sourceKind && <SourceIcon decorative kind={sourceKind} name={name} />} {name}
+          </Link>
+          {subtitle !== undefined && (
+            <span className="block truncate font-mono text-fine text-muted" title={subtitle}>
+              {subtitle}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Tooltip
+            content={
+              disabledReason ??
+              (disabled
+                ? 'Only a workspace owner can change destinations.'
+                : enabled
+                  ? 'Stop sending to this destination.'
+                  : 'Start sending to this destination.')
+            }
+            docsHref={docsUrl(
+              kind.startsWith('Sink') ? 'sinks/crm-and-warehouse' : 'events/destinations',
+              kind.startsWith('Sink') ? 'switching-a-sink-on' : 'when-delivery-is-off',
+            )}
+            disabledReason={disabled}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-label={`Enabled ${name}`}
+              aria-checked={enabled}
+              disabled={disabled}
+              onClick={onToggle}
+              className={SWITCH_TRACK(enabled)}
+            >
+              <span className={SWITCH_KNOB} />
+            </button>
+          </Tooltip>
+          {menu}
+        </div>
+      </div>
+      {status !== undefined && (
+        <div className="flex min-w-0 items-center gap-2">
+          <StatusPill status={status} />
+          {last !== undefined && (
+            <span className={cx('truncate text-fine', toneText(last.tone))} title={last.text}>
+              {last.text}
+            </span>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        {visible.map((topic) => (
+          <span key={topic} className="rounded-chip bg-wash px-1.5 py-0.5 font-mono text-cap">
+            {topic}
+          </span>
+        ))}
+        {rest.length > 0 && !topics.includes('*') && (
+          <Tooltip content={rest.join(', ')}>
+            <span className="rounded-chip bg-wash px-1.5 py-0.5 font-mono text-cap">
+              +{rest.length} {overflow}
+            </span>
+          </Tooltip>
+        )}
+      </div>
+      {stats && (
+        <>
+          {/* One bar a day, failures stacked on what was delivered, on one
+              scale; quiet greys because a page holds many of these (rule 8). */}
+          <div
+            role="img"
+            aria-label={`Delivered and failed, last ${stats.windowDays} days: ${stats.days.map((d) => `${d.date}: ${d.delivered} delivered, ${d.failed} failed`).join('; ')}`}
+            className="flex h-8 items-end gap-1 border-b border-rule"
+          >
+            {stats.days.map((day, index) => (
+              <span key={day.date} className="flex h-full grow flex-col justify-end">
+                {day.delivered + day.failed === 0 ? (
+                  <span className="h-0.5 rounded-[2px] bg-rule" />
+                ) : (
+                  <>
+                    {day.failed > 0 && (
+                      <span
+                        className="min-h-0.5 rounded-t-[2px] bg-danger"
+                        style={{ height: `${(day.failed / max) * 100}%` }}
+                      />
+                    )}
+                    {day.delivered > 0 && (
+                      <span
+                        className={cx(
+                          'min-h-0.5',
+                          day.failed === 0 && 'rounded-t-[2px]',
+                          index === stats.days.length - 1 ? 'bg-muted' : 'bg-faint',
+                        )}
+                        style={{ height: `${(day.delivered / max) * 100}%` }}
+                      />
+                    )}
+                  </>
+                )}
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-fine text-muted">
+            <span>
+              <span
+                aria-hidden="true"
+                className="mr-1.5 inline-block size-2 rounded-[2px] bg-faint"
+              />
+              {grouped(stats.counts.delivered)} delivered
+            </span>
+            <span className={stats.counts.failed > 0 ? 'text-danger' : undefined}>
+              <span
+                aria-hidden="true"
+                className="mr-1.5 inline-block size-2 rounded-[2px] bg-danger"
+              />
+              {grouped(stats.counts.failed)} failed
+            </span>
+            {(['skipped', 'held'] as const).map(
+              (status) =>
+                stats.counts[status] > 0 && (
+                  <Tooltip
+                    key={status}
+                    content={
+                      status === 'skipped'
+                        ? [
+                            ...stats.byReason
+                              .filter((r) => r.status === 'skipped')
+                              .map((r) => `${r.reason} (${r.count})`),
+                            failureReason ? `Latest refusal: ${failureReason}` : undefined,
+                          ]
+                            .filter(Boolean)
+                            .join('; ') ||
+                          'These deliveries were refused. Inspect the destination for the reason.'
+                        : 'These deliveries are waiting for the connection to recover.'
+                    }
+                    docsHref={docsUrl(
+                      'sinks/crm-and-warehouse',
+                      'skipped-versus-failed-deliveries',
+                    )}
+                  >
+                    <span className={status === 'skipped' ? 'text-danger' : undefined}>
+                      {grouped(stats.counts[status])} {status}
+                    </span>
+                  </Tooltip>
+                ),
+            )}
+          </div>
+        </>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** One sink on its own: what it is, its actions, and the edit form. */
+export function SinkPage({ id, isOwner }: { id: string; isOwner: boolean }) {
+  const sinks = useSinks(true);
+  const sink = sinks.data?.sinks.find((s) => s.id === id);
+  return (
+    <div className="flex flex-col gap-4">
+      <Link
+        className="text-fine text-accent-text"
+        to="/settings"
+        search={{ section: 'destinations' }}
+      >
+        ← All destinations
+      </Link>
+      {sinks.error ? (
+        <p role="alert">{message(sinks.error)}</p>
+      ) : sinks.isPending ? (
+        <p className="text-muted">Checking…</p>
+      ) : sink === undefined ? (
+        <p className="text-muted">This sink is not in this workspace.</p>
+      ) : (
+        <SinkDetail key={sink.id} sink={sink} isOwner={isOwner} />
+      )}
+    </div>
+  );
+}
+
+function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
+  const summary = useSinkSummary(sink);
+  const connection = useSinkConnection(sink);
+  const navigate = useNavigate();
+  const back = () => void navigate({ to: '/settings', search: { section: 'destinations' } });
+  const { actions, dialogs } = useSinkActions(sink, back);
+  return (
+    <>
+      <Panel className="gap-3 p-4">
+        <div className="flex items-center gap-3.5">
+          <IconTile>
+            <SourceIcon decorative kind={sinkSourceKind(sink.mapping)} name={sink.name} size={20} />
+          </IconTile>
+          <div className="flex min-w-0 grow flex-col gap-0.5">
+            <h3 className="truncate text-row leading-5 font-semibold text-ink">{sink.name}</h3>
+            <span className="truncate font-mono text-fine text-muted">{sinkSubLine(sink)}</span>
+          </div>
+          <StatusPill status={summary.status} />
+        </div>
+        <p className={cx('text-fine', toneText(summary.lastTone))}>{summary.last}</p>
+        {summary.detail}
+        {connection !== undefined && (
+          <p className="text-fine text-muted">
+            Through{' '}
+            <Link
+              to={
+                connection.direction === 'sink'
+                  ? '/settings/destinations/connections/$id'
+                  : '/sources/$id'
+              }
+              params={{ id: connection.id }}
+              className="text-accent-text hover:underline"
+            >
+              {connection.name}
+            </Link>
+            {stoppedConnection(connection) && (
+              <span className="text-danger"> · needs reconnecting</span>
+            )}
+          </p>
+        )}
+        {isOwner && (
+          <div className="flex flex-wrap gap-2">
+            {actions.map((action) => (
+              <Control
+                key={action.label}
+                variant={action.label === 'Archive' ? 'ghost' : 'outline'}
+                disabled={action.disabled}
+                title={action.title}
+                onClick={action.onSelect}
+              >
+                {action.label}
+              </Control>
+            ))}
+          </div>
+        )}
+      </Panel>
+      {sink.archivedAt && (
+        <p className="text-fine text-muted">
+          Archived on {sink.archivedAt.slice(0, 10)}. Delivery history is retained and erasures are
+          still owed.
+        </p>
+      )}
+      {sink.kind === 'analytics' && <RequestedAnalyticsErasures sinkId={sink.id} />}
+      <HeldErasures sinkId={sink.id} isOwner={isOwner} />
+      <SkippedDeliveries sinkId={sink.id} />
+      {isOwner && !sink.archivedAt && <SinkForm sink={sink} onClose={back} />}
+      {isOwner && !sink.archivedAt && sink.mapping === 'hubspot' && (
+        <HubspotConflictRecovery key={sink.id} sinkId={sink.id} />
+      )}
+      {dialogs}
+    </>
+  );
+}
+
+/**
+ * Create or edit. One form, because they are the same fields, and the two
+ * differences are stated rather than branched around: a mapping and a
+ * connection are chosen once and never changed (the far side's records are
+ * keyed through them), and a new sink is always created switched off.
+ */
+const ORGANISATION_FILTER = '__organisation_filter__';
+const organisationFields = ORGANISATION_FIELDS.map((field) => ({
+  ...field,
+  group: 'organisation',
+})) as readonly SegmentFieldDescriptor[];
+
+/**
+ * The connection kind a mapping writes through: one package per vendor, so the
+ * Company and Account mappings share their vendor's connection.
+ */
+function mappingPiece(id: SinkMappingId): string {
+  return sinkSourceKind(id);
+}
+/** The vendor's own name, for "No HubSpot connection yet". */
+function vendorLabel(id: SinkMappingId): string {
+  return (
+    MAPPINGS[mappingPiece(id).slice('piece:'.length) as SinkMappingId]?.label ?? MAPPINGS[id].label
+  );
+}
+
+export function SinkForm({
+  sink,
+  family = 'crm',
+  initialMapping,
+  initialConnectionId,
+  onClose,
+}: {
+  sink?: Sink;
+  /** Which mappings a new sink is offered: the menu item it was added from. */
+  family?: SinkFamily;
+  /** A new sink's starting mapping and connection, when opened for one connection. */
+  initialMapping?: SinkMappingId;
+  initialConnectionId?: string;
+  onClose: () => void;
+}) {
+  const connections = useConnections();
+  const segments = useSegments();
+  const settings = useWorkspaceSettings();
+  const personal = settings.data?.eventsIncludePersonalData === true;
+  const [analytics, setAnalytics] = useState(() => AnalyticsSinkConfig.parse(sink?.config ?? {}));
+  const [connectionDraft, setConnectionDraft] = useState<{
+    region?: string;
+    host?: string;
+    projectId?: string;
+    regulationType?: string;
+  }>({});
+  const { region, host, projectId, regulationType } = connectionDraft;
+  const client = useQueryClient();
+  const regionWrite = useMutation({
+    mutationFn: async ({ id, value }: { id: string; value: Record<string, unknown> }) =>
+      unwrap(
+        await api.PATCH('/v1/connections/{id}', {
+          params: { path: { id } },
+          body: { config: value },
+        }),
+      ),
+    onSuccess: (_, { id }) => {
+      void client.invalidateQueries({ queryKey: ['connection', id] });
+      void client.invalidateQueries({ queryKey: ['connections'] });
+      void client.invalidateQueries({ queryKey: ['sinks'] });
+    },
+  });
+  const create = useCreateSink();
+  const update = useUpdateSink();
+  const test = useSendSinkTest();
+  const toast = useToast();
+
+  const offered =
+    sink === undefined ? mappingsIn(family) : (Object.keys(MAPPINGS) as SinkMappingId[]);
+  const [name, setName] = useState(sink?.name ?? '');
+  const [mapping, setMapping] = useState<SinkMappingId>(
+    (sink?.mapping as SinkMappingId | undefined) ??
+      (initialMapping !== undefined && offered.includes(initialMapping)
+        ? initialMapping
+        : (offered[0] as SinkMappingId)),
+  );
+  const [connectionId, setConnectionId] = useState(sink?.connectionId ?? initialConnectionId ?? '');
+  const savedFilter = sink?.filter.filter !== undefined;
+  const [segmentId, setSegmentId] = useState(
+    sink?.filter.segmentId ?? (savedFilter ? SAVED_FILTER : ''),
+  );
+  const subject = mappingSubject(mapping);
+  const [audienceRoot, setAudienceRoot] = useState<BuilderNode>(() =>
+    toBuilderRoot(
+      sink?.subject === 'organisation' && sink.filter.filter
+        ? (sink.filter.filter as SegmentFilter)
+        : { field: 'organisation.key', op: 'any_of', value: [] },
+    ),
+  );
+  const audienceFilter = toFilter(audienceRoot);
+  const encodedAudience = JSON.stringify(audienceFilter);
+  const filteredOrganisations = subject === 'organisation' && segmentId === ORGANISATION_FILTER;
+  const [preview, setPreview] = useState<{ count: number; filter: string }>();
+  const previewAudience = useMutation({
+    mutationFn: async () => {
+      if (!audienceFilter || !filterIsReady(audienceFilter))
+        throw new Error('Choose an organization filter.');
+      const result = unwrap(
+        await api.POST('/v1/organisation-sets/preview', { body: { filter: audienceFilter } }),
+      );
+      return { ...result, filter: encodedAudience };
+    },
+    onSuccess: setPreview,
+  });
+  const previewProblem = problemsOffTheRows(previewAudience.error?.message, audienceRoot);
+  const [topics, setTopics] = useState<SinkTopic[]>(
+    (sink?.topics as SinkTopic[] | undefined) ??
+      topicsFor(mappingSubject(mapping), mapping).map((t) => t.id),
+  );
+  const [member, setMember] = useState('');
+  const [confirmingTest, setConfirmingTest] = useState(false);
+  // What the test sends is the saved sink's subject: a Company mapping is
+  // tested with an organisation (by id or `domain:` key), never a person.
+  const testSubject = sink?.subject === 'organisation' ? 'organisation' : 'member';
+  const testOne = testSubject === 'organisation' ? 'one organization' : 'one person';
+  const testIdLabel =
+    testSubject === 'organisation' ? 'An organization’s id or domain:key' : 'A person’s id';
+
+  // Only offer the connection kind the reviewed mapping writes through:
+  // a HubSpot sink cannot write through a Salesforce connection.
+  const piece = mappingPiece(mapping);
+  const usable = (connections.data?.connections ?? []).filter(
+    (c) => (c.connector ?? '') === piece || (sink !== undefined && c.id === sink.connectionId),
+  );
+  const noConnection = sink === undefined && usable.length === 0 && !connections.isPending;
+  // Postgres and S3 cannot run under a hosted instance's network policy:
+  // say so here rather than only on the connect form.
+  const vendor = useConnector(sink === undefined ? piece : '');
+  const unavailable = vendor.data?.availability?.available === false;
+  const busy = create.isPending || update.isPending || regionWrite.isPending;
+  const analyticsConnection = useQuery({
+    queryKey: ['connection', connectionId],
+    enabled: mappingSubject(mapping) === 'activity' && connectionId !== '',
+    queryFn: async () =>
+      unwrap(await api.GET('/v1/connections/{id}', { params: { path: { id: connectionId } } })),
+  });
+  const connectionRegion = String(analyticsConnection.data?.config.region ?? 'us');
+  const isAnalytics = MAPPINGS[mapping].family === 'analytics';
+  const connectionReady =
+    analyticsConnection.isSuccess &&
+    analyticsConnection.data.id === connectionId &&
+    !analyticsConnection.isFetching;
+
+  return (
+    <Panel className="gap-3 px-4 py-4">
+      <h3 className="text-cell font-semibold">
+        {sink === undefined ? `New ${FAMILY_LABEL[family]}` : 'Edit sink'}
+      </h3>
+      <div className="flex flex-wrap gap-3">
+        <label className="flex flex-col gap-1">
+          <span className="text-fine text-muted">Call it</span>
+          <input
+            disabled={busy}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={`Champions → ${vendorLabel(mapping)}`}
+            aria-label="Call it"
+            className={cx(field, 'w-[240px]')}
+          />
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-fine text-muted">Write to</span>
+          <select
+            value={mapping}
+            aria-label="Write to"
+            disabled={busy || sink !== undefined}
+            onChange={(e) => {
+              const next = e.target.value as SinkMappingId;
+              setMapping(next);
+              setConnectionDraft({});
+              /*
+               * The topics belong to the subject, so choosing a Company mapping
+               * with `member.created` still ticked would create a sink refused
+               * at the call — and a form that let somebody build a refusal is a
+               * form that made them read an error to find out.
+               */
+              const to = mappingSubject(next);
+              if (
+                to !== mappingSubject(mapping) ||
+                MAPPINGS[next].family !== MAPPINGS[mapping].family
+              )
+                setTopics(topicsFor(to, next).map((t) => t.id));
+              // A connection to another vendor cannot carry the new mapping.
+              if (mappingPiece(next) !== mappingPiece(mapping)) setConnectionId('');
+              // A segment is a list of people, so it cannot be an organisation
+              // sink's audience.
+              if (to !== mappingSubject(mapping) && segmentId !== SAVED_FILTER) setSegmentId('');
+            }}
+            className={field}
+          >
+            {offered.map((id) => (
+              <option key={id} value={id}>
+                {MAPPINGS[id].label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {unavailable ? (
+          <div className="flex flex-col gap-1">
+            <span className="text-fine text-muted">Through</span>
+            <p role="status" className="max-w-[360px] py-2 text-base text-ink">
+              {vendorLabel(mapping)} isn’t available on this instance: its network transport isn’t
+              allowed by the instance’s security policy.
+            </p>
+          </div>
+        ) : noConnection ? (
+          <div className="flex flex-col gap-1">
+            <span className="text-fine text-muted">Through</span>
+            <p role="status" className="py-2 text-base text-ink">
+              No {vendorLabel(mapping)} connection yet.{' '}
+              <Link
+                to="/settings/destinations/connect/$kind"
+                params={{ kind: piece }}
+                className="text-accent-text hover:underline"
+              >
+                Connect {vendorLabel(mapping)} →
+              </Link>
+            </p>
+          </div>
+        ) : (
+          <label className="flex flex-col gap-1">
+            <span className="text-fine text-muted">Through</span>
+            <select
+              value={connectionId}
+              aria-label="Through"
+              disabled={busy || sink !== undefined}
+              onChange={(e) => {
+                setConnectionDraft({});
+                setConnectionId(e.target.value);
+              }}
+              className={field}
+            >
+              <option value="">Choose a connection</option>
+              {usable.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <label className="flex flex-col gap-1">
+          <span className="text-fine text-muted">About</span>
+          <select
+            disabled={busy}
+            value={segmentId}
+            aria-label="About"
+            onChange={(e) => setSegmentId(e.target.value)}
+            className={field}
+          >
+            {savedFilter && <option value={SAVED_FILTER}>a saved filter</option>}
+            <option value="">
+              {subject === 'organisation' ? 'every organization' : 'everybody in the community'}
+            </option>
+            {subject === 'organisation' && (
+              <option value={ORGANISATION_FILTER}>organizations matching a filter</option>
+            )}
+            {subject === 'member' &&
+              (segments.data?.segments ?? []).map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      </div>
+
+      {filteredOrganisations && (
+        <fieldset
+          disabled={busy || previewAudience.isPending}
+          className="flex flex-col gap-3"
+          aria-label="Organization audience"
+        >
+          <FilterBuilder
+            root={audienceRoot}
+            fields={organisationFields}
+            onChange={(next) => {
+              // The answer was about the filter as it stood; this is a new one.
+              previewAudience.reset();
+              setAudienceRoot(next);
+            }}
+            error={previewAudience.error?.message}
+          />
+          <Control
+            disabled={
+              !audienceFilter || !filterIsReady(audienceFilter) || previewAudience.isPending
+            }
+            onClick={() => previewAudience.mutate()}
+          >
+            {previewAudience.isPending ? 'Checking…' : 'Preview audience'}
+          </Control>
+          {preview?.filter === encodedAudience && (
+            <p role="status" className="text-fine text-muted">
+              {preview.count === 1
+                ? '1 organization matches.'
+                : `${grouped(preview.count)} organizations match.`}
+            </p>
+          )}
+          {previewProblem && <p role="alert">{previewProblem}</p>}
+        </fieldset>
+      )}
+
+      <Tooltip
+        content={`Writes ${MAPPINGS[mapping].what}.${segmentId === SAVED_FILTER ? ' The saved filter is preserved when you change other settings. Choose another audience to replace it.' : ''}`}
+        docsHref={docsUrl('sinks/crm-and-warehouse')}
+      >
+        <span className="text-fine text-muted">{mappingLabel(mapping)}</span>
+      </Tooltip>
+
+      {mapping.endsWith('-activities') && (
+        <label className="text-cell">
+          <input
+            type="checkbox"
+            checked={analytics.include_titles}
+            disabled={busy || !personal}
+            onChange={(e) => setAnalytics((a) => ({ ...a, include_titles: e.target.checked }))}
+          />{' '}
+          Include activity titles
+          <p className="text-muted">
+            Titles travel only when this option and Include personal data in events are on. Message
+            text never travels.
+          </p>
+        </label>
+      )}
+      {isAnalytics && (
+        <fieldset className="flex flex-col gap-3 text-fine">
+          <legend>{mappingLabel(mapping)} settings</legend>
+          <label>
+            Project region{' '}
+            <select
+              aria-label={`${mappingLabel(mapping)} region`}
+              value={region ?? connectionRegion}
+              disabled={busy || !connectionReady}
+              onChange={(e) => setConnectionDraft({ ...connectionDraft, region: e.target.value })}
+              className={field}
+            >
+              <option value="us">United States</option>
+              <option value="eu">European Union</option>
+              {mapping === 'mixpanel' && <option value="in">India</option>}
+              {mapping === 'posthog' && <option value="custom">Self-hosted</option>}
+            </select>
+          </label>
+          {mapping === 'posthog' && (
+            <>
+              {(region ?? connectionRegion) === 'custom' && (
+                <label>
+                  Custom HTTPS origin{' '}
+                  <input
+                    className={field}
+                    aria-label="PostHog host"
+                    value={host ?? String(analyticsConnection.data?.config.host ?? '')}
+                    disabled={busy || !connectionReady}
+                    onChange={(e) =>
+                      setConnectionDraft({ ...connectionDraft, host: e.target.value })
+                    }
+                    placeholder="https://posthog.example.com"
+                  />
+                </label>
+              )}
+              <label>
+                Project ID{' '}
+                <input
+                  className={field}
+                  aria-label="PostHog project ID"
+                  value={projectId ?? String(analyticsConnection.data?.config.projectId ?? '')}
+                  disabled={busy || !connectionReady}
+                  onChange={(e) =>
+                    setConnectionDraft({ ...connectionDraft, projectId: e.target.value })
+                  }
+                />
+              </label>
+            </>
+          )}
+          {mapping === 'segment' && (
+            <label>
+              Deletion scope{' '}
+              <select
+                className={field}
+                value={
+                  regulationType ??
+                  String(analyticsConnection.data?.config.regulationType ?? 'DELETE_ONLY')
+                }
+                disabled={busy || !connectionReady}
+                onChange={(e) =>
+                  setConnectionDraft({ ...connectionDraft, regulationType: e.target.value })
+                }
+              >
+                <option value="DELETE_ONLY">Segment and supported destinations</option>
+                <option value="DELETE_INTERNAL">Segment only</option>
+              </select>
+            </label>
+          )}
+          <p className="text-muted">
+            Region belongs to the connection. Changing it requires verification again for sinks
+            using that connection.
+          </p>
+          {connectionId && analyticsConnection.isError && (
+            <p role="alert">
+              Could not load the connection settings.{' '}
+              <Control onClick={() => void analyticsConnection.refetch()}>Try again</Control>
+            </p>
+          )}
+          <label>
+            User ID{' '}
+            <select
+              aria-label={`${mappingLabel(mapping)} user key`}
+              value={analytics.user_key.startsWith('custom_field:') ? 'custom' : analytics.user_key}
+              onChange={(e) =>
+                setAnalytics((a) => ({
+                  ...a,
+                  user_key:
+                    e.target.value === 'custom' ? 'custom_field:product_id' : e.target.value,
+                }))
+              }
+              className={field}
+            >
+              <option value="verified_email">Verified primary email</option>
+              <option value="member_id">Datum member ID</option>
+              <option value="custom">Custom field</option>
+            </select>
+          </label>
+          {analytics.user_key.startsWith('custom_field:') && (
+            <label>
+              Custom field key{' '}
+              <input
+                className={field}
+                value={analytics.user_key.slice(13)}
+                onChange={(e) =>
+                  setAnalytics((a) => ({ ...a, user_key: `custom_field:${e.target.value}` }))
+                }
+              />
+            </label>
+          )}
+          {analytics.user_key === 'verified_email' && (
+            <p className="text-muted">
+              {mappingLabel(mapping)} will receive each member’s verified email address as their
+              user ID. This needs “Include personal data in events” to be on. Members without a
+              verified email are skipped by default.
+            </p>
+          )}
+          {analytics.user_key !== 'member_id' && (
+            <p className="text-muted">
+              Erasures for email and custom-field keys (every key except member ID) wait for an
+              admin. Confirming asks {mappingLabel(mapping)} to delete everything it holds for this
+              user ID, including your own product data that Datum never sent. Close instead if you
+              only want Datum to stop sending.
+            </p>
+          )}
+          <p className="text-muted">Member ID erasures run automatically.</p>
+          <p className="text-muted">
+            {mapping === 'segment'
+              ? 'Verification checks the Public API token only. The write key cannot be verified without sending data. A receipt means Segment accepted the request, not that each event was ingested.'
+              : mapping === 'mixpanel'
+                ? 'Verification checks GDPR endpoint access; it does not test ingestion. Register the group key in project settings before enabling groups. Group Analytics is a paid add-on.'
+                : mapping === 'posthog'
+                  ? 'Verification checks the personal key and project access; it does not test capture. Group Analytics is a paid add-on. Custom hosts must be HTTPS origins; hosted egress refuses private destinations.'
+                  : 'Groups require the paid Accounts add-on.'}
+          </p>
+          <label>
+            Missing user ID{' '}
+            <select
+              className={field}
+              value={analytics.missing_key}
+              onChange={(e) =>
+                setAnalytics((a) => ({ ...a, missing_key: e.target.value as 'skip' | 'member_id' }))
+              }
+            >
+              <option value="skip">Skip the member</option>
+              <option value="member_id">Use Datum member ID</option>
+            </select>
+          </label>
+          {(
+            [
+              ['lowercase_email', 'Lowercase email IDs'],
+              ['include_titles', 'Include activity titles'],
+              ['groups', 'Send organization groups'],
+              ['segment_events', 'Track segment entries and departures'],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="flex gap-2">
+              <input
+                type="checkbox"
+                checked={analytics[key]}
+                disabled={busy || (key === 'include_titles' && !personal)}
+                onChange={(e) => setAnalytics((a) => ({ ...a, [key]: e.target.checked }))}
+              />
+              {label}
+            </label>
+          ))}
+          {!personal && (
+            <p className="text-muted">
+              Personal data in events is off. Choose member ID or turn it on in workspace settings
+              to use verified email.
+            </p>
+          )}
+        </fieldset>
+      )}
+
+      <fieldset className="flex flex-col gap-1">
+        <legend className="text-fine text-muted">Write when there is</legend>
+        <div className="flex flex-wrap gap-3">
+          {topicsFor(subject, mapping).map((topic) => (
+            <label key={topic.id} className="flex items-center gap-1 text-fine text-ink">
+              <input
+                disabled={busy}
+                type="checkbox"
+                checked={topics.includes(topic.id)}
+                onChange={(e) =>
+                  setTopics((current) =>
+                    e.target.checked
+                      ? [...current, topic.id]
+                      : current.filter((t) => t !== topic.id),
+                  )
+                }
+              />
+              {topic.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {piece === 'piece:hubspot' && connectionId !== '' && (
+        <div className="flex flex-col gap-2">
+          <p className="text-fine text-muted">
+            A HubSpot connection made as a source can only read. Authorise it for sinks to grant the
+            write access this sink needs; HubSpot asks you to approve, then returns you to Sources.
+          </p>
+          <AuthoriseForSinks connectionId={connectionId} />
+        </div>
+      )}
+
+      {topics.length === 0 && <p className="text-fine text-muted">Pick at least one.</p>}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Control
+          variant="accent"
+          disabled={
+            busy ||
+            (isAnalytics && !connectionReady) ||
+            (MAPPINGS[mapping].family === 'analytics' &&
+              !personal &&
+              (analytics.user_key === 'verified_email' || analytics.include_titles)) ||
+            (filteredOrganisations &&
+              (!audienceFilter ||
+                !filterIsReady(audienceFilter) ||
+                preview?.filter !== encodedAudience)) ||
+            name === '' ||
+            topics.length === 0 ||
+            (sink === undefined && connectionId === '')
+          }
+          onClick={async () => {
+            if (isAnalytics && Object.keys(connectionDraft).length) {
+              try {
+                await regionWrite.mutateAsync({
+                  id: connectionId,
+                  value: {
+                    ...connectionDraft,
+                    ...(mapping === 'posthog' && region && region !== 'custom'
+                      ? { host: null }
+                      : {}),
+                  },
+                });
+              } catch (err) {
+                toast({ message: message(err), tone: 'error' });
+                return;
+              }
+            }
+            // The audience is sent only when this form can say what it is. On
+            // `SAVED_FILTER` it is left out entirely, which is what "do not
+            // change the audience" means to a `filter` that is replaced whole.
+            const draft = {
+              ...(mappingSubject(mapping) === 'activity'
+                ? {
+                    config:
+                      MAPPINGS[mapping].family === 'warehouse'
+                        ? { include_titles: analytics.include_titles }
+                        : analytics,
+                  }
+                : {}),
+              name,
+              topics,
+              ...(filteredOrganisations && audienceFilter
+                ? { audienceFilter }
+                : segmentId === SAVED_FILTER
+                  ? {}
+                  : { segmentId }),
+            };
+            const done = {
+              onError: (err: unknown) => toast({ message: message(err), tone: 'error' as const }),
+              onSuccess: () => {
+                onClose();
+                toast(
+                  sink === undefined
+                    ? {
+                        message: 'Created, switched off.',
+                        detail:
+                          'Verify it next: that is what proves it will update records rather than make new ones.',
+                      }
+                    : { message: 'Saved.' },
+                );
+              },
+            };
+            if (sink === undefined) {
+              create.mutate({ ...draft, mapping, connectionId }, done);
+            } else {
+              update.mutate({ id: sink.id, ...draft }, done);
+            }
+          }}
+        >
+          {busy ? 'Saving…' : sink === undefined ? 'Create it' : 'Save'}
+        </Control>
+        <Control variant="ghost" disabled={busy} onClick={onClose}>
+          Cancel
+        </Control>
+        {sink === undefined && <span className="text-fine text-muted">Created switched off.</span>}
+      </div>
+
+      {sink !== undefined && !sink.mapping.endsWith('-activities') && (
+        <div className="flex flex-col gap-2 border-t border-rule pt-3">
+          <Tooltip
+            content={`This writes a real record in ${mappingLabel(sink.mapping)}. One test a minute.`}
+            docsHref={docsUrl('sinks/crm-and-warehouse')}
+          >
+            <span className="text-fine text-muted">Test delivery</span>
+          </Tooltip>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              disabled={busy}
+              value={member}
+              onChange={(e) => setMember(e.target.value)}
+              placeholder={testIdLabel}
+              aria-label={testIdLabel}
+              className={cx(field, 'w-[280px]')}
+            />
+            <Control
+              disabled={member === '' || test.isPending}
+              onClick={() => setConfirmingTest(true)}
+            >
+              {test.isPending ? 'Sending…' : `Send ${testOne}`}
+            </Control>
+          </div>
+
+          {/*
+           * Behind a confirmation like Verify and Backfill, and for the same
+           * reason: this one is the only button on the screen that puts a named
+           * person into somebody else's CRM, and it sits in a form where every
+           * other control is a draft nothing has acted on yet.
+           */}
+          {confirmingTest && (
+            <Confirm
+              title={`Send ${testOne} to ${sink.name}?`}
+              action="Send it"
+              busy={test.isPending}
+              onClose={() => setConfirmingTest(false)}
+              onConfirm={() => {
+                setConfirmingTest(false);
+                test.mutate(
+                  { id: sink.id, subject: testSubject, subjectId: member },
+                  {
+                    onError: (err) => toast({ message: message(err), tone: 'error' }),
+                    onSuccess: (result) =>
+                      toast({
+                        message:
+                          result.status === 'sent'
+                            ? result.farId
+                              ? `Written to record ${result.farId}.`
+                              : 'Record written.'
+                            : 'Not written.',
+                        detail:
+                          result.reason ??
+                          `${Object.keys(result.properties ?? {}).length} properties left this instance.`,
+                        ...(result.status === 'sent' ? {} : { tone: 'error' as const }),
+                      }),
+                  },
+                );
+              }}
+            >
+              This writes a <em>real record</em> in {mappingLabel(sink.mapping)} for this one{' '}
+              {testSubject === 'organisation' ? 'organization' : 'person'}, now — whether or not the
+              sink is switched on. It is not a preview; what comes back is what was sent. One test a
+              minute.
+            </Confirm>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}

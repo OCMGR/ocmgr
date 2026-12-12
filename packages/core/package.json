@@ -1,0 +1,45 @@
+{
+  "name": "@ocmgr/core",
+  "version": "0.0.0",
+  "description": "Pure domain logic for ocmgr: types, normalisers, blocking keys, scoring, clustering, survivorship, review. No I/O.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./organisation-filter": {
+      "types": "./dist/organisation-filter.d.ts",
+      "default": "./dist/organisation-filter.js"
+    },
+    "./segment-filter": {
+      "types": "./dist/segment-filter.d.ts",
+      "default": "./dist/segment-filter.js"
+    },
+    "./tone-confidence": {
+      "types": "./dist/tone-confidence.d.ts",
+      "default": "./dist/tone-confidence.js"
+    },
+    "./segment-description": {
+      "types": "./dist/segment-description.d.ts",
+      "default": "./dist/segment-description.js"
+    },
+    "./filter-types": {
+      "types": "./dist/filter-types.d.ts"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  }
+}

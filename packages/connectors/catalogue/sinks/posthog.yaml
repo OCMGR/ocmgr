@@ -1,0 +1,57 @@
+# PostHog: reviewed analytics adapter, no third-party SDK (ADR 0031, PR 2).
+# Sticky user keys; metadata only; groups opt-in; shared-key erasure waits for admin confirmation.
+# Member-ID erasure is automatic; accepted deletion remains REQUESTED, not completed.
+id: posthog
+version: 1
+subject: activity
+title: PostHog
+description: Community events and user properties in your product analytics project.
+docs: docs/sinks.md
+sink:
+  adapter: posthog
+  version: 1.0.0
+  kind: analytics
+  key_property: ocmgr_member_id
+  topics: [activity.created, member.created, member.updated, member.merged, member.redacted, segment.member_entered, segment.member_left, organisation.created, organisation.updated, organisation.dissolved]
+  props:
+    region:
+      default: us
+      pattern: '^(us|eu|custom)$'
+  setup:
+    auth: {kind: secret}
+    inputs:
+      - {name: projectApiKey, label: "Project API key (phc_)", kind: secret, required: true}
+      - {name: personalApiKey, label: "Personal API key (person:read and person:write)", kind: secret, required: true}
+      - {name: region, label: Region, kind: string, required: false, options: [us, eu, custom]}
+      - {name: host, label: Custom HTTPS origin, kind: string, required: false}
+      - {name: projectId, label: Project ID, kind: string, required: true}
+    humanSteps:
+      - human_url: https://app.posthog.com
+        what_to_say: "Choose the project region and store these keys in the vault. Read one person from the project with the personal key. No capture or person creation; the project capture key is not verified."
+    verify:
+      description: "Read one person from the project with the personal key. No capture or person creation; the project capture key is not verified."
+  key_property_check:
+    action: posthog
+    transport: http
+    method: GET
+    path: /verify
+  actions:
+    upsert: {action: posthog, transport: http, path: /identify, body: '{fields}'}
+    merge: {action: posthog, transport: http, path: /identify, body: {ocmgr_merged_into: '{survivor}'}}
+    redact: {action: posthog, transport: http, path: /delete}
+    dissolve: {action: posthog, transport: http, path: /groupidentify}
+fields:
+  - {from: /member_id, to: ocmgr_member_id, when: always}
+  - {from: /name, to: ocmgr_name, when: present}
+  - {from: /segments, to: ocmgr_segments, when: always}
+  - {from: /tags, to: ocmgr_tags, when: always}
+samples:
+  - name: user properties carry our member ID regardless of analytics key
+    subject: {member_id: 00000000-0000-4000-8000-000000000001, name: Ada, segments: [Champions], tags: []}
+    expect:
+      properties: {ocmgr_member_id: 00000000-0000-4000-8000-000000000001, ocmgr_name: Ada, ocmgr_segments: [Champions], ocmgr_tags: []}
+  - name: no personal properties with the gate off
+    personal_data: false
+    subject: {member_id: 00000000-0000-4000-8000-000000000001, primary_email: ada@example.com, segments: [], tags: []}
+    expect:
+      absent: [primary_email, email, message, text]

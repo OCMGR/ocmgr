@@ -1,0 +1,1 @@
+ALTER TABLE "organisation_sets" ADD COLUMN "refresh_generation" uuid;

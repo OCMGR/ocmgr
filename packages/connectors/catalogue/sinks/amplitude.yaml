@@ -1,0 +1,58 @@
+# Amplitude: product analytics over a reviewed host adapter (ADR 0031).
+# No Activepieces package exists; no SDK is installed or given credentials.
+# The engine supplies a sticky user_id and orders identify before track.
+# The mapping declares identify properties; activity metadata has a closed
+# renderer, never arbitrary payload pointers. Message text cannot travel.
+# Privacy v1 requests remain REQUESTED with day + user IDs, never "erased".
+id: amplitude
+version: 1
+subject: activity
+title: Amplitude
+description: Community events and user properties in your product analytics project.
+docs: docs/sinks.md
+sink:
+  adapter: amplitude
+  version: 1.0.0
+  kind: analytics
+  key_property: ocmgr_member_id
+  topics: [activity.created, member.created, member.updated, member.merged, member.redacted, segment.member_entered, segment.member_left, organisation.created, organisation.updated, organisation.dissolved]
+  props:
+    region:
+      default: us
+      pattern: '^(us|eu)$'
+  setup:
+    auth: {kind: secret}
+    inputs:
+      - {name: apiKey, label: Project API key, kind: secret, required: true}
+      - {name: secretKey, label: Project secret key, kind: secret, required: true}
+      - {name: region, label: Region, kind: string, required: false, options: [us, eu]}
+    humanSteps:
+      - human_url: https://amplitude.com
+        what_to_say: Copy the project API key and secret key from project settings. The secret key is used only for privacy requests. Choose the region where the project lives.
+    verify:
+      description: Read privacy job status for today without creating a user or requesting deletion.
+  key_property_check:
+    action: amplitude
+    transport: http
+    method: GET
+    path: /verify
+  actions:
+    upsert: {action: amplitude, transport: http, path: /identify, body: '{fields}'}
+    merge: {action: amplitude, transport: http, path: /identify, body: {ocmgr_merged_into: '{survivor}'}}
+    redact: {action: amplitude, transport: http, path: /delete}
+    dissolve: {action: amplitude, transport: http, path: /groupidentify}
+fields:
+  - {from: /member_id, to: ocmgr_member_id, when: always}
+  - {from: /name, to: ocmgr_name, when: present}
+  - {from: /segments, to: ocmgr_segments, when: always}
+  - {from: /tags, to: ocmgr_tags, when: always}
+samples:
+  - name: user properties carry our member ID regardless of analytics key
+    subject: {member_id: 00000000-0000-4000-8000-000000000001, name: Ada, segments: [Champions], tags: []}
+    expect:
+      properties: {ocmgr_member_id: 00000000-0000-4000-8000-000000000001, ocmgr_name: Ada, ocmgr_segments: [Champions], ocmgr_tags: []}
+  - name: no personal properties with the gate off
+    personal_data: false
+    subject: {member_id: 00000000-0000-4000-8000-000000000001, primary_email: ada@example.com, segments: [], tags: []}
+    expect:
+      absent: [primary_email, email, message, text]

@@ -1,0 +1,363 @@
+# HubSpot companies, upserted on a custom property (ADR 0031).
+#
+# The other object a CRM holds. The launch set wrote people — one Contact per
+# member — and this writes the company beside them: one Company per *derived*
+# organisation, so an account team sees "Acme: 14 people in the community,
+# first seen March, 3 active this month" on the record they already work in.
+#
+# Four decisions in here are worth the sentence.
+#
+# THE KEY IS THE ORGANISATION ID, NOT THE DOMAIN. HubSpot's own dedupe for
+# companies is the domain, and it is the obvious thing to reach for. It is also
+# how ocmgr would merge two of somebody else's company records on our evidence:
+# an organisation here is *derived* — from a non-enrichment corporate email
+# domain or a GitHub org membership — and a derivation that changes its mind
+# about which domain is canonical would re-point their CRM. `domain` travels as
+# an ordinary property instead.
+#
+# NO REDACT, AND NO MERGE. An organisation is not a person: there is no
+# `organisation.redacted` and no `organisation.merged`, and erasure reaches a
+# company record through the members it was derived from. The loader refuses
+# either action on an organisation mapping rather than letting a file imply an
+# event nothing publishes.
+#
+# `dissolve` IS THE THIRD TOPIC, AND IT IS NARROW. An organisation that stops
+# being derived — the last member left, the domain turned out to be freemail, a
+# rebuild no longer produces it — publishes `organisation.dissolved`, and this
+# action clears the key property and sets `ocmgr_members` to 0. Nothing else.
+# Every other property on that Company, including everything the customer's own
+# staff typed into it, is left exactly as it is: what we owe is to stop claiming
+# a community that is not there, not to tidy up somebody else's record. The
+# one exception is an organisation that had at most one person in the
+# community when it was last sent: its name and domain may be that person's,
+# so `name`, `domain`, `ocmgr_key` and `ocmgr_github` are cleared too (ADR
+# 0031's second 2026-10-27 amendment).
+#
+# NO PIN OF ITS OWN. `pieces/hubspot.yaml` carries the digest for
+# `@activepieces/piece-hubspot`, and one installed copy of one piece serves the
+# read direction, the Contact mapping and this one. One connection kind per
+# package (`piece:hubspot`), one pin per package: two digests for one package is
+# how two pins for it come apart.
+#
+# `ocmgr_members` IS NOT A HEADCOUNT. It is how many people in this community
+# work there. `ocmgr_employees` beside it is the BYO enrichment number and is
+# absent when nobody has told us — writing either into HubSpot's standard
+# `numberofemployees` would overwrite whatever the customer's own data has to
+# say about their own account.
+id: hubspot-companies
+version: 1
+subject: organisation
+title: HubSpot companies
+description: >-
+  Upserts derived organisations as HubSpot companies, keyed on the custom
+  property ocmgr_organisation_id. A dissolution clears the key and zeroes the
+  community headcount.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-hubspot'
+  version: 0.9.0
+  lockfile: pieces/hubspot.lock.json
+  kind: crm
+  key_property: ocmgr_organisation_id
+  # All three of them. `created` and `updated` are upserts — a Company written
+  # once and never corrected claims last March's headcount for ever — and
+  # `dissolved` is the action below.
+  topics:
+    - organisation.created
+    - organisation.updated
+    - organisation.dissolved
+
+  # As `hubspot.yaml`: optional scopes on the shared connection.
+  scopes:
+    - crm.objects.companies.write
+    - crm.schemas.companies.write
+
+  key_property_check:
+    action: custom_api_call
+    method: GET
+    path: /crm/v3/properties/companies/{key_property}
+    ok_status: [200]
+
+  key_property_create:
+    action: custom_api_call
+    method: POST
+    path: /crm/v3/properties/companies/batch/create
+    ok_status: [200, 201, 207]
+    body:
+      inputs:
+        - name: '{key_property}'
+          label: Datum organisation ID
+          groupName: companyinformation
+          type: string
+          fieldType: text
+          # HubSpot idProperty upserts require a unique value.
+          hasUniqueValue: true
+        - name: ocmgr_key
+          label: Datum organisation key
+          groupName: companyinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_kind
+          label: Datum derivation
+          groupName: companyinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_github
+          label: Datum GitHub organisation
+          groupName: companyinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_members
+          label: Datum community members
+          groupName: companyinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_employees
+          label: Datum employees (enrichment)
+          groupName: companyinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_activity_90d
+          label: Datum activity (90 days)
+          groupName: companyinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_first_seen
+          label: Datum first seen
+          groupName: companyinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_last_seen
+          label: Datum last seen
+          groupName: companyinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_tags
+          label: Datum tags
+          groupName: companyinformation
+          type: string
+          fieldType: text
+
+  # Every property a delivery writes, not only the key.
+  properties_check:
+    records: /body/results
+    action:
+      action: custom_api_call
+      method: GET
+      path: /crm/v3/properties/companies
+      ok_status: [200]
+
+  key_property_hint: >-
+    This HubSpot account is missing company properties this sink writes, and
+    the connected app could not create them. On the Company object (Settings →
+    Properties → Create property) create each of these as a single-line text
+    property (type string, field type text): ocmgr_organisation_id with
+    "Require unique values" on, then ocmgr_key, ocmgr_kind, ocmgr_github,
+    ocmgr_members, ocmgr_employees, ocmgr_activity_90d, ocmgr_first_seen,
+    ocmgr_last_seen and ocmgr_tags. The standard company properties name and
+    domain must also exist (HubSpot ships them). Then run
+    `ocmgr sink verify <sink>` again.
+
+  actions:
+    upsert:
+      action: custom_api_call
+      method: POST
+      path: /crm/v3/objects/companies/batch/upsert
+      ok_status: [200, 201, 207]
+      far_id: /body/results/0/id
+      body:
+        inputs:
+          - idProperty: '{key_property}'
+            id: '{key}'
+            properties: '{fields}'
+
+    # The same request, addressed the same way, with the properties the engine
+    # builds for a dissolution: the key cleared and the community headcount at
+    # zero. The record is still *found* by `{key}` on `idProperty`, which is why
+    # clearing the property in the body is a correction rather than a way to
+    # lose the record.
+    dissolve:
+      action: custom_api_call
+      method: POST
+      path: /crm/v3/objects/companies/batch/upsert
+      ok_status: [200, 201, 207]
+      far_id: /body/results/0/id
+      body:
+        inputs:
+          - idProperty: '{key_property}'
+            id: '{key}'
+            properties: '{fields}'
+
+fields:
+  - from: /organisation_id
+    to: ocmgr_organisation_id
+    when: always
+    note: The key. Sent on every upsert so a company created by hand acquires one.
+  - from: /name
+    to: name
+  - from: /domain
+    to: domain
+    note: A property, never the key — see this file's header.
+  - from: /key
+    to: ocmgr_key
+    note: '`domain:acme.io` or `github:acme`; stable across rebuilds.'
+  - from: /kind
+    to: ocmgr_kind
+  - from: /github_login
+    to: ocmgr_github
+  - from: /members
+    to: ocmgr_members
+    when: always
+    note: People in this community who work there, not a headcount.
+  - from: /employees
+    to: ocmgr_employees
+    note: BYO enrichment only; absent means nobody has told us, never zero.
+  - from: /activity_90d
+    to: ocmgr_activity_90d
+  - from: /first_seen
+    to: ocmgr_first_seen
+  - from: /last_seen
+    to: ocmgr_last_seen
+  - from: /tags
+    to: ocmgr_tags
+    join: ';'
+    when: always
+    note: Always, so removing the last tag clears the property rather than leaving last month's.
+
+samples:
+  - name: an organisation derived from a corporate domain
+    action: upsert
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+      key: domain:acme.io
+      kind: email_domain
+      name: Acme
+      domain: acme.io
+      github_login: null
+      members: 14
+      activity_90d: 320
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      tags: [customer]
+    expect:
+      properties:
+        ocmgr_organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        name: Acme
+        domain: acme.io
+        ocmgr_key: domain:acme.io
+        ocmgr_kind: email_domain
+        ocmgr_members: 14
+        ocmgr_activity_90d: 320
+        ocmgr_first_seen: '2025-02-01T09:00:00.000Z'
+        ocmgr_last_seen: '2026-09-01T09:00:00.000Z'
+        ocmgr_tags: customer
+      absent: [ocmgr_github, ocmgr_employees]
+
+  # The gate has nothing to withhold about a company — every field here is
+  # derived or counted, and none of it is about a person — so the same subject
+  # sends the same properties with the flag either way. That is the claim, and
+  # this sample is where it is checked rather than asserted.
+  - name: the same organisation with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+      key: domain:acme.io
+      kind: email_domain
+      name: Acme
+      domain: acme.io
+      members: 14
+      activity_90d: 320
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      tags: [customer]
+    expect:
+      properties:
+        ocmgr_organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        name: Acme
+        domain: acme.io
+        ocmgr_key: domain:acme.io
+        ocmgr_kind: email_domain
+        ocmgr_members: 14
+        ocmgr_activity_90d: 320
+        ocmgr_first_seen: '2025-02-01T09:00:00.000Z'
+        ocmgr_last_seen: '2026-09-01T09:00:00.000Z'
+        ocmgr_tags: customer
+      absent: [ocmgr_github, ocmgr_employees]
+
+  # A GitHub org with one person in it and nothing else known. `ocmgr_members`
+  # and `ocmgr_tags` are `always`, so an organisation that loses its last tag
+  # clears the property instead of leaving last month's answer in the CRM.
+  - name: a GitHub organisation nobody has enriched
+    action: upsert
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a2
+      key: github:acme-labs
+      kind: github_org
+      name: acme-labs
+      github_login: acme-labs
+      members: 1
+      tags: []
+    expect:
+      properties:
+        ocmgr_organisation_id: 018f0000-0000-7000-8000-0000000000a2
+        name: acme-labs
+        ocmgr_key: github:acme-labs
+        ocmgr_kind: github_org
+        ocmgr_github: acme-labs
+        ocmgr_members: 1
+        ocmgr_tags: ''
+      absent: [domain, ocmgr_employees, ocmgr_activity_90d, ocmgr_first_seen, ocmgr_last_seen]
+
+  # What a dissolution sends, which is the whole of the owner's decision written
+  # down: two properties, both of them ours, and nothing else touched.
+  - name: an organisation that stopped being derived
+    action: dissolve
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+    expect:
+      properties:
+        ocmgr_organisation_id: ''
+        ocmgr_members: 0
+      absent:
+        - name
+        - domain
+        - ocmgr_key
+        - ocmgr_kind
+        - ocmgr_github
+        - ocmgr_employees
+        - ocmgr_activity_90d
+        - ocmgr_first_seen
+        - ocmgr_last_seen
+        - ocmgr_tags
+
+  # The same dissolution for an organisation that had at most one person in the
+  # community when it was last sent (ADR 0031's second 2026-10-27 amendment). A
+  # vanity domain makes "Ada Lovelace" a Company, and this is what follows her
+  # erasure: with the key cleared nothing could reach the record again, so the
+  # four properties that can name her are cleared with it.
+  - name: a one-person organisation that stopped being derived
+    action: dissolve
+    personal_data: true
+    personal_organisation: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+    expect:
+      properties:
+        ocmgr_organisation_id: ''
+        name: ''
+        domain: ''
+        ocmgr_key: ''
+        ocmgr_github: ''
+        ocmgr_members: 0
+      absent:
+        - ocmgr_kind
+        - ocmgr_employees
+        - ocmgr_activity_90d
+        - ocmgr_first_seen
+        - ocmgr_last_seen
+        - ocmgr_tags

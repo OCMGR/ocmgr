@@ -1,0 +1,1 @@
+CREATE INDEX "oauth_states_expiry_idx" ON "oauth_states" USING btree ("expires_at","id");

@@ -1,0 +1,362 @@
+# Postgres: one row per member, INSERT … ON CONFLICT (member_id) (ADR 0031).
+#
+# The self-host warehouse. Somebody who already runs Postgres for ocmgr can have
+# the community graph in a second database of their own and join it to whatever
+# else they keep there, with no vendor in the middle.
+#
+# THE PIN. `@activepieces/piece-postgres@0.3.1`, the newest release. It carries
+# one runtime dependency, `pg-format@1.0.4` (MIT), which `installPiece` now
+# installs into the piece's own prefix and digests with the rest of the tree
+# (ADR 0028 amendment, 2026-09-14). The rule that refused a piece with any
+# dependency chose 0.2.5 instead, and 0.2.5 ships a `src/index.js` requiring a
+# `src/reserved.js` its own tarball does not contain: a piece that cannot be
+# loaded at all, picked over a piece with one MIT package beside it. The action
+# is `run-query`, whose props are `query`, `args`, `query_timeout`,
+# `connection_timeout_ms` and `application_name` — read out of the bundle.
+#
+# NO SQL IN THIS FILE. The statement is composed by the engine from the column
+# list below and the sink's table — `INSERT INTO <table> (…) VALUES ($1, $2, …)
+# ON CONFLICT (member_id) DO UPDATE SET …` — and every value travels in `args`
+# as a parameter. A catalogue is data a customer edits; SQL in it would be a
+# different security posture entirely, which is why `Transform` next door is a
+# closed list rather than an expression language. What this file says is which
+# column holds which attribute, and nothing about how to write it.
+#
+# NO `merge`, AND ERASURE IS A TOMBSTONE — both for the reasons written out at
+# length in `snowflake.yaml`: the row is keyed by ocmgr's member id, so a merge
+# is the survivor being written; and a row that vanished could not be told from
+# a row that never arrived by the reader who has to act on it.
+id: postgres
+version: 1
+title: Postgres members table
+description: >-
+  One row per community member in the customer's own Postgres, written with
+  INSERT … ON CONFLICT (member_id) DO UPDATE. Erasure blanks the row rather than
+  deleting it.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-postgres'
+  version: 0.3.1
+  lockfile: sinks/postgres.lock.json
+  kind: warehouse
+  key_property: member_id
+
+  # The reviewed pin, in the file rather than in a documentation table:
+  # no *ingest* mapping names this package, so `pieces/` has no header to
+  # carry its digest and `installPiece` had nothing to check it against.
+  # Without these three lines `sinkPieceMapping` refuses the mapping
+  # outright — a piece with no digest is a piece with no pin — so a sink
+  # against it could not be created, delivered or put in the image.
+  integrity: sha512-7aEGFA5WP8clpBzSBmstta8qU5C5s5N0RYlw7a72pGbxmfV4ZG8siIhwY97cA3YUkCECVm5taU2ZhhenyeoNpg==
+  auth_type: CUSTOM_AUTH
+  licence_override:
+    licence: MIT
+    reason: >-
+      Published bundles omit the licence field. Reviewed upstream Activepieces
+      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
+      packages/ee and server/api/src/app/ee.
+      https://github.com/activepieces/activepieces/blob/main/LICENSE
+
+  # What a `piece:postgres` connection holds, read off the pinned
+  # bundle's own PieceAuth.
+  #
+  # TLS IS ON AND IS NOT A SETTING. `enable_ssl` and `reject_unauthorized` are
+  # the piece's own booleans and an `auth_props` value is a string, so a config
+  # key here would hand the piece the string "false" — which is truthy, and
+  # would mean a connection that says TLS is off and has it on, or the reverse,
+  # depending on which side read it. Both are literals instead. A Postgres that
+  # cannot serve TLS is not a sink destination this mapping offers.
+  auth_props:
+    host:
+      value: '{host}'
+    port:
+      value: '{port}'
+    user:
+      credential: user
+    password:
+      credential: password
+    database:
+      value: '{database}'
+    enable_ssl:
+      value: 'true'
+    reject_unauthorized:
+      value: 'true'
+  props:
+    activities_table:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+      default: ocmgr_activities
+    schema:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+      default: public
+    table:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+      default: ocmgr_members
+    # The organisation sink's table on a connection both subjects share (E-L4,
+    # review of the bug sweep). No default here: unset, an organisation row
+    # goes to ocmgr_organisations, or to `table` when that names something other than
+    # the members default (a connection only an organisation sink uses). A
+    # connection that would send both subjects to one table is refused.
+    organisations_table:
+      pattern: '^[A-Za-z_][A-Za-z0-9_$]*$'
+      required: false
+    host:
+      pattern: '^[A-Za-z0-9][A-Za-z0-9.-]*$'
+    port:
+      pattern: '^[0-9]{1,5}$'
+      default: '5432'
+    database:
+      pattern: '^[A-Za-z0-9_-]+$'
+  setup:
+    auth:
+      kind: secret
+    inputs:
+      - name: activities_table
+        kind: string
+        required: false
+        label: Activities table (default ocmgr_activities)
+      - name: schema
+        kind: string
+        required: false
+        label: Target schema (default public)
+      - name: table
+        kind: string
+        required: false
+        label: Target table (default ocmgr_members)
+      - name: organisations_table
+        kind: string
+        required: false
+        label: Organisations table, for an organisation sink (default ocmgr_organisations)
+      - name: user
+        kind: secret
+        required: true
+        label: Postgres role
+      - name: password
+        kind: secret
+        required: true
+        label: That role's password
+      - name: host
+        kind: string
+        required: true
+        label: Host
+      - name: port
+        kind: string
+        required: false
+        label: Port (default 5432)
+      - name: database
+        kind: string
+        required: true
+        label: Database holding the members table
+    humanSteps: []
+    verify:
+      description: >-
+        Run the pinned piece in isolation and check the credentials are accepted.
+        This is a sink-only connection: it has no backfill recipe and no trigger,
+        so there is nothing to read a page of.
+
+  key_property_hint: >-
+    Create the target table with a member_id column (text, primary key or
+    unique), nullable columns for every other mapped field, plus version (text)
+    and redacted (boolean). Erasure writes NULL to mapped non-key columns. The ON CONFLICT target
+    is that unique constraint, so the upsert refuses to run without it. Then
+    point the sink's connection at the database and table, and run
+    `ocmgr sink verify <sink>` again.
+
+  actions:
+    # `path` is not an HTTP path — this piece has no HTTP surface. See the
+    # header. `columns` is the mapped row; `conflict_target` is the key the
+    # generated ON CONFLICT names.
+    upsert:
+      action: run-query
+      path: /
+      body:
+        columns: '{fields}'
+        conflict_target: '{key_property}'
+
+    redact:
+      action: run-query
+      path: /
+      body:
+        columns: '{fields}'
+        conflict_target: '{key_property}'
+
+fields:
+  - from: /member_id
+    to: member_id
+    when: always
+    note: The ON CONFLICT target, and the only column a row cannot be written without.
+  - from: /name
+    to: name
+  - from: /handle
+    to: handle
+  - from: /company
+    to: company
+  - from: /title
+    to: title
+  - from: /location
+    to: location
+  - from: /location_city
+    to: location_city
+  - from: /location_country
+    to: location_country
+  - from: /primary_email
+    to: email
+    note: Personal data; absent unless the workspace has turned it on.
+  - from: /profile_url
+    to: profile_url
+    note: Personal data.
+  - from: /tags
+    to: tags
+    join: ','
+    when: always
+  - from: /segments
+    to: segments
+    join: ','
+    when: always
+  - from: /sources
+    to: sources
+    join: ','
+    when: always
+  - from: /first_seen
+    to: first_seen
+  - from: /last_seen
+    to: last_seen
+  - from: /activity_90d
+    to: activity_90d
+  - from: /organisation_name
+    to: organisation_name
+  - from: /organisation_domain
+    to: organisation_domain
+  - from: /organisation_github
+    to: organisation_github
+
+samples:
+  - name: a champion, with personal data allowed
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      company: Acme
+      title: Engineer
+      location: London, United Kingdom
+      location_city: London
+      location_country: United Kingdom
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion, speaker]
+      segments: [Champions]
+      sources: [github, slack]
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      activity_90d: 42
+      organisation_name: Acme
+      organisation_domain: acme.io
+      organisation_github: acme
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        company: Acme
+        title: Engineer
+        location: London, United Kingdom
+        location_city: London
+        location_country: United Kingdom
+        email: ada@acme.io
+        profile_url: https://github.com/ada
+        tags: champion,speaker
+        segments: Champions
+        sources: github,slack
+        first_seen: '2025-02-01T09:00:00.000Z'
+        last_seen: '2026-09-01T09:00:00.000Z'
+        activity_90d: 42
+        organisation_name: Acme
+        organisation_domain: acme.io
+        organisation_github: acme
+
+  - name: the same person with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion]
+      segments: [Champions]
+      sources: [github]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        tags: champion
+        segments: Champions
+        sources: github
+      absent: [email, profile_url]
+
+  - name: somebody who has just entered a segment
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+      name: Grace Hopper
+      tags: []
+      segments: [Champions, Speakers]
+      sources: [discourse]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000011
+        name: Grace Hopper
+        tags: ''
+        segments: Champions,Speakers
+        sources: discourse
+
+  - name: an erasure, which leaves a tombstone row
+    action: redact
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: null
+        handle: null
+        company: null
+        title: null
+        location: null
+        location_city: null
+        location_country: null
+        email: null
+        profile_url: null
+        tags: null
+        segments: null
+        sources: null
+        first_seen: null
+        last_seen: null
+        activity_90d: null
+        organisation_name: null
+        organisation_domain: null
+        organisation_github: null
+
+  - name: the survivor of a merge
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      tags: [champion]
+      segments: []
+      sources: [github, slack]
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        tags: champion
+        segments: ''
+        sources: github,slack

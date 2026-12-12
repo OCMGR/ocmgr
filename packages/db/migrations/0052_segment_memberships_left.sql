@@ -1,0 +1,1 @@
+CREATE INDEX "segment_memberships_left_idx" ON "segment_memberships" USING btree ("workspace_id","segment_id","left_at");

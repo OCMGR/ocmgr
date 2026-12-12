@@ -1,0 +1,34 @@
+{
+  "name": "@ocmgr/connector-github",
+  "version": "0.0.0",
+  "description": "GitHub connector for ocmgr: org discovery and cursor-based backfill of members, stargazers, forkers, issue/PR/discussion authors and commenters, and commit authors.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./signature": {
+      "types": "./dist/signature.d.ts",
+      "default": "./dist/signature.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/egress": "workspace:*",
+    "@octokit/core": "7.0.8",
+    "@octokit/request-error": "7.1.2",
+    "zod": "4.6.6"
+  }
+}

@@ -1,0 +1,1 @@
+ALTER TYPE "public"."observation_field" ADD VALUE 'avatar_url' BEFORE 'avatar_hash';

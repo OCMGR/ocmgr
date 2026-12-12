@@ -1,0 +1,1 @@
+ALTER TABLE "segments" ADD COLUMN "announce_left_at" timestamp with time zone;

@@ -1,0 +1,16 @@
+[
+  {
+    "id": 1001,
+    "login": "alice",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1001?v=4",
+    "html_url": "https://github.com/alice",
+    "type": "User"
+  },
+  {
+    "id": 1002,
+    "login": "bob",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1002?v=4",
+    "html_url": "https://github.com/bob",
+    "type": "User"
+  }
+]

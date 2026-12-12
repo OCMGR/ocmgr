@@ -1,0 +1,1 @@
+ALTER TYPE "public"."ingest_run_status" ADD VALUE 'deferred';

@@ -1,0 +1,6 @@
+{
+  "user_fields": [
+    { "id": 1, "name": "GitHub username", "field_type": "text", "position": 0 },
+    { "id": 2, "name": "Pronouns", "field_type": "text", "position": 1 }
+  ]
+}

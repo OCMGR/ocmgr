@@ -1,0 +1,402 @@
+{
+  "name": "Fixture 20k",
+  "workspaceId": "eeb3e2dc-f2ea-4f6b-86e3-fc525b7abf52",
+  "slug": "fixture-20k",
+  "generatedAt": "2026-09-10T11:53:28.847Z",
+  "sources": [
+    {
+      "kind": "fixture-slack",
+      "name": "fixture slack (20000 humans, seed 7, medium)",
+      "config": {
+        "humans": 20000,
+        "seed": "7",
+        "noise": "medium",
+        "pageSize": 2000
+      }
+    },
+    {
+      "kind": "fixture-slack-2",
+      "name": "fixture slack-2 (20000 humans, seed 7, medium)",
+      "config": {
+        "humans": 20000,
+        "seed": "7",
+        "noise": "medium",
+        "pageSize": 2000
+      }
+    },
+    {
+      "kind": "fixture-discourse",
+      "name": "fixture discourse (20000 humans, seed 7, medium)",
+      "config": {
+        "humans": 20000,
+        "seed": "7",
+        "noise": "medium",
+        "pageSize": 2000
+      }
+    },
+    {
+      "kind": "fixture-discourse-2",
+      "name": "fixture discourse-2 (20000 humans, seed 7, medium)",
+      "config": {
+        "humans": 20000,
+        "seed": "7",
+        "noise": "medium",
+        "pageSize": 2000
+      }
+    },
+    {
+      "kind": "fixture-github",
+      "name": "fixture github (20000 humans, seed 7, medium)",
+      "config": {
+        "humans": 20000,
+        "seed": "7",
+        "noise": "medium",
+        "pageSize": 2000
+      }
+    },
+    {
+      "kind": "fixture-csv",
+      "name": "fixture csv (20000 humans, seed 7, medium)",
+      "config": {
+        "humans": 20000,
+        "seed": "7",
+        "noise": "medium",
+        "pageSize": 2000
+      }
+    }
+  ],
+  "identities_by_source": {
+    "discourse": 11525,
+    "github": 12014,
+    "csv": 8911,
+    "slack": 17432
+  },
+  "deterministic_links": {
+    "total": 20036,
+    "by_rule": {
+      "sso": 532,
+      "commit_email": 6307,
+      "xref": 1033,
+      "verified_email": 12164
+    }
+  },
+  "probabilistic_auto_links": 4804,
+  "other_links": {},
+  "review_open": 5081,
+  "review_by_status": {
+    "open": 5081
+  },
+  "members": 25042,
+  "singletons": 9909,
+  "multi_identity_members": 15133,
+  "largest_member": 7,
+  "top_signals": [
+    {
+      "signal": "email_local_handle",
+      "variant": "equal",
+      "links": 3620,
+      "review": 3965
+    },
+    {
+      "signal": "handle",
+      "variant": "equal",
+      "links": 4268,
+      "review": 3063
+    },
+    {
+      "signal": "name",
+      "variant": "equal",
+      "links": 2207,
+      "review": 2384
+    },
+    {
+      "signal": "avatar",
+      "variant": "hamming<=4",
+      "links": 3415,
+      "review": 446
+    },
+    {
+      "signal": "joined",
+      "variant": "joined<=7d",
+      "links": 1818,
+      "review": 648
+    },
+    {
+      "signal": "activity",
+      "variant": "jaccard>=0.2",
+      "links": 939,
+      "review": 538
+    },
+    {
+      "signal": "name",
+      "variant": "single_token",
+      "links": 846,
+      "review": 585
+    },
+    {
+      "signal": "topic",
+      "variant": "shared>=2",
+      "links": 764,
+      "review": 467
+    },
+    {
+      "signal": "name",
+      "variant": "similar",
+      "links": 376,
+      "review": 449
+    },
+    {
+      "signal": "joined",
+      "variant": "joined<=30d",
+      "links": 483,
+      "review": 317
+    },
+    {
+      "signal": "location",
+      "variant": "city",
+      "links": 511,
+      "review": 148
+    },
+    {
+      "signal": "avatar",
+      "variant": "hamming<=10",
+      "links": 372,
+      "review": 154
+    },
+    {
+      "signal": "email",
+      "variant": "equal",
+      "links": 254,
+      "review": 251
+    },
+    {
+      "signal": "domain",
+      "variant": "with_name",
+      "links": 85,
+      "review": 286
+    },
+    {
+      "signal": "location",
+      "variant": "country",
+      "links": 233,
+      "review": 133
+    }
+  ],
+  "ingest": [
+    {
+      "connectionId": "0155edc8-b1b5-4680-bc21-be6d0071964d",
+      "kind": "fixture-slack",
+      "name": "fixture slack (20000 humans, seed 7, medium)",
+      "pages": 8,
+      "fragments": 115496,
+      "activities": 71340,
+      "identitiesCreated": 15713,
+      "observations": 115496,
+      "activityEvents": 71340,
+      "ms": 35150
+    },
+    {
+      "connectionId": "ba2c4626-287c-4837-9d82-13ffb60d6e8b",
+      "kind": "fixture-slack-2",
+      "name": "fixture slack-2 (20000 humans, seed 7, medium)",
+      "pages": 1,
+      "fragments": 12599,
+      "activities": 7618,
+      "identitiesCreated": 1719,
+      "observations": 12599,
+      "activityEvents": 7618,
+      "ms": 4594
+    },
+    {
+      "connectionId": "04e6afeb-4bd0-40b8-b16c-d79cf435b635",
+      "kind": "fixture-discourse",
+      "name": "fixture discourse (20000 humans, seed 7, medium)",
+      "pages": 6,
+      "fragments": 84016,
+      "activities": 49345,
+      "identitiesCreated": 10993,
+      "observations": 84016,
+      "activityEvents": 49345,
+      "ms": 29845
+    },
+    {
+      "connectionId": "70713aee-816d-4d82-909b-0170309fffcf",
+      "kind": "fixture-discourse-2",
+      "name": "fixture discourse-2 (20000 humans, seed 7, medium)",
+      "pages": 1,
+      "fragments": 1596,
+      "activities": 0,
+      "identitiesCreated": 532,
+      "observations": 1596,
+      "activityEvents": 0,
+      "ms": 488
+    },
+    {
+      "connectionId": "298a04d6-fff0-47cd-9d69-3bb1ca817b9b",
+      "kind": "fixture-github",
+      "name": "fixture github (20000 humans, seed 7, medium)",
+      "pages": 7,
+      "fragments": 87954,
+      "activities": 54276,
+      "identitiesCreated": 12014,
+      "observations": 87954,
+      "activityEvents": 54276,
+      "ms": 23465
+    },
+    {
+      "connectionId": "c2e9a23c-b2bc-4e52-9e5f-6729ca8ee212",
+      "kind": "fixture-csv",
+      "name": "fixture csv (20000 humans, seed 7, medium)",
+      "pages": 5,
+      "fragments": 33256,
+      "activities": 0,
+      "identitiesCreated": 8911,
+      "observations": 33256,
+      "activityEvents": 0,
+      "ms": 7033
+    }
+  ],
+  "avatars": {
+    "candidates": 0,
+    "urls": 0,
+    "cached": 0,
+    "fetched": 0,
+    "hashed": 0,
+    "placeholders": 0,
+    "unavailable": 0,
+    "undecodable": 0,
+    "observations": 0,
+    "keyed": 0,
+    "byKind": {},
+    "bytes": 0
+  },
+  "match": {
+    "keyValues": 243247,
+    "scope": "all",
+    "scoped": 49882,
+    "identities": 49882,
+    "candidates": 170929,
+    "negated": 0,
+    "dropped": 65,
+    "droppedByKind": {
+      "avatar_band": 65
+    },
+    "scored": {
+      "auto": 30030,
+      "review": 8953,
+      "ignore": 131946
+    },
+    "links": {
+      "total": 24840,
+      "byMethod": {
+        "deterministic:verified_email": 12164,
+        "deterministic:commit_email": 6307,
+        "deterministic:xref": 1033,
+        "deterministic:sso": 532,
+        "probabilistic": 4804
+      },
+      "redundant": 5190,
+      "forcedToReview": 0,
+      "blockedByNegative": 0
+    },
+    "review": {
+      "created": 5081,
+      "updated": 0,
+      "reopened": 0,
+      "kept": 0,
+      "linked": 0,
+      "stale": 0
+    }
+  },
+  "profiles": {
+    "members": 25042
+  },
+  "stats": {
+    "connections": 6,
+    "organisations": 930,
+    "identities": {
+      "total": 49882,
+      "bySource": {
+        "discourse": 11525,
+        "github": 12014,
+        "csv": 8911,
+        "slack": 17432
+      }
+    },
+    "observations": 334917,
+    "activityEvents": 182579,
+    "members": {
+      "active": 25042,
+      "tombstone": 24840,
+      "multiIdentity": 15133,
+      "community": 25042
+    },
+    "links": {
+      "open": 24840,
+      "byMethod": {
+        "deterministic:sso": 532,
+        "probabilistic": 4804,
+        "deterministic:commit_email": 6307,
+        "deterministic:xref": 1033,
+        "deterministic:verified_email": 12164
+      }
+    },
+    "review": {
+      "open": 5081,
+      "byStatus": {
+        "open": 5081
+      }
+    }
+  },
+  "review_html": "docs/spike/fixture-20k.review-queue.html",
+  "summary_json": "docs/spike/fixture-20k.summary.json",
+  "timings_ms": {
+    "migrate": 566,
+    "workspace create": 6,
+    "connection create": 17,
+    "ingest fixture-slack": 35150,
+    "ingest fixture-slack-2": 4594,
+    "ingest fixture-discourse": 29845,
+    "ingest fixture-discourse-2": 488,
+    "ingest fixture-github": 23465,
+    "ingest fixture-csv": 7033,
+    "avatars hash": 84,
+    "match": 395094,
+    "profiles rebuild": 52108,
+    "stats": 178,
+    "review export-html": 180,
+    "summary": 340,
+    "fixture truth check": 94,
+    "fixture harness (in-memory)": 7676
+  },
+  "total_ms": 556945,
+  "fixture": {
+    "config": {
+      "humans": 20000,
+      "seed": "7",
+      "noise": "medium"
+    },
+    "harness": {
+      "precision": 0.99609375,
+      "recall_oracle": 0.9171598930246833,
+      "recall_auto_only": 0.7993555175588584,
+      "impure_clusters": 27,
+      "impure_identities": 121,
+      "humans_wrongly_merged": 56,
+      "member_precision": 0.9982134586117912,
+      "auto_links": 24673,
+      "review_items": 8915,
+      "ms": 7675
+    },
+    "db_truth": {
+      "covered": 49882,
+      "uncovered": 0,
+      "precision": 0.9958643059872956,
+      "same_pairs": 36842,
+      "co_membered_pairs": 36995,
+      "impure_members": 27,
+      "recall_auto": 0.8040944606923043,
+      "truth_pairs": 45818
+    }
+  }
+}

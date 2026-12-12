@@ -1,0 +1,890 @@
+/**
+ * The route tree, written out rather than generated from the filesystem.
+ *
+ * This keeps search-parameter validators next to the screens that read them.
+ * Saved views are search parameters, so a link with a shape the screen cannot
+ * read should fail at the router rather than three components deep.
+ */
+import type { ShownTone } from '@ocmgr/core/tone-confidence';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  notFound,
+  Outlet,
+  parseSearchWith,
+  redirect,
+  useNavigate,
+  useRouterState,
+} from '@tanstack/react-router';
+import { lazy, useEffect, useRef, useState } from 'react';
+import { browserSessionChanged } from './api/browser-session.js';
+import { activeWorkspace, useSession } from './api/session.js';
+import { importRouteChunk } from './lib/chunk-reload.js';
+import { routingDraftSearch, uuidParam } from './lib/routing-draft.js';
+import { settingsSection } from './lib/settings.js';
+import { Review } from './review/Review.js';
+import { Account } from './screens/Account.js';
+import { Activity } from './screens/Activity.js';
+import { AuthErrorPage, authErrorCode } from './screens/AuthErrorPage.js';
+import { BillingBanner } from './screens/Billing.js';
+import { History } from './screens/History.js';
+import { Home } from './screens/Home.js';
+import { LinkDetail } from './screens/LinkDetail.js';
+import { Links } from './screens/Links.js';
+import { Member } from './screens/Member.js';
+import { Members } from './screens/Members.js';
+import { Merges } from './screens/Merges.js';
+import { Network } from './screens/Network.js';
+import { Organisation } from './screens/Organisation.js';
+import { Organisations } from './screens/Organisations.js';
+import { Reports } from './screens/Reports.js';
+import { Segments } from './screens/Segments.js';
+import { Settings } from './screens/Settings.js';
+import { AcceptInvitation, NoWorkspace, SignIn } from './screens/SignIn.js';
+import { DestinationConnection, SOURCE_TABS, Source } from './screens/Source.js';
+import { DestinationConnect, SourceConnect, SourceSetup } from './screens/SourceConnect.js';
+import { Sources } from './screens/Sources.js';
+import { Tags } from './screens/Tags.js';
+import { RequiredTwoFactor, TwoFactorChallenge } from './screens/TwoFactor.js';
+import { WorkspacePicker } from './screens/WorkspacePicker.js';
+import { Boundary } from './ui/Boundary.js';
+import { useThemeSwitchGuard } from './ui/motion.js';
+import { Search } from './ui/Search.js';
+import { MobileBars, MobileShellProvider, Sidebar } from './ui/Shell.js';
+import { ToastHost } from './ui/Toast.js';
+
+/**
+ * The gate, above every route.
+ *
+ * It is a wrapper rather than a `/signin` route because a person who followed a
+ * link to `/members/8f3a…` should land on that member once they are signed in,
+ * and a redirect to a sign-in *route* loses the address they asked for. The
+ * whole app is behind one question, asked once, cached.
+ *
+ * The three answers are three screens, and the middle one is the one that gets
+ * forgotten: signed in, and a member of no workspace. It is a real state on a
+ * fresh install, the person did nothing wrong, and showing them an empty
+ * members list would be a confident lie about somebody's community.
+ */
+function Frame() {
+  const session = useSession();
+  const client = useQueryClient();
+  useThemeSwitchGuard();
+  const [factorSetupStarted, setFactorSetupStarted] = useState(false);
+  useEffect(() => {
+    if (session.data?.twoFactorRequired) setFactorSetupStarted(true);
+  }, [session.data?.twoFactorRequired]);
+  const [searching, setSearching] = useState(false);
+  const navigate = useNavigate();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const locationKey = useRouterState({ select: (s) => s.location.href });
+  const searchStr = useRouterState({ select: (s) => s.location.searchStr });
+
+  const main = useRef<HTMLElement>(null);
+  // On phones the shell scrolls, so a new page would inherit the previous
+  // page’s offset. Keep the position for filter changes on the same path.
+  useEffect(() => {
+    if (path && main.current) main.current.scrollTop = 0;
+  }, [path]);
+
+  // ⌘K from anywhere, including from inside the queue's own key handler — which
+  // ignores modified keys for exactly this reason. `preventDefault` stops
+  // Safari taking the chord for its own find bar.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearching(true);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  /*
+   * Nothing at all while the first answer is in flight. A sign-in form that
+   * flashes for 80ms and vanishes is worse than a blank screen for 80ms, and
+   * this is the only request the app makes before it can draw anything.
+   */
+  if (browserSessionChanged(client))
+    return <div role="status">Your session changed. Reloading…</div>;
+  if (session.isPending) return <div className="min-h-screen bg-ground" />;
+  /*
+   * The one route that renders in every session state, and has to: an
+   * invitation link is followed by somebody who is not signed in yet, and once
+   * they are they are a member of nothing until they accept — so both of the
+   * gates below would send them somewhere that tells them to get invited.
+   */
+  /*
+   * A failed sign-in or agent authorization: Better Auth redirects to
+   * `/?error=…`. Signed in or not, say so rather than drawing Home as if
+   * nothing had happened.
+   */
+  const authError = path === '/' ? authErrorCode(searchStr) : null;
+  if (authError !== null) return <AuthErrorPage code={authError} search={searchStr} />;
+  if (path.startsWith('/invitations/')) {
+    return (
+      <Boundary resetKey={locationKey}>
+        <Outlet />
+      </Boundary>
+    );
+  }
+  /*
+   * The authorization endpoint sends somebody here when they are not signed in,
+   * carrying the signed authorization request in the query string (ADR 0009).
+   * Signing in has to put them back where they were, or connecting an agent
+   * ends on the members list with nothing having happened — so the sign-in form
+   * is told to come back to `/auth/oauth2/authorize` with the request intact,
+   * and the endpoint takes it from there. Nothing here reads the parameters:
+   * they are signed, and this only has to carry them.
+   */
+  if (path === '/two-factor') return <TwoFactorChallenge />;
+  if (
+    session.data?.signedIn &&
+    (session.data.twoFactorRequired || factorSetupStarted || path === '/two-factor/setup')
+  )
+    return <RequiredTwoFactor />;
+  if (session.data?.signedIn !== true) {
+    const query = globalThis.location?.search ?? '';
+    const connecting = path === '/' && /(^|[?&])client_id=/.test(query);
+    return connecting ? (
+      <SignIn
+        note="Sign in to allow an agent to reach your community. You will be shown what it is asking for before anything is connected."
+        next={`/auth/oauth2/authorize${query}`}
+      />
+    ) : (
+      <SignIn />
+    );
+  }
+  if (activeWorkspace(session.data) === undefined) {
+    return session.data.workspaces?.length ? (
+      <WorkspacePicker workspaces={session.data.workspaces} />
+    ) : (
+      <NoWorkspace email={session.data.user?.email ?? 'this account'} />
+    );
+  }
+
+  return (
+    <ToastHost>
+      <MobileShellProvider openSearch={() => setSearching(true)}>
+        {/*
+         * The shell uses one product accent across all screens so sidebar
+         * selection keeps the same colour. Per-screen palette classes would
+         * redefine `--color-accent` for the whole shell.
+         */}
+        {/* Chrome on grey, content on a sheet (DESIGN.md rule 1): the sidebar
+          sits on --color-chrome and the screen is a raised sheet beside it. */}
+        <div className="fixed inset-0 flex w-full flex-col overflow-hidden bg-chrome md:flex-row">
+          <div id="workspace-navigation" className="hidden shrink-0 md:flex">
+            <Sidebar onSearch={() => setSearching(true)} />
+          </div>
+          <main
+            ref={main}
+            className="mobile-main flex min-h-0 min-w-0 grow flex-col overflow-y-auto md:overflow-hidden bg-ground md:my-2 md:mr-2 md:rounded-sheet md:[box-shadow:var(--shadow-raised)]"
+          >
+            {/* Above every screen, and only when a plan is in grace or has
+              lapsed (ADR 0018): a paying customer should not be reminded that
+              they are paying every time they open the app. It renders nothing
+              at all on a self-hosted instance. */}
+            <BillingBanner />
+            {/* Reset by the full location: a section that throws must
+              not follow you to the next one. */}
+            <Boundary resetKey={locationKey}>
+              <Outlet />
+            </Boundary>
+          </main>
+          <MobileBars />
+        </div>
+        <Search
+          open={searching}
+          onClose={() => setSearching(false)}
+          onPick={(pick) => {
+            setSearching(false);
+            if (pick.kind === 'organisation') {
+              void navigate({ to: '/organisations/$key', params: { key: pick.key } });
+            } else {
+              void navigate({ to: '/members/$id', params: { id: pick.id } });
+            }
+          }}
+        />
+      </MobileShellProvider>
+    </ToastHost>
+  );
+}
+
+const rootRoute = createRootRoute({ component: Frame });
+
+const homeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  component: Home,
+  validateSearch: (search: Record<string, unknown>): { period?: 'week' | '28d' | 'quarter' } => ({
+    period: search.period === '28d' || search.period === 'quarter' ? search.period : 'week',
+  }),
+});
+
+/** Database UUIDs have one spelling; opaque references and names keep theirs. */
+function uuidReference(value: string): string {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+    ? value.toLowerCase()
+    : value;
+}
+
+const reportsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/reports',
+  component: Reports,
+  validateSearch: discarding(['open'], (search: Record<string, unknown>): { open?: string } => {
+    const open = text(search.open);
+    return open !== undefined ? { open: uuidReference(open) } : {};
+  }),
+});
+
+const STATUSES = ['open', 'skipped', 'accepted', 'rejected', 'linked', 'stale'] as const;
+
+const reviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/review',
+  component: Review,
+  validateSearch: discarding(['status', 'min', 'item'], (search: Record<string, unknown>) => {
+    // A score floor is 0–1, matching `min_score`.
+    const min = decimal(search.min);
+    const item = text(search.item);
+    return {
+      ...(typeof search.status === 'string' &&
+      (STATUSES as readonly string[]).includes(search.status)
+        ? { status: search.status as (typeof STATUSES)[number] }
+        : {}),
+      ...(min !== undefined && min >= 0 && min <= 1 ? { min } : {}),
+      /*
+       * One item, selected on arrival. It is how a member's page deep-links the
+       * pending account it is showing — "Review" there has to land on *that*
+       * pair, not on whatever happens to be top of the queue.
+       */
+      ...(item !== undefined ? { item: uuidReference(item) } : {}),
+    };
+  }),
+});
+
+/**
+ * The Members table's whole state is its search parameters, so a filtered list
+ * is a link somebody can send.
+ *
+ * The default scope is the community without the workspace's own staff. Saved
+ * views use the table's filters: `?seen=90` and `?sort=last_seen`.
+ */
+const MEMBER_SORTS = ['last_seen', 'most_active', 'name', 'first_seen', 'impact'] as const;
+
+const MEMBERS_KEYS = [
+  'q',
+  'source',
+  'connection',
+  'organisation',
+  'tag',
+  'team',
+  'seen',
+  'active',
+  'sort',
+  'segment',
+  'filter',
+] as const;
+
+const membersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/members',
+  component: Members,
+  validateSearch: discarding(MEMBERS_KEYS, (search: Record<string, unknown>) => {
+    const q = text(search.q);
+    const source = text(search.source);
+    const connection = text(search.connection);
+    const organisation = text(search.organisation);
+    const tag = text(search.tag);
+    const segment = text(search.segment);
+    const filter = text(search.filter);
+    // Whole days back from today, capped at a century so `daysAgo` stays within
+    // the range of `Date`.
+    const seen = decimal(search.seen);
+    const active = decimal(search.active);
+    return {
+      ...(q !== undefined ? { q } : {}),
+      ...(source !== undefined ? { source } : {}),
+      ...(connection !== undefined ? { connection } : {}),
+      ...(organisation !== undefined ? { organisation } : {}),
+      ...(tag !== undefined ? { tag } : {}),
+      ...(search.team === true ? { team: true as const } : {}),
+      ...(search.team === 'only' ? { team: 'only' as const } : {}),
+      ...(active !== undefined && Number.isInteger(active) && active >= 1 && active <= 36_500
+        ? { active }
+        : {}),
+      ...(seen !== undefined && Number.isInteger(seen) && seen >= 1 && seen <= 36_500
+        ? { seen }
+        : {}),
+      ...(typeof search.sort === 'string' &&
+      (MEMBER_SORTS as readonly string[]).includes(search.sort)
+        ? { sort: search.sort as (typeof MEMBER_SORTS)[number] }
+        : {}),
+      /*
+       * A segment (by id) and a filter tree (base64url JSON, `lib/filter-url.ts`)
+       * — decision 1 and decision 2 of ADR 0036. Both are handed to the API as
+       * they stand; whether the tree means anything is the compiler's to say.
+       */
+      ...(segment !== undefined ? { segment } : {}),
+      ...(filter !== undefined ? { filter } : {}),
+    };
+  }),
+});
+
+const MEMBER_TABS = ['overview', 'activity', 'accounts', 'history'] as const;
+
+const memberRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/members/$id',
+  component: Member,
+  params: { parse: ({ id }) => ({ id: uuidReference(id) }) },
+  validateSearch: discarding(['tab'], (search: Record<string, unknown>) => ({
+    // The tab is in the URL so "look at their accounts" is a link, not an
+    // instruction to click something after following one.
+    ...(typeof search.tab === 'string' && (MEMBER_TABS as readonly string[]).includes(search.tab)
+      ? { tab: search.tab as (typeof MEMBER_TABS)[number] }
+      : {}),
+  })),
+});
+
+const ORGANISATION_SORTS = ['members', 'growth', 'activity', 'name', 'impact', 'warming'] as const;
+
+// Named, so its type is settled before `beforeLoad` reads it.
+const organisationsSearch = discarding(
+  ['filter', 'q', 'min', 'corporate', 'tag', 'team', 'open', 'sort'],
+  (search: Record<string, unknown>) => {
+    const filter = text(search.filter);
+    const q = text(search.q);
+    const tag = text(search.tag);
+    const open = text(search.open);
+    // A finite whole number of people, as `min_members` requires.
+    const min = decimal(search.min);
+    return {
+      ...(filter !== undefined ? { filter } : {}),
+      ...(q !== undefined ? { q } : {}),
+      ...(min !== undefined && Number.isSafeInteger(min) && min >= 0 ? { min } : {}),
+      ...(typeof search.corporate === 'boolean' ? { corporate: search.corporate } : {}),
+      ...(tag !== undefined ? { tag } : {}),
+      /*
+       * Present only when somebody switched "Not a team member" off: the
+       * default — staff out of every count — is spelled by its absence, as it is
+       * on Members (ADR 0036, decision 7).
+       */
+      ...(search.team === true ? { team: true as const } : {}),
+      /** Keep legacy drawer links pointing to the organisation's page. */
+      ...(open !== undefined ? { open } : {}),
+      ...(typeof search.sort === 'string' &&
+      (ORGANISATION_SORTS as readonly string[]).includes(search.sort)
+        ? { sort: search.sort as (typeof ORGANISATION_SORTS)[number] }
+        : {}),
+    };
+  },
+);
+
+const organisationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/organisations',
+  component: Organisations,
+  validateSearch: organisationsSearch,
+  beforeLoad: ({ search }) => {
+    if (typeof search.open === 'string') {
+      throw redirect({ to: '/organisations/$key', params: { key: search.open } });
+    }
+  },
+});
+
+const ORGANISATION_PAGE_TABS = ['people', 'activity', 'notes', 'about'] as const;
+
+/**
+ * One organisation (ADR 0036). The key is the path — `domain:acme.io` is stable
+ * across rebuilds — and the tab is a search parameter, so "look at their
+ * activity" is a link.
+ */
+const organisationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/organisations/$key',
+  component: Organisation,
+  validateSearch: discarding(['tab'], (search: Record<string, unknown>) => ({
+    ...(typeof search.tab === 'string' &&
+    (ORGANISATION_PAGE_TABS as readonly string[]).includes(search.tab)
+      ? { tab: search.tab as (typeof ORGANISATION_PAGE_TABS)[number] }
+      : {}),
+  })),
+});
+
+/**
+ * Segments, and the one that is open.
+ *
+ * `?open=<id>` keeps the detail within this list so the list's state survives
+ * returning from it. The literal `new` is the create form: a state of this
+ * screen that somebody can link to.
+ */
+const SEGMENT_TABS = ['filter', 'members', 'activity', 'history', 'notes'] as const;
+
+const segmentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/segments',
+  component: Segments,
+  validateSearch: discarding(
+    ['open', 'tab', 'filter', 'team'],
+    (search: Record<string, unknown>) => {
+      const open = text(search.open);
+      const filter = text(search.filter);
+      return {
+        ...(open !== undefined ? { open } : {}),
+        ...(typeof search.tab === 'string' &&
+        (SEGMENT_TABS as readonly string[]).includes(search.tab)
+          ? { tab: search.tab as (typeof SEGMENT_TABS)[number] }
+          : {}),
+        /*
+         * "Save as segment" from Members: the tree that was on screen, as
+         * base64url JSON, to seed the create form. Read only when `open=new`.
+         */
+        ...(filter !== undefined ? { filter } : {}),
+        ...(search.team === true || search.team === 'true' ? { team: true as const } : {}),
+      };
+    },
+  ),
+});
+
+/**
+ * Tags, and the form for a new one. `?new` is a state of this screen the way
+ * `?open=new` is for segments: a link somebody can be sent, not a second page.
+ */
+const tagsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/tags',
+  component: Tags,
+  validateSearch: discarding(['tab', 'new'], (search: Record<string, unknown>) => ({
+    ...(search.tab === 'archived' ? { tab: 'archived' as const } : {}),
+    ...(search.new === true || search.new === 'true' ? { new: true as const } : {}),
+  })),
+});
+
+/**
+ * Tracked links (ADR 0046). `?new` opens the create dialog, as it does for
+ * tags; `?archived` lists archived links beside the live ones.
+ */
+const linksRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/links',
+  component: Links,
+  validateSearch: discarding(['archived', 'new'], (search: Record<string, unknown>) => ({
+    ...(search.archived === true || search.archived === 'true' ? { archived: true as const } : {}),
+    ...(search.new === true || search.new === 'true' ? { new: true as const } : {}),
+  })),
+});
+
+const linkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/links/$id',
+  component: LinkDetail,
+  params: { parse: ({ id }) => ({ id: uuidReference(id) }) },
+});
+
+/**
+ * Presence is a view of Activity: both answer what the community has been
+ * doing, from contributions or from visits. `?view=presence` makes it a
+ * linkable state of that screen. The legacy address redirects so links in
+ * people's notes and `docs/presence.md` keep working.
+ */
+const presenceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/presence',
+  beforeLoad: () => {
+    throw redirect({ to: '/activity', search: { view: 'presence' as const } });
+  },
+});
+/**
+ * A route's validator that discards what it refuses.
+ *
+ * TanStack Router lays validated search over the parent's raw query string.
+ * Omitting an invalid key would therefore leave the raw value available to the
+ * screen. Set every key the route reads to `undefined` unless the validator
+ * keeps it, as `uuidParam` does for one key.
+ */
+function discarding<T extends object>(
+  keys: readonly string[],
+  validate: (search: Record<string, unknown>) => T,
+): (search: Record<string, unknown>) => T {
+  return (search) => {
+    const kept = validate(search);
+    const refused = keys.filter((key) => key in search && !(key in kept));
+    return { ...Object.fromEntries(refused.map((key) => [key, undefined])), ...kept } as T;
+  };
+}
+
+/**
+ * `YYYY-MM-DD` naming a day that exists. Shape alone admits invalid dates such
+ * as `2026-13-40`, which throws in `toISOString()`, and `2026-02-30`, which
+ * `Date` quietly reads as 2 March.
+ */
+function calendarDay(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (match === null) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const at = new Date(year, month - 1, day);
+  return at.getFullYear() === year && at.getMonth() === month - 1 && at.getDate() === day;
+}
+
+/**
+ * A free-text or id parameter, kept as typed text. `parseSearch` preserves
+ * numeric strings; booleans such as `?q=true` still need converting back to
+ * text before a screen calls `.trim()`. Arrays and objects are not text-box
+ * values, and an empty value says nothing.
+ */
+function text(value: unknown): string | undefined {
+  if (typeof value === 'string') return value === '' ? undefined : value;
+  if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
+    return String(value);
+  }
+  return undefined;
+}
+
+/** A finite number: the one the router parsed, or a quoted one. */
+function decimal(value: unknown): number | undefined {
+  const parsed = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : undefined;
+}
+
+const ACTIVITY_KEYS = [
+  'tone',
+  'member',
+  'organisation',
+  'segment',
+  'actor_tag',
+  'tag',
+  'team',
+  'started',
+  'first',
+  'exclude_activity_tag',
+  'sort',
+  'until',
+  'source',
+  'reply',
+  'type',
+  'since',
+  'title',
+  'view',
+] as const;
+const networkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/network',
+  component: Network,
+});
+const activityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/activity',
+  component: Activity,
+  validateSearch: discarding(ACTIVITY_KEYS, (search: Record<string, unknown>) => {
+    // Typed text stays text: `?title=404` searches "404" and `?tag=2024` is
+    // the tag 2024, though the router read both as numbers.
+    const organisation = text(search.organisation);
+    const segment = text(search.segment);
+    const actorTag = text(search.actor_tag);
+    const tag = text(search.tag);
+    const source = text(search.source);
+    const type = text(search.type);
+    const title = text(search.title);
+    return {
+      ...(['positive', 'neutral', 'negative', 'mixed', 'unclear'].includes(String(search.tone))
+        ? { tone: search.tone as ShownTone }
+        : {}),
+      // A UUID or nothing, as the routing draft reads it: a malformed id would
+      // reach `/v1/activity` and fail, and the draft would drop it.
+      ...uuidParam(search, 'member'),
+      ...(organisation !== undefined ? { organisation } : {}),
+      ...(segment !== undefined ? { segment } : {}),
+      ...(actorTag !== undefined ? { actor_tag: actorTag } : {}),
+      ...(tag !== undefined ? { tag } : {}),
+      /*
+       * The team tri-state (ADR 0036, decision 4). Absent is the community;
+       * `true` is everybody, preserving the meaning of existing links; `only`
+       * is the team alone.
+       */
+      ...(search.team === true ? { team: true as const } : {}),
+      ...(search.team === 'only' ? { team: 'only' as const } : {}),
+      ...(typeof search.started === 'boolean' ? { started: search.started } : {}),
+      ...(search.first === true ? { first: true as const } : {}),
+      ...(text(search.exclude_activity_tag) !== undefined
+        ? { exclude_activity_tag: text(search.exclude_activity_tag) }
+        : {}),
+      ...(search.sort === 'oldest' || search.sort === 'newest'
+        ? { sort: search.sort as 'oldest' | 'newest' }
+        : {}),
+      ...(calendarDay(search.until) ? { until: search.until } : {}),
+      ...(source !== undefined ? { source } : {}),
+      // Triage: the unanswered questions, a type, a day, and a title's words.
+      ...(search.reply === true ? { reply: true as const } : {}),
+      ...(type !== undefined ? { type } : {}),
+      ...(calendarDay(search.since) ? { since: search.since } : {}),
+      ...(title !== undefined ? { title } : {}),
+      // Contributions is the default and is spelled by its absence: `/activity`
+      // is the feed, and only the other view needs saying.
+      ...(['presence', 'threads', 'reply', 'first', 'all'].includes(String(search.view))
+        ? { view: search.view as 'presence' | 'threads' | 'reply' | 'first' | 'all' }
+        : {}),
+    };
+  }),
+});
+
+const importRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/import',
+  // React.lazy leaves reloads to our shared time guard; TanStack's helper reloads independently.
+  component: lazy(() =>
+    importRouteChunk(() => import('./screens/Import.js')).then(({ Import }) => ({
+      default: Import,
+    })),
+  ),
+});
+
+/** Where `packages/auth`'s invitation email points. */
+const invitationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/invitations/$id',
+  component: function Invitation() {
+    return <AcceptInvitation id={invitationRoute.useParams().id} />;
+  },
+});
+
+// Named, so its type is settled before `beforeLoad` reads it.
+const sourcesSearch = discarding(
+  ['open', 'connected', 'error'],
+  (search: Record<string, unknown>) => {
+    const open = text(search.open);
+    const connected = text(search.connected);
+    const error = text(search.error);
+    return {
+      ...(open !== undefined ? { open: uuidReference(open) } : {}),
+      ...(connected !== undefined ? { connected: uuidReference(connected) } : {}),
+      ...(error !== undefined ? { error } : {}),
+    };
+  },
+);
+
+const sourcesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/sources',
+  component: Sources,
+  validateSearch: sourcesSearch,
+  // Keep legacy `?open=` links pointing to the source's page.
+  beforeLoad: ({ search }) => {
+    if (typeof search.open === 'string') {
+      throw redirect({ to: '/sources/$id', params: { id: search.open }, replace: true });
+    }
+  },
+});
+
+const connectionTab = discarding(['tab'], (search: Record<string, unknown>) => ({
+  ...(typeof search.tab === 'string' && (SOURCE_TABS as readonly string[]).includes(search.tab)
+    ? { tab: search.tab as (typeof SOURCE_TABS)[number] }
+    : {}),
+}));
+
+/** One source: Overview, its runs (or intake log) and Settings, the tab in the URL. */
+const sourceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/sources/$id',
+  component: Source,
+  params: { parse: ({ id }) => ({ id: uuidReference(id) }) },
+  validateSearch: connectionTab,
+});
+
+/**
+ * A write-only connection (Amplitude, Snowflake, Salesforce…): the same screen
+ * as a source's, filed under Destinations because nothing is read from it.
+ */
+const destinationConnectionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings/destinations/connections/$id',
+  component: DestinationConnection,
+  params: { parse: ({ id }) => ({ id: uuidReference(id) }) },
+  validateSearch: connectionTab,
+});
+
+/** Connect the account a destination writes through, from the sink form. */
+const destinationConnectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings/destinations/connect/$kind',
+  component: DestinationConnect,
+});
+
+const sourceConnectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/sources/connect',
+  component: SourceConnect,
+});
+const sourceSetupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/sources/connect/$kind',
+  component: SourceSetup,
+});
+
+/** What Settings, its routing form and its destinations page read. */
+const SETTINGS_KEYS = [
+  'routing_view',
+  'agent',
+  'subscriber',
+  'grant',
+  'subscription',
+  'section',
+  'destination',
+  'rule',
+  'source',
+  'type',
+  'tone',
+  'tag',
+  'actor_tag',
+  'segment',
+  'member',
+  'team',
+  'uncarried',
+  'gateway',
+  'gateway_result',
+  'privacy_view',
+] as const;
+
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings',
+  component: Settings,
+  /*
+   * `?rule=new` is how "Save as routing rule" arrives from the Activity feed,
+   * carrying the filters that were on screen. It is in the URL rather than in
+   * component state so the hand-off is a link — the feed does not have to know
+   * how the form works, and somebody can send the link to a colleague who has
+   * the Slack connection.
+   */
+  validateSearch: discarding(SETTINGS_KEYS, (search: Record<string, unknown>) => {
+    const destination = text(search.destination);
+    const agent = text(search.agent);
+    const subscriber = text(search.subscriber);
+    const grant = text(search.grant);
+    const subscription = text(search.subscription);
+    const gateway = text(search.gateway);
+    return {
+      ...(settingsSection(search.section)
+        ? { section: settingsSection(search.section) }
+        : search.billing === 'done'
+          ? { section: 'billing' as const }
+          : search.section !== undefined
+            ? { section: 'general' as const }
+            : {}),
+      ...(destination !== undefined ? { destination } : {}),
+      ...(agent ? { agent } : {}),
+      ...(subscriber ? { subscriber } : {}),
+      ...(grant ? { grant } : {}),
+      ...(subscription ? { subscription } : {}),
+      ...(search.routing_view === 'agents' ? { routing_view: 'agents' as const } : {}),
+      ...(gateway ? { gateway } : {}),
+      ...(search.gateway_result === 'connected' || search.gateway_result === 'denied'
+        ? { gateway_result: search.gateway_result }
+        : {}),
+      ...(search.privacy_view === 'disclosures' ? { privacy_view: 'disclosures' as const } : {}),
+      ...(search.rule === 'new' ? { rule: 'new' as const } : {}),
+      ...routingDraftSearch(search),
+    };
+  }),
+});
+
+const historyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/history',
+  component: History,
+});
+
+const settingsSectionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings/$section',
+  beforeLoad: ({ params, location }) => {
+    const section = settingsSection(params.section);
+    if (!section) throw notFound();
+    throw redirect({
+      to: '/settings',
+      search: { ...location.search, section },
+      hash: location.hash,
+      replace: true,
+    });
+  },
+});
+
+const mergesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/merges',
+  component: Merges,
+});
+
+const accountRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/account',
+  component: Account,
+});
+const factorRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/two-factor',
+  component: TwoFactorChallenge,
+});
+const factorSetupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/two-factor/setup',
+  component: RequiredTwoFactor,
+});
+
+export const routeTree = rootRoute.addChildren([
+  accountRoute,
+  factorRoute,
+  factorSetupRoute,
+  homeRoute,
+  reportsRoute,
+  reviewRoute,
+  membersRoute,
+  memberRoute,
+  segmentsRoute,
+  tagsRoute,
+  organisationsRoute,
+  organisationRoute,
+  activityRoute,
+  linksRoute,
+  linkRoute,
+  networkRoute,
+  presenceRoute,
+  importRoute,
+  settingsRoute,
+  settingsSectionRoute,
+  sourcesRoute,
+  sourceRoute,
+  sourceConnectRoute,
+  sourceSetupRoute,
+  destinationConnectionRoute,
+  destinationConnectRoute,
+  invitationRoute,
+  historyRoute,
+  mergesRoute,
+]);
+
+/**
+ * The query string as the router reads it: JSON, as TanStack does by default,
+ * except numeric values stay as typed text. Otherwise `?tag=1.0` would become
+ * the tag `1`, `?q=1e3` the search `1000`, and long digit strings could lose
+ * precision before `text()` sees them. Numeric validators (`decimal()`) parse
+ * the text themselves. Exported so the test router reads URLs the same way.
+ */
+export const parseSearch = parseSearchWith((value) => {
+  const parsed: unknown = JSON.parse(value);
+  return typeof parsed === 'number' ? value : parsed;
+});
+
+export const router = createRouter({ routeTree, defaultPreload: 'intent', parseSearch });
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router;
+  }
+}

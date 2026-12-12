@@ -1,0 +1,47 @@
+id: webhook-github-star
+format: json
+version: 1
+title: GitHub star webhook through the generic gateway
+provenance: https://docs.github.com/en/webhooks/webhook-events-and-payloads#star
+source_kind: generic
+delivery_id_header: x-github-delivery
+streams:
+  users:
+    records: /sender
+    when: { pointer: /action, equals: created }
+    external_id: { from: [id], fallback: drop }
+    unknown_columns: ignore
+    columns:
+      id: { aliases: [id], skip: true }
+      handle: { aliases: [handle], pointer: /login, field: handle, transform: handle }
+      profile: { aliases: [profile], pointer: /html_url, field: profile_url, transform: url }
+  stars:
+    kind: activity
+    records: ""
+    when: { pointer: /action, equals: created }
+    external_id: { from: [id], fallback: drop }
+    actor_from: [id]
+    activity_type_default: starred
+    occurred_at: starred_at
+    activity_ref: repository
+    unknown_columns: ignore
+    columns:
+      id: { aliases: [id], pointer: /sender/id, skip: true }
+      starred_at: { aliases: [starred_at], skip: true }
+      repository: { aliases: [repository], pointer: /repository/html_url, skip: true }
+samples:
+  - name: star actor
+    stream: users
+    json: { id: 42, login: ada, html_url: "https://github.com/ada" }
+    expect:
+      externalId: id:42
+      fragments: [{ field: handle, value: ada }]
+  - name: star activity
+    stream: stars
+    json:
+      action: created
+      sender: { id: 42, login: ada }
+      starred_at: "2026-09-10T00:00:00Z"
+      repository: { html_url: "https://github.com/acme/community" }
+    expect:
+      activity: { identityExternalId: "id:42", type: starred, occurredAt: "2026-09-10T00:00:00.000Z" }

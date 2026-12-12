@@ -1,0 +1,246 @@
+import { readFile, stat, unlink } from 'node:fs/promises';
+import { schema } from '@ocmgr/db';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedConnection,
+  seedIdentity,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { tagMember } from '../src/index.js';
+import { configurePresence, listPresence, pushPresence } from '../src/presence.js';
+import { exportPresence } from '../src/presence-export.js';
+import { getPresenceSummary } from '../src/presence-summary.js';
+import { redactMember } from '../src/redact.js';
+import { previewSegment } from '../src/segment-surface.js';
+
+const ago = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+const storedName = '=Alice, "Visitor" alice@example.org👩‍💻';
+const shownName = '=Alice, "Visitor" a***@example.org👩‍💻';
+describe.skipIf(databaseUrl() === null)('presence summaries and person pages', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  async function setup() {
+    const ws = await seedWorkspace(t.system);
+    const data = await t.db.tenant(ws, async (tx) => {
+      const a = await seedConnection(tx, 'generic'),
+        b = await seedConnection(tx, 'generic');
+      await configurePresence(tx, { connectionId: a, enabled: true });
+      await configurePresence(tx, { connectionId: b, enabled: true });
+      const alice = await seedIdentity(tx, a, { externalId: 'alice' });
+      const twin = await seedIdentity(tx, b, { externalId: 'alice-other' });
+      await tx
+        .update(schema.identities)
+        .set({ memberId: alice.memberId })
+        .where(eq(schema.identities.id, twin.id));
+      const bob = await seedIdentity(tx, a, { externalId: 'bob' });
+      const staff = await seedIdentity(tx, a, { externalId: 'staff' });
+      await tagMember(tx, { memberId: staff.memberId, tag: 'team' });
+      await tx.insert(schema.memberProfiles).values({
+        memberId: alice.memberId,
+        attrs: { name: storedName, email: 'never@example.org' },
+      });
+      const records = [
+        ...Array.from({ length: 10 }, (_, n) => ({
+          externalId: 'alice',
+          day: ago(n * 2),
+          basis: 'daily_active' as const,
+        })),
+        { externalId: 'bob', day: ago(1), basis: 'daily_active' as const },
+        { externalId: 'staff', day: ago(1), basis: 'daily_active' as const },
+      ];
+      await pushPresence(tx, { connectionId: a, records });
+      await pushPresence(tx, {
+        connectionId: b,
+        records: [{ externalId: 'alice-other', day: ago(0), basis: 'daily_active' }],
+      });
+      await tx.insert(schema.activityEvents).values({
+        connectionId: a,
+        identityId: bob.id,
+        externalId: 'post',
+        type: 'post',
+        occurredAt: new Date(`${ago(1)}T12:00:00Z`),
+        payload: {},
+      });
+      return { a, b, alice, bob, staff };
+    });
+    return { ws, ...data };
+  }
+  it('counts distinct people, excludes missing days from the average and compares equal windows', async () => {
+    const { ws, a } = await setup();
+    await t.db.tenant(ws, async (tx) => {
+      const s = await getPresenceSummary(tx, { from: ago(2), to: ago(0) });
+      expect(s).toMatchObject({
+        people: 2,
+        averageDay: 1,
+        stickiness: 0.5,
+        stickinessPrevious: 1,
+        visitedWithoutContributing: 1,
+        teamExcluded: 1,
+      });
+      const everyone = await getPresenceSummary(tx, {
+        from: ago(2),
+        to: ago(0),
+        includeTeam: true,
+      });
+      expect(everyone).toMatchObject({ people: 3, teamExcluded: 0 });
+      expect(everyone.stickiness).toBeCloseTo(1 / 3);
+      const sparse = await getPresenceSummary(tx, { from: ago(6), to: ago(3), connectionId: a });
+      expect(sparse).toMatchObject({ people: 1, averageDay: 1, stickiness: 1 });
+      const empty = await getPresenceSummary(tx, { from: '2000-01-01', to: '2000-01-02' });
+      expect(empty).toMatchObject({
+        people: 0,
+        averageDay: null,
+        stickiness: null,
+        stickinessPrevious: null,
+      });
+      expect(JSON.stringify(s)).not.toContain('never@example.org');
+    });
+    const other = await seedWorkspace(t.system);
+    expect(
+      await t.db.tenant(other, (tx) => getPresenceSummary(tx, { connectionId: a })),
+    ).toMatchObject({ people: 0, sources: [] });
+  });
+  it('uses identical fixed cohort filters for summaries and saved segment previews', async () => {
+    const { ws, a, b, alice } = await setup();
+    await t.db.tenant(ws, async (tx) => {
+      const old = await seedIdentity(tx, a, { externalId: 'old' });
+      await pushPresence(tx, {
+        connectionId: a,
+        records: [{ externalId: 'old', day: ago(20), basis: 'daily_active' }],
+      });
+      const summary = await getPresenceSummary(tx, { connectionId: b, from: ago(0), to: ago(0) });
+      expect(summary.cohorts.regulars).toMatchObject({
+        count: 1,
+        sample: [{ memberId: alice.memberId, name: shownName, visitedDays30d: 10 }],
+      });
+      expect(summary.cohorts.lurkers.count).toBe(1);
+      expect(summary.cohorts.notObservedLately).toMatchObject({
+        count: 1,
+        sample: [{ memberId: old.memberId }],
+      });
+      for (const cohort of Object.values(summary.cohorts)) {
+        expect((await previewSegment(tx, { filter: cohort.filter })).count).toBe(cohort.count);
+      }
+      await tx.insert(schema.activityEvents).values({
+        connectionId: a,
+        identityId: alice.id,
+        externalId: 'join',
+        type: 'join',
+        occurredAt: new Date(),
+        payload: {},
+      });
+      const joined = await getPresenceSummary(tx, { connectionId: b });
+      expect(joined.visitedWithoutContributing).toBe(1);
+      expect(joined.cohorts.lurkers.count).toBe(0);
+    });
+  });
+  it('pages whole strips with all sorts, stable ties, and query-bound cursors', async () => {
+    const { ws, a, alice, bob } = await setup();
+    await t.db.tenant(ws, async (tx) => {
+      const daily = await listPresence(tx, { memberId: alice.memberId, limit: 1 });
+      expect(daily.days[0]?.name).toBe(shownName);
+      for (const sort of ['last_seen', 'days', 'contributions'] as const) {
+        const rows = [];
+        let cursor: string | undefined;
+        do {
+          const page = await listPresence(tx, {
+            by: 'person',
+            sort,
+            limit: 1,
+            ...(cursor ? { cursor } : {}),
+          });
+          expect(page.days).toEqual([]);
+          expect(page.people).toHaveLength(1);
+          if (cursor) expect(page.perDay).toBeUndefined();
+          rows.push(...(page.people ?? []));
+          cursor = page.nextCursor;
+        } while (cursor);
+        expect(rows).toHaveLength(3);
+        expect(new Set(rows.map((r) => `${r.memberId}:${r.connectionId}`)).size).toBe(3);
+        expect(
+          rows.find((r) => r.memberId === alice.memberId && r.connectionId === a),
+        ).toMatchObject({
+          name: shownName,
+          days: Array.from({ length: 10 }, (_, n) => ago(18 - n * 2)),
+        });
+        expect(rows[0]?.memberId).toBe(sort === 'contributions' ? bob.memberId : alice.memberId);
+      }
+      const page = await listPresence(tx, { by: 'person', limit: 1, sort: 'days' });
+      await expect(
+        listPresence(tx, { by: 'person', sort: 'contributions', cursor: page.nextCursor ?? '' }),
+      ).rejects.toThrow('Invalid presence cursor');
+      const quiet = await listPresence(tx, { by: 'person', quiet: true, minDays: 3 });
+      expect(quiet.people).toHaveLength(1);
+      expect(quiet.people?.[0]?.daysVisited).toBe(10);
+    });
+  });
+  it('exports only names and observed member/community rows, then hides erased presence', async () => {
+    const { ws, a, alice } = await setup();
+    await t.db.tenant(ws, (tx) =>
+      tx
+        .update(schema.connections)
+        .set({ name: 'Community ops@example.org...thanks' })
+        .where(eq(schema.connections.id, a)),
+    );
+    const result = await exportPresence((fn) => t.db.tenant(ws, fn), {}, ws);
+    try {
+      expect(result.rows).toBe(3);
+      expect((await stat(result.path)).mode & 0o777).toBe(0o600);
+      const csv = await readFile(result.path, 'utf8');
+      expect(csv.split('\n')[0]).toBe(
+        'member_id,name,community,days_visited,contributions,first_day,last_day',
+      );
+      expect(csv).toContain(
+        `"'=Alice, ""Visitor"" a***@example.org👩‍💻",Community o***@example.org...thanks`,
+      );
+      expect(csv).not.toContain('alice@example.org');
+      expect(csv).not.toContain('ops@example.org');
+      expect(csv).not.toContain('never@example.org');
+      const [profile] = await t.db.tenant(ws, (tx) =>
+        tx
+          .select({ attrs: schema.memberProfiles.attrs })
+          .from(schema.memberProfiles)
+          .where(eq(schema.memberProfiles.memberId, alice.memberId)),
+      );
+      expect(profile?.attrs.name).toBe(storedName);
+    } finally {
+      await unlink(result.path);
+    }
+    await redactMember(t.db, ws, { memberId: alice.memberId, reason: 'test' });
+    const summary = await t.db.tenant(ws, (tx) => getPresenceSummary(tx, {}));
+    expect(summary.people).toBe(1);
+    expect(summary.cohorts.regulars.count).toBe(0);
+  });
+  it('exports beyond one page without repeating or truncating visitors', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'generic');
+      await configurePresence(tx, { connectionId, enabled: true });
+      const records = [];
+      for (let n = 0; n < 103; n++) {
+        const externalId = `visitor-${n}`;
+        await seedIdentity(tx, connectionId, { externalId });
+        records.push({ externalId, day: ago(0), basis: 'daily_active' as const });
+      }
+      await pushPresence(tx, { connectionId, records });
+    });
+    const result = await exportPresence((fn) => t.db.tenant(ws, fn), {}, ws);
+    try {
+      expect(result.rows).toBe(103);
+      const lines = (await readFile(result.path, 'utf8')).trim().split('\n');
+      expect(lines).toHaveLength(104);
+      expect(new Set(lines.slice(1).map((row) => row.split(',')[0])).size).toBe(103);
+    } finally {
+      await unlink(result.path);
+    }
+  });
+});

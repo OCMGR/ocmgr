@@ -1,0 +1,510 @@
+{
+  "light": {
+    "categorical": {
+      "background": "#FFFFFF",
+      "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "view": {
+        "stroke": null
+      },
+      "title": {
+        "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": 15,
+        "fontWeight": 600,
+        "color": "#111111",
+        "subtitleColor": "#6B6B6B",
+        "subtitleFontSize": 13,
+        "anchor": "start"
+      },
+      "axis": {
+        "domain": false,
+        "ticks": false,
+        "grid": false,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#6B6B6B",
+        "labelPadding": 6,
+        "titleFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "titleColor": "#6B6B6B",
+        "titleFontSize": 12,
+        "titleFontWeight": "normal",
+        "titlePadding": 8,
+        "labelAngle": 0,
+        "labelLimit": 100,
+        "labelExpr": "length(datum.label) > 14 ? substring(datum.label, 0, 13) + '…' : datum.label",
+        "gridColor": "#E5E5E5",
+        "gridWidth": 1
+      },
+      "axisX": {
+        "domain": true,
+        "domainColor": "#E5E5E5",
+        "domainWidth": 1
+      },
+      "axisQuantitative": {
+        "grid": true
+      },
+      "legend": {
+        "orient": "top",
+        "direction": "horizontal",
+        "anchor": "end",
+        "title": null,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#6B6B6B",
+        "symbolType": "stroke",
+        "symbolSize": 120,
+        "symbolStrokeWidth": 2
+      },
+      "range": {
+        "category": ["#FF2D8A", "#111111", "#88A5E6", "#0D6F7D", "#FDE69F", "#D3CDCF"],
+        "heatmap": ["#FFFFFF", "#FFDCE7", "#FFB8CF", "#FF92B7", "#FF68A0", "#FF2D8A"],
+        "ramp": ["#FFFFFF", "#FFDCE7", "#FFB8CF", "#FF92B7", "#FF68A0", "#FF2D8A"],
+        "diverging": ["#5790AE", "#ABC7D6", "#FFFFFF", "#FFA5C3", "#FF2D8A"]
+      },
+      "mark": {
+        "color": "#FF2D8A"
+      },
+      "line": {
+        "strokeWidth": 1.5,
+        "strokeCap": "round",
+        "strokeJoin": "round"
+      },
+      "point": {
+        "filled": true,
+        "size": 30
+      },
+      "bar": {
+        "cornerRadiusEnd": 2
+      },
+      "rect": {
+        "cornerRadius": 2
+      },
+      "text": {
+        "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        "fontSize": 12,
+        "color": "#111111"
+      }
+    },
+    "sequential": {
+      "background": "#FFFFFF",
+      "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "view": {
+        "stroke": null
+      },
+      "title": {
+        "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": 15,
+        "fontWeight": 600,
+        "color": "#111111",
+        "subtitleColor": "#6B6B6B",
+        "subtitleFontSize": 13,
+        "anchor": "start"
+      },
+      "axis": {
+        "domain": false,
+        "ticks": false,
+        "grid": false,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#6B6B6B",
+        "labelPadding": 6,
+        "titleFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "titleColor": "#6B6B6B",
+        "titleFontSize": 12,
+        "titleFontWeight": "normal",
+        "titlePadding": 8,
+        "labelAngle": 0,
+        "labelLimit": 100,
+        "labelExpr": "length(datum.label) > 14 ? substring(datum.label, 0, 13) + '…' : datum.label",
+        "gridColor": "#E5E5E5",
+        "gridWidth": 1
+      },
+      "axisX": {
+        "domain": true,
+        "domainColor": "#E5E5E5",
+        "domainWidth": 1
+      },
+      "axisQuantitative": {
+        "grid": true
+      },
+      "legend": {
+        "orient": "top",
+        "direction": "horizontal",
+        "anchor": "end",
+        "title": null,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#6B6B6B",
+        "symbolType": "stroke",
+        "symbolSize": 120,
+        "symbolStrokeWidth": 2
+      },
+      "range": {
+        "category": ["#FFFFFF", "#FFDCE7", "#FFB8CF", "#FF92B7", "#FF68A0", "#FF2D8A"],
+        "heatmap": ["#FFFFFF", "#FFDCE7", "#FFB8CF", "#FF92B7", "#FF68A0", "#FF2D8A"],
+        "ramp": ["#FFFFFF", "#FFDCE7", "#FFB8CF", "#FF92B7", "#FF68A0", "#FF2D8A"],
+        "diverging": ["#5790AE", "#ABC7D6", "#FFFFFF", "#FFA5C3", "#FF2D8A"]
+      },
+      "mark": {
+        "color": "#FF2D8A"
+      },
+      "line": {
+        "strokeWidth": 1.5,
+        "strokeCap": "round",
+        "strokeJoin": "round"
+      },
+      "point": {
+        "filled": true,
+        "size": 30
+      },
+      "bar": {
+        "cornerRadiusEnd": 2
+      },
+      "rect": {
+        "cornerRadius": 2
+      },
+      "text": {
+        "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        "fontSize": 12,
+        "color": "#111111"
+      }
+    },
+    "diverging": {
+      "background": "#FFFFFF",
+      "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "view": {
+        "stroke": null
+      },
+      "title": {
+        "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": 15,
+        "fontWeight": 600,
+        "color": "#111111",
+        "subtitleColor": "#6B6B6B",
+        "subtitleFontSize": 13,
+        "anchor": "start"
+      },
+      "axis": {
+        "domain": false,
+        "ticks": false,
+        "grid": false,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#6B6B6B",
+        "labelPadding": 6,
+        "titleFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "titleColor": "#6B6B6B",
+        "titleFontSize": 12,
+        "titleFontWeight": "normal",
+        "titlePadding": 8,
+        "labelAngle": 0,
+        "labelLimit": 100,
+        "labelExpr": "length(datum.label) > 14 ? substring(datum.label, 0, 13) + '…' : datum.label",
+        "gridColor": "#E5E5E5",
+        "gridWidth": 1
+      },
+      "axisX": {
+        "domain": true,
+        "domainColor": "#E5E5E5",
+        "domainWidth": 1
+      },
+      "axisQuantitative": {
+        "grid": true
+      },
+      "legend": {
+        "orient": "top",
+        "direction": "horizontal",
+        "anchor": "end",
+        "title": null,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#6B6B6B",
+        "symbolType": "stroke",
+        "symbolSize": 120,
+        "symbolStrokeWidth": 2
+      },
+      "range": {
+        "category": ["#5790AE", "#ABC7D6", "#FFFFFF", "#FFA5C3", "#FF2D8A"],
+        "heatmap": ["#5790AE", "#ABC7D6", "#FFFFFF", "#FFA5C3", "#FF2D8A"],
+        "ramp": ["#5790AE", "#ABC7D6", "#FFFFFF", "#FFA5C3", "#FF2D8A"],
+        "diverging": ["#5790AE", "#ABC7D6", "#FFFFFF", "#FFA5C3", "#FF2D8A"]
+      },
+      "mark": {
+        "color": "#FF2D8A"
+      },
+      "line": {
+        "strokeWidth": 1.5,
+        "strokeCap": "round",
+        "strokeJoin": "round"
+      },
+      "point": {
+        "filled": true,
+        "size": 30
+      },
+      "bar": {
+        "cornerRadiusEnd": 2
+      },
+      "rect": {
+        "cornerRadius": 2
+      },
+      "text": {
+        "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        "fontSize": 12,
+        "color": "#111111"
+      }
+    }
+  },
+  "dark": {
+    "categorical": {
+      "background": "#141414",
+      "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "view": {
+        "stroke": null
+      },
+      "title": {
+        "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": 15,
+        "fontWeight": 600,
+        "color": "#EDEDED",
+        "subtitleColor": "#9A9A9A",
+        "subtitleFontSize": 13,
+        "anchor": "start"
+      },
+      "axis": {
+        "domain": false,
+        "ticks": false,
+        "grid": false,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#9A9A9A",
+        "labelPadding": 6,
+        "titleFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "titleColor": "#9A9A9A",
+        "titleFontSize": 12,
+        "titleFontWeight": "normal",
+        "titlePadding": 8,
+        "labelAngle": 0,
+        "labelLimit": 100,
+        "labelExpr": "length(datum.label) > 14 ? substring(datum.label, 0, 13) + '…' : datum.label",
+        "gridColor": "#2A2A2A",
+        "gridWidth": 1
+      },
+      "axisX": {
+        "domain": true,
+        "domainColor": "#2A2A2A",
+        "domainWidth": 1
+      },
+      "axisQuantitative": {
+        "grid": true
+      },
+      "legend": {
+        "orient": "top",
+        "direction": "horizontal",
+        "anchor": "end",
+        "title": null,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#9A9A9A",
+        "symbolType": "stroke",
+        "symbolSize": 120,
+        "symbolStrokeWidth": 2
+      },
+      "range": {
+        "category": ["#FF2D8A", "#EDEDED", "#88A5E6", "#0D6F7D", "#FDE69F", "#4A4445"],
+        "heatmap": ["#141414", "#3E1F29", "#6A283F", "#992D57", "#CB2F70", "#FF2D8A"],
+        "ramp": ["#141414", "#3E1F29", "#6A283F", "#992D57", "#CB2F70", "#FF2D8A"],
+        "diverging": ["#3292BE", "#284F62", "#141414", "#812B4B", "#FF2D8A"]
+      },
+      "mark": {
+        "color": "#FF2D8A"
+      },
+      "line": {
+        "strokeWidth": 1.5,
+        "strokeCap": "round",
+        "strokeJoin": "round"
+      },
+      "point": {
+        "filled": true,
+        "size": 30
+      },
+      "bar": {
+        "cornerRadiusEnd": 2
+      },
+      "rect": {
+        "cornerRadius": 2
+      },
+      "text": {
+        "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        "fontSize": 12,
+        "color": "#EDEDED"
+      }
+    },
+    "sequential": {
+      "background": "#141414",
+      "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "view": {
+        "stroke": null
+      },
+      "title": {
+        "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": 15,
+        "fontWeight": 600,
+        "color": "#EDEDED",
+        "subtitleColor": "#9A9A9A",
+        "subtitleFontSize": 13,
+        "anchor": "start"
+      },
+      "axis": {
+        "domain": false,
+        "ticks": false,
+        "grid": false,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#9A9A9A",
+        "labelPadding": 6,
+        "titleFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "titleColor": "#9A9A9A",
+        "titleFontSize": 12,
+        "titleFontWeight": "normal",
+        "titlePadding": 8,
+        "labelAngle": 0,
+        "labelLimit": 100,
+        "labelExpr": "length(datum.label) > 14 ? substring(datum.label, 0, 13) + '…' : datum.label",
+        "gridColor": "#2A2A2A",
+        "gridWidth": 1
+      },
+      "axisX": {
+        "domain": true,
+        "domainColor": "#2A2A2A",
+        "domainWidth": 1
+      },
+      "axisQuantitative": {
+        "grid": true
+      },
+      "legend": {
+        "orient": "top",
+        "direction": "horizontal",
+        "anchor": "end",
+        "title": null,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#9A9A9A",
+        "symbolType": "stroke",
+        "symbolSize": 120,
+        "symbolStrokeWidth": 2
+      },
+      "range": {
+        "category": ["#141414", "#3E1F29", "#6A283F", "#992D57", "#CB2F70", "#FF2D8A"],
+        "heatmap": ["#141414", "#3E1F29", "#6A283F", "#992D57", "#CB2F70", "#FF2D8A"],
+        "ramp": ["#141414", "#3E1F29", "#6A283F", "#992D57", "#CB2F70", "#FF2D8A"],
+        "diverging": ["#3292BE", "#284F62", "#141414", "#812B4B", "#FF2D8A"]
+      },
+      "mark": {
+        "color": "#FF2D8A"
+      },
+      "line": {
+        "strokeWidth": 1.5,
+        "strokeCap": "round",
+        "strokeJoin": "round"
+      },
+      "point": {
+        "filled": true,
+        "size": 30
+      },
+      "bar": {
+        "cornerRadiusEnd": 2
+      },
+      "rect": {
+        "cornerRadius": 2
+      },
+      "text": {
+        "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        "fontSize": 12,
+        "color": "#EDEDED"
+      }
+    },
+    "diverging": {
+      "background": "#141414",
+      "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "view": {
+        "stroke": null
+      },
+      "title": {
+        "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": 15,
+        "fontWeight": 600,
+        "color": "#EDEDED",
+        "subtitleColor": "#9A9A9A",
+        "subtitleFontSize": 13,
+        "anchor": "start"
+      },
+      "axis": {
+        "domain": false,
+        "ticks": false,
+        "grid": false,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#9A9A9A",
+        "labelPadding": 6,
+        "titleFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "titleColor": "#9A9A9A",
+        "titleFontSize": 12,
+        "titleFontWeight": "normal",
+        "titlePadding": 8,
+        "labelAngle": 0,
+        "labelLimit": 100,
+        "labelExpr": "length(datum.label) > 14 ? substring(datum.label, 0, 13) + '…' : datum.label",
+        "gridColor": "#2A2A2A",
+        "gridWidth": 1
+      },
+      "axisX": {
+        "domain": true,
+        "domainColor": "#2A2A2A",
+        "domainWidth": 1
+      },
+      "axisQuantitative": {
+        "grid": true
+      },
+      "legend": {
+        "orient": "top",
+        "direction": "horizontal",
+        "anchor": "end",
+        "title": null,
+        "labelFont": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "labelFontSize": 12,
+        "labelColor": "#9A9A9A",
+        "symbolType": "stroke",
+        "symbolSize": 120,
+        "symbolStrokeWidth": 2
+      },
+      "range": {
+        "category": ["#3292BE", "#284F62", "#141414", "#812B4B", "#FF2D8A"],
+        "heatmap": ["#3292BE", "#284F62", "#141414", "#812B4B", "#FF2D8A"],
+        "ramp": ["#3292BE", "#284F62", "#141414", "#812B4B", "#FF2D8A"],
+        "diverging": ["#3292BE", "#284F62", "#141414", "#812B4B", "#FF2D8A"]
+      },
+      "mark": {
+        "color": "#FF2D8A"
+      },
+      "line": {
+        "strokeWidth": 1.5,
+        "strokeCap": "round",
+        "strokeJoin": "round"
+      },
+      "point": {
+        "filled": true,
+        "size": 30
+      },
+      "bar": {
+        "cornerRadiusEnd": 2
+      },
+      "rect": {
+        "cornerRadius": 2
+      },
+      "text": {
+        "font": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        "fontSize": 12,
+        "color": "#EDEDED"
+      }
+    }
+  }
+}

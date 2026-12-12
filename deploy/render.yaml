@@ -1,0 +1,723 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+#
+# The hosted stack (ADR 0011): Render, Frankfurt, from one Blueprint.
+#
+#   render blueprints validate deploy/render.yaml     # the CLI's own check
+#   https://render.com/deploy?repo=https://github.com/OCMGR/ocmgr
+#
+# `docs/hosting.md` is the page to read; this file is the declaration.
+#
+# It is the same image the compose file runs — the repository `Dockerfile`, whose
+# entrypoint is `ocmgr` — so every command in `AGENTS.md` works here as
+# `render ssh ocmgr-api -- ocmgr <command>`. What differs from
+# self-host is only what a managed platform does for you:
+#
+#   compose                              Render
+#   ----------------------------------   ------------------------------------
+#   `db` service, postgres:17            `databases:` below, managed, with PITR
+#   entrypoint runs `migrate` on boot    `preDeployCommand`, once per deploy
+#   `serve --embedded-worker`, 1 box     `serve`, core worker, pieces worker
+#   Caddy under `--profile tls`          Render's load balancer terminates TLS
+#   `deploy/.env`                        `envVarGroups`, below
+#
+# Three things are worth knowing before editing it.
+#
+# **`dockerCommand` is a CMD, not an entrypoint.** Render's own description is
+# "if omitted, uses the CMD defined in the Dockerfile", and this image's
+# ENTRYPOINT is `tini -- ocmgr`. So the commands below start at the
+# subcommand — `serve …`, not `ocmgr serve …`. If Render ever changes that,
+# the symptom is loud: the container exits immediately with commander's usage
+# error on the first boot of a deploy, and the previous version keeps serving.
+#
+# **`serve` runs without `--embedded-worker`.** Core and pieces workers consume
+# separate queue partitions (ADR 0028). Do not collapse them into the API or give
+# the pieces worker the shared credential group; see docs/hosting.md.
+#
+# **There is no disk.** `/data` holds exports, the avatar cache and pre-upgrade
+# dumps, all of which are regenerable, and a Render service with a disk cannot
+# do zero-downtime deploys or run more than one instance. The commented `disk:`
+# block below is there for an install that would rather keep exports than deploy
+# without a gap.
+#
+# **The plan names here are Render's legacy spellings**, which their compute
+# plans page says remain valid across the API and Blueprints: `starter` for a
+# service, `basic-1gb` for the database (the current identifiers are
+# `0.5c-512mb` and `0.5c-1g`). They are kept because they are the names on every
+# invoice and in every older thread about this file; if Render ever stops
+# accepting them, `render blueprints validate` says so before a deploy does —
+# which is what `.github/workflows/deploy.yml` runs weekly.
+
+services:
+  # ---------------------------------------------------------------------------
+  # api — the HTTP process. /healthz, /openapi.json, /v1, /community/v1,
+  # /api/v2, /auth/*, /mcp/{workspace}, and the web UI at /.
+  # ---------------------------------------------------------------------------
+  - type: web
+    name: ocmgr-api
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # See the CMD note above. `--host 0.0.0.0` because Render routes to the
+    # container's own address, and a server bound to loopback is a server the
+    # load balancer's health check never reaches.
+    dockerCommand: serve --host 0.0.0.0 --port 3000
+    # The container probe, and what makes a deploy zero-downtime: Render waits
+    # for it before shifting traffic. Unauthenticated by design — a health check
+    # that needs a credential stops working the day the credential is rotated.
+    healthCheckPath: /healthz
+    # Once per deploy rather than once per instance. The compose entrypoint
+    # takes `pg_advisory_lock` for the same reason; here the platform provides
+    # the serialisation, and a migration that fails stops the deploy instead of
+    # leaving a container crash-looping.
+    preDeployCommand: ocmgr migrate
+    # Long enough for a Slack delivery already in flight to be *recorded*.
+    # `docs/routing.md` documents that window: marking a delivery sent before
+    # posting turns a crash into a message nobody receives, so the process is
+    # given time to finish rather than being killed in the middle of it. The
+    # compose file's `stop_grace_period` is the same 45 seconds.
+    maxShutdownDelaySeconds: 45
+    # Off, and this is the one setting a fork should change. This repository
+    # carries a deploy button, so with a trigger on, every push to
+    # OCMGR/ocmgr would redeploy every instance a stranger created from
+    # it. Turn it on for your own instance in the dashboard, or deploy with
+    # `render deploys create ocmgr-api --wait`.
+    autoDeployTrigger: "off"
+    # One, declared rather than defaulted, because the number is load-bearing:
+    # the rate limiter is in-process (`apps/api/src/rate-limit.ts`), so N
+    # replicas enforce the limit N times and the effective ceiling is N × 600 a
+    # minute per caller. That is an honest trade at one instance and a limit
+    # that quietly stopped meaning anything at four. Raise it when you need the
+    # capacity, and know what you are raising.
+    numInstances: 1
+    envVars:
+      - fromGroup: ocmgr
+      # Render provides the complete HTTPS URL; no interpolation or second
+      # deploy is needed. For a custom domain replace fromService with value —
+      # in all three services, since each reads RENDER_EXTERNAL_URL directly
+      # rather than chaining off this one (the comment on the core worker below
+      # says why).
+      - key: OCMGR_PUBLIC_URL
+        fromService:
+          type: web
+          name: ocmgr-api
+          envVarKey: RENDER_EXTERNAL_URL
+      # The only creation prompt. Generate with the command in docs/hosting.md
+      # and retain a separate copy. Both workers reference this same key.
+      - key: OCMGR_MASTER_KEYS
+        sync: false
+      # Render's own connection string for the database declared below. Never a
+      # literal: it rotates, and a copy in this file would be a password in a
+      # public repository.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ocmgr
+          property: connectionString
+      # Render's load balancer looks for the port a service binds and documents
+      # `PORT` as how to say which. `dockerCommand` above passes the same number
+      # to `serve`; they have to agree.
+      - key: PORT
+        value: 3000
+    # An install that wants exports and the avatar cache to survive a deploy.
+    # The cost is real: a service with a disk is one instance and a gap on every
+    # deploy, because the disk cannot be attached to two containers at once.
+    # disk:
+    #   name: data
+    #   mountPath: /data
+    #   sizeGB: 10
+
+  # ---------------------------------------------------------------------------
+  # worker — pg-boss, on its own (ADR 0003). Routing, and the five-minute
+  # queue canary. Same image, no HTTP.
+  # ---------------------------------------------------------------------------
+  - type: worker
+    name: ocmgr-worker
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: worker --queues core
+    maxShutdownDelaySeconds: 45
+    autoDeployTrigger: "off"
+    # pg-boss serialises its own work. This worker consumes only core queues;
+    # the pieces worker below consumes the disjoint piece.* partition.
+    # Scale after reading `docs/routing.md` on exactly-once delivery.
+    numInstances: 1
+    envVars:
+      - fromGroup: ocmgr
+      # RENDER_EXTERNAL_URL, not the api's own OCMGR_PUBLIC_URL, which is itself
+      # a fromService reference. Whether Render resolves a reference to a
+      # reference is not something this repository can test, and the failure is
+      # quiet: the member links on routed Slack cards lose their host and
+      # nothing logs anything. One hop to a value Render sets is
+      # one fewer thing to be wrong about.
+      - key: OCMGR_PUBLIC_URL
+        fromService:
+          type: web
+          name: ocmgr-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: OCMGR_MASTER_KEYS
+        fromService:
+          type: web
+          name: ocmgr-api
+          envVarKey: OCMGR_MASTER_KEYS
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ocmgr
+          property: connectionString
+
+  # ADR 0028: third-party pieces never consume work in the core worker.
+  # Do not attach the ocmgr env group: it includes routing, billing and backup
+  # credentials. Reference only the shared vault keys and public URL.
+  - type: worker
+    name: ocmgr-pieces-worker
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: worker --queues pieces
+    maxShutdownDelaySeconds: 45
+    autoDeployTrigger: "off"
+    numInstances: 1
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ocmgr
+          property: connectionString
+      - key: OCMGR_MASTER_KEYS
+        fromService:
+          type: web
+          name: ocmgr-api
+          envVarKey: OCMGR_MASTER_KEYS
+      # RENDER_EXTERNAL_URL for the same reason as the core worker above.
+      - key: OCMGR_PUBLIC_URL
+        fromService:
+          type: web
+          name: ocmgr-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: OCMGR_PIECES_IMAGE_ONLY
+        value: "1"
+      # The isolated pieces worker does not inherit OCMGR_HOSTED.
+      - key: OCMGR_EGRESS_PRIVATE
+        value: deny
+
+databases:
+  # ---------------------------------------------------------------------------
+  # The one datastore in the base stack (ground rule 6). pg-boss lives in it
+  # too, so there is no queue to operate separately.
+  #
+  # Point-in-time recovery comes with any *paid* Render Postgres; the workspace
+  # plan is what sets the window (Hobby 3 days, Pro or higher 7). It is the
+  # second copy, not the backup: ADR 0014's nightly off-vendor dump is what
+  # survives losing the account. `ocmgr backup` takes that dump — the
+  # worker schedules it at 03:00 and the decisions-only one hourly — and the
+  # `OCMGR_BACKUP_*` block below is what it needs. `docs/hosting.md` is the
+  # runbook, including the restore test that proves a dump is a database.
+  # ---------------------------------------------------------------------------
+  - name: ocmgr
+    databaseName: ocmgr
+    user: ocmgr
+    region: frankfurt
+    # The floor that still has PITR. Move up before it hurts rather than after:
+    # `docs/hosting.md` has the cost table and what each step buys.
+    plan: basic-1gb
+    # `doctor` refuses anything below 16 — the schema uses generated columns and
+    # `NULLS NOT DISTINCT` — and the compose stack is 17, so hosted is 17.
+    postgresMajorVersion: "17"
+    # Empty means "reachable only from inside this Render workspace". Adding an
+    # entry here opens the database to the public internet; `render psql` needs
+    # no such entry.
+    ipAllowList: []
+
+envVarGroups:
+  # ---------------------------------------------------------------------------
+  # Shared defaults for the API and core worker. Optional names below are the
+  # dashboard settings to add when enabling an integration. The test checks
+  # defaults, service variables and optional names against doctor’s vocabulary.
+  #
+  # Shutdown window (0–30 seconds, default 12).
+  # Optional: OCMGR_DRAIN_SECONDS
+  # Set only while running a previous image on purpose; doctor acknowledgement.
+  # Optional: OCMGR_ROLLBACK_OK
+  # Render ignores `sync: false` in environment groups. Add optional values
+  # manually to this group; later Blueprint syncs preserve omitted variables.
+  # `generateValue: true` generates a secret once and preserves it on sync.
+  # ---------------------------------------------------------------------------
+  - name: ocmgr
+    envVars:
+      - key: OCMGR_INBOUND_MERGE
+        value: "on"
+      # Hosted destination UI policy and refusal of the operator portal.
+      - key: OCMGR_HOSTED
+        value: "1"
+      - key: OCMGR_EGRESS_PRIVATE
+        value: deny
+      # --- who is calling (ADR 0024) ----------------------------------------
+      # Render terminates TLS in front of the container and forwards over HTTP
+      # with `X-Forwarded-For`. This is what makes the unauthenticated
+      # rate-limit bucket per-caller instead of one bucket for the internet.
+      #
+      # `1` is a starting point and not a fact, and there is a documented reason
+      # to expect it may be 2: Render's uptime page states that *all* inbound
+      # requests to a web service pass through Cloudflare for DDoS protection,
+      # which is a proxy in front of their own load balancer. What Render does
+      # not document anywhere is its proxy request headers — no page names
+      # `X-Forwarded-For` at all, let alone how many entries it will carry or
+      # whether a client-supplied one is overwritten or appended to. (The two
+      # inbound headers they do commit to in writing are `CF-Ray` and
+      # `Rndr-Id`.)
+      #
+      # So measure it. `ocmgr doctor --json` runs `trusted_proxy`, which
+      # asks the instance what it actually saw from outside and names the right
+      # value when this one is wrong; `docs/hosting.md` has the two commands.
+      # Too low and every caller shares one bucket, because the address that
+      # resolves is a proxy's. Too high is the worse one: the resolver reaches
+      # past the entries the proxies wrote and into the part of the header the
+      # *caller* sent, so a client that pads `X-Forwarded-For` picks its own
+      # rate-limit bucket. `docs/hosting.md`'s "Who the client is" is the long
+      # version; err downwards while measuring.
+      - key: OCMGR_TRUST_PROXY
+        value: "1"
+
+      # --- signing in (ADR 0012) --------------------------------------------
+      # Generated by Render: 256 bits, base64, seen by nobody. It signs every
+      # session cookie *and* wraps the authorization server's signing key, and
+      # there is no re-wrap step — changing it is a migration, not a reset.
+      - key: OCMGR_AUTH_SECRET
+        generateValue: true
+      # Where magic links go. Without it a link is printed to the service log,
+      # which is fine for one operator and no good the moment somebody who
+      # cannot read the logs needs to sign in.
+      # Single-tenant installs only: lets served requests fall back to connector
+      # secrets in the environment. Never set it on a multi-workspace instance.
+      # Queue destination types under private-egress deny; unset follows
+      # OCMGR_EGRESS_PRIVATE. `allow` has no egress boundary and doctor warns
+      # (docs/events.md#delivery-egress-policy).
+      # Optional: TYPESAFE_API_KEY
+      # Optional: TYPESAFE_JUDGMENT_MODEL
+      # Optional: OCMGR_JUDGMENT_CAP_CALLS
+      # Optional: OCMGR_QUEUE_DESTINATIONS
+      # Optional: OCMGR_ENV_CREDENTIALS
+      # Optional: SMTP_URL
+      # Optional: OCMGR_MAIL_FROM
+      # Optional: OCMGR_FEEDBACK_EMAIL
+      # Optional "Sign in with GitHub" / "Sign in with Slack". Callback URLs are
+      # <OCMGR_PUBLIC_URL>/auth/callback/{github,slack}. Unrelated to the
+      # connector tokens further down.
+      # Optional: GITHUB_OAUTH_CLIENT_ID
+      # Optional: GITHUB_OAUTH_CLIENT_SECRET
+      # Optional: SLACK_OAUTH_CLIENT_ID
+      # Optional: SLACK_OAUTH_CLIENT_SECRET
+      # Optional: the instance's own GitHub App (ADR 0026, 2026-11-12 amendment);
+      # all six or none. deploy/.env.example has the app's URLs.
+      # Optional: OCMGR_GITHUB_APP_ID
+      # Optional: OCMGR_GITHUB_APP_SLUG
+      # Optional: OCMGR_GITHUB_APP_CLIENT_ID
+      # Optional: OCMGR_GITHUB_APP_CLIENT_SECRET
+      # Optional: OCMGR_GITHUB_APP_PRIVATE_KEY
+      # Optional: OCMGR_GITHUB_APP_WEBHOOK_SECRET
+      # Optional: OCMGR_SLACK_APP_ID
+      # Optional: OCMGR_SLACK_APP_CLIENT_ID
+      # Optional: OCMGR_SLACK_APP_CLIENT_SECRET
+      # Optional: OCMGR_SLACK_APP_SIGNING_SECRET
+      # Optional: OCMGR_HUBSPOT_APP_ID
+      # Optional: OCMGR_HUBSPOT_APP_CLIENT_ID
+      # Optional: OCMGR_HUBSPOT_APP_CLIENT_SECRET
+      # Optional: OCMGR_TYPEFORM_APP_CLIENT_ID
+      # Optional: OCMGR_TYPEFORM_APP_CLIENT_SECRET
+      # Optional Calendly app (all three or none):
+      # Optional: OCMGR_CALENDLY_APP_CLIENT_ID
+      # Optional: OCMGR_CALENDLY_APP_CLIENT_SECRET
+      # Optional: OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY
+      # Discord instance app: all three or none; requires OCMGR_AUTH_SECRET.
+      # Optional: OCMGR_DISCORD_APP_ID
+      # Optional: OCMGR_DISCORD_APP_CLIENT_SECRET
+      # Optional: OCMGR_DISCORD_APP_BOT_TOKEN
+
+      # Main pool: serve defaults to 10, worker/CLI to 4. Set on each service
+      # to size independently; this does not resize pg-boss or auth pools.
+      # Optional: OCMGR_DB_POOL_SIZE
+      # Core inbound: 0 = automatic workspace share; 1..8 lowers the contended cap.
+      # A lone workspace retains all eight slots. Restart the core worker.
+      # Optional: OCMGR_INBOUND_MAX_SHARE
+      # Intake deadline: 6000ms by default, at most 8000ms (Slack: 2500ms).
+      # Zero disables retries while retaining the default deadline.
+      # Optional: OCMGR_INTAKE_DB_RETRY_MS
+      # Webhook admission (docs/api.md): bodies arriving per process and per
+      # client, database slots (pool size minus 2 by default), slot wait (ms,
+      # within the intake deadline) and the slot queue.
+      # Optional: OCMGR_WEBHOOK_RECEIVING
+      # Optional: OCMGR_WEBHOOK_RECEIVING_PER_CLIENT
+      # Optional: OCMGR_WEBHOOK_DB_SLOTS
+      # Optional: OCMGR_WEBHOOK_DB_WAIT_MS
+      # Optional: OCMGR_WEBHOOK_QUEUE
+      # Repeated statements are named so Postgres plans them once per
+      # connection. Set to off only behind a pooler in transaction mode.
+      # Optional: OCMGR_DB_PREPARED_STATEMENTS
+      # Set to 1 to log the top ten named SQL texts once when the cache fills.
+      # Optional: OCMGR_DB_PREPARED_DEBUG
+
+      # --- storage ----------------------------------------------------------
+      # Exports, the avatar cache, pre-upgrade dumps. Ephemeral here unless the
+      # `disk:` block on the api service is uncommented; everything in it is
+      # regenerable, which is why it is not attached by default.
+      - key: OCMGR_PIECES_IMAGE_ONLY
+        value: "1"
+      - key: OCMGR_DATA_DIR
+        value: /data
+      - key: OCMGR_EXPORT_TTL_HOURS
+        value: 24
+      - key: OCMGR_EXPORT_DIR
+        value: /data/exports
+      # Files a workspace admin may import over REST/MCP (CSV, Slack export) live
+      # under this directory and nowhere else; upload them here first.
+      - key: OCMGR_IMPORT_DIR
+        value: /data/imports
+      # Import limits; unset keeps the defaults (512 CSV columns, 64 MiB per
+      # Slack export entry, 100,000 entries). docs/hosting.md has the bounds.
+      # Optional: OCMGR_CSV_MAX_COLUMNS
+      # Optional: OCMGR_SLACK_EXPORT_MAX_ENTRY_BYTES
+      # Optional: OCMGR_SLACK_EXPORT_MAX_ENTRIES
+      # The image bundles its own docs for the MCP `ocmgr://docs/*`
+      # resources, and sets this itself; repeated so the list here is complete.
+      - key: OCMGR_DOCS_DIR
+        value: /app/docs
+
+      # --- backups (ADR 0014) -----------------------------------------------
+      # Render's point-in-time recovery is the *second copy*, not the backup: it
+      # goes with the account. `ocmgr backup` writes an age-encrypted
+      # pg_dump, and both values below are what it needs.
+      #
+      # There is no disk on this service, so OCMGR_BACKUP_DIR under /data
+      # is ephemeral — a backup written there is gone on the next deploy. That
+      # is why the bucket below is not the upgrade on this platform, it is the
+      # backup: the dump is streamed to S3 as it is written and read back with a
+      # HEAD before the run reports success. Leave this unset unless the
+      # commented `disk:` block above is in use.
+      #
+      # The PUBLIC half of an age key pair. Set manually, not with `generateValue`:
+      # Render generating this would put the private half nowhere, and a
+      # recipient nobody holds the key for is a directory of files that cannot
+      # be read. Generate it with `age-keygen -pq` (post-quantum) and keep the
+      # private half off this instance.
+      # Optional: OCMGR_BACKUP_PUBKEY
+      # Optional: OCMGR_BACKUP_DIR
+
+      # The copy that is not on Render, and the only one that survives losing
+      # the account (ADR 0014). `/data` here is ephemeral without a disk, so on
+      # this platform the bucket is not an upgrade — it is the backup.
+      #
+      # Set all of them manually: the URL names somebody's bucket and the
+      # rest are a credential, and a Blueprint is a public file.
+      # Optional: OCMGR_BACKUP_S3_URL
+      # Optional: OCMGR_BACKUP_S3_ENDPOINT
+      # Optional: OCMGR_BACKUP_S3_REGION
+      # Optional: AWS_ACCESS_KEY_ID
+      # Optional: AWS_SECRET_ACCESS_KEY
+      # Only for a temporary credential (an assumed role); leave it empty with
+      # a long-lived R2 or S3 key.
+      # Optional: AWS_SESSION_TOKEN
+
+      # The PRIVATE half, and the one value here worth hesitating over: an
+      # instance holding the key to its own backups is one compromise away from
+      # both. Leave it empty, and let the weekly restore-test workflow prove the
+      # dumps from outside (.github/workflows/restore-test.yml) — set it only if
+      # this instance is to run `ocmgr restore-test` itself.
+      # Optional: OCMGR_BACKUP_PRIVKEY
+
+      # --- the default workspace --------------------------------------------
+      # What tenant commands use instead of `--workspace <id>`. There is none
+      # until `ocmgr workspace create` has been run, so it is filled in
+      # after the first deploy or left empty on a multi-workspace instance.
+      # Terminal operator label; not used by served requests.
+      # Optional: OCMGR_ACTOR
+      # Optional: OCMGR_WORKSPACE
+
+      # --- connector credentials --------------------------------------------
+      # Never in a connection's `--config`; each connector names the variable it
+      # reads (`ocmgr connection setup <kind>`).
+      # Optional: GITHUB_TOKEN
+      # Optional: SLACK_BOT_TOKEN
+      # Optional: SLACK_SIGNING_SECRET
+      # Optional: DISCOURSE_API_KEY
+      # Optional: DISCOURSE_API_USERNAME
+      # Optional: DISCOURSE_WEBHOOK_SECRET
+      # Optional: VANILLA_API_TOKEN
+      # Optional: VANILLA_WEBHOOK_SECRET
+      # Optional: GRADUAL_CLIENT_ID
+      # Optional: GRADUAL_CLIENT_SECRET
+      # Optional: GRADUAL_WEBHOOK_SECRET
+      # Optional: DEV_API_KEY
+      # Optional: STACKEXCHANGE_KEY
+      # Optional: MEETUP_ACCESS_TOKEN
+      # Optional: DISCORD_BOT_TOKEN
+      # Optional hosted Event Gateway provisioning; unset uses direct webhook URLs.
+      # Optional: OCMGR_HOOKDECK_API_KEY
+      # Optional gateway delivery pacing (docs/hookdeck.md, ADR 0058).
+      # Optional: OCMGR_HOOKDECK_CONNECTION_RATE
+      # Optional: OCMGR_HOOKDECK_CONNECTION_RATES
+      # Optional: OCMGR_HOOKDECK_CELL_RATE
+
+      # --- MCP over stdio ---------------------------------------------------
+      # Only `ocmgr mcp` reads it, and on Render an agent connects over
+      # HTTP at /mcp/{workspace} where OAuth scopes decide this instead
+      # (ADR 0009). Listed so this group is the whole set.
+      # Optional: OCMGR_MCP_TOOLS
+      # Stdio only: full opts out of compact tool discovery; hosted uses ?tools=full.
+      # Optional: OCMGR_MCP_WRITE
+
+      # Read-only QuickJS exploration on every surface; on by default.
+      # Optional: OCMGR_EXPLORE
+      # Optional: OCMGR_EXPLORE_PROCESSES
+      # Optional: OCMGR_EXPLORE_WORKSPACE_PROCESSES
+      # Optional: OCMGR_EXPLORE_IN_FLIGHT
+      # Optional: OCMGR_EXPLORE_STATEMENT_TIMEOUT_MS
+      # Set off to refuse execution.
+
+      # Tracked links and conversion attribution (ADR 0046); off by default.
+      # Optional: OCMGR_LINKS
+      # Optional: OCMGR_LINK_POOL_HOSTS
+      # Optional: OCMGR_LINK_POOL_ROOT_URL
+      # Optional: OCMGR_SNIPPET
+      # Optional: OCMGR_LINK_DAILY_CAP
+      # Optional: OCMGR_LINK_DAILY_MINT_CAP
+
+      # --- billing (ADR 0018) -----------------------------------------------
+      # The hosted instance sells itself, and this is the only place it does.
+      # A self-hosted ocmgr leaves OCMGR_BILLING unset — the default
+      # is `off`, and then there is no /webhooks/polar, no /v1/billing/*, no
+      # Billing section in Settings and no gate on any write.
+      #
+      # Set the POLAR_* values manually: two of them are shown once by
+      # Polar and never again, and none of them belongs in a repository that
+      # carries a deploy button. `docs/billing.md` is the setup page.
+      # Optional: OCMGR_BILLING
+      # Optional: POLAR_ACCESS_TOKEN
+      # Cells forwarded by the control plane use this instead of the Polar secret.
+      # Optional: OCMGR_POLAR_FORWARD_SECRET
+      # Hosted cells only: the directory's domain, for its "continue to" cookie.
+      # Optional: OCMGR_CELL_COOKIE_DOMAIN
+      # Optional: POLAR_WEBHOOK_SECRET
+      # Optional: POLAR_PRODUCT_STARTER
+      # Optional: POLAR_PRODUCT_PRO
+      # Workspaces this instance allows in total; unset is unlimited.
+      # Managed customer cells set 3 (docs/hosting.md).
+      # Optional: OCMGR_MAX_WORKSPACES
+      # Optional: POLAR_METER_EVENTS_IN
+      # Optional: POLAR_METER_EVENTS_OUT
+      # `sandbox` or `production`; the code defaults to production. A sandbox
+      # token is refused by production and the reverse, so the two cannot be
+      # crossed silently — but the *product id* would be wrong quietly, which is
+      # why this is set explicitly rather than left to the default.
+      # Optional: POLAR_SERVER
+
+# Off. A preview environment would be a second Postgres and a second pair of
+# instances per pull request, and this repository's acceptance test for the
+# stack is `.github/workflows/selfhost.yml` on a clean runner, which costs
+# nothing and proves more.
+previews:
+  generation: "off"
+
+# -----------------------------------------------------------------------------
+# The `events` profile (ADR 0017) — WRITTEN OUT, NOT WRITTEN IN. NOT WRITTEN YET
+# as live YAML, deliberately.
+#
+# `packages/events` has landed and the compose `events` profile runs, so this is
+# no longer a guess about resources nobody has stood up — it is the hosted
+# translation of `deploy/docker-compose.yml`'s profile, resource for resource
+# and variable for variable. It stays commented for one reason: it is off by
+# default, and a Blueprint cannot declare a resource conditionally. Uncommenting
+# this block is the switch, and it costs about $26.50/month (`docs/hosting.md`
+# has the table).
+#
+# The events image runs delivery behind its egress proxy under the hosted deny
+# setting, and the app reaches it through the one origin
+# OUTPOST_URL names. See docs/events.md#delivery-egress-policy.
+#
+# Do it in one go — a half-uncommented block is three services that start,
+# cannot find each other and retry for ever. `test/render-blueprint.test.ts`
+# fails on live YAML naming any of them, which is what keeps the middle state
+# from being committed by accident.
+#
+#   1. Add to `services:`
+#
+#   - type: keyvalue                 # Outpost's delivery-scheduling state.
+#     name: ocmgr-keyvalue      # `redis` is Render's deprecated alias.
+#     region: frankfurt
+#     plan: starter                  # 256 MB; `free` is wiped on every deploy
+#     ipAllowList: []                # private network only
+#     maxmemoryPolicy: noeviction    # an evicted key is a dropped delivery
+#
+#   - type: pserv                    # Outpost's delivery queue.
+#     name: ocmgr-rabbitmq      # Pinned by digest, as the compose file
+#     runtime: image                 # pins hookdeck/outpost and redis.
+#     region: frankfurt
+#     plan: starter
+#     image:
+#       url: "rabbitmq:4.2-alpine@sha256:3d287d0b71631c0230d344c2bc1ea032844ad7f871a681b60234ff258ac1288b"
+#     disk:                          # A broker with no disk loses everything it
+#       name: rabbitmq               # had not yet delivered on every deploy.
+#       mountPath: /var/lib/rabbitmq/mnesia   # …/mnesia, not the parent: see
+#       sizeGB: 10                            # the compose file's note on it.
+#     envVars:
+#       - key: RABBITMQ_DEFAULT_USER
+#         value: ocmgr
+#       - key: RABBITMQ_DEFAULT_PASS
+#         generateValue: true
+#
+#   - type: pserv                    # Outpost itself. One service, where the
+#     name: ocmgr-outpost       # compose file runs four: `SERVICE` unset
+#     runtime: docker                # is api + delivery + log in one process,
+#     region: frankfurt              # which is what a single instance wants.
+#     plan: starter
+#     dockerfilePath: ./deploy/events/Dockerfile.outpost
+#     envVars:
+#       - key: OCMGR_EGRESS_PRIVATE
+#         value: deny                 # Delivery behind the egress proxy.
+#       # Outpost's log storage, in the same Postgres under its own schema —
+#       # the compose file does the same thing, and it is what keeps the
+#       # operational surface one datastore (ground rule 6).
+#       #
+#       # It is `sync: false` and not `fromDatabase`, and that is the whole
+#       # point. `property: connectionString` is the *owner* of every table in
+#       # that database, and handing it to a third-party container is the
+#       # mistake the compose file made with the superuser.
+#       # Outpost connects as `ocmgr_outpost` — migration 0039's role,
+#       # whose entire privilege is USAGE and CREATE on the `outpost` schema —
+#       # with the password `ocmgr migrate` applies from
+#       # OUTPOST_POSTGRES_PASSWORD. A Blueprint has no string interpolation, so
+#       # that URL is assembled once, by hand, and typed in:
+#       #
+#       #   postgres://ocmgr_outpost:<OUTPOST_POSTGRES_PASSWORD>@<host>:<port>/ocmgr?search_path=outpost
+#       #
+#       # The host, port and name are the managed database's own (dashboard →
+#       # Connect → Internal), and the password is whatever you set as
+#       # OUTPOST_POSTGRES_PASSWORD on the api service in step 2. Set that one
+#       # *first* and redeploy: until `ocmgr migrate` has run once with it
+#       # in the environment, the role is still NOLOGIN and every connection
+#       # here is refused.
+#       - key: POSTGRES_URL
+#         sync: false
+#       - key: REDIS_HOST
+#         fromService: { type: keyvalue, name: ocmgr-keyvalue, property: host }
+#       - key: REDIS_PORT
+#         fromService: { type: keyvalue, name: ocmgr-keyvalue, property: port }
+#       - key: REDIS_PASSWORD
+#         fromService:
+#           { type: keyvalue, name: ocmgr-keyvalue, property: connectionString }
+#       - key: RABBITMQ_SERVER_URL
+#         fromService:
+#           { type: pserv, name: ocmgr-rabbitmq, property: hostport }
+#       # The admin key, declared *here* rather than in a shared group, and
+#       # that is deliberate: a Blueprint's `fromGroup` imports a whole group
+#       # under the names the group uses, and cannot pull one key out of one
+#       # under another name — while the app reads this same value as
+#       # OUTPOST_API_KEY. `fromService: { …, envVarKey: API_KEY }` in step 2
+#       # below is the mechanism that does copy one variable across, and it
+#       # resolves against a variable defined on the service, which is what this
+#       # is. Outpost is started with it and `ocmgr` authenticates with it;
+#       # one declaration, so they cannot drift into a 401 on every publish.
+#       - key: API_KEY
+#         generateValue: true
+#       # Portal URLs. The app never reads it.
+#       - key: API_JWT_SECRET
+#         generateValue: true
+#       # Destination credentials are wrapped with it — a customer's webhook
+#       # signing secrets and queue keys. Back it up with the database; losing
+#       # it means every destination has to be entered again.
+#       - key: AES_ENCRYPTION_SECRET
+#         generateValue: true
+#       # Outpost's own portal points back at this instance.
+#       - key: PORTAL_REFERER_URL
+#         sync: false                # = OCMGR_PUBLIC_URL; no interpolation
+#       # NOT optional and not cosmetic: Outpost's default signature scheme is
+#       # its own (`x-outpost-signature: v0=<hex>`), and `docs/events.md` tells
+#       # subscribers to verify Standard Webhooks. A consumer written against
+#       # the `standardwebhooks` library silently rejects every delivery
+#       # otherwise, and `doctor` cannot see this value from outside.
+#       - key: DESTINATIONS_WEBHOOK_MODE
+#         value: standard
+#       # The catalogue, in catalogue order. `packages/events` exports the same
+#       # string as OUTPOST_TOPICS; copy it from the compose file rather than
+#       # retyping it, and a topic added in TypeScript is one Outpost accepts.
+#       - key: TOPICS
+#         value: organisation_set.entered,organisation_set.left,member.created,member.tagged,member.untagged,activity.tagged,member.merged,member.split,member.updated,member.redacted,segment.member_entered,segment.member_left,identity.created,activity.created,review.item_created,review.item_decided,import.completed,organisation.created,organisation.updated,organisation.dissolved,connection.unhealthy,routing.delivered,commonroom.contact,commonroom.organization,commonroom.activity,commonroom.contacts-matching,mcp.organisation_set.entered,mcp.organisation_set.left,mcp.member.created,mcp.member.tagged,mcp.member.untagged,mcp.activity.tagged,mcp.member.merged,mcp.member.split,mcp.member.updated,mcp.member.redacted,mcp.segment.member_entered,mcp.segment.member_left,mcp.identity.created,mcp.activity.created,mcp.review.item_created,mcp.review.item_decided,mcp.import.completed,mcp.organisation.created,mcp.organisation.updated,mcp.organisation.dissolved,mcp.connection.unhealthy,mcp.routing.delivered,mcp.member.sent,mcp.organisation.sent
+#
+#   2. On `ocmgr-api` and `ocmgr-worker` — both, because the worker
+#      is what runs `events.sweep` and publishes, and the api is what serves
+#      the portal and `GET /v1/events` — add to `envVars`:
+#
+#       - key: OUTPOST_URL            # the app reads it under this name.
+#         fromService:
+#           { type: pserv, name: ocmgr-outpost, property: hostport }
+#       - key: OUTPOST_API_KEY        # …and the `API_KEY` above, copied rather
+#         fromService:                # than retyped. `envVarKey` is the only
+#           { type: pserv, name: ocmgr-outpost, envVarKey: API_KEY }
+#       # The login for migration 0039's role, and the one value in this block
+#       # that genuinely has to be typed twice: it is half of Outpost's
+#       # POSTGRES_URL above, which is a string a Blueprint cannot assemble.
+#       # `serve` never reads it — `ocmgr migrate` does, in the
+#       # pre-deploy step, and running `ALTER ROLE ocmgr_outpost LOGIN
+#       # PASSWORD` there is the only way a role a migration created NOLOGIN
+#       # ever gets one. So set it on the api service *and redeploy* before
+#       # Outpost is started, or Outpost's first connection is refused.
+#       - key: OUTPOST_POSTGRES_PASSWORD
+#         sync: false
+#
+#      `doctor`'s `outpost` check then proves all four of it: that the URL
+#      answers, that the key is accepted, that this workspace has a tenant, and
+#      that Outpost is not connecting as a superuser. It is skipped — not
+#      failed — on every instance that never uncomments any of this, which is
+#      the default and is a supported way to run ocmgr: every event is
+#      still recorded and readable through GET /v1/events.
+# -----------------------------------------------------------------------------
+
+# Optional retention process settings (deploy/events/retain.sh). These tune a
+# separately hosted retention process; setting them on the API alone does not
+# run retention. The expiry age is 14 days. See docs/events.md.
+# Optional: EVENT_LOG_RETENTION_BATCH_SIZE
+# Default 1000; range 1000–10000 rows per committed batch.
+# Optional: EVENT_LOG_RETENTION_MAX_BATCHES
+# Default 50; range 50–1000 batches per table per sweep.
+# Optional: EVENT_LOG_RETENTION_INTERVAL_SECONDS
+# Default 60; range 1–60 seconds after each sweep.
+
+# Emergency installer override; leave unset on hosted services.
+# Optional: OCMGR_PIECES_UNLOCKED
+
+# Outpost-only worker recovery; setting this on the API does not start workers.
+# Optional: SUPERVISOR_RESTART_WORKERS
+# Recommended on the separately hosted Outpost 1.6 service:
+# publishmq,deliverymq,logmq,retrymq (bounded by upstream defaults).
+
+# Optional: OCMGR_OAUTH_RELAY_URL
+# Optional: OCMGR_CELL_SLUG
+# Configure both on a cell using the shared vendor OAuth relay.
+
+# Optional: OCMGR_DEMO_WORKSPACE
+# Enables email-gated viewer access at /demo.
+
+# Optional: OCMGR_NOINDEX
+# 1 sends X-Robots-Tag: noindex, nofollow on HTML; 0 permits indexing.
+# Unset: on for OCMGR_HOSTED=1 without OCMGR_DEMO_WORKSPACE, off otherwise.
+
+# Application metrics: off unless the operator chooses a scraper or OTLP backend (ADR 0052).
+# Optional: OCMGR_METRICS_PORT
+# Optional: OCMGR_METRICS_HOST
+# Optional: OCMGR_METRICS_DB_GAUGES
+# Optional: OTEL_EXPORTER_OTLP_ENDPOINT
+# Optional: OTEL_EXPORTER_OTLP_HEADERS
+# Optional: OTEL_EXPORTER_OTLP_PROTOCOL
+# Optional: OTEL_RESOURCE_ATTRIBUTES
+# Optional: OTEL_METRIC_EXPORT_INTERVAL
+
+# Optional: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+# Optional: OTEL_TRACES_EXPORTER
+# Optional: OTEL_METRICS_EXPORTER
+# Optional: OTEL_TRACES_SAMPLER
+# Optional: OTEL_TRACES_SAMPLER_ARG
+# Optional: OCMGR_TRACE_SLOW_MS
+# Optional: OCMGR_TELEMETRY_SQL

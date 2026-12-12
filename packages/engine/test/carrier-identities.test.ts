@@ -1,0 +1,271 @@
+/**
+ * A profile correction or a manual activity is held on a carrier
+ * identity of its own (`member:<uuid>` on a provenance connection,
+ * `manual:<uuid>` on the Manual connection). Those rows stay — they are how a
+ * correction is kept apart from source evidence — but they are not linked
+ * accounts: not counted, not listed, and not spending the matcher's
+ * eight-account headroom.
+ */
+import { genericConnector } from '@ocmgr/connector-generic';
+import { link, schema, type TenantTx } from '@ocmgr/db';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedConnection,
+  seedIngestRun,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { addIdentityFragment } from '../src/fragments.js';
+import { processInbound, pushSourceData } from '../src/inbound.js';
+import {
+  createConnection,
+  explainMember,
+  getMember,
+  getOrganisation,
+  listLinks,
+  matchIdentities,
+  rebuildKeys,
+  rebuildOrganisations,
+  refreshKeyCounts,
+  searchMembers,
+  stats,
+} from '../src/index.js';
+import { listMembers } from '../src/members-list.js';
+
+async function account(
+  tx: TenantTx,
+  connectionId: string,
+  sourceKind: 'slack' | 'github',
+  externalId: string,
+  ingestRunId: string,
+  email?: string,
+): Promise<{ id: string; memberId: string }> {
+  const [m] = await tx.insert(schema.members).values({}).returning({ id: schema.members.id });
+  if (m === undefined) throw new Error('no member row');
+  const [i] = await tx
+    .insert(schema.identities)
+    .values({ connectionId, sourceKind, externalId, memberId: m.id })
+    .returning({ id: schema.identities.id });
+  if (i === undefined) throw new Error('no identity row');
+  if (email !== undefined)
+    await tx.insert(schema.observations).values({
+      identityId: i.id,
+      field: 'email',
+      value: email,
+      valueNorm: email,
+      verified: true,
+      observedAt: new Date(),
+      ingestRunId,
+    });
+  return { id: i.id, memberId: m.id };
+}
+
+describe.skipIf(databaseUrl() === null)('carrier identities are not linked accounts', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+
+  it('reports zero accounts for a member holding only provenance', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx, 'generic');
+      await tx
+        .update(schema.connections)
+        .set({ config: { manual: true } })
+        .where(eq(schema.connections.id, connection));
+      const run = await seedIngestRun(tx, connection);
+      const carrier = await account(tx, connection, 'github', 'manual:only', run);
+      expect(await getMember(tx, carrier.memberId)).toMatchObject({
+        identityCount: 0,
+        identities: [],
+        sources: [],
+        linkCount: 0,
+      });
+      expect((await listMembers(tx)).members[0]).toMatchObject({
+        identityCount: 0,
+        sources: [],
+        linkCount: 0,
+      });
+    });
+  });
+
+  it('a correction and a manual activity leave counts, sources and the anchor alone', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { memberId, manual } = await t.db.tenant(ws, async (tx) => {
+      const slack = await seedConnection(tx, 'slack');
+      const github = await seedConnection(tx, 'github');
+      const run = await seedIngestRun(tx, slack);
+      const a = await account(tx, slack, 'slack', 'U-ADA', run, 'ada@carrier.example');
+      const b = await account(tx, github, 'github', 'ada', run);
+      await link(tx, b.id, a.id, {
+        confidence: 1,
+        method: 'manual',
+        createdBy: { type: 'user' },
+        pinned: true,
+      });
+      const manual = await createConnection(
+        tx,
+        { kind: 'generic', name: 'Manual', config: { manual: true } },
+        genericConnector,
+      );
+      // Whichever member survived the link (a tie on creation time is broken by id).
+      const [survivor] = await tx
+        .select({ memberId: schema.identities.memberId })
+        .from(schema.identities)
+        .where(eq(schema.identities.id, a.id));
+      return { memberId: survivor?.memberId as string, manual: manual.id };
+    });
+    await t.db.tenant(ws, (tx) =>
+      addIdentityFragment(tx, {
+        memberId,
+        source: 'manual',
+        field: 'title',
+        value: 'Principal Backend Engineer',
+      }),
+    );
+    const receipt = await t.db.tenant(ws, (tx) =>
+      pushSourceData(tx, {
+        id: manual,
+        payload: {
+          member_id: memberId,
+          id: 'talk-1',
+          type: 'talk',
+          title: 'Meetup talk',
+          occurred_at: new Date().toISOString(),
+        },
+      }),
+    );
+    await processInbound(t.db, ws, receipt.inbound_event_id);
+
+    await t.db.tenant(ws, async (tx) => {
+      // Both carriers retain their storage links.
+      const rows = await tx
+        .select({ externalId: schema.identities.externalId })
+        .from(schema.identities)
+        .where(eq(schema.identities.memberId, memberId));
+      expect(rows.map((r) => r.externalId.split(':')[0]).sort()).toEqual([
+        'U-ADA',
+        'ada',
+        'manual',
+        'member',
+      ]);
+
+      const member = await getMember(tx, memberId);
+      expect(member.identityCount).toBe(2);
+      expect(member.sources).toEqual(['github', 'slack']);
+      expect(member.identities).toHaveLength(2);
+      expect(member.linkCount).toBe(1);
+      expect((await explainMember(tx, memberId)).links).toHaveLength(1);
+      const totals = await stats(tx);
+      expect(totals.links.open).toBe(1);
+      expect(totals.members.bySource).toEqual({ github: 1, slack: 1 });
+      expect(totals.members.community).toBe(1);
+      expect(totals.identities).toEqual({
+        total: 4,
+        bySource: { github: 1, slack: 1 },
+        provenance: 1,
+        accounts: 2,
+      });
+      const audit = await tx.select().from(schema.auditEvents);
+      expect(audit.filter((row) => row.action === 'member.merged')).toHaveLength(1);
+      expect(audit.filter((row) => row.action === 'link.added')).toHaveLength(1);
+      expect(audit.find((row) => row.action === 'profile.corrected')).toMatchObject({
+        subjects: { memberId, field: 'title' },
+      });
+      expect(
+        await addIdentityFragment(tx, {
+          memberId,
+          source: 'manual',
+          field: 'title',
+          value: 'Staff Engineer',
+        }),
+      ).toMatchObject({ previousValue: 'Principal Backend Engineer' });
+
+      expect((await listLinks(tx, { memberId })).total).toBe(1);
+      expect(member.identities.slice(0, 2).every((i) => i.carrier === undefined)).toBe(true);
+
+      const search = await searchMembers(tx, {});
+      expect(search.members.find((m) => m.memberId === memberId)).toMatchObject({
+        identityCount: 2,
+        linkCount: 1,
+        sources: ['github', 'slack'],
+      });
+      const list = await listMembers(tx, { include: ['accounts'] });
+      expect(list.members.find((m) => m.memberId === memberId)?.accounts).toHaveLength(2);
+      expect(list.members.find((m) => m.memberId === memberId)).toMatchObject({
+        identityCount: 2,
+        linkCount: 1,
+        sources: ['github', 'slack'],
+      });
+
+      await rebuildOrganisations(tx);
+      expect((await getOrganisation(tx, 'domain:carrier.example')).sources).toEqual({
+        github: 1,
+        slack: 1,
+      });
+      expect(
+        (await getOrganisation(tx, 'domain:carrier.example', { team: false })).sources,
+      ).toEqual({ github: 1, slack: 1 });
+      const s = await stats(tx);
+      expect(s.identities.total).toBe(4);
+      expect(s.identities.accounts).toBe(2);
+    });
+  });
+
+  it.each(['all', 'scoped'] as const)(
+    'a carrier does not spend the account cap (%s match)',
+    async (scope) => {
+      const ws = await seedWorkspace(t.system);
+      const { memberId, incoming, anchorId } = await t.db.tenant(ws, async (tx) => {
+        const slack = await seedConnection(tx, 'slack');
+        const github = await seedConnection(tx, 'github');
+        const run = await seedIngestRun(tx, slack);
+        // Seven accounts: one more makes eight, which the cap allows.
+        const anchor = await account(tx, slack, 'slack', 'U-0', run, 'grace@acme.io');
+        for (let n = 1; n < 7; n++) {
+          const other = await account(tx, slack, 'slack', `U-${n}`, run);
+          await link(tx, other.id, anchor.id, {
+            confidence: 1,
+            method: 'manual',
+            createdBy: { type: 'user' },
+            pinned: true,
+          });
+        }
+        const incoming = await account(tx, github, 'github', 'grace', run, 'grace@acme.io');
+        return { memberId: anchor.memberId, incoming: incoming.id, anchorId: anchor.id };
+      });
+      await t.db.tenant(ws, (tx) =>
+        addIdentityFragment(tx, { memberId, source: 'manual', field: 'title', value: 'Staff' }),
+      );
+      await t.db.tenant(ws, async (tx) => {
+        await rebuildKeys(tx, 'all');
+        await refreshKeyCounts(tx);
+      });
+      const report = await t.db.tenant(ws, (tx) =>
+        matchIdentities(tx, scope === 'all' ? 'all' : [incoming]),
+      );
+      expect(report.links.total).toBe(1);
+      expect(report.links.forcedToReview).toBe(0);
+      await t.db.tenant(ws, async (tx) => {
+        const rows = await tx
+          .select({ id: schema.identities.id, memberId: schema.identities.memberId })
+          .from(schema.identities);
+        const memberOf = (id: string) => rows.find((row) => row.id === id)?.memberId;
+        // One person: the incoming account joined the seven (whichever member id survived).
+        expect(memberOf(incoming)).toBe(memberOf(anchorId));
+        // Provenance stays linked in storage but is hidden from the account list.
+        expect(rows.filter((row) => row.memberId === memberOf(anchorId))).toHaveLength(9);
+        const member = await getMember(tx, memberOf(anchorId) as string);
+        expect(member.identityCount).toBe(8);
+        expect(member.identities).toHaveLength(8);
+      });
+    },
+  );
+});

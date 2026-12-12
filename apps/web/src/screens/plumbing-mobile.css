@@ -1,0 +1,103 @@
+/* PR 5's settings sections and existing delivery cards. Desktop is untouched. */
+@media (max-width: 767px) {
+  .source-picker-card,
+  .source-picker-card:hover {
+    box-shadow: none;
+  }
+  .settings-layout:has(.plumbing-settings-page) {
+    padding: 12px 16px 24px;
+  }
+  .settings-layout:has(.plumbing-settings-page) > .settings-nav,
+  main:has(.plumbing-settings-page) > header {
+    display: none;
+  }
+  .routing-phone-row.routing-slack-grid {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 12px;
+    align-items: start;
+    padding: 16px;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-sheet);
+  }
+  .routing-phone-row > :first-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .routing-phone-row > :nth-child(2) {
+    grid-column: 1;
+    grid-row: 1 / 3;
+  }
+  .routing-phone-row.routing-slack-grid > :last-child {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .routing-phone-row .routing-destination,
+  .routing-phone-row .routing-deliveries,
+  .routing-phone-row .routing-last {
+    display: none;
+  }
+  .plumbing-destination-rows [role="switch"][aria-checked="false"] > span {
+    display: none;
+  }
+  /* DeliveryCard is shared with Sinks. Scope its compact presentation to this
+     list, retaining its name link, status, toggle, menu and mounted dialogs. */
+  .plumbing-destination-rows > div {
+    gap: 4px;
+    min-height: var(--spacing-need-m);
+    border: 0;
+    border-bottom: 1px solid var(--color-rule);
+    border-radius: 0;
+    padding: 12px 0;
+  }
+  .plumbing-destination-rows > div > div:first-child {
+    align-items: center;
+  }
+  .plumbing-destination-rows > div > div:first-child > div:first-child {
+    flex: 1;
+  }
+  .plumbing-destination-rows > div > div:first-child > div:first-child > span,
+  .plumbing-destination-rows > div > div:nth-child(3),
+  .plumbing-destination-rows > div > [role="img"],
+  .plumbing-destination-rows > div > [role="img"] + div {
+    display: none;
+  }
+  .plumbing-destination-rows > div > div:nth-child(2) {
+    padding-right: 72px;
+  }
+  .plumbing-destination-rows > div:has([role="switch"]) {
+    padding-left: 20px;
+  }
+  .plumbing-destination-rows > div > div:nth-child(2) > span:first-child {
+    position: absolute;
+    left: 0;
+    top: 20px;
+    padding: 0;
+    border: 0;
+    font-size: 0;
+  }
+  .plumbing-destination-rows [role="switch"][aria-checked="false"] {
+    width: auto;
+    border: 0;
+    background: transparent;
+    color: var(--color-accent-text);
+  }
+  .plumbing-destination-rows [role="switch"][aria-checked="false"]::after {
+    content: "Turn on";
+    font-size: var(--text-row);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .plumbing-destination-rows [role="switch"][aria-checked="true"] {
+    display: none;
+  }
+  .plumbing-destination-rows
+    > div:has([role="switch"][aria-checked="true"])
+    > div:first-child
+    a::after {
+    content: "›";
+    position: absolute;
+    right: 40px;
+    top: 14px;
+    color: var(--color-muted);
+  }
+}

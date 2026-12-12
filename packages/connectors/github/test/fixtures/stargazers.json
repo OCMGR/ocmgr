@@ -1,0 +1,32 @@
+[
+  {
+    "starred_at": "2026-01-05T10:00:00Z",
+    "user": {
+      "id": 1001,
+      "login": "alice",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1001?v=4",
+      "html_url": "https://github.com/alice",
+      "type": "User"
+    }
+  },
+  {
+    "starred_at": "2026-02-06T11:00:00Z",
+    "user": {
+      "id": 1002,
+      "login": "bob",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1002?v=4",
+      "html_url": "https://github.com/bob",
+      "type": "User"
+    }
+  },
+  {
+    "starred_at": "2026-03-07T12:00:00Z",
+    "user": {
+      "id": 49699333,
+      "login": "dependabot[bot]",
+      "avatar_url": "https://avatars.githubusercontent.com/in/29110?v=4",
+      "html_url": "https://github.com/apps/dependabot",
+      "type": "Bot"
+    }
+  }
+]

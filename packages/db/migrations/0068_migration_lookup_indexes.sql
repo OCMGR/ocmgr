@@ -1,0 +1,5 @@
+CREATE INDEX "migration_aliases_lookup_idx" ON "migration_aliases" USING btree ("workspace_id","alias_key","record_id");--> statement-breakpoint
+CREATE INDEX "migration_aliases_record_idx" ON "migration_aliases" USING btree ("workspace_id","record_id");--> statement-breakpoint
+CREATE INDEX "migration_records_erased_key_idx" ON "migration_records" USING btree ("workspace_id","connection_id","external_key") WHERE redacted_at is not null;--> statement-breakpoint
+CREATE INDEX "migration_records_activity_origin_idx" ON "migration_records" USING btree ("workspace_id","run_id",(data->>'provider'),(data->>'sourceEventId')) WHERE dataset = 'activities';--> statement-breakpoint
+CREATE INDEX "migration_records_org_domain_idx" ON "migration_records" USING btree ("workspace_id",(data->>'domain')) WHERE dataset = 'organizations' and redacted_at is null;

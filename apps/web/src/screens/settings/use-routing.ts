@@ -1,0 +1,357 @@
+import { useSearch } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
+import type { Connection, RoutingRule } from '../../api/client.js';
+import {
+  useCreateRoutingRule,
+  useDeleteRoutingRule,
+  useDiscoveredTargets,
+  useRoutingRules,
+  useSendRoutingTest,
+  useUpdateRoutingRule,
+} from '../../api/queries.js';
+import { useSegments } from '../../api/segments.js';
+import { useSession } from '../../api/session.js';
+import { defaultRoutingSource } from '../../lib/routing-sources.js';
+import { useToast } from '../../ui/Toast.js';
+
+/** What a rule fires on: a source's activity, or somebody entering or leaving a segment. */
+export type Trigger = 'activity' | 'segment';
+
+/** The removable clauses under ONLY IF. */
+export type ConditionKey = 'activityTag' | 'actorTag' | 'member' | 'tone';
+
+/**
+ * The rule being written, as the sheet holds it.
+ *
+ * Tags stay as separate values: commas and whitespace can be part of a name.
+ * Event types and tones use comma-joined text for the fixed-vocabulary selects.
+ */
+export interface Draft {
+  /** Empty means "use the generated name". */
+  name: string;
+  trigger: Trigger;
+  source: string;
+  eventType: string;
+  tone: string;
+  activityTag: string[];
+  actorTag: string[];
+  member: string;
+  segment: string;
+  notTeam: boolean;
+  organisationTags: string[];
+  replyHours: string;
+  dmMe: boolean;
+  /*
+   * Which arm of the destination. A channel and a person are refused for
+   * different reasons — `chat:write` against `im:write` — so the kind is kept
+   * explicitly rather than guessed from the id.
+   */
+  destinationKind: 'channel' | 'user';
+  channel: string;
+  connectionId: string;
+}
+
+export type Sheet = null | { mode: 'create' } | { mode: 'edit'; rule: RoutingRule };
+
+const blank = (): Draft => ({
+  name: '',
+  trigger: 'activity',
+  source: 'github',
+  eventType: '',
+  tone: '',
+  activityTag: [],
+  actorTag: [],
+  member: '',
+  segment: '',
+  notTeam: true,
+  organisationTags: [],
+  replyHours: '',
+  dmMe: false,
+  destinationKind: 'channel',
+  channel: '',
+  connectionId: '',
+});
+
+const useSettingsSearch = () => useSearch({ from: '/settings' });
+type Search = ReturnType<typeof useSettingsSearch>;
+
+/**
+ * The draft the Activity feed hands over: its filters, and whether it was
+ * showing the team. Read from the URL rather than from a store, so the hand-off
+ * is a link somebody can send to whoever holds the Slack connection.
+ */
+function fromSearch(search: Search): Draft {
+  return {
+    ...blank(),
+    trigger: search.segment ? 'segment' : 'activity',
+    source: search.source ?? (search.segment || search.member ? '' : 'github'),
+    eventType: search.type ?? '',
+    tone: search.tone ?? '',
+    activityTag: search.tag === undefined ? [] : [search.tag],
+    actorTag: search.actor_tag === undefined ? [] : [search.actor_tag],
+    member: search.member ?? '',
+    segment: search.segment ?? '',
+    notTeam: search.team !== true,
+  };
+}
+
+function fromRule(rule: RoutingRule): Draft {
+  const d = rule.destination;
+  return {
+    name: rule.name,
+    organisationTags: [...(rule.filter.organisation_tags ?? [])],
+    replyHours: rule.filter.needs_reply ? String(rule.filter.needs_reply.after_hours) : '',
+    dmMe: false,
+    trigger:
+      rule.segment !== undefined || rule.filter.segment !== undefined ? 'segment' : 'activity',
+    source: rule.source ?? '',
+    eventType: rule.eventTypes.filter((t) => !t.startsWith('segment.')).join(','),
+    tone: (rule.filter.tone ?? []).join(','),
+    activityTag: [...(rule.filter.activity_tags ?? [])],
+    actorTag: [...(rule.filter.tags ?? [])],
+    member: rule.filter.member ?? '',
+    segment: rule.segment?.id ?? rule.filter.segment ?? '',
+    notTeam: rule.filter.not_team !== false,
+    destinationKind: d.kind,
+    channel: (d.kind === 'user' ? d.userId : d.channelId) ?? '',
+    connectionId: d.connectionId,
+  };
+}
+
+const conditionsIn = (d: Draft): ConditionKey[] =>
+  (['activityTag', 'actorTag', 'member', 'tone'] as const).filter((k) => d[k].length > 0);
+
+/** `a,b` → `['a', 'b']`; blank → nothing. */
+export const list = (value: string): string[] =>
+  value
+    .split(',')
+    .map((v) => v.trim())
+    .filter((v) => v !== '');
+
+export function useRoutingSettings({
+  isOwner,
+  connections,
+}: {
+  isOwner: boolean;
+  connections: Connection[];
+}) {
+  const search = useSettingsSearch();
+  const session = useSession();
+  const rules = useRoutingRules(isOwner);
+  const create = useCreateRoutingRule();
+  const update = useUpdateRoutingRule();
+  const remove = useDeleteRoutingRule();
+  const test = useSendRoutingTest();
+  const toast = useToast();
+  // `?rule=new` is the hand-off: the sheet arrives open, already filled in.
+  const [sheet, setSheet] = useState<Sheet>(search.rule === 'new' ? { mode: 'create' } : null);
+  const [draft, setDraft] = useState<Draft>(() => fromSearch(search));
+  // A clause added from "+ Add condition" shows before it holds a value.
+  const [added, setAdded] = useState<ConditionKey[]>(() => conditionsIn(fromSearch(search)));
+  // Only the first sheet carries the hand-off; a later "New rule" starts blank.
+  const [handedOff, setHandedOff] = useState(search.rule === 'new');
+  /*
+   * Whether the draft's source is the form's placeholder rather than a choice
+   * somebody (or a hand-off) made. Until the connections load it is GitHub;
+   * once they do, it becomes the workspace's own busiest source, so a rule
+   * never starts on a source this workspace does not have.
+   */
+  const [sourceDefaulted, setSourceDefaulted] = useState(
+    () => search.source === undefined && !search.segment && !search.member,
+  );
+  const defaultSource = defaultRoutingSource(connections);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [archiving, setArchiving] = useState<RoutingRule | null>(null);
+  const segments = useSegments(undefined, isOwner);
+
+  useEffect(() => {
+    if (!sourceDefaulted || connections.length === 0) return;
+    setDraft((d) =>
+      d.trigger === 'activity' && d.source !== defaultSource ? { ...d, source: defaultSource } : d,
+    );
+  }, [sourceDefaulted, connections.length, defaultSource]);
+
+  const set = (patch: Partial<Draft>) => {
+    if (patch.source !== undefined) setSourceDefaulted(false);
+    setDraft((d) => ({
+      ...d,
+      ...(patch.channel !== undefined ? { dmMe: false } : {}),
+      ...patch,
+      ...(patch.trigger === 'segment' ? { organisationTags: [], replyHours: '' } : {}),
+    }));
+  };
+
+  const openCreate = (preset: Partial<Draft> = {}) => {
+    const next = { ...blank(), source: defaultSource, ...preset };
+    setSourceDefaulted(preset.source === undefined);
+    setDraft(next);
+    setAdded([]);
+    setFailure(null);
+    setHandedOff(false);
+    setSheet({ mode: 'create' });
+  };
+  const openEdit = (rule: RoutingRule) => {
+    const next = fromRule(rule);
+    setSourceDefaulted(false);
+    setDraft(next);
+    setAdded(conditionsIn(next));
+    setFailure(null);
+    setHandedOff(false);
+    setSheet({ mode: 'edit', rule });
+  };
+  const close = () => {
+    setSheet(null);
+    setFailure(null);
+    setHandedOff(false);
+    setDraft(blank());
+    setAdded([]);
+  };
+
+  const shownConditions = (['activityTag', 'actorTag', 'member', 'tone'] as const).filter(
+    (k) => draft[k].length > 0 || added.includes(k),
+  );
+  const addCondition = (key: ConditionKey) => setAdded((a) => (a.includes(key) ? a : [...a, key]));
+  const removeCondition = (key: ConditionKey) => {
+    setAdded((a) => a.filter((k) => k !== key));
+    set({ [key]: key === 'activityTag' || key === 'actorTag' ? [] : '' } as Partial<Draft>);
+  };
+
+  // Only the Web API connector can post. The export importer is a ZIP path.
+  const destinations = connections.filter(
+    (c) => c.kind === 'slack' && c.connector !== 'slack-export',
+  );
+  const chosen = draft.connectionId === '' ? destinations[0]?.id : draft.connectionId;
+  /*
+   * The channels and people, from the connection's own `discover`. It can
+   * fail — a token with no `channels:read`, a Slack having a moment — and the
+   * picker then falls back to an id typed by hand rather than blocking the
+   * form on somebody else's API. People are the customer's own team only:
+   * `discover` has already left out everybody a rule may not direct-message.
+   */
+  const targets = useDiscoveredTargets(chosen);
+  const channels = (targets.data?.targets ?? []).filter(
+    (t) => t.kind === 'channel' && t.selectable,
+  );
+  const people = (targets.data?.targets ?? []).filter((t) => t.kind === 'user' && t.selectable);
+  const options = draft.destinationKind === 'user' ? people : channels;
+  const chosenOption = options.find((t) => t.id === draft.channel.trim());
+
+  const segmentList = segments.data?.segments ?? [];
+  const segmentName = (id: string) => segmentList.find((s) => s.id === id)?.name;
+
+  const isSegment = draft.trigger === 'segment';
+  // Segment rules watch arrivals and departures, and take no source clause.
+  const incompatible =
+    isSegment &&
+    Boolean(
+      // A condition chip on a segment rule is a conflict even before it holds
+      // a value, so an empty clause must block saving too.
+      shownConditions.some((key) => key !== 'actorTag') ||
+        draft.source ||
+        (draft.eventType && !draft.eventType.startsWith('segment.')) ||
+        draft.tone ||
+        draft.activityTag.some((tag) => tag !== '') ||
+        draft.member ||
+        draft.organisationTags.some((tag) => tag.trim() !== '') ||
+        draft.replyHours,
+    );
+  // "Any source" is a member rule or a segment rule; with neither, the server
+  // refuses the rule (RoutingTriggerError), so the form says so first.
+  const triggerless = isSegment
+    ? draft.segment === ''
+    : !draft.source &&
+      !draft.member &&
+      !draft.organisationTags.some((tag) => tag.trim() !== '') &&
+      !draft.replyHours;
+
+  const filter = (): NonNullable<RoutingRule['filter']> => {
+    // An edit replaces the filter whole, so the clauses this form does not
+    // show (repositories, channels, categories, first-timers) are carried over.
+    const kept =
+      sheet?.mode === 'edit'
+        ? (({
+            tone,
+            activity_tags,
+            tags,
+            member,
+            segment,
+            not_team,
+            organisation_tags,
+            needs_reply,
+            ...rest
+          }) => rest)(sheet.rule.filter)
+        : {};
+    return {
+      ...kept,
+      not_team: draft.notTeam,
+      ...(draft.organisationTags.length
+        ? { organisation_tags: draft.organisationTags.filter((tag) => tag.trim() !== '') }
+        : {}),
+      ...(draft.replyHours ? { needs_reply: { after_hours: Number(draft.replyHours) } } : {}),
+      ...(list(draft.tone).length > 0
+        ? { tone: list(draft.tone) as NonNullable<RoutingRule['filter']['tone']> }
+        : {}),
+      ...(draft.activityTag.some((tag) => tag !== '')
+        ? { activity_tags: draft.activityTag.filter((tag) => tag !== '') }
+        : {}),
+      ...(draft.actorTag.some((tag) => tag !== '')
+        ? { tags: draft.actorTag.filter((tag) => tag !== '') }
+        : {}),
+      ...(draft.member ? { member: draft.member } : {}),
+      ...(isSegment && draft.segment ? { segment: draft.segment } : {}),
+    };
+  };
+  const eventTypes = (): string[] => {
+    if (isSegment) {
+      // A segment rule made elsewhere may watch only one direction; keep it.
+      const held =
+        sheet?.mode === 'edit' ? sheet.rule.eventTypes.filter((t) => t.startsWith('segment.')) : [];
+      return held.length > 0
+        ? held
+        : draft.eventType
+          ? list(draft.eventType)
+          : ['segment.entered', 'segment.left'];
+    }
+    return list(draft.eventType);
+  };
+
+  return {
+    search,
+    session,
+    connections,
+    defaultSource,
+    sheet,
+    handedOff,
+    openCreate,
+    openEdit,
+    close,
+    draft,
+    set,
+    shownConditions,
+    addCondition,
+    removeCondition,
+    rules,
+    create,
+    update,
+    remove,
+    test,
+    toast,
+    failure,
+    setFailure,
+    archiving,
+    setArchiving,
+    destinations,
+    chosen,
+    channels,
+    people,
+    targets,
+    options,
+    chosenOption,
+    segmentList,
+    segmentName,
+    incompatible,
+    triggerless,
+    filter,
+    eventTypes,
+  };
+}

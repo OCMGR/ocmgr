@@ -1,0 +1,20 @@
+{
+  "name": "ocmgr-piece-install",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "ocmgr-piece-install",
+      "version": "1.0.0",
+      "dependencies": {
+        "@activepieces/piece-snowflake": "0.3.5"
+      }
+    },
+    "node_modules/@activepieces/piece-snowflake": {
+      "version": "0.3.5",
+      "resolved": "https://registry.npmjs.org/@activepieces/piece-snowflake/-/piece-snowflake-0.3.5.tgz",
+      "integrity": "sha512-diaSpNzJB9qY5QANW8qBSdvVZHGAiIMlwQl4rgMY8i4BvS47c8a7xv80G1FGWOyaDRBrtZE6qdvWrxH36Mz/hQ=="
+    }
+  }
+}

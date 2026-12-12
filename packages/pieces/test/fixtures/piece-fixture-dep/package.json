@@ -1,0 +1,9 @@
+{
+  "name": "ocmgr-fixture-dep",
+  "version": "1.0.0",
+  "main": "index.cjs",
+  "license": "MIT",
+  "scripts": {
+    "postinstall": "node -e \"require('fs').writeFileSync('dep-postinstall-ran','bad')\""
+  }
+}

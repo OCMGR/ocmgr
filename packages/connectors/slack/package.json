@@ -1,0 +1,36 @@
+{
+  "name": "@ocmgr/connector-slack",
+  "version": "0.0.0",
+  "description": "Slack connector for ocmgr. Phase 0: export-ZIP importer (users.json, channels.json, per-channel day files) with no message text stored by default.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./signature": {
+      "types": "./dist/signature.d.ts",
+      "default": "./dist/signature.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/telemetry": "workspace:*",
+    "@ocmgr/egress": "workspace:*",
+    "node-stream-zip": "1.16.0",
+    "zod": "4.6.6",
+    "@ocmgr/connector-tightknit": "workspace:*"
+  },
+  "devDependencies": {}
+}

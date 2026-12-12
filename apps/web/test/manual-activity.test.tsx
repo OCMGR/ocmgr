@@ -1,0 +1,50 @@
+import { screen, waitFor } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { beforeEach, expect, it } from 'vitest';
+import { mountAt } from './render.js';
+import { reset, server } from './server.js';
+
+beforeEach(() => reset());
+// The route binds the whole body as `payload`; wrapping it in `{payload}`
+// would introduce an unknown key that the manual schema refuses.
+it('pushes manual metadata without requiring admin connection creation', async () => {
+  let created = 0;
+  const pushes: Record<string, unknown>[] = [];
+  server.use(
+    http.post('/v1/connections', () => {
+      created++;
+      return HttpResponse.json({ error: { code: 'FORBIDDEN' } }, { status: 403 });
+    }),
+    http.post('/v1/sources/manual/push', async ({ request }) => {
+      pushes.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json({ inbound_event_id: 'receipt', duplicate: false });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1?tab=activity');
+  for (const title of ['Meetup talk', 'Office hours']) {
+    await user.click(await screen.findByRole('button', { name: '+ Add activity' }));
+    // The type starts empty, with "talk" as a hint, not a value.
+    expect(screen.getByLabelText('Activity type')).toHaveValue('');
+    expect(screen.getByLabelText('Activity type')).toHaveAttribute('placeholder', 'talk');
+    await user.type(screen.getByLabelText('Activity title'), title);
+    expect(screen.getByRole('button', { name: 'Add activity' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Activity type'), 'talk');
+    await user.click(screen.getByRole('button', { name: 'Add activity' }));
+    await screen.findByRole('status');
+    await waitFor(() => expect(pushes.at(-1)?.title).toBe(title));
+  }
+  expect(created).toBe(0);
+  expect(pushes).toHaveLength(2);
+  expect(pushes[0]).toMatchObject({
+    member_id: 'mem-1',
+    type: 'talk',
+    title: 'Meetup talk',
+  });
+  expect(Object.keys(pushes[0] ?? {}).sort()).toEqual([
+    'id',
+    'member_id',
+    'occurred_at',
+    'title',
+    'type',
+  ]);
+});

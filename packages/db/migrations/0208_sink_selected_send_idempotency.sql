@@ -1,0 +1,2 @@
+ALTER TABLE "sink_deliveries" ADD COLUMN "idempotency_key" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "sink_deliveries_sink_subject_idempotency_key" ON "sink_deliveries" USING btree ("sink_id",coalesce("member_id", "organisation_id"),"idempotency_key");

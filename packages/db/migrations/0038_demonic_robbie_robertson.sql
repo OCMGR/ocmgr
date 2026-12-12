@@ -1,0 +1,1 @@
+ALTER TABLE "workspace_settings" ADD COLUMN "plan_synced_at" timestamp with time zone;

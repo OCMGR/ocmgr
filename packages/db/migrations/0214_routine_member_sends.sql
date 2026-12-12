@@ -1,0 +1,2 @@
+ALTER TABLE "routine_deliveries" ADD COLUMN "member_id" uuid;--> statement-breakpoint
+CREATE INDEX "routine_deliveries_member_idx" ON "routine_deliveries" USING btree ("workspace_id","destination_id","member_id","created_at") WHERE "routine_deliveries"."member_id" is not null;

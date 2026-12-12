@@ -1,0 +1,479 @@
+@import "@ocmgr/brand/tokens.css";
+
+.screen {
+  --font-sans: "Inter Tight Variable", "Inter Tight", system-ui, sans-serif;
+  --color-muted: var(--brand-muted);
+  --color-rule: var(--brand-rule);
+  --color-ground: var(--brand-ground);
+  --color-ink: var(--brand-ink);
+  --color-wash: var(--brand-wash);
+  --color-accent: var(--brand-accent);
+  --color-on-accent: var(--brand-ink);
+  --text-base: 15px;
+  --text-base--line-height: 24px;
+  --text-fine: 14px;
+  --text-fine--line-height: 22px;
+  display: flex;
+  min-height: 100vh;
+  width: 100%;
+  background: var(--brand-ground);
+  color: var(--brand-ink);
+  color-scheme: light;
+  font-family: var(--font-sans);
+}
+.screen :focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 3px;
+}
+.screen button,
+.screen input {
+  font-family: inherit;
+}
+.screen button {
+  cursor: pointer;
+  border-radius: 999px;
+}
+.screen button:disabled,
+.screen input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.rail {
+  display: flex;
+  flex: 0 0 var(--brand-rail-width);
+  flex-direction: column;
+  gap: 40px;
+  padding: var(--brand-top) 24px;
+  background: var(--brand-menu);
+}
+.wordmark {
+  display: flex;
+  gap: var(--brand-ocmgr-gap);
+  width: max-content;
+  border-radius: var(--brand-ocmgr-radius);
+}
+.wordmark span[aria-hidden="true"] {
+  display: grid;
+  place-items: center;
+  width: var(--brand-ocmgr-tile);
+  height: var(--brand-ocmgr-tile);
+  border-radius: var(--brand-ocmgr-radius);
+  background: var(--brand-ink);
+  color: var(--brand-ground);
+  font:
+    800 var(--brand-ocmgr-letter) / var(--brand-ocmgr-tile) "Parkinsans Variable",
+    sans-serif;
+}
+.nav {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.nav a {
+  padding: 8px 12px;
+  border-radius: 999px;
+  color: var(--brand-ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.nav a:hover {
+  background: var(--brand-ground);
+}
+.main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  background: var(--brand-ground);
+}
+.centre {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  padding: var(--brand-top) 24px 56px 120px;
+}
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  width: var(--brand-column-width);
+  max-width: 100%;
+  min-width: 0;
+}
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.datum {
+  display: flex;
+  gap: var(--brand-datum-gap);
+  margin-bottom: 4px;
+}
+.datum span {
+  display: grid;
+  place-items: center;
+  width: var(--brand-datum-tile);
+  height: var(--brand-datum-tile);
+  border-radius: var(--brand-datum-radius);
+  background: var(--brand-accent);
+  color: var(--brand-ground);
+  font:
+    800 var(--brand-datum-letter) / var(--brand-datum-tile) "Parkinsans Variable",
+    sans-serif;
+}
+.heading h1 {
+  color: var(--brand-ink);
+  font-size: 40px;
+  font-weight: 500;
+  line-height: 44px;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.heading p {
+  color: var(--brand-muted);
+  font-size: 18px;
+  line-height: 28px;
+}
+.heading .host {
+  font: 13px / 20px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.form label {
+  color: var(--brand-muted);
+  font-size: 15px;
+  line-height: 20px;
+}
+.emailBar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.emailBar input,
+.factorArea input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  height: var(--brand-control-height);
+  border: 0;
+  border-radius: 999px;
+  background: var(--brand-wash);
+  padding: 0 22px;
+  color: var(--brand-ink);
+  font-size: 17px;
+  line-height: 24px;
+}
+.emailBar input::placeholder {
+  color: var(--brand-muted);
+  opacity: 1;
+}
+.submit,
+.factorArea button[type="submit"],
+.factorArea .factorPrimary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--brand-control-height);
+  border: 0;
+  border-radius: 999px;
+  background: var(--brand-accent);
+  padding: 16px 22px;
+  color: var(--brand-ink);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 24px;
+  white-space: normal;
+}
+.submitLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.providers {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--brand-muted);
+  font: 12px / 16px var(--font-mono);
+  text-transform: lowercase;
+}
+.divider span {
+  flex: 1;
+  height: 1px;
+  background: var(--brand-rule);
+}
+.providerButtons {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.providerButtons button,
+.provider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--brand-control-height);
+  border: 0;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px var(--brand-ink);
+  background: var(--brand-ground);
+  padding: 8px;
+  color: var(--brand-ink);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  text-align: left;
+}
+/* No icon: line the label up with the email field's 22px text inset. */
+.providerButtons button.textOnlyProvider {
+  padding-inline: 22px;
+}
+.providerIcon,
+.ssoTile {
+  display: grid;
+  flex: 0 0 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--brand-wash);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+.providerIcon svg {
+  width: 20px;
+  height: 20px;
+}
+.finePrint {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--brand-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+.finePrint a,
+.finePrint button {
+  color: var(--brand-ink);
+  text-decoration: underline;
+}
+.panel {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border: 1px solid var(--brand-rule);
+  border-radius: 16px;
+  padding: 20px;
+  font-size: 15px;
+  line-height: 22px;
+}
+.sentDetails {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.sentPanel .sentDetails {
+  gap: 24px;
+  font-size: 18px;
+  line-height: 28px;
+}
+.reset {
+  color: var(--brand-ink);
+  font-size: 15px;
+  line-height: 22px;
+  text-decoration: underline;
+}
+.sentPanel .reset,
+.factorArea .secondary {
+  min-height: var(--brand-control-height);
+  border: 0;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px var(--brand-ink);
+  background: var(--brand-ground);
+  padding: 16px 24px;
+  color: var(--brand-ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 24px;
+  text-decoration: none;
+}
+.disabled {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.disabled p + p {
+  color: var(--brand-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+.disabled code {
+  color: var(--brand-ink);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.error,
+.factorArea [role="alert"] {
+  color: var(--brand-accent-text);
+  font-size: 14px;
+  line-height: 22px;
+}
+.footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  padding: 24px 24px 24px 120px;
+  color: var(--brand-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+.mark {
+  font-weight: 500;
+}
+.footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.footer nav a:hover {
+  color: var(--brand-ink);
+  text-decoration: underline;
+}
+.form .finePrint {
+  display: block;
+}
+/* The confirmed address and Change remain one row even on a phone. */
+.emailBar.ssoEmailBar {
+  flex-direction: row;
+  align-items: center;
+  min-height: var(--brand-control-height);
+  border-radius: 999px;
+  background: var(--brand-wash);
+  padding: 0 22px;
+}
+.ssoEmailBar input {
+  flex: 1;
+  width: 0;
+  padding: 0;
+}
+.ssoEmailBar .reset {
+  flex-shrink: 0;
+}
+.ssoNote {
+  color: var(--brand-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+.factorArea {
+  font-size: 15px;
+  line-height: 24px;
+}
+.factorArea input[type="checkbox"] {
+  accent-color: var(--brand-accent);
+}
+.factorArea button:not([type="submit"]):not(.factorPrimary) {
+  color: var(--brand-ink);
+  border-color: var(--brand-ink);
+  font-size: 15px;
+}
+.factorArea button[class~="border"] {
+  border: 0;
+  box-shadow: inset 0 0 0 1.5px var(--brand-ink);
+}
+/* Scope these overrides to sign-in: the same fields also live in Account. */
+.factorArea .codeInputs {
+  gap: 8px;
+}
+.factorArea .codeInputs input {
+  flex: 0 1 56px;
+  width: 56px;
+  max-width: 56px;
+  height: 64px;
+  margin: 0;
+  border-radius: 16px;
+  padding: 0;
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 32px;
+}
+.factorArea .codeInputs input:focus {
+  box-shadow: inset 0 0 0 2px var(--brand-ink);
+}
+@media (max-width: 760px) {
+  .screen {
+    flex-direction: column;
+  }
+  .rail {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px;
+  }
+  .wordmark span[aria-hidden="true"] {
+    width: var(--brand-ocmgr-tile);
+    height: var(--brand-ocmgr-tile);
+    font-size: var(--brand-ocmgr-letter);
+    line-height: var(--brand-ocmgr-tile);
+  }
+  .nav .homeLink {
+    display: none;
+  }
+  .nav .docsLink {
+    background: var(--brand-ground);
+    padding: 7px 15px;
+    white-space: nowrap;
+  }
+  .centre {
+    padding: 40px 24px;
+  }
+  .datum {
+    gap: var(--brand-datum-gap);
+    margin-bottom: 0;
+  }
+  .datum span {
+    width: var(--brand-datum-tile);
+    height: var(--brand-datum-tile);
+    border-radius: var(--brand-datum-radius);
+    font-size: var(--brand-datum-letter);
+    line-height: var(--brand-datum-tile);
+  }
+  .heading h1 {
+    font-size: 32px;
+    line-height: 36px;
+  }
+  .factorArea .codeInputs {
+    gap: 7px;
+  }
+  .factorArea .codeInputs input {
+    flex-basis: 48px;
+    width: 48px;
+    max-width: 48px;
+    height: 58px;
+    font-size: 26px;
+  }
+  .factorArea .secondary {
+    width: 100%;
+  }
+  .footer {
+    padding: 24px;
+  }
+}

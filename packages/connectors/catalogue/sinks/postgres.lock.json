@@ -1,0 +1,32 @@
+{
+  "name": "ocmgr-piece-install",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "ocmgr-piece-install",
+      "version": "1.0.0",
+      "dependencies": {
+        "@activepieces/piece-postgres": "0.3.1"
+      }
+    },
+    "node_modules/@activepieces/piece-postgres": {
+      "version": "0.3.1",
+      "resolved": "https://registry.npmjs.org/@activepieces/piece-postgres/-/piece-postgres-0.3.1.tgz",
+      "integrity": "sha512-7aEGFA5WP8clpBzSBmstta8qU5C5s5N0RYlw7a72pGbxmfV4ZG8siIhwY97cA3YUkCECVm5taU2ZhhenyeoNpg==",
+      "dependencies": {
+        "pg-format": "1.0.4"
+      }
+    },
+    "node_modules/pg-format": {
+      "version": "1.0.4",
+      "resolved": "https://registry.npmjs.org/pg-format/-/pg-format-1.0.4.tgz",
+      "integrity": "sha512-YyKEF78pEA6wwTAqOUaHIN/rWpfzzIuMh9KdAhc3rSLQ/7zkRFcCgYBAEGatDstLyZw4g0s9SNICmaTGnBVeyw==",
+      "license": "MIT",
+      "engines": {
+        "node": ">=4.0"
+      }
+    }
+  }
+}

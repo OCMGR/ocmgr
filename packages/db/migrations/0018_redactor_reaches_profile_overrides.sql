@@ -1,0 +1,28 @@
+-- Erasure reached the observations and stopped one table short (ADR 0016).
+--
+-- `profile_overrides` is a member-level row holding a `field` from the same
+-- `observation_field` enum and a human-typed `value` — a person's name, their
+-- email, their company. `redactMember()` never touched it, so after an erasure
+-- the name was still sitting there in clear.
+--
+-- Worse than sitting there: `recomputeProfiles()` reads active overrides and
+-- feeds them to `buildProfile`, so the next `ocmgr profiles rebuild` wrote
+-- the erased name straight back into `member_profiles.attrs` — and into the
+-- `search` tsvector generated from it, which is what `members search` reads.
+-- The erasure un-did itself on a schedule.
+--
+-- The redactor gets the two columns that make it final, and no more:
+--
+--  * `value`, because that is the personal data. It is NOT NULL, so it is
+--    emptied rather than nulled; the row, its field, its actor and its
+--    timestamp stay, which is the same "null the values, keep the structure"
+--    trade every other table in this path makes.
+--  * `removed_at`, because an override with an empty value must also stop
+--    winning survivorship. The app role already has `removed_at` and nothing
+--    else here (0005: "always pinned, always wins; retired with removed_at"),
+--    and widening *its* grant to `value` would let ordinary code rewrite an
+--    override in place, which is the thing 0005 revoked.
+--
+-- The redactor still holds DELETE on nothing at all, which
+-- `migrations.test.ts` asserts.
+GRANT UPDATE ("value", "removed_at") ON "profile_overrides" TO ocmgr_redactor;

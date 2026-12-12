@@ -1,0 +1,247 @@
+# S3 organisations JSONL (ADR 0031).
+#
+# The organisations table beside the members one. A warehouse customer wants
+# both: `ocmgr_members` to join people to activity, and this to answer "which
+# companies is our community at, and how much of it" in one query rather than a
+# group-by over email domains somebody has to maintain.
+#
+# THE KEY IS THE ORGANISATION ID. Not the domain and not the name — an
+# organisation here is *derived*, and a derivation that changed its mind about
+# which domain was canonical would re-point rows a reader has already joined
+# to. `domain` is a column like any other.
+#
+# NO REDACT, AND NO MERGE. An organisation is not a person, so there is no
+# `organisation.redacted` and no `organisation.merged`; the loader refuses
+# either on an organisation mapping. Erasure reaches these rows through the
+# people they were derived from — a company nobody is left at stops being
+# derived, which is `dissolve`.
+#
+# `dissolve` IS A TOMBSTONE THAT KEEPS ITS KEY. It writes the same row with
+# `members` at 0 and the engine's `dissolved` column true, and it does **not**
+# blank the key: a row keyed on the organisation id with the key cleared is a
+# row nothing can address or update again, which is the one thing worse than a
+# stale row. `dissolved` rather than `redacted` beside it, because a company
+# never asked to be forgotten — it stopped being derived, and telling a reader
+# an erasure had happened would be a legal claim rather than a fact about a
+# domain going quiet. An organisation that had at most one person in the
+# community when it was last sent also has `organisation_key`, `name`, `domain`
+# and `github_login` nulled, because a vanity domain is that person's (ADR
+# 0031's second 2026-10-27 amendment).
+#
+# NO PIN OF ITS OWN. `sinks/s3.yaml` carries the digest, the licence
+# review, the auth type and the connection's own props for `@activepieces/piece-amazon-s3`, and one
+# installed copy of that piece serves both mappings. One connection kind per
+# package (`piece:amazon-s3`), one pin per package.
+id: s3-organisations
+version: 1
+subject: organisation
+title: S3 organisations JSONL
+description: >-
+  One gzipped JSON line per derived organisation, partitioned by sink and
+  day. Take the largest delivery_sequence per organisation_id; a dissolution
+  arrives as a line with members 0 and dissolved true.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-amazon-s3'
+  version: 0.7.0
+  lockfile: sinks/amazon-s3.lock.json
+  kind: warehouse
+  key_property: organisation_id
+  topics:
+    - organisation.created
+    - organisation.updated
+    - organisation.dissolved
+
+  key_property_hint: >-
+    Nothing to create: each delivery writes its own private object under
+    <prefix>/sink=<sink-id>/dt=YYYY-MM-DD/<delivery-id>.jsonl.gz. Select the
+    largest delivery_sequence per organisation_id, and drop organisations whose
+    latest line carries dissolved: true from whatever you materialise.
+
+  actions:
+    # `path` is not an HTTP path — this piece has no HTTP surface. `line` is the
+    # mapped row; the adapter writes one gzipped JSON line per durable delivery
+    # object. See `s3.yaml`'s header.
+    upsert:
+      action: upload-file
+      path: /
+      body:
+        line: '{fields}'
+
+    dissolve:
+      action: upload-file
+      path: /
+      body:
+        line: '{fields}'
+
+
+fields:
+  - from: /organisation_id
+    to: organisation_id
+    when: always
+    note: The key, and the only column a row cannot be written without.
+  - from: /key
+    to: organisation_key
+    note: '`domain:acme.io` or `github:acme`; stable across rebuilds.'
+  - from: /kind
+    to: kind
+  - from: /name
+    to: name
+  - from: /domain
+    to: domain
+  - from: /github_login
+    to: github_login
+  - from: /employees
+    to: employees
+    note: BYO enrichment only. NULL means nobody has told us, never zero.
+  - from: /members
+    to: members
+    when: always
+    note: People in this community who work there, not a headcount.
+  - from: /activity_90d
+    to: activity_90d
+  - from: /first_seen
+    to: first_seen
+  - from: /last_seen
+    to: last_seen
+  - from: /tags
+    to: tags
+    join: ','
+    when: always
+
+samples:
+  - name: an organisation derived from a corporate domain
+    action: upsert
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+      key: domain:acme.io
+      kind: email_domain
+      name: Acme
+      domain: acme.io
+      employees: 400
+      members: 14
+      activity_90d: 320
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      tags: [customer]
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        organisation_key: domain:acme.io
+        kind: email_domain
+        name: Acme
+        domain: acme.io
+        employees: 400
+        members: 14
+        activity_90d: 320
+        first_seen: '2025-02-01T09:00:00.000Z'
+        last_seen: '2026-09-01T09:00:00.000Z'
+        tags: customer
+      absent: [github_login]
+
+  # Nothing about a company is personal, so the gate has nothing to withhold and
+  # the same subject writes the same row with the workspace flag either way.
+  # That is the claim; this is where it is checked rather than asserted.
+  - name: the same organisation with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+      key: domain:acme.io
+      kind: email_domain
+      name: Acme
+      domain: acme.io
+      employees: 400
+      members: 14
+      activity_90d: 320
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      tags: [customer]
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        organisation_key: domain:acme.io
+        kind: email_domain
+        name: Acme
+        domain: acme.io
+        employees: 400
+        members: 14
+        activity_90d: 320
+        first_seen: '2025-02-01T09:00:00.000Z'
+        last_seen: '2026-09-01T09:00:00.000Z'
+        tags: customer
+      absent: [github_login]
+
+  - name: a GitHub organisation nobody has enriched
+    action: upsert
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a2
+      key: github:acme-labs
+      kind: github_org
+      name: acme-labs
+      github_login: acme-labs
+      members: 1
+      tags: []
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a2
+        organisation_key: github:acme-labs
+        kind: github_org
+        name: acme-labs
+        github_login: acme-labs
+        members: 1
+        tags: ''
+      absent: [domain, employees, activity_90d, first_seen, last_seen]
+
+  # The row keeps its key and loses its headcount. The `dissolved` boolean the
+  # engine stamps beside this is what a reader acts on.
+  - name: an organisation that stopped being derived
+    action: dissolve
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        members: 0
+      absent:
+        - organisation_key
+        - kind
+        - name
+        - domain
+        - github_login
+        - employees
+        - activity_90d
+        - first_seen
+        - last_seen
+        - tags
+
+  # The same dissolution for an organisation that had at most one person in the
+  # community when it was last sent (ADR 0031's second 2026-10-27 amendment). A
+  # vanity domain makes "Ada Lovelace" an organisation, and this is what follows
+  # her erasure, so the four columns that can name her are nulled with it. The
+  # row keeps its id, as every dissolution's does.
+  - name: a one-person organisation that stopped being derived
+    action: dissolve
+    personal_data: true
+    personal_organisation: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        organisation_key: null
+        name: null
+        domain: null
+        github_login: null
+        members: 0
+      absent:
+        - kind
+        - employees
+        - activity_90d
+        - first_seen
+        - last_seen
+        - tags

@@ -1,0 +1,71 @@
+import {
+  DbStatementsInput,
+  dbStatementsAccess,
+  directContext,
+  ResetDbStatementsInput,
+  TOOL_DEFINITIONS,
+} from '@ocmgr/mcp';
+import type { Command } from 'commander';
+import { terminalActor } from '../actor.js';
+import { openHandles, requireWorkspace } from '../context.js';
+import { type GlobalOptions, withOutput } from './shared.js';
+
+export function registerDb(program: Command): void {
+  const statements = program
+    .command('db')
+    .description('Instance database diagnostics')
+    .command('statements')
+    .description('Query statistics for this database (admin operator)')
+    .option('--top <n>', 'Maximum statements (default 20, max 100)')
+    .option('--sort <sort>', 'total (default), mean or calls')
+    .option('--min-calls <n>', 'Minimum calls')
+    .action(
+      withOutput(
+        async (out, opts: GlobalOptions & { top?: string; sort?: string; minCalls?: string }) => {
+          const input = DbStatementsInput.parse({
+            top: opts.top === undefined ? undefined : Number(opts.top),
+            sort: opts.sort,
+            minCalls: opts.minCalls === undefined ? undefined : Number(opts.minCalls),
+          });
+          const h = openHandles();
+          try {
+            out.result(await dbStatementsAccess(h.pool).get(input));
+          } finally {
+            await h.close();
+          }
+        },
+      ),
+    );
+  statements
+    .command('reset')
+    .description('Clear query statistics only; no community data is changed')
+    .requiredOption('--yes', 'Confirm resetting statistics for this database only')
+    .action(
+      withOutput(async (out, opts: GlobalOptions & { yes?: boolean }) => {
+        const input = ResetDbStatementsInput.parse({ confirm: opts.yes });
+        const workspaceId = requireWorkspace(opts.workspace);
+        if (opts.dryRun) {
+          out.result({
+            dryRun: true,
+            message: 'Would clear query statistics only; no community data would change.',
+          });
+          return;
+        }
+        const h = openHandles();
+        try {
+          const ctx = directContext({
+            db: h.db,
+            workspaceId,
+            adminEnabled: true,
+            writeEnabled: true,
+            actor: terminalActor(opts.actor),
+            surface: 'cli',
+            dbStatements: dbStatementsAccess(h.pool),
+          });
+          out.result(await TOOL_DEFINITIONS.reset_db_statements.handler(ctx, input));
+        } finally {
+          await h.close();
+        }
+      }),
+    );
+}

@@ -1,0 +1,47 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildRoutingMessage > is a stable payload — the snapshot is the contract with Slack 1`] = `
+{
+  "blocks": [
+    {
+      "text": {
+        "text": "*Ada Lovelace* opened an issue: <https://github.com/acme/widgets/issues/12|Crash on startup>",
+        "type": "mrkdwn",
+        "verbatim": true,
+      },
+      "type": "section",
+    },
+    {
+      "elements": [
+        {
+          "text": "Lattice  ·  first seen <!date^1717200000^{date_short}|2024-06-01T00:00:00.000Z>",
+          "type": "mrkdwn",
+          "verbatim": true,
+        },
+      ],
+      "type": "context",
+    },
+    {
+      "elements": [
+        {
+          "text": "Also <https://acme.slack.com/team/U1|slack:ada>  ·  \`github:ada-l\`",
+          "type": "mrkdwn",
+          "verbatim": true,
+        },
+      ],
+      "type": "context",
+    },
+    {
+      "elements": [
+        {
+          "text": "github  ·  acme/widgets  ·  <!date^1788859800^{date_short_pretty} at {time}|2026-09-08T09:30:00.000Z>  ·  <https://cf.example/members/m-1|Ada Lovelace in Datum>",
+          "type": "mrkdwn",
+          "verbatim": true,
+        },
+      ],
+      "type": "context",
+    },
+  ],
+  "text": "Ada Lovelace opened an issue: Crash on startup (github · acme/widgets · <!date^1788859800^{date_short_pretty} at {time}|2026-09-08T09:30:00.000Z>)",
+}
+`;

@@ -1,0 +1,37 @@
+{
+  "category_list": {
+    "categories": [
+      {
+        "id": 4,
+        "name": "Announcements",
+        "slug": "announcements",
+        "parent_category_id": null,
+        "topic_count": 12,
+        "subcategory_list": [
+          {
+            "id": 7,
+            "name": "Releases",
+            "slug": "releases",
+            "parent_category_id": 4,
+            "topic_count": 3
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "name": "Support",
+        "slug": "support",
+        "parent_category_id": null,
+        "topic_count": 40
+      },
+      {
+        "id": 9,
+        "name": "Staff",
+        "slug": "staff",
+        "parent_category_id": null,
+        "read_restricted": true,
+        "topic_count": 2
+      }
+    ]
+  }
+}

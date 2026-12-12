@@ -1,0 +1,37 @@
+{
+  "name": "@ocmgr/connector-catalogue",
+  "version": "0.0.0",
+  "description": "The mapping catalogue for ocmgr: YAML mappings from a source's columns or payload fields onto identity fragments and activity events, with a sample-payload test runner (ADR 0020).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
+    }
+  },
+  "files": [
+    "dist",
+    "*.yaml",
+    "pieces",
+    "enrichment",
+    "sinks",
+    "actions"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/core": "workspace:*",
+    "yaml": "2.9.0",
+    "zod": "4.6.6"
+  }
+}

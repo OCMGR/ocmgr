@@ -1,0 +1,434 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { useCanWrite } from '../../api/permissions.js';
+import { useMemberExport } from '../../api/queries/member-export.js';
+import {
+  useMemberSelectionAction,
+  useSendMemberCards,
+} from '../../api/queries/member-selection.js';
+import {
+  collectMemberIds,
+  type MembersFilter,
+  membersExportHref,
+  selectedExportHref,
+  useConnections,
+  useTags,
+} from '../../api/queries.js';
+import { useSegments } from '../../api/segments.js';
+import { activeWorkspace, useSession } from '../../api/session.js';
+import { docsUrl } from '../../lib/docs.js';
+import { Confirm } from '../../ui/Confirm.js';
+import { EXPORT_SELECTED_LIMIT, type MemberSelection } from '../../ui/MemberBulk.js';
+import {
+  Menu,
+  MenuItem,
+  RoutingIcon,
+  SegmentsIcon,
+  SourcesIcon,
+  TagIcon,
+} from '../../ui/primitives.js';
+import { grouped, MobileActionBar, usePhone } from '../../ui/Shell.js';
+import { useToast } from '../../ui/Toast.js';
+import { Tooltip } from '../../ui/Tooltip.js';
+
+const actionClass =
+  'rounded-control px-2.5 py-1.5 text-base text-solid-ink hover:bg-[color-mix(in_srgb,var(--color-solid-ink)_12%,transparent)] disabled:opacity-45';
+const divider = (
+  <span
+    aria-hidden="true"
+    className="mx-2 h-[18px] w-px shrink-0 bg-[color-mix(in_srgb,var(--color-solid-ink)_25%,transparent)]"
+  />
+);
+/** Members owns these menus; the shared tables retain their existing actions. */
+export function MembersBulk({
+  selection,
+  filter,
+  total,
+  totalCapped = false,
+  pageIds,
+}: {
+  selection: MemberSelection;
+  filter: MembersFilter;
+  total: number | undefined;
+  totalCapped?: boolean;
+  pageIds: string[];
+}) {
+  const toast = useToast();
+  const phone = usePhone();
+  const canWrite = useCanWrite();
+  const session = useSession();
+  const connections = useConnections();
+  const mutation = useMemberSelectionAction();
+  const cards = useSendMemberCards();
+  const download = useMemberExport();
+  const [confirm, setConfirm] = useState<string[] | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [walking, setWalking] = useState(false);
+  const [progress, setProgress] = useState<string>();
+  const generation = useRef(0);
+  const filterKey = JSON.stringify(filter);
+  const currentFilter = useRef(filterKey);
+  currentFilter.current = filterKey;
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // A response from an old selection must never replace a new one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filter and selection fence async walks.
+  useLayoutEffect(() => {
+    setWalking(false);
+    setConfirm(null);
+    return () => {
+      generation.current += 1;
+    };
+  }, [filterKey, selection.ids]);
+  const count = selection.ids.size;
+  const busy = walking || mutation.isPending || cards.isPending || download.isPending;
+  const email = session.data?.user?.email;
+  const owner = activeWorkspace(session.data)?.role === 'owner';
+  const slack = connections.data?.connections.find(
+    (c) => c.kind === 'slack' && c.connector !== 'slack-export',
+  );
+  const why =
+    !owner || forbidden
+      ? 'Only a workspace owner can send cards, because they post into Slack.'
+      : !slack
+        ? 'Connect Slack (the Web API, not an export) to send cards.'
+        : !email
+          ? 'Sign in with an address on your team to send cards.'
+          : count > 25
+            ? 'Select 25 or fewer to send cards.'
+            : undefined;
+  const selectAll = async () => {
+    if (total === undefined) return;
+    setWalking(true);
+    const current = ++generation.current;
+    try {
+      const ids = await collectMemberIds(filter, total, totalCapped);
+      if (generation.current === current) selection.replace(ids, true);
+    } catch (error) {
+      if (generation.current === current)
+        toast({ message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      if (generation.current === current) setWalking(false);
+    }
+  };
+  const apply = (kind: 'tag' | 'segment', target: string, name: string, remove = false) => {
+    const ids = [...selection.ids];
+    setProgress(undefined);
+    mutation.mutate(
+      {
+        kind,
+        target,
+        ids,
+        remove,
+        progress: (done) => {
+          if (mounted.current && currentFilter.current === filterKey && ids.length > 500)
+            setProgress(`Processed ${grouped(done)} of ${grouped(ids.length)}`);
+        },
+      },
+      {
+        onSuccess: (result) => {
+          toast({
+            message:
+              kind === 'segment'
+                ? `Added ${grouped(result.changed)} ${result.changed === 1 ? 'person' : 'people'} to “${name}”.${result.unchanged ? ` ${grouped(result.unchanged)} already in it.` : ''}`
+                : `${remove ? 'Untagged' : 'Tagged'} ${grouped(result.changed)} people ${name}${result.unchanged ? ` · ${grouped(result.unchanged)} unchanged` : ''}`,
+          });
+          if (mounted.current && currentFilter.current === filterKey)
+            selection.setPageIfUnchanged(ids, false);
+        },
+        onError: (error) => toast({ message: error.message }),
+        onSettled: () => setProgress(undefined),
+      },
+    );
+  };
+  const send = () => {
+    if (!confirm || !slack || !email || why) return;
+    const ids = confirm;
+    cards.mutate(
+      { ids, connectionId: slack.id, email },
+      {
+        onSuccess: (result) => {
+          setConfirm(null);
+          setForbidden(result.forbidden);
+          toast({
+            message: result.skipped.length
+              ? `Sent ${result.sent} of ${ids.length} — ${result.skipped.length} skipped: ${result.reasons.join('; ')}`
+              : `Sent ${result.sent} cards to Slack`,
+          });
+          if (mounted.current && currentFilter.current === filterKey)
+            selection.setPageIfUnchanged(
+              ids.filter((id) => !result.skipped.includes(id)),
+              false,
+            );
+        },
+        onError: (error) => toast({ message: error.message }),
+      },
+    );
+  };
+  const href = selection.all
+    ? membersExportHref(filter)
+    : count <= EXPORT_SELECTED_LIMIT
+      ? selectedExportHref([...selection.ids])
+      : undefined;
+  if (!canWrite) return null;
+  return (
+    <>
+      <span role="status" aria-live="polite" className="sr-only">
+        {count ? `${selection.all ? 'All ' : ''}${grouped(count)} selected` : ''}
+      </span>
+      {count > 0 && (
+        <MobileActionBar desktopFallback className="daily-actions w-full">
+          <div
+            role="toolbar"
+            aria-label="Bulk actions"
+            aria-busy={busy}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !busy) {
+                event.preventDefault();
+                event.stopPropagation();
+                selection.clear();
+              }
+            }}
+            className="daily-member-bulk floating absolute bottom-[76px] left-1/2 z-20 flex max-w-[calc(100%-32px)] -translate-x-1/2 flex-wrap items-center gap-0.5 rounded-panel bg-solid p-1.5 pl-4 text-cell text-solid-ink"
+          >
+            <span
+              className="daily-selection-count whitespace-nowrap font-semibold"
+              data-testid="selection-count"
+              aria-live="polite"
+            >
+              {progress ?? `${selection.all ? 'All ' : ''}${grouped(count)} selected`}
+            </span>
+            {!selection.all &&
+              total !== undefined &&
+              total > count &&
+              pageIds.length > 0 &&
+              (phone || pageIds.every((id) => selection.ids.has(id))) && (
+                <button
+                  type="button"
+                  className={`${actionClass} daily-select-all`}
+                  disabled={busy}
+                  onClick={() => void selectAll()}
+                >
+                  {walking ? 'Selecting…' : `Select all ${grouped(total)}${totalCapped ? '+' : ''}`}
+                </button>
+              )}
+            {divider}
+            {busy ? (
+              <button type="button" disabled className={actionClass}>
+                {mutation.isPending && mutation.variables.kind === 'tag' ? 'Tagging…' : 'Tag'}
+              </button>
+            ) : (
+              <TagMenu onPick={(tag, remove) => apply('tag', tag, tag, remove)} />
+            )}
+            {busy ? (
+              <button type="button" disabled className={actionClass}>
+                {mutation.isPending && mutation.variables.kind === 'segment'
+                  ? 'Adding…'
+                  : 'Add to segment'}
+              </button>
+            ) : (
+              <SegmentMenu onPick={(s) => apply('segment', s.id, s.name)} />
+            )}
+            <Tooltip
+              content={why ?? "Sends each selected person's card to your Slack DMs now."}
+              docsHref={
+                !owner || forbidden
+                  ? docsUrl('routing/member-card', 'who-you-can-send-to')
+                  : !slack
+                    ? docsUrl('routing', 'configure')
+                    : docsUrl('routing/member-card', 'send-a-card')
+              }
+              disabledReason={!!why || busy}
+            >
+              <button
+                type="button"
+                className={actionClass}
+                disabled={!!why || busy}
+                onClick={() => setConfirm([...selection.ids])}
+              >
+                <span className="md:hidden" aria-hidden="true">
+                  <RoutingIcon />
+                </span>
+                {cards.isPending ? 'Sending…' : phone ? 'Notify' : 'Notify me'}
+              </button>
+            </Tooltip>
+            <Tooltip
+              content={
+                href
+                  ? 'Downloads a CSV of the selected people, including their email addresses.'
+                  : 'Select all, or 300 or fewer, to export.'
+              }
+              disabledReason={!href || busy}
+            >
+              {href && !busy ? (
+                <a
+                  href={href}
+                  className={actionClass}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    download.mutate(event.currentTarget.href, {
+                      onSuccess: (message) => {
+                        if (message) toast({ message });
+                      },
+                      onError: (error) => toast({ message: error.message }),
+                    });
+                  }}
+                >
+                  <span className="md:hidden" aria-hidden="true">
+                    <SourcesIcon />
+                  </span>
+                  Export
+                </a>
+              ) : (
+                <button type="button" disabled className={actionClass}>
+                  Export
+                </button>
+              )}
+            </Tooltip>
+            {divider}
+            <button
+              type="button"
+              className={`${actionClass} hidden text-faint md:block`}
+              disabled={busy}
+              onClick={selection.clear}
+            >
+              Clear
+            </button>
+          </div>
+        </MobileActionBar>
+      )}
+      {confirm && (
+        <Confirm
+          title={`Send ${confirm.length} member cards to your Slack DMs?`}
+          action="Send cards"
+          busy={cards.isPending}
+          onClose={() => {
+            if (!cards.isPending) setConfirm(null);
+          }}
+          onConfirm={send}
+        >
+          {null}
+        </Confirm>
+      )}
+    </>
+  );
+}
+function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void }) {
+  const [draft, setDraft] = useState('');
+  const [remove, setRemove] = useState(false);
+  const tags = useTags(draft.trim());
+  const options = tags.data?.tags ?? [];
+  return (
+    <Menu
+      label={
+        <>
+          <span className="md:hidden" aria-hidden="true">
+            <TagIcon />
+          </span>
+          Tag
+        </>
+      }
+      align="left"
+      placement="above"
+      triggerClassName={actionClass}
+    >
+      {(close) => (
+        <>
+          <label className="flex items-center gap-2 px-3 py-1.5 text-fine text-muted">
+            <input type="checkbox" checked={remove} onChange={(e) => setRemove(e.target.checked)} />
+            Take the tag off instead
+          </label>
+          <form
+            className="px-2 pb-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (draft.trim()) {
+                onPick(draft.trim(), remove);
+                close();
+              }
+            }}
+          >
+            <input
+              aria-label={remove ? 'Tag to take off' : 'New tag'}
+              placeholder="Find or create a tag"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              className="w-full rounded-control border border-input-rule bg-ground px-2 py-1 text-base text-ink outline-none focus:border-accent"
+            />
+          </form>
+          {tags.isPending && <p className="px-3 py-2 text-base text-muted">Loading…</p>}
+          {tags.isError && <p className="px-3 py-2 text-base text-ink">{tags.error.message}</p>}
+          {options.slice(0, 30).map((t) => (
+            <MenuItem
+              key={t.id}
+              onClick={() => {
+                onPick(t.name, remove);
+                close();
+              }}
+            >
+              {t.name}
+            </MenuItem>
+          ))}
+          {draft.trim() &&
+            !options.some((t) => t.name.toLowerCase() === draft.trim().toLowerCase()) && (
+              <MenuItem
+                onClick={() => {
+                  onPick(draft.trim(), remove);
+                  close();
+                }}
+              >
+                {remove ? 'Remove tag' : 'Create tag'} “{draft.trim()}”
+              </MenuItem>
+            )}
+        </>
+      )}
+    </Menu>
+  );
+}
+function SegmentMenu({ onPick }: { onPick: (segment: { id: string; name: string }) => void }) {
+  const phone = usePhone();
+  const segments = useSegments();
+  return (
+    <Menu
+      label={
+        <>
+          <span className="md:hidden" aria-hidden="true">
+            <SegmentsIcon />
+          </span>
+          {phone ? 'Segment' : 'Add to segment'}
+        </>
+      }
+      align="left"
+      placement="above"
+      triggerClassName={actionClass}
+    >
+      {(close) => (
+        <>
+          {segments.isPending ? (
+            <p className="px-3 py-2 text-base text-muted">Loading…</p>
+          ) : segments.isError ? (
+            <p className="px-3 py-2 text-base text-ink">{segments.error.message}</p>
+          ) : !segments.data?.segments.length ? (
+            <p className="px-3 py-2 text-base text-muted">No saved segments yet.</p>
+          ) : (
+            segments.data.segments.map((s) => (
+              <MenuItem
+                key={s.id}
+                onClick={() => {
+                  onPick(s);
+                  close();
+                }}
+              >
+                {s.name}
+              </MenuItem>
+            ))
+          )}
+        </>
+      )}
+    </Menu>
+  );
+}

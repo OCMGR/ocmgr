@@ -1,0 +1,37 @@
+{
+  "name": "@ocmgr/connector-oauth",
+  "version": "0.0.0",
+  "description": "Workspace OAuth2 client, PKCE and session-bound state",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./hubspot-signature": {
+      "types": "./dist/hubspot-signature.d.ts",
+      "default": "./dist/hubspot-signature.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.0",
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/db": "workspace:*",
+    "@ocmgr/egress": "workspace:*",
+    "@ocmgr/vault": "workspace:*",
+    "drizzle-orm": "0.45.2",
+    "tldts": "7.4.12",
+    "zod": "4.6.6"
+  }
+}

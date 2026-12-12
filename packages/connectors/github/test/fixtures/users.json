@@ -1,0 +1,75 @@
+{
+  "alice": {
+    "databaseId": 1001,
+    "login": "alice",
+    "name": "Alice Example",
+    "email": "alice@acme.io",
+    "company": "@acme",
+    "location": "Leeds, UK",
+    "bio": "Maintainer of widgets. https://alice.example",
+    "websiteUrl": "https://alice.example",
+    "twitterUsername": "alice_ex",
+    "avatarUrl": "https://avatars.githubusercontent.com/u/1001?v=4",
+    "createdAt": "2019-04-01T00:00:00Z",
+    "socialAccounts": {
+      "nodes": [
+        {
+          "provider": "TWITTER",
+          "url": "https://twitter.com/alice_ex"
+        },
+        {
+          "provider": "LINKEDIN",
+          "url": "https://www.linkedin.com/in/alice-example"
+        }
+      ]
+    }
+  },
+  "bob": {
+    "databaseId": 1002,
+    "login": "bob",
+    "name": "Bob Builder",
+    "email": "",
+    "company": null,
+    "location": null,
+    "bio": null,
+    "websiteUrl": "",
+    "twitterUsername": null,
+    "avatarUrl": "https://avatars.githubusercontent.com/u/1002?v=4",
+    "createdAt": "2020-05-01T00:00:00Z",
+    "socialAccounts": {
+      "nodes": []
+    }
+  },
+  "erin": {
+    "databaseId": 1005,
+    "login": "erin",
+    "name": "Erin Resolved",
+    "email": null,
+    "company": null,
+    "location": null,
+    "bio": null,
+    "websiteUrl": null,
+    "twitterUsername": null,
+    "avatarUrl": "https://avatars.githubusercontent.com/u/1005?v=4",
+    "createdAt": "2021-06-01T00:00:00Z",
+    "socialAccounts": {
+      "nodes": []
+    }
+  },
+  "frank": {
+    "databaseId": 7777,
+    "login": "frank",
+    "name": "Frankie New",
+    "email": "frankie@new.example",
+    "company": null,
+    "location": null,
+    "bio": null,
+    "websiteUrl": null,
+    "twitterUsername": null,
+    "avatarUrl": "https://avatars.githubusercontent.com/u/7777?v=4",
+    "createdAt": "2024-02-01T00:00:00Z",
+    "socialAccounts": {
+      "nodes": []
+    }
+  }
+}

@@ -1,0 +1,54 @@
+# Everything the image builds for itself, plus everything that must never reach it.
+node_modules
+**/node_modules
+dist
+**/dist
+coverage
+**/coverage
+.git
+.github
+.turbo
+.fp
+.claude
+local
+data
+docs/spike
+fixtures/out
+# `pnpm --filter @ocmgr/web shoot` output: 3MB of PNGs, gitignored, and
+# swept into the image by `COPY apps ./apps` because that copy is wholesale.
+apps/web/screenshots
+*.log
+.DS_Store
+
+# Secrets. The image is built from this context on the operator's own machine;
+# a stray .env here would be baked into a layer and shipped to a registry.
+#
+# Both anchored and recursive forms: dockerignore patterns match the whole
+# context path, so a bare `.env` excludes `/.env` and nothing else — while
+# `apps/`, `packages/` and `fixtures/` are copied wholesale, so an
+# `apps/api/.env` a developer left behind would ship.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+deploy/.env
+deploy/.env.*
+!deploy/.env.example
+
+# Operator recovery files can be created beside the checkout or under a copied tree.
+**/backup-key.txt
+**/ocmgr-*.dump*
+
+# Private Fly provisioning outputs, including custom --out directories.
+**/secrets.json
+**/events-secrets.json
+**/app.env
+**/worker.env
+**/pieces.env
+**/postgres.env
+**/postgres-bootstrap.sql
+**/postgres-create.private.log
+# Private fleet inventories name customers.
+**/cells*.json

@@ -1,0 +1,32 @@
+-- Who may read the backup history, and who may write it (ADR 0014).
+--
+-- `ops.backup_runs` is the one table in this database that belongs to the
+-- *instance* rather than to a workspace: a backup covers every tenant at once,
+-- so the row has no `workspace_id` and cannot have a `tenant_isolation` policy
+-- over one. `packages/db/src/schema/ops.ts` argues why that meant a schema of
+-- its own rather than a third exemption in the three checkers that assert every
+-- table in `public` forces row-level security.
+--
+-- Being outside `public` is not on its own a boundary, so this is the boundary,
+-- and it is the same shape the `auth_*` tables use (migration 0021): a grant.
+--
+--   * `ocmgr_app` — the role every tenant transaction runs as — may SELECT
+--     and nothing else. That is `GET /v1/ops` answering "when did this instance
+--     last back up, and did the last restore test pass", which is a fact about
+--     the installation that an admin-scoped read is allowed to know. It may not
+--     INSERT: a tenant transaction must not be able to invent a backup that did
+--     not happen, and the process that *takes* the backup is not running inside
+--     one.
+--   * The writer is the migrator-owned connection `ocmgr backup` already
+--     holds to spawn `pg_dump` — the table's owner, which needs no grant.
+--   * `ocmgr_auth`, `ocmgr_key_resolver` and `ocmgr_sweeper` get
+--     nothing. Their whole point is that each reaches exactly one thing.
+--
+-- USAGE on the schema is granted separately from SELECT on the table because
+-- both are required and the failure modes read differently: without USAGE the
+-- error is "permission denied for schema ops", which is the one somebody would
+-- otherwise spend an afternoon on.
+
+GRANT USAGE ON SCHEMA ops TO ocmgr_app;
+--> statement-breakpoint
+GRANT SELECT ON ops.backup_runs TO ocmgr_app;

@@ -1,0 +1,5 @@
+contact_token,primary_email,full_name,activity_timestamp,activity_type,service_name,url
+ct_0001,rowan.ashdown@northwind.test,Rowan Ashdown,2026-08-01T10:04:00.000Z,github_star,github,https://github.com/northwind/ledger
+ct_0004,ines@meridian.test,Ines Vantablack,2026-08-22T16:40:00.000Z,discord_message,discord,https://discord.com/channels/1/2/3
+ct_0005,tamsin.orrery@northwind.test,Tamsin Orrery,2026-09-01T08:12:00.000Z,github_pull_request,github,https://github.com/northwind/ledger/pull/41
+ct_0004,ines@meridian.test,Ines Vantablack,2026-08-22T16:40:00.000Z,discord_message,discord,https://discord.com/channels/1/2/3

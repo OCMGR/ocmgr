@@ -1,0 +1,896 @@
+import { usesDiscordInstanceApp } from '@ocmgr/connector-discord';
+import { parseConnectorConfig, storedConnectorSettings } from './connector-config.js';
+import { assertConnectionEgress } from './egress.js';
+import { ConnectionUpdateValidation } from './query-enums.js';
+import { initialSetupCredentials } from './setup-credentials.js';
+import { assertUrlSecret } from './url-secret.js';
+
+/**
+ * Changing a connection's config after it exists.
+ *
+ * `connection verify` on the Slack API connector asks the caller to set
+ * `teamId`. Updating the config keeps the cursor and ingest history intact.
+ * ADR 0019's agent-first rule is that a hint has to be executable, so the hint
+ * prints the command, and the update is available on all three surfaces.
+ *
+ * Three properties are worth stating, because they are what makes this safe to
+ * hand an agent:
+ *
+ * 1. **It merges, it does not overwrite.** A caller that wants to set `teamId`
+ *    sends `{teamId}` and keeps the rest. `--replace` is the deliberate other
+ *    thing, and it is a flag rather than the default because a config sent by a
+ *    caller who thought it was merging would silently drop the channel list.
+ * 2. **The connector's own schema validates the result**, the same schema
+ *    `connection create` parses with (AGENTS.md ground rule 4). So a config
+ *    cannot be updated into a shape the connector will fail on at ingest time,
+ *    hours later, in a cron.
+ * 3. **Secrets are refused rather than stripped.** The schemas have no place
+ *    for a token, so Zod would drop one in silence and the caller would believe
+ *    a credential was stored. Say so at the point of the mistake instead.
+ */
+
+import { lstat, readdir, realpath, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { usesOAuthInstanceApp } from '@ocmgr/connector-oauth';
+import {
+  type Actor,
+  authenticatesByUrlSecret,
+  type Connector,
+  CRM_CLEAR_MODE_KEY,
+  instanceKeysOf,
+  isSchemeDowngrade,
+  sameInstanceValue,
+} from '@ocmgr/core';
+import { lockWorkspace as lockGraph, schema, type TenantTx } from '@ocmgr/db';
+import { lockWorkspace } from '@ocmgr/vault';
+import { and, eq, exists, or, sql } from 'drizzle-orm';
+import type { z } from 'zod';
+import { agentPrivacyMode } from './agent-privacy.js';
+import { connectionActivated, connectionNeedsReauth } from './connection-activation.js';
+import {
+  CredentialPatch,
+  invalidateConnectionDestinations,
+  NOT_A_KEY,
+  readCredentials,
+  setCredentials,
+} from './credentials.js';
+import { crmClearsRetract, queueCrmClearRebuild } from './crm-field-states.js';
+import { auditDecision } from './decision-audit.js';
+import { releaseEnrichmentHolds } from './enrichment-holds.js';
+import {
+  ConnectionConfigChangedError,
+  ConnectionNeedsReconnectError,
+  ConnectionNotFoundError,
+  ConnectionSchemeDowngradeError,
+  ConnectionScopeChangeError,
+  ManualConnectionError,
+  MigrationStateError,
+  PathOutsideImportRootError,
+  RequestRefusedError,
+  SecretInConfigError,
+  UnknownConnectorError,
+} from './errors.js';
+import { readPieceStore, writePieceStore } from './piece-store.js';
+import { wakeFailingPresence } from './presence-wake.js';
+import { assertConnectionKeepsTablesApart, releaseSharedTableHolds } from './sinks/shared-table.js';
+
+const { connections } = schema;
+
+/** The credential inputs this config names, if any. */
+export function secretsInConfig(
+  connector: Connector,
+  config: Record<string, unknown>,
+): { name: string; env: string | null }[] {
+  const declared = connector.setup.inputs
+    .filter((i) => i.kind === 'secret')
+    .map((i) => ({ name: i.name, env: i.env ?? null }));
+  if (connector.setup.auth?.kind === 'oauth2')
+    declared.push({ name: 'clientId', env: null }, { name: 'clientSecret', env: null });
+  return declared.filter((i) => Object.hasOwn(config, i.name));
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+export function mergeConfig(
+  base: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (NOT_A_KEY.has(key)) continue;
+    if (value === null) {
+      delete out[key];
+      continue;
+    }
+    const current = out[key];
+    // An object with nothing to merge into goes through too, so a nested null
+    // means the same whether or not the stored config already had the object.
+    out[key] = isPlainObject(value)
+      ? mergeConfig(isPlainObject(current) ? current : {}, value)
+      : value;
+  }
+  return out;
+}
+
+export interface UpdateConnectionInput {
+  agentChannel?: boolean;
+  status?: 'active' | 'paused';
+  /** Prepared outside the transaction, then checked against the locked row. */
+  preparation?: { before: Record<string, unknown>; config: Record<string, unknown> };
+  connectionId: string;
+  /** Merge named values into the encrypted record; null removes one stored input. */
+  credentials?: z.infer<typeof CredentialPatch>;
+  /** The keys to merge in — or, with `replace`, the whole config. */
+  config: Record<string, unknown>;
+  /** The complete stored config last read by the caller, including engine metadata. */
+  expectedConfig?: Record<string, unknown>;
+  /** Replace the stored config instead of merging into it. */
+  replace?: boolean;
+  /**
+   * The connector for a stored row. Injected, as `runBackfill` takes its
+   * connector: the registry knows about every connector package, and the engine
+   * deliberately does not.
+   */
+  connectorFor: (row: { kind: string; config: Record<string, unknown> }) => Connector | undefined;
+  now?: () => Date;
+  /** Who changed it, for the `connection.updated` audit row; the system when absent. */
+  actor?: Actor;
+}
+
+export interface UpdateConnectionResult {
+  status: string;
+  id: string;
+  kind: string;
+  connector: string;
+  name: string;
+  /** The stored config as it now is, after the connector's schema parsed it. */
+  config: Record<string, unknown>;
+  previousConfig: Record<string, unknown>;
+  /** Top-level keys whose value changed, added or removed. Empty means a no-op. */
+  changed: string[];
+  credentials?: string[];
+  changedCredentials?: string[];
+}
+
+/** Keys whose value differs between two configs, added and removed included. */
+function changedKeys(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys].filter((k) => !isDeepStrictEqual(before[k], after[k])).sort();
+}
+
+export interface CreateConnectionInput {
+  agentChannel?: boolean;
+  kind: string;
+  name?: string;
+  config: Record<string, unknown>;
+  credentials?: Record<string, string>;
+  /** Validated and prepared before opening the write transaction. */
+  preparation?: Record<string, unknown>;
+  /** Who made it, for the `connection.created` audit row; the system when absent. */
+  actor?: Actor;
+}
+
+export interface ConnectionPathPolicy {
+  importRoot?: string;
+  workspaceId?: string;
+}
+
+/** Resolve existing ancestors too: a not-yet-uploaded file can sit below a symlink. */
+async function realPathWithMissingTail(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    // A dangling symlink is not a missing upload directory. Fail closed.
+    const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (entry?.isSymbolicLink() || dirname(path) === path) throw err;
+    return resolve(await realPathWithMissingTail(dirname(path)), basename(path));
+  }
+}
+
+/**
+ * A file a served call names: inside `importRoot/workspaceId` when a root is set, else as
+ * given. Returns the resolved path to open, so a `..` or a symlink cannot
+ * reach past the check.
+ */
+export async function resolveImportPath(
+  path: string,
+  importRoot?: string,
+  workspaceId?: string,
+): Promise<string> {
+  if (importRoot === undefined) return path;
+  let boundary = importRoot;
+  try {
+    if (
+      !workspaceId ||
+      workspaceId === '.' ||
+      workspaceId === '..' ||
+      !/^[a-zA-Z0-9_-]+$/.test(workspaceId)
+    )
+      throw new PathOutsideImportRootError(boundary);
+    boundary = resolve(importRoot, workspaceId);
+    const base = await realPathWithMissingTail(resolve(importRoot));
+    const scoped = resolve(base, workspaceId);
+    const root = await realPathWithMissingTail(scoped);
+    // The workspace directory itself must not alias another workspace.
+    if (root !== scoped) throw new PathOutsideImportRootError(boundary);
+    const target = await realPathWithMissingTail(resolve(path));
+    const inside = relative(root, target);
+    if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
+      throw new PathOutsideImportRootError(boundary);
+    return target;
+  } catch {
+    // Filesystem errors can name the symlink's target. Only name the import root.
+    throw new PathOutsideImportRootError(boundary);
+  }
+}
+
+// CSV mapping discovery opens every YAML entry, including links inside the directory.
+export async function resolveImportCatalogue(
+  dir: string,
+  importRoot?: string,
+  workspaceId?: string,
+): Promise<string> {
+  const directory = await resolveImportPath(dir, importRoot, workspaceId);
+  if (importRoot === undefined) return directory;
+  const entries = await readdir(directory, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw new PathOutsideImportRootError(resolve(importRoot, workspaceId ?? ''));
+    },
+  );
+  for (const entry of entries) {
+    if (entry.name === 'role-addresses.yaml' || !/\.ya?ml$/.test(entry.name) || entry.isFile())
+      continue;
+    if (entry.isSymbolicLink()) {
+      const file = await resolveImportPath(resolve(directory, entry.name), importRoot, workspaceId);
+      if ((await stat(file).catch(() => null))?.isFile()) continue;
+    }
+    throw new PathOutsideImportRootError(resolve(importRoot, workspaceId ?? ''));
+  }
+  return directory;
+}
+
+/**
+ * A browser-upload export has no file for a run to read. Refused before a run
+ * exists: reaching the connector would fail the run, mark a healthy source
+ * `error` and emit `connection.unhealthy`.
+ */
+export function assertSourceFileToRead(config: Record<string, unknown>): void {
+  if (config.connector === 'slack-export' && config.browserUpload === true && !config.path)
+    throw new RequestRefusedError(
+      'USAGE',
+      'This Slack export connection imports ZIPs uploaded in the browser, so there is nothing to run. Upload the ZIP on its page, or send batches with `import_slack_export_batch` (CLI: `ocmgr slack-export import`).',
+    );
+  if (config.connector === 'csv' && config.browserUpload === true && !config.path)
+    throw new RequestRefusedError(
+      'USAGE',
+      'This CSV source imports files uploaded in the browser, so there is nothing to run. Upload the file on its page, or send batches with `import_csv_batch` (CLI: `ocmgr csv import`).',
+    );
+}
+
+export async function checkConnectionPaths(
+  connector: Connector,
+  config: Record<string, unknown>,
+  pathPolicy: ConnectionPathPolicy = {},
+): Promise<Record<string, unknown>> {
+  await assertConnectionEgress(config);
+  const checked = { ...config };
+  if (pathPolicy.importRoot !== undefined) {
+    for (const input of connector.setup.inputs) {
+      if (input.kind !== 'path' || typeof config[input.name] !== 'string') continue;
+      const check = input.name === 'catalogueDir' ? resolveImportCatalogue : resolveImportPath;
+      checked[input.name] = await check(
+        config[input.name] as string,
+        pathPolicy.importRoot,
+        pathPolicy.workspaceId,
+      );
+    }
+  }
+  if (typeof checked.path === 'string' && ['csv', 'slack-export'].includes(connector.name)) {
+    const root =
+      (pathPolicy.importRoot === undefined
+        ? undefined
+        : resolve(pathPolicy.importRoot, pathPolicy.workspaceId ?? '')) ??
+      process.env.OCMGR_IMPORT_DIR ??
+      resolve(process.env.OCMGR_DATA_DIR ?? '/data', 'imports');
+    const target = await realPathWithMissingTail(resolve(checked.path));
+    if (target === (await realPathWithMissingTail(resolve(root))))
+      throw new PathOutsideImportRootError(root);
+    const info = await stat(target).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (info && !info.isFile() && !(connector.name === 'csv' && info.isDirectory()))
+      throw new RequestRefusedError(
+        'USAGE',
+        'Import paths must name a regular file or a CSV export folder.',
+      );
+  }
+  return checked;
+}
+
+async function prepareSettings(
+  connector: Connector,
+  config: Record<string, unknown>,
+  previous?: Record<string, unknown>,
+  patch?: Readonly<Record<string, unknown>>,
+  pathPolicy: ConnectionPathPolicy = {},
+) {
+  const secrets = secretsInConfig(connector, config);
+  if (secrets.length) throw new SecretInConfigError(secrets);
+  const validated = parseConnectorConfig(connector, config);
+  const checked = await checkConnectionPaths(connector, validated, pathPolicy);
+  return connector.prepareConfig ? connector.prepareConfig(checked, previous, patch) : checked;
+}
+
+export async function prepareConnectionCreate(
+  input: CreateConnectionInput,
+  connector: Connector,
+  pathPolicy: ConnectionPathPolicy = {},
+) {
+  const secrets = secretsInConfig(connector, input.config);
+  if (secrets.length) throw new SecretInConfigError(secrets);
+  // Calendly identifies the account in the consent response. Only a configured
+  // instance app can defer the personal-token lookup until that callback.
+  const credentials = input.credentials ?? {};
+  const pendingCalendly =
+    connector.name === 'piece:calendly' &&
+    !credentials.access_token &&
+    !credentials.accessToken &&
+    usesOAuthInstanceApp(connector.name, input.config, credentials);
+  const pendingDiscord =
+    connector.name === 'discord' && usesDiscordInstanceApp(input.config, credentials);
+  const config =
+    pendingCalendly || pendingDiscord
+      ? { ...input.config, app: 'instance' }
+      : connector.resolveSetup
+        ? await connector.resolveSetup(input.config, credentials)
+        : input.config;
+  return {
+    ...input,
+    config,
+    preparation: await prepareSettings(connector, config, undefined, undefined, pathPolicy),
+  };
+}
+
+/**
+ * An enrichment connection is a destination as soon as it is created.
+ * Other connections become destinations when a sink or gateway refers to them.
+ * Check before preparing agent input and again under the write locks.
+ */
+export async function assertAgentConnectionWrite(
+  tx: TenantTx,
+  connectionId?: string,
+): Promise<void> {
+  const mode = await agentPrivacyMode(tx);
+  if (mode === 'standard') return;
+  if (connectionId === undefined)
+    throw new RequestRefusedError(
+      'FORBIDDEN',
+      `Agent privacy is ${mode} in this workspace: create_connection would add an enrichment destination for community data. Change it in Settings, at a terminal, or with an integration key or session.`,
+    );
+  const [destination] = await tx
+    .select({ id: connections.id })
+    .from(connections)
+    .where(
+      and(
+        eq(connections.id, connectionId),
+        or(
+          eq(connections.kind, 'enrichment'),
+          exists(
+            tx
+              .select({ one: sql`1` })
+              .from(schema.sinks)
+              .where(eq(schema.sinks.connectionId, connections.id)),
+          ),
+          exists(
+            tx
+              .select({ one: sql`1` })
+              .from(schema.gatewayServers)
+              .where(eq(schema.gatewayServers.connectionId, connections.id)),
+          ),
+        ),
+      ),
+    )
+    .limit(1);
+  if (destination)
+    throw new RequestRefusedError(
+      'FORBIDDEN',
+      `Agent privacy is ${mode} in this workspace: update_connection would retarget a connection that sinks, gateway servers or enrichment send community data through. Change it in Settings, at a terminal, or with an integration key or session.`,
+    );
+}
+
+/** Read a snapshot, release its transaction, then inspect external files. */
+export async function prepareConnectionUpdate(
+  run: <T>(fn: (tx: TenantTx) => Promise<T>) => Promise<T>,
+  input: UpdateConnectionInput,
+  pathPolicy: ConnectionPathPolicy = {},
+): Promise<UpdateConnectionInput> {
+  const row = await run(async (tx) => {
+    const [row] = await tx
+      .select({ id: connections.id, kind: connections.kind, config: connections.config })
+      .from(connections)
+      .where(eq(connections.id, input.connectionId))
+      .limit(1);
+    if (!row) throw new ConnectionNotFoundError(input.connectionId);
+    return row;
+  });
+  if (input.expectedConfig && !isDeepStrictEqual(row.config, input.expectedConfig))
+    throw new ConnectionConfigChangedError();
+  const connector = input.connectorFor(row);
+  if (!connector) throw new UnknownConnectorError(row.id, row.kind);
+  // Connectors with no preparation or remote paths retain their single-transaction merge semantics.
+  if (
+    !connector.prepareConfig &&
+    (pathPolicy.importRoot === undefined ||
+      !connector.setup.inputs.some((input) => input.kind === 'path'))
+  )
+    return input;
+  const merged = input.replace
+    ? { ...input.config }
+    : mergeConfig(storedConnectorSettings(row.config), input.config);
+  return {
+    ...input,
+    preparation: {
+      before: row.config,
+      config: await prepareSettings(
+        connector,
+        merged,
+        input.replace ? undefined : storedConnectorSettings(row.config),
+        input.replace ? undefined : input.config,
+        pathPolicy,
+      ),
+    },
+  };
+}
+
+function preparedSettings(
+  connector: Connector,
+  validated: Record<string, unknown>,
+  prepared?: Record<string, unknown>,
+) {
+  if (prepared) return parseConnectorConfig(connector, prepared);
+  if (connector.prepareConfig)
+    throw new Error('Prepare connection settings before opening the tenant transaction.');
+  return validated;
+}
+
+/**
+ * Merge (or replace) one connection's config and store the result.
+ *
+ * Validate DNS against an unlocked snapshot. Under the vault → graph → row
+ * locks, refuse a changed snapshot before applying any writes.
+ */
+export async function updateConnection(
+  tx: TenantTx,
+  input: UpdateConnectionInput,
+): Promise<UpdateConnectionResult> {
+  ConnectionUpdateValidation.parse(input);
+  // DNS can take seconds. Validate the proposed URL without holding vault,
+  // graph or row locks, then refuse a stale snapshot after taking the fences.
+  // Runtime fetches still resolve and pin DNS through the egress policy.
+  const [snapshot] = await tx
+    .select({ id: connections.id, kind: connections.kind, config: connections.config })
+    .from(connections)
+    .where(eq(connections.id, input.connectionId))
+    .limit(1);
+  if (!snapshot) throw new ConnectionNotFoundError(input.connectionId);
+  // The caller may have built a replacement from an earlier GET. The row lock
+  // below then checks this snapshot again before any changes can commit.
+  if (input.expectedConfig && !isDeepStrictEqual(snapshot.config, input.expectedConfig))
+    throw new ConnectionConfigChangedError();
+  const candidateConnector = input.connectorFor(snapshot);
+  if (!candidateConnector) throw new UnknownConnectorError(snapshot.id, snapshot.kind);
+  const candidateSecrets = secretsInConfig(candidateConnector, input.config);
+  if (candidateSecrets.length > 0) throw new SecretInConfigError(candidateSecrets);
+  const candidate = parseConnectorConfig(
+    candidateConnector,
+    input.replace === true
+      ? { ...input.config }
+      : mergeConfig(storedConnectorSettings(snapshot.config), input.config),
+  );
+  await assertConnectionEgress(candidate);
+  // Vault fence shared: only excludes erasure and rotation (ADR 0053).
+  await lockWorkspace(tx, 'shared');
+  await lockGraph(tx, 'exclusive', 'connection.update');
+  const [row] = await tx
+    .select({
+      id: connections.id,
+      kind: connections.kind,
+      name: connections.name,
+      config: connections.config,
+      status: connections.status,
+    })
+    .from(connections)
+    .where(eq(connections.id, input.connectionId))
+    .limit(1)
+    .for('update');
+  if (row === undefined) throw new ConnectionNotFoundError(input.connectionId);
+  // Privacy changes take the graph lock. A new destination reference must also
+  // wait for our connection row lock, so this check covers the committed write.
+  if (input.agentChannel) await assertAgentConnectionWrite(tx, row.id);
+  if (row.kind !== snapshot.kind || !isDeepStrictEqual(row.config, snapshot.config))
+    throw new ConnectionConfigChangedError();
+  // Only a reconnect, an OAuth completion or a verify that reached the source
+  // may make a connection that cannot authenticate active: those paths prove
+  // the credential works. A status edit proves nothing, and `active` here would
+  // release every held sink write, routing card and inbound receipt against a
+  // dead credential. Pausing one is refused for the same reason: its resume
+  // would be that edit.
+  if (
+    input.status !== undefined &&
+    input.status !== row.status &&
+    (row.status === 'needs_reauth' || row.status === 'disconnected') &&
+    (input.status === 'active' || input.status === 'paused')
+  )
+    throw new ConnectionNeedsReconnectError(
+      row.id,
+      row.status,
+      input.status === 'active' ? 'resume' : 'pause',
+      typeof row.config.connector === 'string' ? row.config.connector : row.kind,
+    );
+
+  if (input.preparation && !isDeepStrictEqual(row.config, input.preparation.before))
+    throw new ConnectionConfigChangedError();
+  const { now } = input;
+  const connector = input.connectorFor(row);
+  if (connector === undefined) throw new UnknownConnectorError(row.id, row.kind);
+
+  const secrets = secretsInConfig(connector, input.config);
+  if (secrets.length > 0) throw new SecretInConfigError(secrets);
+
+  const before = row.config;
+  // The stored selector belongs to the engine, not the connector's strict config.
+  // Strip only that persisted metadata before merging; caller-supplied unknown
+  // keys must still reach schema validation and be refused. Keep the original
+  // selector on merge and replace: updates cannot switch connector implementations.
+  const storedConnector = before.connector;
+  const baseConfig = storedConnectorSettings(before);
+  const merged =
+    input.replace === true ? { ...input.config } : mergeConfig(baseConfig, input.config);
+  const validated = parseConnectorConfig(connector, merged);
+  const refusal = connector.configUpdateRefusal?.(baseConfig, validated);
+  if (refusal) throw new RequestRefusedError('USAGE', refusal);
+  assertUrlSecret(connector, validated, input.credentials?.secret);
+  // A config change that makes the stored secret the URL's only proof (a
+  // generic source switched to `signature.algorithm: none`) is held to the
+  // same floor as storing a short one.
+  if (
+    input.credentials?.secret === undefined &&
+    authenticatesByUrlSecret(connector, validated) &&
+    !authenticatesByUrlSecret(connector, storedConnectorSettings(before))
+  )
+    assertUrlSecret(connector, validated, (await readCredentials(tx, row.id)).secret);
+  const parsed = preparedSettings(connector, validated, input.preparation?.config);
+  const connectorName = typeof storedConnector === 'string' ? storedConnector : connector.name;
+  const after = {
+    ...parsed,
+    connector: connectorName,
+    ...(before._reauthPriorStatus === undefined
+      ? {}
+      : { _reauthPriorStatus: before._reauthPriorStatus }),
+  };
+  if (connector.identityScopeKeys) {
+    // Account IDs and feed checkpoints belong to one provider population.
+    const previousConfig = parseConnectorConfig(connector, baseConfig);
+    // An instance key is compared as the erasure scope compares it, so a
+    // respelling of the same forum (https, `www.`, a default port, a trailing
+    // slash) is not a repoint, and nothing the scope reads as another forum
+    // passes here.
+    // A pinnable key may be set once on a connection that had none: pinning
+    // HubSpot's portal id after connecting names the population the token
+    // already reads. Changing or clearing a set one is refused.
+    const pinnable = new Set(connector.identityScopePinKeys ?? []);
+    const changedScope = connector.identityScopeKeys.find(
+      (key) =>
+        !(pinnable.has(key) && (previousConfig[key] ?? null) === null) &&
+        !sameInstanceValue(connectorName, key, previousConfig[key], parsed[key]),
+    );
+    if (changedScope) throw new ConnectionScopeChangeError(changedScope);
+    // The same instance, but no longer over TLS: refused on an existing
+    // connection, whose credentials were being sent over https.
+    const downgraded = instanceKeysOf(connectorName).find((key) =>
+      isSchemeDowngrade(previousConfig[key], parsed[key]),
+    );
+    if (downgraded) throw new ConnectionSchemeDowngradeError(downgraded);
+  }
+  if (connectorName === 'commonroom' && parsed.sourceWorkspace !== before.sourceWorkspace) {
+    const [bound] = await tx
+      .select({ id: schema.migrationRuns.id })
+      .from(schema.migrationRuns)
+      .where(eq(schema.migrationRuns.connectionId, row.id))
+      .limit(1);
+    if (bound)
+      throw new MigrationStateError(
+        'CONFLICT',
+        'This connection is permanently bound to its migrated Common Room workspace. Create a separate connection for a different room.',
+      );
+  }
+  if (connector.durableState) {
+    // A manual Circle page can already be queued for next month. Let the
+    // worker release that exact request even when automatic polling is off.
+    const raised =
+      connectorName === 'circle' &&
+      typeof before.monthlyRequestBudget === 'number' &&
+      typeof parsed.monthlyRequestBudget === 'number' &&
+      parsed.monthlyRequestBudget > before.monthlyRequestBudget;
+    await tx
+      .insert(schema.pieceStates)
+      .values({ connectionId: row.id, releaseBudgetHolds: raised })
+      .onConflictDoUpdate({
+        target: [schema.pieceStates.workspaceId, schema.pieceStates.connectionId],
+        set: {
+          nextPollAt: now?.() ?? new Date(),
+          ...(raised ? { releaseBudgetHolds: true } : {}),
+        },
+      });
+  }
+
+  if (connectorName === 'gradual' && baseConfig.baseUrl !== parsed.baseUrl) {
+    // Legacy webhook-only connections never wrote Gradual's community pin.
+    // Capture the old spelling before accepting an equivalent URL edit: the
+    // literal host is part of every account and activity ID. Scope/downgrade
+    // checks above have already refused repoints, and this state write shares
+    // the config transaction and revision fence with ingestion. Existing feed
+    // checkpoints (including an older spelling) remain authoritative.
+    const saved = await readPieceStore(tx, row.id);
+    if (saved.store['gradual:feeds'] === undefined)
+      await writePieceStore(tx, row.id, saved.revision, {
+        ...saved.store,
+        'gradual:feeds': { community: baseConfig.baseUrl, feeds: {} },
+      });
+  }
+
+  // A warehouse connection's members and organisation sinks must not be put
+  // back in one table by an edit.
+  await assertConnectionKeepsTablesApart(tx, row.id, before, after);
+
+  await tx
+    .update(connections)
+    .set({
+      config: after,
+      ...(input.status === undefined ? {} : { status: input.status }),
+      updatedAt: now?.() ?? new Date(),
+      // How reads are projected says nothing about whether the source still answers.
+      ...(changedKeys(before, after).some((key) => key !== CRM_CLEAR_MODE_KEY)
+        ? { lastVerifyAt: null, lastVerifyOk: null, lastVerifyDetail: null }
+        : {}),
+    })
+    .where(eq(connections.id, row.id));
+
+  // `hubspotProperties` only says which HubSpot properties a read maps, and
+  // `crmClears` only how those reads are projected, so an edit to them alone
+  // leaves everything a sink verified intact (hubspot.ts, crm-field-states.ts).
+  if (
+    changedKeys(before, after).some(
+      (key) => key !== 'hubspotProperties' && key !== CRM_CLEAR_MODE_KEY,
+    )
+  ) {
+    await invalidateConnectionDestinations(tx, row.id);
+    // Organisation rows held for a shared table are looked at again: this may
+    // be the `organisations_table` that splits it (and if not, they hold again).
+    await releaseSharedTableHolds(tx, row.id, now?.() ?? new Date());
+  }
+
+  // Resuming releases what the stop held back (connection-activation.ts).
+  if (input.status === 'active' && row.status !== 'active') await connectionActivated(tx, row.id);
+
+  // An empty credential patch is not a request to store (or clear) a record.
+  // Keep returning the current names, without encryption or verification invalidation.
+  let credentials: string[] | undefined;
+  let changedCredentials: string[] = [];
+  let replacedZoomApp = false;
+  if (input.credentials !== undefined) {
+    const patch = CredentialPatch.parse(input.credentials);
+    const current = await readCredentials(tx, row.id);
+    const next = { ...current };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete next[key];
+      else next[key] = value;
+    }
+    // A grant belongs to its OAuth app. Never pair the previous app's tokens
+    // with a replacement client ID, regardless of whether the caller is the
+    // browser, CLI or MCP. Same-app secret rotation leaves the grant intact.
+    // Removing the ID counts: a later call setting a new one sees no ID to
+    // compare with, so the grant has to go when the old one does.
+    const grantKeys = [
+      'access_token',
+      'refresh_token',
+      'expires_at',
+      'scope',
+      'token_type',
+      'accessToken',
+      'token',
+    ];
+    const zoomAppChanged = connectorName === 'piece:zoom' && current.clientId !== next.clientId;
+    replacedZoomApp = zoomAppChanged && grantKeys.some((key) => current[key] !== undefined);
+    // A client secret belongs to its app too, granted or not.
+    if (
+      zoomAppChanged &&
+      next.clientId &&
+      !patch.clientSecret &&
+      (current.clientId || replacedZoomApp)
+    )
+      throw new RequestRefusedError(
+        'CONFIG',
+        'Replacing the Zoom OAuth app requires its client ID and client secret together.',
+      );
+    if (replacedZoomApp) for (const key of grantKeys) delete next[key];
+    // Removing the ID takes its secret, or a later call could pair it with a new ID.
+    if (zoomAppChanged && !next.clientId && !patch.clientSecret) delete next.clientSecret;
+    credentials = Object.keys(next).sort();
+    changedCredentials = changedKeys(current, next);
+    if (changedCredentials.length)
+      await setCredentials(tx, row.id, credentials.length ? next : null);
+    if (replacedZoomApp) await connectionNeedsReauth(tx, row.id);
+  }
+
+  // A settings or credential fix is worth trying now rather than after the
+  // rest of a failing presence source's backoff (presence-wake.ts). Keep this
+  // broad: an extra poll after an unrelated edit is cheaper than missing a fix;
+  // the helper excludes healthy, disabled and non-Discourse sources.
+  if (changedKeys(before, after).length || changedCredentials.length)
+    await wakeFailingPresence(tx, row.id, now?.() ?? new Date());
+  if (connectorName === 'enrichment' && changedKeys(before, after).length)
+    await releaseEnrichmentHolds(tx);
+  // Off means off for good: a later turn-on starts again from reads. Turning it
+  // on has nothing to rebuild, because this is the only way rows outlive a read.
+  if (changedKeys(before, after).includes(CRM_CLEAR_MODE_KEY) && !crmClearsRetract(after))
+    await queueCrmClearRebuild(tx, row.id);
+  // Key names only: a config value can be a URL a person would rather keep.
+  await auditDecision(
+    tx,
+    'connection.updated',
+    {
+      connectionId: row.id,
+      changed: changedKeys(before, after),
+      ...(input.status === undefined ? {} : { status: input.status }),
+      ...(input.credentials === undefined ? {} : { credentials: credentials ?? [] }),
+    },
+    input.actor !== undefined ? { actor: input.actor } : {},
+  );
+  const [persisted] = replacedZoomApp
+    ? await tx
+        .select({ status: connections.status, config: connections.config })
+        .from(connections)
+        .where(eq(connections.id, row.id))
+    : [];
+  return {
+    id: row.id,
+    status: persisted?.status ?? input.status ?? row.status,
+    kind: connectorName,
+    connector: connectorName,
+    name: row.name,
+    config: persisted?.config ?? after,
+    previousConfig: before,
+    changed: [
+      ...changedKeys(before, after),
+      ...(input.status && input.status !== row.status ? ['status'] : []),
+    ],
+    ...(credentials === undefined ? {} : { credentials, changedCredentials }),
+  };
+}
+export async function createConnection(
+  tx: TenantTx,
+  input: CreateConnectionInput,
+  connector: Connector,
+) {
+  const secrets = secretsInConfig(connector, input.config);
+  if (secrets.length) throw new SecretInConfigError(secrets);
+  const validated = parseConnectorConfig(connector, input.config);
+  // Nothing is stored yet, so all of it counts as a change.
+  const refusal = connector.configUpdateRefusal?.({}, validated);
+  if (refusal) throw new RequestRefusedError('USAGE', refusal);
+  // The OAuth client pair is optional where a token can stand in for it
+  // (`tokenInputs`), but half of it authorizes nothing: say so now, not as a
+  // CONFIG failure when somebody presses Connect.
+  if (connector.setup.auth?.kind === 'oauth2' && connector.setup.auth.tokenAuth !== 'none') {
+    const half = ['clientId', 'clientSecret'].filter((name) => !!input.credentials?.[name]);
+    if (half.length === 1)
+      throw new RequestRefusedError(
+        'USAGE',
+        `credentials: ${half[0]} was given without ${half[0] === 'clientId' ? 'clientSecret' : 'clientId'}`,
+        'Enter both the OAuth client ID and the OAuth client secret, or leave both empty and use a token instead.',
+      );
+  }
+  // Credential-free connections also support planning and environment-backed
+  // terminal use. Optional webhook defaults must not require an unconfigured
+  // vault; explicit credentials still fail closed in setCredentials below.
+  const initialCredentials = process.env.OCMGR_MASTER_KEYS
+    ? initialSetupCredentials(connector.name, input.credentials)
+    : (input.credentials ?? {});
+  assertUrlSecret(connector, validated, initialCredentials.secret);
+  await assertConnectionEgress(validated);
+  const prepared = preparedSettings(connector, validated, input.preparation);
+  const config = {
+    ...prepared,
+    connector: connector.name,
+  };
+  if (connector.source === 'enrichment') {
+    // Vault fence shared: only excludes erasure and rotation (ADR 0053).
+    await lockWorkspace(tx, 'shared');
+    await lockGraph(tx, 'exclusive', 'connection.enrichment');
+    if (input.agentChannel) await assertAgentConnectionWrite(tx);
+  }
+  if (connector.name === 'generic' && validated.manual === true) {
+    if (input.name !== 'Manual')
+      throw new ManualConnectionError(
+        'USAGE',
+        'name: a manual:true connection must be named Manual',
+      );
+    // Vault fence shared: only excludes erasure and rotation (ADR 0053).
+    await lockWorkspace(tx, 'shared');
+    await lockGraph(tx, 'exclusive', 'connection.manual');
+    const [existing] = await tx
+      .select()
+      .from(connections)
+      .where(and(eq(connections.kind, 'generic'), eq(connections.name, 'Manual')))
+      .orderBy(connections.createdAt)
+      .limit(1);
+    if (existing) {
+      if (existing.config.manual !== true)
+        throw new ManualConnectionError(
+          'CONFLICT',
+          'name: a generic connection called Manual already exists without manual:true; rename it or use it as it is',
+        );
+      return {
+        id: existing.id,
+        kind: connector.name,
+        source: connector.source,
+        name: existing.name,
+        config: existing.config,
+        credentials: [],
+        workspaceId: tx.workspaceId,
+      };
+    }
+  }
+  const [row] = await tx
+    .insert(connections)
+    .values({ kind: connector.source, name: input.name ?? input.kind, config })
+    .returning({ id: connections.id, createdAt: connections.createdAt });
+  if (!row) throw new Error('Connection insert failed');
+  await auditDecision(
+    tx,
+    'connection.created',
+    { connectionId: row.id, kind: connector.name },
+    input.actor !== undefined ? { actor: input.actor } : {},
+  );
+  const credentials = Object.keys(initialCredentials).length
+    ? await setCredentials(tx, row.id, initialCredentials)
+    : [];
+  if (connector.durableState)
+    await tx.insert(schema.pieceStates).values({ connectionId: row.id }).onConflictDoNothing();
+  if (connector.source === 'enrichment') await connectionActivated(tx, row.id);
+  return {
+    id: row.id,
+    kind: connector.name,
+    source: connector.source,
+    name: input.name ?? input.kind,
+    config,
+    credentials,
+    workspaceId: tx.workspaceId,
+  };
+}
+
+export {
+  CredentialPatch,
+  Credentials,
+  readCredentials,
+  readCredentialsForReceipt,
+  readCredentialsForUpdate,
+  setCredentials,
+} from './credentials.js';
+export {
+  ConnectionConfigChangedError,
+  ConnectionSchemeDowngradeError,
+  ConnectionScopeChangeError,
+  SecretInConfigError,
+  UnknownConnectorError,
+} from './errors.js';

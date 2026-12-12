@@ -1,0 +1,377 @@
+import type { ConnectorContext } from '@ocmgr/core';
+import { describe, expect, it } from 'vitest';
+import {
+  COMMENT_FILTER,
+  createStackoverflowConnector,
+  StackoverflowConfig,
+  StackoverflowCursor,
+  StackoverflowPollState,
+} from '../src/index.js';
+import { pagingConnector } from './fake-stackoverflow.js';
+
+const time = 1_792_886_400;
+const context = (): ConnectorContext<StackoverflowConfig> => ({
+  connectionId: 'conn',
+  ingestRunId: 'run',
+  credentials: {},
+  now: () => new Date(time * 1000).toISOString(),
+  config: StackoverflowConfig.parse({ tags: ['typescript'], pageSize: 1, enabled: true }),
+});
+const response = (items: unknown[], has_more = false) =>
+  new Response(JSON.stringify({ items, has_more, quota_remaining: 999 }));
+const scope = (ctx: ConnectorContext<StackoverflowConfig>) =>
+  JSON.stringify([ctx.config.baseUrl, ctx.config.tags, ctx.config.fromdate, ctx.config.pageSize]);
+const owner = { user_id: 7, display_name: 'Author' },
+  target = { user_id: 8, display_name: 'Recipient' };
+
+describe('Stack Overflow directed comments', () => {
+  it('drains question and answer comments with explicit recipients and durable child checkpoints', async () => {
+    const ctx = context();
+    const calls: URL[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const u = new URL(String(input));
+      calls.push(u);
+      const path = u.pathname.replace('/2.3', '');
+      if (path === '/questions') return response([{ question_id: 1, creation_date: 1000, owner }]);
+      if (path === '/questions/1/answers')
+        return response([{ question_id: 1, answer_id: 2, creation_date: 1001, owner }]);
+      if (path.startsWith('/users/')) return response([owner]);
+      if (path === '/posts/1/comments')
+        return Number(u.searchParams.get('page')) === 1
+          ? response(
+              [{ comment_id: 3, post_id: 1, creation_date: 1002, owner, reply_to_user: target }],
+              true,
+            )
+          : response([{ comment_id: 4, post_id: 1, creation_date: 1003, owner }]);
+      if (path === '/posts/2/comments')
+        return response([
+          {
+            comment_id: 5,
+            post_id: 2,
+            creation_date: 1004,
+            owner,
+            reply_to_user: { display_name: 'deleted' },
+          },
+        ]);
+      throw new Error(path);
+    };
+    let cursor: StackoverflowCursor | null = null;
+    const activities = [],
+      fragments = [];
+    let pages = 0;
+    do {
+      const page = await pagingConnector({ fetch: fetcher }).backfill(ctx, cursor);
+      activities.push(...page.activities);
+      fragments.push(...page.fragments);
+      if (page.nextCursor) expect(page.pieceStore?.['stackoverflow:activity']).toBeUndefined();
+      ctx.pieceStore = page.pieceStore ?? {};
+      cursor = page.nextCursor
+        ? StackoverflowCursor.parse(JSON.parse(JSON.stringify(page.nextCursor)))
+        : null;
+      expect(++pages).toBeLessThan(10);
+    } while (cursor);
+    expect(activities.map((a) => a.externalId)).toEqual([
+      'question:1',
+      'comment:3',
+      'comment:4',
+      'answer:2',
+      'comment:5',
+    ]);
+    expect(activities.map((a) => a.payload.question_id)).toEqual([1, 1, 1, 1, 1]);
+    expect(activities[1]?.context?.response).toEqual({
+      kind: 'reply',
+      targetIdentityExternalId: '8',
+    });
+    expect(activities[2]?.context?.response).toBeUndefined();
+    expect(activities[4]?.context?.response).toBeUndefined();
+    expect(fragments.some((f) => f.externalId === '8')).toBe(true);
+    expect(
+      calls
+        .filter((u) => u.pathname.includes('/comments'))
+        .every((u) => u.searchParams.get('filter') === COMMENT_FILTER),
+    ).toBe(true);
+    expect(
+      StackoverflowPollState.parse(ctx.pieceStore?.['stackoverflow:activity'])
+        .commentsCoveredThrough,
+    ).toBe(time);
+  });
+  it('revisits inactive old questions daily because comments do not reliably move last_activity_date', async () => {
+    const ctx = context();
+    ctx.pieceStore = {
+      'stackoverflow:activity': {
+        scope: scope(ctx),
+        activitySince: time - 600,
+        commentsCoveredThrough: time - 86401,
+      },
+    };
+    const calls: URL[] = [];
+    const connector = pagingConnector({
+      fetch: async (input) => {
+        const u = new URL(String(input));
+        calls.push(u);
+        if (u.pathname.endsWith('/comments')) return response([]);
+        return response([{ question_id: 1, creation_date: 1000 }]);
+      },
+    });
+    const roots = await connector.backfill(ctx, null);
+    expect(calls[0]?.searchParams.get('sort')).toBe('creation');
+    expect(calls[0]?.searchParams.has('min')).toBe(false);
+    expect(roots.nextCursor?.comments?.fromdate).toBe(time - 86401 - 300);
+    await connector.backfill(ctx, roots.nextCursor);
+    expect(calls[1]?.searchParams.get('fromdate')).toBe(String(time - 86401 - 300));
+    // Between daily sweeps the smaller question-activity walk remains available.
+    ctx.pieceStore = {
+      'stackoverflow:activity': {
+        scope: scope(ctx),
+        activitySince: time - 600,
+        commentsCoveredThrough: time - 3600,
+      },
+    };
+    await connector.backfill(ctx, null);
+    expect(calls[2]?.searchParams.get('sort')).toBe('activity');
+    expect(calls[2]?.searchParams.get('min')).toBe(String(time - 600));
+  });
+  it.each([{}, { commentsSweptAt: time - 600 }])(
+    'collects historical comments without proven coverage: %j',
+    async (legacy) => {
+      const ctx = context();
+      ctx.config.fromdate = 1000;
+      ctx.pieceStore = {
+        'stackoverflow:activity': { scope: scope(ctx), activitySince: time - 600, ...legacy },
+      };
+      const connector = pagingConnector({
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          if (url.pathname.endsWith('/comments'))
+            return response(
+              Number(url.searchParams.get('fromdate')) <= 1001
+                ? [{ comment_id: 3, post_id: 1, creation_date: 1001, owner }]
+                : [],
+            );
+          return response([{ question_id: 1, creation_date: 1000 }]);
+        },
+      });
+      const roots = await connector.backfill(ctx, null);
+      const comments = await connector.backfill(ctx, roots.nextCursor);
+      expect(comments.activities.map((activity) => activity.externalId)).toEqual(['comment:3']);
+    },
+  );
+
+  it('drops the old tag population’s comment watermark when starting a posts-only scope', async () => {
+    const ctx = context();
+    ctx.pieceStore = {
+      'stackoverflow:activity': {
+        scope: scope(ctx),
+        activitySince: time - 600,
+        commentsCoveredThrough: time - 1000,
+      },
+    };
+    ctx.config.tags = ['other'];
+    ctx.config.comments = false;
+    const connector = pagingConnector({ fetch: async () => response([]) });
+    const roots = await connector.backfill(ctx, null);
+    expect(roots.nextCursor).toBeNull();
+    expect(roots.pieceStore?.['stackoverflow:activity']).toEqual({
+      scope: scope(ctx),
+      activitySince: time - 300,
+      activityCatchupPending: true,
+    });
+  });
+
+  it.each(['current', 'commentsCoveredThrough', 'commentsSweptAt'])(
+    'catches up both tags after a multi-day comment sweep (%s checkpoint)',
+    async (version) => {
+      const ctx = context();
+      ctx.config.tags = ['first', 'second'];
+      ctx.config.fromdate = 1000;
+      const floor = time - 1200;
+      const expectedFloor = version === 'current' ? floor : ctx.config.fromdate;
+      ctx.pieceStore = {
+        'stackoverflow:activity': {
+          scope: scope(ctx),
+          activitySince: floor,
+          ...(version === 'current'
+            ? { activityCatchupPending: false, commentsCoveredThrough: time - 90000 }
+            : { [version]: time - 90000 }),
+        },
+      };
+      let clock = time;
+      ctx.now = () => new Date(clock * 1000).toISOString();
+      const queries: URLSearchParams[] = [];
+      let fail = true;
+      const connector = pagingConnector({
+        fetch: async (input) => {
+          const u = new URL(String(input));
+          if (u.pathname.endsWith('/questions')) {
+            queries.push(u.searchParams);
+            if (u.searchParams.get('sort') === 'creation') {
+              clock = time + 86401;
+              return response([]);
+            }
+            if (u.searchParams.get('tagged') === 'second') {
+              if (fail) {
+                fail = false;
+                throw new Error('temporary outage');
+              }
+              if (Number(u.searchParams.get('min')) <= time - 600)
+                return response([{ question_id: 9, creation_date: 100 }]);
+            }
+          }
+          if (u.pathname.endsWith('/answers'))
+            return response([{ question_id: 9, answer_id: 10, creation_date: time - 600, owner }]);
+          return response([]);
+        },
+      });
+      let cursor: StackoverflowCursor | null = null;
+      const nextPage = async () => {
+        const page = await connector.backfill(ctx, cursor);
+        cursor =
+          page.nextCursor && StackoverflowCursor.parse(JSON.parse(JSON.stringify(page.nextCursor)));
+        ctx.pieceStore = page.pieceStore ?? {};
+        return page;
+      };
+      await nextPage();
+      await nextPage();
+      expect(cursor).toBeNull();
+      expect(ctx.pieceStore['stackoverflow:activity']).toMatchObject({
+        activitySince: expectedFloor,
+        activityCatchupPending: true,
+        commentsCoveredThrough: time,
+      });
+      await nextPage();
+      await expect(nextPage()).rejects.toThrow();
+      expect(ctx.pieceStore['stackoverflow:activity']).toMatchObject({
+        activitySince: expectedFloor,
+      });
+      const ids: string[] = [];
+      do {
+        ids.push(...(await nextPage()).activities.map((row) => row.externalId));
+      } while (cursor);
+      expect(ids).toContain('answer:10');
+      expect(queries.map((q) => [q.get('sort'), q.get('tagged')])).toEqual([
+        ['creation', 'first'],
+        ['creation', 'second'],
+        ['activity', 'first'],
+        ['activity', 'second'],
+        ['activity', 'second'],
+      ]);
+      expect(ctx.pieceStore['stackoverflow:activity']).toMatchObject({
+        activitySince: clock - 300,
+        activityCatchupPending: false,
+        commentsCoveredThrough: time,
+      });
+    },
+  );
+
+  it.each([25, 26])(
+    'rebases keyless comment page %i without skipping its boundary second',
+    async (pageNumber) => {
+      const ctx = context();
+      const cursor = StackoverflowCursor.parse({
+        scope: scope(ctx),
+        cycleStartedAt: time,
+        collectComments: true,
+        comments: { postIds: [1], page: pageNumber, fromdate: 0, resume: null },
+      });
+      const connector = pagingConnector({
+        fetch: async (input) => {
+          expect(new URL(String(input)).searchParams.get('page')).toBe('25');
+          return response(
+            [{ comment_id: 1, post_id: 1, creation_date: 2000, owner, reply_to_user: target }],
+            true,
+          );
+        },
+      });
+      const page = await connector.backfill(ctx, cursor);
+      expect(page.nextCursor?.comments).toMatchObject({ page: 1, fromdate: 2000, resume: null });
+      if (!cursor.comments) throw new Error('missing comment checkpoint');
+      await expect(
+        connector.backfill(ctx, { ...cursor, comments: { ...cursor.comments, fromdate: 2000 } }),
+      ).rejects.toThrow('set STACKEXCHANGE_KEY');
+    },
+  );
+  it('rejects comments for posts outside the requested batch', async () => {
+    const ctx = context();
+    const cursor = StackoverflowCursor.parse({
+      scope: scope(ctx),
+      comments: { postIds: [1], page: 1, fromdate: 0, resume: null },
+    });
+    const connector = pagingConnector({
+      fetch: async () => response([{ comment_id: 3, post_id: 999, creation_date: 1, owner }]),
+    });
+    await expect(connector.backfill(ctx, cursor)).rejects.toThrow('unrequested post');
+  });
+});
+
+it.each(['questions', 'answers'] as const)(
+  'uses current tags and parent IDs for %s comments',
+  async (stream) => {
+    const ctx = context();
+    const calls: string[] = [];
+    const connector = createStackoverflowConnector({
+      fetch: async (input) => {
+        const path = new URL(String(input)).pathname.replace('/2.3', '');
+        calls.push(path);
+        if (path === '/answers/1;2')
+          return response([
+            { answer_id: 1, question_id: 11 },
+            { answer_id: 2, question_id: 12 },
+          ]);
+        if (path.startsWith('/questions/')) {
+          const ids = stream === 'questions' ? [1, 2] : [11, 12];
+          return response(
+            ids.map((question_id, i) => ({
+              question_id,
+              title: 'Current',
+              tags: [i ? 'typescript' : 'other'],
+            })),
+          );
+        }
+        if (path === '/posts/2/comments')
+          return response([{ comment_id: 3, post_id: 2, owner, creation_date: 1 }]);
+        throw new Error('Unexpected source request');
+      },
+    });
+    const cursor = StackoverflowCursor.parse({
+      scope: scope(ctx),
+      stream,
+      comments: {
+        postIds: [1, 2],
+        questionIds: { 1: 888, 2: 999 },
+        page: 1,
+        fromdate: 0,
+        resume: null,
+      },
+    });
+    const page = await connector.backfill(ctx, cursor);
+    expect(calls.at(-1)).toBe('/posts/2/comments');
+    expect(page.activities[0]?.payload.question_id).toBe(stream === 'questions' ? 2 : 12);
+    calls.length = 0;
+    const disabled = await connector.backfill(
+      { ...ctx, config: { ...ctx.config, comments: false } },
+      cursor,
+    );
+    expect(disabled.activities).toEqual([]);
+    expect(calls).toEqual([]);
+  },
+);
+it('skips a question whose current tags no longer match before requesting answers', async () => {
+  const ctx = context();
+  const requests: string[] = [];
+  const connector = createStackoverflowConnector({
+    fetch: async (input) => {
+      requests.push(new URL(String(input)).pathname);
+      return response([{ question_id: 1, title: 'Current', tags: ['other'] }]);
+    },
+  });
+  const page = await connector.backfill(
+    ctx,
+    StackoverflowCursor.parse({
+      scope: scope(ctx),
+      stream: 'answers',
+      questions: [{ id: 1, title: 'Old' }],
+    }),
+  );
+  expect(requests).toEqual(['/2.3/questions/1']);
+  expect(page).toMatchObject({ activities: [], fragments: [], nextCursor: null });
+});

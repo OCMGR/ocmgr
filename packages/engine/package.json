@@ -1,0 +1,70 @@
+{
+  "name": "@ocmgr/engine",
+  "version": "0.0.0",
+  "description": "Use-cases orchestrating core + db for ocmgr: ingest, blocking keys, matching, survivorship, backfill runs, stats and export.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.0",
+    "@ocmgr/chart-theme": "workspace:*",
+    "@ocmgr/connector-catalogue": "workspace:*",
+    "@ocmgr/connector-dev": "workspace:*",
+    "@ocmgr/connector-discord": "workspace:*",
+    "@ocmgr/connector-discourse": "workspace:*",
+    "@ocmgr/connector-generic": "workspace:*",
+    "@ocmgr/connector-github": "workspace:*",
+    "@ocmgr/connector-luma": "workspace:*",
+    "@ocmgr/connector-meetup": "workspace:*",
+    "@ocmgr/connector-oauth": "workspace:*",
+    "@ocmgr/connector-slack": "workspace:*",
+    "@ocmgr/connector-stackoverflow": "workspace:*",
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/db": "workspace:*",
+    "@ocmgr/egress": "workspace:*",
+    "@ocmgr/enrichment-apollo": "workspace:*",
+    "@ocmgr/enrichment-core": "workspace:*",
+    "@ocmgr/enrichment-mcp": "workspace:*",
+    "@ocmgr/enrichment-pdl": "workspace:*",
+    "@ocmgr/events": "workspace:*",
+    "@ocmgr/fixtures": "workspace:*",
+    "@ocmgr/jobs": "workspace:*",
+    "@ocmgr/judgment": "workspace:*",
+    "@ocmgr/pieces-host": "workspace:*",
+    "@ocmgr/telemetry": "workspace:*",
+    "@ocmgr/vault": "workspace:*",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "csv-parse": "7.0.2",
+    "drizzle-orm": "0.45.2",
+    "pg": "8.23.0",
+    "pgsql-ast-parser": "12.0.1",
+    "qrcode": "1.5.4",
+    "sharp": "0.35.5",
+    "undici": "8.12.2",
+    "vega": "6.4.0",
+    "vega-interpreter": "2.3.2",
+    "vega-lite": "6.4.3",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "@types/qrcode": "1.5.6",
+    "pg-boss": "12.30.0"
+  }
+}

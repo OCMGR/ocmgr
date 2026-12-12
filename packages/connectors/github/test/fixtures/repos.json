@@ -1,0 +1,35 @@
+[
+  {
+    "id": 1,
+    "name": "widgets",
+    "full_name": "acme/widgets",
+    "fork": false,
+    "archived": false,
+    "private": false,
+    "html_url": "https://github.com/acme/widgets",
+    "stargazers_count": 3,
+    "forks_count": 1
+  },
+  {
+    "id": 2,
+    "name": "forky",
+    "full_name": "acme/forky",
+    "fork": true,
+    "archived": false,
+    "private": false,
+    "html_url": "https://github.com/acme/forky",
+    "stargazers_count": 0,
+    "forks_count": 0
+  },
+  {
+    "id": 3,
+    "name": "empty",
+    "full_name": "acme/empty",
+    "fork": false,
+    "archived": true,
+    "private": false,
+    "html_url": "https://github.com/acme/empty",
+    "stargazers_count": 0,
+    "forks_count": 0
+  }
+]

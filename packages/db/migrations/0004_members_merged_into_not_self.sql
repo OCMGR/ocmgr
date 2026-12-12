@@ -1,0 +1,1 @@
+ALTER TABLE "members" ADD CONSTRAINT "members_merged_into_not_self" CHECK (merged_into is distinct from id);

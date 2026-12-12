@@ -1,0 +1,62 @@
+[
+  {
+    "id": "U1",
+    "team_id": "T1",
+    "name": "alice",
+    "deleted": false,
+    "real_name": "Alice Example",
+    "tz": "Europe/London",
+    "is_bot": false,
+    "updated": 1767000000,
+    "profile": {
+      "title": "Maintainer",
+      "real_name": "Alice Example",
+      "display_name": "alice",
+      "email": "alice@acme.io",
+      "image_72": "https://avatars.slack-edge.com/alice_72.png",
+      "image_512": "https://avatars.slack-edge.com/alice_512.png",
+      "fields": {
+        "Xf01": { "value": "https://github.com/alice", "alt": "" },
+        "Xf02": { "value": "alice_ex", "alt": "", "label": "Twitter" },
+        "Xf03": { "value": "Leeds", "alt": "", "label": "Office" }
+      }
+    }
+  },
+  {
+    "id": "U2",
+    "team_id": "T1",
+    "name": "bob",
+    "deleted": true,
+    "real_name": "Bob Builder",
+    "is_bot": false,
+    "profile": {
+      "real_name": "Bob Builder",
+      "display_name": "",
+      "email": "bob@builder.dev",
+      "image_192": "https://avatars.slack-edge.com/bob_192.png",
+      "fields": null
+    }
+  },
+  {
+    "id": "U3",
+    "team_id": "T1",
+    "name": "helperbot",
+    "deleted": false,
+    "real_name": "Helper Bot",
+    "is_bot": true,
+    "profile": {
+      "real_name": "Helper Bot",
+      "display_name": "helperbot",
+      "image_72": "https://avatars.slack-edge.com/bot.png"
+    }
+  },
+  {
+    "id": "USLACKBOT",
+    "team_id": "T1",
+    "name": "slackbot",
+    "deleted": false,
+    "real_name": "Slackbot",
+    "is_bot": false,
+    "profile": { "real_name": "Slackbot" }
+  }
+]

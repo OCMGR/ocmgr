@@ -1,0 +1,32 @@
+id: hubspot-contacts
+piece: '@activepieces/piece-hubspot'
+actions:
+  - tool: create_contact
+    description: Create a HubSpot contact with email and first and last names. Requires the connection's crm.objects.contacts.write scope. A duplicate email is refused by HubSpot.
+    inputSchema:
+      type: object
+      additionalProperties: false
+      required: [email, first_name, last_name]
+      properties:
+        email: {type: string, maxLength: 1000}
+        first_name: {type: string, maxLength: 1000}
+        last_name: {type: string, maxLength: 1000}
+    # The pinned custom action is the fetch-based path already reviewed for sinks;
+    # typed HubSpot actions may use the bundled SDK's unpinned network transport.
+    action: custom_api_call
+    props:
+      url: {url: /crm/v3/objects/contacts}
+      method: POST
+      headers: {Content-Type: application/json}
+      queryParams: {}
+      body_type: json
+      timeout: 30
+      followRedirects: false
+      body:
+        data:
+          properties: {email: null, firstname: null, lastname: null}
+      failsafe: false
+    arguments:
+      - {argument: email, prop: /body/data/properties/email, fields: [email]}
+      - {argument: first_name, prop: /body/data/properties/firstname, fields: [first_name]}
+      - {argument: last_name, prop: /body/data/properties/lastname, fields: [last_name]}

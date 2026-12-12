@@ -1,0 +1,343 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { expect, it } from 'vitest';
+import type { Report } from '../src/api/reports.js';
+import { mountAt } from './render.js';
+import { server } from './server.js';
+
+it('runs bound parameters, pins, edits metadata and confirms deletion', async () => {
+  let report: Report = {
+    id: 'a1000000-0000-4000-8000-000000000001',
+    name: 'Active members',
+    description: 'Not team · selected period',
+    sql: 'select $1 as n',
+    params: { 1: 12 },
+    chart: null,
+    pinned: false,
+    default_key: null,
+    created_by: 'user:ada',
+    created_by_label: 'Ada',
+    chart_type: 'Table',
+    updated_at: '2026-09-15T00:00:00Z',
+  };
+  let deleted = false;
+  const calls: Record<string, unknown>[] = [];
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports: deleted ? [] : [report] })),
+    http.post('/v1/reports/:id/run', async ({ request }) => {
+      const input = (await request.json()) as { params: { 1: number } };
+      calls.push(input);
+      return HttpResponse.json({
+        report,
+        format: 'json',
+        rows: [{ n: input.params[1] }],
+        columns: [{ name: 'n', type: 'integer' }],
+        truncated: false,
+        duration_ms: 42,
+        sql: report.sql,
+      });
+    }),
+    http.patch('/v1/reports/:id', async ({ request }) => {
+      report = {
+        ...report,
+        ...((await request.json()) as Partial<Report>),
+        updated_at: new Date().toISOString(),
+      };
+      return HttpResponse.json(report);
+    }),
+    http.post('/v1/reports/:id/delete', () => {
+      deleted = true;
+      return HttpResponse.json({ id: report.id, deleted: true });
+    }),
+  );
+  const { user } = mountAt('/reports?open=a1000000-0000-4000-8000-000000000001');
+  await screen.findByText('ran in 42 ms · 1 row');
+  const input = screen.getByRole('spinbutton', { name: 'Parameter 1' });
+  // An empty number box is unfinished input, not zero, and cannot be run.
+  await user.clear(input);
+  expect(input).toHaveValue(null);
+  expect(screen.getByRole('button', { name: 'Run report' })).toBeDisabled();
+  await user.type(input, '-3');
+  expect(input).toHaveValue(-3);
+  await user.click(screen.getByRole('button', { name: 'Run report' }));
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ params: { 1: -3 } }));
+  await user.clear(input);
+  await user.type(input, '8');
+  await user.click(screen.getByRole('button', { name: 'Run report' }));
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ params: { 1: 8 } }));
+  await user.click(screen.getByRole('button', { name: 'Pin to Home' }));
+  await screen.findByRole('button', { name: 'Unpin from Home' });
+  expect(report.pinned).toBe(true);
+  // Pinning is not an edit: the parameter just run, and its answer, stay.
+  expect(screen.getByRole('spinbutton', { name: 'Parameter 1' })).toHaveValue(8);
+  expect(calls.at(-1)).toMatchObject({ params: { 1: 8 } });
+  await user.click(screen.getByRole('button', { name: 'Report actions' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Edit report' }));
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'Returning members');
+  await user.clear(screen.getByRole('textbox', { name: 'Definition' }));
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await screen.findByRole('heading', { name: 'Returning members', level: 2 });
+  expect(report.sql).toBe('select $1 as n');
+  expect(report.params).toEqual({ 1: 8 });
+  // An emptied definition is no definition, not an empty string.
+  expect(report.description).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Report actions' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete report' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(deleted).toBe(false);
+  await user.click(within(dialog).getByRole('button', { name: 'Delete report' }));
+  await screen.findByText('Your community, right now');
+  expect(deleted).toBe(true);
+});
+it('keeps the report title and definition on query failure, with Show SQL', async () => {
+  server.use(
+    http.get('/v1/reports', () =>
+      HttpResponse.json({
+        reports: [
+          {
+            id: 'a1000000-0000-4000-8000-000000000001',
+            name: 'Retention',
+            description: 'Not team · monthly cohorts',
+            sql: 'select 1',
+            params: {},
+            chart: null,
+            pinned: false,
+            default_key: null,
+            created_by: 'user:ada',
+            updated_at: '2026-09-15T00:00:00Z',
+          },
+        ],
+      }),
+    ),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json(
+        { error: { code: 'USAGE', message: 'Query stopped after 5 seconds' } },
+        { status: 400 },
+      ),
+    ),
+  );
+  const { user } = mountAt('/reports?open=a1000000-0000-4000-8000-000000000001');
+  await screen.findByText('Query stopped after 5 seconds');
+  expect(screen.getByRole('heading', { name: 'Retention', level: 3 })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Show SQL' }));
+  expect(screen.getByText('select 1')).toBeVisible();
+});
+
+it('restores from the empty state and reloads the saved reports', async () => {
+  let restored = false;
+  server.use(
+    http.get('/v1/reports', () =>
+      HttpResponse.json({
+        reports: restored
+          ? [
+              {
+                id: 'a1000000-0000-4000-8000-000000000001',
+                name: 'Active members, weekly',
+                description: 'Distinct contributors',
+                sql: 'select 1',
+                params: {},
+                chart: null,
+                pinned: true,
+                default_key: 'active-weekly',
+                created_by: 'system:',
+                updated_at: '2026-09-26T00:00:00Z',
+              },
+            ]
+          : [],
+      }),
+    ),
+    http.post('/v1/reports/restore-defaults', () => {
+      restored = true;
+      return HttpResponse.json({ added: ['active-weekly'], unpinned: [], kept: [], removed: [] });
+    }),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({ rows: [], columns: [], truncated: false, duration_ms: 1 }),
+    ),
+  );
+  const { user } = mountAt('/reports?open=a1000000-0000-4000-8000-000000000001');
+  await screen.findByText(
+    'No reports yet. Restore the default set, or ask your agent to save one.',
+  );
+  // One control, in the empty state: the header's copy only appears once there
+  // is a list for it to top up.
+  const controls = screen.getAllByRole('button', { name: 'Restore defaults' });
+  expect(controls).toHaveLength(1);
+  const restore = controls[0];
+  if (!restore) throw new Error('No empty-state restore');
+  await user.click(restore);
+  await screen.findByRole('heading', { name: 'Active members, weekly', level: 2 });
+  expect(restored).toBe(true);
+});
+it('says so when a restore finds nothing missing, and when defaults arrive unpinned', async () => {
+  let answer: Record<string, string[]> = { added: [], unpinned: [], kept: ['a'], removed: [] };
+  server.use(
+    http.get('/v1/reports', () =>
+      HttpResponse.json({
+        reports: [
+          {
+            id: 'a1000000-0000-4000-8000-000000000001',
+            name: 'Active members, weekly',
+            description: 'Distinct contributors',
+            sql: 'select 1',
+            params: {},
+            chart: null,
+            pinned: true,
+            default_key: 'active-weekly',
+            created_by: 'system:',
+            updated_at: '2026-09-26T00:00:00Z',
+          },
+        ],
+      }),
+    ),
+    http.post('/v1/reports/restore-defaults', () => HttpResponse.json(answer)),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({ rows: [], columns: [], truncated: false, duration_ms: 1 }),
+    ),
+  );
+  const { user } = mountAt('/reports?open=a1000000-0000-4000-8000-000000000001');
+  await screen.findByRole('heading', { name: 'Active members, weekly', level: 2 });
+  await user.click(screen.getByRole('button', { name: 'Restore defaults' }));
+  expect(await screen.findByText('Nothing was missing.')).toBeVisible();
+
+  answer = {
+    added: ['new-vs-returning', 'source-mix'],
+    unpinned: ['source-mix'],
+    kept: [],
+    removed: [],
+  };
+  await user.click(screen.getByRole('button', { name: 'Restore defaults' }));
+  expect(await screen.findByText('Added 2 default reports.')).toBeVisible();
+  expect(
+    screen.getByText('1 added unpinned: Home already shows six pinned reports.'),
+  ).toBeVisible();
+
+  answer = {
+    added: [],
+    unpinned: [],
+    kept: ['active-weekly'],
+    updated: ['active-weekly'],
+    removed: [],
+  };
+  await user.click(screen.getByRole('button', { name: 'Restore defaults' }));
+  expect(await screen.findByText('Updated 1 default report.')).toBeVisible();
+});
+it('shows all Home pins and links to all reports', async () => {
+  const names = [
+    'Active members, weekly',
+    'New vs returning, monthly',
+    'Where the community is active',
+  ] as const;
+  server.use(
+    http.get('/v1/reports', () =>
+      HttpResponse.json({
+        reports: names.map((name, i) => ({
+          id: `report-${i}`,
+          name,
+          description: 'Community metric',
+          sql: 'select 1',
+          params: {},
+          chart: null,
+          pinned: true,
+          created_by: 'system:',
+          updated_at: '2026-09-26T00:00:00Z',
+          default_key: null,
+        })),
+      }),
+    ),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({ rows: [], columns: [], truncated: false, duration_ms: 1 }),
+    ),
+  );
+  mountAt('/');
+  for (const name of names) expect(await screen.findByRole('link', { name })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'All reports →' })).toHaveAttribute('href', '/reports');
+  expect(screen.getByRole('link', { name: names[0] })).toHaveAttribute(
+    'href',
+    '/reports?open=report-0',
+  );
+});
+
+const pinnedReport = (over: Partial<Report>): Report => ({
+  id: 'r1',
+  name: 'Active members, weekly',
+  description: 'Community metric',
+  sql: 'select 1',
+  params: {},
+  chart: { mark: 'line' } as Report['chart'],
+  pinned: true,
+  created_by: 'system:',
+  created_by_label: 'Datum default',
+  chart_type: 'Line chart',
+  updated_at: '2026-09-26T00:00:00Z',
+  default_key: null,
+  ...over,
+});
+
+it('opens a Home chart tile’s values, and counts one row in the singular (F-reports-2, F-reports-8)', async () => {
+  server.use(
+    http.get('/v1/reports', () =>
+      HttpResponse.json({
+        reports: [
+          pinnedReport({}),
+          pinnedReport({ id: 'r2', name: 'Contributor funnel', chart: null }),
+        ],
+      }),
+    ),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({
+        format: 'svg',
+        data: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+        rows: [{ week: '2026-09-07', members: 4 }],
+        columns: [
+          { name: 'week', type: 'date' },
+          { name: 'members', type: 'integer' },
+        ],
+        truncated: false,
+        duration_ms: 1,
+      }),
+    ),
+  );
+  const { user } = mountAt('/');
+  const values = await screen.findByText('Values');
+  await user.click(values);
+  expect(await screen.findByRole('cell', { name: '4' })).toBeVisible();
+  // The table tile has no Values; it says how many rows to open.
+  expect(screen.getAllByText('Values')).toHaveLength(1);
+  expect(await screen.findByText('1 row · Open report →')).toBeVisible();
+});
+
+it('names chart kinds and creators in words in the report list (F-reports-6)', async () => {
+  server.use(
+    http.get('/v1/reports', () =>
+      HttpResponse.json({
+        reports: [
+          pinnedReport({}),
+          pinnedReport({
+            id: 'r2',
+            name: 'Retention',
+            chart: { mark: 'rect' } as Report['chart'],
+            created_by: 'api:6f1c2a9e-0000-4000-8000-000000000000',
+          }),
+          pinnedReport({ id: 'r3', name: 'Funnel', chart: null, created_by: 'user:gone' }),
+          pinnedReport({
+            id: 'r4',
+            name: 'Terminal report',
+            chart: null,
+            created_by: 'operator:Sam',
+          }),
+        ],
+      }),
+    ),
+  );
+  mountAt('/reports');
+  expect(await screen.findByText(/^Line chart · /)).toBeVisible();
+  expect(screen.getByText(/^Heatmap · /)).toBeVisible();
+  expect(screen.getAllByText(/^Table · /)).toHaveLength(2);
+  expect(screen.getByText(/^Datum default · /)).toBeVisible();
+  expect(screen.getByText(/^API key · /)).toBeVisible();
+  expect(screen.getByText(/^Team member · /)).toBeVisible();
+  expect(screen.getByText(/^Sam \(terminal\) · /)).toBeVisible();
+  expect(screen.queryByText(/system:/)).toBeNull();
+});

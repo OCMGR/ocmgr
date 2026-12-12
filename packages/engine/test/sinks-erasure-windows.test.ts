@@ -1,0 +1,318 @@
+/**
+ * CRM copies under a still-active member id after an undone merge
+ * (ADR 0031, ADR 0016).
+ *
+ * The survivor of a wrong merge keeps its id, and the sink record keyed on
+ * that id. Whatever the sink sent under it while it held both people's
+ * accounts is a copy of both; whatever it sent before the merge or after the
+ * split is one person's. The sweep redacts that record for the erased person
+ * exactly when a delivery reached it inside a window `erasureSubjects` gives
+ * the id — the same rule `redactMember` erases local rows by.
+ */
+import { randomBytes } from 'node:crypto';
+import type { Connector } from '@ocmgr/core';
+import { schema } from '@ocmgr/db';
+import { createPieceConnector, pieceMapping } from '@ocmgr/pieces-host';
+import { and, eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedConnection,
+  seedIdentity,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { createConnection } from '../src/connections.js';
+import { createTag } from '../src/labels.js';
+import { mergeMembers } from '../src/merge-members.js';
+import { redactMember } from '../src/redact.js';
+import { deliverSink } from '../src/sinks/delivery.js';
+import { rewriteEventId } from '../src/sinks/selection.js';
+import { createSink, enqueueSinkDeliveries, sweepSinkEvents, updateSink } from '../src/sinks.js';
+import { unmergeLink } from '../src/unmerge.js';
+
+const by = { type: 'user' as const, id: 'tester' };
+const tick = () => new Promise((r) => setTimeout(r, 150));
+
+describe.skipIf(databaseUrl() === null)('sink erasure windows on a still-active id', () => {
+  let t: TestDatabase;
+  const hubspot = pieceMapping('hubspot');
+  const connectorFor = () => createPieceConnector(hubspot, {}) as unknown as Connector;
+
+  beforeAll(async () => {
+    vi.stubEnv('OCMGR_MASTER_KEYS', `sinks-windows:${randomBytes(32).toString('base64')}`);
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+    vi.unstubAllEnvs();
+  });
+
+  /**
+   * A (less active) merged into B and the merge undone, with the sink sending
+   * a record under B's id `when` it is told to: before the merge, inside the
+   * wrong-merge window, and/or after the split.
+   */
+  async function scenario(when: { pre?: boolean; window?: boolean; post?: boolean }) {
+    const ws = await seedWorkspace(t.system);
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(
+        tx,
+        {
+          kind: 'piece:hubspot',
+          config: { connector: 'piece:hubspot' },
+          credentials: { access_token: 'ht-test' },
+        },
+        connectorFor(),
+      ),
+    );
+    const sink = await t.db.tenant(ws, async (tx) => {
+      const created = await createSink(tx, {
+        name: 'Everyone → HubSpot',
+        mapping: 'hubspot',
+        connectionId: connection.id,
+      });
+      await tx
+        .update(schema.sinks)
+        .set({ verifiedAt: new Date() })
+        .where(eq(schema.sinks.id, created.id));
+      await updateSink(tx, created.id, { enabled: true });
+      return created;
+    });
+    const { ada, bea } = await t.db.tenant(ws, async (tx) => {
+      const source = await seedConnection(tx);
+      return {
+        ada: await seedIdentity(tx, source, { activity: 1 }),
+        bea: await seedIdentity(tx, source, { activity: 5 }),
+      };
+    });
+    const send = (memberId: string, label: string) =>
+      t.db.tenant(ws, (tx) =>
+        tx.insert(schema.sinkDeliveries).values({
+          sinkId: sink.id,
+          eventId: crypto.randomUUID(),
+          memberId,
+          status: 'sent',
+          sentAt: new Date(),
+          farId: `far-${memberId}`,
+          sentFields: { ocmgr_name: `${label} copy of ${memberId}` },
+        }),
+      );
+    await send(ada.memberId, 'pre');
+    if (when.pre) await send(bea.memberId, 'pre');
+    await tick();
+    const merged = await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, {
+        memberId: ada.memberId,
+        otherMemberId: bea.memberId,
+        reason: 'looked the same',
+        actor: by,
+      }),
+    );
+    expect(merged.memberId).toBe(bea.memberId);
+    await tick();
+    if (when.window) await send(bea.memberId, 'window');
+    await tick();
+    await t.db.tenant(ws, (tx) =>
+      unmergeLink(tx, merged.linkId as string, { by, reason: 'two people', allowPinned: true }),
+    );
+    await tick();
+    const adaNow = await t.db.tenant(ws, async (tx) => {
+      const [row] = await tx
+        .select({ memberId: schema.identities.memberId })
+        .from(schema.identities)
+        .where(eq(schema.identities.id, ada.id));
+      return row?.memberId as string;
+    });
+    await send(adaNow, 'post');
+    if (when.post) await send(bea.memberId, 'post');
+    await t.db.tenant(ws, (tx) => sweepSinkEvents(tx));
+    await tick();
+    return { ws, sink, adaOld: ada.memberId, adaNow, bea: bea.memberId };
+  }
+
+  async function redacted(ws: string, sinkId: string, erase: string) {
+    await redactMember(t.db, ws, { memberId: erase, reason: 'erasure request' });
+    await t.db.tenant(ws, (tx) => sweepSinkEvents(tx));
+    return t.db.tenant(ws, async (tx) => {
+      const rows = await tx
+        .select({ memberId: schema.sinkDeliveries.memberId })
+        .from(schema.sinkDeliveries)
+        .where(
+          and(eq(schema.sinkDeliveries.sinkId, sinkId), eq(schema.sinkDeliveries.action, 'redact')),
+        );
+      return [...new Set(rows.map((r) => r.memberId as string))].sort();
+    });
+  }
+
+  it('erasing A redacts B’s record when the sink wrote it during the wrong merge', async () => {
+    const f = await scenario({ pre: true, window: true, post: true });
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow, f.bea].sort());
+  });
+
+  it('erasing A leaves B’s record alone when nothing reached it in the window', async () => {
+    const f = await scenario({ pre: true, post: true });
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toEqual([f.adaOld, f.adaNow].sort());
+  });
+
+  /*
+   * The redact blanks the record under B's id for A's sake, including B's own
+   * copy. An upsert of B's record follows in delivery order so an inactive
+   * member's record does not stay blank indefinitely. It is queued once,
+   * however often the erasure event is read.
+   */
+  async function deliveries(ws: string, sinkId: string, memberId: string) {
+    return t.db.tenant(ws, (tx) =>
+      tx
+        .select({
+          id: schema.sinkDeliveries.id,
+          action: schema.sinkDeliveries.action,
+          eventId: schema.sinkDeliveries.eventId,
+          sequence: schema.sinkDeliveries.sequence,
+        })
+        .from(schema.sinkDeliveries)
+        .where(
+          and(
+            eq(schema.sinkDeliveries.sinkId, sinkId),
+            eq(schema.sinkDeliveries.memberId, memberId),
+          ),
+        ),
+    );
+  }
+  async function erasureEvent(ws: string) {
+    const [event] = await t.db.tenant(ws, (tx) =>
+      tx
+        .select({ id: schema.outboundEvents.id })
+        .from(schema.outboundEvents)
+        .where(eq(schema.outboundEvents.topic, 'member.redacted')),
+    );
+    return event?.id as string;
+  }
+
+  it('erasing A writes B’s own record back after redacting it, in order and once', async () => {
+    const f = await scenario({ pre: true, window: true, post: true });
+    await redacted(f.ws, f.sink.id, f.adaNow);
+    const event = await erasureEvent(f.ws);
+    const rows = await deliveries(f.ws, f.sink.id, f.bea);
+    const redact = rows.find((r) => r.action === 'redact');
+    const rewrite = rows.filter((r) => r.eventId === rewriteEventId(event, f.bea));
+    expect(redact).toBeDefined();
+    expect(rewrite).toHaveLength(1);
+    expect(rewrite[0]?.action).toBe('upsert');
+    expect(Number(rewrite[0]?.sequence)).toBeGreaterThan(Number(redact?.sequence));
+    // Delivered in order: the upsert waits while the redact ahead of it is pending.
+    const outcome = await deliverSink(t.db, f.ws, rewrite[0]?.id as string, {} as never);
+    expect(outcome.status).toBe('retry_after');
+    // Never for the erased member or the tombstone that died holding A's account.
+    for (const id of [f.adaNow, f.adaOld])
+      expect(
+        (await deliveries(f.ws, f.sink.id, id)).filter(
+          (r) => r.eventId === rewriteEventId(event, id),
+        ),
+      ).toEqual([]);
+    // Reading the event again writes nothing new.
+    await t.db.tenant(f.ws, async (tx) => {
+      const [row] = await tx
+        .select({ payload: schema.outboundEvents.payload })
+        .from(schema.outboundEvents)
+        .where(eq(schema.outboundEvents.id, event));
+      const [sink] = await tx.select().from(schema.sinks).where(eq(schema.sinks.id, f.sink.id));
+      const again = await enqueueSinkDeliveries(
+        tx,
+        {
+          eventId: event,
+          topic: 'member.redacted',
+          payload: (row?.payload ?? {}) as Record<string, unknown>,
+        },
+        sink,
+      );
+      expect(again).toEqual([]);
+    });
+    expect(
+      (await deliveries(f.ws, f.sink.id, f.bea)).filter(
+        (r) => r.eventId === rewriteEventId(event, f.bea),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('a sink switched off gets the redact and no rewrite', async () => {
+    const f = await scenario({ pre: true, window: true, post: true });
+    await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: false }));
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toContain(f.bea);
+    const event = await erasureEvent(f.ws);
+    expect(
+      (await deliveries(f.ws, f.sink.id, f.bea)).filter(
+        (r) => r.eventId === rewriteEventId(event, f.bea),
+      ),
+    ).toEqual([]);
+  });
+
+  it('a sink whose filter no longer selects B gets the redact and no rewrite', async () => {
+    const f = await scenario({ pre: true, window: true, post: true });
+    await t.db.tenant(f.ws, (tx) => createTag(tx, { name: 'nobody-has-this' }));
+    await t.db.tenant(f.ws, (tx) =>
+      updateSink(tx, f.sink.id, {
+        filter: { filter: { field: 'contact.tags', op: 'any_of', value: ['nobody-has-this'] } },
+      } as never),
+    );
+    expect(await redacted(f.ws, f.sink.id, f.adaNow)).toContain(f.bea);
+    const event = await erasureEvent(f.ws);
+    expect(
+      (await deliveries(f.ws, f.sink.id, f.bea)).filter(
+        (r) => r.eventId === rewriteEventId(event, f.bea),
+      ),
+    ).toEqual([]);
+  });
+
+  it('the rewrite waits behind a redact in backoff, and B erased meanwhile skips it', async () => {
+    const f = await scenario({ pre: true, window: true, post: true });
+    await redacted(f.ws, f.sink.id, f.adaNow);
+    const event = await erasureEvent(f.ws);
+    const rows = await deliveries(f.ws, f.sink.id, f.bea);
+    const redact = rows.find((r) => r.action === 'redact');
+    const rewrite = rows.find((r) => r.eventId === rewriteEventId(event, f.bea));
+    // The far side refused the redact once; it is retried in an hour.
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ attempts: 1, nextAttemptAt: new Date(Date.now() + 3_600_000), lastError: 'busy' })
+        .where(eq(schema.sinkDeliveries.id, redact?.id as string)),
+    );
+    const waiting = await deliverSink(t.db, f.ws, rewrite?.id as string, {} as never);
+    expect(waiting).toMatchObject({ status: 'retry_after' });
+    // The redact lands, superseding B's older pending writes as its delivery
+    // does; B is erased before the rewrite is attempted again.
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({ status: 'sent', sentAt: new Date(), nextAttemptAt: null })
+        .where(eq(schema.sinkDeliveries.id, redact?.id as string));
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({ status: 'skipped' })
+        .where(
+          and(
+            eq(schema.sinkDeliveries.memberId, f.bea),
+            eq(schema.sinkDeliveries.status, 'pending'),
+            sql`${schema.sinkDeliveries.sequence} < ${redact?.sequence}`,
+          ),
+        );
+    });
+    await redactMember(t.db, f.ws, { memberId: f.bea, reason: 'erasure request' });
+    const skipped = await deliverSink(t.db, f.ws, rewrite?.id as string, {} as never);
+    expect(skipped).not.toMatchObject({ status: 'sent' });
+    const [after] = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .select({ status: schema.sinkDeliveries.status })
+        .from(schema.sinkDeliveries)
+        .where(eq(schema.sinkDeliveries.id, rewrite?.id as string)),
+    );
+    expect(after?.status).toBe('skipped');
+  });
+
+  it('erasing B redacts B’s record and none of A’s', async () => {
+    const f = await scenario({ pre: true, window: true, post: true });
+    expect(await redacted(f.ws, f.sink.id, f.bea)).toEqual([f.bea]);
+  });
+});

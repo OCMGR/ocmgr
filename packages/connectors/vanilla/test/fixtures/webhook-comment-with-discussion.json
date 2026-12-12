@@ -1,0 +1,16 @@
+{
+  "comment": {
+    "commentID": 20,
+    "discussionID": 10,
+    "insertUserID": 99,
+    "dateInserted": "2026-01-01T00:00:00+00:00",
+    "body": "event copy of the comment body, never read",
+    "insertUser": { "userID": 99, "name": "Event copy", "email": "event@example.com" }
+  },
+  "discussion": {
+    "discussionID": 10,
+    "name": "Parent discussion",
+    "insertUserID": 5,
+    "dateInserted": "2025-12-31T00:00:00+00:00"
+  }
+}

@@ -1,0 +1,222 @@
+import { ProposedColumn } from '@ocmgr/core';
+/** Pure proposal scoring, also used by the browser. Never applies a proposal. */
+import { z } from 'zod';
+import { foldHeader, planHeaders } from './headers.js';
+import type { Mapping, StreamMapping } from './schema.js';
+
+export { ProposedColumn } from '@ocmgr/core';
+export const ColumnProposal = z.object({
+  mapping: z.string().nullable(),
+  stream: z.string().nullable(),
+  confidence: z.number().min(0).max(1),
+  columns: z.array(ProposedColumn),
+  fields: z.array(z.string()),
+  hint: z.string(),
+});
+export type ColumnProposal = z.infer<typeof ColumnProposal>;
+export const CONFIDENCE_FLOOR = 0.6;
+export const TRIGRAM_THRESHOLD = 0.65;
+const SYNONYMS = [
+  ['email', 'e mail', 'email address', 'mail'],
+  ['name', 'full name'],
+  ['company', 'organisation', 'organization', 'employer'],
+  ['handle', 'username', 'login'],
+  ['linkedin', 'linkedin url'],
+  ['joined at', 'joined', 'created', 'signup date'],
+];
+const canonical = (s: string): string => {
+  const folded = foldHeader(s);
+  return SYNONYMS.find((group) => group.includes(folded))?.[0] ?? folded;
+};
+function trigrams(value: string): Set<string> {
+  const padded = `  ${value} `;
+  return new Set(
+    Array.from({ length: Math.max(0, padded.length - 2) }, (_, i) => padded.slice(i, i + 3)),
+  );
+}
+function similarity(a: string, b: string): number {
+  const x = trigrams(a);
+  const y = trigrams(b);
+  return (2 * [...x].filter((gram) => y.has(gram)).length) / (x.size + y.size || 1);
+}
+
+const words = (s: string): Set<string> =>
+  new Set(
+    foldHeader(s)
+      .split(' ')
+      .filter((w) => w.length > 0),
+  );
+
+/**
+ * `Company Size` is not `Company Name` misspelled: it is a different column
+ * whose name happens to contain one, and trigram similarity cannot tell the two
+ * apart — it scores `Company Size` against `Company Name` *higher* (0.76) than
+ * `Full Nme` against `Full Name` (0.74), because the shared prefix is longer.
+ *
+ * So `headers.ts`'s rule stands where the fold left off: a header that holds
+ * every word of an alias and at least one more is a *narrowing* of it, not a
+ * spelling of it, and guessing between `Email` and `Work Email` is how an
+ * importer puts one person's address in another's slot. Such a header is left
+ * unmapped — its cells are still kept as custom values — until an operator
+ * assigns it.
+ *
+ * It only ever withholds a guess: no header gains a field because of this, so
+ * an accepted plan can never be widened by it.
+ */
+function narrows(header: string, alias: string): boolean {
+  const h = words(header);
+  const a = words(alias);
+  return a.size > 0 && h.size > a.size && [...a].every((w) => h.has(w));
+}
+
+/**
+ * Two headers proposing the same catalogue column is an ambiguity, and the
+ * later one is a guess made where an answer already exists — a file carrying
+ * both `Email` and `Emails` must not have its key column decided by which of
+ * them the scorer liked. The stronger evidence keeps the field (exact over
+ * synonym over fuzzy, then score, then file order) and the rest are unmapped,
+ * so `mapping: auto` proposes a plan that `savedPlan` will accept rather than
+ * one it refuses.
+ */
+const EVIDENCE: Record<ProposedColumn['how'], number> = {
+  exact: 3,
+  synonym: 2,
+  fuzzy: 1,
+  unmapped: 0,
+};
+function withoutDuplicateTargets(columns: ProposedColumn[]): ProposedColumn[] {
+  const winner = new Map<string, number>();
+  columns.forEach((column, index) => {
+    if (column.field === null) return;
+    const held = winner.get(column.field);
+    const better =
+      held === undefined ||
+      EVIDENCE[column.how] > EVIDENCE[columns[held]?.how ?? 'unmapped'] ||
+      (EVIDENCE[column.how] === EVIDENCE[columns[held]?.how ?? 'unmapped'] &&
+        column.score > (columns[held]?.score ?? 0));
+    if (better) winner.set(column.field, index);
+  });
+  return columns.map((column, index) =>
+    column.field !== null && winner.get(column.field) !== index
+      ? { ...column, field: null, how: 'unmapped' as const, score: 0 }
+      : column,
+  );
+}
+
+export function proposeColumns(
+  stream: StreamMapping,
+  headers: readonly string[],
+): ProposedColumn[] {
+  const exact = planHeaders(headers, stream.columns);
+  const proposed = headers.map((header, index): ProposedColumn => {
+    const direct = exact.matches[index]?.columnId;
+    if (direct) return { header, field: direct, how: 'exact', score: 1 };
+    const candidates = Object.entries(stream.columns)
+      .map(([field, column]) => {
+        const aliases = [field, ...column.aliases];
+        const synonym = aliases.some((alias) => canonical(alias) === canonical(header));
+        const score = synonym
+          ? 0.95
+          : Math.max(
+              0,
+              ...aliases
+                .filter((alias) => !narrows(header, alias))
+                .map((alias) => similarity(foldHeader(header), foldHeader(alias))),
+            );
+        return { field, score, how: synonym ? ('synonym' as const) : ('fuzzy' as const) };
+      })
+      .sort((a, b) => b.score - a.score || a.field.localeCompare(b.field));
+    const best = candidates[0];
+    // A tie is an ambiguity, not permission to take the first field alphabetically.
+    if (!best || best.score < TRIGRAM_THRESHOLD || best.score === candidates[1]?.score)
+      return { header, field: null, how: 'unmapped', score: 0 };
+    return { header, ...best };
+  });
+  return withoutDuplicateTargets(proposed);
+}
+
+export interface MappingDetection {
+  mapping: Mapping;
+  name: string;
+  stream: StreamMapping;
+  anchored: boolean;
+  matched: number;
+  confidence: number;
+  columns: ProposedColumn[];
+}
+
+/** Scores every CSV stream; exclusions and a usable key remain hard requirements. */
+function rankMappings(
+  mappings: Iterable<Mapping>,
+  headers: readonly string[],
+  floor = 0,
+): MappingDetection | null {
+  const folded = new Set(headers.map(foldHeader));
+  const candidates: MappingDetection[] = [];
+  for (const mapping of mappings) {
+    if (mapping.format !== 'csv' || mapping.source_kind !== 'csv') continue;
+    for (const [name, stream] of Object.entries(mapping.streams)) {
+      if (stream.detect.excludes.some((header) => folded.has(foldHeader(header)))) continue;
+      const columns = proposeColumns(stream, headers);
+      const ids = new Set(
+        columns.flatMap((column) => (column.field === null ? [] : [column.field])),
+      );
+      const anchored = stream.detect.requires_one_of.some((id) => ids.has(id));
+      if (stream.detect.requires_one_of.length && !anchored) continue;
+      const keys = stream.kind === 'activity' ? stream.actor_from : stream.external_id.from;
+      if (!keys.some((id) => ids.has(id))) continue;
+      if (stream.kind === 'activity' && (!stream.occurred_at || !ids.has(stream.occurred_at)))
+        continue;
+      const matched = stream.detect.columns.filter((id) => ids.has(id)).length;
+      if (matched < stream.detect.min_matches) continue;
+      const confidence = columns.reduce((sum, c) => sum + c.score, 0) / (columns.length || 1);
+      if (confidence < floor) continue;
+      candidates.push({ mapping, name, stream, anchored, matched, confidence, columns });
+    }
+  }
+  return (
+    candidates.sort(
+      (a, b) =>
+        Number(b.anchored) - Number(a.anchored) ||
+        b.matched - a.matched ||
+        b.confidence - a.confidence ||
+        a.mapping.id.localeCompare(b.mapping.id) ||
+        a.name.localeCompare(b.name),
+    )[0] ?? null
+  );
+}
+
+export function detectMapping(
+  mappings: Iterable<Mapping>,
+  headers: readonly string[],
+): MappingDetection | null {
+  return rankMappings(mappings, headers, CONFIDENCE_FLOOR);
+}
+
+export function proposalFor(
+  mappings: Iterable<Mapping>,
+  headers: readonly string[],
+): ColumnProposal {
+  const all = [...mappings];
+  const found = detectMapping(all, headers) ?? rankMappings(all, headers);
+  const chosen = found !== null && found.confidence >= CONFIDENCE_FLOOR;
+  return chosen && found
+    ? {
+        mapping: found.mapping.id,
+        stream: found.name,
+        confidence: found.confidence,
+        columns: found.columns,
+        fields: Object.keys(found.stream.columns),
+        hint: 'Review every column, then accept with mapping: auto or an explicit columns plan.',
+      }
+    : {
+        mapping: null,
+        stream: null,
+        confidence: found?.confidence ?? 0,
+        fields: [],
+        columns:
+          found?.columns ??
+          headers.map((header) => ({ header, field: null, how: 'unmapped', score: 0 })),
+        hint: 'No confident mapping with a usable key. Supply a mapping and stream with an explicit columns plan; unplaced headers are listed.',
+      };
+}

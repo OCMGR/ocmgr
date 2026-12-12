@@ -1,0 +1,18 @@
+/** Shared analytics configuration; safe for the browser and every API surface. */
+import { z } from 'zod';
+
+export const AnalyticsSinkConfig = z.strictObject({
+  user_key: z
+    .union([
+      z.enum(['verified_email', 'member_id']),
+      z.string().regex(/^custom_field:[A-Za-z0-9_][A-Za-z0-9_.-]*$/),
+    ])
+    .default('verified_email'),
+  missing_key: z.enum(['skip', 'member_id']).default('skip'),
+  lowercase_email: z.boolean().default(true),
+  include_titles: z.boolean().default(false),
+  groups: z.boolean().default(false),
+  group_type: z.string().min(1).max(128).default('ocmgr_organisation'),
+  segment_events: z.boolean().default(false),
+});
+export type AnalyticsSinkConfig = z.infer<typeof AnalyticsSinkConfig>;

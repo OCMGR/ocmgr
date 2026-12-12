@@ -1,0 +1,138 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { api, unwrap, type WorkspaceSettings } from '../../api/client.js';
+import { useWorkspaceSettings } from '../../api/queries.js';
+import { Control } from '../../ui/primitives.js';
+import { Refunded } from '../../ui/Refunded.js';
+import { SettingsHeading } from '../../ui/SettingsHeading.js';
+import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
+import { useToast } from '../../ui/Toast.js';
+import { SettingRow } from './shared.js';
+
+export function Matching({ isOwner }: { isOwner: boolean }) {
+  const settings = useWorkspaceSettings();
+  const usage = useQuery({
+    queryKey: ['usage'],
+    queryFn: async () => unwrap(await api.GET('/v1/usage')),
+  });
+  return (
+    <section className="flex flex-col gap-8">
+      <SettingsHeading
+        title="Matching"
+        description="Judgment and thread tone are included when enabled by your operator."
+      />
+      {settings.data ? (
+        <>
+          <SettingRow
+            title="Judgment and thread tone"
+            description="Sends account descriptions and message text to TypeSafe. Datum keeps the tone label, never the message. Judgment only records what it would have decided: it never merges anyone or changes a score."
+          >
+            <JudgmentControl settings={settings.data} isOwner={isOwner} />
+          </SettingRow>
+          <SettingRow title="Usage">
+            {(['judgment', 'tone'] as const).map((purpose) => {
+              const row = usage.data?.[purpose];
+              const previous = usage.data?.months?.[1]?.[purpose];
+              return (
+                <p key={purpose} className="text-base text-ink">
+                  {purpose === 'tone' ? 'Thread tone' : 'Matching judgments'}:{' '}
+                  {row ? (
+                    <>
+                      {row.calls.toLocaleString()} calls this month
+                      <Refunded units={row.refunded} />
+                      {previous ? (
+                        <>
+                          {' '}
+                          · {previous.calls.toLocaleString()} last month /{' '}
+                          {previous.cap.toLocaleString()}
+                          <Refunded units={previous.refunded} />
+                        </>
+                      ) : null}
+                      {row.provider === 'off'
+                        ? ' · off'
+                        : row.cap === 0
+                          ? ' · cap 0: nothing sent'
+                          : ''}
+                    </>
+                  ) : usage.isError ? (
+                    'Could not read usage.'
+                  ) : (
+                    'Reading usage…'
+                  )}
+                </p>
+              );
+            })}
+            <p className="text-base text-muted">
+              {settings.data.toneEvaluatedAt
+                ? `Tone evaluation recorded ${new Date(settings.data.toneEvaluatedAt).toLocaleDateString()}`
+                : 'Tone: uncalibrated'}
+            </p>
+          </SettingRow>
+        </>
+      ) : (
+        <p className="text-base text-muted">
+          {settings.isError ? 'Could not read settings.' : 'Reading settings…'}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function JudgmentControl({ settings, isOwner }: { settings: WorkspaceSettings; isOwner: boolean }) {
+  const [enabled, setEnabled] = useState<boolean>();
+  const selected = enabled ?? settings.judgmentEnabled;
+  const dirty = selected !== settings.judgmentEnabled;
+  const client = useQueryClient();
+  const toast = useToast();
+  const save = useMutation({
+    mutationFn: async () =>
+      unwrap(await api.PATCH('/v1/settings', { body: { judgment: { enabled: selected } } })),
+    onSuccess: async () => {
+      setEnabled(undefined);
+      // Confirmed like General's Save, not only by the "· off" suffix.
+      toast({
+        message: selected
+          ? 'Saved. Judgment and thread tone are on.'
+          : 'Saved. Judgment and thread tone are off.',
+      });
+      await client.invalidateQueries({ queryKey: ['workspace-settings'] });
+      await client.invalidateQueries({ queryKey: ['usage'] });
+    },
+  });
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (save.isPending) return;
+        save.mutate();
+      }}
+    >
+      <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
+      <div className="flex items-center justify-between gap-4">
+        <label className="flex items-center gap-2 text-base text-ink">
+          <input
+            type="checkbox"
+            checked={selected}
+            disabled={!isOwner || save.isPending}
+            onChange={(e) => setEnabled(e.target.checked)}
+          />
+          Allow judgment and thread tone
+        </label>
+        {isOwner && (
+          <Control type="submit" variant="accent" disabled={!dirty || save.isPending}>
+            Save
+          </Control>
+        )}
+      </div>
+      {!isOwner && (
+        <p className="mt-2 text-fine text-muted">Only an owner can change this setting.</p>
+      )}
+      {save.isError && (
+        <p role="alert" className="mt-3 text-fine text-ink">
+          Could not save judgment settings.
+        </p>
+      )}
+    </form>
+  );
+}

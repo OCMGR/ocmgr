@@ -1,0 +1,58 @@
+{
+  "name": "@ocmgr/auth",
+  "version": "0.0.0",
+  "description": "Better Auth for ocmgr: magic-link, GitHub and Slack sign-in, workspaces as organisations, and the session half of the principal resolver. Every Better Auth import in the repository lives here (ADR 0012).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./polar-webhook": {
+      "types": "./dist/polar-webhook.d.ts",
+      "default": "./dist/polar-webhook.js"
+    },
+    "./sso-routing": {
+      "types": "./dist/sso-routing.d.ts",
+      "default": "./dist/sso-routing.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@better-auth/cimd": "1.7.7",
+    "@better-auth/core": "1.7.7",
+    "@better-auth/mcp": "1.7.7",
+    "@better-auth/oauth-provider": "1.7.7",
+    "@better-auth/passkey": "1.7.7",
+    "@better-auth/scim": "1.7.7",
+    "@better-auth/sso": "1.7.7",
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/db": "workspace:*",
+    "@ocmgr/egress": "workspace:*",
+    "@polar-sh/sdk": "0.49.0",
+    "@simplewebauthn/server": "13.3.3",
+    "@xmldom/xmldom": "0.9.12",
+    "better-auth": "1.7.7",
+    "better-call": "1.4.0",
+    "drizzle-orm": "0.45.2",
+    "jose": "6.2.12",
+    "nodemailer": "10.1.4",
+    "pg": "8.23.0",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "samlify": "2.15.1",
+    "xml-crypto": "6.4.0"
+  }
+}

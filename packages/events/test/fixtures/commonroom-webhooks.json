@@ -1,0 +1,163 @@
+{
+  "wrapper": {
+    "payload": {},
+    "id": "<uuid>",
+    "source": {
+      "type": "workflow",
+      "id": 1234,
+      "name": "Test Workflow"
+    }
+  },
+  "contact": {
+    "primaryEmail": "marionsanford@domain1.com",
+    "organization": {
+      "name": "TechWrite Solutions",
+      "domain": "techwritesolutions.com",
+      "location": {
+        "city": "Austin",
+        "region": "Texas",
+        "country": "USA"
+      }
+    },
+    "previousOrganization": {
+      "name": "DataFlow Systems",
+      "domain": "dataflowsystems.com"
+    },
+    "previousTitle": "Senior Technical Writer",
+    "organizationChangeDate": "2023-06-15T00:00:00.000Z",
+    "fullName": "Marion Sanford",
+    "allEmails": ["marionsanford@domain1.com", "marionsanford@domain2.com"],
+    "linkedIn": "in/msanford",
+    "twitter": "msanford",
+    "github": "msanford",
+    "discord": "msanford#1234",
+    "youtube": "msanford",
+    "linkedInUrl": "https://linkedin.com/in/msanford",
+    "twitterUrl": "https://twitter.com/i/user/12345678",
+    "githubUrl": "https://github.com/msanford",
+    "discordUrl": "https://discord.com/users/msanford#12345678",
+    "youtubeUrl": "https://www.youtube.com/channel/msanford",
+    "type": "member",
+    "version": "202304",
+    "avatarUrl": "https://www.example.com/avatar/1d387064a52ba82a.png",
+    "commonRoomContactLink": "https://app.commonroom.io/community/123/member/456",
+    "city": "Austin",
+    "country": "USA",
+    "region": "Texas",
+    "firstActivityDate": "2002-11-19T06:45:59.888Z",
+    "firstActivitySource": "YouTube",
+    "firstSeenDate": "2002-11-19T06:45:59.888Z",
+    "firstSeenSource": "YouTube",
+    "firstSeenWebVisitDate": "2002-11-19T06:45:59.888Z",
+    "firstSeenWebVisitUrl": "https://www.example.com/first-visit",
+    "lastActivityDate": "2022-12-05T00:27:54.679Z",
+    "lastActivitySource": "LinkedIn",
+    "lastSeenDate": "2022-12-05T00:27:54.679Z",
+    "lastSeenSource": "LinkedIn",
+    "lastSeenWebVisitDate": "2022-12-05T00:27:54.679Z",
+    "lastSeenWebVisitUrl": "https://www.example.com/last-visit",
+    "phoneNumbers": ["+1-555-123-4567"],
+    "professionalEmail": "marion.sanford@techwritesolutions.com",
+    "segments": [
+      {
+        "id": 72602171,
+        "name": "Test Segment"
+      }
+    ],
+    "tags": [
+      {
+        "id": 70790368,
+        "name": "Test Tag"
+      }
+    ],
+    "title": "Technical Writer",
+    "role": "Technical Communications"
+  },
+  "organization": {
+    "type": "organization",
+    "version": "202304",
+    "name": "TechWrite Solutions",
+    "domain": "techwritesolutions.com",
+    "location": {
+      "city": "Austin",
+      "region": "Texas",
+      "country": "USA"
+    },
+    "logoUrl": "https://www.example.com/logo/1d387064a52ba82a.png",
+    "description": "This is the company's description",
+    "industry": "Aerospace",
+    "technologies": ["TypeScript", "React", "Node.js"],
+    "commonRoomOrgLink": "https://app.commonroom.io/community/123/organization/456",
+    "employeeCount": 50,
+    "firstActivityDate": "2022-01-15T10:30:00.000Z",
+    "firstActivitySource": "LinkedIn",
+    "firstSeenWebVisitDate": "2022-01-15T10:30:00.000Z",
+    "firstSeenWebVisitUrl": "https://www.example.com/first-org-visit",
+    "lastActivityDate": "2023-12-01T15:45:00.000Z",
+    "lastActivitySource": "GitHub",
+    "lastSeenWebVisitDate": "2023-12-01T15:45:00.000Z",
+    "lastSeenWebVisitUrl": "https://www.example.com/last-org-visit",
+    "revenueRangeMax": 10000000,
+    "revenueRangeMin": 1000000
+  },
+  "activity": {
+    "type": "activity",
+    "version": "202506",
+    "member": {
+      "primaryEmail": "marionsanford@domain1.com",
+      "organization": {
+        "name": "TechWrite Solutions",
+        "domain": "techwritesolutions.com",
+        "location": {
+          "city": "Austin",
+          "region": "Texas",
+          "country": "USA"
+        }
+      },
+      "fullName": "Marion Sanford",
+      "allEmails": ["marionsanford@domain1.com"],
+      "linkedIn": "in/msanford",
+      "twitter": "msanford",
+      "github": "msanford",
+      "discord": "msanford#1234",
+      "youtube": "msanford",
+      "linkedInUrl": "https://linkedin.com/in/msanford",
+      "twitterUrl": "https://twitter.com/i/user/12345678",
+      "githubUrl": "https://github.com/msanford",
+      "discordUrl": "https://discord.com/users/msanford#12345678",
+      "youtubeUrl": "https://www.youtube.com/channel/msanford"
+    },
+    "activityType": "DiscordThreadCreated",
+    "serviceName": "Discord",
+    "title": "Thread Title",
+    "content": "New Thread Name",
+    "commonRoomActivityUrl": "https://app.commonroom.io/community/123/activity/…",
+    "externalActivityUrl": "https://discord.com/channels/12345/67890/threads/98765",
+    "timestamp": "2023-04-17T10:21:26.978Z",
+    "categories": ["Product Question"],
+    "sentiment": "Positive",
+    "tags": ["Test Tag"],
+    "topics": ["api", "documentation"],
+    "company": {
+      "name": "TechWrite Solutions",
+      "domain": "techwritesolutions.com",
+      "location": {
+        "city": "Austin",
+        "region": "Texas",
+        "country": "USA"
+      },
+      "logoUrl": "https://www.example.com/logo/1d387064a52ba82a.png",
+      "description": "This is the company's description",
+      "industry": "Aerospace",
+      "technologies": ["TypeScript", "React", "Node.js"],
+      "commonRoomOrgLink": "https://app.commonroom.io/community/123/organization/456",
+      "employeeCount": 50,
+      "firstActivityDate": "2022-01-15T10:30:00.000Z",
+      "firstActivitySource": "LinkedIn",
+      "lastActivityDate": "2023-12-01T15:45:00.000Z",
+      "lastActivitySource": "GitHub",
+      "revenueRangeMax": 10000000,
+      "revenueRangeMin": 1000000
+    }
+  }
+}

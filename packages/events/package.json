@@ -1,0 +1,39 @@
+{
+  "name": "@ocmgr/events",
+  "version": "0.0.0",
+  "description": "Outbound events (ADR 0017): the versioned event catalogue, the `outbound_events` log written in the same transaction as the change it describes, and the Outpost client that publishes it.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "pnpm -w exec vitest run --project '@ocmgr/events*'"
+  },
+  "dependencies": {
+    "@hookdeck/outpost-sdk": "1.7.0",
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/db": "workspace:*",
+    "@ocmgr/egress": "workspace:*",
+    "@ocmgr/jobs": "workspace:*",
+    "@ocmgr/telemetry": "workspace:*",
+    "@ocmgr/vault": "workspace:*",
+    "drizzle-orm": "0.45.2",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "pg": "8.23.0",
+    "standardwebhooks": "1.0.0"
+  }
+}

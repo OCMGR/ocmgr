@@ -1,0 +1,385 @@
+# YouTube: the people who comment on a channel's videos.
+#
+# WHAT THE PINNED PACKAGE HAS. `@activepieces/piece-youtube@0.7.0` exports read
+# actions (list comment threads, playlist items, videos, channels...), several
+# write actions this mapping never names, one polling trigger (`new-video`, the
+# owner's own uploads — not member activity, so not used) and
+# `custom_api_call` on https://www.googleapis.com/youtube/v3 with the piece's
+# Google OAuth token. Every read here is that call.
+#
+# THE WALK. The channel's uploads playlist (`playlistItems`) is the parent, so
+# each comment knows its video's title; each video's `commentThreads`
+# (part=snippet, plain text) is the child page. Every thread with replies is
+# then paged through comments.list, one quota unit per page of up to 100 replies.
+# A video with comments turned off answers 403 commentsDisabled; other 403s
+# fail the walk. Live revisits the fifty newest uploads and each one's hundred
+# newest threads hourly, including every reply page within those threads.
+# Older uploads/threads remain outside that live window. Rows are idempotent.
+#
+# WHO. The commenter's channel id is a global YouTube id (`channel:<id>`);
+# fragments are their display name, channel URL and avatar. YouTube exposes no
+# email address, so this source never produces one.
+#
+# WHAT IS STORED. One `comment` activity per top-level comment and per reply:
+# `ref` the video's URL, `payload.title` the video's title, the thread the
+# video (`youtube:video:<id>`). The comment's words travel only as the
+# transient body (ADR 0038) and are never stored. Likes,
+# moderation status and the video's own description are not read.
+#
+# EGRESS. https://accounts.google.com and https://oauth2.googleapis.com (OAuth,
+# through the host) and https://www.googleapis.com. The uploads playlist id is
+# a query parameter; the video id substituted into the child request is a
+# query parameter too and must match ^[A-Za-z0-9_-]{11}$.
+format: json
+version: 1
+source_kind: generic
+docs: docs/pieces.md
+id: youtube
+title: YouTube video comments
+description: >-
+  Comments and replies on the connected channel's videos, by the commenter's
+  channel, with the video as the thread.
+piece:
+  name: '@activepieces/piece-youtube'
+  version: 0.7.0
+  integrity: sha512-ITAJVR0N7CBWer2+y3m2SO8GndXWT1RMryZ24VUsg3Nat6YhVXx/dojICTSMXlJ0rHjf09NC6WcvqqlBW3z0RQ==
+  lockfile: pieces/youtube.lock.json
+  framework: 0.32.0
+  licence_override:
+    licence: MIT
+    reason: >-
+      Published bundles omit the licence field. Reviewed upstream Activepieces
+      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
+      packages/ee and server/api/src/app/ee.
+      https://github.com/activepieces/activepieces/blob/main/LICENSE
+  auth_type: OAUTH2
+  setup:
+    auth:
+      kind: oauth2
+      authorizeUrl: https://accounts.google.com/o/oauth2/auth
+      tokenUrl: https://oauth2.googleapis.com/token
+      # Google's discovery document lists only force-ssl for commentThreads.list
+      # and comments.list. readonly works for playlistItems.list, which previously
+      # let verification pass while every populated import failed. Google bundles
+      # comment management into this scope; OCMGR's recipes use GET only.
+      # https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest
+      scopes:
+        - https://www.googleapis.com/auth/youtube.force-ssl
+      pkce: S256
+      tokenAuth: body
+      refresh: standard
+      extraAuthorizeParams:
+        access_type: offline
+        prompt: consent
+    inputs:
+      - name: uploads_playlist
+        kind: string
+        required: true
+        label: >-
+          The channel's uploads playlist ID: its channel ID (UC…) with the
+          leading UC replaced by UU
+    humanSteps:
+      - human_url: https://console.cloud.google.com/apis/library/youtube.googleapis.com
+        what_to_say: >-
+          In a Google Cloud project, enable the YouTube Data API v3, configure
+          the OAuth consent screen with the youtube.force-ssl scope, and
+          create an OAuth client of type Web application. Copy its client ID
+          and secret into the connection. Google bundles comment management
+          into this permission; Datum only reads. Reconnect existing clients
+          authorized with youtube.readonly.
+    verify:
+      description: >-
+        Read the channel's uploads and, when available, one video's comments
+        without importing data.
+  props:
+    uploads_playlist:
+      pattern: '^UU[A-Za-z0-9_-]{22}$'
+  backfill:
+    - action: custom_api_call
+      stream: comments
+      records: /body/items
+      props: &threads
+        method: GET
+        url:
+          url: /commentThreads
+        headers: {}
+        queryParams:
+          part: snippet
+          videoId: '{ocmgr_parent}'
+          maxResults: 100
+          order: time
+          textFormat: plainText
+        body_type: none
+        failsafe: false
+        timeout: 60
+        followRedirects: false
+      page: &ytpage
+        cursor_from: /body/nextPageToken
+        cursor_prop: pageToken
+        mode: value
+      follow: &replywalk
+        action: custom_api_call
+        stream: replies
+        records: /body/items
+        id_pattern: '^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,511}$'
+        carry:
+          id: /snippet/topLevelComment/id
+          video_id: /ocmgr_parent/id
+          title: /ocmgr_parent/title
+        when_positive: /snippet/totalReplyCount
+        skip:
+          - status: 404
+            code: commentNotFound
+        props:
+          method: GET
+          url:
+            url: /comments
+          headers: {}
+          queryParams:
+            part: snippet
+            parentId: '{ocmgr_parent}'
+            maxResults: 100
+            textFormat: plainText
+          body_type: none
+          failsafe: false
+          timeout: 60
+          followRedirects: false
+        page: *ytpage
+      each:
+        id_pattern: '^[A-Za-z0-9_-]{11}$'
+        carry: &carry
+          id: /snippet/resourceId/videoId
+          title: /snippet/title
+        skip: &skip
+          - status: 403
+            code: commentsDisabled
+        recipe:
+          action: custom_api_call
+          records: /body/items
+          props: &uploads
+            method: GET
+            url:
+              url: /playlistItems
+            headers: {}
+            queryParams:
+              part: snippet
+              playlistId: '{uploads_playlist}'
+              maxResults: 50
+            body_type: none
+            failsafe: false
+            timeout: 60
+            followRedirects: false
+          page: *ytpage
+  triggers:
+    - name: recent-comments
+      kind: recipe-poll
+      stream: comments
+      cadence_minutes: 60
+      recipe:
+        action: custom_api_call
+        stream: comments
+        records: /body/items
+        follow: *replywalk
+        props: *threads
+        each:
+          id_pattern: '^[A-Za-z0-9_-]{11}$'
+          carry: *carry
+          skip: *skip
+          recipe:
+            action: custom_api_call
+            records: /body/items
+            props: *uploads
+streams:
+  comments:
+    records: ''
+    kind: activity
+    body_pointer: /snippet/topLevelComment/snippet/textDisplay
+    external_id:
+      from: [channel]
+      fallback: drop
+    actor_from: [channel]
+    activity_id: comment
+    activity_context:
+      content_from: comment
+    activity_type_default: comment
+    occurred_at: time
+    activity_ref: video
+    columns:
+      channel:
+        aliases: [authorChannelId]
+        pointer: /snippet/topLevelComment/snippet/authorChannelId/value
+        skip: true
+      comment:
+        aliases: [id]
+        pointer: /snippet/topLevelComment/id
+        skip: true
+      name:
+        aliases: [authorDisplayName]
+        pointer: /snippet/topLevelComment/snippet/authorDisplayName
+        field: name
+        transform: text
+      profile_url:
+        aliases: [authorChannelUrl]
+        pointer: /snippet/topLevelComment/snippet/authorChannelUrl
+        field: profile_url
+        transform: url
+      avatar_url:
+        aliases: [authorProfileImageUrl]
+        pointer: /snippet/topLevelComment/snippet/authorProfileImageUrl
+        field: avatar_url
+        transform: url
+      time:
+        aliases: [publishedAt]
+        pointer: /snippet/topLevelComment/snippet/publishedAt
+        skip: true
+        transform: datetime
+      video:
+        aliases: [videoId]
+        pointer: /ocmgr_parent/id
+        prefix: 'https://www.youtube.com/watch?v='
+        skip: true
+      title:
+        aliases: [title]
+        pointer: /ocmgr_parent/title
+        custom_key: title
+      thread:
+        aliases: [thread]
+        pointer: /ocmgr_parent/id
+        prefix: 'youtube:video:'
+        custom_key: thread_ref
+    unknown_columns: ignore
+  replies:
+    records: ''
+    kind: activity
+    body_pointer: /snippet/textDisplay
+    external_id:
+      from: [channel]
+      fallback: drop
+    actor_from: [channel]
+    activity_id: comment
+    activity_context:
+      content_from: comment
+      kind: root_response
+      target_content_from: parent
+    activity_type_default: comment
+    occurred_at: time
+    activity_ref: video
+    columns:
+      channel:
+        aliases: [authorChannelId]
+        pointer: /snippet/authorChannelId/value
+        skip: true
+      comment:
+        aliases: [id]
+        pointer: /id
+        skip: true
+      parent:
+        aliases: [parentId]
+        pointer: /snippet/parentId
+        skip: true
+      name:
+        aliases: [authorDisplayName]
+        pointer: /snippet/authorDisplayName
+        field: name
+        transform: text
+      profile_url:
+        aliases: [authorChannelUrl]
+        pointer: /snippet/authorChannelUrl
+        field: profile_url
+        transform: url
+      avatar_url:
+        aliases: [authorProfileImageUrl]
+        pointer: /snippet/authorProfileImageUrl
+        field: avatar_url
+        transform: url
+      time:
+        aliases: [publishedAt]
+        pointer: /snippet/publishedAt
+        skip: true
+        transform: datetime
+      video:
+        aliases: [videoId]
+        pointer: /ocmgr_parent/video_id
+        prefix: 'https://www.youtube.com/watch?v='
+        skip: true
+      title:
+        aliases: [title]
+        pointer: /ocmgr_parent/title
+        custom_key: title
+      thread:
+        aliases: [thread]
+        pointer: /ocmgr_parent/video_id
+        prefix: 'youtube:video:'
+        custom_key: thread_ref
+    unknown_columns: ignore
+samples:
+  - name: a top-level comment, its words left in the transient body
+    stream: comments
+    json:
+      id: UgzThread1
+      snippet:
+        videoId: dQw4w9WgXcQ
+        totalReplyCount: 0
+        topLevelComment:
+          id: UgzComment1
+          snippet:
+            authorDisplayName: '@adalovelace'
+            authorChannelUrl: http://www.youtube.com/@adalovelace
+            authorProfileImageUrl: https://yt3.ggpht.com/ada.jpg
+            authorChannelId:
+              value: UCaaaaaaaaaaaaaaaaaaaaaa
+            textDisplay: never stored
+            likeCount: 3
+            publishedAt: '2026-09-15T10:00:00Z'
+      ocmgr_parent:
+        id: dQw4w9WgXcQ
+        title: Release walkthrough
+    expect:
+      externalId: channel:UCaaaaaaaaaaaaaaaaaaaaaa
+      fragments:
+        - field: name
+          value: '@adalovelace'
+        - field: profile_url
+          value: http://www.youtube.com/@adalovelace
+        - field: avatar_url
+          value: https://yt3.ggpht.com/ada.jpg
+      absentFields: [email]
+      activity:
+        externalId: UgzComment1
+        type: comment
+        occurredAt: '2026-09-15T10:00:00.000Z'
+        identityExternalId: channel:UCaaaaaaaaaaaaaaaaaaaaaa
+        ref: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+        payload:
+          title: Release walkthrough
+          thread_ref: youtube:video:dQw4w9WgXcQ
+  - name: a reply inside a thread
+    stream: replies
+    json:
+      id: UgzComment1.Reply1
+      snippet:
+        parentId: UgzComment1
+        authorDisplayName: '@gracehopper'
+        authorChannelUrl: http://www.youtube.com/@gracehopper
+        authorChannelId:
+          value: UCbbbbbbbbbbbbbbbbbbbbbb
+        textDisplay: never stored
+        publishedAt: '2026-09-15T11:00:00Z'
+      ocmgr_parent:
+        id: UgzComment1
+        video_id: dQw4w9WgXcQ
+        title: Release walkthrough
+    expect:
+      externalId: channel:UCbbbbbbbbbbbbbbbbbbbbbb
+      absentFields: [email]
+      activity:
+        externalId: UgzComment1.Reply1
+        context:
+          version: 1
+          contentKey: UgzComment1.Reply1
+          response: { kind: root_response, targetContentKey: UgzComment1 }
+        type: comment
+        ref: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+        payload:
+          title: Release walkthrough
+          thread_ref: youtube:video:dQw4w9WgXcQ

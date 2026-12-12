@@ -1,0 +1,423 @@
+import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { delay, HttpResponse, http } from 'msw';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mountAt } from './render.js';
+import { recorded, reset, SINKS, server, setAuth } from './server.js';
+
+const at = new Date().toISOString();
+const stats = {
+  windowDays: 7,
+  lastDeliveredAt: at,
+  counts: { delivered: 1186, failed: 3, skipped: 0, held: 0 },
+  byReason: [],
+  days: Array.from({ length: 7 }, (_, i) => ({
+    date: `2026-10-${15 + i}`,
+    delivered: i * 20,
+    failed: i % 2,
+  })),
+};
+const destination = {
+  id: 'webhook-1',
+  type: 'webhook',
+  target: 'https://hooks.example.test/community',
+  topics: ['member.created', 'member.updated', 'segment.member_entered'],
+  disabledAt: null,
+  createdAt: at,
+  recentFailures: 3,
+  lastAttemptStatus: 'failed',
+  deliveryStats: stats,
+};
+const attempt = {
+  id: 'attempt-1',
+  eventId: 'event-1',
+  destinationId: destination.id,
+  topic: 'member.updated',
+  status: 'failed',
+  code: '503',
+  time: at,
+  attemptNumber: 3,
+  manual: false,
+};
+function status(on = true, waiting = 33) {
+  server.use(
+    http.get('/v1/ops', () =>
+      HttpResponse.json({
+        events: {
+          pending: 3,
+          unpublished: waiting - 3,
+          oldestWaitingSeconds: 780,
+          oldestWaitingOccurredAt: '2026-10-01T12:00:00.000Z',
+          oldestPendingSeconds: 20,
+          delivery: { ok: true },
+        },
+      }),
+    ),
+    http.get('/v1/events', ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      recorded.push({ method: 'GET', path: '/v1/events', search: query });
+      return HttpResponse.json({
+        eventsDeliverySince: on ? at : null,
+        events:
+          query.get('status') === 'pending'
+            ? [
+                {
+                  id: 'waiting',
+                  occurredAt: '2026-10-01T12:00:00.000Z',
+                  topic: 'member.created',
+                  payload: {},
+                },
+              ]
+            : [],
+      });
+    }),
+  );
+}
+beforeEach(() => {
+  configure({ reactStrictMode: true });
+  reset();
+  status();
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, hosted: false, destinations: [destination] }),
+    ),
+    http.get('/v1/sinks', () => HttpResponse.json({ sinks: [] })),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [attempt] })),
+  );
+});
+afterEach(() => configure({ reactStrictMode: false }));
+
+it('counts pending plus unpublished, uses oldest waiting and shows seven-day paired bars', async () => {
+  mountAt('/settings?section=destinations');
+  expect(await screen.findByText('33')).toBeVisible();
+  expect(screen.getByText('13m')).toBeVisible();
+  expect(screen.getByText('1,186 delivered')).toBeVisible();
+  expect(screen.getByRole('img', { name: /Delivered and failed/ })).toHaveAccessibleName(
+    /2026-10-15: 0 delivered, 0 failed/,
+  );
+  expect(screen.getByText('HTTP 503 · 3 attempts')).toBeVisible();
+});
+it('starts delivery only after confirming and calls the start endpoint', async () => {
+  status(false);
+  let called = false;
+  server.use(
+    http.post('/v1/events/delivery/start', () => {
+      called = true;
+      return HttpResponse.json({ configured: true, ok: true, eventsDeliverySince: at });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Switch on delivery →' }));
+  expect(called).toBe(false);
+  await user.click(
+    within(screen.getByRole('dialog', { name: 'Switch on delivery?' })).getByRole('button', {
+      name: 'Switch on',
+    }),
+  );
+  await waitFor(() => expect(called).toBe(true));
+});
+it('previews a custom replay at local midnight and keeps the selected calendar date in the result', async () => {
+  const since: string[] = [];
+  server.use(
+    http.post('/v1/events/publish', async ({ request }) => {
+      const body = (await request.json()) as { since: string };
+      since.push(body.since);
+      return HttpResponse.json({ matchedTotal: 0 });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Replay range' }), 'custom');
+  const input = screen.getByLabelText('Replay from', { selector: 'input' });
+  fireEvent.change(input, { target: { value: '10000-01-01' } });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Choose a date');
+  fireEvent.change(input, { target: { value: '2026-07-08' } });
+  expect(await screen.findByText('Nothing waiting since 2026-07-08.')).toBeVisible();
+  expect(since.at(-1)).toBe(new Date(2026, 6, 8).toISOString());
+});
+
+it('previews replay, sends bounded batches and stops when no progress is possible', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  server.use(
+    http.post('/v1/events/publish', async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      bodies.push(body);
+      return HttpResponse.json({
+        matched: 3,
+        matchedTotal: 3,
+        unpublished: 3,
+        touched: body.dry_run ? 0 : 3,
+        dryRun: !!body.dry_run,
+        published: !body.dry_run && bodies.length === 2 ? 2 : 0,
+        alreadyPublished: 0,
+        failed: body.dry_run ? 0 : 1,
+        pendingRemaining: 3,
+        ownedByJob: 0,
+        capped: false,
+        configured: true,
+        errors: body.dry_run ? [] : [{ eventId: 'event-1', error: 'Service unavailable' }],
+      });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  expect(await screen.findByText('3 events will be sent to 1 destinations.')).toBeVisible();
+  expect(bodies[0]).toEqual({ since: '2026-10-01T12:00:00.000Z', dry_run: true });
+  await user.click(screen.getByRole('button', { name: 'Replay 3 events' }));
+  expect(await screen.findByText('event-1 · Service unavailable')).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled());
+  expect(bodies.filter((b) => !b.dry_run)).toEqual([
+    { since: '2026-10-01T12:00:00.000Z', limit: 500 },
+    { since: '2026-10-01T12:00:00.000Z', limit: 500 },
+  ]);
+  expect(screen.getByText('Sent 2 of 3')).toBeVisible();
+});
+it('retries one webhook event and opens the full attempt without response bodies', async () => {
+  let body: unknown;
+  server.use(
+    http.post('/v1/events/event-1/retry', async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ success: true });
+    }),
+    http.get('/v1/events/attempts/attempt-1', () => HttpResponse.json(attempt)),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
+  expect(await screen.findByText('event-1')).toBeVisible();
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  const confirm = screen.getByRole('dialog', { name: /Send member.updated/ });
+  expect(body).toBeUndefined();
+  await user.click(within(confirm).getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(body).toEqual({ destinationId: destination.id }));
+});
+it('merges failed sink deliveries and calls their retry endpoint', async () => {
+  server.use(
+    http.get('/v1/sinks', () =>
+      HttpResponse.json({ sinks: [{ ...SINKS[0], deliveryStats: stats }] }),
+    ),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
+    http.get('/v1/sink-deliveries', () =>
+      HttpResponse.json({
+        deliveries: [
+          {
+            id: 'sd-failed',
+            sinkId: 'sink-1',
+            eventId: 'event-1',
+            action: 'upsert',
+            subjectKind: 'member',
+            status: 'failed',
+            updatedAt: at,
+            createdAt: at,
+            attempts: 3,
+            lastError: 'Rate limit',
+          },
+        ],
+        total: 1,
+      }),
+    ),
+    http.post('/v1/sink-deliveries/sd-failed/retry', async ({ request }) => {
+      recorded.push({
+        method: 'POST',
+        path: '/v1/sink-deliveries/sd-failed/retry',
+        search: new URLSearchParams(),
+        body: await request.json(),
+      });
+      return HttpResponse.json({ queued: true });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Retry' }));
+  await user.click(
+    within(screen.getByRole('dialog', { name: /Write this record/ })).getByRole('button', {
+      name: 'Retry',
+    }),
+  );
+  await waitFor(() =>
+    expect(recorded.find((r) => r.path === '/v1/sink-deliveries/sd-failed/retry')?.body).toEqual(
+      {},
+    ),
+  );
+});
+it('switches a destination off through its API and retains keyboard access to the card', async () => {
+  let disabled = false;
+  server.use(
+    http.post('/v1/destinations/webhook-1/disable', () => {
+      disabled = true;
+      return HttpResponse.json({ success: true });
+    }),
+  );
+  const { user, router } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('switch', { name: 'Enabled hooks.example.test' }));
+  await waitFor(() => expect(disabled).toBe(true));
+  const link = screen.getByRole('link', { name: 'hooks.example.test' });
+  act(() => link.focus());
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(router.state.location.search.destination).toBe('webhook-1'));
+});
+it('opens personal-data help on hover and focus, with no on-page explanation', async () => {
+  const { user } = mountAt('/settings?section=destinations');
+  const toggle = await screen.findByRole('switch', { name: 'Include personal data in events' });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  expect(screen.queryByText(/Adds email addresses/)).toBeNull();
+  await user.hover(toggle);
+  expect(await screen.findByText(/Adds email addresses/)).toBeVisible();
+  await user.keyboard('{Escape}');
+  await user.unhover(toggle);
+  const matches = toggle.matches.bind(toggle);
+  vi.spyOn(toggle, 'matches').mockImplementation((s) => s === ':focus-visible' || matches(s));
+  act(() => toggle.focus());
+  expect(await screen.findByText(/Adds email addresses/)).toBeVisible();
+});
+it('shows read-only cards without reading ops for a member', async () => {
+  setAuth({ role: 'member' });
+  server.use(
+    http.get('/v1/ops', () => {
+      throw new Error('Forbidden read');
+    }),
+  );
+  mountAt('/settings?section=destinations');
+  expect(await screen.findByRole('switch', { name: 'Enabled hooks.example.test' })).toBeDisabled();
+  expect(screen.queryByText('33')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+});
+it('renders empty, loading and error states independently', async () => {
+  server.use(
+    http.get('/v1/destinations', async () => {
+      await delay('infinite');
+      return HttpResponse.json({});
+    }),
+  );
+  const view = mountAt('/settings?section=destinations');
+  expect(await screen.findByRole('status', { name: 'Loading destinations' })).toBeVisible();
+  view.unmount();
+  server.use(
+    http.get('/v1/destinations', () => HttpResponse.json({ configured: false, destinations: [] })),
+  );
+  const empty = mountAt('/settings?section=destinations');
+  expect(await screen.findByText('No destinations yet.')).toBeVisible();
+  expect(screen.getByText('No events recorded yet.')).toBeVisible();
+  empty.unmount();
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json(
+        { error: { code: 'CONNECTOR', message: 'Delivery unavailable' } },
+        { status: 503 },
+      ),
+    ),
+  );
+  mountAt('/settings?section=destinations');
+  expect(await screen.findByText('Delivery unavailable')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Recent events' })).toBeVisible();
+});
+
+it('previews all waiting using occurrence time, including failed-only publications', async () => {
+  let resolve!: () => void;
+  const waiting = new Promise<void>((r) => {
+    resolve = r;
+  });
+  const bodies: unknown[] = [];
+  let statusReads = 0;
+  server.use(
+    http.get('/v1/ops', async () => {
+      if (++statusReads > 1) await waiting;
+      return HttpResponse.json({
+        events: {
+          pending: 2,
+          unpublished: 0,
+          failed: 2,
+          oldestWaitingOccurredAt: '2001-01-01T00:00:00.000Z',
+          delivery: { ok: true },
+        },
+      });
+    }),
+    http.get('/v1/events', () => HttpResponse.json({ events: [], eventsDeliverySince: at })),
+    http.post('/v1/events/publish', async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({ matchedTotal: 2 });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  // Open while status is still loading: preview must wait for the authoritative cutoff.
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  expect(screen.getByRole('button', { name: 'Replay — events' })).toBeDisabled();
+  expect(bodies).toEqual([]);
+  act(() => resolve());
+  await waitFor(() =>
+    expect(bodies).toEqual([{ since: '2001-01-01T00:00:00.000Z', dry_run: true }]),
+  );
+});
+
+it('keeps skipped and held sink health visible with production stats', async () => {
+  server.use(
+    http.get('/v1/sinks', () =>
+      HttpResponse.json({
+        sinks: [
+          {
+            ...SINKS[0],
+            deliveryStats: {
+              ...stats,
+              counts: { delivered: 0, failed: 0, skipped: 4, held: 2 },
+              byReason: [{ status: 'skipped', reason: 'Missing CRM property ocmgr_id', count: 4 }],
+            },
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.hover(await screen.findByText('4 skipped'));
+  expect(await screen.findByText(/Missing CRM property ocmgr_id/)).toBeVisible();
+  expect(screen.getByText('2 held')).toBeVisible();
+});
+
+it('sends the seven-day cutoff to the sink API before limiting results', async () => {
+  server.use(
+    http.get('/v1/sinks', () => HttpResponse.json({ sinks: [SINKS[0]] })),
+    http.get('/v1/sink-deliveries', ({ request }) => {
+      recorded.push({
+        method: 'GET',
+        path: '/v1/sink-deliveries',
+        search: new URL(request.url).searchParams,
+      });
+      return HttpResponse.json({ deliveries: [], total: 0 });
+    }),
+  );
+  mountAt('/settings?section=destinations');
+  await waitFor(() =>
+    expect(
+      recorded.some(
+        (r) =>
+          r.path === '/v1/sink-deliveries' &&
+          r.search.get('since') &&
+          r.search.get('status') === 'failed',
+      ),
+    ).toBe(true),
+  );
+});
+
+it('replaces capped replay CLI hints with a usage setting action and tooltip', async () => {
+  server.use(
+    http.post('/v1/events/publish', async ({ request }) => {
+      const body = (await request.json()) as { dry_run?: boolean };
+      return HttpResponse.json({
+        configured: true,
+        capped: !body.dry_run,
+        hint: 'Run ocmgr workspace settings set --usage-cap-events <n>',
+        matchedTotal: 3,
+        matched: 3,
+        published: 0,
+        errors: [],
+      });
+    }),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Replay waiting events' }));
+  await user.click(await screen.findByRole('button', { name: 'Replay 3 events' }));
+  expect(await screen.findByRole('link', { name: 'Usage cap settings' })).toHaveAttribute(
+    'href',
+    '/settings?section=billing',
+  );
+  expect(screen.queryByText(/ocmgr workspace settings/)).toBeNull();
+  await user.hover(screen.getByText('Usage cap reached'));
+  expect(await screen.findByText(/Raise the usage cap/)).toBeVisible();
+});

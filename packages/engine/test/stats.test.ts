@@ -1,0 +1,72 @@
+import { schema } from '@ocmgr/db';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedConnection,
+  seedIdentity,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { listOrganisations, stats, tagMember } from '../src/index.js';
+
+describe.skipIf(databaseUrl() === null)('workspace organisation headline', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+
+  it('agrees with the community list while retaining empty companies and hiding aliases', async () => {
+    const ws = await seedWorkspace(t.system);
+    const other = await seedWorkspace(t.system);
+    await t.db.tenant(other, (tx) =>
+      tx.insert(schema.organisations).values({
+        key: 'domain:foreign.test',
+        kind: 'email_domain',
+        name: 'Other workspace',
+      }),
+    );
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const staff = await seedIdentity(tx, connection);
+      const visitor = await seedIdentity(tx, connection);
+      await tagMember(tx, { memberId: staff.memberId, tag: 'team' });
+      for (const [name, memberIds] of [
+        ['staff', [staff.memberId]],
+        ['mixed', [staff.memberId, visitor.memberId]],
+        ['community', [visitor.memberId]],
+        ['retained-empty', []],
+        ['retained-alias', []],
+      ] as const) {
+        const [org] = await tx
+          .insert(schema.organisations)
+          .values({
+            key: `domain:${name}.test`,
+            kind: 'email_domain',
+            name,
+            memberCount: memberIds.length,
+          })
+          .returning();
+        if (!org) throw new Error('organisation insert returned no row');
+        if (memberIds.length)
+          await tx
+            .insert(schema.organisationMembers)
+            .values(memberIds.map((memberId) => ({ organisationId: org.id, memberId })));
+      }
+      await tx.insert(schema.organisationAliases).values({
+        canonicalKey: 'domain:community.test',
+        aliasKey: 'domain:retained-alias.test',
+      });
+      const page = await listOrganisations(tx, { team: false });
+      expect(page.organisations.map((o) => o.name).sort()).toEqual([
+        'community',
+        'mixed',
+        'retained-empty',
+      ]);
+      expect((await stats(tx)).organisations).toBe(page.total);
+    });
+  });
+});

@@ -1,0 +1,980 @@
+import {
+  type ErasureScope,
+  erasureSubjects,
+  isWorkspaceId,
+  schema,
+  type TenantTx,
+  withFreshPlan,
+  withPlanRecovery,
+} from '@ocmgr/db';
+import type { SinkSubjectKind } from '@ocmgr/pieces-host';
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { staffOnlyOrganisationIds } from '../organisation-community.js';
+import { getWorkspaceSettings, type WorkspaceSettingsView } from '../team-state.js';
+import { enqueueAnalyticsEvent } from './analytics-selection.js';
+import {
+  organisationSinkPredicate,
+  organisationSinkSelects,
+  sinkPredicate,
+  sinkSelects,
+} from './configuration.js';
+import { possibleSinkCopy } from './copy-evidence.js';
+import { memberWasErased, sinkHasCopy } from './delivery.js';
+import { readWithReceiptProbePlan, underestimatedHistory } from './history-plan.js';
+import { organisationCopyIsLive } from './organisation-cleanup.js';
+import {
+  type EnqueuedSinkDelivery,
+  insertSinkDeliveries,
+  type PendingSinkDelivery,
+} from './queue.js';
+import {
+  deterministicId,
+  members,
+  mergeEventId,
+  SINK_SWEEP_BATCH,
+  SINK_SWEEP_LOCK_CLASS,
+  type SinkActionName,
+  SinkFilter,
+  type SinkRow,
+  sinkDeliveries,
+  sinks,
+} from './shared.js';
+import { enqueueWarehouseActivity } from './warehouse-activity.js';
+
+export type { EnqueuedSinkDelivery } from './queue.js';
+export { SINK_SWEEP_BATCH } from './shared.js';
+
+// ---------------------------------------------------------------------------
+// From an event to a delivery row
+// ---------------------------------------------------------------------------
+
+/** The subject an event is about, and which action it asks of a sink. */
+export function sinkActionForTopic(topic: string): SinkActionName | null {
+  if (
+    topic === 'activity.created' ||
+    topic === 'segment.member_entered' ||
+    topic === 'segment.member_left'
+  )
+    return 'upsert';
+  if (topic === 'member.redacted') return 'redact';
+  if (topic === 'member.merged') return 'merge';
+  if (topic === 'member.created' || topic === 'member.updated' || topic === 'member.split') {
+    return 'upsert';
+  }
+  if (topic === 'organisation.dissolved') return 'dissolve';
+  if (topic === 'organisation.created' || topic === 'organisation.updated') return 'upsert';
+  return null;
+}
+
+/** Which of the two subjects a topic is about, or `null` if it is neither. */
+export function sinkSubjectForTopic(topic: string): SinkSubjectKind | null {
+  if (topic === 'activity.created') return 'activity';
+  if (topic.startsWith('segment.')) return 'member';
+  if (topic.startsWith('organisation.')) return 'organisation';
+  if (topic.startsWith('member.')) return 'member';
+  return null;
+}
+
+/**
+ * The topic a sink of this subject reads whatever it is subscribed to.
+ *
+ * `member.redacted` for a member sink because erasure is owed to a third party
+ * (ADR 0016), and `organisation.dissolved` for an organisation sink for the
+ * neighbouring reason: a workspace that switched a sink off still has a Company
+ * record in somebody else's CRM claiming a community that is not there, and
+ * "they switched the sink off in June" is not an answer to that either.
+ */
+export function alwaysReadTopic(subject: SinkSubjectKind): string {
+  return subject === 'organisation' ? 'organisation.dissolved' : 'member.redacted';
+}
+
+/** The sweep and its receipt retention floor must agree on every cleanup that
+ * can still reach a sink. Analytics can hold both a person and a group. */
+export function sinkEventScan(sink: SinkRow, includeSubscriptions: boolean) {
+  const cleanup =
+    sink.kind === 'analytics'
+      ? ['member.redacted', 'organisation.dissolved']
+      : [alwaysReadTopic(sink.subject === 'organisation' ? 'organisation' : 'member')];
+  const topics = [...new Set([...cleanup, ...(includeSubscriptions ? sink.topics : [])])];
+  const list = (items: string[]) =>
+    sql.join(
+      items.map((topic) => sql`${topic}`),
+      sql`, `,
+    );
+  return {
+    topics,
+    predicate: sql`e.topic in (${list(topics)}) and
+      (e.created_at >= ${sink.createdAt.toISOString()}::timestamptz or e.topic in (${list(cleanup)}))`,
+  };
+}
+
+/** A topic set in the one order `sinks.swept_topics` stores it in. */
+function topicSet(topics: readonly string[]): string[] {
+  return [...new Set(topics)].sort();
+}
+
+/** Whether the stored watermark speaks for exactly the topics this scan reads. */
+function sweptFor(sink: SinkRow, topics: readonly string[]): boolean {
+  if (sink.sweptThroughSeq === null || sink.sweptTopics === null) return false;
+  const want = topicSet(topics);
+  const have = topicSet(sink.sweptTopics);
+  return want.length === have.length && want.every((topic, i) => topic === have[i]);
+}
+
+/**
+ * Leave out what `sinks.swept_through_seq` already settled, for the sweep's
+ * retention floor. (The sweep itself walks commits from the watermark; see
+ * `readSweepPage`.)
+ *
+ * The watermark says every event this sink can reach under `swept_topics` in
+ * a commit numbered at or below it has a receipt. Any other topic set — a
+ * subscription edited, a sink switched off or on, an activity backfill
+ * starting or finishing — has no watermark, and the scan walks the whole
+ * reachable history as before until a page sets one for it.
+ *
+ * `event_commits.seq` and not `created_at`: a transaction that commits late
+ * with an older `created_at` still draws a `seq` above every commit visible
+ * before it (migration 0161), so it is above the watermark and still read.
+ * Rows from before 0161 have no commit; a watermark is only written once every
+ * reachable event had a receipt, and every insert since 0161 is stamped with
+ * one, so leaving them out loses nothing. Events this very transaction has
+ * recorded have no `event_commits` row until it commits, so its own commit
+ * token is kept in too.
+ *
+ * Keep this subquery in the retention statement's own snapshot. A separately
+ * captured list could miss a late commit and prune past an unconsumed event.
+ */
+export function sweptCommitBound(sink: SinkRow, topics: readonly string[]): SQL {
+  if (!sweptFor(sink, topics)) return sql``;
+  return sql`and e.commit_id in (
+      select c.id from event_commits c where c.seq > ${String(sink.sweptThroughSeq)}::bigint
+      union all
+      select nullif(split_part(current_setting('ocmgr.event_commit', true), '/', 2), '')::uuid)`;
+}
+
+export interface SinkEventInput {
+  eventId: string;
+  topic: string;
+  payload: Record<string, unknown>;
+}
+
+/** One current-graph selection per bounded upsert group, as in sink backfills. */
+async function selectedUpserts(
+  tx: TenantTx,
+  sink: SinkRow,
+  pending: readonly PendingSinkDelivery[],
+): Promise<PendingSinkDelivery[]> {
+  if (pending.length === 0) return [];
+  const filter = SinkFilter.parse(sink.filter ?? {});
+  const organisation = sink.subject === 'organisation';
+  // The organisation predicate is never null: it always leaves out aliases.
+  const predicate = organisation
+    ? await organisationSinkPredicate(tx, filter, [...new Set(pending.map((row) => row.subjectId))])
+    : await sinkPredicate(tx, filter);
+  if (predicate === null) return [...pending];
+  const ids = sql.join(
+    [...new Set(pending.map((row) => row.subjectId))].map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
+  const selected = await tx.execute<{ id: string }>(
+    organisation
+      ? sql`select o.id from ${schema.organisations} o where o.id in (${ids}) and ${predicate}`
+      : sql`select m.id from ${members} m
+          -- At most 500 targets: keep profile work bounded by those IDs even
+          -- when tenant statistics would scan profiles for each candidate.
+          left join lateral (
+            select p.* from member_profiles p
+            where p.workspace_id = m.workspace_id and p.member_id = m.id offset 0
+          ) p on true
+          where m.id in (${ids}) and ${predicate}`,
+  );
+  const selectedIds = new Set(selected.rows.map((row) => row.id));
+  // PostgreSQL returns canonical UUIDs even when an event payload used capitals.
+  return pending.filter((row) => selectedIds.has(row.subjectId.toLowerCase()));
+}
+
+/**
+ * One published event, turned into the delivery rows it implies.
+ *
+ * Idempotent by construction: the insert is `on conflict (sink_id, event_id) do
+ * nothing`, so a replayed event writes nothing new and the caller gets an empty
+ * list rather than a second upsert. A `member.merged` produces a row **per
+ * loser**, because the thing that has to happen over there is one call per
+ * record that is about to stop being a person — the survivor's own upsert
+ * arrives on the `member.updated` beside it.
+ */
+export async function enqueueSinkDeliveries(
+  tx: TenantTx,
+  event: SinkEventInput,
+  subscriber?: SinkRow,
+): Promise<EnqueuedSinkDelivery[]> {
+  return enqueueEventDeliveries(tx, event, subscriber);
+}
+
+async function enqueueEventDeliveries(
+  tx: TenantTx,
+  event: SinkEventInput,
+  subscriber?: SinkRow,
+  collectUpsert?: (row: PendingSinkDelivery) => Promise<void>,
+  staffSettings?: WorkspaceSettingsView,
+  insert = insertSinkDeliveries,
+): Promise<EnqueuedSinkDelivery[]> {
+  const action = sinkActionForTopic(event.topic);
+  if (action === null) return [];
+  const subject = sinkSubjectForTopic(event.topic);
+  if (subject === null) return [];
+  let targets =
+    subject === 'organisation'
+      ? ([event.payload.organisation_id].filter((v) => typeof v === 'string') as string[])
+      : action === 'merge'
+        ? (asIds(event.payload.merged_member_ids) ?? [])
+        : event.topic === 'member.split'
+          ? [event.payload.member_id, ...(asIds(event.payload.new_member_ids) ?? [])].filter(
+              (v): v is string => typeof v === 'string',
+            )
+          : ([event.payload.member_id].filter((v) => typeof v === 'string') as string[]);
+  let scope: ErasureScope | undefined;
+  if (action === 'redact') {
+    scope = await memberCopyIds(tx, targets, asIds(event.payload.identity_ids));
+    targets = scope.memberIds;
+  }
+  targets = [...new Set(targets)];
+  if (targets.length === 0) return [];
+  /*
+   * `dissolve` joins `redact` and `merge` in the set that is *not* "the live
+   * sinks". A dissolution is owed to every sink that has ever sent this
+   * company, enabled or not and archived or not, because a Company record that
+   * goes on claiming a community that is not there is a wrong answer whoever
+   * switched the sink off (ADR 0016's reasoning, one subject along).
+   */
+  const holders = action === 'redact' || action === 'merge' || action === 'dissolve';
+  /*
+   * A company only the workspace's staff work at is not sent (ADR 0036).
+   * When it becomes staff-only, a subscribed sink still holding a live copy
+   * gets `dissolve` in place of the
+   * upsert, so the record stops claiming a community that is not there. A
+   * sink that never sent it, or already dissolved it, gets nothing. A sink
+   * switched off reads no `organisation.updated`; team edits separately
+   * reconcile every holder through organisation-cleanup.ts, including those
+   * switched off or archived.
+   */
+  const staffOnly =
+    subject === 'organisation' && action === 'upsert'
+      ? await staffOnlyOrganisationIds(tx, targets, staffSettings)
+      : new Set<string>();
+  const candidates =
+    subscriber !== undefined
+      ? [subscriber]
+      : holders
+        ? subject === 'organisation'
+          ? await sinksHoldingOrganisationCopies(tx, targets)
+          : await sinksHoldingCopies(tx, targets)
+        : await tx
+            .select()
+            .from(sinks)
+            .where(and(eq(sinks.enabled, true), isNull(sinks.deletedAt)));
+  const out: EnqueuedSinkDelivery[] = [];
+  for (const row of candidates) {
+    if (row.kind === 'warehouse' && row.subject === 'activity') {
+      out.push(...(await enqueueWarehouseActivity(tx, row, event, insert)));
+      continue;
+    }
+    if (row.kind === 'analytics') {
+      out.push(...(await enqueueAnalyticsEvent(tx, row, event, insert)));
+      continue;
+    }
+    // A member event never makes an organisation sink's delivery, and the
+    // reverse: the mapping's own key, renderer and actions are for one of them.
+    if ((row.subject === 'organisation' ? 'organisation' : 'member') !== subject) continue;
+    /*
+     * A subscription decides what a customer is *told about*. An erasure is not
+     * that: it is owed to the person whose copy is over there, and neither
+     * "they unticked member.redacted", "they switched the sink off last week"
+     * nor "they archived it this morning" is an answer to a deletion request
+     * (ADR 0016). So a redact skips this check — and `sinksHoldingCopies` has
+     * already narrowed the set to sinks that actually sent this person, which
+     * is the only set with anything to erase.
+     */
+    if (
+      action !== 'redact' &&
+      action !== 'dissolve' &&
+      (!row.enabled || row.deletedAt !== null || !row.topics.includes(event.topic))
+    )
+      continue;
+    for (const subjectId of targets) {
+      let rowAction: SinkActionName = action;
+      if (staffOnly.has(subjectId)) {
+        if (!(await organisationCopyIsLive(tx, row.id, subjectId))) continue;
+        rowAction = 'dissolve';
+      }
+      /*
+       * The filter decides who travels, and it is *not* consulted for a
+       * redaction. Somebody who has left a segment has still had a copy of
+       * themselves put in a CRM, and an erasure that skipped them because they
+       * no longer match a filter would be the one delivery that had to happen
+       * and did not. A dissolution is the same argument about a company whose
+       * headcount has just fallen out of the filter it was selected by.
+       */
+      if (rowAction !== 'upsert' && !(await sinkHasCopy(tx, row.id, subject, subjectId, scope)))
+        continue;
+      if (rowAction === 'redact') {
+        await tx
+          .update(sinkDeliveries)
+          .set({ sentFields: {} })
+          .where(and(eq(sinkDeliveries.sinkId, row.id), eq(sinkDeliveries.memberId, subjectId)));
+      }
+      if (rowAction === 'upsert' && collectUpsert === undefined) {
+        const filter = SinkFilter.parse(row.filter ?? {});
+        const selected =
+          subject === 'organisation'
+            ? await organisationSinkSelects(tx, filter, subjectId)
+            : await sinkSelects(tx, filter, subjectId);
+        if (!selected) continue;
+      }
+      // A merge's loser is a member id per row, so the event id alone would
+      // collide on the second loser. The delivery is keyed on both.
+      const eventId =
+        action === 'merge' || targets.length > 1
+          ? mergeEventId(event.eventId, subjectId)
+          : event.eventId;
+      const pending: PendingSinkDelivery = {
+        sinkId: row.id,
+        eventId,
+        subjectKind: subject,
+        subjectId,
+        ...(subject === 'organisation' ? { organisationId: subjectId } : { memberId: subjectId }),
+        action: rowAction,
+      };
+      if (rowAction === 'upsert' && collectUpsert !== undefined) await collectUpsert(pending);
+      else out.push(...(await insert(tx, [pending])));
+      if (action === 'redact' && scope !== undefined)
+        out.push(...(await rewriteOtherCopy(tx, row, event.eventId, subjectId, scope, insert)));
+    }
+  }
+  return out;
+}
+
+/** The event id of the upsert that rewrites a windowed id's record after a redact. */
+export function rewriteEventId(eventId: string, memberId: string): string {
+  return deterministicId('erasure-rewrite', eventId, memberId);
+}
+
+/**
+ * After a redaction blanks the record under an id that held the erased
+ * person's accounts only for a while, write that id's own record back.
+ *
+ * The record is one record, so redacting it for the erased person blanks the
+ * copy of the other person who holds that id now (ADR 0031). Waiting for their
+ * next change would leave it blank until then — for somebody inactive, for
+ * good. So an upsert delivery for the same member follows the redact: inserted
+ * after it, it has the later `sequence`, and `deliverSink` delivers a
+ * member's rows in sequence order, so the far side ends with the record as it
+ * is now, which holds none of the erased person's data (their accounts are
+ * all on the erased member, or are twins on a live member whose values the
+ * erasure nulled where they sit). Keyed on the event and the member, so a replayed
+ * event writes nothing new. Never for an erased member, a whole tombstone or
+ * any id that is not active, and only to a live sink whose filter selects the
+ * member now: a re-send is an ordinary write in every other respect, and a
+ * sink switched off means "stop writing to my CRM".
+ */
+async function rewriteOtherCopy(
+  tx: TenantTx,
+  sink: SinkRow,
+  eventId: string,
+  memberId: string,
+  scope: ErasureScope,
+  insert: typeof insertSinkDeliveries,
+): Promise<EnqueuedSinkDelivery[]> {
+  if (scope.erased.includes(memberId) || scope.whole.includes(memberId)) return [];
+  if (!sink.enabled || sink.deletedAt !== null) return [];
+  const [member] = await tx
+    .select({ status: members.status })
+    .from(members)
+    .where(eq(members.id, memberId));
+  if (member?.status !== 'active' || (await memberWasErased(tx, memberId))) return [];
+  if (!(await sinkSelects(tx, SinkFilter.parse(sink.filter ?? {}), memberId))) return [];
+  return insert(tx, [
+    {
+      sinkId: sink.id,
+      eventId: rewriteEventId(eventId, memberId),
+      subjectKind: 'member',
+      subjectId: memberId,
+      memberId,
+      action: 'upsert',
+    },
+  ]);
+}
+
+/**
+ * Anti-join durable receipts, not deliveries. A filtered event or a merge with
+ * derived delivery IDs must advance the scan too. No moving time horizon:
+ * outages and late transaction commits cannot turn retained events invisible.
+ */
+export async function sweepSinkEvents(
+  tx: TenantTx,
+  options: { limit?: number; now?: Date } = {},
+): Promise<EnqueuedSinkDelivery[]> {
+  return (await sweepSinkEventsPage(tx, options)).created;
+}
+
+type SweepEvent = {
+  id: string;
+  topic: string;
+  payload: Record<string, unknown>;
+  split_covered: boolean;
+};
+
+/**
+ * One sink's page, in commit order, and the watermark it earns.
+ * @internal Exported for database-free page-controller tests.
+ *
+ * The page is read commit by commit from the watermark: `event_commits` in
+ * `seq` order, each commit's unreceipted events in `(created_at, id)` order,
+ * stopping at `limit`. A full page therefore settles every commit before the
+ * one its last event is in, so the watermark moves to just below that commit
+ * in the same transaction as the receipts. The next page starts there instead
+ * of re-reading every receipted event since the last short page.
+ *
+ * That is the whole fix for the launch-gate cell g2 (2026-12-11): under a big
+ * import the pages were always full, so the watermark stayed at commit 601
+ * while the head reached 23,502, and every page anti-joined ~300k receipted
+ * events and sorted ~845k candidates until it hit `statement_timeout`.
+ *
+ * Every commit at or below `head` is visible (migration 0161's lock), so
+ * "every commit before the last row's" is exact. The transaction's own
+ * uncommitted events are excluded from `head`, even if the deferred trigger
+ * already numbered their commit, so they are read last. Rows recorded before
+ * 0161 have no commit. Without a watermark they are read first, in
+ * `(created_at, id)` order. Once they are settled the commit scan starts at zero.
+ *
+ * The committed-event statement walks at most {@link SWEEP_COMMIT_WINDOW}
+ * commits. A sink already far behind (receipted, but never short-paged) catches up a
+ * window per page, each window's end becoming the watermark, rather than in
+ * one statement that walks every receipted event since it fell behind.
+ *
+ * This bounds commits, not event rows or statement time: a single commit can
+ * contain arbitrarily many events. `outbound_events_commit_created_idx`
+ * (migration 0349) orders each commit by `(created_at, id)`, the order this
+ * walk delivers in, so the per-commit LIMIT can stop early; the outer ORDER BY
+ * can still require rows from the entire window. Do not rely on either LIMIT
+ * to bound receipt probes. The receipt check's `offset 0` prevents a hash
+ * anti-join rebuilt per commit, and `readWithReceiptProbePlan` prevents bitmap
+ * probes when receipt statistics are proven wrong (migration 0350 also has
+ * receipts analysed after 2% change, since a stale estimate lets the workspace
+ * retention index answer each probe). Neither supplies an event-row work bound.
+ *
+ * Within one run, a full page hands the next a {@link SweepCursor}, so a commit
+ * split across pages seeks to where the last page stopped instead of probing
+ * the receipts of the rows it already settled, or reading past them. One
+ * commit of 200k events (2026-12-11, local, analysed receipts): the page read
+ * stayed at ~3 ms with the seek; filtering on the cursor instead read the
+ * commit from its start, ~24 ms by its end.
+ */
+export async function readSweepPage(
+  tx: TenantTx,
+  sink: SinkRow,
+  topics: readonly string[],
+  predicate: SQL,
+  frontier: { head: string | null; own: boolean } | undefined,
+  limit: number,
+  cursor?: SweepCursor,
+): Promise<{
+  events: SweepEvent[];
+  advanceTo: string | null;
+  more: boolean;
+  cursor?: SweepCursor;
+}> {
+  const head = frontier?.head ?? null;
+  const watermark = sweptFor(sink, topics) ? String(sink.sweptThroughSeq) : null;
+  const pruned =
+    sink.receiptsPrunedThrough === null
+      ? sql``
+      : // Behind this instant the receipts have been pruned, so the anti-join
+        // no longer speaks for those events. It is only ever set to a point
+        // everything before which this sink has already decided about.
+        sql`and e.created_at >= ${sink.receiptsPrunedThrough.toISOString()}::timestamptz`;
+  const unreceipted = sql`not exists (select 1 from ${schema.sinkEventReceipts} r
+          where r.sink_id = ${sink.id}::uuid and r.event_id = e.id offset 0)`;
+  const splitCovered = sql`(e.topic = 'member.updated' and ${topics.includes('member.split')}
+          and e.commit_id is not null and exists (
+            select 1 from outbound_events split
+            where split.commit_id = e.commit_id and split.topic = 'member.split'
+              and split.redacted_at is null
+              and (split.payload ->> 'member_id' = e.payload ->> 'member_id'
+                or split.payload -> 'new_member_ids' ? (e.payload ->> 'member_id'))
+          )) as split_covered`;
+  const events: SweepEvent[] = [];
+  // One answer for every read below: whether this sink's receipt statistics
+  // are proven to underestimate it (ADR 0039).
+  const underestimated = await underestimatedHistory(tx, sink.id, 'receipts');
+
+  // Rows from before 0161, only while no watermark speaks for this topic set.
+  if (watermark === null) {
+    // A generic plan learned from tiny sinks can ignore the recovery settings
+    // when bootstrapping a large sink.
+    const legacy = await withPlanRecovery(tx, underestimated && 'joins', () =>
+      tx.execute<SweepEvent>(
+        withFreshPlan(sql`
+      select e.id, e.topic, e.payload, ${splitCovered}
+      from outbound_events e
+      where e.commit_id is null and ${predicate} ${pruned}
+        and not exists (select 1 from ${schema.sinkEventReceipts} r
+          where r.sink_id = ${sink.id}::uuid and r.event_id = e.id)
+      order by e.created_at, e.id limit ${limit}
+    `),
+      ),
+    );
+    events.push(...legacy.rows);
+    if (events.length === limit) return { events, advanceTo: null, more: true };
+  }
+
+  const from = watermark ?? '0';
+  let last: SweepCursor | undefined;
+  const cursorTopics = topicSet(topics).join(',');
+  // Inside the commit the previous page of this run stopped in, skip the rows
+  // up to where it stopped: every one of them already has its receipt, so
+  // only the receipt probes would be repeated. Only for the same topic set.
+  const resume =
+    cursor !== undefined && cursor.topics === cursorTopics
+      ? // One row comparison, so it is a bound on `outbound_events_commit_created_idx`
+        // Include the minimum possible key in every other commit. Excluding
+        // the cursor's unique event id keeps the resumed commit strictly after it.
+        sql`and e.id <> ${cursor.id}::uuid and (e.created_at, e.id) >= (
+            case when c.seq = ${cursor.seq}::bigint then ${cursor.createdAt}::timestamptz
+              else '-infinity'::timestamptz end,
+            case when c.seq = ${cursor.seq}::bigint then ${cursor.id}::uuid
+              else '00000000-0000-0000-0000-000000000000'::uuid end)`
+      : sql``;
+  // At most SWEEP_COMMIT_WINDOW of this workspace's commits per statement, so a
+  // sink far behind its head (receipted but never short-paged) catches up a
+  // window at a time instead of walking every commit in one statement.
+  let windowEnd = head;
+  if (head !== null && BigInt(head) > BigInt(from)) {
+    // `seq` is one sequence for every workspace, so a range no wider than the
+    // window holds no more than the window of this workspace's commits.
+    if (BigInt(head) - BigInt(from) > BigInt(SWEEP_COMMIT_WINDOW)) {
+      const end = await tx.execute<{ seq: string }>(sql`
+        select c.seq::text as seq from event_commits c
+        where c.seq > ${from}::bigint and c.seq <= ${head}::bigint
+        order by c.seq offset ${SWEEP_COMMIT_WINDOW - 1} limit 1`);
+      windowEnd = end.rows[0]?.seq ?? head;
+    }
+    const committed = await readWithReceiptProbePlan(tx, underestimated, () =>
+      tx.execute<SweepEvent & { seq: string; created_key: string }>(
+        withFreshPlan(sql`
+      select e.id, e.topic, e.payload, c.seq::text as seq, e.created_at::text as created_key,
+        ${splitCovered}
+      from event_commits c
+      cross join lateral (
+        select e.id, e.topic, e.payload, e.commit_id, e.created_at
+        from outbound_events e
+        where e.commit_id = c.id and ${predicate} ${pruned} ${resume} and ${unreceipted}
+        order by e.created_at, e.id limit ${limit - events.length}
+      ) e
+      where c.seq > ${from}::bigint and c.seq <= ${windowEnd}::bigint
+      order by c.seq, e.created_at, e.id limit ${limit - events.length}
+    `),
+      ),
+    );
+    for (const { id, topic, payload, split_covered } of committed.rows)
+      events.push({ id, topic, payload, split_covered });
+    const tail = committed.rows.at(-1);
+    if (tail)
+      last = { seq: tail.seq, createdAt: tail.created_key, id: tail.id, topics: cursorTopics };
+  }
+  const windowed = windowEnd !== head;
+  let ownLast = false;
+  if (events.length < limit && frontier?.own && !windowed) {
+    const own = await readWithReceiptProbePlan(tx, underestimated, () =>
+      tx.execute<SweepEvent>(
+        withFreshPlan(sql`
+      select e.id, e.topic, e.payload, ${splitCovered}
+      from outbound_events e
+      where e.commit_id = nullif(split_part(current_setting('ocmgr.event_commit', true), '/', 2), '')::uuid
+        and ${predicate} ${pruned} and ${unreceipted}
+      order by e.created_at, e.id limit ${limit - events.length}
+    `),
+      ),
+    );
+    events.push(...own.rows);
+    ownLast = own.rows.length > 0;
+  }
+
+  // A workspace's first events can all belong to this transaction. There is
+  // no committed watermark to advance, but a full page still needs draining.
+  if (head === null || windowEnd === null)
+    return { events, advanceTo: null, more: events.length === limit };
+  // A short page read every commit up to the window's end (the head, unless
+  // the window stopped short of it); a full one ending in this transaction's
+  // own events read every commit up to the head.
+  let reached: bigint;
+  if (events.length < limit || ownLast) reached = BigInt(windowEnd);
+  else if (last) reached = BigInt(last.seq) - 1n;
+  else return { events, advanceTo: null, more: true };
+  const more = events.length === limit || windowed;
+  // A full page that ended inside a commit continues there on the next page.
+  const next = events.length === limit && !ownLast && last ? { cursor: last } : {};
+  // Without a watermark, zero is a real one: it records that the rows from
+  // before 0161 are settled for this topic set.
+  if (reached < 0n || (watermark !== null && reached <= BigInt(watermark)))
+    return { events, advanceTo: null, more, ...next };
+  return { events, advanceTo: reached.toString(), more, ...next };
+}
+
+/**
+ * Where a full page stopped inside a commit: its `seq`, and the last row's
+ * `(created_at, id)` there. Carried from one page to the next within one
+ * sweep run only, never stored: a page settles the rows up to it in that
+ * commit (they were all on the page or already receipted), so the next page
+ * need not probe their receipts again. A commit of 200k events otherwise costs
+ * every page a receipt probe for each row before the cursor. Ignored when the
+ * sink's topic set has changed since.
+ */
+export interface SweepCursor {
+  seq: string;
+  /** `created_at` as Postgres printed it, cast back exactly. */
+  createdAt: string;
+  id: string;
+  /** The sorted topic set the page read. */
+  topics: string;
+}
+
+/** Commits of one workspace one sweep statement may walk (see `readSweepPage`). */
+export const SWEEP_COMMIT_WINDOW = 1000;
+
+/**
+ * Read one page for each requested sink (initially all). A full event page or
+ * a commit window ending before the head earns another scan this run, even
+ * when every event was filtered out.
+ * Reload the sink settings and take its scan lock in each transaction.
+ */
+export async function sweepSinkEventsPage(
+  tx: TenantTx,
+  options: {
+    limit?: number;
+    now?: Date;
+    sinkIds?: string[] | undefined;
+    /** Where this run's previous page stopped, per sink. */
+    cursors?: ReadonlyMap<string, SweepCursor> | undefined;
+  } = {},
+): Promise<{
+  created: EnqueuedSinkDelivery[];
+  more: boolean;
+  fullSinkIds: string[];
+  cursors: Map<string, SweepCursor>;
+}> {
+  const limit = Math.min(Math.max(options.limit ?? SINK_SWEEP_BATCH, 1), SINK_SWEEP_BATCH);
+  const subscribers = await tx
+    .select()
+    .from(sinks)
+    .where(options.sinkIds ? inArray(sinks.id, options.sinkIds) : undefined)
+    .orderBy(sinks.id);
+  const out: EnqueuedSinkDelivery[] = [];
+  const fullSinkIds: string[] = [];
+  const cursors = new Map<string, SweepCursor>();
+  const pages: {
+    sink: SinkRow;
+    events: SweepEvent[];
+    topics: string[];
+    /** The watermark this page earns once its receipts are written, if any. */
+    advanceTo: string | null;
+    /** A full page, or a commit window that stopped short of the head. */
+    more: boolean;
+  }[] = [];
+  // No event is written while gathering pages. One workspace head covers all
+  // acquired sinks. Later commits remain eligible on the next sweep.
+  let frontier: { head: string | null; own: boolean } | undefined;
+  for (const sink of subscribers) {
+    // Serialize only competing scans, not settings edits or delivery claims.
+    // Each event uses this already-read subscriber instead of fetching every sink.
+    // The two-integer form, with a classid of its own: the one-argument namespace
+    // is shared with pg-boss, `ocmgr migrate` and `ocmgr backup`, and a `try`
+    // that lost to one of them would skip this sink in silence.
+    const lock = await tx.execute<{ acquired: boolean }>(sql`
+      select pg_catalog.pg_try_advisory_xact_lock(${SINK_SWEEP_LOCK_CLASS}, pg_catalog.hashtext(${sink.id})) as acquired
+    `);
+    if (!lock.rows[0]?.acquired) continue;
+    const { topics, predicate } = sinkEventScan(
+      sink,
+      sink.enabled &&
+        sink.deletedAt === null &&
+        !(sink.subject === 'activity' && sink.backfillStartedAt && !sink.backfillCompletedAt),
+    );
+    // Before the page, in this transaction: every commit numbered at or below
+    // the head is already committed (0161's lock). Exclude our own token:
+    // SET CONSTRAINTS IMMEDIATE may have numbered it, but we can still add
+    // events to it after this sweep. The separate own-event read covers it.
+    if (!frontier) {
+      const result = await tx.execute<{ head: string | null; own: boolean }>(sql`
+        select max(c.seq)::text as head,
+          nullif(current_setting('ocmgr.event_commit', true), '') is not null as own
+        from event_commits c
+        where c.id is distinct from nullif(split_part(current_setting('ocmgr.event_commit', true), '/', 2), '')::uuid`);
+      frontier = result.rows[0];
+    }
+    const head = frontier?.head ?? null;
+    // A caught-up sink has no candidate commits. In particular, don't hash its
+    // receipt history just to prove that the page is empty. The current
+    // transaction's events may still be waiting for their commit sequence.
+    if (head !== null && !frontier?.own && sink.sweptThroughSeq === head && sweptFor(sink, topics))
+      continue;
+    const read = await readSweepPage(
+      tx,
+      sink,
+      topics,
+      predicate,
+      frontier,
+      limit,
+      options.cursors?.get(sink.id),
+    );
+    if (read.cursor) cursors.set(sink.id, read.cursor);
+    pages.push({ sink, events: read.events, topics, advanceTo: read.advanceTo, more: read.more });
+  }
+  const lockedMembers = await lockSweepMembers(
+    tx,
+    pages.flatMap((page) => page.events),
+  );
+  // Activity ownership can change while the initial lock query waits, and
+  // erasure can discover historical owners. Never wait out of UUID order
+  // when an actual delivery needs one of those additional foreign keys.
+  const insert: typeof insertSinkDeliveries = async (tx, pending) => {
+    const missing = new Set<string>();
+    for (const row of pending) {
+      const id = row.memberId?.toLowerCase();
+      if (id && !lockedMembers.has(id)) missing.add(id);
+    }
+    if (missing.size) {
+      const acquired = await tx.execute<{ id: string }>(sql`
+        select id from ${members} where id = any(${sql.param([...missing])}::uuid[])
+        order by id for key share nowait`);
+      for (const row of acquired.rows) lockedMembers.add(row.id);
+    }
+    return insertSinkDeliveries(tx, pending);
+  };
+  for (const { sink, events, topics, advanceTo, more } of pages) {
+    const pending: PendingSinkDelivery[] = [];
+    const flush = async () => {
+      out.push(...(await insert(tx, await selectedUpserts(tx, sink, pending))));
+      pending.length = 0;
+    };
+    const collect = async (row: PendingSinkDelivery) => {
+      pending.push(row);
+      if (pending.length === SINK_SWEEP_BATCH) await flush();
+    };
+    let staffSettings: WorkspaceSettingsView | undefined;
+    for (const event of events) {
+      // The split's upsert covers its same-transaction profile update, even
+      // on another page. Still receipt the update so it cannot clog the walk.
+      // Sinks subscribed only to updated retain their ordinary delivery.
+      if (event.split_covered) continue;
+      // Copy checks and erasure updates must see preceding deliveries. Upserts
+      // select from the current graph in groups of at most 500, with a fresh
+      // selection after each non-upsert boundary. Delivery rechecks eligibility;
+      // this does not promise the graph state when the event was recorded.
+      if (sinkActionForTopic(event.topic) !== 'upsert') await flush();
+      let eventStaffSettings: WorkspaceSettingsView | undefined;
+      if (sink.subject === 'organisation' && sinkActionForTopic(event.topic) === 'upsert') {
+        eventStaffSettings = staffSettings ?? (await getWorkspaceSettings(tx));
+        // Domain edits reconcile under this sink lock, but connector email
+        // trust edits do not. Reuse only domainless settings, where trust is
+        // irrelevant; otherwise read the current trust policy for each event.
+        if (eventStaffSettings.teamDomains.length === 0) staffSettings = eventStaffSettings;
+      }
+      out.push(
+        ...(await enqueueEventDeliveries(
+          tx,
+          {
+            eventId: event.id,
+            topic: event.topic,
+            payload: event.payload ?? {},
+          },
+          sink,
+          collect,
+          eventStaffSettings,
+          insert,
+        )),
+      );
+    }
+    await flush();
+    // Receipts share the transaction and advisory lock with every delivery in
+    // this page. Recording them together keeps filtered events cheap without
+    // advancing the scan if any event fails.
+    if (events.length > 0)
+      await tx
+        .insert(schema.sinkEventReceipts)
+        .values(events.map((event) => ({ sinkId: sink.id, eventId: event.id })))
+        .onConflictDoNothing();
+    const advanced =
+      advanceTo !== null && (await advanceSweptThrough(tx, sink.id, advanceTo, topics));
+    // A locked sink can still make progress by writing receipts. With no
+    // receipts and no cursor movement the next page would repeat this window.
+    if (more && (advanced || events.length > 0)) fullSinkIds.push(sink.id);
+  }
+  return { created: out, more: fullSinkIds.length > 0, fullSinkIds, cursors };
+}
+
+/**
+ * Record that a page left nothing behind it up to `seq`, for exactly
+ * the topics it read. Under the sweep lock and in the page's transaction, so
+ * the watermark commits with the receipts it summarises or not at all.
+ *
+ * `skip locked`: the watermark is an optimisation, and waiting here for a
+ * settings edit holding the row would put a row lock after the advisory lock
+ * that edit may want next. A skipped advance is taken by the next page.
+ */
+async function advanceSweptThrough(
+  tx: TenantTx,
+  sinkId: string,
+  seq: string,
+  topics: readonly string[],
+): Promise<boolean> {
+  const updated = await tx.execute(sql`
+    update ${sinks} s
+    set swept_through_seq = ${seq}::bigint, swept_topics = ${sql.param(topicSet(topics))}::text[]
+    from (select id from ${sinks} where id = ${sinkId}::uuid for no key update skip locked) l
+    where s.id = l.id returning s.id`);
+  return updated.rows.length > 0;
+}
+
+/**
+ * Take the KEY SHARE locks this page's delivery inserts will need, in one
+ * statement in UUID order, before the first insert.
+ *
+ * Each insert's foreign key takes KEY SHARE on its member. One sweep
+ * transaction inserts in many statements (one or more per sink, and a flush at
+ * every non-upsert event), so without this a later statement could lock a
+ * member whose UUID sorts before one an earlier statement holds. The matcher
+ * takes FOR UPDATE on its member set in UUID order, and that inversion is a
+ * deadlock (the large-tier cell saw three). Locking the page's whole member set
+ * here covers the members named in the payload and current activity owners.
+ */
+async function lockSweepMembers(
+  tx: TenantTx,
+  events: readonly { payload: Record<string, unknown> | null }[],
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  const activities = new Set<string>();
+  const add = (value: unknown) => {
+    if (typeof value === 'string' && isWorkspaceId(value)) ids.add(value.toLowerCase());
+  };
+  for (const { payload } of events) {
+    if (!payload) continue;
+    add(payload.member_id);
+    for (const id of asIds(payload.merged_member_ids) ?? []) add(id);
+    for (const id of asIds(payload.new_member_ids) ?? []) add(id);
+    if (typeof payload.activity_id === 'string' && isWorkspaceId(payload.activity_id))
+      activities.add(payload.activity_id.toLowerCase());
+  }
+  if (ids.size === 0 && activities.size === 0) return ids;
+  // Keep the member lookup indexable even when the workspace has many members
+  // and this page names only a handful. Member-only pages need no activity join.
+  const wanted = activities.size
+    ? sql`locked.id in (
+        select unnest(${sql.param([...ids])}::uuid[])
+        union all
+        select i.member_id from ${schema.activityEvents} a
+        join ${schema.identities} i on i.id = a.identity_id
+        where a.id = any(${sql.param([...activities])}::uuid[]))`
+    : sql`locked.id = any(${sql.param([...ids])}::uuid[])`;
+  const locked = await tx.execute<{ id: string }>(sql`
+    select locked.id from ${members} locked where ${wanted}
+    order by locked.id for key share of locked`);
+  return new Set(locked.rows.map((row) => row.id));
+}
+
+export const asIds = (value: unknown): string[] | undefined =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : undefined;
+
+/**
+ * Every sink that has ever put one of these members into somebody else's
+ * system — enabled or not, archived or not.
+ *
+ * This is the erasure set, and it is deliberately not "the live sinks" (ADR
+ * 0016, ADR 0031). A workspace that sent Ada to HubSpot in March and switched
+ * the sink off in June still has a copy of Ada in HubSpot in July, and the one
+ * delivery that *has* to happen is the one a disabled sink would have skipped.
+ *
+ * A sink that never sent this member is not here: there is nothing over there
+ * to blank, and a tombstone row for somebody a warehouse never held is noise a
+ * reader would have to explain.
+ */
+export async function sinksHoldingCopies(
+  tx: TenantTx,
+  memberIds: readonly string[],
+): Promise<SinkRow[]> {
+  if (memberIds.length === 0) return [];
+  return tx
+    .select()
+    .from(sinks)
+    .where(
+      sql`exists (
+        select 1 from ${sinkDeliveries} d
+        where d.sink_id = ${sinks.id}
+          and ${possibleSinkCopy('d')}
+          and d.member_id in (${sql.join(
+            memberIds.map((id) => sql`${id}::uuid`),
+            sql`, `,
+          )})
+      )`,
+    );
+}
+
+/**
+ * The organisation twin, and the same argument one subject along.
+ *
+ * A workspace that sent Acme to HubSpot in March and switched the sink off in
+ * June still has a Company record in HubSpot in July saying fourteen people
+ * from this community work there. When Acme stops being derived, that record is
+ * wrong, and "they switched the sink off" is not an answer to a wrong answer an
+ * account team is acting on. So a dissolution goes to every sink that ever sent
+ * it — enabled or not, archived or not — exactly as an erasure does.
+ *
+ * A sink that never sent this organisation is not here: there is nothing over
+ * there to correct.
+ */
+export async function sinksHoldingOrganisationCopies(
+  tx: TenantTx,
+  organisationIds: readonly string[],
+): Promise<SinkRow[]> {
+  if (organisationIds.length === 0) return [];
+  return tx
+    .select()
+    .from(sinks)
+    .where(
+      sql`exists (
+        select 1 from ${sinkDeliveries} d
+        where d.sink_id = ${sinks.id}
+          and ${possibleSinkCopy('d')}
+          and d.organisation_id in (${sql.join(
+            organisationIds.map((id) => sql`${id}::uuid`),
+            sql`, `,
+          )})
+      )`,
+    );
+}
+
+/**
+ * Every member id under which a sink may hold a copy of the erased person, and
+ * when: the erased member, each tombstone that died holding their accounts,
+ * and each id that held their accounts for a while — the survivor of a merge
+ * that was later undone, which keeps its id and its record over there.
+ *
+ * A merge preserves the old record key, so a person merged away has a record
+ * over there under their old id too. Which ids are *theirs*, and over which
+ * spans, is the rule `redactMember` itself erases by (`erasureSubjects`),
+ * not `merged_into`: a split leaves the loser pointing at the other person,
+ * and following it would redact that person's
+ * copy and miss the erased one's. A windowed id's record is redacted when a
+ * delivery reached it inside a window (`sinkHasCopy`); the record is one
+ * record, so the other person's copy under that id is blanked with it, and
+ * an upsert ordered after the redact writes it again (`rewriteOtherCopy`). `accounts` is the event's
+ * `identity_ids`, the accounts the erasure was about, because the sweep may
+ * run after a later merge has changed what the erased id holds.
+ */
+export async function memberCopyIds(
+  tx: TenantTx,
+  ids: readonly string[],
+  accounts?: readonly string[],
+): Promise<ErasureScope> {
+  return erasureSubjects(tx, ids, accounts === undefined ? {} : { accounts });
+}

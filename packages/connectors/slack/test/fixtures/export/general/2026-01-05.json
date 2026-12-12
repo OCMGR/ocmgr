@@ -1,0 +1,36 @@
+[
+  {
+    "type": "message",
+    "user": "U1",
+    "text": "hi all, my github is <https://github.com/alice|github.com/alice> and you can mail me at <mailto:alice@acme.io|alice@acme.io>",
+    "ts": "1767610800.000100",
+    "reactions": [{ "name": "wave", "users": ["U2"], "count": 1 }]
+  },
+  {
+    "type": "message",
+    "subtype": "channel_join",
+    "user": "U2",
+    "text": "<@U2> has joined the channel",
+    "ts": "1767610900.000200"
+  },
+  {
+    "type": "message",
+    "subtype": "bot_message",
+    "bot_id": "B1",
+    "text": "deploy finished",
+    "ts": "1767611000.000300"
+  },
+  {
+    "type": "message",
+    "user": "U2",
+    "text": "find me on <https://twitter.com/bob_b|twitter.com/bob_b> or https://bob.builder.dev/blog",
+    "ts": "1767611100.000400"
+  },
+  {
+    "type": "message",
+    "subtype": "channel_purpose",
+    "user": "U1",
+    "text": "set the channel purpose",
+    "ts": "1767611200.000500"
+  }
+]

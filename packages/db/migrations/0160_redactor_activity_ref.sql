@@ -1,0 +1,13 @@
+-- CF-onktsnjn (ADR 0016): `activity_events.ref` locates an activity on its
+-- source, and for an erased person it said who they were: a Discourse post
+-- URL whose slug is the topic's title, a URL with a handle in it.
+-- `redact_member()` nulled the payload beside it and could not touch the ref.
+-- The redactor may now rewrite it, and writes a keyed surrogate rather than
+-- null (`erased:<hmac>`, the key random per erasure and never stored): equal
+-- refs stay equal among the person's rows, so nothing that compares them
+-- changes, and the value says nothing. `thread_ref` is not granted: it is the
+-- conversation's key, shared with every other participant's rows, so it stays
+-- and their threads stay whole. It is kept by decision, not because it is
+-- always impersonal: a GitHub thread key is `github:<owner>/<repo>#<n>`, and the
+-- owner can be a person's login (ADR 0016, PR #71 review A-M2).
+GRANT UPDATE ("ref") ON "activity_events" TO ocmgr_redactor;

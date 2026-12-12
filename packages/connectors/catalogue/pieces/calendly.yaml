@@ -1,0 +1,719 @@
+# Calendly: who booked and who cancelled, and one community event per
+# scheduled event.
+#
+# WHAT THE PINNED PACKAGE HAS. `@activepieces/piece-calendly@0.6.0` authenticates
+# with a personal access token (SECRET_TEXT: its actions read
+# `auth.secret_text`, its `validate` the bare token — the runner supplies the
+# framework's shape), and exports two WEBHOOK triggers, `invitee_created` and
+# `invitee_canceled`. Each subscribes with `POST /webhook_subscriptions` on
+# enable and returns the delivered envelope unchanged, but sets no
+# `signing_key`, so Calendly would sign nothing. This mapping does not use them:
+# the host makes one subscription for both events through `custom_api_call`
+# with a per-connection signing key, and the gateway requires both the secret
+# URL and a valid `Calendly-Webhook-Signature` before a delivery is stored.
+# OAuth subscriptions may use the instance app signing key instead; the gateway
+# accepts it only for instance connections with a valid grant.
+# Backfill uses `custom_api_call` on https://api.calendly.com.
+#
+# THE EVENT. Calendly's webhook payload carries the historical `scheduled_event`.
+# The host reads its current metadata by the validated event UUID before it upserts the
+# event's `community_events` row: thread ref `calendly:event:<uuid>`, venue from
+# the location type (a physical location is in person; Zoom, Meet, Teams, Webex
+# and GoToMeeting are online; a phone call or a custom location is unknown),
+# and a status Calendly *does* report, so a cancelled event is cancelled. The
+# activity carries the same thread ref, so the event scorecard counts Calendly
+# beside Luma and Zoom.
+#
+# WHO. An email address is not an id: the identity is the invitee's own uuid
+# (`invitee:<uuid>`, instance-scoped). Calendly makes a new invitee for every
+# booking, so the same person booking twice is two identities.
+# `per_registration_ids` below lets the matcher link them (`registration_email`,
+# ADR 0008 amendment 2026-10-06): same connection, same address, names that
+# agree; reversible links, and the address stays unverified for every other
+# source. `name` and `email` are the only fields read.
+#
+# ATTRIBUTION (ADR 0046). The invitee's `tracking.utm_source`, `utm_medium`,
+# `utm_campaign`, `utm_content` and `utm_term` (Calendly fills them from the
+# booking page's URL) become the activity's source-reported attribution, which
+# ingest stores only while OCMGR_LINKS=on and which ties a booking made through
+# a tracked link to that link. Nothing else in `tracking` is read:
+# `salesforce_uuid` stays behind.
+#
+# NEVER READ. `questions_and_answers`, `text_reminder_number`,
+# `tracking.salesforce_uuid`, `payment`, cancellation reasons, the cancel and
+# reschedule links and the event's meeting notes are in the payload and are not
+# columns here.
+#
+# HISTORY. A backfill walks `/scheduled_events?user=<your user URI>` (newest
+# first) and each event's invitees, twice: once for every booking
+# (`event_registered`, at the invitee's `created_at`) and once for the
+# cancelled ones (`event_registration_cancelled`, at the cancellation's
+# `created_at`), so history reads the way live deliveries do.
+#
+# EGRESS. https://api.calendly.com only. The `user` config value is a query
+# parameter, never a path; the only value substituted into a path is a
+# scheduled event uuid matching ^[A-Za-z0-9-]{1,64}$.
+format: json
+version: 1
+source_kind: generic
+docs: docs/pieces.md
+id: calendly
+title: Calendly bookings and cancellations
+description: >-
+  Invitees who book or cancel a Calendly event, as event_registered and
+  event_registration_cancelled activity joined to one community event per
+  scheduled event.
+piece:
+  name: '@activepieces/piece-calendly'
+  version: 0.6.0
+  integrity: sha512-MbpvY1fxOu7DeHDwzSUTEaJYaoU6oUwc/1aWuoMBQDT8EV57TMzJYFe+OY9WJbV2tboaGu0bw4AGFAQgdQxG+g==
+  lockfile: pieces/calendly.lock.json
+  framework: 0.32.0
+  per_registration_ids: true
+  # Signed bookings identify hosts, but an organisation-wide envelope carries
+  # no organisation URI. Its subscription stays on the organisation first pinned.
+  identity_scope:
+    keys: [organization]
+    pinnable: [organization]
+  licence_override:
+    licence: MIT
+    reason: >-
+      Published bundles omit the licence field. Reviewed upstream Activepieces
+      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
+      packages/ee and server/api/src/app/ee.
+      https://github.com/activepieces/activepieces/blob/main/LICENSE
+  auth_type: SECRET_TEXT
+  auth_props:
+    secret_text:
+      credential: [apiKey, access_token]
+  setup:
+    auth:
+      kind: oauth2
+      authorizeUrl: https://auth.calendly.com/oauth/authorize
+      tokenUrl: https://auth.calendly.com/oauth/token
+      scopes: [users:read, scheduled_events:read, webhooks:read, webhooks:write, organizations:read]
+      pkce: S256
+      tokenAuth: basic-client-id
+      refresh: standard
+      tokenInputs: [apiKey]
+    inputs:
+      - name: apiKey
+        kind: secret
+        required: false
+        label: Calendly personal access token
+      - name: user
+        kind: string
+        required: false
+        label: Your Calendly user URI (https://api.calendly.com/users/…)
+        description: Found from your token when omitted. Override only to choose another permitted user.
+      - name: organization
+        kind: string
+        required: false
+        label: Your Calendly organization URI (https://api.calendly.com/organizations/…)
+        description: Found from your token when omitted.
+      - name: scope
+        kind: string
+        required: false
+        label: Webhook scope
+        options: [user, organization]
+        description: Defaults to your user. Organisation-wide delivery requires additional access.
+      - name: secret
+        kind: secret
+        required: false
+        label: Webhook URL secret
+        description: Generated securely when the connection is created. Override only for an existing webhook setup.
+      - name: webhookSigningKey
+        kind: secret
+        required: false
+        label: Webhook signing key
+        description: Generated separately from the URL secret. Override only for an existing webhook setup.
+    humanSteps:
+      - human_url: https://calendly.com/integrations/api_webhooks
+        what_to_say: >-
+          Create a personal access token. If Calendly asks for scopes, grant
+          only users:read, scheduled_events:read, webhooks:read and
+          webhooks:write (add organizations:read for the organization scope).
+          Datum finds your user and organisation from the token. Datum generates
+          and stores the webhook secrets, then subscribes the webhook
+          itself, signed with the key.
+    verify:
+      description: >-
+        Check the token and read one
+        page of your scheduled events without importing data.
+  props:
+    user:
+      pattern: '^https://api\.calendly\.com/users/[A-Za-z0-9-]{1,64}$'
+    organization:
+      pattern: '^https://api\.calendly\.com/organizations/[A-Za-z0-9-]{1,64}$'
+    scope:
+      values: [user, organization]
+      default: user
+  events:
+    # A webhook delivery: the event is inside the invitee's payload.
+    invitees:
+      id: /payload/scheduled_event/uri
+      id_transform: last_segment
+      thread_prefix: 'calendly:event:'
+      title: /payload/scheduled_event/name
+      starts_at: /payload/scheduled_event/start_time
+      ends_at: /payload/scheduled_event/end_time
+      venue:
+        from: /payload/scheduled_event/location/type
+        map: &venues
+          physical: in_person
+          zoom: online
+          zoom_conference: online
+          google_conference: online
+          microsoft_teams_conference: online
+          webex_conference: online
+          gotomeeting: online
+          gotomeeting_conference: online
+        default: unknown
+      platform:
+        from: /payload/scheduled_event/location/type
+      status:
+        from: /payload/scheduled_event/status
+        map:
+          active: scheduled
+          canceled: cancelled
+        default: scheduled
+      cancellation_known: true
+    # The backfill's listing: the scheduled event itself.
+    scheduled_events:
+      id: /uri
+      id_transform: last_segment
+      thread_prefix: 'calendly:event:'
+      title: /name
+      starts_at: /start_time
+      ends_at: /end_time
+      venue:
+        from: /location/type
+        map: *venues
+        default: unknown
+      platform:
+        from: /location/type
+      status:
+        from: /status
+        map:
+          active: scheduled
+          canceled: cancelled
+        default: scheduled
+      cancellation_known: true
+  backfill:
+    - action: custom_api_call
+      stream: booked
+      records: /body/collection
+      props: &invitees
+        method: GET
+        url:
+          url: /scheduled_events/{ocmgr_parent}/invitees
+        headers: {}
+        queryParams:
+          count: 100
+        body_type: none
+        failsafe: false
+        timeout: 60
+        followRedirects: false
+      page: &calendlypage
+        cursor_from: /body/pagination/next_page_token
+        cursor_prop: page_token
+        mode: value
+      each:
+        id_pattern: '^[A-Za-z0-9-]{1,64}$'
+        id_transform: last_segment
+        carry: &carry
+          id: /uri
+          title: /name
+        recipe:
+          action: custom_api_call
+          stream: scheduled_events
+          records: /body/collection
+          props: &events
+            method: GET
+            url:
+              url: /scheduled_events
+            headers: {}
+            queryParams:
+              user: '{user}'
+              count: 100
+              sort: 'start_time:desc'
+            body_type: none
+            failsafe: false
+            timeout: 60
+            followRedirects: false
+          page: *calendlypage
+    - action: custom_api_call
+      stream: cancelled
+      records: /body/collection
+      props: *invitees
+      page: *calendlypage
+      each:
+        id_pattern: '^[A-Za-z0-9-]{1,64}$'
+        id_transform: last_segment
+        carry: *carry
+        recipe:
+          action: custom_api_call
+          records: /body/collection
+          props: *events
+          page: *calendlypage
+  triggers:
+    # Not the piece's two `invitee_*` triggers: each POSTs a subscription with no
+    # `signing_key`, so Calendly would sign nothing. The host makes one
+    # subscription for both events through the piece's `custom_api_call`, with
+    # the connection's signing key, and the gateway checks
+    # `Calendly-Webhook-Signature` (HMAC-SHA256 of `<t>.<body>`, within three
+    # minutes of `t`) before anything is stored. The record is the delivered
+    # envelope, which is what the piece's `run` returned.
+    - name: invitees
+      kind: signed-webhook
+      stream: invitees
+      signature:
+        scheme: calendly
+        credential: webhookSigningKey
+        records: ''
+        subscribe:
+          method: POST
+          url:
+            url: /webhook_subscriptions
+          headers: {}
+          queryParams: {}
+          body_type: json
+          body:
+            data:
+              url: '{ocmgr_webhook_url}'
+              events: [invitee.created, invitee.canceled]
+              organization: '{organization}'
+              user: '{user}'
+              scope: '{scope}'
+              signing_key: '{ocmgr_signing_key}'
+          failsafe: false
+          timeout: 30
+          followRedirects: false
+        subscription:
+          from: /body/resource/uri
+          id_transform: last_segment
+          id_pattern: '^[A-Za-z0-9-]{1,64}$'
+        unsubscribe:
+          method: DELETE
+          url:
+            url: /webhook_subscriptions/{ocmgr_subscription}
+          headers: {}
+          queryParams: {}
+          body_type: none
+          failsafe: false
+          timeout: 30
+          followRedirects: false
+        # Calendly refuses a second subscription to one URL with 409. A crash
+        # between its 201 and the poll's commit leaves one we hold no id for,
+        # and every later enable would be refused. On that 409 the
+        # host lists the subscriptions — filtered by user first, which
+        # `scope: user` requires, then by organization alone, for
+        # `scope: organization` — takes the one whose callback_url is exactly our
+        # URL, removes it, and subscribes again with the current key. One page of
+        # 100 is read, newest first (`sort: created_at:desc`, Calendly's only sort
+        # field), so the orphan a crash just left is on it; one older than the
+        # hundred newest subscriptions is not found, and the 409 stands.
+        existing:
+          status: 409
+          records: /body/collection
+          url: /callback_url
+          id: /uri
+          lists:
+            - method: GET
+              url:
+                url: /webhook_subscriptions
+              headers: {}
+              queryParams:
+                organization: '{organization}'
+                user: '{user}'
+                scope: '{scope}'
+                count: 100
+                sort: 'created_at:desc'
+              body_type: none
+              failsafe: false
+              timeout: 30
+              followRedirects: false
+            - method: GET
+              url:
+                url: /webhook_subscriptions
+              headers: {}
+              queryParams:
+                organization: '{organization}'
+                scope: '{scope}'
+                count: 100
+                sort: 'created_at:desc'
+              body_type: none
+              failsafe: false
+              timeout: 30
+              followRedirects: false
+streams:
+  # One webhook delivery: `{event, created_at, payload: <invitee>}`.
+  invitees:
+    records: ''
+    kind: activity
+    external_id:
+      from: [invitee]
+      fallback: drop
+    actor_from: [invitee]
+    activity_key: [event]
+    activity_type: type
+    occurred_at: time
+    activity_attribution:
+      utm_source_from: utm_source
+      utm_medium_from: utm_medium
+      utm_campaign_from: utm_campaign
+      utm_content_from: utm_content
+      utm_term_from: utm_term
+    columns:
+      invitee:
+        aliases: [uri]
+        pointer: /payload/uri
+        transform: last_segment
+        skip: true
+      event:
+        aliases: [scheduled_event]
+        pointer: /payload/scheduled_event/uri
+        transform: last_segment
+        skip: true
+      type:
+        aliases: [event]
+        pointer: /event
+        skip: true
+        map:
+          invitee.created: event_registered
+          invitee.canceled: event_registration_cancelled
+      email:
+        aliases: [email]
+        pointer: /payload/email
+        field: email
+        transform: email
+        note: Unverified; a booking form is not proof of ownership.
+      name:
+        aliases: [name]
+        pointer: /payload/name
+        field: name
+        transform: text
+      time:
+        aliases: [created_at]
+        pointer: /created_at
+        skip: true
+        transform: datetime
+      title:
+        aliases: [event_name]
+        pointer: /payload/scheduled_event/name
+        custom_key: title
+      thread:
+        aliases: [thread]
+        pointer: /payload/scheduled_event/uri
+        transform: last_segment
+        prefix: 'calendly:event:'
+        custom_key: thread_ref
+      event_id:
+        aliases: [event_id]
+        pointer: /payload/scheduled_event/uri
+        transform: last_segment
+        custom_key: event_id
+      utm_source:
+        aliases: [utm_source]
+        pointer: /payload/tracking/utm_source
+        skip: true
+      utm_medium:
+        aliases: [utm_medium]
+        pointer: /payload/tracking/utm_medium
+        skip: true
+      utm_campaign:
+        aliases: [utm_campaign]
+        pointer: /payload/tracking/utm_campaign
+        skip: true
+      utm_content:
+        aliases: [utm_content]
+        pointer: /payload/tracking/utm_content
+        skip: true
+      utm_term:
+        aliases: [utm_term]
+        pointer: /payload/tracking/utm_term
+        skip: true
+    unknown_columns: ignore
+  # A backfilled invitee, booked (whatever happened later).
+  booked:
+    records: ''
+    kind: activity
+    external_id:
+      from: [invitee]
+      fallback: drop
+    actor_from: [invitee]
+    activity_key: [event]
+    activity_type_default: event_registered
+    occurred_at: time
+    activity_attribution:
+      utm_source_from: utm_source
+      utm_medium_from: utm_medium
+      utm_campaign_from: utm_campaign
+      utm_content_from: utm_content
+      utm_term_from: utm_term
+    columns:
+      invitee:
+        aliases: [uri]
+        pointer: /uri
+        transform: last_segment
+        skip: true
+      event:
+        aliases: [scheduled_event]
+        pointer: /ocmgr_parent/id
+        skip: true
+      email:
+        aliases: [email]
+        pointer: /email
+        field: email
+        transform: email
+        note: Unverified.
+      name:
+        aliases: [name]
+        pointer: /name
+        field: name
+        transform: text
+      time:
+        aliases: [created_at]
+        pointer: /created_at
+        skip: true
+        transform: datetime
+      title:
+        aliases: [event_name]
+        pointer: /ocmgr_parent/title
+        custom_key: title
+      thread:
+        aliases: [thread]
+        pointer: /ocmgr_parent/id
+        prefix: 'calendly:event:'
+        custom_key: thread_ref
+      event_id:
+        aliases: [event_id]
+        pointer: /ocmgr_parent/id
+        custom_key: event_id
+      utm_source:
+        aliases: [utm_source]
+        pointer: /tracking/utm_source
+        skip: true
+      utm_medium:
+        aliases: [utm_medium]
+        pointer: /tracking/utm_medium
+        skip: true
+      utm_campaign:
+        aliases: [utm_campaign]
+        pointer: /tracking/utm_campaign
+        skip: true
+      utm_content:
+        aliases: [utm_content]
+        pointer: /tracking/utm_content
+        skip: true
+      utm_term:
+        aliases: [utm_term]
+        pointer: /tracking/utm_term
+        skip: true
+    unknown_columns: ignore
+  # A backfilled invitee who cancelled, at the cancellation.
+  cancelled:
+    records: ''
+    kind: activity
+    exclude_records:
+      - pointer: /status
+        equals: active
+    external_id:
+      from: [invitee]
+      fallback: drop
+    actor_from: [invitee]
+    activity_key: [event]
+    activity_type_default: event_registration_cancelled
+    occurred_at: time
+    columns:
+      invitee:
+        aliases: [uri]
+        pointer: /uri
+        transform: last_segment
+        skip: true
+      event:
+        aliases: [scheduled_event]
+        pointer: /ocmgr_parent/id
+        skip: true
+      email:
+        aliases: [email]
+        pointer: /email
+        field: email
+        transform: email
+      name:
+        aliases: [name]
+        pointer: /name
+        field: name
+        transform: text
+      time:
+        aliases: [cancelled_at]
+        pointer: /cancellation/created_at
+        skip: true
+        transform: datetime
+      title:
+        aliases: [event_name]
+        pointer: /ocmgr_parent/title
+        custom_key: title
+      thread:
+        aliases: [thread]
+        pointer: /ocmgr_parent/id
+        prefix: 'calendly:event:'
+        custom_key: thread_ref
+      event_id:
+        aliases: [event_id]
+        pointer: /ocmgr_parent/id
+        custom_key: event_id
+    unknown_columns: ignore
+samples:
+  - name: a booking delivered by the webhook, its answers left behind
+    stream: invitees
+    json:
+      event: invitee.created
+      created_at: '2026-09-20T09:00:00.000000Z'
+      created_by: https://api.calendly.com/users/AAAA
+      payload:
+        uri: https://api.calendly.com/scheduled_events/EV-1/invitees/INV-1
+        email: Ada@Example.com
+        name: Ada Lovelace
+        status: active
+        timezone: Europe/London
+        text_reminder_number: '+44 20 7946 0000'
+        questions_and_answers:
+          - question: What would you like to discuss?
+            answer: never stored
+        cancel_url: https://calendly.com/cancellations/INV-1
+        tracking:
+          utm_source: newsletter
+          utm_medium: email
+          utm_campaign: october
+          utm_content: issue-12.k7m2p9q
+          utm_term: null
+          salesforce_uuid: never-stored
+        scheduled_event:
+          uri: https://api.calendly.com/scheduled_events/EV-1
+          name: Office hours
+          status: active
+          start_time: '2026-10-01T15:00:00.000000Z'
+          end_time: '2026-10-01T15:30:00.000000Z'
+          location:
+            type: google_conference
+            join_url: https://meet.google.com/never-stored
+    expect:
+      externalId: invitee:INV-1
+      fragments:
+        - field: email
+          value: ada@example.com
+        - field: name
+          value: Ada Lovelace
+      activity:
+        externalId: EV-1:invitee:INV-1:event_registered
+        type: event_registered
+        occurredAt: '2026-09-20T09:00:00.000Z'
+        identityExternalId: invitee:INV-1
+        payload:
+          title: Office hours
+          thread_ref: calendly:event:EV-1
+          event_id: EV-1
+        attribution:
+          version: 1
+          utmSource: newsletter
+          utmMedium: email
+          utmCampaign: october
+          utmContent: issue-12.k7m2p9q
+  - name: a cancellation delivered by the webhook
+    stream: invitees
+    json:
+      event: invitee.canceled
+      created_at: '2026-09-21T09:00:00.000000Z'
+      payload:
+        uri: https://api.calendly.com/scheduled_events/EV-1/invitees/INV-1
+        email: ada@example.com
+        name: Ada Lovelace
+        status: canceled
+        cancellation:
+          canceler_type: invitee
+          reason: never stored
+        scheduled_event:
+          uri: https://api.calendly.com/scheduled_events/EV-1
+          name: Office hours
+          status: active
+          start_time: '2026-10-01T15:00:00.000000Z'
+    expect:
+      externalId: invitee:INV-1
+      activity:
+        externalId: EV-1:invitee:INV-1:event_registration_cancelled
+        type: event_registration_cancelled
+        occurredAt: '2026-09-21T09:00:00.000Z'
+  - name: a backfilled booking
+    stream: booked
+    json:
+      uri: https://api.calendly.com/scheduled_events/EV-2/invitees/INV-2
+      email: grace@example.com
+      name: Grace Hopper
+      status: active
+      created_at: '2026-08-01T12:00:00.000000Z'
+      questions_and_answers:
+        - question: Why?
+          answer: never stored
+      tracking:
+        utm_source: slack
+        utm_campaign: null
+        salesforce_uuid: never-stored
+      ocmgr_parent:
+        id: EV-2
+        title: Intro call
+    expect:
+      externalId: invitee:INV-2
+      activity:
+        externalId: EV-2:invitee:INV-2:event_registered
+        type: event_registered
+        payload:
+          title: Intro call
+          thread_ref: calendly:event:EV-2
+          event_id: EV-2
+        attribution:
+          version: 1
+          utmSource: slack
+  - name: a backfilled booking with no tracking carries no attribution
+    stream: booked
+    json:
+      uri: https://api.calendly.com/scheduled_events/EV-2/invitees/INV-4
+      email: alan@example.com
+      name: Alan Turing
+      status: active
+      created_at: '2026-08-02T12:00:00.000000Z'
+      tracking:
+        utm_source: null
+        utm_medium: null
+        utm_campaign: null
+        utm_content: null
+        utm_term: null
+        salesforce_uuid: null
+      ocmgr_parent:
+        id: EV-2
+        title: Intro call
+    expect:
+      externalId: invitee:INV-4
+      activity:
+        type: event_registered
+        attribution: null
+  - name: a backfilled cancellation, dated when it was cancelled
+    stream: cancelled
+    json:
+      uri: https://api.calendly.com/scheduled_events/EV-2/invitees/INV-3
+      email: linus@example.com
+      name: Linus
+      status: canceled
+      created_at: '2026-08-01T12:00:00.000000Z'
+      cancellation:
+        created_at: '2026-08-03T08:00:00.000000Z'
+        reason: never stored
+      ocmgr_parent:
+        id: EV-2
+        title: Intro call
+    expect:
+      externalId: invitee:INV-3
+      activity:
+        externalId: EV-2:invitee:INV-3:event_registration_cancelled
+        type: event_registration_cancelled
+        occurredAt: '2026-08-03T08:00:00.000Z'

@@ -1,0 +1,154 @@
+{
+  "_comment": "User agents as their vendors document them or as they appear in access logs, with the class the tracked-link redirect gives each (ADR 0046). Add a line whenever a real request is misclassified.",
+  "agents": [
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.102 Mobile Safari/537.36"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (Linux; Android 11; CUBOT P50) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+    },
+    {
+      "class": "browser",
+      "ua": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+    },
+
+    { "class": "preview", "ua": "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)" },
+    { "class": "preview", "ua": "Slackbot 1.0 (+https://api.slack.com/robots)" },
+    { "class": "preview", "ua": "Slack-ImgProxy (+https://api.slack.com/robots)" },
+    {
+      "class": "preview",
+      "ua": "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)"
+    },
+    { "class": "preview", "ua": "Twitterbot/1.0" },
+    {
+      "class": "preview",
+      "ua": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+    },
+    {
+      "class": "preview",
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0"
+    },
+    {
+      "class": "preview",
+      "ua": "LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)"
+    },
+    { "class": "preview", "ua": "TelegramBot (like TwitterBot)" },
+    { "class": "preview", "ua": "WhatsApp/2.23.20.0 A" },
+    { "class": "preview", "ua": "Iframely/1.3.1 (+https://iframely.com/docs/about) Atlassian" },
+    {
+      "class": "preview",
+      "ua": "Mozilla/5.0 (compatible; Embedly/0.2; +http://support.embed.ly/)"
+    },
+    {
+      "class": "preview",
+      "ua": "Mozilla/5.0 (compatible; redditbot/1.0; +http://www.reddit.com/feedback)"
+    },
+    {
+      "class": "preview",
+      "ua": "Mozilla/5.0 (Windows NT 6.1; WOW64) SkypeUriPreview Preview/0.5 skype-url-preview@microsoft.com"
+    },
+    {
+      "class": "preview",
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0 MicrosoftPreview/2.0 +https://aka.ms/MicrosoftPreview"
+    },
+    { "class": "preview", "ua": "http.rb/5.1.1 (Mastodon/4.2.1; +https://mastodon.social/) Bot" },
+    {
+      "class": "preview",
+      "ua": "Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)"
+    },
+    { "class": "preview", "ua": "Mattermost-Bot/1.1" },
+    {
+      "class": "preview",
+      "ua": "Mozilla/5.0 (compatible; Pinterestbot/1.0; +http://www.pinterest.com/bot.html)"
+    },
+    {
+      "class": "preview",
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)"
+    },
+
+    {
+      "class": "bot",
+      "ua": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+    },
+    {
+      "class": "bot",
+      "ua": "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.69 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+    },
+    {
+      "class": "bot",
+      "ua": "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)"
+    },
+    { "class": "bot", "ua": "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)" },
+    { "class": "bot", "ua": "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)" },
+    {
+      "class": "bot",
+      "ua": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)"
+    },
+    {
+      "class": "bot",
+      "ua": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"
+    },
+    { "class": "bot", "ua": "CCBot/2.0 (https://commoncrawl.org/faq/)" },
+    {
+      "class": "bot",
+      "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36"
+    },
+    { "class": "bot", "ua": "curl/8.4.0" },
+    { "class": "bot", "ua": "python-requests/2.31.0" },
+    { "class": "bot", "ua": "Go-http-client/1.1" },
+    { "class": "bot", "ua": "Wget/1.21.4" },
+    { "class": "bot", "ua": "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)" },
+    {
+      "class": "bot",
+      "ua": "Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)"
+    },
+
+    {
+      "class": "scanner",
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.74 Safari/537.36 Edg/79.0.309.43 BingPreview/1.0b"
+    },
+    { "class": "scanner", "ua": "Microsoft Office Existence Discovery" },
+    { "class": "scanner", "ua": "Mozilla/4.0 (compatible; ms-office; MSOffice 16)" },
+    { "class": "scanner", "ua": "Mozilla/5.0 (compatible; Proofpoint URL Defense)" },
+    { "class": "scanner", "ua": "Mozilla/5.0 (compatible; Mimecast URL Protect)" },
+    { "class": "scanner", "ua": "Barracuda Sentinel (EE)" },
+
+    { "class": "unknown", "ua": "" },
+    { "class": "unknown", "ua": "Mozilla/5.0" },
+    { "class": "unknown", "ua": "SomeCorporateProxy/3.2" }
+  ]
+}

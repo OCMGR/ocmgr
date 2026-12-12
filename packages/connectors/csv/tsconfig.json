@@ -1,0 +1,19 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "types": ["node"],
+    "paths": {
+      "@ocmgr/connector-catalogue": ["../catalogue/src/index.ts"],
+      "@ocmgr/core": ["../../core/src/index.ts"],
+      "@ocmgr/db": ["../../db/src/index.ts"],
+      "@ocmgr/db/system": ["../../db/src/system.ts"],
+      "@ocmgr/events": ["../../events/src/index.ts"],
+      "@ocmgr/engine": ["../../engine/src/index.ts"],
+      "@ocmgr/connector-oauth": ["../oauth/src/index.ts"],
+      "@ocmgr/vault": ["../../vault/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts", "../../db/test/global-setup.ts"]
+}

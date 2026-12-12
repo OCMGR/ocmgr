@@ -1,0 +1,55 @@
+packages:
+  - packages/*
+  - packages/connectors/*
+  - packages/enrichment/*
+  - packages/pieces/*
+  - apps/*
+  - fixtures
+allowBuilds:
+  esbuild: true
+  msw: false
+# drizzle-kit's legacy loader still requests esbuild 0.18 (GHSA-67mh-4wv8-2f99).
+# Use the same patched release as drizzle-kit itself for that loader only.
+overrides:
+  # GHSA-5r4p-p66f-jhc7: keep SDK and direct static middleware on the patched release.
+  'hono@>=4.12.4 <4.13.16': 4.13.16
+  '@esbuild-kit/core-utils>esbuild': 0.25.12
+  # GHSA-2883-xcg3-v3hh: bound CPU spent expanding empty YAML merge sources.
+  '@redocly/openapi-core>js-yaml': 4.3.2
+  # GHSA-w74x-v6f9-j3xg / GHSA-wjr9-j795-jxcr: URI scheme and host normalization.
+  'ajv>fast-uri': 3.1.9
+  # GHSA-rxp7-6hxx-x8q5: bound IPv6 zone parsing before removing the zone.
+  'express-rate-limit>ip-address': 10.7.4
+  # GHSA-q2hr-2g5m-vwhr / GHSA-qhr7-859c-m2p7: bound brace recursion and work.
+  'brace-expansion@>=2.0.0 <2.1.7': 2.1.7
+  # GHSA-jqcg-44mw-7w3h: IPv4-mapped IPv6 addresses no longer spoof a trusted proxy.
+  'express>proxy-addr': 2.0.8
+  # GHSA-27r3-jxmh-p828: compressed request body cleanup can crash the process.
+  'express>body-parser': 2.4.0
+  # GHSA-ghv9-86vm-4v8m: command injection on Windows when spawning batch files.
+  'cross-spawn@>=7.0.0 <7.1.0': 7.1.2
+  # GHSA-mrhx-c7xc-m3w5: keep transitive Zod 4 validation on the patched release.
+  'zod@>=4.0.0 <4.6.6': 4.6.6
+  # GHSA-xjj6-f33q-929c: reject excessive encodings without orphaned body errors.
+  'undici@>=8.0.0 <8.12.2': 8.12.2
+  # GHSA-68fv-2mgg-jv7q: bounded source-map mapping parse (event-loop DoS).
+  source-map-js: 1.2.2
+  # GHSA-22jm-h49p-29qw / GHSA-46jr-4wx8-v453: task isolation and input limits.
+  '@hookdeck/outpost-sdk>@modelcontextprotocol/sdk': 1.32.0
+  # GHSA-587h-7wmj-h5pm: patched launch-editor, including Vitest's copies.
+  vite: 8.2.4
+  # GHSA-6pq8-jhm2-2vcw: qs.stringify comma arrays can throw on a hostile toString.
+  'qs@>=6.7.0 <6.16.1': 6.16.1
+  # GHSA-97r2-qh9m-474h / GHSA-wp97-x4hv-qvhp / GHSA-7rv5-mrxv-xcr9: deserialization limits.
+  # GHSA-9wx9-5pv9-3349 / GHSA-f86p-h4j2-7qgj: escaped RegExp and typed-array serialization.
+  'seroval@>=1.0.0 <1.6.11': 1.6.11
+  # GHSA-rmxm-3fg6-px4f: avoid double-decoding static paths in the API and MCP SDK.
+  '@hono/node-server@>=2.0.0 <2.1.6': 2.1.6
+# pnpm 11.7 spelling. Every ID here must have an unexpired, reviewed reason in
+# .pnpm-audit-ignore.json; test/audit-ignore.test.ts enforces exact equality.
+auditConfig:
+  ignoreGhsas: []
+patchedDependencies:
+  better-auth@1.7.7: patches/better-auth@1.7.7.patch
+  '@better-auth/sso@1.7.7': patches/better-auth-sso@1.7.7.patch
+  pg-boss@12.30.0: patches/pg-boss@12.30.0.patch

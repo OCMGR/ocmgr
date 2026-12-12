@@ -1,0 +1,36 @@
+{
+  "name": "@ocmgr/connector-csv",
+  "version": "0.0.0",
+  "description": "CSV and export importer for ocmgr: streams a delimited file (or a directory of them) through a catalogue mapping, under ADR 0008's matching policy.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/connector-catalogue": "workspace:*",
+    "@ocmgr/core": "workspace:*",
+    "csv-parse": "7.0.2",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@ocmgr/db": "workspace:*",
+    "@ocmgr/engine": "workspace:*",
+    "drizzle-orm": "0.45.2",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.0"
+  }
+}

@@ -1,0 +1,1115 @@
+import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Organisation } from '../api/client.js';
+import { useCanWrite } from '../api/permissions.js';
+import { useStaffCount } from '../api/queries/member-views.js';
+import {
+  useOrganisationExclusions,
+  useSendOrganisations,
+} from '../api/queries/organisation-brief.js';
+import {
+  type OrganisationSort,
+  type OrganisationsFilter,
+  organisationsExportHref,
+  useOrganisationAlias,
+  useOrganisations,
+  useSinks,
+  useTagOrganisations,
+  useTags,
+} from '../api/queries.js';
+import { activeWorkspace, useSession } from '../api/session.js';
+import { docsUrl } from '../lib/docs.js';
+import { errorCopy } from '../lib/error-copy.js';
+import { decodeFilter, encodeFilter } from '../lib/filter-url.js';
+import { sourceName } from '../lib/language.js';
+import { memberTotalLabel } from '../lib/member-total.js';
+import {
+  type BuilderNode,
+  describeFilter,
+  filterIsReady,
+  type SegmentFieldDescriptor,
+  type SegmentFilter,
+  toBuilderRoot,
+  toFilter,
+} from '../lib/segment-filter.js';
+import { shortAgo } from '../lib/since.js';
+import { BulkBar } from '../ui/BulkBar.js';
+import { Confirm } from '../ui/Confirm.js';
+import { SearchInput } from '../ui/Field.js';
+import { useMemberSelection } from '../ui/MemberBulk.js';
+import { useColumns } from '../ui/MemberTable.js';
+import { OrganisationCleanup } from '../ui/OrganisationCleanup.js';
+import { Overlay } from '../ui/Overlay.js';
+import { Avatar, Control, cx, FilterChip, Menu, MenuItem, More, Tag } from '../ui/primitives.js';
+import { Scope, ScopeStatus } from '../ui/Scope.js';
+import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
+import { SourceIcon } from '../ui/SourceIcon.js';
+import { LineSparkline } from '../ui/Sparkline.js';
+import { StatusWord } from '../ui/StatusWord.js';
+import { SwipeActions } from '../ui/SwipeActions.js';
+import { useToast } from '../ui/Toast.js';
+import { Tooltip } from '../ui/Tooltip.js';
+import { useRowLinks } from '../ui/useRowLinks.js';
+import { FilterBuilder } from './FilterBuilder.js';
+import { OrganisationSets } from './OrganisationSets.js';
+
+const organisationFields = ORGANISATION_FIELDS.map((field) => ({
+  ...field,
+  group: 'organisation',
+})) as readonly SegmentFieldDescriptor[];
+const COLUMNS = [
+  { key: 'members', label: 'Members', width: 'w-[7%]', right: true },
+  {
+    key: 'active90d',
+    label: 'Active 90d',
+    width: 'w-[8%]',
+    right: true,
+    tip: 'Community members at this company with at least one contribution in the last 90 days.',
+  },
+  {
+    key: 'trend',
+    label: 'Trend · 12 weeks',
+    width: 'w-[11%]',
+    tip: 'Active community members per week over the last 12 weeks. Your team is left out.',
+  },
+  {
+    key: 'engagement',
+    label: 'Engagement',
+    width: 'w-[9%]',
+    tip: 'Active: steady. Warming: more active members than before. Cooling: fewer. Quiet: almost none in 90 days.',
+  },
+  { key: 'sources', label: 'Sources', width: 'w-[13%]' },
+  { key: 'tags', label: 'Tags', width: 'w-[13%]' },
+  {
+    key: 'firstSeen',
+    label: 'First seen',
+    width: 'w-[9%]',
+    tip: "When anyone from this company first appeared. Compare it with your CRM's created date to see who found you first.",
+  },
+  { key: 'lastSeen', label: 'Last seen', width: 'w-[8%]', right: true },
+] as const;
+const SORTS: { value: OrganisationSort; label: string }[] = [
+  { value: 'warming', label: 'Warming up' },
+  { value: 'impact', label: 'Most impact' },
+  { value: 'growth', label: 'Fastest growing' },
+  { value: 'members', label: 'Most members' },
+  { value: 'activity', label: 'Most active' },
+  { value: 'name', label: 'Name, A–Z' },
+];
+const SKELETON_ROWS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+export const monthYear = (value?: string) =>
+  value
+    ? new Date(value).toLocaleDateString('en-GB', {
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+      })
+    : '—';
+
+export function Organisations() {
+  const phone = usePhone();
+  const owner = activeWorkspace(useSession().data)?.role === 'owner';
+  const body = useRowLinks();
+  const search = useSearch({ from: '/organisations' });
+  const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
+  const [sets, setSets] = useState(false);
+  const [excluded, setExcluded] = useState(false);
+  const selection = useMemberSelection();
+  const tree = useMemo(() => decodeFilter(search.filter), [search.filter]);
+  const columns = useColumns(
+    'ocmgr.columns.organisations.v2',
+    COLUMNS.map((c) => c.key),
+  );
+  const filter: OrganisationsFilter = useMemo(
+    () => ({
+      ...(tree ? { filter: tree } : {}),
+      query: search.q,
+      minMembers: search.min ?? 2,
+      corporateOnly: search.corporate !== false,
+      tags: search.tag ? [search.tag] : undefined,
+      team: search.team,
+      sort: search.sort ?? 'warming',
+    }),
+    [search, tree],
+  );
+  const { sort: _sort, ...scope } = filter;
+  const scopeKey = JSON.stringify(scope);
+  const clearSelection = selection.clear;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a sort retains the same selection.
+  useEffect(() => clearSelection(), [scopeKey]);
+  const query = useOrganisations(filter);
+  const staffCount = useStaffCount();
+  const pages = query.data?.pages ?? [];
+  const organisations = pages.flatMap((p) => p.organisations);
+  const total = pages[0]?.total;
+  const warming = pages[0]?.warmingCount;
+  const set = (patch: Record<string, unknown>) =>
+    void navigate({ to: '/organisations', search: { ...search, ...patch } });
+  const span = 2 + COLUMNS.filter((c) => columns.shown(c.key)).length;
+  const filtered = !!(
+    search.q ||
+    search.tag ||
+    tree ||
+    search.team ||
+    search.corporate === false ||
+    (search.min !== undefined && search.min !== 2)
+  );
+  const all =
+    organisations.length > 0 && organisations.every((o) => selection.ids.has(o.key ?? o.id));
+  const some = organisations.some((o) => selection.ids.has(o.key ?? o.id));
+  const checkbox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (checkbox.current) checkbox.current.indeterminate = some && !all;
+  }, [some, all]);
+  return (
+    <div className="relative flex min-h-0 grow flex-col">
+      <PageHeader
+        title="Organizations"
+        summary={
+          phone ? (
+            `Companies with ${search.min ?? 2} or more ${search.team ? 'members' : 'community members'}`
+          ) : query.isPending || query.isError ? (
+            '—'
+          ) : (
+            <>
+              <Tooltip
+                content="Derived from non-enrichment work-email domains and GitHub orgs. Your own team is left out by default."
+                docsHref={docsUrl('members/organisations')}
+              >
+                <span>{grouped(total ?? 0)} companies</span>
+              </Tooltip>
+              {!!warming && ` · ${grouped(warming)} warming up`}
+              {staffCount.data !== undefined && (
+                <span className="ml-3">
+                  <ScopeStatus
+                    compact
+                    value={search.team ? 'everyone' : 'community'}
+                    teamExcluded={staffCount.data.total}
+                    teamExcludedLabel={memberTotalLabel(staffCount.data)}
+                  />
+                </span>
+              )}
+            </>
+          )
+        }
+        actions={
+          phone ? undefined : (
+            <a
+              className="pressable rounded-control border border-input-rule px-2.5 py-1.5 text-base"
+              href={organisationsExportHref(filter)}
+            >
+              Export CSV
+            </a>
+          )
+        }
+      />
+      {phone && (
+        <div className="space-y-3 px-4 pb-3">
+          <SearchInput
+            phone
+            label="Search organizations"
+            placeholder="Search organizations"
+            value={search.q ?? ''}
+            onChange={(e) => set({ q: e.target.value || undefined })}
+          />
+          <fieldset
+            aria-label="Organization views"
+            className="flex gap-2 overflow-x-auto [scrollbar-width:none]"
+          >
+            {SORTS.map((sort) => (
+              <button
+                key={sort.value}
+                type="button"
+                aria-pressed={filter.sort === sort.value}
+                onClick={() => set({ sort: sort.value })}
+                className={cx(
+                  'h-9 shrink-0 rounded-full px-3 text-base',
+                  filter.sort === sort.value ? 'bg-ink text-ground' : 'bg-wash text-ink',
+                )}
+              >
+                {sort.label}
+                {sort.value === 'warming' && warming !== undefined ? ` ${grouped(warming)}` : ''}
+              </button>
+            ))}
+          </fieldset>
+        </div>
+      )}
+      <details open={!phone} className="md:contents">
+        <summary className="px-4 pb-3 text-base text-muted md:hidden">Filters and tools</summary>
+        <div className="flex min-h-toolbar shrink-0 flex-wrap items-center gap-2 border-b border-rule px-4 md:px-6 py-2.5">
+          <Scope
+            value={search.team ? 'everyone' : 'community'}
+            options={['community', 'everyone']}
+            onChange={(v) => set({ team: v === 'everyone' ? true : undefined })}
+            extra={(close) => (
+              <>
+                <div className="my-1 border-t border-rule" />
+                <MenuItem
+                  onClick={() => {
+                    setSets(true);
+                    close();
+                  }}
+                >
+                  Saved sets
+                </MenuItem>
+                <MenuItem
+                  onClick={() => {
+                    setExcluded(true);
+                    close();
+                  }}
+                >
+                  Excluded organizations
+                </MenuItem>
+              </>
+            )}
+          />
+          <span className="mx-1 h-5 w-px bg-rule" />
+          {search.corporate !== false && (
+            <FilterChip label="Not freemail" onRemove={() => set({ corporate: false })} />
+          )}
+          {(search.min ?? 2) > 0 && (
+            <FilterChip label={`${search.min ?? 2}+ members`} onRemove={() => set({ min: 0 })} />
+          )}
+          {search.q && (
+            <FilterChip label={`“${search.q}”`} onRemove={() => set({ q: undefined })} />
+          )}
+          {search.tag && (
+            <FilterChip label={`Tagged ${search.tag}`} onRemove={() => set({ tag: undefined })} />
+          )}
+          <Control variant="ghost" onClick={() => setEditing(!editing)}>
+            + Filter
+          </Control>
+          {tree && (
+            <FilterChip
+              label={describeFilter(tree, organisationFields)}
+              onRemove={() => set({ filter: undefined })}
+            />
+          )}
+          <div className="grow" />
+          {phone && (
+            <a href={organisationsExportHref(filter)} className="text-base text-accent-text">
+              Export CSV
+            </a>
+          )}
+          <span className="text-base text-muted">Sort</span>
+          <Menu label={SORTS.find((s) => s.value === filter.sort)?.label ?? 'Sort'}>
+            {(close) =>
+              SORTS.map((s) => (
+                <MenuItem
+                  key={s.value}
+                  selected={filter.sort === s.value}
+                  onClick={() => {
+                    set({ sort: s.value });
+                    close();
+                  }}
+                >
+                  {s.label}
+                </MenuItem>
+              ))
+            }
+          </Menu>
+          <Menu label="Columns">
+            {() =>
+              COLUMNS.map((c) => (
+                <MenuItem
+                  key={c.key}
+                  selected={columns.shown(c.key)}
+                  onClick={() => columns.toggle(c.key)}
+                >
+                  {c.label}
+                </MenuItem>
+              ))
+            }
+          </Menu>
+        </div>
+      </details>
+      {editing && (
+        <OrganisationFilterPanel
+          initial={tree}
+          error={query.error?.message}
+          onCancel={() => setEditing(false)}
+          onApply={(next) => {
+            set({ filter: next ? encodeFilter(next) : undefined });
+            setEditing(false);
+          }}
+        />
+      )}
+      <div className="grow overflow-visible md:overflow-auto">
+        {query.isError && (
+          <div role="alert" className="flex items-center gap-3 px-6 py-4 text-base">
+            {errorCopy(query.error).message}
+            <Control onClick={() => void query.refetch()}>Retry</Control>
+          </div>
+        )}
+        {phone && (
+          <div className="flex justify-between bg-panel px-4 py-2 text-fine text-muted">
+            <span>
+              {filter.sort === 'members'
+                ? 'Members'
+                : filter.sort === 'growth'
+                  ? 'New members, last 12 weeks'
+                  : filter.sort === 'activity'
+                    ? 'Activity, last 90 days'
+                    : 'Active members, last 90 days'}
+            </span>
+            <span>Change</span>
+          </div>
+        )}
+        <table className="w-full md:min-w-[660px] table-fixed border-collapse">
+          <caption className="sr-only">
+            Organizations derived from non-enrichment corporate email domains and GitHub org
+            memberships.
+          </caption>
+          <thead className="hidden md:table-header-group">
+            <tr className="h-thead border-b border-rule text-left">
+              <th className="w-10 pl-4">
+                <input
+                  ref={checkbox}
+                  type="checkbox"
+                  aria-label="Select loaded organizations"
+                  checked={all}
+                  onChange={(e) =>
+                    selection.setPage(
+                      organisations.map((o) => o.key ?? o.id),
+                      e.target.checked,
+                    )
+                  }
+                />
+              </th>
+              <th scope="col" className="pr-2 pl-1 text-fine font-normal text-muted">
+                Organization
+              </th>
+              {COLUMNS.filter((c) => columns.shown(c.key)).map((c) => (
+                <th
+                  scope="col"
+                  key={c.key}
+                  className={cx(
+                    'pr-2 text-fine [overflow-wrap:normal] font-normal text-muted last:pr-6',
+                    c.width,
+                    'right' in c && c.right && 'text-right',
+                  )}
+                >
+                  {'tip' in c ? (
+                    <Tooltip
+                      content={c.tip}
+                      docsHref={
+                        c.key === 'engagement'
+                          ? docsUrl('members/organisations', 'engagement')
+                          : docsUrl('members/organisations', 'browse-organisations')
+                      }
+                    >
+                      {c.label}
+                    </Tooltip>
+                  ) : (
+                    c.label
+                  )}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody ref={body}>
+            {query.isPending &&
+              SKELETON_ROWS.map((row) => (
+                <tr key={row} className="h-row border-b border-rule">
+                  <td colSpan={span} className="px-6" aria-label="Loading organizations">
+                    <span className="block h-4 w-48 animate-pulse rounded bg-wash" />
+                  </td>
+                </tr>
+              ))}
+            {!query.isPending && !query.isError && organisations.length === 0 && (
+              <tr>
+                <td colSpan={span} className="px-6 py-8 text-base text-muted">
+                  {filtered ? (
+                    <>
+                      No companies match these filters.{' '}
+                      <Control onClick={() => void navigate({ to: '/organisations', search: {} })}>
+                        Clear filters
+                      </Control>
+                    </>
+                  ) : (
+                    <>
+                      No companies yet.{' '}
+                      <Tooltip
+                        content="Companies come from non-enrichment work emails and GitHub orgs; an export with no addresses may have none."
+                        docsHref={docsUrl('members/organisations')}
+                      >
+                        <Link to="/sources" className="ml-2 text-accent-text">
+                          Connect a source
+                        </Link>
+                      </Tooltip>
+                    </>
+                  )}
+                </td>
+              </tr>
+            )}
+            {organisations.map((o) => (
+              <tr
+                key={o.id}
+                className={cx(
+                  'h-row cursor-pointer border-b border-rule hover:bg-wash',
+                  selection.ids.has(o.key ?? o.id) && 'bg-accent-wash',
+                )}
+              >
+                <td className="hidden md:table-cell pl-4">
+                  <input
+                    type="checkbox"
+                    data-row-select
+                    aria-label={`Select ${o.name ?? o.id}`}
+                    checked={selection.ids.has(o.key ?? o.id)}
+                    onChange={() => selection.toggle(o.key ?? o.id)}
+                  />
+                </td>
+                <td className="md:pr-2 md:pl-1">
+                  <SwipeActions
+                    label={o.name ?? o.id}
+                    actions={
+                      owner && phone
+                        ? [
+                            {
+                              label: 'Alias',
+                              onClick: () =>
+                                void navigate({
+                                  to: '/organisations/$key',
+                                  params: { key: o.key ?? o.id },
+                                  hash: 'alias',
+                                }),
+                            },
+                            {
+                              label: 'Not a company',
+                              onClick: () =>
+                                void navigate({
+                                  to: '/organisations/$key',
+                                  params: { key: o.key ?? o.id },
+                                  hash: 'exclude',
+                                }),
+                            },
+                          ]
+                        : []
+                    }
+                  >
+                    <Link
+                      to="/organisations/$key"
+                      params={{ key: o.key ?? o.id }}
+                      data-row-link
+                      className="flex min-w-0 grow items-center gap-2.5 px-4 py-3 md:p-0"
+                    >
+                      <Avatar
+                        name={o.name ?? o.id}
+                        organisationId={o.id}
+                        hasLogo={o.hasLogo}
+                        className="max-md:size-9! max-md:rounded-panel"
+                      />
+                      <span className="flex min-w-0 flex-col gap-0.5">
+                        <span className="truncate text-title md:text-row font-medium text-ink">
+                          {o.name ?? o.id}
+                        </span>
+                        <span className="truncate text-fine text-muted">
+                          {phone ? (
+                            `${grouped(o.members)} members${o.growth12w ? ` · ${grouped(o.growth12w)} new in 12 weeks` : ''}${o.tags.length ? ` · ${o.tags.join(' · ')}` : ''}`
+                          ) : (
+                            <>
+                              {o.domain ?? `github.com/${o.githubLogin ?? ''}`}
+                              {o.employees !== undefined && ` · ~${grouped(o.employees)} employees`}
+                            </>
+                          )}
+                        </span>
+                      </span>
+                    </Link>
+                    {phone && (
+                      <span className="shrink-0 py-3 pr-3 text-right text-title font-semibold tabular-nums">
+                        {grouped(
+                          (filter.sort === 'members'
+                            ? o.members
+                            : filter.sort === 'growth'
+                              ? o.growth12w
+                              : filter.sort === 'activity'
+                                ? o.activity90d
+                                : o.activeMembers90d) ?? 0,
+                        )}
+                        {o.activeMembers90d !== undefined &&
+                          o.activeMembersPrev90d !== undefined && (
+                            <span
+                              className={cx(
+                                'block text-fine font-normal',
+                                o.activeMembers90d > o.activeMembersPrev90d
+                                  ? 'text-healthy'
+                                  : o.activeMembers90d < o.activeMembersPrev90d
+                                    ? 'text-danger'
+                                    : 'text-muted',
+                              )}
+                            >
+                              {o.activeMembers90d > o.activeMembersPrev90d
+                                ? '▲ '
+                                : o.activeMembers90d < o.activeMembersPrev90d
+                                  ? '▼ '
+                                  : ''}
+                              {Math.abs(o.activeMembers90d - o.activeMembersPrev90d)}
+                            </span>
+                          )}
+                      </span>
+                    )}
+                  </SwipeActions>
+                </td>
+                {columns.shown('members') && (
+                  <td className="hidden md:table-cell pr-4 text-right text-row font-semibold tabular-nums text-ink">
+                    <Link
+                      to="/members"
+                      search={{
+                        organisation: o.key ?? o.id,
+                        ...(search.team ? { team: true as const } : {}),
+                      }}
+                    >
+                      {grouped(o.members)}
+                    </Link>
+                  </td>
+                )}
+                {columns.shown('active90d') && (
+                  <td className="hidden md:table-cell pr-4 text-right text-cell tabular-nums text-muted">
+                    {o.activeMembers90d ?? '—'}
+                  </td>
+                )}
+                {columns.shown('trend') && (
+                  <td className="hidden md:table-cell pr-4 pl-2">
+                    <LineSparkline
+                      values={o.activeTrend12w ?? []}
+                      label="Active members per week"
+                      quiet={o.engagement === 'quiet' || o.activeTrend12w?.every((v) => v === 0)}
+                    />
+                  </td>
+                )}
+                {columns.shown('engagement') && (
+                  <td className="hidden md:table-cell pr-4">
+                    {o.engagement ? <StatusWord family="engagement" state={o.engagement} /> : '—'}
+                  </td>
+                )}
+                {columns.shown('sources') && (
+                  <td className="hidden md:table-cell pr-4">
+                    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      {Object.entries(o.sources)
+                        .sort(([, a], [, b]) => b - a)
+                        .slice(0, 2)
+                        .map(([kind, n]) => (
+                          <Tooltip
+                            key={kind}
+                            content={`${n} members on ${sourceName(kind)}.`}
+                            mark="none"
+                          >
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap text-fine text-muted">
+                              <SourceIcon decorative kind={kind} size={12} />
+                              {sourceName(kind)}
+                            </span>
+                          </Tooltip>
+                        ))}
+                      <More
+                        count={Object.keys(o.sources).length - 2}
+                        names={Object.entries(o.sources)
+                          .sort(([, a], [, b]) => b - a)
+                          .slice(2)
+                          .map(([kind, n]) => `${sourceName(kind)} ${n}`)}
+                      />
+                    </span>
+                  </td>
+                )}
+                {columns.shown('tags') && (
+                  <td className="hidden md:table-cell pr-4">
+                    <span className="flex min-w-0 flex-nowrap items-center gap-1">
+                      {o.tags.slice(0, 2).map((tag) => (
+                        <Tag key={tag}>{tag}</Tag>
+                      ))}
+                      <More count={o.tags.length - 2} names={o.tags.slice(2)} />
+                    </span>
+                  </td>
+                )}
+                {columns.shown('firstSeen') && (
+                  <td className="hidden md:table-cell pr-4 text-cell whitespace-nowrap text-muted">
+                    {monthYear(o.firstSeen)}
+                  </td>
+                )}
+                {columns.shown('lastSeen') && (
+                  <td className="hidden md:table-cell pr-6 text-right text-cell whitespace-nowrap text-muted">
+                    {shortAgo(o.lastSeen)}
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {phone && owner && organisations.length > 0 && (
+        <p className="px-4 py-3 text-fine text-muted">
+          Swipe left on a row to alias it or say it isn't a company. Both can be undone.
+        </p>
+      )}
+      {total !== undefined && !query.isError && (
+        <div className="flex h-footer shrink-0 items-center gap-3 border-t border-rule px-4 md:px-6 text-base text-muted">
+          {query.hasNextPage && (
+            <Control onClick={() => void query.fetchNextPage()} disabled={query.isFetching}>
+              {query.isFetching ? 'Loading…' : 'Show more'}
+            </Control>
+          )}
+          {grouped(organisations.length)} of {grouped(total)} loaded
+        </div>
+      )}
+      <OrganisationSelectionBar
+        key={scopeKey}
+        selection={selection}
+        organisations={organisations}
+        team={filter.team}
+      />
+      {sets && (
+        <Overlay title="Saved sets" onClose={() => setSets(false)}>
+          <OrganisationSets initiallyOpen />
+        </Overlay>
+      )}
+      {excluded && <ExcludedOrganisations onClose={() => setExcluded(false)} />}
+    </div>
+  );
+}
+
+function ExcludedOrganisations({ onClose }: { onClose: () => void }) {
+  const query = useOrganisationExclusions(true);
+  return (
+    <Overlay title="Excluded organizations" onClose={onClose}>
+      {query.isPending && <p className="text-muted">Loading…</p>}
+      {query.isError && (
+        <p role="alert">
+          {errorCopy(query.error).message}{' '}
+          <Control onClick={() => void query.refetch()}>Retry</Control>
+        </p>
+      )}
+      {query.data?.pages[0]?.exclusions.length === 0 && (
+        <p className="text-muted">No excluded organizations.</p>
+      )}
+      {query.data?.pages
+        .flatMap((p) => p.exclusions)
+        .filter((o): o is typeof o & { key: string } => o.key !== undefined)
+        .map((o) => (
+          <Link
+            key={o.key}
+            to="/organisations/$key"
+            params={{ key: o.key }}
+            onClick={onClose}
+            className="block text-accent-text"
+          >
+            {o.name ?? o.key}
+          </Link>
+        ))}
+      {query.hasNextPage && <Control onClick={() => void query.fetchNextPage()}>Show more</Control>}
+    </Overlay>
+  );
+}
+function OrganisationFilterPanel({
+  initial,
+  error,
+  onApply,
+  onCancel,
+}: {
+  initial: SegmentFilter | undefined;
+  error: string | undefined;
+  onApply: (next: SegmentFilter | null) => void;
+  onCancel: () => void;
+}) {
+  const [root, setRoot] = useState<BuilderNode>(() => toBuilderRoot(initial ?? null));
+  const next = toFilter(root);
+  return (
+    <section
+      aria-label="Organization filter builder"
+      className="surface-enter space-y-3 border-b border-rule bg-panel px-6 py-4"
+    >
+      <FilterBuilder root={root} fields={organisationFields} onChange={setRoot} error={error} />
+      <div className="flex gap-2">
+        <Control disabled={next !== null && !filterIsReady(next)} onClick={() => onApply(next)}>
+          Apply filter
+        </Control>
+        <Control onClick={onCancel}>Cancel</Control>
+      </div>
+    </section>
+  );
+}
+
+function OrganisationSelectionBar({
+  selection,
+  organisations,
+  team,
+}: {
+  selection: ReturnType<typeof useMemberSelection>;
+  organisations: Organisation[];
+  team: true | undefined;
+}) {
+  const [mode, setMode] = useState<'tag' | 'send' | 'alias'>();
+  const [tag, setTag] = useState('');
+  const [sinkId, setSinkId] = useState('');
+  const [canonical, setCanonical] = useState('');
+  const [aliasBusy, setAliasBusy] = useState(false);
+  const [aliasError, setAliasError] = useState('');
+  const [undoAliases, setUndoAliases] = useState<{ canonical: string; aliases: string[] }>();
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const tagging = useTagOrganisations();
+  const alias = useOrganisationAlias();
+  const sending = useSendOrganisations();
+  const tags = useTags();
+  const sinks = useSinks();
+  const session = useSession();
+  const canWrite = useCanWrite();
+  const owner = activeWorkspace(session.data)?.role === 'owner';
+  const toast = useToast();
+  const navigate = useNavigate();
+  const ids = [...selection.ids];
+  const available =
+    sinks.data?.sinks.filter((s) => s.subject === 'organisation' && s.enabled && s.verifiedAt) ??
+    [];
+  const sink = available.find((s) => s.id === sinkId);
+  // Keep labels for selected keys when a different sort loads another first page.
+  // Scope changes remount this bar; deselection releases the retained label.
+  const selectedNames = useRef(new Map<string, string>());
+  useEffect(() => {
+    for (const key of selectedNames.current.keys()) {
+      if (!selection.ids.has(key)) selectedNames.current.delete(key);
+    }
+    for (const o of organisations) {
+      if (selection.ids.has(o.key ?? o.id))
+        selectedNames.current.set(o.key ?? o.id, o.name ?? o.id);
+    }
+  }, [organisations, selection.ids]);
+  const selected = ids.map((key) => ({
+    key,
+    name:
+      organisations.find((o) => (o.key ?? o.id) === key)?.name ??
+      selectedNames.current.get(key) ??
+      key,
+  }));
+  const canonicalVisible = selected.some((o) => o.key === canonical);
+  const exportHref = organisationsExportHref({
+    team,
+    filter: { field: 'organisation.key', op: 'any_of', value: ids },
+  });
+  const busy = tagging.isPending
+    ? 'tag'
+    : sending.isPending
+      ? 'send'
+      : aliasBusy
+        ? 'alias'
+        : undefined;
+  const reset = () => {
+    setMode(undefined);
+    sending.reset();
+    tagging.reset();
+    setAliasError('');
+  };
+  const performAlias = async () => {
+    if (!canonicalVisible || ids.length < 2) return;
+    setAliasBusy(true);
+    const successes: string[] = [];
+    const failures: string[] = [];
+    for (const key of ids.filter((id) => id !== canonical)) {
+      try {
+        await alias.mutateAsync({ canonical, alias: key });
+        successes.push(key);
+      } catch (error) {
+        failures.push(`${key}: ${errorCopy(error).message}`);
+      }
+    }
+    setAliasBusy(false);
+    if (successes.length)
+      toast({
+        message: `Aliased ${successes.length} companies${failures.length ? ` · ${failures.join('; ')}` : ''}`,
+        action: {
+          label: 'Undo',
+          run: async () => {
+            if (sinks.data?.sinks.some((s) => s.subject === 'organisation' && s.enabled)) {
+              setUndoAliases({ canonical, aliases: successes });
+              return;
+            }
+            try {
+              for (const key of successes)
+                await alias.mutateAsync({ canonical, alias: key, remove: true });
+            } catch (error) {
+              toast({ message: errorCopy(error).message, tone: 'error' });
+            }
+          },
+        },
+      });
+    if (failures.length) setAliasError(failures.join('; '));
+    else {
+      reset();
+      selection.setPage(ids, false);
+    }
+  };
+  return (
+    <>
+      {undoAliases && (
+        <Confirm
+          title="Undo organization aliases?"
+          action="Undo aliases"
+          busy={aliasBusy}
+          onClose={() => !aliasBusy && setUndoAliases(undefined)}
+          onConfirm={async () => {
+            setAliasBusy(true);
+            try {
+              for (const key of undoAliases.aliases)
+                await alias.mutateAsync({
+                  canonical: undoAliases.canonical,
+                  alias: key,
+                  remove: true,
+                });
+              setUndoAliases(undefined);
+              toast({ message: 'Aliases removed' });
+            } catch (error) {
+              setAliasError(errorCopy(error).message);
+            } finally {
+              setAliasBusy(false);
+            }
+          }}
+        >
+          The companies will count separately again. Their CRM records will be updated.
+          {aliasError && <span role="alert"> {aliasError}</span>}
+        </Confirm>
+      )}
+      <BulkBar
+        count={ids.length}
+        onClear={() => {
+          selection.setPage(ids, false);
+          reset();
+        }}
+        {...(busy ? { busy } : {})}
+        actions={[
+          ...(canWrite
+            ? [
+                {
+                  id: 'tag',
+                  label: 'Tag',
+                  docsHref: docsUrl('members/organisations', 'tag-organisations'),
+                  busyLabel: 'Tagging…',
+                  onClick: () => setMode('tag'),
+                  ...(ids.length > 500 ? { disabledReason: 'Tag up to 500 at a time.' } : {}),
+                },
+              ]
+            : []),
+          ...(owner
+            ? [
+                {
+                  id: 'send',
+                  label: 'Send to CRM',
+                  docsHref: docsUrl('sinks'),
+                  busyLabel: 'Sending…',
+                  onClick: () => {
+                    setSinkId(available[0]?.id ?? '');
+                    sending.reset();
+                    setRequestId(crypto.randomUUID());
+                    setMode('send');
+                  },
+                  ...(ids.length > 500
+                    ? { disabledReason: 'Send up to 500 at a time.' }
+                    : available.length === 0
+                      ? {
+                          disabledReason: sinks.isError
+                            ? "Couldn't read organization sinks."
+                            : sinks.isPending
+                              ? 'Reading organization sinks…'
+                              : 'No organization sink is set up yet.',
+                        }
+                      : {}),
+                },
+              ]
+            : []),
+          {
+            id: 'export',
+            label: 'Export CSV',
+            docsHref: docsUrl('members/organisations', 'export'),
+            href: exportHref,
+            onClick: () => {
+              window.location.href = exportHref;
+            },
+            ...(ids.length > 200
+              ? {
+                  disabledReason:
+                    'Export up to 200 selected at a time; use the header Export for the whole list.',
+                }
+              : {}),
+          },
+          ...(owner
+            ? [
+                {
+                  id: 'alias',
+                  label: 'Alias…',
+                  docsHref: docsUrl('members/organisations', 'merge-two-names-for-one-company'),
+                  admin: true,
+                  tooltip: 'Treat these as one company. Reversible; admins only.',
+                  onClick: () => {
+                    setCanonical(ids[0] ?? '');
+                    setMode('alias');
+                  },
+                  ...(ids.length < 2
+                    ? { disabledReason: 'Select two or more companies to alias.' }
+                    : {}),
+                },
+              ]
+            : []),
+        ]}
+      />
+      {canWrite && mode === 'tag' && ids.length > 0 && (
+        <Overlay title="Tag companies" onClose={() => !busy && reset()} width="max-w-[480px]">
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              tagging.mutate(
+                { organisations: ids, tag: tag.trim() },
+                {
+                  onSuccess: (result) => {
+                    toast({
+                      message: `Tagged ${result.changed} companies ‘${tag.trim()}’`,
+                      ...(result.unchanged ? { detail: `${result.unchanged} unchanged` } : {}),
+                    });
+                    reset();
+                    selection.setPage(ids, false);
+                    setTag('');
+                  },
+                },
+              );
+            }}
+          >
+            <input
+              aria-label="Organization tag name"
+              list="organisation-tags"
+              value={tag}
+              disabled={!!busy}
+              onChange={(e) => setTag(e.target.value)}
+              className="w-full rounded-control border border-input-rule bg-ground p-2 text-base"
+            />
+            <datalist id="organisation-tags">
+              {tags.data?.tags.map((t) => (
+                <option key={t.id} value={t.name} />
+              ))}
+            </datalist>
+            {tagging.error && <p role="alert">{errorCopy(tagging.error).message}</p>}
+            <div className="flex justify-end gap-2">
+              <Control onClick={reset} disabled={!!busy}>
+                Cancel
+              </Control>
+              <Control type="submit" disabled={!tag.trim() || !!busy || ids.length > 500}>
+                {busy ? 'Tagging…' : 'Apply'}
+              </Control>
+            </div>
+          </form>
+        </Overlay>
+      )}
+      {mode === 'send' && ids.length > 0 && (
+        <Overlay title="Send to CRM" onClose={() => !busy && reset()} width="max-w-[480px]">
+          <label className="flex flex-col gap-2 text-base">
+            Destination
+            <select
+              value={sinkId}
+              disabled={!!busy}
+              onChange={(e) => {
+                setSinkId(e.target.value);
+                sending.reset();
+                setRequestId(crypto.randomUUID());
+              }}
+              className="rounded-control border border-input-rule bg-ground p-2"
+            >
+              {available.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.mapping})
+                </option>
+              ))}
+            </select>
+          </label>
+          {sending.data?.plan && (
+            <p className="text-base">
+              Write {sending.data.plan.count} companies to {sending.data.plan.name} ({sink?.mapping}
+              )?
+            </p>
+          )}
+          {sending.data?.skipped.map((s) => (
+            <p key={s.id} className="text-fine text-muted">
+              {s.id}: {s.reason}
+            </p>
+          ))}
+          {sending.error && <p role="alert">{errorCopy(sending.error).message}</p>}
+          <div className="flex justify-end gap-2">
+            <Control onClick={reset} disabled={!!busy}>
+              Cancel
+            </Control>
+            <Control
+              disabled={!sink || !!busy || sending.data?.plan?.count === 0}
+              onClick={() => {
+                const confirm = !!sending.data?.plan;
+                sending.mutate(
+                  { sink: sinkId, ids, confirm, requestId },
+                  {
+                    onSuccess: (result) => {
+                      if (!confirm) return;
+                      toast({
+                        message: `Queued ${result.queued} for ${sink?.name}`,
+                        ...(result.skipped.length
+                          ? { detail: `${result.skipped.length} skipped` }
+                          : {}),
+                        action: {
+                          label: 'View deliveries',
+                          run: () => {
+                            void navigate({ to: '/settings', search: { section: 'destinations' } });
+                          },
+                        },
+                      });
+                      reset();
+                      selection.setPage(ids, false);
+                    },
+                  },
+                );
+              }}
+            >
+              {busy
+                ? 'Sending…'
+                : sending.data?.plan
+                  ? `Send ${sending.data.plan.count}`
+                  : 'Review send'}
+            </Control>
+          </div>
+        </Overlay>
+      )}
+      {mode === 'alias' && ids.length > 1 && (
+        <Overlay title="Alias companies" onClose={() => !busy && reset()} width="max-w-[480px]">
+          <fieldset disabled={!!busy} className="space-y-2">
+            <legend className="mb-2 text-base font-semibold">Keep as the company</legend>
+            {selected.map((o) => (
+              <label key={o.key} className="flex items-center gap-2 text-base">
+                <input
+                  type="radio"
+                  name="canonical"
+                  checked={canonical === o.key}
+                  onChange={() => setCanonical(o.key)}
+                />
+                {o.name}
+              </label>
+            ))}
+          </fieldset>
+          <p className="text-base text-muted">
+            The other names will count as this company. Undo this from the organization page.
+          </p>
+          <OrganisationCleanup alias />
+          {aliasError && <p role="alert">{aliasError}</p>}
+          <div className="flex justify-end gap-2">
+            <Control onClick={reset} disabled={!!busy}>
+              Cancel
+            </Control>
+            <Control
+              disabled={!canonicalVisible || !!busy || sinks.isPending || sinks.isError}
+              onClick={() => void performAlias()}
+            >
+              Alias {ids.length - 1} {ids.length === 2 ? 'company' : 'companies'}
+            </Control>
+          </div>
+          {sinks.isError && (
+            <p role="alert">
+              Couldn't check CRM records.{' '}
+              <Control onClick={() => void sinks.refetch()}>Retry</Control>
+            </p>
+          )}
+        </Overlay>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,20 @@
+{
+  "name": "ocmgr-piece-install",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "ocmgr-piece-install",
+      "version": "1.0.0",
+      "dependencies": {
+        "@activepieces/piece-zoom": "0.8.0"
+      }
+    },
+    "node_modules/@activepieces/piece-zoom": {
+      "version": "0.8.0",
+      "resolved": "https://registry.npmjs.org/@activepieces/piece-zoom/-/piece-zoom-0.8.0.tgz",
+      "integrity": "sha512-wb9bLpxc3REJuv6Aa+yIhpZbvjYGCfEqG+1qjgCCa4WtykxkyhoTxRhUgad6w6EMb9NxM5GRdsgGSgUW7DlG3A=="
+    }
+  }
+}

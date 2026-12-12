@@ -1,0 +1,23 @@
+Datum
+Copyright 2026 OCMGR
+
+This product is licensed under the Apache License, Version 2.0. See LICENSE.
+
+Third-party material in this repository keeps its own licence:
+
+- packages/pieces/host/ACTIVEPIECES-LICENSE: the licence of the Activepieces
+  pieces framework (MIT, Copyright (c) 2020-2024 Activepieces Inc.). Datum
+  installs reviewed Activepieces packages at runtime and ships this notice
+  with them.
+- apps/web/src/ui/source-icons.ts and apps/web/src/assets/agents: brand icons
+  from Simple Icons, CC0-1.0. Each brand mark is a trademark of its owner.
+- apps/api/test/fixtures/commonroom,
+  packages/events/test/fixtures/commonroom-webhooks.json and
+  packages/connectors/csv/test/fixtures/commonroom-template: interface shapes,
+  example payloads and column headers taken from Common Room's published API
+  documentation, kept for compatibility tests. Their prose is not included.
+
+Runtime dependencies are listed in pnpm-lock.yaml. Each one keeps its own
+licence. The Docker image also contains libvips (LGPL-3.0-or-later), through
+sharp, and the openpgp package (LGPL-3.0-or-later) inside the Amazon S3 piece.
+Both are used unmodified, as separate libraries.

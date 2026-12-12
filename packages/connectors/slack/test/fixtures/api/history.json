@@ -1,0 +1,25 @@
+{
+  "C0GENERAL": [
+    {
+      "type": "message",
+      "user": "U1ALICE",
+      "text": "morning all — my repos live at <https://github.com/alice>",
+      "ts": "1767229200.000100",
+      "reactions": [{ "name": "wave", "users": ["U2BOB"], "count": 1 }]
+    },
+    {
+      "type": "message",
+      "subtype": "channel_join",
+      "user": "U3CHRIS",
+      "text": "<@U3CHRIS> has joined the channel",
+      "ts": "1767232800.000200"
+    },
+    {
+      "type": "message",
+      "bot_id": "B1BOT",
+      "text": "build 412 passed",
+      "ts": "1767236400.000300"
+    }
+  ],
+  "C0RANDOM": []
+}

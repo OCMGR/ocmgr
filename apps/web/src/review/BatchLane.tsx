@@ -1,0 +1,294 @@
+import { Link } from '@tanstack/react-router';
+import { useEffect, useRef, useState } from 'react';
+import type { ReviewItem } from '../api/client.js';
+import {
+  type BatchDecision,
+  useDecideBatch,
+  useUndoReviewBatch,
+} from '../api/queries/review-screen.js';
+import { docsUrl } from '../lib/docs.js';
+import { Control } from '../ui/primitives.js';
+import { useToast } from '../ui/Toast.js';
+import { Tooltip } from '../ui/Tooltip.js';
+import { pairTitle } from './presentation.js';
+import { QueueRow, QueueSkeleton, ROW_HEIGHT } from './QueueList.js';
+
+export interface BatchLaneProps {
+  items: ReviewItem[];
+  total: number | undefined;
+  checked: Set<string>;
+  selectedCount: number;
+  prepare: () => Promise<ReviewItem[]>;
+  toggle: (id: string) => void;
+  toggleAll: () => void;
+  selectedId: string | undefined;
+  onSelect: (id: string) => void;
+  loading: boolean;
+  failed: boolean;
+  retry: () => void;
+  hasMore: boolean;
+  showMore: () => void;
+  remaining: number;
+  canWrite: boolean;
+  admin: boolean;
+  onBusy: (busy: boolean) => void;
+  /** Recorded on every link in the batch: the reviewer's R reason, or the lane's default. */
+  reason: string;
+  /** True when `reason` is one the reviewer wrote, so the confirm step shows it. */
+  customReason: boolean;
+  /** The batch carried the reviewer's reason; the next decision starts from the default. */
+  onReasonUsed: () => void;
+}
+export function BatchLane(props: BatchLaneProps) {
+  const { items, checked } = props;
+  const checkbox = useRef<HTMLInputElement>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [mergingCount, setMergingCount] = useState(0);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const [receipts, setReceipts] = useState<BatchDecision[]>([]);
+  const [showRefused, setShowRefused] = useState(false);
+  const [undone, setUndone] = useState<Set<string>>(new Set());
+  const batch = useDecideBatch();
+  const undo = useUndoReviewBatch();
+  const toast = useToast();
+  const selected = items.filter((item) => checked.has(item.id));
+  useEffect(() => {
+    if (checkbox.current)
+      checkbox.current.indeterminate = selected.length > 0 && selected.length < items.length;
+  }, [selected.length, items.length]);
+  const undoGroup = async (id: string) => {
+    try {
+      await undo.mutateAsync(id);
+      setUndone((current) => new Set([...current, id]));
+      toast({ message: 'Batch merge undone.' });
+    } catch (error) {
+      toast({
+        message: 'That undo did not go through — the merges still stand.',
+        detail: error instanceof Error ? error.message : String(error),
+        tone: 'error',
+      });
+    }
+  };
+  const merge = async () => {
+    setConfirm(false);
+    setBusy(true);
+    setMergingCount(props.selectedCount);
+    props.onBusy(true);
+    const results: BatchDecision[] = [];
+    try {
+      const selected = await props.prepare();
+      const reason = props.reason;
+      if (props.customReason) props.onReasonUsed();
+      for (let offset = 0; offset < selected.length; offset += 500) {
+        if (!alive.current) return;
+        const result = await batch.mutateAsync({
+          items: selected.slice(offset, offset + 500),
+          reason,
+        });
+        if (!alive.current) return;
+        results.push(result);
+        setReceipts([...results]);
+      }
+      const count = results.reduce((sum, result) => sum + result.decided.length, 0);
+      const refused = results.reduce((sum, result) => sum + result.refused.length, 0);
+      const group = results.length === 1 ? results[0]?.groupId : undefined;
+      toast({
+        message: `Merged ${count} pairs${refused ? ` · ${refused} could not be merged` : ''}`,
+        ...(group && props.admin
+          ? { action: { label: 'Undo', run: () => undoGroup(group) } }
+          : refused
+            ? { action: { label: 'Show', run: () => setShowRefused(true) } }
+            : {}),
+      });
+    } catch {
+      if (!alive.current) return;
+      toast({
+        message: results.length
+          ? 'The next batch could not be merged. Earlier batches are listed below.'
+          : 'Nothing was merged. Try again.',
+        tone: 'error',
+      });
+    } finally {
+      if (alive.current) {
+        setBusy(false);
+      }
+      props.onBusy(false);
+    }
+  };
+  if (props.loading && props.total === undefined) return <QueueSkeleton />;
+  if (props.failed)
+    return (
+      <div className="px-4 py-3 text-base text-ink" role="alert">
+        Could not load the high-confidence pairs.{' '}
+        <button type="button" onClick={props.retry} className="text-accent-text">
+          Retry
+        </button>
+      </div>
+    );
+  const refused = receipts.flatMap((receipt) => receipt.refused);
+  return (
+    <>
+      {(props.total ?? 0) > 0 && (
+        <>
+          <div className="flex flex-col gap-2.5 border-b border-rule px-4 pt-3.5 pb-3">
+            <div className="flex items-center gap-2.5">
+              <input
+                ref={checkbox}
+                type="checkbox"
+                aria-label="Select all high-confidence pairs"
+                className="size-4 accent-accent"
+                checked={items.length > 0 && selected.length === items.length}
+                onChange={props.toggleAll}
+                disabled={busy}
+              />
+              <Tooltip
+                content="Pairs the matcher scores 95% or higher. Check them as a list, then merge them together."
+                docsHref={docsUrl('members/review', 'accept-everything-above-a-score')}
+              >
+                <span className="text-base font-semibold text-ink">
+                  High confidence ≥ 95%{' '}
+                  <span className="text-fine font-normal text-muted">· {props.total}</span>
+                </span>
+              </Tooltip>
+            </div>
+            {confirm ? (
+              <fieldset
+                className="flex flex-wrap items-center gap-2 text-base text-ink"
+                aria-label="Confirm batch merge"
+              >
+                Merge {props.selectedCount} pairs?
+                {props.customReason && (
+                  <span className="basis-full text-fine text-muted">Reason: “{props.reason}”</span>
+                )}
+                <Control onClick={() => setConfirm(false)}>Cancel</Control>
+                <Control disabled={props.selectedCount === 0} onClick={() => void merge()}>
+                  Merge {props.selectedCount}
+                </Control>
+              </fieldset>
+            ) : (
+              <Tooltip
+                content={
+                  props.canWrite
+                    ? 'Merges every checked pair as one action you can undo. Uncheck any pair to leave it in the queue.'
+                    : 'Your role can read the queue but not decide it.'
+                }
+                docsHref={docsUrl('members/review', 'accept-everything-above-a-score')}
+                disabledReason={!props.canWrite}
+              >
+                <Control
+                  id="review-merge-selected"
+                  className="self-start border-ink font-semibold"
+                  disabled={busy || props.selectedCount === 0 || !props.canWrite}
+                  onClick={() => setConfirm(true)}
+                >
+                  {busy ? `Merging ${mergingCount}…` : `Merge selected (${props.selectedCount})`}
+                </Control>
+              </Tooltip>
+            )}
+          </div>
+          <div className={busy ? 'opacity-55' : ''}>
+            {items.map((item) => (
+              <div key={item.id} className="relative flex" style={{ height: ROW_HEIGHT }}>
+                <input
+                  type="checkbox"
+                  className="absolute left-4 top-1/2 z-10 size-4 -translate-y-1/2 accent-accent"
+                  aria-label={`Select ${pairTitle(item)}`}
+                  checked={checked.has(item.id)}
+                  disabled={busy}
+                  onChange={() => props.toggle(item.id)}
+                />
+                <div className="w-full [&_a]:pl-10">
+                  <QueueRow
+                    item={item}
+                    selected={item.id === props.selectedId}
+                    onSelect={() => props.onSelect(item.id)}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          {props.hasMore && (
+            <button
+              type="button"
+              className="w-full border-b border-rule py-2.5 pl-10 text-left text-fine text-accent-text"
+              disabled={props.loading || busy}
+              onClick={props.showMore}
+            >
+              {props.loading ? 'Loading…' : `Show the other ${props.remaining}`}
+            </button>
+          )}
+        </>
+      )}
+      {receipts.length > 0 && (
+        <section
+          className="flex flex-col gap-2 border-b border-rule px-4 py-3 text-fine text-ink"
+          aria-label="Batch results"
+        >
+          {receipts.map((receipt, index) => (
+            <div key={receipt.groupId ?? index} className="flex flex-wrap items-center gap-2">
+              <span>Merged {receipt.decided.length} pairs</span>
+              {!props.admin &&
+                [
+                  ...new Set(
+                    receipt.decided.flatMap((decision) =>
+                      decision.memberId ? [decision.memberId] : [],
+                    ),
+                  ),
+                ].map((id, memberIndex, members) => (
+                  <Tooltip
+                    key={id}
+                    content="Each merge can be split from the member's page."
+                    docsHref={docsUrl('members/review', 'make-a-decision')}
+                  >
+                    <Link to="/members/$id" params={{ id }} className="text-accent-text">
+                      View member{members.length > 1 ? ` ${memberIndex + 1}` : ''}
+                    </Link>
+                  </Tooltip>
+                ))}
+              {receipt.groupId && props.admin && (
+                <button
+                  type="button"
+                  className="text-accent-text"
+                  disabled={undo.isPending || undone.has(receipt.groupId)}
+                  onClick={() => void undoGroup(receipt.groupId as string)}
+                >
+                  {undone.has(receipt.groupId) ? 'Undone' : `Undo batch ${index + 1}`}
+                </button>
+              )}
+            </div>
+          ))}
+          {refused.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="self-start text-accent-text"
+                onClick={() => setShowRefused((value) => !value)}
+              >
+                {showRefused ? 'Hide' : 'Show'} {refused.length} refused pairs
+              </button>
+              {showRefused && (
+                <ul>
+                  {refused.map((item) => (
+                    <li key={item.id}>
+                      {items.find((row) => row.id === item.id)
+                        ? pairTitle(items.find((row) => row.id === item.id) as ReviewItem)
+                        : item.id}
+                      : {item.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </section>
+      )}
+    </>
+  );
+}

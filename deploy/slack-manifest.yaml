@@ -1,0 +1,72 @@
+# Datum — Slack app manifest (bring-your-own-app mode)
+#
+# Create the app at https://api.slack.com/apps → "Create New App" → "From a manifest"
+# → pick the workspace → paste this file → Create. Then "Install to Workspace" and
+# copy the Bot User OAuth Token (xoxb-…) into SLACK_BOT_TOKEN.
+#
+# Why your own app rather than a shared one: an app you create is an "internal,
+# customer-built" app, which Slack exempts from the conversations.history rate
+# caps it applies to new distributed apps (policy of 2025-05-29). It also means the
+# token never leaves your workspace's control.
+#
+# What this unlocks that a Slack *export* cannot: users:read.email. Exports carry no
+# email addresses at all (0 of 3,518 users across three real communities), which is
+# why export-only installs have no deterministic matching tier. With this scope,
+# every member with a confirmed address becomes a verified-email anchor.
+#
+# Events (team_join, user_change, member_joined_channel, message.channels,
+# reaction_added) are already implemented — see `handleWebhook` in
+# packages/connectors/slack/src/webhook.ts, which verifies the v0 signature and
+# answers the url_verification challenge. The automatic creation flow renders the
+# public request URL for this connection, stores its signing secret in the vault,
+# then enables these subscriptions with apps.manifest.update. The unrendered YAML
+# omits them so a backfill-only, pasted-token install can still use this file.
+# Existing manually configured apps can use SLACK_SIGNING_SECRET as a fallback.
+_metadata:
+  major_version: 1
+  minor_version: 3
+display_information:
+  name: Datum
+  description: Community identity graph — reads members and activity, never posts unless you add a routing rule.
+  background_color: "#1f2933"
+features:
+  bot_user:
+    display_name: Datum
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - users:read          # member list, profiles, deleted/bot flags
+      - users:read.email    # profile.email — the deterministic anchor exports lack
+      - users.profile:read  # custom profile fields (GitHub/Twitter/website fields on paid plans)
+      - team:read           # workspace id and name for provenance
+      - channels:read       # public channel list for routing rules and backfill scope
+      - channels:join       # let the bot join public channels it needs to read
+      - channels:history    # message metadata + identity references (text is not stored by default)
+      - reactions:read      # reaction activity
+      # Routing. chat:write lets the bot post a card into a channel it is a
+      # member of, and nothing else: it cannot read what is already there, edit
+      # anybody else's message, or post as a person. Every message it sends is
+      # one a routing rule you created asked for — there is no other code path
+      # in Datum that posts anywhere.
+      #
+      # Pair it with channels:join above rather than with chat:write.public.
+      # `chat:write.public` lets the app post into *any* public channel without
+      # being a member, which is a strictly larger permission and one nobody in
+      # the channel consented to; channels:join makes the bot appear in the
+      # member list first, which is the announcement a channel deserves before
+      # something starts posting in it. Set `joinChannels` on the connection to
+      # let it join by itself, or leave it off and `/invite @Datum`.
+      - chat:write          # post routing cards into channels the bot is in
+      # Direct messages. `im:write` opens a DM with one person and posts the
+      # same card there: a routing rule whose destination is a person rather
+      # than a channel, the member page's "Send to Slack", and the
+      # self-verification link a member will one day be sent. It cannot read a
+      # DM, and it cannot message somebody who has not installed or been
+      # reached by this app's workspace.
+      - im:write            # open a DM and post a card to one person
+      # Private channels are never requested. Add groups:* yourself only if you want them.
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

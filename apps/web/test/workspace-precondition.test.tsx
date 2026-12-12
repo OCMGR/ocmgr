@@ -1,0 +1,151 @@
+import { BroadcastChannel as LocalChannel } from 'node:worker_threads';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { expect, it, vi } from 'vitest';
+import type { AuthContext } from '../src/api/auth.js';
+import { signOut } from '../src/api/auth.js';
+import { notifySessionChange } from '../src/api/browser-session.js';
+import { api } from '../src/api/client.js';
+import { activityExportHref } from '../src/api/queries/activity.js';
+import { membersExportHref, selectedExportHref } from '../src/api/queries/members.js';
+import { organisationsExportHref } from '../src/api/queries/organisations.js';
+import { SESSION_KEY } from '../src/api/session.js';
+import { mountAt } from './render.js';
+import { server, setAuth, WORKSPACES } from './server.js';
+
+it('binds a stale settings draft to its original workspace and discards it on conflict refresh', async () => {
+  setAuth({ workspaces: WORKSPACES });
+  const { user, queryClient, reload } = mountAt('/settings');
+  const domains = await screen.findByLabelText('Team email domains');
+  await waitFor(() => expect(domains).toHaveValue('lattice.dev'));
+  fireEvent.change(domains, { target: { value: 'old-draft.example' } });
+  const download = membersExportHref({});
+  // Another tab switched the cookie's active workspace. This tab's auth cache
+  // is still fresh and its editor still belongs to the first workspace.
+  setAuth({ activeWorkspaceId: 'ws-2' });
+  for (const href of [
+    download,
+    activityExportHref({}),
+    organisationsExportHref({}),
+    selectedExportHref(['one-member']),
+  ]) {
+    const url = new URL(href);
+    expect(url.searchParams.get('expected_workspace')).toBe('ws-1');
+    expect(url.searchParams.get('expected_user')).toBe('user-1');
+    expect(url.searchParams.get('download')).toBe('1');
+  }
+  const requests: { workspace: string | null; user: string | null; body: unknown }[] = [];
+  server.use(
+    http.patch('/v1/settings', async ({ request }) => {
+      requests.push({
+        workspace: request.headers.get('x-ocmgr-workspace'),
+        user: request.headers.get('x-ocmgr-user'),
+        body: await request.json(),
+      });
+      return HttpResponse.json(
+        { error: { code: 'CONFLICT', details: { reason: 'workspace_changed' } } },
+        { status: 409 },
+      );
+    }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect(requests[0]).toMatchObject({
+    workspace: 'ws-1',
+    user: 'user-1',
+    body: { team_domains: ['old-draft.example'] },
+  });
+  expect(screen.queryByLabelText('Team email domains')).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('Your session changed');
+  expect(queryClient.getQueryData(['workspace-settings'])).toBeUndefined();
+  // Even a workflow surviving React unmount cannot silently adopt workspace B
+  // while document navigation is delayed (mocked here).
+  await act(() => api.PATCH('/v1/settings', { body: { team_domains: ['late.example'] } }));
+  expect(requests.at(-1)?.workspace).toBe('ws-1');
+  expect(requests.at(-1)?.user).toBe('user-1');
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it('gates old drafts and clears tenant caches when a background session refresh detects drift', async () => {
+  setAuth({ workspaces: WORKSPACES });
+  const { queryClient, reload } = mountAt('/settings');
+  const domains = await screen.findByLabelText('Team email domains');
+  await waitFor(() => expect(domains).toHaveValue('lattice.dev'));
+  fireEvent.change(domains, { target: { value: 'discard-me.example' } });
+  queryClient.setQueryData(['private-tenant-data'], { secret: 'workspace-A' });
+  setAuth({ activeWorkspaceId: 'ws-2' });
+  await act(() => queryClient.refetchQueries({ queryKey: SESSION_KEY }));
+  expect(reload).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.queryByLabelText('Team email domains')).toBeNull());
+  expect(queryClient.getQueryData(['private-tenant-data'])).toBeUndefined();
+});
+
+it('also discards drafts when another person signs in to the same workspace', async () => {
+  const { user, queryClient, reload } = mountAt('/settings');
+  await screen.findByLabelText('Team email domains');
+  const context = queryClient.getQueryData<AuthContext>(SESSION_KEY);
+  server.use(
+    http.get('/auth/context', () =>
+      HttpResponse.json({ ...context, user: { ...context?.user, id: 'different-user' } }),
+    ),
+    http.patch('/v1/settings', ({ request }) => {
+      expect(request.headers.get('x-ocmgr-user')).toBe(context?.user?.id);
+      return HttpResponse.json(
+        { error: { code: 'CONFLICT', details: { reason: 'user_changed' } } },
+        { status: 409 },
+      );
+    }),
+  );
+  fireEvent.change(screen.getByLabelText('Team email domains'), {
+    target: { value: 'draft.example' },
+  });
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(screen.queryByLabelText('Team email domains')).toBeNull());
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it.each(['demotion', 'removal'])(
+  'clears the previous role’s cached data after %s',
+  async (change) => {
+    const { queryClient, reload } = mountAt('/settings');
+    await screen.findByLabelText('Team email domains');
+    queryClient.setQueryData(['private-owner-data'], { client: 'another member’s agent' });
+    setAuth(change === 'demotion' ? { role: 'member' } : { workspaces: [] });
+    await act(() => queryClient.refetchQueries({ queryKey: SESSION_KEY }));
+    expect(reload).toHaveBeenCalledOnce();
+    expect(queryClient.getQueryData(['private-owner-data'])).toBeUndefined();
+  },
+);
+
+it('binds sign-out to the displayed account and workspace', async () => {
+  mountAt('/settings');
+  await screen.findByLabelText('Team email domains');
+  server.use(
+    http.post('/auth/sign-out', ({ request }) =>
+      HttpResponse.json({
+        user: request.headers.get('x-ocmgr-user'),
+        workspace: request.headers.get('x-ocmgr-workspace'),
+      }),
+    ),
+  );
+  expect(await signOut()).toEqual({ user: 'user-1', workspace: 'ws-1' });
+});
+
+it('rechecks the cookie on a peer session change while the current tab’s session is fresh', async () => {
+  vi.stubGlobal('BroadcastChannel', LocalChannel);
+  const peer = new LocalChannel('ocmgr-session');
+  try {
+    const { queryClient, reload } = mountAt('/settings');
+    await screen.findByLabelText('Team email domains');
+    const changed = vi.fn();
+    peer.onmessage = changed;
+    notifySessionChange(queryClient);
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+    setAuth({ signedIn: false });
+    peer.postMessage('changed');
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  } finally {
+    peer.close();
+    vi.unstubAllGlobals();
+  }
+});

@@ -1,0 +1,31 @@
+{
+  "name": "@ocmgr/enrichment-mcp",
+  "version": "0.0.0",
+  "description": "Catalogue-mapped MCP enrichment client",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/enrichment-core": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.0",
+    "@ocmgr/connector-catalogue": "workspace:*",
+    "@ocmgr/connector-oauth": "workspace:*",
+    "zod": "4.6.6",
+    "@ocmgr/egress": "workspace:*"
+  }
+}

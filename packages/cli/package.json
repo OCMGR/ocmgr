@@ -1,0 +1,58 @@
+{
+  "name": "@ocmgr/cli",
+  "version": "0.0.0",
+  "description": "The OCMGR command-line interface: migrate, workspaces, connections, ingest, match, profiles, review export, export, stats, spike. Every command supports --json.",
+  "license": "Apache-2.0",
+  "homepage": "https://ocmgr.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OCMGR/ocmgr.git"
+  },
+  "type": "module",
+  "bin": {
+    "ocmgr": "./dist/bin.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/stamp-version.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "dev": "tsx src/bin.ts"
+  },
+  "dependencies": {
+    "@ocmgr/api": "workspace:*",
+    "@ocmgr/auth": "workspace:*",
+    "@ocmgr/connector-csv": "workspace:*",
+    "@ocmgr/connector-discourse": "workspace:*",
+    "@ocmgr/connector-github": "workspace:*",
+    "@ocmgr/connector-slack": "workspace:*",
+    "@ocmgr/connectors": "workspace:*",
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/pieces-host": "workspace:*",
+    "@ocmgr/db": "workspace:*",
+    "@ocmgr/engine": "workspace:*",
+    "@ocmgr/events": "workspace:*",
+    "@ocmgr/fixtures": "workspace:*",
+    "@ocmgr/jobs": "workspace:*",
+    "@ocmgr/mcp": "workspace:*",
+    "commander": "15.0.0",
+    "drizzle-orm": "0.45.2",
+    "pg": "8.23.0",
+    "zod": "4.6.6",
+    "@ocmgr/vault": "workspace:*",
+    "@ocmgr/connector-stackoverflow": "workspace:*",
+    "@ocmgr/connector-dev": "workspace:*",
+    "@ocmgr/connector-discord": "workspace:*",
+    "@ocmgr/connector-meetup": "workspace:*",
+    "@ocmgr/connector-oauth": "workspace:*",
+    "@ocmgr/judgment": "workspace:*",
+    "@ocmgr/telemetry": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
+}

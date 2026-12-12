@@ -1,0 +1,88 @@
+/**
+ * "N days ago", truncated to the day.
+ *
+ * These strings are query filters and part of TanStack Query's cache key.
+ * A value derived from a bare `Date.now()` changes on every render, so the
+ * query would re-issue on every render and never finish loading.
+ *
+ * Truncating to UTC midnight makes the value stable for the whole day, which is
+ * far finer than any window measured in days or weeks needs.
+ */
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function daysAgo(days: number, now: number = Date.now()): string {
+  const at = new Date(now - days * DAY_MS);
+  at.setUTCHours(0, 0, 0, 0);
+  return at.toISOString();
+}
+
+/** The 90-day window the review detail and the member page both read. */
+export const NINETY_DAYS = 90;
+
+/**
+ * "2h", "9m", "3d" — the compact age the tables and the feed use.
+ *
+ * Deliberately not `Intl.RelativeTimeFormat`: the artboard's column is 80px and
+ * "3 days ago" does not fit in it, while "3d" is what a person scanning a
+ * hundred rows actually reads. The feed spells it out ("9m ago") by appending
+ * the word, so there is one function and one set of thresholds rather than two
+ * that drift.
+ */
+export function shortAgo(iso: string | undefined, now: number = Date.now()): string {
+  if (iso === undefined) return '—';
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return '—';
+  const seconds = Math.max(0, Math.round((now - then) / 1000));
+  if (seconds < 60) return 'now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}d`;
+  const months = Math.round(days / 30);
+  if (months < 12) return `${months}mo`;
+  return `${Math.round(months / 12)}y`;
+}
+
+/**
+ * The same age as a phrase: "9m ago", "just now", "not seen".
+ *
+ * The feed and the account rows want the word on the end, and two of
+ * `shortAgo`'s answers are not durations — appending "ago" would produce
+ * "now ago" for anything under a minute and "— ago" for an account with no last
+ * seen at all. One function so the thresholds cannot drift; the three sentences
+ * it can make are spelled here rather than at four call sites.
+ */
+export function ago(iso: string | undefined, now: number = Date.now()): string {
+  const short = shortAgo(iso, now);
+  if (short === '—') return 'not seen';
+  if (short === 'now') return 'just now';
+  return `${short} ago`;
+}
+
+/**
+ * "Today", "Yesterday", or "Tuesday 2 September" — the feed's day divider.
+ *
+ * Grouping is done in the client, on the browser's own timezone, because "what
+ * did the community do today" means the reader's today. The server sends
+ * instants and stays out of it.
+ */
+export function dayKey(iso: string, now: number = Date.now()): string {
+  const at = new Date(iso);
+  const today = new Date(now);
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (sameDay(at, today)) return 'Today';
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (sameDay(at, yesterday)) return 'Yesterday';
+  return at.toLocaleDateString('en-GB', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    ...(at.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
+  });
+}

@@ -1,0 +1,111 @@
+[
+  {
+    "id": "U1ALICE",
+    "is_bot": false,
+    "name": "alice",
+    "real_name": "Alice Example",
+    "updated": 1767225600,
+    "is_email_confirmed": true,
+    "profile": {
+      "real_name": "Alice Example",
+      "display_name": "alice",
+      "title": "Staff engineer",
+      "email": "alice@acme.io",
+      "image_512": "https://avatars.slack-edge.com/2026/U1ALICE_512.png",
+      "image_72": "https://avatars.slack-edge.com/2026/U1ALICE_72.png",
+      "fields": null
+    }
+  },
+  {
+    "id": "U2BOB",
+    "is_bot": false,
+    "name": "bob",
+    "real_name": "Bob Builder",
+    "updated": 1767312000,
+    "profile": {
+      "real_name": "Bob Builder",
+      "display_name": "bobb",
+      "email": "bob@builder.dev",
+      "image_512": "https://avatars.slack-edge.com/2026/U2BOB_512.png",
+      "fields": {
+        "Xf0101": { "value": "torvalds", "alt": "" }
+      }
+    }
+  },
+  {
+    "id": "U3CHRIS",
+    "is_bot": false,
+    "name": "chris",
+    "real_name": "Chris Nomail",
+    "updated": 1767398400,
+    "profile": {
+      "real_name": "Chris Nomail",
+      "display_name": "chris",
+      "image_512": "https://avatars.slack-edge.com/2026/U3CHRIS_512.png",
+      "fields": null
+    }
+  },
+  {
+    "id": "U4INFO",
+    "is_bot": false,
+    "name": "info",
+    "real_name": "Acme Info",
+    "updated": 1767484800,
+    "is_email_confirmed": true,
+    "profile": {
+      "real_name": "Acme Info",
+      "display_name": "info",
+      "email": "info@acme.io",
+      "fields": null
+    }
+  },
+  {
+    "id": "U5DANA",
+    "is_bot": false,
+    "name": "dana",
+    "real_name": "Dana Unconfirmed",
+    "updated": 1767571200,
+    "is_email_confirmed": false,
+    "profile": {
+      "real_name": "Dana Unconfirmed",
+      "display_name": "dana",
+      "email": "dana@acme.io",
+      "fields": null
+    }
+  },
+  {
+    "id": "U6EVE",
+    "is_bot": false,
+    "name": "eve",
+    "real_name": "Eve Departed",
+    "deleted": true,
+    "updated": 1767657600,
+    "is_email_confirmed": true,
+    "profile": {
+      "real_name": "Eve Departed",
+      "display_name": "eve",
+      "email": "eve@acme.io",
+      "fields": null
+    }
+  },
+  {
+    "id": "B1BOT",
+    "name": "buildbot",
+    "real_name": "Build Bot",
+    "is_bot": true,
+    "updated": 1767744000,
+    "profile": {
+      "real_name": "Build Bot",
+      "email": "bots@acme.io",
+      "fields": null
+    }
+  },
+  {
+    "id": "USLACKBOT",
+    "is_bot": false,
+    "name": "slackbot",
+    "real_name": "Slackbot",
+    "updated": 1767830400,
+    "profile": { "real_name": "Slackbot", "fields": null }
+  }
+]

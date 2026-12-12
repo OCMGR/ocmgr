@@ -1,0 +1,643 @@
+{
+  "kinds": [
+    "enrichment",
+    "generic",
+    "github",
+    "slack-export",
+    "slack",
+    "csv",
+    "commonroom",
+    "discourse",
+    "vanilla",
+    "bevy",
+    "gainsight-cc",
+    "gradual",
+    "bettermode",
+    "circle",
+    "flarum",
+    "verint",
+    "stackoverflow",
+    "dev",
+    "discord",
+    "luma",
+    "meetup",
+    "bigquery",
+    "segment",
+    "mixpanel",
+    "posthog-analytics",
+    "amplitude",
+    "piece:calendly",
+    "piece:hubspot",
+    "piece:posthog",
+    "piece:reddit",
+    "piece:typeform",
+    "piece:youtube",
+    "piece:zoom",
+    "piece:google-sheets",
+    "piece:postgres",
+    "piece:s3",
+    "piece:salesforce",
+    "piece:snowflake",
+    "fixture-slack",
+    "fixture-slack-2",
+    "fixture-discourse",
+    "fixture-discourse-2",
+    "fixture-github",
+    "fixture-csv"
+  ],
+  "catalogue": {
+    "connectors": [
+      {
+        "webhook": false,
+        "kind": "enrichment",
+        "idScope": "instance",
+        "name": "Enrichment",
+        "category": "enrichment",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Your PDL, Apollo or catalogue-mapped provider MCP.",
+        "credential": "provider key",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": true,
+        "kind": "generic",
+        "idScope": "instance",
+        "name": "Webhooks and push",
+        "category": "data",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Generic JSON webhook or API push from any tool, with an intake log and replay.",
+        "credential": "webhook secret",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": true,
+        "kind": "github",
+        "idScope": "global",
+        "name": "GitHub",
+        "category": "developer",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Organisation members, issues, pull requests, reviews and comments.",
+        "credential": "GitHub App or token",
+        "scheduledWalk": "reconciliation"
+      },
+      {
+        "webhook": false,
+        "kind": "slack-export",
+        "idScope": "global",
+        "name": "Slack export",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Import people and public-channel history from a Slack ZIP.",
+        "credential": "ZIP upload",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": true,
+        "kind": "slack",
+        "idScope": "global",
+        "name": "Slack app",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Member list, channel membership, opt-in history the bot can see, and Tightknit site posts.",
+        "credential": "app or bot token",
+        "scheduledWalk": "incremental"
+      },
+      {
+        "webhook": false,
+        "kind": "csv",
+        "idScope": "instance",
+        "name": "CSV",
+        "category": "data",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "A spreadsheet uploaded from your browser, or a file on the server.",
+        "credential": "CSV file",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "commonroom",
+        "idScope": "instance",
+        "name": "Common Room",
+        "category": "data",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "A reconciled historical migration, with a resumable engine and report.",
+        "credential": "room ID",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": true,
+        "kind": "discourse",
+        "idScope": "instance",
+        "name": "Discourse",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Users, topics, posts and likes, with linked login accounts.",
+        "credential": "admin API key",
+        "scheduledWalk": "reconciliation"
+      },
+      {
+        "webhook": true,
+        "kind": "vanilla",
+        "idScope": "instance",
+        "name": "Higher Logic Vanilla",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Users, discussions and comments.",
+        "credential": "API token",
+        "scheduledWalk": "incremental"
+      },
+      {
+        "webhook": true,
+        "kind": "bevy",
+        "idScope": "instance",
+        "name": "Bevy",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Chapters, events and attendees.",
+        "credential": "HQ admin API key",
+        "scheduledWalk": "reconciliation"
+      },
+      {
+        "webhook": true,
+        "kind": "gainsight-cc",
+        "idScope": "instance",
+        "name": "Gainsight Communities",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Members and activity from Gainsight Customer Communities.",
+        "credential": "API client ID and secret",
+        "scheduledWalk": "incremental"
+      },
+      {
+        "webhook": true,
+        "kind": "gradual",
+        "idScope": "instance",
+        "name": "Gradual",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Members and activity from a Gradual community.",
+        "credential": "client ID and secret",
+        "scheduledWalk": "incremental"
+      },
+      {
+        "webhook": true,
+        "kind": "bettermode",
+        "idScope": "instance",
+        "name": "Bettermode",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Members and posts over GraphQL, with webhooks for live updates.",
+        "credential": "app client ID and secret",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": true,
+        "kind": "circle",
+        "idScope": "instance",
+        "name": "Circle",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Members, spaces and posts through the admin API.",
+        "credential": "Admin API v2 token",
+        "scheduledWalk": "reconciliation"
+      },
+      {
+        "webhook": false,
+        "kind": "flarum",
+        "idScope": "instance",
+        "name": "Flarum",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Users, discussions and posts.",
+        "credential": "API key",
+        "scheduledWalk": "reconciliation"
+      },
+      {
+        "webhook": false,
+        "kind": "verint",
+        "idScope": "instance",
+        "name": "Verint",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Members and content from a Verint community.",
+        "credential": "API key and username",
+        "scheduledWalk": "reconciliation"
+      },
+      {
+        "webhook": false,
+        "kind": "stackoverflow",
+        "idScope": "global",
+        "name": "Stack Overflow",
+        "category": "developer",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Tags: questions, answers and the people who wrote them.",
+        "credential": "none",
+        "scheduledWalk": "incremental"
+      },
+      {
+        "webhook": false,
+        "kind": "dev",
+        "idScope": "global",
+        "name": "DEV",
+        "category": "developer",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "A DEV organisation: articles and their authors.",
+        "credential": "API key",
+        "scheduledWalk": "reconciliation"
+      },
+      {
+        "webhook": false,
+        "kind": "discord",
+        "idScope": "global",
+        "name": "Discord",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Server members, roles and message metadata per channel.",
+        "credential": "bot token",
+        "scheduledWalk": "incremental"
+      },
+      {
+        "webhook": true,
+        "kind": "luma",
+        "idScope": "global",
+        "name": "Luma",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Calendar events, registrations and attendance.",
+        "credential": "calendar API key (Luma Plus)",
+        "scheduledWalk": "incremental"
+      },
+      {
+        "webhook": false,
+        "kind": "meetup",
+        "idScope": "global",
+        "name": "Meetup",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "A group: members, events and RSVPs.",
+        "credential": "OAuth",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "bigquery",
+        "idScope": "instance",
+        "name": "BigQuery",
+        "category": "crm-warehouse",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Writes members, organisations and activity tables for BI.",
+        "credential": "service account JSON",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "segment",
+        "idScope": "instance",
+        "name": "Segment",
+        "category": "analytics",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Community events and user properties in product analytics.",
+        "credential": "source write key and Public API token",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "mixpanel",
+        "idScope": "instance",
+        "name": "Mixpanel",
+        "category": "analytics",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Community events and user properties in product analytics.",
+        "credential": "project token and GDPR OAuth token",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "posthog-analytics",
+        "idScope": "instance",
+        "name": "PostHog Analytics",
+        "category": "analytics",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Community events and user properties in product analytics.",
+        "credential": "project API key and personal API key",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "amplitude",
+        "idScope": "instance",
+        "name": "Amplitude",
+        "category": "analytics",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Community events and user properties in product analytics.",
+        "credential": "project API key and secret key",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": true,
+        "kind": "piece:calendly",
+        "idScope": "instance",
+        "name": "Calendly",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Bookings and cancellations, joined to one event per scheduled event.",
+        "credential": "OAuth or personal token",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": true,
+        "kind": "piece:hubspot",
+        "idScope": "instance",
+        "name": "HubSpot",
+        "category": "crm-warehouse",
+        "direction": "both",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Contacts and companies through a reviewed piece mapping.",
+        "credential": "OAuth",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "piece:posthog",
+        "idScope": "instance",
+        "name": "PostHog",
+        "category": "data",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Person profiles and events, polled.",
+        "credential": "Datum OAuth (HTTPS) or personal API key",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "piece:reddit",
+        "idScope": "global",
+        "name": "Reddit",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Posts and comments in named subreddits.",
+        "credential": "OAuth",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": true,
+        "kind": "piece:typeform",
+        "idScope": "instance",
+        "name": "Typeform",
+        "category": "data",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "One activity per form response; no answer text is stored.",
+        "credential": "OAuth",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "piece:youtube",
+        "idScope": "global",
+        "name": "YouTube",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Comments and replies on your channel’s videos.",
+        "credential": "OAuth",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "piece:zoom",
+        "idScope": "instance",
+        "name": "Zoom",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Webinars or Zoom Events: ticket holders and session attendance.",
+        "credential": "OAuth",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "piece:google-sheets",
+        "idScope": "instance",
+        "name": "Google Sheets",
+        "category": "crm-warehouse",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Writes members and organisations into a spreadsheet, keyed on our id.",
+        "credential": "OAuth",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "piece:postgres",
+        "idScope": "instance",
+        "name": "Postgres",
+        "category": "crm-warehouse",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Writes the graph into your own Postgres.",
+        "credential": "URL",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "piece:s3",
+        "idScope": "instance",
+        "name": "S3",
+        "category": "crm-warehouse",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Writes member records as objects.",
+        "credential": "key ID",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "piece:salesforce",
+        "idScope": "instance",
+        "name": "Salesforce",
+        "category": "crm-warehouse",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Writes members into Salesforce, keyed on the member id.",
+        "credential": "OAuth",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "piece:snowflake",
+        "idScope": "instance",
+        "name": "Snowflake",
+        "category": "crm-warehouse",
+        "direction": "sink",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Writes the graph into a Snowflake table.",
+        "credential": "programmatic access token",
+        "scheduledWalk": null
+      }
+    ]
+  },
+  "fallback": {
+    "enrichment": "enrichment",
+    "generic": "generic",
+    "github": "github",
+    "slack": "slack-export",
+    "csv": "csv",
+    "discourse": "discourse",
+    "vanilla": "vanilla",
+    "bevy": "bevy",
+    "gainsight-cc": "gainsight-cc",
+    "gradual": "gradual",
+    "bettermode": "bettermode",
+    "circle": "circle",
+    "flarum": "flarum",
+    "verint": "verint",
+    "stackoverflow": "stackoverflow",
+    "dev": "dev",
+    "discord": "discord",
+    "meetup": "meetup",
+    "luma": "luma"
+  }
+}

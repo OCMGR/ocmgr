@@ -1,0 +1,291 @@
+import { useQueries } from '@tanstack/react-query';
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { useState } from 'react';
+import type { Member } from '../../api/client.js';
+import { api, unwrap } from '../../api/client.js';
+import { type SourceKind, useActivityFeed, useDeliveriesFor } from '../../api/queries.js';
+import { docsUrl } from '../../lib/docs.js';
+import { safeHref } from '../../lib/href.js';
+import { sourceName } from '../../lib/language.js';
+import { ViaTag } from '../../ui/LinkVia.js';
+import { cx } from '../../ui/primitives.js';
+import { usePhone } from '../../ui/Shell.js';
+import { Tooltip } from '../../ui/Tooltip.js';
+import { eventVerb } from '../Activity.js';
+import { Glance } from './glance.js';
+import { LinkClicks } from './link-clicks.js';
+import { AddActivity } from './manual-activity.js';
+import { Retry, Skeleton, SourceGlyph, textAction } from './parts.js';
+
+// Compact labels for the fixed member-history lane; the full feed keeps its sentences.
+const HISTORY_VERBS: Record<string, string> = {
+  message: 'Posted',
+  thread_reply: 'Replied',
+  topic: 'Posted topic',
+  topic_created: 'Posted topic',
+  post: 'Posted topic',
+  post_created: 'Posted topic',
+  pull_request: 'Opened PR',
+  pr: 'Opened PR',
+  issue: 'Opened issue',
+  comment: 'Commented',
+  comment_created: 'Commented',
+  review: 'Reviewed PR',
+  commit: 'Committed',
+  star: 'Starred',
+  starred: 'Starred',
+  fork: 'Forked',
+  like: 'Liked',
+  discussion: 'Discussed',
+  discussion_created: 'Discussed',
+  thread_created: 'Started thread',
+  question: 'Asked',
+  answer: 'Answered',
+  article: 'Published',
+};
+export const shortDate = (value: string) =>
+  new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+export const monthYear = (value: string) =>
+  new Date(value).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+/**
+ * Rows per page of history. Twenty-five fills the column beside the context
+ * rail on an ordinary profile.
+ */
+const HISTORY_PAGE = 25;
+export function Contributions({ member }: { member: Member }) {
+  const phone = usePhone();
+  const navigate = useNavigate();
+  const rawSource = useRouterState({ select: (s) => s.location.search.source });
+  const source = member.identities.some((i) => i.source === rawSource)
+    ? (rawSource as SourceKind)
+    : undefined;
+  const query = useActivityFeed({ memberId: member.memberId, source });
+  const [visible, setVisible] = useState(HISTORY_PAGE);
+  const events = query.data?.pages.flatMap((p) => p.events) ?? [];
+  const shown = events.slice(0, visible);
+  const deliveries = useDeliveriesFor(shown.map((e) => e.id));
+  const groups = new Map<string, typeof shown>();
+  for (const event of shown) {
+    const month = new Date(event.occurredAt).toISOString().slice(0, 7);
+    groups.set(month, [...(groups.get(month) ?? []), event]);
+  }
+  const sourceKinds = [...new Set(member.identities.map((i) => i.source))];
+  const counts = useQueries({
+    queries: sourceKinds.map((source) => ({
+      queryKey: ['activity-feed', 'member-source-total', member.memberId, source],
+      queryFn: async ({ signal }: { signal: AbortSignal }) =>
+        unwrap(
+          await api.GET('/v1/activity', {
+            signal,
+            params: { query: { member_id: member.memberId, source, include: 'totals', limit: 1 } },
+          }),
+        ),
+    })),
+  });
+  const sources = sourceKinds.filter((_, index) => (counts[index]?.data?.total ?? 0) > 0);
+  const countFor = (source: string) =>
+    counts[sourceKinds.indexOf(source as SourceKind)]?.data?.total;
+  const more = events.length > visible || query.hasNextPage;
+  return (
+    <section className="flex min-w-0 flex-col gap-6" aria-label="Contribution history">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-baseline gap-3">
+          <h2 className="text-section-m font-semibold md:text-section">
+            <Tooltip
+              content="Titles and places only. Message text is never stored."
+              docsHref={docsUrl('activity')}
+            >
+              <span>{phone ? 'Recent activity' : 'History'}</span>
+            </Tooltip>
+          </h2>
+          <span className="text-fine text-muted">
+            {member.activityCount.toLocaleString('en-GB')} contributions
+          </span>
+        </div>
+        {member.activityCount > 0 && (
+          <fieldset
+            className="m-0 hidden flex-wrap gap-0.5 rounded-panel border-0 bg-wash p-0.5 md:flex"
+            aria-label="History sources"
+          >
+            {[undefined, ...sources].map((s) => (
+              <button
+                key={s ?? 'all'}
+                type="button"
+                aria-pressed={source === s}
+                className={cx(
+                  'pressable rounded-control px-2.5 py-1.5 text-base',
+                  source === s
+                    ? 'raised bg-raised font-semibold text-ink'
+                    : 'text-muted hover:text-ink',
+                )}
+                onClick={() => {
+                  setVisible(HISTORY_PAGE);
+                  void navigate({
+                    from: '/members/$id',
+                    to: '/members/$id',
+                    params: { id: member.memberId },
+                    search: (old) => ({ ...old, source: s }),
+                  });
+                }}
+              >
+                {s ? sourceName(s) : 'All'}
+                {s && ' '}
+                {s && (
+                  <span className="ml-0.5 text-fine font-normal text-muted tabular-nums">
+                    {countFor(s)?.toLocaleString('en-GB') ?? '—'}
+                  </span>
+                )}
+              </button>
+            ))}
+          </fieldset>
+        )}
+      </div>
+      <div className="hidden flex-wrap items-start gap-3 md:flex">
+        <AddActivity memberId={member.memberId} />
+        <Link
+          to="/members/$id"
+          params={{ id: member.memberId }}
+          search={(old) => ({ ...old, tab: 'activity' })}
+          className={cx(textAction, 'py-2')}
+        >
+          Activity filters
+        </Link>
+      </div>
+      <div className="hidden md:contents">
+        <Glance member={member} latest={events[0]?.occurredAt} />
+      </div>
+      {query.isPending && <Skeleton />}
+      {query.isError && !query.isFetchNextPageError && (
+        <Retry onRetry={() => void query.refetch()}>Couldn't load history.</Retry>
+      )}
+      {!query.isPending && !query.isError && events.length === 0 && (
+        <p className="text-base text-muted">
+          {source ? `No ${sourceName(source)} contributions.` : 'No contributions recorded.'}
+        </p>
+      )}
+      {[...groups].map(([month, rows]) => (
+        <section key={month} className="flex flex-col gap-2">
+          <h3 className="hidden items-baseline gap-2 pt-1 md:flex">
+            <span className="text-base font-semibold text-ink">
+              {new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-GB', {
+                month: 'long',
+                year: 'numeric',
+                timeZone: 'UTC',
+              })}
+            </span>
+            <span className="text-fine text-muted">· {rows.length}</span>
+          </h3>
+          {rows.map((event) => {
+            const href = safeHref(event.url ?? event.ref);
+            const title =
+              event.title ||
+              (/reply|comment|answer/.test(event.type) ? 'In a thread' : 'Untitled thread');
+            const sent = deliveries.data.deliveries.filter(
+              (d) => d.activityId === event.id && d.status === 'sent',
+            );
+            const place = safeHref(event.ref)
+              ? sourceName(event.source)
+              : [sourceName(event.source), event.ref].filter(Boolean).join(' · ');
+            return (
+              <div
+                key={event.id}
+                className={cx(
+                  !events.slice(0, 3).includes(event) && 'max-md:hidden',
+                  'daily-contribution grid min-h-12 grid-cols-[24px_minmax(0,1fr)_52px] items-center gap-2 border-b border-rule py-2 text-cell md:min-h-9 md:grid-cols-[18px_112px_minmax(0,1fr)_minmax(80px,150px)_52px] md:items-start md:gap-3 md:max-xl:grid-cols-[18px_112px_minmax(0,1fr)_52px]',
+                )}
+              >
+                <SourceGlyph phoneCode source={event.source} />
+                <Tooltip content={eventVerb(event.type)} docsHref={docsUrl('activity')} mark="none">
+                  <span className="hidden truncate text-muted md:block">
+                    {HISTORY_VERBS[event.type] ?? eventVerb(event.type)}
+                  </span>
+                </Tooltip>
+                <div className="min-w-0">
+                  <span
+                    className={cx(
+                      'block truncate text-row',
+                      event.title ? 'text-ink' : 'text-muted',
+                    )}
+                    title={event.title ?? undefined}
+                  >
+                    {href ? (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:text-accent-text hover:underline"
+                      >
+                        {title}
+                      </a>
+                    ) : (
+                      title
+                    )}
+                  </span>
+                  {event.attribution && (
+                    <div className="mt-1">
+                      <ViaTag via={event.attribution} />
+                    </div>
+                  )}
+                  {sent.map((d) => (
+                    <div key={d.id} className="mt-1">
+                      <Tooltip
+                        content="A routing rule posted this to Slack."
+                        docsHref={docsUrl('routing', 'see-what-it-delivered')}
+                      >
+                        <a
+                          href={`/settings?section=routing&member=${member.memberId}`}
+                          className="rounded-chip bg-wash px-1.5 py-0.5 text-fine"
+                        >
+                          Routed → {d.destinationName ?? d.ruleName}
+                          {d.postedAt ? ` · ${shortDate(d.postedAt)}` : ''}
+                        </a>
+                      </Tooltip>
+                    </div>
+                  ))}
+                </div>
+                <span className="truncate text-muted max-xl:hidden" title={place}>
+                  {place}
+                </span>
+                <time
+                  className="text-right font-mono text-fine text-muted"
+                  dateTime={event.occurredAt}
+                >
+                  {shortDate(event.occurredAt)}
+                </time>
+              </div>
+            );
+          })}
+        </section>
+      ))}
+      {more && (
+        <button
+          type="button"
+          disabled={query.isFetchingNextPage}
+          className={`${textAction} hidden self-start disabled:opacity-45 md:block`}
+          onClick={async () => {
+            if (visible >= events.length) {
+              const result = await query.fetchNextPage();
+              if (result.isError) return;
+            }
+            setVisible((n) => n + HISTORY_PAGE);
+          }}
+        >
+          {query.isFetchingNextPage
+            ? 'Loading…'
+            : query.isFetchNextPageError
+              ? "Couldn't load. Retry"
+              : `Show ${Math.min(HISTORY_PAGE, Math.max(1, (query.data?.pages[0]?.total ?? member.activityCount) - shown.length))} earlier${member.firstSeen ? `, back to ${monthYear(member.firstSeen)}` : ''} →`}
+        </button>
+      )}
+      <Link
+        to="/members/$id"
+        params={{ id: member.memberId }}
+        search={(old) => ({ ...old, tab: 'activity' })}
+        className="text-base text-accent-text md:hidden"
+      >
+        All {member.activityCount.toLocaleString('en-GB')} contributions
+      </Link>
+      <LinkClicks memberId={member.memberId} />
+    </section>
+  );
+}

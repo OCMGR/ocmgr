@@ -1,0 +1,258 @@
+# Google Sheets: one row per derived organisation, in its own tab of the same
+# spreadsheet, keyed on our organisation id in column A (ADR 0031's
+# organisation amendment).
+#
+# The same package, the same connection and the same host composition as
+# `google-sheets.yaml`, whose header carries the pin, the licence review and the
+# connection's setup: one connection kind per package. The tab is
+# the connection's `organisations_sheet` (default ocmgr_organisations).
+#
+# An organisation is never erased or merged; when one stops being derived,
+# `dissolve` writes the community headcount as 0 and `dissolved` as true and
+# keeps the row and its id, so a reader can tell a company that went quiet from
+# one that never arrived. A company's name is not personal, but a one-person
+# organisation's may be (a vanity domain), so its dissolution also nulls
+# `organisation_key`, `name`, `domain` and `github_login` when it had at most
+# one person in the community when last sent (ADR 0031's second 2026-10-27
+# amendment).
+id: google-sheets-organisations
+version: 1
+subject: organisation
+title: Google Sheets organisations tab
+description: >-
+  One row per derived organisation in a Google Sheets tab, keyed on the
+  organisation id in column A. A dissolution keeps the row and zeroes the
+  community headcount.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-google-sheets'
+  version: 0.17.0
+  lockfile: sinks/google-sheets.lock.json
+  kind: warehouse
+  key_property: organisation_id
+  topics:
+    - organisation.created
+    - organisation.updated
+    - organisation.dissolved
+
+  key_property_hint: >-
+    The tab must exist and be empty, or carry exactly this mapping's header row
+    (organisation_id first). On a spreadsheet ocmgr created, add an empty tab
+    named as the connection's organisations_sheet (default ocmgr_organisations)
+    and run `ocmgr sink verify <sink>` again; Datum writes the header.
+
+  # As `google-sheets.yaml`: with no spreadsheet_id yet, verify creates one.
+  provision:
+    config_key: spreadsheet_id
+    action:
+      action: custom_api_call
+      transport: sheet
+      path: /spreadsheets
+      body:
+        op: provision
+        title: Datum community
+  legacy_scopes:
+    - https://www.googleapis.com/auth/spreadsheets
+
+  key_property_check:
+    action: custom_api_call
+    transport: sheet
+    path: /values
+    body:
+      op: check
+  key_property_create:
+    action: custom_api_call
+    transport: sheet
+    path: /values
+    body:
+      op: create
+
+  actions:
+    upsert:
+      action: custom_api_call
+      transport: sheet
+      path: /values
+      body:
+        op: upsert
+        key: '{key}'
+        row: '{fields}'
+    dissolve:
+      action: custom_api_call
+      transport: sheet
+      path: /values
+      body:
+        op: dissolve
+        key: '{key}'
+        row: '{fields}'
+
+fields:
+  - from: /organisation_id
+    to: organisation_id
+    when: always
+    note: Column A. Our id, and the only thing a row is found by.
+  - from: /key
+    to: organisation_key
+    note: '`domain:acme.io` or `github:acme`; stable across rebuilds.'
+  - from: /kind
+    to: kind
+  - from: /name
+    to: name
+  - from: /domain
+    to: domain
+  - from: /github_login
+    to: github_login
+  - from: /employees
+    to: employees
+    note: BYO enrichment only. NULL means nobody has told us, never zero.
+  - from: /members
+    to: members
+    when: always
+    note: People in this community who work there, not a headcount.
+  - from: /activity_90d
+    to: activity_90d
+  - from: /first_seen
+    to: first_seen
+  - from: /last_seen
+    to: last_seen
+  - from: /tags
+    to: tags
+    join: ','
+    when: always
+
+
+samples:
+  - name: an organisation derived from a corporate domain
+    action: upsert
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+      key: domain:acme.io
+      kind: email_domain
+      name: Acme
+      domain: acme.io
+      employees: 400
+      members: 14
+      activity_90d: 320
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      tags: [customer]
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        organisation_key: domain:acme.io
+        kind: email_domain
+        name: Acme
+        domain: acme.io
+        employees: 400
+        members: 14
+        activity_90d: 320
+        first_seen: '2025-02-01T09:00:00.000Z'
+        last_seen: '2026-09-01T09:00:00.000Z'
+        tags: customer
+      absent: [github_login]
+
+  # Nothing about a company is personal, so the gate has nothing to withhold and
+  # the same subject writes the same row with the workspace flag either way.
+  # That is the claim; this is where it is checked rather than asserted.
+  - name: the same organisation with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+      key: domain:acme.io
+      kind: email_domain
+      name: Acme
+      domain: acme.io
+      employees: 400
+      members: 14
+      activity_90d: 320
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      tags: [customer]
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        organisation_key: domain:acme.io
+        kind: email_domain
+        name: Acme
+        domain: acme.io
+        employees: 400
+        members: 14
+        activity_90d: 320
+        first_seen: '2025-02-01T09:00:00.000Z'
+        last_seen: '2026-09-01T09:00:00.000Z'
+        tags: customer
+      absent: [github_login]
+
+  - name: a GitHub organisation nobody has enriched
+    action: upsert
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a2
+      key: github:acme-labs
+      kind: github_org
+      name: acme-labs
+      github_login: acme-labs
+      members: 1
+      tags: []
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a2
+        organisation_key: github:acme-labs
+        kind: github_org
+        name: acme-labs
+        github_login: acme-labs
+        members: 1
+        tags: ''
+      absent: [domain, employees, activity_90d, first_seen, last_seen]
+
+  # The row keeps its key and loses its headcount. The `dissolved` boolean the
+  # engine stamps beside this is what a reader acts on.
+  - name: an organisation that stopped being derived
+    action: dissolve
+    personal_data: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        members: 0
+      absent:
+        - organisation_key
+        - kind
+        - name
+        - domain
+        - github_login
+        - employees
+        - activity_90d
+        - first_seen
+        - last_seen
+        - tags
+
+  # The same dissolution for an organisation that had at most one person in the
+  # community when it was last sent (ADR 0031's second 2026-10-27 amendment). A
+  # vanity domain makes "Ada Lovelace" an organisation, and this is what follows
+  # her erasure, so the four columns that can name her are nulled with it. The
+  # row keeps its id, as every dissolution's does.
+  - name: a one-person organisation that stopped being derived
+    action: dissolve
+    personal_data: true
+    personal_organisation: true
+    subject:
+      organisation_id: 018f0000-0000-7000-8000-0000000000a1
+    expect:
+      properties:
+        organisation_id: 018f0000-0000-7000-8000-0000000000a1
+        organisation_key: null
+        name: null
+        domain: null
+        github_login: null
+        members: 0
+      absent:
+        - kind
+        - employees
+        - activity_90d
+        - first_seen
+        - last_seen
+        - tags

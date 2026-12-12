@@ -1,0 +1,266 @@
+# BigQuery warehouse (ADR 0031, PR 3). Reviewed host adapter; no SDK/piece credentials.
+# Stable subject keys; erasure/dissolution writes tombstones, merges never rewrite keys.
+# The npm registry was unavailable for pin/lock review; adapter metadata replaces a piece pin.
+id: bigquery
+version: 1
+title: BigQuery members table
+description: Writes graph rows into BigQuery using a reviewed REST MERGE adapter.
+docs: docs/sinks.md
+sink:
+  adapter: bigquery
+  version: 1.0.0
+  kind: warehouse
+  key_property: member_id
+  setup:
+    auth:
+      kind: secret
+    inputs:
+      - name: serviceAccountJson
+        kind: secret
+        required: true
+        label: Service account JSON (vault only)
+      - name: projectId
+        kind: string
+        required: true
+        label: projectId
+      - name: dataset
+        kind: string
+        required: true
+        label: dataset
+      - name: location
+        kind: string
+        required: false
+        label: location
+      - name: table
+        kind: string
+        required: false
+        label: table
+      - name: organisations_table
+        kind: string
+        required: false
+        label: organisations_table
+      - name: activities_table
+        kind: string
+        required: false
+        label: activities_table
+    humanSteps:
+      - human_url: https://console.cloud.google.com/iam-admin/serviceaccounts
+        what_to_say: Use a service account with roles/bigquery.dataEditor on the dataset
+          and roles/bigquery.jobUser on the project. Store its JSON key in the
+          vault.
+    verify:
+      description: Check the mapped table schema, creating a missing table. Refuse
+        schema differences without altering the table. Requires
+        roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on
+        the project.
+  key_property_hint: Check the mapped table schema, creating a missing table.
+    Refuse schema differences without altering the table. Requires
+    roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on the
+    project.
+  key_property_check:
+    action: bigquery
+    path: /verify
+    transport: http
+  actions:
+    upsert:
+      action: bigquery
+      path: /
+      body: "{fields}"
+      transport: http
+    redact:
+      action: bigquery
+      path: /
+      body: "{fields}"
+      transport: http
+fields:
+  - from: /member_id
+    to: member_id
+    when: always
+    note: The ON CONFLICT target, and the only column a row cannot be written
+      without.
+  - from: /name
+    to: name
+  - from: /handle
+    to: handle
+  - from: /company
+    to: company
+  - from: /title
+    to: title
+  - from: /location
+    to: location
+  - from: /location_city
+    to: location_city
+  - from: /location_country
+    to: location_country
+  - from: /primary_email
+    to: email
+    note: Personal data; absent unless the workspace has turned it on.
+  - from: /profile_url
+    to: profile_url
+    note: Personal data.
+  - from: /tags
+    to: tags
+    join: ","
+    when: always
+  - from: /segments
+    to: segments
+    join: ","
+    when: always
+  - from: /sources
+    to: sources
+    join: ","
+    when: always
+  - from: /first_seen
+    to: first_seen
+  - from: /last_seen
+    to: last_seen
+  - from: /activity_90d
+    to: activity_90d
+  - from: /organisation_name
+    to: organisation_name
+  - from: /organisation_domain
+    to: organisation_domain
+  - from: /organisation_github
+    to: organisation_github
+samples:
+  - name: a champion, with personal data allowed
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      company: Acme
+      title: Engineer
+      location: London, United Kingdom
+      location_city: London
+      location_country: United Kingdom
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags:
+        - champion
+        - speaker
+      segments:
+        - Champions
+      sources:
+        - github
+        - slack
+      first_seen: 2025-02-01T09:00:00.000Z
+      last_seen: 2026-09-01T09:00:00.000Z
+      activity_90d: 42
+      organisation_name: Acme
+      organisation_domain: acme.io
+      organisation_github: acme
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        company: Acme
+        title: Engineer
+        location: London, United Kingdom
+        location_city: London
+        location_country: United Kingdom
+        email: ada@acme.io
+        profile_url: https://github.com/ada
+        tags: champion,speaker
+        segments: Champions
+        sources: github,slack
+        first_seen: 2025-02-01T09:00:00.000Z
+        last_seen: 2026-09-01T09:00:00.000Z
+        activity_90d: 42
+        organisation_name: Acme
+        organisation_domain: acme.io
+        organisation_github: acme
+  - name: the same person with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags:
+        - champion
+      segments:
+        - Champions
+      sources:
+        - github
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        handle: ada
+        tags: champion
+        segments: Champions
+        sources: github
+      absent:
+        - email
+        - profile_url
+  - name: somebody who has just entered a segment
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+      name: Grace Hopper
+      tags: []
+      segments:
+        - Champions
+        - Speakers
+      sources:
+        - discourse
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000011
+        name: Grace Hopper
+        tags: ""
+        segments: Champions,Speakers
+        sources: discourse
+  - name: an erasure, which leaves a tombstone row
+    action: redact
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: null
+        handle: null
+        company: null
+        title: null
+        location: null
+        location_city: null
+        location_country: null
+        email: null
+        profile_url: null
+        tags: null
+        segments: null
+        sources: null
+        first_seen: null
+        last_seen: null
+        activity_90d: null
+        organisation_name: null
+        organisation_domain: null
+        organisation_github: null
+  - name: the survivor of a merge
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      tags:
+        - champion
+      segments: []
+      sources:
+        - github
+        - slack
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000010
+        name: Ada Lovelace
+        tags: champion
+        segments: ""
+        sources: github,slack

@@ -1,0 +1,81 @@
+{
+  "12": {
+    "id": 12,
+    "username": "ada",
+    "name": "Ada Lovelace",
+    "active": true,
+    "staged": false,
+    "moderator": true,
+    "trust_level": 3,
+    "created_at": "2024-02-03T10:15:00.000Z",
+    "external_ids": {
+      "github": "9876543",
+      "google_oauth2": "104857382910473829105"
+    },
+    "user_fields": {
+      "1": "torvalds",
+      "2": "she/her"
+    },
+    "groups": [{ "id": 10, "name": "trust_level_3" }]
+  },
+  "13": {
+    "id": 13,
+    "username": "grace",
+    "name": "Grace Hopper",
+    "active": false,
+    "staged": false,
+    "trust_level": 1,
+    "created_at": "2024-03-04T11:20:00.000Z",
+    "external_ids": {},
+    "associated_accounts": [
+      { "name": "github", "description": "gracehopper" },
+      { "name": "google_oauth2", "description": "grace.hopper@gmail.com" }
+    ],
+    "single_sign_on_record": {
+      "external_id": "EMP-4471",
+      "external_username": "ghopper",
+      "external_name": "Grace B. Hopper",
+      "external_email": "g.hopper@corp.example"
+    }
+  },
+  "14": {
+    "id": 14,
+    "username": "support_team",
+    "name": "Support",
+    "active": true,
+    "staged": false,
+    "trust_level": 2,
+    "created_at": "2024-04-05T12:25:00.000Z",
+    "external_ids": {}
+  },
+  "16": {
+    "id": 16,
+    "username": "banned",
+    "name": "Banned Person",
+    "active": true,
+    "staged": false,
+    "trust_level": 0,
+    "created_at": "2024-06-07T14:35:00.000Z",
+    "external_ids": {}
+  },
+  "15": {
+    "id": 15,
+    "username": "mailer_9f21",
+    "active": true,
+    "staged": true,
+    "trust_level": 0,
+    "created_at": "2024-05-06T13:30:00.000Z",
+    "external_ids": {}
+  },
+  "1": {
+    "id": 1,
+    "username": "system",
+    "name": "system",
+    "active": true,
+    "staged": false,
+    "admin": true,
+    "trust_level": 4,
+    "created_at": "2024-01-01T09:00:00.000Z",
+    "external_ids": {}
+  }
+}

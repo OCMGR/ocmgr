@@ -1,0 +1,173 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { expect, it } from 'vitest';
+import { mountAt } from './render.js';
+import { server } from './server.js';
+
+it('shows notes as text and retries a failed save with the same request ID', async () => {
+  const bodies: { requestId: string; body: string }[] = [];
+  const note = {
+    id: 'note-1',
+    targetType: 'member',
+    targetId: 'mem-1',
+    body: '<script>not markup</script>',
+    createdAt: '2026-09-11T09:00:00.000Z',
+    redactedAt: null,
+    createdBy: { type: 'api_key', id: 'zapier' },
+  };
+  server.use(
+    http.get('/v1/notes', () => HttpResponse.json({ notes: [note] })),
+    http.post('/v1/notes', async ({ request }) => {
+      bodies.push((await request.json()) as (typeof bodies)[number]);
+      return bodies.length === 1
+        ? HttpResponse.json({ error: { code: 'DATABASE', message: 'Try again' } }, { status: 503 })
+        : HttpResponse.json(note, { status: 201 });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  expect(await screen.findByText('<script>not markup</script>')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Add note' }));
+  await user.type(screen.getByLabelText('Add a note'), 'Met at the meetup');
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  expect(await screen.findByText('Try again')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  await waitFor(() => expect(bodies).toHaveLength(2));
+  expect(bodies[0]?.requestId).toBe(bodies[1]?.requestId);
+  await waitFor(() => expect(screen.queryByLabelText('Add a note')).toBeNull());
+});
+
+it('shows actions only to the author and edits inline before confirming deletion', async () => {
+  let own = {
+    id: 'own',
+    targetType: 'member',
+    targetId: 'mem-1',
+    body: 'Original',
+    createdAt: '2026-09-11T09:00:00.000Z',
+    editedAt: null as string | null,
+    redactedAt: null,
+    createdBy: { type: 'user', id: 'user-1' },
+  };
+  let deleted = false;
+  const others = [
+    { ...own, id: 'other', body: 'Someone else', createdBy: { type: 'user', id: 'user-2' } },
+    { ...own, id: 'key', body: 'Integration note', createdBy: { type: 'api', id: 'user-1' } },
+  ];
+  server.use(
+    http.get('/v1/notes', () =>
+      HttpResponse.json({ notes: [...(deleted ? [] : [own]), ...others] }),
+    ),
+    http.patch('/v1/notes/own', async ({ request }) => {
+      own = {
+        ...own,
+        ...((await request.json()) as { body: string }),
+        editedAt: new Date().toISOString(),
+      };
+      return HttpResponse.json(own);
+    }),
+    http.delete('/v1/notes/own', () => {
+      deleted = true;
+      return HttpResponse.json({ note_id: 'own', deleted: true });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await screen.findByText('Original');
+  const card = screen.getByText('Original').closest('article') as HTMLElement;
+  expect(within(card).getByRole('button', { name: 'Edit' })).toBeVisible();
+  for (const text of ['Someone else', 'Integration note']) {
+    expect(
+      within(screen.getByText(text).closest('article') as HTMLElement).queryByRole('button', {
+        name: 'Edit',
+      }),
+    ).toBeNull();
+    expect(
+      within(screen.getByText(text).closest('article') as HTMLElement).queryByRole('button', {
+        name: 'Delete',
+      }),
+    ).toBeNull();
+  }
+  expect(screen.getByRole('button', { name: 'Add note' })).toHaveClass('bg-accent');
+  await user.click(within(card).getByRole('button', { name: 'Edit' }));
+  await user.clear(screen.getByLabelText('Edit note'));
+  await user.type(screen.getByLabelText('Edit note'), 'Updated');
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  expect(await screen.findByText('Updated')).toBeVisible();
+  expect(within(card).getByText('· edited')).toBeVisible();
+  await user.click(within(card).getByRole('button', { name: 'Delete' }));
+  expect(deleted).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Delete note' }));
+  await waitFor(() => expect(screen.queryByText('Updated')).toBeNull());
+  expect(screen.getByText('Someone else')).toBeVisible();
+});
+
+it('keeps the submitted edit stable until its pending save finishes', async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let own = {
+    id: 'own',
+    targetType: 'member',
+    targetId: 'mem-1',
+    body: 'Original',
+    createdAt: '2026-09-11T09:00:00.000Z',
+    redactedAt: null,
+    createdBy: { type: 'user', id: 'user-1' },
+  };
+  let received = false;
+  server.use(
+    http.get('/v1/notes', () => HttpResponse.json({ notes: [own] })),
+    http.patch('/v1/notes/own', async ({ request }) => {
+      const body = (await request.json()) as { body: string };
+      received = true;
+      await pending;
+      own = { ...own, ...body };
+      return HttpResponse.json(own);
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await screen.findByText('Original');
+  await user.click(screen.getByRole('button', { name: 'Edit' }));
+  await user.clear(screen.getByLabelText('Edit note'));
+  await user.type(screen.getByLabelText('Edit note'), 'Submitted');
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  await waitFor(() => expect(received).toBe(true));
+  await user.type(screen.getByLabelText('Edit note'), ' correction');
+  expect(screen.getByLabelText('Edit note')).toHaveValue('Submitted');
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByLabelText('Edit note')).toBeVisible();
+  release();
+  await screen.findByText('Submitted');
+  expect(screen.queryByLabelText('Edit note')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Edit' }));
+  await user.type(screen.getByLabelText('Edit note'), ' correction');
+  expect(screen.getByLabelText('Edit note')).toHaveValue('Submitted correction');
+});
+
+it('does not accept and then discard a mention while adding a note', async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let received = false;
+  server.use(
+    http.get('/v1/notes', () => HttpResponse.json({ notes: [] })),
+    http.post('/v1/notes', async ({ request }) => {
+      const body = await request.json();
+      received = true;
+      await pending;
+      return HttpResponse.json({ id: 'new', ...(body as object) }, { status: 201 });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await screen.findByLabelText('Add a note');
+  await user.type(screen.getByLabelText('Add a note'), 'Submitted');
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  await waitFor(() => expect(received).toBe(true));
+  await user.selectOptions(screen.getByLabelText('Mention a teammate'), 'user-2');
+  expect(screen.getByLabelText('Add a note')).toHaveValue('Submitted');
+  release();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add note' })).toBeVisible());
+  expect(screen.getByLabelText('Add a note')).toHaveValue('');
+  await user.selectOptions(screen.getByLabelText('Mention a teammate'), 'user-2');
+  expect(screen.getByLabelText('Add a note')).toHaveValue('@Grace Hopper ');
+});

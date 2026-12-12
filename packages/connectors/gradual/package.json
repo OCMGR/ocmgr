@@ -1,0 +1,28 @@
+{
+  "name": "@ocmgr/connector-gradual",
+  "version": "0.0.0",
+  "description": "gradual native community connector.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/egress": "workspace:*",
+    "zod": "4.6.6"
+  }
+}

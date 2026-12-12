@@ -1,0 +1,5 @@
+{
+  "C0GENERAL": ["U1ALICE", "U2BOB", "U3CHRIS", "USLACKBOT"],
+  "C0RANDOM": ["U1ALICE", "U4INFO"],
+  "C0OLD": ["U6EVE"]
+}

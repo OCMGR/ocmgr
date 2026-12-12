@@ -1,0 +1,38 @@
+[
+  {
+    "id": "C0GENERAL",
+    "name": "general",
+    "is_channel": true,
+    "is_private": false,
+    "is_archived": false,
+    "is_member": true,
+    "num_members": 4
+  },
+  {
+    "id": "C0RANDOM",
+    "name": "random",
+    "is_channel": true,
+    "is_private": false,
+    "is_archived": false,
+    "is_member": false,
+    "num_members": 2
+  },
+  {
+    "id": "C0OLD",
+    "name": "archive-2024",
+    "is_channel": true,
+    "is_private": false,
+    "is_archived": true,
+    "is_member": false,
+    "num_members": 1
+  },
+  {
+    "id": "G0SECRET",
+    "name": "founders",
+    "is_channel": true,
+    "is_private": true,
+    "is_archived": false,
+    "is_member": false,
+    "num_members": 3
+  }
+]

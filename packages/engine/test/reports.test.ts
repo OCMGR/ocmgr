@@ -1,0 +1,237 @@
+import { randomUUID } from 'node:crypto';
+import { schema } from '@ocmgr/db';
+import { eq, sql } from 'drizzle-orm';
+import sharp from 'sharp';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import {
+  createReport,
+  deleteReport,
+  getReport,
+  listReports,
+  runReport,
+  updateReport,
+} from '../src/analytics-reports.js';
+import { DEFAULT_REPORTS, initializeWorkspace } from '../src/default-reports.js';
+import { classifyError } from '../src/errors.js';
+
+const chart = {
+  data: { name: 'rows' },
+  mark: 'bar',
+  encoding: { x: { field: 'source', type: 'nominal' }, y: { field: 'n', type: 'quantitative' } },
+};
+describe.skipIf(databaseUrl() === null)('saved reports', () => {
+  let t: TestDatabase;
+  let ws: string;
+  let other: string;
+  const actor = { type: 'user' as const, id: 'ada' };
+  beforeAll(async () => {
+    t = await freshDatabase();
+    ws = await seedWorkspace(t.system);
+    other = await seedWorkspace(t.system);
+  });
+  afterAll(async () => t?.close());
+  it('CRUD, bound overrides, CSV, image rendering and soft deletion are tenant-scoped', async () => {
+    const report = await t.db.tenant(ws, (tx) =>
+      createReport(
+        tx,
+        {
+          name: 'Activity',
+          description: 'Not team · selected source',
+          sql: 'select $1::text as source, 3 as n',
+          params: { 1: 'github' },
+          chart,
+        },
+        actor,
+      ),
+    );
+    expect(report).toMatchObject({ created_by_label: 'Team member', chart_type: 'Bar chart' });
+    await expect(t.db.tenant(other, (tx) => getReport(tx, report.id))).rejects.toThrow(/not found/);
+    const json = await runReport(t.db, ws, { id: report.id, params: { 1: 'slack' } });
+    expect(json.rows).toEqual([{ source: 'slack', n: 3 }]);
+    const vega = await runReport(t.db, ws, {
+      id: report.id,
+      params: { 1: 'slack' },
+      format: 'vega',
+    });
+    expect(vega.spec).toEqual(chart);
+    expect(vega.rows).toEqual(json.rows);
+    expect(vega.truncated).toBe(false);
+    expect(vega.data).toBeUndefined();
+    const csv = await runReport(t.db, ws, { id: report.id, params: { 1: 'a,b' }, format: 'csv' });
+    expect(csv.data).toBe('source,n\n"a,b",3\n');
+    const svg = await runReport(t.db, ws, { id: report.id, format: 'svg' });
+    expect(svg.data).toContain('<svg');
+    const compact = await runReport(t.db, ws, { id: report.id, format: 'svg', compact: true });
+    expect(compact.data).toContain('width="552" height="224"');
+    expect(compact.data).toContain('role-axis');
+    expect(compact.data).toContain('source');
+    expect(compact.data).toContain('github');
+    expect(compact.data).not.toMatch(/Generated|Not team/);
+    const png = await runReport(t.db, ws, { id: report.id, format: 'png' });
+    expect((await sharp(Buffer.from(png.data ?? '', 'base64')).metadata()).width).toBe(800);
+    await t.db.tenant(ws, (tx) =>
+      updateReport(tx, { id: report.id, name: 'Renamed', pinned: true }, actor),
+    );
+    expect((await t.db.tenant(ws, (tx) => listReports(tx, { pinned: true }))).reports).toHaveLength(
+      1,
+    );
+    const renamed = await t.db.tenant(ws, (tx) => getReport(tx, report.id));
+    expect(renamed.params).toEqual({ 1: 'github' });
+    expect(renamed.chart).toEqual(chart);
+    await t.db.tenant(ws, (tx) => deleteReport(tx, report.id, actor));
+    await expect(t.db.tenant(ws, (tx) => deleteReport(tx, report.id, actor))).rejects.toThrow(
+      /not found/,
+    );
+    expect((await t.db.tenant(ws, (tx) => listReports(tx))).reports).toEqual([]);
+    const [row] = await t.db.tenant(ws, (tx) =>
+      tx.select().from(schema.reports).where(eq(schema.reports.id, report.id)),
+    );
+    expect(row?.deletedAt).not.toBeNull();
+  });
+  it.each(
+    DEFAULT_REPORTS.filter((r) =>
+      ['active-weekly', 'responsiveness', 'retention-cohorts'].includes(r.key),
+    ),
+  )(
+    'runs shared $key as a saved Vega spec with the compatible row columns',
+    async ({ key: _key, columns, ...definition }) => {
+      const tenant = await seedWorkspace(
+        t.system,
+        randomUUID(),
+        'Saved defaults',
+        initializeWorkspace,
+      );
+      const report = await t.db.tenant(tenant, async (tx) =>
+        (await listReports(tx)).reports.find((r) => r.default_key === _key),
+      );
+      if (!report) throw new Error('missing seeded default');
+      for (const params of [definition.params, { 1: '2026-08-15', 2: '2026-10-01' }]) {
+        const result = await runReport(t.db, tenant, { id: report.id, params, format: 'vega' });
+        expect(result.spec).toEqual(definition.chart);
+        expect(result.columns?.map((c) => c.name)).toEqual(columns);
+        if (_key === 'retention-cohorts') expect(result.rows).toEqual([]);
+        else {
+          expect(result.rows.length).toBeGreaterThan(0);
+          for (const row of result.rows)
+            expect(row).toMatchObject(
+              _key === 'active-weekly'
+                ? { members: 0 }
+                : { known_threads: 0, answered_threads: 0, median_hours: null },
+            );
+        }
+        expect(result.truncated).toBe(false);
+      }
+    },
+  );
+  it('saves an empty date parameter as null, so the SQL fallback applies (F-reports-13)', async () => {
+    const sql =
+      "select coalesce($1::timestamptz, now() - interval '90 days') < now() as ok, $2::text as label";
+    const report = await t.db.tenant(ws, (tx) =>
+      createReport(tx, { name: 'Since', sql, params: { 1: '', 2: '' } }, actor),
+    );
+    // The text parameter keeps its empty string; the date one falls back.
+    expect(report.params).toEqual({ 1: null, 2: '' });
+    expect((await runReport(t.db, ws, { id: report.id, params: { 1: '', 2: '' } })).rows).toEqual([
+      { ok: true, label: '' },
+    ]);
+    expect((await runReport(t.db, ws, { id: report.id })).rows).toEqual([{ ok: true, label: '' }]);
+    const updated = await t.db.tenant(ws, (tx) =>
+      updateReport(tx, { id: report.id, params: { 1: '', 2: 'x' } }, actor),
+    );
+    expect(updated.params).toEqual({ 1: null, 2: 'x' });
+  });
+  it('rejects unsafe SQL at save and partial-update time', async () => {
+    await expect(
+      t.db.tenant(ws, (tx) => createReport(tx, { name: 'Bad', sql: 'select pg_sleep(1)' }, actor)),
+    ).rejects.toThrow();
+    const report = await t.db.tenant(ws, (tx) =>
+      createReport(tx, { name: 'Good', sql: 'select 1' }, actor),
+    );
+    await expect(
+      t.db.tenant(ws, (tx) =>
+        updateReport(tx, { id: report.id, sql: 'delete from public.members' }, actor),
+      ),
+    ).rejects.toThrow();
+  });
+  it('names only creators who still belong to this workspace, without exposing auth rows', async () => {
+    const tenant = await seedWorkspace(t.system);
+    const user = randomUUID();
+    await t.superuser.query(
+      "insert into auth_organization (id, name, slug) values ($1, 'Reports', $2)",
+      [tenant, `reports-${tenant}`],
+    );
+    await t.superuser.query(
+      "insert into auth_user (id, name, email, email_verified) values ($1, 'Report Author', $2, true)",
+      [user, `${user}@example.com`],
+    );
+    await t.superuser.query(
+      "insert into auth_member (id, organization_id, user_id, role) values ($1, $2, $3, 'owner')",
+      [randomUUID(), tenant, user],
+    );
+    const report = await t.db.tenant(tenant, (tx) =>
+      createReport(tx, { name: 'Named creator', sql: 'select 1' }, { type: 'user', id: user }),
+    );
+    expect(report.created_by_label).toBe('Report Author');
+    expect(report.chart_type).toBe('Table');
+    const second = await t.db.tenant(tenant, (tx) =>
+      createReport(
+        tx,
+        { name: 'Second named creator', sql: 'select 2' },
+        { type: 'user', id: user },
+      ),
+    );
+    // The lookup must bind both single ids and a page of ids as an SQL array.
+    const page = await t.db.tenant(tenant, (tx) => listReports(tx));
+    expect(page.reports).toHaveLength(2);
+    expect(new Set(page.reports.map((r) => r.id))).toEqual(new Set([report.id, second.id]));
+    expect(page.reports.every((r) => r.created_by_label === 'Report Author')).toBe(true);
+    expect(
+      (
+        await t.db.tenant(other, (tx) =>
+          tx.execute(sql`select * from report_creator_names(array[${report.id}::uuid])`),
+        )
+      ).rows,
+    ).toEqual([]);
+    await t.superuser.query('delete from auth_member where organization_id=$1 and user_id=$2', [
+      tenant,
+      user,
+    ]);
+    expect((await t.db.tenant(tenant, (tx) => getReport(tx, report.id))).created_by_label).toBe(
+      'Team member',
+    );
+  });
+
+  it('enforces six pins under the workspace lock', async () => {
+    for (let i = 0; i < 6; i++)
+      await t.db.tenant(ws, (tx) =>
+        createReport(tx, { name: `Pin ${i}`, sql: 'select 1', pinned: true }, actor),
+      );
+    const seventh = await t.db
+      .tenant(ws, (tx) =>
+        createReport(tx, { name: 'Seventh', sql: 'select 1', pinned: true }, actor),
+      )
+      .catch((e: unknown) => e);
+    expect(seventh).toBeInstanceOf(Error);
+    expect((seventh as Error).message).toMatch(/six/);
+    // The refusal says what to do about a pin, not about a query's date range.
+    const hint = classifyError(seventh).hint ?? '';
+    expect(hint).toContain('Unpin');
+    expect(hint).not.toContain('date range');
+  });
+  it('gives a chart refusal a hint about charts, not SQL', async () => {
+    const report = await t.db.tenant(ws, (tx) =>
+      createReport(tx, { name: 'No chart', sql: 'select 1 as n' }, actor),
+    );
+    const error = await runReport(t.db, ws, { id: report.id, format: 'svg' }).catch(
+      (e: unknown) => e,
+    );
+    expect(classifyError(error)).toMatchObject({ code: 'USAGE' });
+    expect(classifyError(error).hint).toContain('Vega-Lite');
+  });
+});

@@ -1,0 +1,14 @@
+# The same reviewed upstream binary, behind a delivery egress boundary
+#: outpost-entrypoint.sh starts egress-proxy.mjs before Outpost
+# under OCMGR_EGRESS_PRIVATE=deny. Node is here for that proxy alone, copied
+# from a pinned distroless image on the same Debian release as the upstream
+# base, with the two C++ runtime libraries it needs that the base lacks. No npm
+# package is installed.
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:5ef534d3db0ac0c43bee379af4ae49cfbfc0ef38a46c94c52d87c68f32f34d8a AS node
+
+FROM hookdeck/outpost:v1.10.0@sha256:dee47e0c67a2ce6eae08748722b7e8357e3fb508e12a88796e27bcf3e6030f9a
+COPY --from=node /nodejs/bin/node /opt/ocmgr-egress/node
+COPY --from=node /usr/lib/*-linux-gnu/libstdc++.so.6* /usr/lib/*-linux-gnu/libgcc_s.so.1 /usr/lib/
+COPY --chmod=644 deploy/events/egress-proxy.mjs /opt/ocmgr-egress/egress-proxy.mjs
+COPY --chmod=755 deploy/events/outpost-entrypoint.sh /usr/local/bin/ocmgr-outpost-entrypoint.sh
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/ocmgr-outpost-entrypoint.sh"]

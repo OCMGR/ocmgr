@@ -1,0 +1,2302 @@
+import { ROUTING_RULE_TEMPLATES, SourceKind } from '@ocmgr/core';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useSearch } from '@tanstack/react-router';
+import { type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  api,
+  type Connection,
+  type RoutingRule,
+  type RoutingRuleList,
+  unwrap,
+} from '../../api/client.js';
+import { useEventSubscriptions } from '../../api/event-subscriptions.js';
+import { useConnections, useDestinations } from '../../api/queries.js';
+import { docsUrl } from '../../lib/docs.js';
+import { sourceName } from '../../lib/language.js';
+import { routingSourceGroups } from '../../lib/routing-sources.js';
+import { ago } from '../../lib/since.js';
+import { Confirm } from '../../ui/Confirm.js';
+import { Field, inputClass } from '../../ui/Field.js';
+import { Overlay } from '../../ui/Overlay.js';
+import {
+  ChevronDown,
+  Control,
+  CrossIcon,
+  cx,
+  SWITCH_KNOB,
+  SWITCH_TRACK,
+} from '../../ui/primitives.js';
+import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
+import { grouped, usePhone } from '../../ui/Shell.js';
+import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
+import { SourceIcon } from '../../ui/SourceIcon.js';
+import { useToast } from '../../ui/Toast.js';
+import { Tooltip, tooltipOwnsKey } from '../../ui/Tooltip.js';
+import { popoverOwnsKey, usePopover } from '../../ui/usePopover.js';
+import { eventVerb, SOURCE_TYPES } from '../Activity.js';
+import { AgentRules } from './agent-rules.js';
+import { message } from './shared.js';
+import '../plumbing-mobile.css';
+import { type ConditionKey, type Draft, list, useRoutingSettings } from './use-routing.js';
+
+const TONES = ['positive', 'neutral', 'negative', 'mixed'] as const;
+
+export function RoutingSettings({ isOwner }: { isOwner: boolean }) {
+  const connections = useConnections();
+  return (
+    <Routing
+      isOwner={isOwner}
+      connections={connections.data?.connections ?? []}
+      connectionQuery={connections}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sentences
+// ---------------------------------------------------------------------------
+
+const orList = (parts: string[]): string =>
+  parts.length <= 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} or ${parts.at(-1)}`;
+
+/*
+ * The Activity feed's past-tense verbs ("Opened an issue"), turned to the
+ * present a rule is written in ("opens an issue"). Derived from the feed's own
+ * table so the two screens call an event the same thing.
+ */
+const PRESENT: [RegExp, string][] = [
+  [/^Opened /, 'opens '],
+  [/^Posted /, 'posts '],
+  [/^Replied/, 'replies'],
+  [/^Reacted/, 'reacts'],
+  [/^Started /, 'starts '],
+  [/^Liked /, 'likes '],
+  [/^Left /, 'leaves '],
+  [/^Reviewed /, 'reviews '],
+  [/^Pushed /, 'pushes '],
+  [/^Starred /, 'stars '],
+  [/^Forked /, 'forks '],
+  [/^Joined/, 'joins'],
+  [/^Was /, 'is '],
+  [/^Is /, 'is '],
+  [/^Asked /, 'asks '],
+  [/^Answered /, 'answers '],
+  [/^Published /, 'publishes '],
+  [/^Registered /, 'registers '],
+  [/^Attended /, 'attends '],
+  [/^Cancelled /, 'cancels '],
+  [/^Created /, 'creates '],
+  [/^Hosted /, 'hosts '],
+  [/^RSVPed /, 'RSVPs '],
+  [/^Submitted /, 'submits '],
+  [/^Shared /, 'shares '],
+  [/^Had /, 'has '],
+  [/^Signed /, 'signs '],
+];
+
+export function presentVerb(type: string): string {
+  const past = eventVerb(type);
+  for (const [pattern, present] of PRESENT) {
+    if (pattern.test(past)) return past.replace(pattern, present);
+  }
+  const words = type.replace(/[._]+/g, ' ').trim();
+  return `has ${/^[aeiou]/i.test(words) ? 'an' : 'a'} ${words} event`;
+}
+
+/** "opened an issue", for the card preview. */
+const pastVerb = (type: string): string => eventVerb(type).replace(/^./, (c) => c.toLowerCase());
+
+/**
+ * One line saying what a rule fires on: "When someone in the community opens
+ * an issue on GitHub". Assembled from the rule's own fields; ids the server
+ * names in `referenceLabels` are shown by name.
+ */
+type SentencePart = { text: string; emphasis: boolean };
+function ruleSentenceParts(rule: RoutingRule): SentencePart[] {
+  const f = rule.filter;
+  const label = (id: string) => rule.referenceLabels?.[id] ?? id;
+  const parts: SentencePart[] = [];
+  const add = (text: string, emphasis = false) => parts.push({ text, emphasis });
+  const who =
+    rule.member?.name ??
+    (f.member !== undefined
+      ? 'this member'
+      : f.not_team === false
+        ? 'anyone'
+        : 'someone in the community');
+  add('When ');
+  add(who, true);
+  if (rule.segment !== undefined || f.segment !== undefined) {
+    const name = rule.segment?.name ?? label(f.segment ?? '');
+    const enters = rule.eventTypes.includes('segment.entered');
+    const leaves = rule.eventTypes.includes('segment.left');
+    add(` ${enters === leaves ? 'joins or leaves' : enters ? 'joins' : 'leaves'} the `);
+    add(name, true);
+    add(' segment');
+  } else {
+    add(' ');
+    add(
+      rule.eventTypes.length === 0 ? 'does anything' : orList(rule.eventTypes.map(presentVerb)),
+      true,
+    );
+    if (rule.source !== undefined) {
+      add(' on ');
+      add(sourceName(rule.source), true);
+    }
+  }
+  const where = [
+    ...(f.repo_names ?? []),
+    ...(f.channel_ids ?? []).map((c) => `#${label(c).replace(/^#/, '')}`),
+    ...(f.category_ids ?? []).map(label),
+  ];
+  if (where.length) {
+    add(' in ');
+    add(orList(where), true);
+  }
+  if (f.first_time_contributor) {
+    add(' ');
+    add('for the first time', true);
+  }
+  if (f.activity_tags?.length) {
+    add(', tagged ');
+    add(orList(f.activity_tags.map(label)), true);
+  }
+  if (f.tone?.length) {
+    add(', in a ');
+    add(orList(f.tone), true);
+    add(' tone');
+  }
+  if (f.tags?.length) {
+    add(', if they are tagged ');
+    add(orList(f.tags.map(label)), true);
+  }
+  if (f.organisation_tags?.length) {
+    add(' at organizations tagged ');
+    add(orList(f.organisation_tags.map(label)), true);
+  }
+  if (f.needs_reply) {
+    add(', and ');
+    add(`the question has no reply past ${f.needs_reply.after_hours} h`, true);
+  }
+  return parts;
+}
+
+export function ruleSentence(rule: RoutingRule): string {
+  return ruleSentenceParts(rule)
+    .map((p) => p.text)
+    .join('');
+}
+
+/** Keep the narrowing conditions visible beside the compact source and trigger. */
+function ruleFilterSummary(rule: RoutingRule): { key: string; text: string }[] {
+  const f = rule.filter;
+  const label = (id: string) => rule.referenceLabels?.[id] ?? id;
+  return [
+    { key: 'member', text: f.member ? (rule.member?.name ?? label(f.member)) : '' },
+    { key: 'repo_names', text: orList(f.repo_names ?? []) },
+    {
+      key: 'channel_ids',
+      text: orList((f.channel_ids ?? []).map((id) => `#${label(id).replace(/^#/, '')}`)),
+    },
+    { key: 'category_ids', text: orList((f.category_ids ?? []).map(label)) },
+    {
+      key: 'first_time_contributor',
+      text: f.first_time_contributor ? 'First-time contributor' : '',
+    },
+    {
+      key: 'activity_tags',
+      text: f.activity_tags?.length ? `Activity tagged ${orList(f.activity_tags.map(label))}` : '',
+    },
+    { key: 'tone', text: f.tone?.length ? `${orList(f.tone)} tone` : '' },
+    { key: 'tags', text: f.tags?.length ? `Members tagged ${orList(f.tags.map(label))}` : '' },
+    {
+      key: 'organisation_tags',
+      text: f.organisation_tags?.length
+        ? `Orgs tagged ${orList(f.organisation_tags.map(label))}`
+        : '',
+    },
+  ].filter(({ text }) => text !== '');
+}
+
+function recipientLabel(rule: RoutingRule): string {
+  const d = rule.destination;
+  // A legacy viewer-relative label must not claim to identify a different viewer.
+  return (d.userName === 'me' ? undefined : d.userName) ?? d.userId ?? 'somebody';
+}
+
+/**
+ * `#support` or `DM · Ada` — what a rule's destination is called on a screen.
+ *
+ * The id is the fallback rather than the label: `C0123456` tells somebody
+ * nothing, but it is better than an empty space when a saved rule has no label.
+ */
+export function destinationLabel(rule: RoutingRule): string {
+  const d = rule.destination;
+  return d.kind === 'user'
+    ? `DM · ${recipientLabel(rule)}`
+    : `#${d.channelName ?? d.channelId ?? ''}`;
+}
+
+/**
+ * The vendor's reason, in plain words, and the fix where there is one. Slack's
+ * code is kept in the row's tooltip; a reason this does not recognise is shown
+ * as it came.
+ */
+export function plainFailure(reason: string): { text: string; fix?: 'reconnect' | 'edit' } {
+  const code = /^([a-z_]+)(?::|$)/.exec(reason)?.[1] ?? '';
+  const needs = /\(needs ([^)]+)\)/.exec(reason)?.[1];
+  if (/is not on your team/.test(reason))
+    return { text: 'This person is not on your team, so they cannot be messaged.', fix: 'edit' };
+  switch (code) {
+    case 'missing_scope':
+      return {
+        text:
+          needs !== undefined
+            ? `The Slack app is missing the ${needs} scope.`
+            : 'The Slack app is missing a permission.',
+        fix: 'reconnect',
+      };
+    case 'not_authed':
+    case 'invalid_auth':
+    case 'token_revoked':
+    case 'account_inactive':
+    case 'org_login_required':
+      return { text: 'Slack no longer accepts this connection.', fix: 'reconnect' };
+    case 'held_too_long':
+      return { text: 'This card waited over 24 hours for Slack permission.' };
+    case 'not_in_channel':
+      return { text: 'The Slack app is not in this channel. Invite it from Slack.' };
+    case 'channel_not_found':
+      return { text: 'This channel no longer exists.', fix: 'edit' };
+    case 'is_archived':
+      return { text: 'This channel is archived.', fix: 'edit' };
+    case 'cannot_dm_bot':
+    case 'is_bot':
+      return { text: 'This is an app, not a person.', fix: 'edit' };
+    case 'user_not_found':
+    case 'users_not_found':
+    case 'user_disabled':
+    case 'user_not_visible':
+      return { text: 'Slack cannot reach this person.', fix: 'edit' };
+    default:
+      return { text: reason };
+  }
+}
+
+/** What a rule is called when nobody has named it. */
+function generatedName(
+  draft: Draft,
+  ctx: { segmentName?: string | undefined; destination?: string | undefined },
+): string {
+  const what =
+    draft.trigger === 'segment'
+      ? `${ctx.segmentName ?? 'Segment'} joins and leaves`
+      : draft.source === ''
+        ? 'Member activity'
+        : list(draft.eventType).length > 0
+          ? `${sourceName(draft.source)} · ${list(draft.eventType).map(eventVerb).join(', ')}`
+          : `${sourceName(draft.source)} activity`;
+  return ctx.destination !== undefined ? `${what} → ${ctx.destination}` : what;
+}
+
+// ---------------------------------------------------------------------------
+// Routing to Slack
+// ---------------------------------------------------------------------------
+
+/**
+ * The routing section: what is being sent where, and whether it is arriving.
+ *
+ * Three decisions worth stating, because each is the opposite of the obvious
+ * one:
+ *
+ * 1. **A new rule is created switched off.** Routing is the feature that puts
+ *    messages in front of a whole team, and "I clicked Create and it started
+ *    posting" is not a first experience anybody wants. The row that appears has
+ *    a switch, and *Send a test message* sits in its menu.
+ * 2. **A rule that cannot post says so on its own row**, with the reason in
+ *    plain words and the fix beside it. `skipped` deliveries are the number
+ *    that matters: a wall of them is a misconfigured rule, and an empty list is
+ *    a quiet week.
+ * 3. **Only Slack Web API connections are offered as destinations.** A
+ *    `slack-export` import is a ZIP file with no token; offering it and failing
+ *    later would be a form asking a question with a wrong answer on it.
+ */
+export function Routing({
+  isOwner,
+  connections,
+  connectionQuery,
+}: {
+  isOwner: boolean;
+  connections: Connection[];
+  connectionQuery?: ReturnType<typeof useConnections>;
+}) {
+  const phone = usePhone();
+  const state = useRoutingSettings({ isOwner, connections });
+  const {
+    sheet,
+    openCreate,
+    openEdit,
+    draft,
+    rules,
+    create,
+    update,
+    remove,
+    test,
+    toast,
+    archiving,
+    setArchiving,
+  } = state;
+
+  const search = useSearch({ from: '/settings' });
+  const agentDestinations = useDestinations();
+  const subscriptions = useEventSubscriptions();
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const agentsShown =
+    !isOwner ||
+    (search.rule !== 'new' &&
+      (search.routing_view === 'agents' ||
+        !!search.agent ||
+        !!search.subscriber ||
+        !!search.grant ||
+        !!search.subscription));
+  const closeDraft = useRef(state.close);
+  closeDraft.current = state.close;
+  useEffect(() => {
+    if (agentsShown) closeDraft.current();
+  }, [agentsShown]);
+  const agentCount =
+    agentDestinations.data && subscriptions.data
+      ? agentDestinations.data.destinations.filter((d) => d.type === 'claude_routine').length +
+        subscriptions.data.subscriptions.length
+      : undefined;
+  const tabs = (
+    <nav aria-label="Routing views" className="flex h-10 gap-7 border-b border-rule text-cell">
+      {isOwner && (
+        <Link
+          to="/settings"
+          search={{ section: 'routing' }}
+          activeOptions={{ exact: true, includeSearch: true }}
+          aria-current={!agentsShown ? 'page' : undefined}
+          className={cx(
+            'flex items-center gap-2 border-b-2',
+            !agentsShown ? 'border-accent font-semibold' : 'border-transparent text-muted',
+          )}
+        >
+          Slack rules{' '}
+          <span className="text-fine font-normal text-muted">
+            {rules.data?.rules.length ?? '—'}
+          </span>
+        </Link>
+      )}
+      <Link
+        to="/settings"
+        search={{ section: 'routing', routing_view: 'agents' }}
+        activeOptions={{ exact: true, includeSearch: true }}
+        aria-current={agentsShown ? 'page' : undefined}
+        className={cx(
+          'flex items-center gap-2 border-b-2',
+          agentsShown ? 'border-accent font-semibold' : 'border-transparent text-muted',
+        )}
+      >
+        Agent rules <span className="text-fine font-normal text-muted">{agentCount ?? '—'}</span>
+      </Link>
+    </nav>
+  );
+
+  const [confirmRule, setConfirmRule] = useState<RoutingRule | null>(null);
+  const [joinRule, setJoinRule] = useState<RoutingRule | null>(null);
+  const [skippedRule, setSkippedRule] = useState<RoutingRule | null>(null);
+  const join = useMutation({
+    mutationFn: async (rule: RoutingRule) => {
+      unwrap(
+        await api.PATCH('/v1/connections/{id}', {
+          params: { path: { id: rule.destination.connectionId } },
+          body: { config: { joinChannels: true } },
+        }),
+      );
+      const result = await test.mutateAsync(rule.id);
+      if (!result.sent) throw new Error(result.reason ?? 'Test card was not posted.');
+    },
+    onSuccess: () => {
+      toast({ message: 'Joined channel; test card posted.' });
+      setJoinRule(null);
+    },
+    onError: (err) => toast({ message: message(err) }),
+  });
+  const readiness = rules.data?.readiness ?? state.destinations.map(connectionReadiness);
+  const missing = readiness.some((r) => r.checkedAt !== null && (!r.canPost || !r.canDm));
+  const primaryId = readiness.find(
+    (r) => r.checkedAt !== null && (!r.canPost || !r.canDm),
+  )?.connectionId;
+  const toggle = (rule: RoutingRule) =>
+    update.mutate(
+      { id: rule.id, enabled: !rule.enabled },
+      {
+        onSuccess: () => {
+          setConfirmRule(null);
+          toast({ message: rule.enabled ? 'Rule switched off' : 'Rule switched on' });
+        },
+        onError: (err) => toast({ message: message(err) }),
+      },
+    );
+
+  if (agentsShown) return <AgentRules owner={isOwner} navigation={tabs} />;
+
+  const busy = update.isPending || remove.isPending || test.isPending;
+  const sendTest = (rule: RoutingRule) => {
+    test
+      .mutateAsync(rule.id)
+      .then((result) =>
+        toast(
+          result.sent
+            ? { message: `Posted to ${destinationLabel(rule)}.` }
+            : { message: 'That did not go through.', detail: result.reason ?? '' },
+        ),
+      )
+      .catch((err: unknown) => toast({ message: message(err) }));
+  };
+  const all = rules.data?.rules ?? [];
+
+  return (
+    <section className="plumbing-settings-page flex flex-col gap-6">
+      <div className="flex items-end justify-between gap-6">
+        <div>
+          <h2 className="text-title-m font-semibold md:text-section md:tracking-normal">
+            <Tooltip
+              content="Post community activity to Slack as it happens."
+              docsHref={docsUrl('routing', 'configure')}
+            >
+              Routing
+            </Tooltip>
+          </h2>
+          <p className="mt-1 text-base text-muted md:hidden">Cards your team gets in Slack</p>
+        </div>
+        <Tooltip
+          content="DMs go to your team only."
+          docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
+        >
+          <Control
+            variant={!missing && readiness.length > 0 ? 'accent' : 'outline'}
+            className="shrink-0 max-md:rounded-full"
+            onClick={() => openCreate()}
+          >
+            {phone ? '+ New rule' : 'New rule'}
+          </Control>
+        </Tooltip>
+      </div>
+
+      {tabs}
+
+      {connectionQuery?.isPending ? (
+        <LoadingRows label="Checking Slack" rows={1} />
+      ) : connectionQuery?.isError ? (
+        <div className="flex items-center gap-3 text-cell">
+          Couldn't check Slack.{' '}
+          <Control onClick={() => void connectionQuery.refetch()}>Retry</Control>
+        </div>
+      ) : readiness.length === 0 ? (
+        <div className="flex items-center justify-between rounded-panel border border-rule p-4 text-cell">
+          <span className="text-muted">No Slack connection can post yet</span>
+          <Link
+            to="/sources/connect/$kind"
+            params={{ kind: 'slack' }}
+            className="pressable rounded-control bg-accent px-3 py-2 font-semibold text-on-accent"
+          >
+            Connect Slack
+          </Link>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {readiness.map((r) => (
+            <SlackReadiness
+              key={r.connectionId}
+              readiness={r}
+              primary={primaryId === r.connectionId}
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="routing-list max-md:flex max-md:flex-col max-md:gap-3">
+        <div
+          aria-hidden="true"
+          className="routing-slack-grid routing-column-headings h-thead items-center border-b border-rule text-fine text-muted"
+        >
+          <span className="col-span-2">Rule</span>
+          <span>Send to</span>
+          <span className="text-right">Deliveries · 7d</span>
+          <span className="text-right">Last sent</span>
+          <span />
+        </div>
+        {rules.isPending ? (
+          <LoadingRows label="Loading rules" rows={3} />
+        ) : rules.isError ? (
+          <div className="flex items-center gap-3 py-4 text-cell">
+            Couldn't load rules. <Control onClick={() => void rules.refetch()}>Retry</Control>
+          </div>
+        ) : all.length === 0 ? (
+          <p className="py-4 text-cell text-muted">No rules yet.</p>
+        ) : (
+          all.map((rule, index) => {
+            const ready = readiness.find((r) => r.connectionId === rule.destination.connectionId);
+            const blocked =
+              ready?.checkedAt != null &&
+              (!ready.canPost || (rule.destination.kind === 'user' && !ready.canDm));
+            return (
+              <RuleRow
+                key={rule.id}
+                rule={rule}
+                last={index === all.length - 1}
+                busy={busy}
+                blocked={blocked || rule.state === 'paused'}
+                postingHeld={ready?.checkedAt != null && !ready.canPost}
+                onEdit={() => openEdit(rule)}
+                onTest={() => sendTest(rule)}
+                onToggle={() => (rule.enabled ? toggle(rule) : setConfirmRule(rule))}
+                onDelete={() => setArchiving(rule)}
+                onJoin={() => setJoinRule(rule)}
+                onSkipped={() => setSkippedRule(rule)}
+              />
+            );
+          })
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 text-fine">
+        <span className="text-muted">
+          {rules.data
+            ? `${all.filter((r) => r.enabled).length} enabled · Team excluded by default`
+            : '—'}
+        </span>
+        {all.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={templatesOpen}
+            onClick={() => setTemplatesOpen(!templatesOpen)}
+            className="text-accent-text"
+          >
+            Browse templates →
+          </button>
+        )}
+      </div>
+      {(phone || templatesOpen || (rules.isSuccess && all.length === 0)) && (
+        <div className="flex flex-col gap-2.5">
+          {phone && <h3 className="text-section-m font-semibold">Start from a template</h3>}
+          <div className="flex flex-col gap-0 md:flex-row md:flex-wrap md:gap-2">
+            {ROUTING_RULE_TEMPLATES.filter(
+              (template) => template.id !== 'champions-entered' || state.session.data?.user,
+            ).map((template) => (
+              <Control
+                key={template.id}
+                className={
+                  phone
+                    ? 'min-h-row justify-between! rounded-none border-0 border-b border-rule px-0'
+                    : 'min-h-0! text-fine! px-2! py-[5px]! border-input-rule!'
+                }
+                onClick={() => {
+                  const rule = template.rule;
+                  openCreate({
+                    source: 'source' in rule ? rule.source : '',
+                    eventType: 'event_types' in rule ? rule.event_types.join(',') : '',
+                    ...('organisation_tags' in rule.filter
+                      ? { organisationTags: [...rule.filter.organisation_tags] }
+                      : {}),
+                    ...('needs_reply' in rule.filter
+                      ? { replyHours: String(rule.filter.needs_reply.after_hours) }
+                      : {}),
+                    ...(template.id === 'champions-entered'
+                      ? {
+                          trigger: 'segment',
+                          segment:
+                            state.segmentList.find((s) => s.name.toLowerCase() === 'champions')
+                              ?.id ?? '',
+                          destinationKind: 'user',
+                          dmMe: true,
+                        }
+                      : {}),
+                  });
+                }}
+              >
+                {template.name}
+                {phone && <span aria-hidden="true">›</span>}
+              </Control>
+            ))}
+          </div>
+        </div>
+      )}
+      {confirmRule && (
+        <Confirm
+          title={`Start posting to ${destinationLabel(confirmRule)}?`}
+          action="Switch on"
+          busy={update.isPending}
+          onClose={() => setConfirmRule(null)}
+          onConfirm={() => toggle(confirmRule)}
+        >
+          Matching community activity will be posted to {destinationLabel(confirmRule)}.
+        </Confirm>
+      )}
+      {joinRule && (
+        <Confirm
+          title={`Let the app join ${destinationLabel(joinRule)}?`}
+          action="Join and send test"
+          busy={join.isPending}
+          onClose={() => setJoinRule(null)}
+          onConfirm={() => join.mutate(joinRule)}
+        >
+          The Slack app will join {destinationLabel(joinRule)} and any other public channel a rule
+          posts to, then post one test card.
+        </Confirm>
+      )}
+      {skippedRule && <SkippedCards rule={skippedRule} onClose={() => setSkippedRule(null)} />}
+
+      {sheet !== null && <RuleSheet state={state} onTest={sendTest} />}
+      <SettingsLeaveGuard
+        dirty={sheet !== null && (draft.name !== '' || draft.channel !== '')}
+        pending={create.isPending || update.isPending}
+      />
+
+      {archiving !== null && (
+        <Confirm
+          title={`Archive ${archiving.name}?`}
+          action="Archive"
+          busy={remove.isPending}
+          onClose={() => setArchiving(null)}
+          onConfirm={() => {
+            const rule = archiving;
+            setArchiving(null);
+            remove
+              .mutateAsync(rule.id)
+              .then(() =>
+                toast({
+                  message: 'Archived.',
+                  detail: 'What it already posted stays on the record.',
+                }),
+              )
+              .catch((err: unknown) => toast({ message: message(err) }));
+          }}
+        >
+          Nothing more is posted to {destinationLabel(archiving)}. Archiving is not deleting: what
+          it already sent stays on the record.
+        </Confirm>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The list
+// ---------------------------------------------------------------------------
+
+export function RuleRow({
+  rule,
+  busy,
+  blocked = false,
+  postingHeld = false,
+  onEdit,
+  onTest,
+  onToggle,
+  onDelete,
+  onJoin,
+  onSkipped,
+}: {
+  rule: RoutingRule;
+  last: boolean;
+  busy: boolean;
+  blocked?: boolean;
+  postingHeld?: boolean;
+  onEdit: () => void;
+  onTest: () => void;
+  onToggle: () => void;
+  onDelete: () => void;
+  onJoin?: () => void;
+  onSkipped?: () => void;
+}) {
+  const phone = usePhone();
+  const stats = rule.deliveryStats;
+  const counts = stats?.counts;
+  const sent = counts?.delivered ?? rule.deliveries.sent;
+  const skipped = counts?.skipped ?? rule.deliveries.skipped;
+  const failed = counts?.failed ?? rule.deliveries.failed;
+  const held = counts?.held ?? 0;
+  const reasons = stats?.byReason.filter((r) => r.status === 'skipped') ?? [];
+  const reason = reasons[0]?.reason ?? rule.lastFailure?.reason;
+  const draft =
+    rule.state === 'draft' ||
+    (!rule.enabled && Object.values(rule.deliveries).every((n) => n === 0));
+  const toggleDisabled = busy || (!rule.enabled && blocked);
+  const descriptionId = useId();
+  return (
+    <div
+      className={cx(
+        'routing-phone-row routing-slack-grid min-h-row items-center border-b border-rule py-2',
+        skipped > 0 && 'max-md:bg-accent-wash',
+      )}
+    >
+      <div className="w-11 shrink-0">
+        <Tooltip
+          content={
+            blocked
+              ? "Can't be switched on until Slack grants the missing permission."
+              : rule.enabled
+                ? 'Stop posting matching cards.'
+                : 'Start posting matching cards.'
+          }
+          docsHref={docsUrl('routing', 'configure')}
+          disabledReason={toggleDisabled}
+        >
+          <button
+            type="button"
+            role="switch"
+            aria-checked={rule.enabled}
+            aria-label={rule.name}
+            disabled={toggleDisabled}
+            onClick={onToggle}
+            className={cx(SWITCH_TRACK(rule.enabled), rule.enabled && 'bg-accent!')}
+          >
+            <span className={SWITCH_KNOB} />
+          </button>
+        </Tooltip>
+      </div>
+      <div className="min-w-0 grow space-y-0.5">
+        <div className={cx('text-row', draft && 'text-muted')}>
+          <button
+            type="button"
+            aria-label={`Edit ${rule.name}`}
+            aria-describedby={descriptionId}
+            onClick={onEdit}
+            className="text-left hover:underline"
+            title={ruleSentence(rule)}
+          >
+            {phone ? (
+              <span className="text-ink">
+                {ruleSentenceParts(rule).map((part, index) =>
+                  part.emphasis ? (
+                    <strong key={String(index)} className="font-semibold">
+                      {part.text}
+                    </strong>
+                  ) : (
+                    <span key={String(index)}>{part.text}</span>
+                  ),
+                )}
+                {' → '}
+                <strong className="font-semibold">{destinationLabel(rule)}</strong>
+              </span>
+            ) : (
+              <span className="font-medium text-ink">{rule.name}</span>
+            )}
+          </button>
+          <span id={descriptionId} className="sr-only">
+            {ruleSentence(rule)}
+          </span>
+          {draft && (
+            <span className="ml-1.5 rounded-chip bg-wash px-1.5 text-fine text-muted">draft</span>
+          )}
+        </div>
+        <div className="hidden md:flex flex-wrap items-center gap-1.5 text-fine text-muted">
+          {blocked && rule.enabled ? (
+            <Tooltip
+              content={
+                postingHeld
+                  ? 'Matching cards are held, not lost; those from the last 24 h post when permission is back.'
+                  : rule.destination.kind === 'user'
+                    ? 'Skipped DM cards are not replayed when permission returns. Grant Slack permission to send future cards.'
+                    : 'Grant Slack permission to send future cards.'
+              }
+              docsHref={docsUrl('routing', 'see-what-it-delivered')}
+            >
+              <span className="text-danger">
+                <span aria-hidden="true">● </span>Paused: needs Slack permission
+              </span>
+            </Tooltip>
+          ) : !rule.enabled ? (
+            <span>Disabled · </span>
+          ) : null}
+          <span>
+            <span>{rule.source ? sourceName(rule.source) : 'All sources'}</span> ·{' '}
+            {rule.filter.needs_reply
+              ? `No reply after ${rule.filter.needs_reply.after_hours} h`
+              : rule.segment
+                ? `${rule.eventTypes.includes('segment.entered') && rule.eventTypes.includes('segment.left') ? 'Joins or leaves' : rule.eventTypes.includes('segment.left') ? 'Leaves' : 'Joins'} ${rule.segment.name}`
+                : rule.eventTypes.length
+                  ? rule.eventTypes.map(eventVerb).join(', ')
+                  : 'Any activity'}
+          </span>
+          {ruleFilterSummary(rule).map((filter) => (
+            <span key={filter.key}>
+              · <span>{filter.text}</span>
+            </span>
+          ))}
+          {rule.filter.not_team === false && <span>· Includes team</span>}
+          {draft && blocked && (
+            <span>· needs Slack permission{rule.destination.kind === 'user' ? ' to DM' : ''}</span>
+          )}
+        </div>
+        {phone && (
+          <p className="pt-2 text-fine text-muted">
+            {stats?.lastDeliveredAt
+              ? `Last posted ${ago(stats.lastDeliveredAt)}`
+              : 'Not posted yet'}{' '}
+            · {grouped(sent)} {stats ? `in ${stats.windowDays} days` : 'all time'}
+          </p>
+        )}
+        {phone && (skipped > 0 || failed > 0 || blocked) && (
+          <div className="flex items-start justify-between gap-2 pt-2 text-fine">
+            <span className="text-danger">
+              {skipped > 0
+                ? `${grouped(skipped)} skipped`
+                : failed > 0
+                  ? `${grouped(failed)} failed`
+                  : 'Needs Slack permission'}
+              {reason ? ` · ${plainFailure(reason).text}` : ''}
+            </span>
+            <button
+              type="button"
+              className="shrink-0 text-accent-text"
+              onClick={
+                reason?.startsWith('not_in_channel') &&
+                rule.destination.kind === 'channel' &&
+                rule.destination.channelId?.startsWith('C') &&
+                onJoin
+                  ? onJoin
+                  : onEdit
+              }
+            >
+              Fix
+            </button>
+          </div>
+        )}
+        {!phone && reason && (
+          <div className="flex flex-wrap gap-2 text-fine">
+            <Tooltip
+              content={plainFailure(reason).text}
+              docsHref={docsUrl('routing', 'see-what-it-delivered')}
+            >
+              <span className="font-mono">
+                skipped: {reason.split(':')[0]} ({reasons[0]?.count ?? skipped})
+              </span>
+            </Tooltip>
+            {reason.startsWith('not_in_channel') &&
+              rule.destination.kind === 'channel' &&
+              rule.destination.channelId?.startsWith('C') &&
+              onJoin && (
+                <button type="button" onClick={onJoin} className="text-accent-text">
+                  Let the app join {destinationLabel(rule)} →
+                </button>
+              )}
+            {reasons.length > 1 && (
+              <button type="button" onClick={onSkipped} className="text-accent-text">
+                +{reasons.length - 1} more
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="routing-destination min-w-0 pr-3 text-cell" title={destinationLabel(rule)}>
+        {destinationLabel(rule)}
+      </div>
+      <div className="routing-deliveries text-right text-cell">
+        <div>{grouped(sent)} sent</div>
+        {skipped > 0 && (
+          <button type="button" onClick={onSkipped} className="mt-1 text-fine text-muted underline">
+            {grouped(skipped)} skipped
+          </button>
+        )}
+        {held > 0 && <div className="text-fine text-muted">{held} held</div>}
+        {failed > 0 && <div className="text-fine text-danger">{failed} failed</div>}
+        {!stats && <div className="text-fine text-muted">all time</div>}
+      </div>
+      <div
+        className="routing-last text-right text-cell text-muted"
+        title={
+          stats?.lastDeliveredAt
+            ? new Date(stats.lastDeliveredAt).toLocaleString('en-GB', {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              })
+            : undefined
+        }
+      >
+        {stats?.lastDeliveredAt ? ago(stats.lastDeliveredAt) : stats ? 'Not yet' : '—'}
+      </div>
+      <RowMenu label={`More actions for ${rule.name}`}>
+        {(close) => (
+          <>
+            <RowMenuItem
+              onClick={() => {
+                close();
+                onEdit();
+              }}
+            >
+              Edit
+            </RowMenuItem>
+            <RowMenuItem
+              disabled={busy || blocked}
+              onClick={() => {
+                close();
+                onTest();
+              }}
+            >
+              Send a test message
+            </RowMenuItem>
+            <RowMenuItem
+              disabled={busy}
+              onClick={() => {
+                close();
+                onDelete();
+              }}
+            >
+              Archive
+            </RowMenuItem>
+          </>
+        )}
+      </RowMenu>
+    </div>
+  );
+}
+
+function LoadingRows({ label, rows }: { label: string; rows: number }) {
+  return (
+    <div role="status" aria-label={label}>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={String(i)} className="flex h-20 items-center gap-4 border-b border-rule">
+          <span className="h-4 w-8 rounded-control bg-wash" />
+          <span className="h-4 w-2/3 rounded-control bg-wash" />
+        </div>
+      ))}
+    </div>
+  );
+}
+type Readiness = RoutingRuleList['readiness'][number];
+function connectionReadiness(c: Connection): Readiness {
+  const d = c.lastVerify?.details;
+  return {
+    connectionId: c.id,
+    name: c.name,
+    canPost: d?.chatWrite === true,
+    canDm: d?.imWrite === true,
+    canReadMembers: d?.emailScope === true,
+    checkedAt: c.lastVerify?.checkedAt ?? null,
+    auth: d?.auth === 'manifest' ? 'manifest' : 'token',
+    ruleCount: 0,
+  };
+}
+function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; primary: boolean }) {
+  const cache = useQueryClient();
+  const [url, setUrl] = useState<string>();
+  const toast = useToast();
+  const verify = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.POST('/v1/connections/{id}/verify', {
+          params: { path: { id: r.connectionId } },
+          body: {},
+        }),
+      ),
+    onSuccess: (result) => {
+      void cache.invalidateQueries({ queryKey: ['routing-rules'] });
+      void cache.invalidateQueries({ queryKey: ['connections'] });
+      toast({ message: result.ok ? 'Slack checked.' : result.message });
+    },
+    onError: (err) => toast({ message: message(err) }),
+  });
+  const grant = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.POST('/v1/connections/{id}/connect', {
+          params: { path: { id: r.connectionId } },
+          body: {},
+        }),
+      ),
+    onSuccess: (result) => {
+      const next = new URL(result.human_url, window.location.origin);
+      if (!['https:', 'http:'].includes(next.protocol)) {
+        toast({ message: 'Invalid Slack consent URL.' });
+        return;
+      }
+      setUrl(next.href);
+      window.open(next.href, '_blank', 'noopener,noreferrer');
+    },
+    onError: (err) => toast({ message: message(err) }),
+  });
+  const verifyRef = useRef(verify.mutate);
+  verifyRef.current = verify.mutate;
+  useEffect(() => {
+    if (!url) return;
+    const returned = () => {
+      setUrl(undefined);
+      verifyRef.current();
+    };
+    window.addEventListener('focus', returned, { once: true });
+    return () => window.removeEventListener('focus', returned);
+  }, [url]);
+  const known = r.checkedAt !== null;
+  const unhealthy = known && (!r.canPost || !r.canDm);
+  if (known && !unhealthy)
+    return (
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 text-cell">
+        <div className="flex items-center gap-2.5">
+          <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-healthy" />
+          <strong>{r.name}</strong>
+          <span className="text-muted">Connected</span>
+        </div>
+        <div className="flex items-center gap-4">
+          <span className="text-fine text-muted">Checked {ago(r.checkedAt ?? undefined)}</span>
+          <Link
+            to="/sources/$id"
+            params={{ id: r.connectionId }}
+            search={{ tab: 'settings' }}
+            className="text-accent-text"
+          >
+            Manage
+          </Link>
+        </div>
+      </div>
+    );
+  return (
+    <div
+      className={cx(
+        'flex items-center justify-between gap-4 text-cell',
+        unhealthy || !known ? 'rounded-panel border border-rule px-4 py-3' : 'text-muted',
+      )}
+    >
+      <div className="space-y-1">
+        <div>
+          {unhealthy && (
+            <span className="mr-1.5 text-danger" aria-hidden="true">
+              ●
+            </span>
+          )}
+          <SourceIcon decorative kind="slack" name={`Slack · ${r.name}`} />{' '}
+          <strong>Slack · {r.name}: </strong>
+          {!known ? (
+            'not checked yet'
+          ) : (
+            <>
+              <span className={!r.canPost ? 'text-danger' : undefined}>
+                {r.canPost
+                  ? 'can post ✓'
+                  : r.lostAt?.chatWrite
+                    ? `can't post since ${ago(r.lostAt.chatWrite)}`
+                    : "can't post"}
+              </span>
+              {!r.canPost && (
+                <>
+                  {' '}
+                  (<span className="font-mono text-fine">chat:write</span>{' '}
+                  {r.lostAt?.chatWrite ? 'was removed' : 'not granted'})
+                </>
+              )}
+            </>
+          )}
+          {known &&
+            !unhealthy &&
+            ` · can DM your team ✓ · checked ${ago(r.checkedAt ?? undefined)}`}
+        </div>
+        {unhealthy && (
+          <p className="pl-3 text-fine text-muted">
+            Can read members {r.canReadMembers ? '✓' : '✗'} ·{' '}
+            <Tooltip
+              content="Rules can post to channels; DMs to your team need im:write too."
+              docsHref={docsUrl('routing', 'configure')}
+            >
+              <span>can DM your team {r.canDm ? '✓' : '✗'}</span>
+            </Tooltip>
+            {!r.lostAt?.chatWrite && ` · checked ${ago(r.checkedAt ?? undefined)}`}
+          </p>
+        )}
+      </div>
+      {!known ? (
+        <Control disabled={verify.isPending} onClick={() => verify.mutate()}>
+          Check now
+        </Control>
+      ) : (
+        unhealthy &&
+        (r.auth === 'token' ? (
+          <Link
+            to="/sources/$id"
+            params={{ id: r.connectionId }}
+            search={{ tab: 'settings' }}
+            className={cx(
+              'pressable shrink-0 rounded-control px-3 py-2 font-semibold',
+              primary ? 'bg-accent text-on-accent' : 'border border-input-rule',
+            )}
+          >
+            Replace token
+          </Link>
+        ) : (
+          <Tooltip
+            content={
+              r.canPost
+                ? 'Grant im:write so rules can DM your team.'
+                : 'Rules can be drafted but not enabled until Slack grants chat:write again.'
+            }
+            docsHref={docsUrl('routing', 'configure')}
+          >
+            <Control
+              variant={primary ? 'accent' : 'outline'}
+              disabled={grant.isPending}
+              onClick={() => grant.mutate()}
+            >
+              Grant Slack permission
+            </Control>
+          </Tooltip>
+        ))
+      )}
+      {url && (
+        <a href={url} target="_blank" rel="noreferrer" className="text-accent-text">
+          Continue to Slack ↗
+        </a>
+      )}
+    </div>
+  );
+}
+function SkippedCards({ rule, onClose }: { rule: RoutingRule; onClose: () => void }) {
+  const deliveries = useQuery({
+    queryKey: ['routing-deliveries', rule.id, 'skipped'],
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/v1/routing-deliveries', {
+          params: { query: { rule_id: rule.id, status: 'skipped', limit: 200 } },
+        }),
+      ),
+  });
+  return (
+    <Overlay title="Skipped cards" onClose={onClose}>
+      {deliveries.isPending ? (
+        <LoadingRows label="Loading skipped cards" rows={3} />
+      ) : deliveries.isError ? (
+        <Control onClick={() => void deliveries.refetch()}>Retry</Control>
+      ) : (
+        deliveries.data.deliveries.map((d) => (
+          <div key={d.id} className="border-b border-rule py-2 text-cell">
+            {d.error ?? 'Skipped'}
+          </div>
+        ))
+      )}
+    </Overlay>
+  );
+}
+/** A small popover menu, closed by a click outside or Escape. */
+function Popover({
+  trigger,
+  children,
+  align = 'right',
+}: {
+  trigger: (props: { open: boolean; toggle: () => void; ref: Ref<HTMLButtonElement> }) => ReactNode;
+  children: (close: () => void) => ReactNode;
+  align?: 'left' | 'right';
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  }, []);
+  const position = usePopover(open, triggerRef, menu, () => setOpen(false), align, 'below', {
+    anchorParent: true,
+    viewport: 'phone',
+  });
+  return (
+    <div className="relative shrink-0">
+      {trigger({ open, ref: triggerRef, toggle: () => setOpen((o) => !o) })}
+      {open &&
+        createPortal(
+          <div
+            ref={menu}
+            style={position}
+            role="menu"
+            className={cx(
+              'popover-enter floating fixed z-40 max-md:overflow-y-auto flex min-w-[200px] flex-col rounded-panel bg-ground py-1',
+            )}
+          >
+            {children(close)}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+function RowMenu({
+  label,
+  children,
+}: {
+  label: string;
+  children: (close: () => void) => ReactNode;
+}) {
+  return (
+    <Popover
+      trigger={({ open, toggle, ref }) => (
+        <button
+          ref={ref}
+          type="button"
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={toggle}
+          className="flex h-7 min-h-0! w-7 items-center justify-center rounded-control text-muted hover:bg-wash hover:text-ink"
+        >
+          ···
+        </button>
+      )}
+    >
+      {children}
+    </Popover>
+  );
+}
+
+function RowMenuItem({
+  children,
+  disabled = false,
+  onClick,
+}: {
+  children: ReactNode;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      onClick={onClick}
+      className="min-h-0! px-3 py-1.5 text-left text-base text-ink hover:bg-wash disabled:opacity-45"
+    >
+      {children}
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The sheet
+// ---------------------------------------------------------------------------
+
+function SectionLabel({ children }: { children: ReactNode }) {
+  return <h3 className="text-fine font-medium text-muted">{children}</h3>;
+}
+
+/** One word of the WHEN sentence: a native select drawn as a token. */
+function Token({
+  label,
+  value,
+  onChange,
+  disabled = false,
+  mono = false,
+  title,
+  id,
+  children,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  mono?: boolean;
+  title?: string | undefined;
+  id?: string;
+  children: ReactNode;
+}) {
+  const token = (
+    <span className="relative inline-flex max-w-full">
+      <select
+        id={id}
+        aria-label={label}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className={cx(
+          'h-8 max-w-full cursor-pointer appearance-none truncate rounded-control border border-rule bg-ground py-0 pr-7 pl-2.5 text-ink outline-none [field-sizing:content] hover:bg-wash focus:border-accent disabled:cursor-not-allowed disabled:opacity-60',
+          mono ? 'font-mono text-base' : 'text-row',
+        )}
+      >
+        {children}
+      </select>
+      <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-muted">
+        <ChevronDown />
+      </span>
+    </span>
+  );
+  return title ? (
+    <Tooltip content={title} docsHref={docsUrl('routing', 'configure')} disabledReason={disabled}>
+      {token}
+    </Tooltip>
+  ) : (
+    token
+  );
+}
+
+const CONDITIONS: Record<ConditionKey, { label: string; aria: string; menu: string }> = {
+  activityTag: { label: 'Activity tag is', aria: 'Activity tag', menu: 'Activity tag' },
+  actorTag: { label: 'Person tag is', aria: 'Person tag', menu: 'Person tag' },
+  member: { label: 'Member is', aria: 'Member', menu: 'Member' },
+  tone: { label: 'Tone is', aria: 'Tone', menu: 'Tone' },
+};
+
+const SEGMENT_TRIGGER = '__segment';
+const ACTIVITY_TRIGGER = '__activity';
+
+function RuleSheet({
+  state,
+  onTest,
+}: {
+  state: ReturnType<typeof useRoutingSettings>;
+  onTest: (rule: RoutingRule) => void;
+}) {
+  const {
+    search,
+    sheet,
+    handedOff,
+    close,
+    draft,
+    set,
+    shownConditions,
+    addCondition,
+    removeCondition,
+    create,
+    update,
+    test,
+    toast,
+    failure,
+    setFailure,
+    destinations,
+    chosen,
+    chosenOption,
+    segmentList,
+    segmentName,
+    incompatible,
+    triggerless,
+    filter,
+    eventTypes,
+  } = state;
+  const panel = useRef<HTMLDivElement>(null);
+  const [focusKey, setFocusKey] = useState<ConditionKey | null>(null);
+  const editing = sheet?.mode === 'edit' ? sheet.rule : undefined;
+  const pending = create.isPending || update.isPending;
+  // With no Slack Web API connection there is nowhere to post, so creation waits.
+  const noSlack = destinations.length === 0;
+  const readiness = state.rules.data?.readiness?.find((r) => r.connectionId === chosen);
+  const blocked =
+    readiness?.checkedAt != null &&
+    (!readiness.canPost || (draft.destinationKind === 'user' && !readiness.canDm));
+  const isSegment = draft.trigger === 'segment';
+  const destinationChanged =
+    editing !== undefined &&
+    (chosen !== editing.destination.connectionId ||
+      draft.destinationKind !== editing.destination.kind ||
+      draft.channel.trim() !==
+        ((editing.destination.kind === 'user'
+          ? editing.destination.userId
+          : editing.destination.channelId) ?? ''));
+  const segmentEvents = eventTypes();
+  const enters = segmentEvents.includes('segment.entered');
+  const leaves = segmentEvents.includes('segment.left');
+  const segmentVerb = enters === leaves ? 'joins or leaves' : enters ? 'joins' : 'leaves';
+  const segmentPast = enters === leaves ? 'joined or left' : enters ? 'joined' : 'left';
+
+  /*
+   * Escape closes, Tab stays inside, and focus goes back to whatever opened
+   * the sheet. Listening in the bubble phase lets a dialog on top (the leave
+   * guard) take Escape first: its capture listener stops it before this one.
+   */
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || tooltipOwnsKey(e) || popoverOwnsKey(e)) return;
+      if (e.key === 'Escape') {
+        closeRef.current();
+        return;
+      }
+      if (e.key !== 'Tab' || panel.current === null) return;
+      const focusable = [
+        ...panel.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ];
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (first === undefined || last === undefined) return;
+      if (!panel.current.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (
+        e.shiftKey &&
+        (document.activeElement === first || document.activeElement === panel.current)
+      ) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      if (opener?.isConnected === true) opener.focus();
+    };
+  }, []);
+
+  const heldName = (() => {
+    const d = editing?.destination;
+    if (d === undefined || draft.channel !== ((d.kind === 'user' ? d.userId : d.channelId) ?? ''))
+      return undefined;
+    return d.kind === 'user' ? d.userName : d.channelName;
+  })();
+  const destName =
+    draft.channel === ''
+      ? undefined
+      : draft.destinationKind === 'user'
+        ? `DM · ${chosenOption?.name ?? heldName ?? draft.channel}`
+        : `#${chosenOption?.name ?? heldName ?? draft.channel}`;
+  const generated = generatedName(draft, {
+    segmentName: draft.segment ? segmentName(draft.segment) : undefined,
+    destination: destName,
+  });
+
+  const sourceGroups = routingSourceGroups(state.connections, draft.source);
+
+  const typeOptions = (() => {
+    /*
+     * With any source, offer each event type once, using connected sources
+     * or the catalogue if none are loaded. Label shared types with their
+     * sources so repeated verbs such as "joins" remain distinguishable.
+     */
+    const anySourceKinds = sourceGroups.connected.length
+      ? sourceGroups.connected.map((o) => o.value)
+      : Object.keys(SOURCE_TYPES);
+    const sourcesOf = new Map<string, string[]>();
+    if (draft.source === '')
+      for (const kind of anySourceKinds)
+        for (const t of SOURCE_TYPES[kind] ?? [])
+          sourcesOf.set(t, [...(sourcesOf.get(t) ?? []), sourceName(kind)]);
+    const types =
+      draft.source === '' ? [...sourcesOf.keys()] : [...(SOURCE_TYPES[draft.source] ?? [])];
+    const held = list(draft.eventType);
+    const heldValue = held.join(',');
+    const options = types
+      .map((t) => {
+        const from = sourcesOf.get(t) ?? [];
+        return {
+          value: t,
+          label:
+            from.length > 1
+              ? `${presentVerb(t)} (${orList(from)})`
+              : from.length === 1 && sourceGroups.connected.length > 1
+                ? `${presentVerb(t)} (${from[0]})`
+                : presentVerb(t),
+        };
+      })
+      .sort((a, b) => (draft.source === '' ? a.label.localeCompare(b.label) : 0));
+    if (held.length > 0 && !types.includes(heldValue))
+      options.unshift({ value: heldValue, label: orList(held.map(presentVerb)) });
+    return options;
+  })();
+  const freeTextType = draft.source !== '' && (SOURCE_TYPES[draft.source] ?? []).length === 0;
+
+  const destinationFields = () =>
+    draft.dmMe && state.session.data?.user
+      ? {
+          destinationUserEmail: state.session.data.user.email,
+          destinationUserName: state.session.data.user.name,
+        }
+      : draft.destinationKind === 'user'
+        ? {
+            destinationUserId: draft.channel.trim(),
+            ...((chosenOption?.name ?? heldName) !== undefined
+              ? { destinationUserName: (chosenOption?.name ?? heldName) as string }
+              : {}),
+          }
+        : {
+            destinationChannelId: draft.channel.trim(),
+            ...((chosenOption?.name ?? heldName) !== undefined
+              ? { destinationChannelName: (chosenOption?.name ?? heldName) as string }
+              : {}),
+          };
+
+  /** Create, switched off. Resolves to the new rule's id. */
+  const createRule = async (): Promise<{ id: string } | undefined> => {
+    setFailure(null);
+    if ((!draft.dmMe && draft.channel.trim() === '') || chosen === undefined) {
+      setFailure('Choose where to post it.');
+      return undefined;
+    }
+    const parsedSource =
+      draft.source && !isSegment ? SourceKind.safeParse(draft.source) : undefined;
+    if (parsedSource && !parsedSource.success) {
+      setFailure('Choose a supported activity source.');
+      return undefined;
+    }
+    return create.mutateAsync({
+      name: draft.name.trim() || generated,
+      ...(parsedSource?.success ? { source: parsedSource.data } : {}),
+      eventTypes: eventTypes(),
+      filter: filter(),
+      destinationConnectionId: chosen,
+      ...destinationFields(),
+      // Off, deliberately: see `Routing`'s own comment.
+      enabled: false,
+    });
+  };
+
+  /** Save an edit. Resolves false when the form refused it before asking. */
+  const saveEdit = async (rule: RoutingRule): Promise<boolean> => {
+    setFailure(null);
+    if (draft.channel.trim() === '') {
+      setFailure('Choose where to post it.');
+      return false;
+    }
+    const d = rule.destination;
+    const movedConnection = chosen !== undefined && chosen !== d.connectionId;
+    const movedTarget =
+      draft.destinationKind !== d.kind ||
+      draft.channel !== ((d.kind === 'user' ? d.userId : d.channelId) ?? '');
+    await update.mutateAsync({
+      id: rule.id,
+      name: draft.name.trim() || generated,
+      eventTypes: eventTypes(),
+      filter: filter(),
+      ...(movedConnection ? { destinationConnectionId: chosen } : {}),
+      ...(movedConnection || movedTarget ? destinationFields() : {}),
+    });
+    return true;
+  };
+
+  const submit = () => {
+    if (pending) return;
+    if (editing !== undefined) {
+      saveEdit(editing)
+        .then((saved) => {
+          if (!saved) return;
+          close();
+          toast({ message: 'Saved.' });
+        })
+        .catch((err: unknown) => setFailure(message(err)));
+      return;
+    }
+    createRule()
+      .then((created) => {
+        if (created === undefined) return;
+        close();
+        toast({
+          message: 'Rule saved, switched off.',
+          detail: 'Send a test message, then enable it.',
+        });
+      })
+      .catch((err: unknown) => setFailure(message(err)));
+  };
+
+  const sendTest = () => {
+    if (pending || test.isPending || destinationChanged) return;
+    if (editing !== undefined) {
+      onTest(editing);
+      return;
+    }
+    // A test needs a rule to send from: save it, switched off, then send.
+    createRule()
+      .then((created) => {
+        if (created === undefined) return;
+        close();
+        return test
+          .mutateAsync(created.id)
+          .then((result) =>
+            toast(
+              result.sent
+                ? {
+                    message: 'Rule saved, switched off.',
+                    detail: `Test posted to ${destName ?? 'Slack'}.`,
+                  }
+                : {
+                    message: 'Rule saved, switched off. The test did not go through.',
+                    detail: result.reason ?? '',
+                  },
+            ),
+          )
+          .catch((err: unknown) =>
+            toast({
+              message: 'Rule saved, switched off. The test did not go through.',
+              detail: message(err),
+              tone: 'error',
+            }),
+          );
+      })
+      .catch((err: unknown) => setFailure(message(err)));
+  };
+
+  const addable = (['activityTag', 'actorTag', 'member', 'tone'] as const).filter(
+    (k) => !shownConditions.includes(k) && (!isSegment || k === 'actorTag'),
+  );
+
+  /*
+   * Portalled to the body: out of Settings' content column, so its control
+   * sizing rules do not reach the sheet and the sheet covers the shell.
+   */
+  return createPortal(
+    <div className="fixed inset-0 z-30">
+      <button
+        type="button"
+        aria-label="Close"
+        onClick={close}
+        className="backdrop-enter absolute inset-0 cursor-default bg-ink/20"
+      />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={editing !== undefined ? 'Edit rule' : 'New rule'}
+        tabIndex={-1}
+        className="absolute top-0 right-0 flex h-full w-[520px] max-w-full flex-col border-l border-rule bg-ground floating outline-none"
+      >
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-rule px-6">
+          <h2 className="text-title font-semibold text-ink">
+            {editing !== undefined ? 'Edit rule' : 'New rule'}
+          </h2>
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Close"
+            className="-mr-1.5 flex size-control items-center justify-center rounded-control text-muted hover:bg-wash hover:text-ink"
+          >
+            <CrossIcon />
+          </button>
+        </div>
+
+        <form
+          id="routing-rule"
+          className="flex grow flex-col gap-7 overflow-y-auto p-6"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          {handedOff && search.uncarried && (
+            <p className="text-base text-muted">
+              Not carried into this rule:{' '}
+              {search.uncarried
+                .split(',')
+                .map((word) => (word === 'organisation' ? 'organization' : word))
+                .join(', ')}
+              . Rules cannot hold these filters.
+            </p>
+          )}
+
+          <div className="flex flex-col gap-2.5">
+            <SectionLabel>When</SectionLabel>
+            <div className="flex flex-wrap items-center gap-2">
+              <Token
+                label="Who"
+                value={draft.notTeam ? 'community' : 'everyone'}
+                onChange={(v) => set({ notTeam: v === 'community' })}
+                disabled={pending}
+              >
+                <option value="community">someone in the community</option>
+                <option value="everyone">anyone, team included</option>
+              </Token>
+              {isSegment ? (
+                <>
+                  <Token
+                    label="Event type"
+                    value={SEGMENT_TRIGGER}
+                    disabled={pending || editing !== undefined}
+                    title={editing !== undefined ? 'A saved rule keeps its trigger.' : undefined}
+                    onChange={(v) => {
+                      if (v === SEGMENT_TRIGGER) return;
+                      set({
+                        trigger: 'activity',
+                        segment: '',
+                        source: draft.source || state.defaultSource,
+                      });
+                    }}
+                  >
+                    <option value={SEGMENT_TRIGGER}>{segmentVerb}</option>
+                    <option value={ACTIVITY_TRIGGER}>does something on a source</option>
+                  </Token>
+                  {segmentList.length > 0 ? (
+                    <Token
+                      label="Segment"
+                      value={draft.segment}
+                      onChange={(segment) => set({ segment })}
+                      disabled={pending}
+                    >
+                      <option value="">choose a segment</option>
+                      {draft.segment !== '' && !segmentList.some((s) => s.id === draft.segment) && (
+                        <option value={draft.segment}>{draft.segment}</option>
+                      )}
+                      {segmentList.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          the {s.name} segment
+                        </option>
+                      ))}
+                    </Token>
+                  ) : (
+                    <input
+                      aria-label="Segment"
+                      value={draft.segment}
+                      disabled={pending}
+                      placeholder="segment id"
+                      onChange={(e) => set({ segment: e.target.value })}
+                      className={cx(inputClass, 'w-[180px]')}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  {freeTextType ? (
+                    <input
+                      aria-label="Event type"
+                      value={draft.eventType}
+                      disabled={pending}
+                      placeholder="any event type"
+                      onChange={(e) => set({ eventType: e.target.value })}
+                      className={cx(inputClass, 'w-[160px]')}
+                    />
+                  ) : (
+                    <Token
+                      label="Event type"
+                      value={draft.eventType}
+                      disabled={pending}
+                      onChange={(v) => {
+                        if (v === SEGMENT_TRIGGER) {
+                          set({ trigger: 'segment', source: '', eventType: '' });
+                          return;
+                        }
+                        set({ eventType: v });
+                      }}
+                    >
+                      <option value="">does anything</option>
+                      {typeOptions.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                      {editing === undefined && (
+                        <option value={SEGMENT_TRIGGER}>joins or leaves a segment</option>
+                      )}
+                    </Token>
+                  )}
+                  <span className="text-row text-muted">on</span>
+                  <Token
+                    label="Source"
+                    value={draft.source}
+                    disabled={pending || editing !== undefined}
+                    title={editing !== undefined ? 'A saved rule keeps its source.' : undefined}
+                    onChange={(source) => set({ source, eventType: '' })}
+                  >
+                    <option value="">any source</option>
+                    {sourceGroups.connected.length > 0 ? (
+                      <>
+                        <optgroup label="Connected here">
+                          {sourceGroups.connected.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Not connected yet">
+                          {sourceGroups.other.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </>
+                    ) : (
+                      sourceGroups.other.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))
+                    )}
+                  </Token>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            <SectionLabel>Only if</SectionLabel>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* A segment rule takes no source clause. A hand-off can still
+                  carry one; it stays visible until somebody removes it. */}
+              {isSegment && draft.source !== '' && (
+                <ConditionChip
+                  label={`On ${sourceName(draft.source)}`}
+                  onRemove={() => set({ source: '' })}
+                  conflict
+                />
+              )}
+              {/* `segment.entered` / `segment.left` are the trigger's own
+                  direction ("joins"), not a leftover event type: only a
+                  non-segment type is a conflict. */}
+              {isSegment && list(draft.eventType).some((type) => !type.startsWith('segment.')) && (
+                <ConditionChip
+                  label={`Event: ${orList(list(draft.eventType).map(pastVerb))}`}
+                  onRemove={() => set({ eventType: '' })}
+                  conflict
+                />
+              )}
+              {shownConditions.map((key) =>
+                key === 'activityTag' || key === 'actorTag' ? (
+                  <TagConditions
+                    key={key}
+                    kind={key}
+                    values={draft[key]}
+                    disabled={pending}
+                    focus={focusKey === key}
+                    conflict={isSegment && key === 'activityTag'}
+                    onChange={(values) => set({ [key]: values })}
+                    onRemove={() => removeCondition(key)}
+                  />
+                ) : (
+                  <ConditionChip
+                    key={key}
+                    label={CONDITIONS[key].label}
+                    aria={CONDITIONS[key].aria}
+                    conflict={isSegment}
+                    onRemove={() => removeCondition(key)}
+                  >
+                    {key === 'tone' ? (
+                      <select
+                        aria-label="Tone"
+                        value={draft.tone}
+                        disabled={pending}
+                        // biome-ignore lint/a11y/noAutofocus: the field somebody just asked to add.
+                        autoFocus={focusKey === key}
+                        onChange={(e) => set({ tone: e.target.value })}
+                        className="cursor-pointer appearance-none bg-transparent text-base text-ink outline-none"
+                      >
+                        <option value="">any tone</option>
+                        {draft.tone !== '' &&
+                          !(TONES as readonly string[]).includes(draft.tone) && (
+                            <option value={draft.tone}>{orList(list(draft.tone))}</option>
+                          )}
+                        {TONES.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        aria-label={CONDITIONS[key].aria}
+                        value={draft[key]}
+                        disabled={pending}
+                        // biome-ignore lint/a11y/noAutofocus: the field somebody just asked to add.
+                        autoFocus={focusKey === key}
+                        placeholder={key === 'member' ? 'member id' : 'name'}
+                        title={
+                          key === 'member' && editing?.member?.name !== undefined
+                            ? editing.member.name
+                            : undefined
+                        }
+                        onChange={(e) => set({ [key]: e.target.value } as Partial<Draft>)}
+                        className={cx(
+                          'min-w-[60px] bg-transparent text-base text-ink outline-none [field-sizing:content]',
+                          key === 'member' && 'font-mono',
+                        )}
+                      />
+                    )}
+                  </ConditionChip>
+                ),
+              )}
+              {addable.length > 0 && (
+                <Popover
+                  align="left"
+                  trigger={({ open, toggle, ref }) => (
+                    <button
+                      ref={ref}
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={open}
+                      disabled={pending}
+                      onClick={toggle}
+                      className="pressable flex h-7 items-center rounded-control border border-dashed border-input-rule px-2.5 text-base text-muted hover:text-ink"
+                    >
+                      + Add condition
+                    </button>
+                  )}
+                >
+                  {(closeMenu) =>
+                    addable.map((key) => (
+                      <RowMenuItem
+                        key={key}
+                        onClick={() => {
+                          closeMenu();
+                          addCondition(key);
+                          setFocusKey(key);
+                        }}
+                      >
+                        {CONDITIONS[key].menu}
+                      </RowMenuItem>
+                    ))
+                  }
+                </Popover>
+              )}
+            </div>
+            {incompatible && (
+              <Tooltip
+                content="Segment rules watch arrivals and departures. Remove the incompatible conditions, or choose another trigger."
+                docsHref={docsUrl('routing', 'configure')}
+              >
+                <span className="text-base text-muted">Incompatible conditions</span>
+              </Tooltip>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            <SectionLabel>Post to</SectionLabel>
+            {destinations.length === 0 ? (
+              <p className="text-base text-muted">
+                No Slack connection yet.{' '}
+                <Link
+                  to="/sources/connect/$kind"
+                  params={{ kind: 'slack' }}
+                  className="text-accent-text hover:underline"
+                >
+                  Connect Slack
+                </Link>
+              </p>
+            ) : draft.dmMe ? (
+              <Tooltip
+                content="DMs go to your team only."
+                docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
+              >
+                <button
+                  type="button"
+                  onClick={() => set({ dmMe: false })}
+                  className="self-start text-cell text-accent-text"
+                >
+                  DM me · Change
+                </button>
+              </Tooltip>
+            ) : (
+              <SlackTargetPicker
+                connections={destinations}
+                connectionId={chosen}
+                onConnectionChange={(connectionId) => {
+                  // The channel or person belongs to the connection it was chosen from.
+                  set({ connectionId, channel: '' });
+                }}
+                kind={draft.destinationKind}
+                onKindChange={(destinationKind) => set({ destinationKind, channel: '' })}
+                value={draft.channel}
+                onChange={(channel) => set({ channel })}
+                targets={state.targets}
+                disabled={pending}
+                heldLabel={
+                  heldName === undefined
+                    ? undefined
+                    : draft.destinationKind === 'channel'
+                      ? `#${heldName}`
+                      : heldName
+                }
+                manualFallback
+                help="Rules post to a channel, or DM someone on your own team."
+                docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
+              />
+            )}
+          </div>
+
+          {!isSegment && (
+            <div className="flex flex-col gap-4">
+              <Field label="Organization tags" as="div">
+                {(draft.organisationTags.length ? draft.organisationTags : ['']).map(
+                  (tag, index) => (
+                    <input
+                      key={String(index)}
+                      aria-label="Organization tag"
+                      className={cx(inputClass, 'w-full')}
+                      value={tag}
+                      onChange={(e) => {
+                        const tags = [...draft.organisationTags];
+                        tags[index] = e.target.value;
+                        set({ organisationTags: tags });
+                      }}
+                    />
+                  ),
+                )}
+              </Field>
+              <Field label="No reply after" hint="Hours without a reply, 1 to 168.">
+                <input
+                  aria-label="No reply after hours"
+                  type="number"
+                  min={1}
+                  max={168}
+                  className={cx(inputClass, 'w-[120px]')}
+                  value={draft.replyHours}
+                  onChange={(e) => set({ replyHours: e.target.value })}
+                />
+              </Field>
+            </div>
+          )}
+          <div className="flex flex-col gap-2.5">
+            <SectionLabel>Name</SectionLabel>
+            <input
+              aria-label="Name"
+              value={draft.name}
+              disabled={pending}
+              placeholder={generated}
+              onChange={(e) => set({ name: e.target.value })}
+              className={cx(inputClass, 'w-full')}
+            />
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            <SectionLabel>Preview</SectionLabel>
+            <CardPreview
+              draft={draft}
+              segmentName={segmentName(draft.segment)}
+              segmentVerb={segmentPast}
+            />
+          </div>
+
+          {triggerless && (
+            <p id="routing-trigger-hint" className="sr-only">
+              {isSegment
+                ? 'Choose a segment to watch.'
+                : 'With any source, a rule needs a member or a segment. Choose a source, or add a Member condition.'}
+            </p>
+          )}
+          {destinationChanged && (
+            <p id="routing-test-hint" className="sr-only">
+              Save destination changes before sending a test.
+            </p>
+          )}
+          {failure !== null && (
+            <p className="text-base text-ink" role="alert">
+              {failure}
+            </p>
+          )}
+        </form>
+
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-rule px-6 py-4">
+          <label className="flex items-center gap-2 text-base text-ink">
+            <input
+              type="checkbox"
+              checked={draft.notTeam}
+              disabled={pending}
+              onChange={(e) => set({ notTeam: e.target.checked })}
+              className="size-4 accent-ink"
+            />
+            Leave out my team
+          </label>
+          <div className="flex items-center gap-2">
+            <Tooltip
+              content={
+                noSlack
+                  ? 'Connect Slack first: a test card needs a Slack connection to post to.'
+                  : incompatible
+                    ? 'Remove the conditions marked in red before sending a test.'
+                    : destinationChanged
+                      ? 'Save destination changes before sending a test.'
+                      : blocked
+                        ? 'Grant Slack permission before sending a test.'
+                        : 'Posts one preview card to this destination.'
+              }
+              docsHref={docsUrl('routing', 'configure')}
+              disabledReason={
+                noSlack || destinationChanged || blocked || triggerless || incompatible
+              }
+            >
+              <Control
+                disabled={
+                  noSlack ||
+                  pending ||
+                  test.isPending ||
+                  incompatible ||
+                  triggerless ||
+                  destinationChanged ||
+                  blocked
+                }
+                aria-describedby={destinationChanged ? 'routing-test-hint' : undefined}
+                onClick={sendTest}
+              >
+                {test.isPending ? 'Sending…' : 'Send a test'}
+              </Control>
+            </Tooltip>
+            <Tooltip
+              content={
+                noSlack
+                  ? 'Connect Slack first: a rule needs a Slack connection to post to.'
+                  : incompatible
+                    ? `Remove the conditions marked in red before saving: a segment rule takes only Person tag.`
+                    : triggerless
+                      ? isSegment
+                        ? 'Choose a segment to watch.'
+                        : 'Choose a source, or add a member, segment or organization tag.'
+                      : 'Saves this rule. New rules start switched off.'
+              }
+              docsHref={docsUrl('routing', 'configure')}
+              disabledReason={noSlack || incompatible || triggerless}
+            >
+              <Control
+                variant="solid"
+                type="submit"
+                form="routing-rule"
+                disabled={noSlack || pending || incompatible || triggerless}
+                aria-describedby={triggerless ? 'routing-trigger-hint' : undefined}
+              >
+                {pending
+                  ? 'Saving…'
+                  : editing !== undefined
+                    ? 'Save changes'
+                    : blocked
+                      ? 'Save as draft'
+                      : 'Create rule'}
+              </Control>
+            </Tooltip>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Each tag has its own field; punctuation never separates tag values. */
+function TagConditions({
+  kind,
+  values,
+  disabled,
+  focus,
+  conflict,
+  onChange,
+  onRemove,
+}: {
+  kind: 'activityTag' | 'actorTag';
+  values: string[];
+  disabled: boolean;
+  focus: boolean;
+  conflict: boolean;
+  onChange: (values: string[]) => void;
+  onRemove: () => void;
+}) {
+  const shown = values.length > 0 ? values : [''];
+  return (
+    <>
+      {shown.map((value, index) => (
+        <ConditionChip
+          // Values can repeat and are editable; position keeps focus while typing.
+          // biome-ignore lint/suspicious/noArrayIndexKey: these fields have no persisted identity.
+          key={index}
+          label={CONDITIONS[kind].label}
+          aria={CONDITIONS[kind].aria}
+          conflict={conflict}
+          onRemove={() => {
+            if (shown.length === 1) onRemove();
+            else onChange(shown.filter((_, i) => i !== index));
+          }}
+        >
+          <input
+            aria-label={CONDITIONS[kind].aria}
+            value={value}
+            disabled={disabled}
+            // biome-ignore lint/a11y/noAutofocus: the first field of a newly added condition.
+            autoFocus={focus && index === 0}
+            placeholder="name"
+            onChange={(e) => onChange(shown.map((tag, i) => (i === index ? e.target.value : tag)))}
+            className="min-w-[60px] bg-transparent text-base text-ink outline-none [field-sizing:content]"
+          />
+        </ConditionChip>
+      ))}
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onChange([...shown, ''])}
+        className="text-base text-muted hover:text-ink"
+      >
+        {kind === 'activityTag' ? 'Add activity tag' : 'Add person tag'}
+      </button>
+    </>
+  );
+}
+
+function ConditionChip({
+  label,
+  aria,
+  conflict = false,
+  onRemove,
+  children,
+}: {
+  label: string;
+  aria?: string;
+  conflict?: boolean;
+  onRemove: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <span
+      className={cx(
+        'inline-flex h-7 max-w-full items-center gap-1.5 rounded-control bg-wash pr-2 pl-2.5 text-base',
+        conflict ? 'text-danger' : 'text-ink',
+      )}
+    >
+      <span className="shrink-0">{label}</span>
+      {children}
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Remove condition: ${aria ?? label}`}
+        className="text-muted hover:text-ink"
+      >
+        ×
+      </button>
+    </span>
+  );
+}
+
+/** A word on the preview that a real activity fills in. */
+function Slot({ children }: { children: ReactNode }) {
+  return <span className="rounded-kbd bg-wash px-1 font-normal text-muted">{children}</span>;
+}
+
+/**
+ * The Slack card's layout, with the fields a real activity fills in shown as
+ * slots: the rule decides the verb and the source, and nothing here invents a
+ * person or a title.
+ */
+function CardPreview({
+  draft,
+  segmentName,
+  segmentVerb,
+}: {
+  draft: Draft;
+  segmentName?: string | undefined;
+  segmentVerb: string;
+}) {
+  const types = list(draft.eventType);
+  const verb =
+    draft.trigger === 'segment'
+      ? `${segmentVerb} ${segmentName ?? 'the segment'}`
+      : types.length === 1
+        ? pastVerb(types[0] as string)
+        : null;
+  return (
+    <div className="flex gap-2.5 rounded-panel border border-rule bg-panel p-3.5">
+      <div className="w-1 shrink-0 self-stretch rounded-xs bg-accent-text" aria-hidden="true" />
+      <div className="flex min-w-0 flex-col gap-1">
+        <p className="text-row leading-5 font-semibold text-ink">
+          <Slot>Member name</Slot> {verb ?? <Slot>what they did</Slot>}
+          {draft.trigger !== 'segment' && (
+            <>
+              : <Slot>title</Slot>
+            </>
+          )}
+        </p>
+        <p className="text-base leading-[18px] text-ink">
+          <Slot>Company</Slot> · <Slot>Job title</Slot> · first seen <Slot>date</Slot>
+        </p>
+        <p className="text-fine text-muted">
+          {draft.trigger === 'segment' || draft.source === '' ? (
+            <Slot>Source</Slot>
+          ) : (
+            sourceName(draft.source)
+          )}{' '}
+          · <Slot>where</Slot> · <Slot>when</Slot>
+        </p>
+      </div>
+    </div>
+  );
+}

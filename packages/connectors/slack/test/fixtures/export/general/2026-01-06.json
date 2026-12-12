@@ -1,0 +1,9 @@
+[
+  {
+    "type": "message",
+    "user": "U1",
+    "text": "replying in thread",
+    "ts": "1767700000.000100",
+    "thread_ts": "1767610800.000100"
+  }
+]

@@ -1,0 +1,5 @@
+{
+  "$schema": "./.pnpm-audit-ignore.schema.json",
+  "version": 1,
+  "ignore": []
+}

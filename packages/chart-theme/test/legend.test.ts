@@ -1,0 +1,70 @@
+/**
+ * The legend key has to be something a reader can see. The config keys a
+ * series with a `stroke` symbol, which is right for a line and draws nothing
+ * for a bar. Filled marks need a filled swatch beside each label.
+ */
+import { expect, it } from 'vitest';
+import { chartConfig, themedSpec } from '../src/index.js';
+
+const rows = [
+  { month: '2026-08-01', kind: 'new', members: 3 },
+  { month: '2026-08-01', kind: 'returning', members: 5 },
+];
+const encoding = () => ({
+  x: { field: 'month', type: 'ordinal' },
+  y: { field: 'members', type: 'quantitative' },
+  color: { field: 'kind', type: 'nominal' },
+});
+const legendOf = (spec: Record<string, unknown>) =>
+  (spec.encoding as { color: { legend?: unknown } }).color.legend;
+
+it('keys a filled mark with a filled swatch', () => {
+  for (const mark of ['bar', { type: 'bar', cornerRadiusEnd: 2 }, 'rect', 'area', 'arc'])
+    expect(legendOf(themedSpec({ mark, encoding: encoding() }, rows))).toEqual({
+      symbolType: 'square',
+    });
+});
+
+it('keeps the stroke key for a line, and for a layer that draws one', () => {
+  expect(chartConfig().legend.symbolType).toBe('stroke');
+  expect(legendOf(themedSpec({ mark: 'line', encoding: encoding() }, rows))).toBeUndefined();
+  const layered = themedSpec(
+    { encoding: encoding(), layer: [{ mark: 'area' }, { mark: 'line' }] },
+    rows,
+  );
+  expect(legendOf(layered)).toBeUndefined();
+  const bars = themedSpec({ encoding: encoding(), layer: [{ mark: 'bar' }] }, rows);
+  expect(legendOf(bars)).toEqual({ symbolType: 'square' });
+});
+
+it('leaves an author’s legend and a hidden legend alone', () => {
+  const own = encoding();
+  (own.color as Record<string, unknown>).legend = { symbolType: 'circle', orient: 'bottom' };
+  expect(legendOf(themedSpec({ mark: 'bar', encoding: own }, rows))).toEqual({
+    symbolType: 'circle',
+    orient: 'bottom',
+  });
+  expect(legendOf(themedSpec({ mark: 'bar', encoding: encoding() }, rows.slice(0, 1)))).toBeNull();
+});
+
+it('keeps the legend of a series a transform makes', () => {
+  // Wide rows folded into one line per column: `key` is in no row, and the
+  // legend is the only thing that says which line is which.
+  const wide = [
+    { month: '2026-08-01', new: 3, returning: 5 },
+    { month: '2026-09-01', new: 4, returning: 6 },
+  ];
+  const spec = themedSpec(
+    {
+      mark: 'line',
+      transform: [{ fold: ['new', 'returning'] }],
+      encoding: {
+        x: { field: 'month', type: 'ordinal' },
+        y: { field: 'value', type: 'quantitative' },
+        color: { field: 'key', type: 'nominal' },
+      },
+    },
+    wide,
+  );
+  expect(legendOf(spec)).toBeUndefined();
+});

@@ -1,0 +1,53 @@
+{
+  "name": "@ocmgr/connectors",
+  "version": "0.0.0",
+  "description": "The connector registry for ocmgr: which connector answers a `--kind` or a stored connection row, and what its config accepts. One list, so the CLI, the REST API and the MCP tools validate a connection's config against the same schema.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/engine": "workspace:*",
+    "zod": "4.6.6",
+    "@ocmgr/connector-generic": "workspace:*",
+    "@ocmgr/connector-catalogue": "workspace:*",
+    "@ocmgr/connector-csv": "workspace:*",
+    "@ocmgr/connector-discourse": "workspace:*",
+    "@ocmgr/connector-github": "workspace:*",
+    "@ocmgr/connector-slack": "workspace:*",
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/pieces-host": "workspace:*",
+    "@ocmgr/fixtures": "workspace:*",
+    "@ocmgr/connector-stackoverflow": "workspace:*",
+    "@ocmgr/connector-dev": "workspace:*",
+    "@ocmgr/connector-discord": "workspace:*",
+    "@ocmgr/connector-meetup": "workspace:*",
+    "@ocmgr/enrichment-core": "workspace:*",
+    "@ocmgr/enrichment-pdl": "workspace:*",
+    "@ocmgr/enrichment-apollo": "workspace:*",
+    "@ocmgr/connector-vanilla": "workspace:*",
+    "@ocmgr/connector-bevy": "workspace:*",
+    "@ocmgr/connector-gainsight-cc": "workspace:*",
+    "@ocmgr/connector-gradual": "workspace:*",
+    "@ocmgr/connector-bettermode": "workspace:*",
+    "@ocmgr/connector-circle": "workspace:*",
+    "@ocmgr/connector-flarum": "workspace:*",
+    "@ocmgr/connector-verint": "workspace:*",
+    "@ocmgr/enrichment-mcp": "workspace:*",
+    "@ocmgr/connector-luma": "workspace:*"
+  }
+}

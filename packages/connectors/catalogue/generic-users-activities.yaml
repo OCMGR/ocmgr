@@ -1,0 +1,141 @@
+id: generic-users-activities
+format: json
+version: 1
+title: Generic users and activities
+description: Canonical push shape; activity bodies are not stored, and a title is a short label of at most 200 characters.
+source_kind: generic
+streams:
+  users:
+    records: /users
+    external_id: { from: [id], fallback: drop }
+    unknown_columns: ignore
+    columns:
+      id: { aliases: [id], skip: true }
+      name: { aliases: [name], field: name, transform: text }
+      email: { aliases: [email], field: email, transform: email }
+      handle: { aliases: [handle], field: handle, transform: handle }
+      title: { aliases: [title], field: title, transform: text }
+      company: { aliases: [company], field: company, transform: text }
+      linkedin: { aliases: [linkedin], field: profile_url, transform: url }
+      location_city: { aliases: [location_city], field: location_city, transform: text }
+      location_country: { aliases: [location_country], field: location_country, transform: text }
+  activities:
+    kind: activity
+    body_pointer: /text
+    records: /activities
+    external_id: { from: [event_id], fallback: drop }
+    actor_from: [id]
+    activity_id: event_id
+    activity_context:
+      content_from: content_key
+      visibility_from: visibility
+      kind_from: response_kind
+      target_content_from: target_content
+      target_identity_from: target_identity
+    # The customer's own site reporting a sign-up's UTMs (ADR 0046): one strict
+    # object, refused whole when it carries anything but version, the five
+    # UTMs, clickToken and referrerHost.
+    activity_attribution:
+      object_from: /attribution
+    activity_type: type
+    occurred_at: occurred_at
+    activity_ref: ref
+    unknown_columns: ignore
+    columns:
+      visibility: { aliases: [visibility], pointer: /context/visibility, skip: true }
+      content_key: { aliases: [content_key], pointer: /context/contentKey, skip: true }
+      response_kind: { aliases: [response_kind], pointer: /context/response/kind, skip: true }
+      target_content: { aliases: [target_content], pointer: /context/response/targetContentKey, skip: true }
+      target_identity: { aliases: [target_identity], pointer: /context/response/targetIdentityExternalId, skip: true }
+      event_id: { aliases: [event_id], pointer: /id, skip: true }
+      id: { aliases: [id], pointer: /userId, skip: true }
+      type: { aliases: [type], skip: true }
+      occurred_at: { aliases: [occurred_at], pointer: /occurredAt, skip: true }
+      ref: { aliases: [ref], skip: true }
+      # The conversation an activity belongs to: activities sharing a threadId
+      # are one thread (Needs a reply, Busiest threads, thread tone). An ID only.
+      thread: { aliases: [thread], pointer: /threadId, custom_key: thread }
+      community_event: { aliases: [community_event], pointer: /event/id, custom_key: event_id }
+      event_thread: { aliases: [event_thread], pointer: /event/id, custom_key: thread_ref, prefix: 'generic:event:' }
+      # A short label for what the activity happened on, such as a topic or
+      # post title, stored as the activity's title (ADR 0037, amended
+      # 2026-11-07). Never message text: that is /text, read once and not
+      # stored. Push and the generic connector refuse a title over 200
+      # characters (`ActivityTitle` in @ocmgr/core) before it reaches here.
+      title: { aliases: [title], pointer: /title, custom_key: title, transform: text }
+samples:
+  - name: canonical user
+    stream: users
+    json: { id: ada, name: Ada Lovelace, email: ada@example.test, verified: true }
+    expect:
+      externalId: id:ada
+      fragments:
+        - { field: name, value: Ada Lovelace }
+        - { field: email, value: ada@example.test, verified: false }
+  - name: canonical activity
+    stream: activities
+    json: { id: evt-1, userId: ada, type: joined, occurredAt: "2026-09-10T00:00:00Z", text: "private message" }
+    expect:
+      activity: { externalId: evt-1, identityExternalId: "id:ada", type: joined, occurredAt: "2026-09-10T00:00:00.000Z" }
+
+  - name: an activity in a thread
+    stream: activities
+    json: { id: msg-2, userId: ada, type: message, occurredAt: "2026-09-10T00:00:00Z", threadId: forum-topic-7 }
+    expect:
+      activity: { externalId: msg-2, type: message, payload: { thread: forum-topic-7 } }
+
+  - name: an activity with a short title
+    stream: activities
+    json: { id: msg-3, userId: ada, type: message, occurredAt: "2026-09-10T00:00:00Z", threadId: forum-topic-7, title: "  Is there a   Lagos meetup? ", text: "private message" }
+    expect:
+      activity: { externalId: msg-3, type: message, payload: { thread: forum-topic-7, title: Is there a Lagos meetup? } }
+
+  - name: explicit parent activity context
+    stream: activities
+    json:
+      id: reply-1
+      userId: ada
+      type: comment
+      occurredAt: '2026-10-25T12:00:00Z'
+      context:
+        version: 1
+        contentKey: reply-1
+        response: { kind: reply, targetContentKey: post-1, targetIdentityExternalId: 'id:bob' }
+    expect:
+      activity:
+        externalId: reply-1
+        context:
+          version: 1
+          contentKey: reply-1
+          response: { kind: reply, targetContentKey: post-1, targetIdentityExternalId: 'id:bob' }
+
+  - name: a sign-up reporting its tracked link's UTMs
+    stream: activities
+    json:
+      id: signup-1
+      userId: ada
+      type: joined_community
+      occurredAt: '2026-11-02T12:00:00Z'
+      attribution:
+        version: 1
+        utmSource: newsletter
+        utmMedium: email
+        utmContent: october.k7m2p9q
+        clickToken: AbCdEfGhIjKlMnOp
+        referrerHost: mail.example.com
+    expect:
+      activity:
+        externalId: signup-1
+        type: joined_community
+        attribution:
+          version: 1
+          utmSource: newsletter
+          utmMedium: email
+          utmContent: october.k7m2p9q
+          clickToken: AbCdEfGhIjKlMnOp
+          referrerHost: mail.example.com
+  - name: an activity without attribution carries none
+    stream: activities
+    json: { id: evt-2, userId: ada, type: joined, occurredAt: "2026-09-10T00:00:00Z" }
+    expect:
+      activity: { externalId: evt-2, attribution: null }

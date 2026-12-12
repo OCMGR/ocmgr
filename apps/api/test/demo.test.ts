@@ -1,0 +1,227 @@
+import { randomUUID } from 'node:crypto';
+import { resolveSession } from '@ocmgr/auth';
+import { schema } from '@ocmgr/db';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  type AuthHarness,
+  authHarness,
+  databaseUrl,
+  jar,
+  PUBLIC_URL,
+} from '../../../packages/auth/test/harness.js';
+import { createApp } from '../src/app.js';
+import { SIGN_IN_EMAIL_RATE_LIMIT } from '../src/auth-mount.js';
+import { mcpRouter } from '../src/mcp.js';
+import { RateLimiter } from '../src/rate-limit.js';
+
+describe.skipIf(databaseUrl() === null)('public demo entry', () => {
+  let h: AuthHarness;
+  beforeAll(async () => {
+    h = await authHarness({ demo: true });
+  });
+  afterAll(async () => {
+    await h?.close();
+  });
+  it('bounds actual mail sends across demo and magic-link entry for one recipient', async () => {
+    const app = createApp({ db: h.t.db, auth: h.auth, publicUrl: PUBLIC_URL });
+    const before = h.links.length;
+    const { limit } = SIGN_IN_EMAIL_RATE_LIMIT;
+    for (let i = 0; i < limit + 2; i++) {
+      const email = i % 2 ? 'Recipient-Budget@example.com' : 'recipient-budget@example.com';
+      const response =
+        i % 2
+          ? await app.request('/demo', {
+              method: 'POST',
+              headers: { origin: PUBLIC_URL },
+              body: new URLSearchParams({ email }),
+            })
+          : await app.request('/auth/sign-in/magic-link', {
+              method: 'POST',
+              headers: { origin: PUBLIC_URL, 'content-type': 'application/json' },
+              body: JSON.stringify({ email, callbackURL: '/' }),
+            });
+      expect(response.status).toBe(i < limit ? 200 : 429);
+    }
+    expect(h.links.length - before).toBe(limit);
+  });
+
+  it('sends the normal link and activates the demo after consumption', async () => {
+    const app = createApp({ db: h.t.db, auth: h.auth, publicUrl: PUBLIC_URL });
+    expect((await app.request('/demo')).status).toBe(200);
+    const asked = await app.request('/demo', {
+      method: 'POST',
+      headers: { origin: PUBLIC_URL, 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'email=api-demo%40example.com',
+    });
+    expect(asked.status).toBe(200);
+    expect(await asked.text()).toContain('Check your email');
+    const followed = await app.request(required(h.links.at(-1)).url);
+    const cookies = jar([], followed.headers.getSetCookie());
+    const session = await resolveSession(h.auth, new Headers({ cookie: cookies.join('; ') }));
+    expect(session).toMatchObject({ workspaceId: h.auth.demoWorkspaceId, role: 'viewer' });
+  });
+  it('keeps two demo visitors private across REST, MCP and auth directory routes', async () => {
+    const app = createApp({ db: h.t.db, auth: h.auth, publicUrl: PUBLIC_URL });
+    const workspaceId = required(h.auth.demoWorkspaceId);
+    const visitors = [];
+    for (const email of ['visitor-a@example.com', 'visitor-b@example.com']) {
+      expect(
+        (
+          await app.request('/demo', {
+            method: 'POST',
+            headers: { origin: PUBLIC_URL, 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ email }).toString(),
+          })
+        ).status,
+      ).toBe(200);
+      const followed = await app.request(required(h.links.at(-1)).url);
+      const cookie = jar([], followed.headers.getSetCookie()).join('; ');
+      const session = required(await resolveSession(h.auth, new Headers({ cookie })));
+      visitors.push({ email, cookie, userId: session.userId });
+    }
+    const clientId = 'demo-privacy-client';
+    await h.t.system.insert(schema.oauthClient).values({ id: randomUUID(), clientId });
+    await h.t.system.insert(schema.authInvitation).values({
+      id: randomUUID(),
+      organizationId: workspaceId,
+      email: 'pending-private@example.com',
+      role: 'member',
+      status: 'pending',
+      expiresAt: new Date(Date.now() + 60_000),
+      inviterId: required(visitors[0]).userId,
+    });
+    for (const visitor of visitors) {
+      const grantId = randomUUID();
+      await h.t.system.insert(schema.oauthConsent).values({
+        id: grantId,
+        clientId,
+        userId: visitor.userId,
+        resources: [`${PUBLIC_URL}/mcp/${workspaceId}`],
+        scopes: ['read'],
+      });
+      // Stand in only for signature verification; use the real transport,
+      // live membership/consent checks, tool context and handler.
+      const mcp = mcpRouter({
+        db: h.t.db,
+        auth: h.auth,
+        publicUrl: PUBLIC_URL,
+        limiter: new RateLimiter(),
+        guard: {
+          protect: (_resource, handler) => (request) =>
+            handler(request, {
+              sub: visitor.userId,
+              client_id: clientId,
+              scope: 'read',
+              ocmgr_grant: grantId,
+            }),
+        },
+      });
+      const rest = await app.request('/v1/workspace-users', {
+        headers: { cookie: visitor.cookie },
+      });
+      expect(rest.status).toBe(200);
+      const expected = {
+        callerId: visitor.userId,
+        users: [
+          expect.objectContaining({
+            userId: visitor.userId,
+            email: visitor.email,
+            role: 'viewer',
+            isCaller: true,
+          }),
+        ],
+        invitations: [],
+      };
+      expect(await rest.json()).toEqual(expected);
+      const rpc = await mcp.request(`/mcp/${workspaceId}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: 'Bearer test',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'list_workspace_users', arguments: {} },
+        }),
+      });
+      expect(rpc.status).toBe(200);
+      const result = (await rpc.json()) as {
+        result: { structuredContent: unknown; content: { text: string }[] };
+      };
+      expect(result.result.structuredContent).toEqual(expected);
+      expect(JSON.parse(required(result.result.content[0]).text)).toEqual(expected);
+      for (const route of ['list-members', 'get-full-organization', 'list-invitations']) {
+        const response = await app.request(
+          `/auth/organization/${route}?organizationId=${workspaceId}`,
+          {
+            headers: { cookie: visitor.cookie },
+          },
+        );
+        expect(response.status, route).toBe(403);
+        const body = await response.text();
+        for (const other of visitors) expect(body).not.toContain(other.email);
+        expect(body).not.toContain('pending-private@example.com');
+      }
+    }
+  });
+  it('returns 404 when demo is unset, with and without sign-in configured', async () => {
+    const other = await authHarness();
+    try {
+      for (const auth of [other.auth, undefined]) {
+        const app = createApp({ db: other.t.db, ...(auth ? { auth } : {}) });
+        expect((await app.request('/demo')).status).toBe(404);
+        expect(
+          (await app.request('/demo', { method: 'POST', body: 'email=x%40example.com' })).status,
+        ).toBe(404);
+      }
+    } finally {
+      await other.close();
+    }
+  });
+  it('rejects cross-origin forms and shares the normal sign-in rate limit', async () => {
+    const app = createApp({ db: h.t.db, auth: h.auth, publicUrl: PUBLIC_URL });
+    expect(
+      (
+        await app.request('/demo', {
+          method: 'POST',
+          headers: { origin: 'https://elsewhere.example' },
+          body: 'email=x%40example.com',
+        })
+      ).status,
+    ).toBe(403);
+  });
+  it('charges demo mail to the same anonymous bucket as ordinary sign-in', async () => {
+    const app = createApp({
+      db: h.t.db,
+      auth: h.auth,
+      publicUrl: PUBLIC_URL,
+      limiter: new RateLimiter({ limit: 1, intervalSeconds: 60 }),
+    });
+    expect(
+      (
+        await app.request('/demo', {
+          method: 'POST',
+          headers: { origin: PUBLIC_URL },
+          body: 'email=limited%40example.com',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await app.request('/auth/sign-in/magic-link', {
+          method: 'POST',
+          headers: { origin: PUBLIC_URL, 'content-type': 'application/json' },
+          body: JSON.stringify({ email: 'limited@example.com' }),
+        })
+      ).status,
+    ).toBe(429);
+  });
+});
+
+function required<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error('Expected test fixture');
+  return value;
+}

@@ -1,0 +1,41 @@
+{
+  "name": "ocmgr-monorepo",
+  "private": true,
+  "version": "0.0.0",
+  "description": "ocmgr: an open-source community identity graph",
+  "license": "Apache-2.0",
+  "homepage": "https://ocmgr.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OCMGR/ocmgr.git"
+  },
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "OCMGR_REQUIRE_DOCKER=${OCMGR_REQUIRE_DOCKER:-default} vitest run",
+    "test:matcher": "vitest run packages/core/test/matcher fixtures/test/matcher",
+    "test:matcher:baseline": "BASELINE=write vitest run fixtures/test/matcher",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r typecheck",
+    "lint": "biome check .",
+    "ci:local": "node scripts/ci-local.mjs",
+    "release:train": "node scripts/release-train.mjs",
+    "release:prepare": "node scripts/release-version.mjs prepare",
+    "release:publish": "node scripts/release-version.mjs publish",
+    "format": "biome format --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.12",
+    "@types/node": "22.20.1",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "tsx": "4.23.13",
+    "typescript": "5.9.3",
+    "vitest": "5.0.3",
+    "yaml": "2.9.0",
+    "zod": "4.6.6"
+  }
+}

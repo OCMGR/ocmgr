@@ -1,0 +1,266 @@
+import { AnalyticsErasure, AnalyticsSinkConfig, analyticsAdapter } from '@ocmgr/pieces-host';
+import { describe, expect, it } from 'vitest';
+import {
+  analyticsActivityEvent,
+  analyticsEventName,
+  publicActivityLocator,
+  analyticsUserKey as renderUserKey,
+} from '../src/sinks/analytics-render.js';
+
+import {
+  analyticsErasureWarning,
+  type DeliveryRow,
+  deliveryView,
+  sinkPacedWaitSeconds,
+} from '../src/sinks/shared.js';
+
+const analyticsUserKey = (
+  config: AnalyticsSinkConfig,
+  subject: Parameters<typeof renderUserKey>[1],
+  custom?: string,
+  sticky?: string,
+  adapter = analyticsAdapter('amplitude'),
+) => renderUserKey(config, subject, adapter, true, custom, sticky);
+
+const member = {
+  member_id: '00000000-0000-4000-8000-000000000001',
+  primary_email: 'Ada@Example.com',
+  email_verified: true,
+};
+describe('analytics renderer', () => {
+  it('uses each adapter validation rule for preview and delivery keys', () => {
+    const config = AnalyticsSinkConfig.parse({ user_key: 'custom_field:product_id' });
+    expect(analyticsUserKey(config, member, 'x', undefined, analyticsAdapter('segment'))).toBe('x');
+    expect(
+      analyticsUserKey(config, member, 'anon', undefined, analyticsAdapter('mixpanel')),
+    ).toBeUndefined();
+    expect(
+      analyticsUserKey(config, member, 'x'.repeat(201), undefined, analyticsAdapter('posthog')),
+    ).toBeUndefined();
+    expect(
+      analyticsUserKey(
+        { ...config, missing_key: 'member_id' },
+        member,
+        'x'.repeat(201),
+        undefined,
+        analyticsAdapter('posthog'),
+      ),
+    ).toBe(member.member_id);
+  });
+  it('retains the one-hour pacing cap outside analytics', () => {
+    expect(sinkPacedWaitSeconds(86400)).toBe(3600);
+    expect(sinkPacedWaitSeconds(86400, true)).toBe(86400);
+    expect(sinkPacedWaitSeconds(0, true)).toBe(1);
+  });
+  it.each([
+    ['github.issue_opened', 'Community: GitHub issue opened'],
+    ['stackoverflow.answer_posted', 'Community: Stack Overflow answer posted'],
+    ['dev.article_published', 'Community: DEV article published'],
+    ['new_source.thing_done', 'Community: New Source thing done'],
+  ])('humanises %s', (type, name) => expect(analyticsEventName(type)).toBe(name));
+  it('uses verified primary email, lowercases by default, and preserves a sticky key', () => {
+    const config = AnalyticsSinkConfig.parse({});
+    expect(analyticsUserKey(config, member)).toBe('ada@example.com');
+    expect(
+      analyticsUserKey(
+        config,
+        { ...member, primary_email: 'new@example.com' },
+        undefined,
+        'ada@example.com',
+      ),
+    ).toBe('ada@example.com');
+    expect(analyticsUserKey(AnalyticsSinkConfig.parse({ lowercase_email: false }), member)).toBe(
+      'Ada@Example.com',
+    );
+    expect(analyticsUserKey(config, { ...member, email_verified: false })).toBeUndefined();
+  });
+  it('skips missing and short custom keys, with explicit UUID fallback', () => {
+    const config = AnalyticsSinkConfig.parse({ user_key: 'custom_field:product_id' });
+    expect(analyticsUserKey(config, member, 'abc')).toBeUndefined();
+    expect(analyticsUserKey(config, member, 'product-123')).toBe('product-123');
+    expect(analyticsUserKey({ ...config, missing_key: 'member_id' }, member)).toBe(
+      member.member_id,
+    );
+  });
+  it('copies only allowed metadata and gates titles twice, with stable IDs and numeric time', () => {
+    const input = {
+      sinkId: 'sink-id',
+      activityId: 'activity-id',
+      memberId: member.member_id,
+      userId: 'ada@example.com',
+      type: 'github.issue_opened',
+      source: 'github',
+      connectionId: 'connection-id',
+      occurredAt: '2026-11-01T00:00:00Z',
+      ref: 'acme/widgets#12',
+      payload: {
+        repo: 'acme/widgets',
+        title: 'Title',
+        text: 'never',
+        body: 'never',
+        private: 'never',
+      },
+      tags: ['helpful'],
+      config: AnalyticsSinkConfig.parse({}),
+      personal: true,
+    };
+    const result = analyticsActivityEvent(input);
+    expect(result.properties).toEqual({
+      source: 'github',
+      connection_id: 'connection-id',
+      ocmgr_member_id: member.member_id,
+      ocmgr_activity_id: 'activity-id',
+      ref: 'acme/widgets#12',
+      container: 'acme/widgets',
+      tags: ['helpful'],
+    });
+    expect(result.time).toBe(Date.parse(input.occurredAt));
+    expect(analyticsActivityEvent(input).insertId).toBe(result.insertId);
+    expect(
+      analyticsActivityEvent({ ...input, config: { ...input.config, include_titles: true } })
+        .properties?.title,
+    ).toBe('Title');
+    expect(
+      analyticsActivityEvent({
+        ...input,
+        personal: false,
+        config: { ...input.config, include_titles: true },
+      }).properties?.title,
+    ).toBeUndefined();
+    expect(analyticsActivityEvent({ ...input, groups: ['org-id'] }).groups).toBeUndefined();
+    expect(
+      analyticsActivityEvent({
+        ...input,
+        groups: ['org-id'],
+        config: { ...input.config, groups: true },
+      }).groups,
+    ).toEqual({ ocmgr_organisation: ['org-id'] });
+  });
+  it.each([
+    'https://github.com/acme/widgets/issues/27',
+    'https://github.com/acme/widgets',
+    'https://dev.to/acme/release-notes',
+    'https://forum.example.test/community/t/release-notes/42/3',
+    'https://forum.example.test/d/21-release-notes/2',
+    'https://stackoverflow.com/questions/100/release-notes',
+    'https://acme.slack.com/archives/C123/p1234567890123456',
+    'https://discord.com/channels/123/456/789',
+  ])('retains activity and container permalink %s', (value) =>
+    expect(publicActivityLocator(value)).toBe(value),
+  );
+  it.each([
+    'https://github.com/ada',
+    'https://dev.to/ada',
+    'https://forum.example.test/community/u/ada',
+    'https://example.test/people/ada',
+    'https://example.test/ada',
+    'u/ada',
+    'https://example.com/users/ada',
+    'https://example.com/x?email=ada%40example.com',
+    'ada@example.com',
+    'https://user:pass@example.com/path',
+  ])('withholds personal locator %s', (value) =>
+    expect(publicActivityLocator(value)).toBeUndefined(),
+  );
+});
+
+// Warehouses share the locator rules but have an explicit nullable schema.
+import { warehouseActivityRow } from '../src/sinks/warehouse-activity.js';
+
+it('warehouse activity rows gate titles, refuse unsafe locators and retain tombstone structure', () => {
+  const input = {
+    sinkId: 's',
+    activityId: 'a',
+    memberId: 'm',
+    userId: 'm',
+    type: 'github.issue_opened',
+    source: 'github',
+    connectionId: 'c',
+    occurredAt: '2026-11-09T12:00:00Z',
+    version: 'v',
+    ref: 'https://example.com/users/ada',
+    payload: {
+      title: 'Private title',
+      text: 'Never copy',
+      repo: 'org/repo',
+      url: 'https://example.com/?email=ada',
+    },
+    tags: ['a'],
+    groups: ['org'],
+    config: AnalyticsSinkConfig.parse({ include_titles: true }),
+    personal: false,
+  };
+  const publicRow = warehouseActivityRow(input);
+  expect(publicRow).toMatchObject({
+    activity_id: 'a',
+    member_id: 'm',
+    title: null,
+    ref: null,
+    url: null,
+    container: 'org/repo',
+    redacted: false,
+  });
+  expect(warehouseActivityRow({ ...input, personal: true })).toMatchObject({
+    title: 'Private title',
+  });
+  expect(
+    warehouseActivityRow({ ...input, personal: true, config: AnalyticsSinkConfig.parse({}) }),
+  ).toMatchObject({ title: null });
+  const tomb = warehouseActivityRow({ ...input, personal: true, redacted: true });
+  expect(tomb).toMatchObject({
+    activity_id: 'a',
+    member_id: 'm',
+    type: 'github.issue_opened',
+    occurred_at: '2026-11-09T12:00:00.000Z',
+    version: 'v',
+    title: null,
+    container: null,
+    ref: null,
+    url: null,
+    tags: [],
+    organisation_ids: [],
+    redacted: true,
+  });
+  expect(JSON.stringify(tomb)).not.toMatch(/Private title|Never copy/);
+});
+
+it.each(['Amplitude', 'Segment', 'Mixpanel', 'PostHog'])(
+  'exposes %s hold IDs and warning without claiming a vendor receipt',
+  (vendor) => {
+    const deletion = AnalyticsErasure.parse({
+      state: 'awaiting_admin_confirmation',
+      userIds: ['ada@example.com'],
+      vendorStatus: 'unknown',
+      confirmation: { userIds: ['ada@example.com'] },
+    });
+    const row = {
+      id: 'delivery',
+      status: 'pending',
+      action: 'redact',
+      lastError: 'awaiting_admin_confirmation',
+      deletion,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      sentAt: null,
+    } as DeliveryRow;
+    const view = deliveryView(row, undefined, vendor);
+    expect(view.hint).toBe(
+      `Confirming asks ${vendor} to delete everything it holds for this user ID, including your own product data that Datum never sent. Close instead if you only want Datum to stop sending.`,
+    );
+    expect(view.deletion?.confirmation?.userIds).toEqual(['ada@example.com']);
+    expect(deliveryView({ ...row, status: 'skipped' }).hint).toBeUndefined();
+    expect(analyticsErasureWarning('Vendor')).toContain('asks Vendor to delete');
+  },
+);
+
+it('retains vendor references and counts alongside admin confirmation', () => {
+  const receipt = {
+    state: 'requested',
+    userIds: ['ada@example.com'],
+    vendorStatus: 'partially_queued',
+    references: ['reg-123', 'task-123'],
+    counts: { persons_queued_for_deletion: 1 },
+    confirmation: { userIds: ['ada@example.com'], confirmedAt: '2026-11-09T12:00:00Z' },
+  };
+  expect(AnalyticsErasure.parse(receipt)).toEqual(receipt);
+});

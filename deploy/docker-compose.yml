@@ -1,0 +1,534 @@
+# The self-host stack: Postgres and one app container.
+#
+#   cp deploy/.env.example deploy/.env      # or: ocmgr doctor --init --out deploy/.env
+#   docker compose -f deploy/docker-compose.yml up -d
+#   curl -s localhost:3000/healthz
+#
+# `-f deploy/docker-compose.yml` makes `deploy/` the project directory, so the
+# one `.env` this stack reads is `deploy/.env` — for both `${...}` substitution
+# below and the variables handed to the container.
+#
+# There is no `worker` *service*, and there is still no Redis or RabbitMQ in the
+# base stack. pg-boss (ADR 0003) runs **inside the app container**, behind
+# `--embedded-worker` on the command below: its tables live in the same
+# Postgres, so the whole stack is two containers and one database.
+#
+# Scale-out is a second service with the same image running `worker`, at which
+# point the `command` here loses `--embedded-worker` — exactly one process
+# should reconcile the queue configuration at boot. `serve` without the flag
+# builds no queue handle at all: nothing in the API enqueues yet. What does
+# enqueue is `ocmgr ingest`, which takes an enqueue-only handle of its own
+# so that newly ingested activity reaches `route.evaluate` from whichever
+# process happened to ingest it.
+
+name: ocmgr
+
+services:
+  db:
+    # Pinned by digest: an image that floats is one an operator cannot reproduce
+    # a report against, and a Postgres major that moves under a data volume is
+    # worse than that. Bump deliberately.
+    image: postgres:17.11@sha256:67f41722b7a8cbdb868a44a4995c846eddfdc2973bccb291ce937dce88ad5675
+    # Same flags as the hosted Postgres. The slow-query report uses
+    # pg_stat_statements. Operators may enable auto_explain in a diagnostic
+    # session with synthetic input. ADR 0052 logs slow statements, lock waits and
+    # long autovacuums with I/O timing; no bound values (literals can appear).
+    # See docs/performance/database.md.
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements,auto_explain
+      - -c
+      - compute_query_id=auto
+      - -c
+      - auto_explain.log_min_duration=-1
+      - -c
+      - auto_explain.log_parameter_max_length=0
+      - -c
+      - auto_explain.log_format=json
+      - -c
+      - jit=off
+      - -c
+      - effective_io_concurrency=${POSTGRES_EFFECTIVE_IO_CONCURRENCY:-200}
+      - -c
+      - wal_compression=lz4
+      - -c
+      - autovacuum_vacuum_cost_limit=800
+      - -c
+      - autovacuum_work_mem=128MB
+      - -c
+      - log_min_duration_statement=1000
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+      - -c
+      - log_lock_waits=on
+      - -c
+      - track_io_timing=on
+      - -c
+      - log_autovacuum_min_duration=10s
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ocmgr}
+      # Compose interpolates this for *every* command, `build` included, which
+      # is why the documented first step is a plain `docker build -t ocmgr:local .`
+      # — the .env that would satisfy it is written by `doctor --init` inside
+      # the image this step produces.
+      # No default, on purpose. A `${POSTGRES_PASSWORD:-ocmgr}` is a
+      # published password on every install that never got as far as writing a
+      # `.env` — and the ones that never get that far are exactly the ones that
+      # end up on the public internet. `:?` makes compose refuse to start and
+      # say what to run instead, which is one command.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?not set. Run `ocmgr doctor --init --out deploy/.env`, which generates one; or copy deploy/.env.example to deploy/.env and set POSTGRES_PASSWORD yourself. Never leave it at a value that shipped with the repo.}
+      POSTGRES_DB: ${POSTGRES_DB:-ocmgr}
+      # Postgres only reads this on first init; it makes `unaccent` and the
+      # trigram indexes behave the same everywhere regardless of host locale.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ocmgr} -d ${POSTGRES_DB:-ocmgr}"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 5s
+
+  app:
+    image: ${OCMGR_IMAGE:-ocmgr:local}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # Optional as a file — an operator may export the variables instead — but
+    # `POSTGRES_PASSWORD` above has no default, so one way or another the stack
+    # does not start without a password somebody chose.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-ocmgr}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ocmgr}}
+      OCMGR_DATA_DIR: /data
+      OCMGR_PUBLIC_URL: ${OCMGR_PUBLIC_URL:-}
+      # Sign-in (ADR 0012). Unlike POSTGRES_PASSWORD above this is *not* `:?`,
+      # and the difference is worth stating: a missing database password would
+      # mean a database on a published one, while a missing signing key means
+      # no sign-in at all — an instance reachable by API key alone, which is a
+      # supported way to run this and which `doctor` reports as skipped rather
+      # than failed. Making it required would refuse to start every headless
+      # deployment that upgrades into this release.
+      #
+      # `doctor --init` generates one, so the documented path always has it;
+      # `doctor`'s auth_secret check then fails on a short or published value,
+      # which is where "you chose this" is actually enforced.
+      OCMGR_AUTH_SECRET: ${OCMGR_AUTH_SECRET:-}
+      SMTP_URL: ${SMTP_URL:-}
+      # Outbound events (ADR 0017). Empty on the base stack, and that is the
+      # normal case: with no OUTPOST_URL the app records every event into
+      # `outbound_events` and publishes nothing, which is what `GET /v1/events`
+      # is for. Uncomment the pair in `deploy/.env` when bringing the `events`
+      # profile up; `outpost` is this compose file's own service name.
+      OUTPOST_URL: ${OUTPOST_URL:-}
+      OUTPOST_API_KEY: ${OUTPOST_API_KEY:-}
+      # Not read by the app itself: `ocmgr migrate` — which the entrypoint
+      # runs before this container serves anything — puts it on the
+      # `ocmgr_outpost` role (migration 0039). A migration
+      # cannot know a password, and the boot that just applied the migrations is
+      # the one place that can. Empty on the base stack, where the role stays
+      # NOLOGIN and nothing connects as it.
+      OUTPOST_POSTGRES_PASSWORD: ${OUTPOST_POSTGRES_PASSWORD:-}
+    entrypoint: ["/usr/bin/tini", "--", "/usr/local/bin/ocmgr-entrypoint"]
+    command: ["serve", "--port", "3000", "--host", "0.0.0.0", "--embedded-worker"]
+    # Long enough for a delivery in flight to finish. `serve` stops the server,
+    # then stops the worker gracefully, which lets a `chat.postMessage` that has
+    # already been sent be *recorded* rather than retried after the fact —
+    # exactly the exactly-once window documented in `docs/routing.md`. Compose's
+    # default is 10 seconds, and SIGKILL in the middle of that window is how a
+    # duplicate card gets posted on the next deploy.
+    stop_grace_period: 45s
+    ports:
+      # Loopback by default: with the `tls` profile Caddy reaches the app over
+      # the compose network, and without it nothing should be on the public
+      # internet unencrypted. Set OCMGR_BIND_ADDR=0.0.0.0 deliberately.
+      - "${OCMGR_BIND_ADDR:-127.0.0.1}:${OCMGR_PORT:-3000}:3000"
+    volumes:
+      # Exports, the avatar cache and pre-upgrade dumps.
+      - data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      # The entrypoint migrates before anything listens, and an upgrade that
+      # crosses an online migration (an index built CONCURRENTLY, a backfill in
+      # committed batches) runs for minutes on a large install. With 20s here
+      # the container was `unhealthy` 140s in, mid-migration, and `up -d`
+      # failed with "dependency failed to start" wherever something waits on
+      # it — Caddy under `tls`, Outpost under `events`, so `install.sh
+      # --domain` died on every slow upgrade. The ten minutes Fly gives its
+      # release command. A check that passes ends the start period at once,
+      # so an ordinary boot is reported healthy no later than before.
+      start_period: 10m
+
+  # --------------------------------------------------------------------------
+  # profile: tls — Caddy terminates HTTPS and gets the certificate itself.
+  # Needs OCMGR_PUBLIC_HOST (a real DNS name pointed at this machine) and
+  # ports 80/443 open. `docker compose --profile tls up -d`.
+  #
+  # And it needs **OCMGR_TRUST_PROXY=1** in `deploy/.env` (ADR 0024).
+  # Caddy is exactly one proxy in front of `serve`, so `1` is the value; without
+  # it no client address resolves and every caller in the world shares one
+  # unauthenticated rate-limit bucket, which is one key-guessing loop away from
+  # 429 for everybody trying to sign in. `doctor`'s `trusted_proxy` check makes
+  # one request from outside and says whether the number is right.
+  # --------------------------------------------------------------------------
+  caddy:
+    profiles: [tls]
+    image: caddy:2.11.4@sha256:df7f1c2fb114453b951de51a98efc010db1655a92c2e86be6706714e2417a78d
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${OCMGR_PUBLIC_HOST:-localhost} --to app:3000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      # The same condition `app` uses on `db`. A bare `depends_on` starts Caddy
+      # as soon as the container exists, so it spends the migration window
+      # logging connection refusals at whoever is watching the first boot.
+      app:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # profile: events — outbound webhooks and queue destinations, through Outpost
+  # (ADR 0017).
+  #
+  #   docker compose -f deploy/docker-compose.yml --profile events up -d
+  #   docker compose -f deploy/docker-compose.yml exec -T app ocmgr events destinations
+  #
+  # Optional, deliberately. Every event is recorded in `outbound_events`
+  # whether or not this profile is running, and `ocmgr events list` /
+  # `GET /v1/events` page the same log — so an install that would rather poll
+  # than run the delivery services is a supported install, not a broken one.
+  # Redis and RabbitMQ exist *only* here and never touch the base stack
+  # (AGENTS.md ground rule 6).
+  #
+  # Outpost is three processes from one image — `api`, `delivery` and `log` —
+  # plus a one-shot `migrate`. They are separate services rather than one
+  # because that is how Outpost is built to scale, and running them as one
+  # would be a shape nobody upstream tests.
+  # --------------------------------------------------------------------------
+  # The six secrets, checked once, before anything in the profile starts.
+  #
+  # They used to be `${OUTPOST_API_KEY:?not set. Run …}` at the point of use,
+  # which is the right *message* in the wrong *place*: Compose interpolates the
+  # whole file whatever profile is selected, so a `:?` inside a profiled service
+  # refuses to start the **base** stack as well — `docker compose up -d` on an
+  # install that will never run Outpost died on a missing Outpost password, with
+  # a hint telling it to generate secrets for a profile it does not use.
+  # `POSTGRES_PASSWORD` keeps its `:?` because it is in the base stack, where
+  # refusing is the whole point.
+  #
+  # So the values default to empty and this one-shot is what refuses. Everything
+  # else in the profile waits on it completing, so the failure is one container
+  # and one message rather than four services retrying against a Redis with no
+  # password. `$$` is a literal `$` after Compose's own substitution.
+  events-preflight:
+    profiles: [events]
+    image: ${OCMGR_IMAGE:-ocmgr:local}
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        missing=
+        for name in OUTPOST_API_KEY OUTPOST_JWT_SECRET OUTPOST_AES_SECRET \
+                    OUTPOST_REDIS_PASSWORD OUTPOST_RABBITMQ_PASSWORD \
+                    OUTPOST_POSTGRES_PASSWORD; do
+          eval "value=\$$$$name"
+          [ -n "$$value" ] || missing="$$missing $$name"
+        done
+        if [ -n "$$missing" ]; then
+          echo "the events profile is missing:$$missing" >&2
+          echo "Run: ocmgr doctor --init --with-events --out deploy/.env" >&2
+          echo "It generates all six and never rewrites a value you have set." >&2
+          echo "Then restart the app container, so \`migrate\` applies" >&2
+          echo "OUTPOST_POSTGRES_PASSWORD to the ocmgr_outpost role, and" >&2
+          echo "start this profile again." >&2
+          exit 1
+        fi
+        echo "the events profile has all six secrets"
+    environment:
+      OUTPOST_API_KEY: ${OUTPOST_API_KEY:-}
+      OUTPOST_JWT_SECRET: ${OUTPOST_JWT_SECRET:-}
+      OUTPOST_AES_SECRET: ${OUTPOST_AES_SECRET:-}
+      OUTPOST_REDIS_PASSWORD: ${OUTPOST_REDIS_PASSWORD:-}
+      OUTPOST_RABBITMQ_PASSWORD: ${OUTPOST_RABBITMQ_PASSWORD:-}
+      OUTPOST_POSTGRES_PASSWORD: ${OUTPOST_POSTGRES_PASSWORD:-}
+
+  outpost-migrate:
+    profiles: [events]
+    image: ocmgr-outpost:local
+    build:
+      context: ..
+      dockerfile: deploy/events/Dockerfile.outpost
+    command: migrate apply --yes
+    restart: "no"
+    environment: &outpost_env
+      # Deny by default: every serving process starts behind the image's egress
+      # proxy, which refuses private, loopback, link-local and metadata
+      # destinations on every delivery and every redirect hop.
+      # `allow` starts Outpost without it, for a trusted self-host install that
+      # delivers to private integrations. Migration is the same either way.
+      OCMGR_EGRESS_PRIVATE: ${OCMGR_EGRESS_PRIVATE:-deny}
+      # Outpost 1.6: worker restarts with bounded health escalation, plus our existing
+      # outer health watchdog under deny. Set empty to opt out of recovery.
+      SUPERVISOR_RESTART_WORKERS: ${SUPERVISOR_RESTART_WORKERS-publishmq,deliverymq,logmq,retrymq}
+      # Concurrent delivery attempts per delivery process, shared across destinations.
+      # The three-destination load test is recorded in ADR 0017 (2026-12-03).
+      DELIVERY_MAX_CONCURRENCY: ${DELIVERY_MAX_CONCURRENCY:-8}
+      # Time-ordered attempt ids: Outpost's attempts id index grows at one end
+      # instead of taking a random page per attempt (cheaper inserts, less WAL).
+      IDGEN_TYPE: uuidv7
+      # How many upstream connections the egress proxy holds open at once;
+      # one past it waits for a slot rather than being refused. Empty is sized
+      # above Outpost's own idle connection pools (592 for eight deliveries at
+      # once), since each pooled tunnel holds a slot while idle.
+      OCMGR_EGRESS_PROXY_MAX_CONNECTIONS: ${OCMGR_EGRESS_PROXY_MAX_CONNECTIONS:-}
+      # Its own schema in the app's own database (build plan, "Self-host"), so
+      # the profile adds no fourth data store to back up. The schema is created
+      # by *our* migration 0034, not by Outpost: its migrator is golang-migrate,
+      # which resolves `current_schema()` before it does anything and fails with
+      # `no schema` against one that does not exist yet.
+      #
+      # It connects as `ocmgr_outpost`, whose entire privilege in this
+      # database is USAGE and CREATE on that one schema (migration 0039). It was
+      # ${POSTGRES_USER} — the postgres image's *superuser* — which meant a
+      # third-party container held BYPASSRLS over members, observations,
+      # auth_user and every tenant's rows in order to keep delivery logs
+      # somewhere. `search_path=outpost` reads like a boundary and is a
+      # convenience; the role is the boundary.
+      #
+      # The password has no default, for the reason POSTGRES_PASSWORD has none:
+      # a default is a published password on every install that never wrote a
+      # `.env`, and this one can log in to the app's own database. `ocmgr
+      # doctor --init --with-events` generates it, and the app container applies
+      # it to the role on its next boot — `ocmgr migrate` runs
+      # `ALTER ROLE … LOGIN PASSWORD` from the same variable, under the
+      # migration lock. So the order is: write the `.env`, `up -d` (the app
+      # restarts and sets the password), then `--profile events up -d`. Bringing
+      # both up at once works too: `outpost-migrate` waits for the app healthcheck.
+      #
+      # Setting OUTPOST_POSTGRES_URL yourself overrides all of it — point
+      # Outpost at a separate Postgres if you would rather.
+      POSTGRES_URL: ${OUTPOST_POSTGRES_URL:-postgres://ocmgr_outpost:${OUTPOST_POSTGRES_PASSWORD:-}@db:5432/${POSTGRES_DB:-ocmgr}?search_path=outpost&sslmode=disable}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${OUTPOST_REDIS_PASSWORD:-}
+      REDIS_DATABASE: "0"
+      RABBITMQ_SERVER_URL: amqp://${OUTPOST_RABBITMQ_USER:-ocmgr}:${OUTPOST_RABBITMQ_PASSWORD:-}@rabbitmq:5672
+      # What `app` authenticates with, and what signs the portal's JWTs. Both
+      # have no default for the same reason POSTGRES_PASSWORD does not: a
+      # default here is a published admin key on every install that never wrote
+      # a `.env`, and this one can redirect a community's events.
+      API_KEY: ${OUTPOST_API_KEY:-}
+      API_JWT_SECRET: ${OUTPOST_JWT_SECRET:-}
+      # Destination credentials at rest — a customer's webhook signing secrets
+      # and queue keys live behind this. Losing it means every destination has
+      # to be re-entered.
+      AES_ENCRYPTION_SECRET: ${OUTPOST_AES_SECRET:-}
+      # The origin the embedded portal will be framed from, so it accepts the
+      # referer. Without it the portal loads and every action fails CORS.
+      PORTAL_REFERER_URL: ${OCMGR_PUBLIC_URL:-http://localhost:3000}
+      PORTAL_ORGANIZATION_NAME: ${OUTPOST_ORGANIZATION_NAME:-ocmgr}
+      # Standard Webhooks, which is what ADR 0017 promised and what
+      # `docs/events.md` tells a subscriber to verify against. Outpost's own
+      # default is a different scheme (`x-outpost-signature: v0=<hex>`), and the
+      # difference is not cosmetic: a consumer written against the
+      # `standardwebhooks` library would silently reject every delivery. Set
+      # here rather than left to the operator, because a signature scheme that
+      # varies by install is one no client library can be written against.
+      DESTINATIONS_WEBHOOK_MODE: standard
+      HTTP_USER_AGENT: OCMGR-Events
+      # 50 subscriptions per person; principal tenants isolate agent capacity.
+      MAX_DESTINATIONS_PER_TENANT: 50
+      # The catalogue, in catalogue order. `packages/events/src/outpost.ts`
+      # exports the same string as OUTPOST_TOPICS and
+      # `packages/events/test/catalogue.test.ts` asserts this line matches it,
+      # so a topic added in TypeScript cannot be one Outpost refuses to publish.
+      #
+      # The `commonroom.*` four are Common Room's own payload format
+      #, rendered from the native events at publish time. They are
+      # here so the portal offers them: a destination subscribes to one family
+      # or the other, and subscribing to both is two deliveries per person.
+      TOPICS: organisation_set.entered,organisation_set.left,member.created,member.tagged,member.untagged,activity.tagged,member.merged,member.split,member.updated,member.redacted,segment.member_entered,segment.member_left,identity.created,activity.created,review.item_created,review.item_decided,import.completed,organisation.created,organisation.updated,organisation.dissolved,connection.unhealthy,routing.delivered,commonroom.contact,commonroom.organization,commonroom.activity,commonroom.contacts-matching,mcp.organisation_set.entered,mcp.organisation_set.left,mcp.member.created,mcp.member.tagged,mcp.member.untagged,mcp.activity.tagged,mcp.member.merged,mcp.member.split,mcp.member.updated,mcp.member.redacted,mcp.segment.member_entered,mcp.segment.member_left,mcp.identity.created,mcp.activity.created,mcp.review.item_created,mcp.review.item_decided,mcp.import.completed,mcp.organisation.created,mcp.organisation.updated,mcp.organisation.dissolved,mcp.connection.unhealthy,mcp.routing.delivered,mcp.member.sent,mcp.organisation.sent
+    depends_on:
+      app:
+        condition: service_healthy
+      events-preflight:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  outpost:
+    profiles: [events]
+    image: ocmgr-outpost:local
+    build:
+      context: ..
+      dockerfile: deploy/events/Dockerfile.outpost
+    restart: unless-stopped
+    environment:
+      <<: *outpost_env
+      SERVICE: api
+    # Long enough for an in-flight publish to finish rather than be retried.
+    stop_grace_period: 30s
+    # Under deny the wrapper's Node supervisor probes /healthz for every
+    # service and exits on sustained failure; unless-stopped restarts it.
+    # Outpost 1.6 reports recovery as degraded/200, then failed/503
+    # on exhaustion. Keep this independent of the app: /healthz?deep=1 and
+    # GET /v1/ops probe delivery from outside, and app never depends on it.
+    # Restarts continue after exhaustion with nominal 60s backoff and +/-20% jitter.
+    # Under allow there is no outer watchdog; monitor upstream recovery.
+    ports:
+      # Loopback only. The API and the portal are reached through `app`, which
+      # is what holds the admin key; nothing outside this machine needs 3333.
+      - "${OUTPOST_BIND_ADDR:-127.0.0.1}:${OUTPOST_PORT:-3333}:3333"
+    depends_on:
+      outpost-migrate:
+        condition: service_completed_successfully
+
+  outpost-delivery:
+    profiles: [events]
+    image: ocmgr-outpost:local
+    build:
+      context: ..
+      dockerfile: deploy/events/Dockerfile.outpost
+    restart: unless-stopped
+    environment:
+      <<: *outpost_env
+      SERVICE: delivery
+    # A delivery in flight is somebody's webhook. 45s matches `app`.
+    stop_grace_period: 45s
+    depends_on:
+      outpost-migrate:
+        condition: service_completed_successfully
+
+  outpost-log:
+    profiles: [events]
+    image: ocmgr-outpost:local
+    build:
+      context: ..
+      dockerfile: deploy/events/Dockerfile.outpost
+    restart: unless-stopped
+    environment:
+      <<: *outpost_env
+      SERVICE: log
+    stop_grace_period: 30s
+    depends_on:
+      outpost-migrate:
+        condition: service_completed_successfully
+
+  # The pinned delivery image has TTL only for ClickHouse, not Postgres.
+  # This explicit 14-day policy expires both copies using its restricted role.
+  outpost-retention:
+    profiles: [events]
+    build:
+      context: ..
+      dockerfile: deploy/events/Dockerfile.retention
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-ocmgr}
+      PGUSER: ocmgr_outpost
+      PGPASSWORD: ${OUTPOST_POSTGRES_PASSWORD:-}
+      EVENT_LOG_RETENTION_DAYS: "14"
+      EVENT_LOG_RETENTION_BATCH_SIZE: ${EVENT_LOG_RETENTION_BATCH_SIZE:-1000}
+      EVENT_LOG_RETENTION_MAX_BATCHES: ${EVENT_LOG_RETENTION_MAX_BATCHES:-50}
+      EVENT_LOG_RETENTION_INTERVAL_SECONDS: ${EVENT_LOG_RETENTION_INTERVAL_SECONDS:-60}
+    healthcheck:
+      test: ["CMD-SHELL", 'test -f /tmp/retention-last-success && test $$(($$(date +%s) - $$(cat /tmp/retention-last-success))) -lt 180']
+      interval: 60s
+      timeout: 5s
+      start_period: 90s
+      retries: 2
+    depends_on:
+      outpost-migrate:
+        condition: service_completed_successfully
+
+  redis:
+    profiles: [events]
+    image: redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --save
+      - "20"
+      - "1"
+      - --requirepass
+      - ${OUTPOST_REDIS_PASSWORD:-}
+    volumes:
+      - redis_data:/data
+    depends_on:
+      # An empty `--requirepass` is a Redis anybody on the compose network can
+      # write to, so this waits for the check rather than starting without one.
+      events-preflight:
+        condition: service_completed_successfully
+    healthcheck:
+      # `redis-cli ping` with no password answers NOAUTH, which is still proof
+      # the server is up — but `--pass` makes the check fail loudly if the
+      # password the other services will use is wrong, which is the failure
+      # worth catching at boot rather than at the first publish.
+      test: ["CMD", "redis-cli", "--pass", "${OUTPOST_REDIS_PASSWORD:-}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  rabbitmq:
+    profiles: [events]
+    image: rabbitmq:4.2-alpine@sha256:3d287d0b71631c0230d344c2bc1ea032844ad7f871a681b60234ff258ac1288b
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${OUTPOST_RABBITMQ_USER:-ocmgr}
+      RABBITMQ_DEFAULT_PASS: ${OUTPOST_RABBITMQ_PASSWORD:-}
+    volumes:
+      # `/var/lib/rabbitmq/mnesia`, not `/var/lib/rabbitmq` itself. The broker's
+      # `HOME` is the parent directory and its Erlang cookie lives there with
+      # mode 400; a volume mounted over it fails to start with
+      # `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces` on a fresh
+      # install, which reads as a RabbitMQ bug and is a mount. The data is in
+      # `mnesia`, so this persists everything that needs persisting and leaves
+      # the cookie where the image put it — a single-node broker regenerates it
+      # on each start and does not care.
+      - rabbitmq_data:/var/lib/rabbitmq/mnesia
+    depends_on:
+      events-preflight:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 24
+      start_period: 10s
+
+volumes:
+  pgdata:
+  data:
+  caddy_data:
+  caddy_config:
+  # `events` profile only; unused volumes cost nothing when the profile is off.
+  redis_data:
+  rabbitmq_data:

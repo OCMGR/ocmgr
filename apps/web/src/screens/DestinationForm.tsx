@@ -1,0 +1,535 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { ApiError, api, unwrap } from '../api/client.js';
+import {
+  type DestinationDetail,
+  type DestinationRequest,
+  type DestinationType,
+  saveDestination,
+  useDestinationTypes,
+  useEventTopics,
+} from '../api/destinations.js';
+import { useAllTags } from '../api/queries/tags.js';
+import type { operations } from '../api/schema.js';
+import { useScreenScope } from '../api/screen-request.js';
+import { useSegments } from '../api/segments.js';
+import { docsUrl } from '../lib/docs.js';
+import { Confirm } from '../ui/Confirm.js';
+import { Control, Panel, Pill } from '../ui/primitives.js';
+import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
+import { Tooltip } from '../ui/Tooltip.js';
+
+const message = (err: unknown): string =>
+  err instanceof ApiError && err.hint
+    ? `${err.message} ${err.hint}`
+    : err instanceof Error
+      ? err.message
+      : 'That did not go through.';
+
+/** The one URL shape Claude issues for a routine; the server checks it again. */
+const FIRE_URL =
+  /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9_-]+\/fire$/;
+const fireUrlProblem = (value: string | undefined): string | null =>
+  value === undefined || value === '' || FIRE_URL.test(value.trim())
+    ? null
+    : 'Paste the Fire URL from Claude: https://api.anthropic.com/v1/claude_code/routines/trig_…/fire';
+const inputClass =
+  'w-full rounded-control border border-rule bg-ground px-3 py-2 text-cell text-ink';
+
+const ROUTINE_DOCS = docsUrl('events/claude-routine');
+export function RoutineHelp({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <Tooltip
+      content={children}
+      docsHref={ROUTINE_DOCS}
+      docsLabel="Setup guide ↗"
+      placement="bottom-end"
+    >
+      <span className="rounded-control text-fine text-muted">{label}</span>
+    </Tooltip>
+  );
+}
+
+function RoutineFilterControl({
+  topic,
+  field,
+  value,
+  busy,
+  onChange,
+}: {
+  topic: string;
+  field: string;
+  value: string;
+  busy: boolean;
+  onChange: (value: string) => void;
+}) {
+  if (field === 'tag_id' || field === 'tag')
+    return (
+      <RoutineTagControl
+        topic={topic}
+        field={field}
+        value={value}
+        busy={busy}
+        onChange={onChange}
+      />
+    );
+  if (field === 'segment_id')
+    return (
+      <RoutineSegmentControl
+        topic={topic}
+        field={field}
+        value={value}
+        busy={busy}
+        onChange={onChange}
+      />
+    );
+  return (
+    <input
+      className={inputClass}
+      id={`routine-${topic}-${field}`}
+      aria-label={`${topic} ${field}`}
+      disabled={busy}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+type RoutineFilterProps = Parameters<typeof RoutineFilterControl>[0];
+function RoutineTagControl({ topic, field, value, busy, onChange }: RoutineFilterProps) {
+  const tags = useAllTags();
+  return (
+    <select
+      className={inputClass}
+      id={`routine-${topic}-${field}`}
+      aria-label={`${topic} ${field}`}
+      disabled={busy || tags.isPending}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">Any tag</option>
+      {tags.data?.map((tag) => (
+        <option key={tag.id} value={field === 'tag' ? tag.name : tag.id}>
+          {tag.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+function RoutineSegmentControl({ topic, field, value, busy, onChange }: RoutineFilterProps) {
+  const segments = useSegments();
+  return (
+    <select
+      className={inputClass}
+      id={`routine-${topic}-${field}`}
+      aria-label={`${topic} ${field}`}
+      disabled={busy || segments.isPending}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">Any segment</option>
+      {segments.data?.segments.map((segment) => (
+        <option key={segment.id} value={segment.id}>
+          {segment.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function DestinationForm({
+  existing,
+  type,
+  onClose,
+  onSaved,
+}: {
+  existing?: DestinationDetail;
+  /** The type picked from "Add destination"; an edit keeps the existing one. */
+  type?: string;
+  onClose: () => void;
+  onSaved: (secret?: string) => void;
+}) {
+  const currentScreen = useScreenScope();
+  const types = useDestinationTypes();
+  const topics = useEventTopics();
+  const kind = existing?.type ?? type ?? 'webhook';
+  const routine = kind === 'claude_routine';
+  const [filters, setFilters] = useState<Record<string, Record<string, string>>>(
+    existing?.filters ?? {},
+  );
+  const triggers = useQuery({
+    queryKey: ['event-triggers'],
+    enabled: routine,
+    queryFn: async () => unwrap(await api.GET('/v1/events/subscriptions/triggers', {})),
+  });
+  const [config, setConfig] = useState<Record<string, string>>(existing?.config ?? {});
+  const [credentials, setCredentials] = useState<Record<string, string>>({});
+  // A new Claude routine starts on demand only: pre-selecting `member.created`
+  // would spend the owner's plan on every new member without an explicit
+  // choice. A webhook keeps the two common topics.
+  const [selected, setSelected] = useState<string[]>(
+    existing?.topics ?? (routine ? [] : ['member.created', 'activity.created']),
+  );
+  const selection = {
+    topics: (selected.includes('*')
+      ? '*'
+      : selected) as operations['get_destination_volume']['requestBody']['content']['application/json']['topics'],
+    filters,
+  };
+  const volume = useQuery({
+    queryKey: ['destination-volume', selection],
+    enabled: routine && selected.length > 0,
+    queryFn: async () => unwrap(await api.POST('/v1/destinations/volume', { body: selection })),
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const schema = types.data?.types.find((t) => t.type === kind);
+  const urlProblem = routine ? fireUrlProblem(config.url) : null;
+  const fields = (group: 'config' | 'credentials', definitions: DestinationType['configFields']) =>
+    definitions.map((field) => {
+      const fieldId = `destination-${group}-${field.key}`;
+      const values = group === 'config' ? config : credentials;
+      const set = group === 'config' ? setConfig : setCredentials;
+      const change = (value: string) => {
+        setDirty(true);
+        set((v) => ({ ...v, [field.key]: value }));
+      };
+      return (
+        <label
+          htmlFor={fieldId}
+          key={`${group}-${field.key}`}
+          className="flex flex-col gap-1 text-fine text-muted"
+        >
+          <span id={`${fieldId}-label`}>
+            {field.label}
+            {field.required && !existing ? ' *' : ''}
+            {field.sensitive ? ' · write-only' : ''}
+          </span>
+          {routine && field.key === 'instructions' ? (
+            <textarea
+              id={fieldId}
+              aria-labelledby={`${fieldId}-label`}
+              className={inputClass}
+              rows={3}
+              maxLength={4000}
+              disabled={busy}
+              value={values[field.key] ?? ''}
+              onChange={(e) => change(e.target.value)}
+            />
+          ) : field.type === 'checkbox' ? (
+            <input
+              disabled={busy}
+              id={fieldId}
+              aria-labelledby={`${fieldId}-label`}
+              type="checkbox"
+              checked={values[field.key] === 'true'}
+              onChange={(e) => change(String(e.target.checked))}
+            />
+          ) : field.type === 'select' ? (
+            <select
+              disabled={busy}
+              id={fieldId}
+              aria-labelledby={`${fieldId}-label`}
+              className={inputClass}
+              value={values[field.key] ?? ''}
+              onChange={(e) => change(e.target.value)}
+              required={field.required && !existing}
+            >
+              <option value="">Choose…</option>
+              {field.options?.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          ) : field.type === 'key_value_map' ? (
+            <textarea
+              disabled={busy}
+              id={fieldId}
+              aria-labelledby={`${fieldId}-label`}
+              className={inputClass}
+              rows={3}
+              autoComplete="off"
+              spellCheck={false}
+              value={values[field.key] ?? ''}
+              placeholder='{"Header-Name":"value"}'
+              onChange={(e) => change(e.target.value)}
+            />
+          ) : (
+            <input
+              disabled={busy}
+              id={fieldId}
+              aria-labelledby={`${fieldId}-label`}
+              className={inputClass}
+              type={field.sensitive ? 'password' : field.key === 'url' ? 'url' : 'text'}
+              autoComplete="off"
+              required={field.required && (!existing || !field.sensitive)}
+              value={values[field.key] ?? ''}
+              onChange={(e) => change(e.target.value)}
+              {...(routine && field.key === 'url' && urlProblem !== null
+                ? { 'aria-invalid': true, 'aria-describedby': `${fieldId}-problem` }
+                : {})}
+            />
+          )}
+          {routine && field.key === 'url' && urlProblem !== null && (
+            <span id={`${fieldId}-problem`} role="alert" className="text-fine text-ink">
+              {urlProblem}
+            </span>
+          )}
+          {routine && (
+            <RoutineHelp label={`About ${field.label}`}>
+              {field.key === 'token'
+                ? 'Paste the API trigger token, not a Claude API key. Leave blank when editing to keep it. It is never shown again.'
+                : field.key === 'instructions'
+                  ? 'Optional instructions, up to 4000 characters, prepended to each event. Your saved Claude prompt must allow acting on the routine-fire-payload.'
+                  : 'Paste the Fire URL copied from Claude’s API trigger settings. Research preview.'}
+            </RoutineHelp>
+          )}
+          {!routine && existing && field.sensitive && (
+            <span>Leave blank to keep the existing value.</span>
+          )}
+        </label>
+      );
+    });
+  return (
+    <Panel className="gap-4 p-4">
+      <SettingsLeaveGuard dirty={dirty} pending={busy} />
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy || !schema || (!routine && !selected.length) || urlProblem !== null) return;
+          setBusy(true);
+          setError(null);
+          const nonEmptyCredentials = Object.fromEntries(
+            Object.entries(credentials).filter(([, value]) => value !== ''),
+          );
+          const input: DestinationRequest = {
+            type: schema.type,
+            ...(routine ? { filters } : {}),
+            topics: selected.includes('*')
+              ? '*'
+              : (selected as Exclude<DestinationRequest['topics'], '*'>),
+            config: Object.fromEntries(
+              Object.entries(config).filter(
+                ([k, v]) =>
+                  (v !== '' || (routine && k === 'instructions')) &&
+                  (!existing || v !== existing.config[k]),
+              ),
+            ),
+            ...(Object.keys(nonEmptyCredentials).length
+              ? { credentials: nonEmptyCredentials }
+              : {}),
+          };
+          void saveDestination(input, existing?.id)
+            .then((result) => {
+              if (!currentScreen()) return;
+              setConfig({});
+              setCredentials({});
+              setDirty(false);
+              onSaved('signingSecret' in result ? result.signingSecret : undefined);
+            })
+            .catch((err) => {
+              if (!currentScreen()) return;
+              const sensitive =
+                input.credentials ||
+                schema.configFields.some((field) => field.sensitive && input.config[field.key]);
+              if (!sensitive) setError(message(err));
+              else if (
+                routine &&
+                err instanceof ApiError &&
+                err.message === 'The routine token is missing or malformed.'
+              )
+                setError(
+                  'Paste the API trigger token Claude showed when you added the trigger, not a Claude API key.',
+                );
+              else
+                setError(
+                  'Could not save the destination. Check the settings and credentials and retry.',
+                );
+            })
+            .finally(() => setBusy(false));
+        }}
+      >
+        <h3 className="text-cell font-semibold">
+          {existing ? 'Edit destination' : `New ${schema?.label.toLowerCase() ?? kind}`}
+        </h3>
+        {types.error && <p role="alert">{message(types.error)}</p>}
+        {schema && (
+          <div className="grid gap-3">
+            {fields('config', schema.configFields)}
+            {fields('credentials', schema.credentialFields)}
+          </div>
+        )}
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-cell font-semibold">Topics</legend>
+          <p className="text-fine text-muted" hidden={routine}>
+            Personal data is {topics.data?.includePersonalData ? 'included' : 'held back'} in event
+            bodies.
+          </p>
+          {topics.error && <p role="alert">{message(topics.error)}</p>}
+          {routine && (
+            <label className="text-fine">
+              <input
+                disabled={busy}
+                type="checkbox"
+                checked={selected.length === 0}
+                onChange={(e) => {
+                  setDirty(true);
+                  setSelected(e.target.checked ? [] : ['member.created']);
+                }}
+              />{' '}
+              Only when a teammate sends someone (no automatic events)
+            </label>
+          )}
+          <label className="text-fine">
+            <input
+              disabled={busy}
+              type="checkbox"
+              checked={selected.includes('*')}
+              onChange={(e) => {
+                setDirty(true);
+                setSelected(e.target.checked ? ['*'] : []);
+              }}
+            />{' '}
+            All topics, including future additions
+          </label>
+          <div className="max-h-72 overflow-y-auto rounded-control border border-rule">
+            {topics.data?.topics
+              .filter((t) => !routine || !t.topic.startsWith('commonroom.'))
+              .map((t) => (
+                <div key={t.topic} className="border-b border-rule p-3 last:border-0">
+                  <label className="flex items-start gap-2 text-fine">
+                    <input
+                      type="checkbox"
+                      disabled={busy || selected.includes('*')}
+                      checked={selected.includes('*') || selected.includes(t.topic)}
+                      onChange={(e) => {
+                        setDirty(true);
+                        setSelected((v) =>
+                          e.target.checked ? [...v, t.topic] : v.filter((x) => x !== t.topic),
+                        );
+                      }}
+                    />
+                    <span>
+                      <strong className="font-mono text-ink">{t.topic}</strong>
+                      <span className="mt-1 block text-muted" hidden={routine}>
+                        {t.description}
+                      </span>
+                      {routine && (
+                        <RoutineHelp label={`About ${t.topic}`}>{t.description}</RoutineHelp>
+                      )}
+                    </span>
+                  </label>
+                  <details className="ml-5 mt-1 text-fine text-muted" hidden={routine}>
+                    <summary className="cursor-pointer">Sample payload</summary>
+                    <pre className="mt-2 overflow-auto rounded-control bg-wash p-2">
+                      {JSON.stringify(t.sample, null, 2)}
+                    </pre>
+                  </details>
+                  {routine &&
+                    (selected.includes('*') || selected.includes(t.topic)) &&
+                    Object.keys(
+                      (triggers.data?.events.find((e) => e.name === t.topic)?.inputSchema
+                        .properties ?? {}) as Record<string, unknown>,
+                    )
+                      .filter(
+                        (key) =>
+                          key !== 'skip_self' && key !== 'once_per_member' && key !== 'purpose',
+                      )
+                      .map((key) => (
+                        <label
+                          key={key}
+                          htmlFor={`routine-${t.topic}-${key}`}
+                          className="mt-2 flex flex-col gap-1 text-fine text-muted"
+                        >
+                          {key.replace(/_id$/, '').replaceAll('_', ' ')}
+                          <RoutineFilterControl
+                            topic={t.topic}
+                            field={key}
+                            busy={busy}
+                            value={filters[t.topic]?.[key] ?? ''}
+                            onChange={(value) => {
+                              setDirty(true);
+                              setFilters((previous) => ({
+                                ...previous,
+                                [t.topic]: Object.fromEntries(
+                                  Object.entries({
+                                    ...previous[t.topic],
+                                    [key]: value,
+                                  }).filter(([, value]) => value !== ''),
+                                ),
+                              }));
+                            }}
+                          />
+                        </label>
+                      ))}
+                </div>
+              ))}
+          </div>
+        </fieldset>
+        {routine && (
+          <div className="flex items-center gap-2 text-fine" role="status">
+            {volume.isFetching
+              ? 'Counting…'
+              : volume.error
+                ? 'Could not estimate volume.'
+                : `${volume.data?.eventsLast7Days ?? 0} matching events in the last 7 days`}
+            {volume.data?.highVolume && <Pill dim>High volume</Pill>}
+            <RoutineHelp label="About routine volume">
+              Each matching event starts a cloud run and uses your Claude plan. High volume means
+              more than 1,000 events in seven days. Filters reduce runs; Datum does not rate-limit.
+              No email addresses or message text are sent. Names require personal data to be
+              enabled.
+            </RoutineHelp>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="text-fine">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Control
+            type="button"
+            disabled={busy}
+            variant="ghost"
+            onClick={() => (dirty ? setDiscarding(true) : onClose())}
+          >
+            Cancel
+          </Control>
+          <Control
+            type="submit"
+            variant="accent"
+            disabled={
+              busy ||
+              !schema ||
+              (!routine && !selected.length) ||
+              !topics.data ||
+              urlProblem !== null
+            }
+          >
+            {busy
+              ? 'Saving…'
+              : existing
+                ? 'Save changes'
+                : routine
+                  ? 'Create routine'
+                  : 'Create destination'}
+          </Control>
+        </div>
+      </form>
+      {discarding && (
+        <Confirm
+          title="Discard changes?"
+          action="Discard changes"
+          onClose={() => setDiscarding(false)}
+          onConfirm={onClose}
+        >
+          Your destination draft will be discarded.
+        </Confirm>
+      )}
+    </Panel>
+  );
+}

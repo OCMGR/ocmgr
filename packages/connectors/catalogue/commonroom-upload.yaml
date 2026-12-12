@@ -1,0 +1,467 @@
+id: commonroom-upload
+version: 1
+title: Common Room upload template (contacts and organizations)
+source_kind: csv
+docs: docs/migration-from-common-room.md
+
+description: >-
+  Reads the CSV a customer already builds for Common Room's "Upload Contacts and
+  Organizations" importer, unchanged. Their template's header row is the alias
+  list below, so a script that produces a file for Common Room today produces a
+  file we import tomorrow with nothing edited and no mapping step.
+
+# Why this mapping exists next to `commonroom-export`.
+#
+# They read files that travel in opposite directions. The export is what Common
+# Room hands a customer on the way out; the upload template is what the customer
+# hands Common Room every week — from a CRM query, a webinar platform, a
+# conference list, a cron job somebody wrote in 2023 and has not looked at since.
+# Those scripts are the thing a migration actually breaks, and the fix is to
+# accept the file they already emit.
+#
+# Ground truth is their own template's header row, kept verbatim in
+# packages/connectors/csv/test/fixtures/commonroom-template/upload-template.csv
+# with a sample row in its shape. The template's
+# ten headers are the first alias of each column below. The names their mapping
+# UI binds — Email, Identifier, Full Name, Avatar URL, Location, City, Country,
+# Region, Activity Date — follow, because a customer who mapped their columns in
+# that UI has a file with those headers instead.
+#
+# Matching, in their words: "by email, else a unique identifier instead of email
+# that must be stable across imports". That is the external-id rule below, and it
+# is why a re-upload updates a contact rather than creating a second one.
+
+streams:
+  contacts:
+    kind: identity
+    description: >-
+      The contacts file: one row per person, the first column holding either an
+      email address or a stable identifier of the customer's own.
+    detect:
+      # The required column is the anchor: no other file in a migration carries
+      # `Email or Identifier (Required)`, and a file that has it is this file
+      # whatever else it happens to hold. The scored columns below only rank two
+      # candidate streams once an anchor has already decided the shape.
+      #
+      # Which is why `email` answers to their upload vocabulary only — the
+      # required header, `Email`, `Email Address` — and not to the export's
+      # `primary_email`. An anchor that a data export also carried would take
+      # every export away from the mapping written for it, on a header both
+      # files happen to share.
+      requires_one_of: [email, identifier]
+
+      # The anchor is only half a decision, because the columns it names answer
+      # to more than the required header: `email` also takes the plain `Email`
+      # that Common Room's mapping UI binds, and `identifier` takes `Identifier`
+      # and `External ID`. A Common Room data *export* carrying an `Email`
+      # column therefore satisfies this anchor, and an anchor outranks any
+      # score — so the export would be read as an upload, losing `contact_token`
+      # as the external id and turning `tags`, `segment_names` and the activity
+      # dates into opaque custom values.
+      #
+      # These are headers Common Room's exporter emits and its upload template
+      # does not accept. A file carrying any of them is an export, whatever else
+      # it also happens to carry.
+      excludes: &commonroom_export_headers
+        - contact_token
+        - contact_tokens
+        - segment_names
+        - spark_summary
+        - common_room_url
+        - common_room_member_url
+        - activity_count
+        - first_activity_date
+        - last_activity_date
+        - first_activity_source
+        - last_activity_source
+        - lead_score
+
+      columns:
+        - email
+        - identifier
+        - first_name
+        - last_name
+        - full_name
+        - github
+        - twitter
+        - linkedin
+        - discord
+        - company_name
+        - website
+        - activity_date
+      min_matches: 1
+
+    # A dedicated identifier header wins; a combined column tries email first. Namespaced by the
+    # column it came from, as everywhere else in the catalogue — `email:a@b.io`
+    # and `identifier:crm-4471` are different identities on purpose, because
+    # nothing in a file that carries only one of them says they are the same
+    # person, and asserting it is the auto-merge ADR 0008 exists to prevent.
+    #
+    # What matters for a re-upload is that the id is a function of the row and
+    # not of the import: the same identifier next month lands on the same
+    # identity and adds observations to it, rather than minting a second member.
+    external_id:
+      from: [email, identifier]
+      fallback: row_hash
+
+    # Deliberately empty. An upload row is an *update*, and a customer whose
+    # script emits two rows for one person is usually emitting two different
+    # halves of them — a webinar list and a CRM query concatenated. Suppressing
+    # the second row would drop the columns only it carries. Identical rows cost
+    # nothing anyway: observations are keyed on their value, so a repeated row
+    # is stored once by the time it reaches the graph.
+    dedupe_key: []
+    unknown_columns: custom
+
+    # Each dated row is also an event. Their template's `Activity Date` is the
+    # only history an upload carries, and the engine takes an identity's
+    # first_seen from the earliest event it holds, so a dated upload backdates
+    # the member rather than making them look like they joined on import day.
+    occurred_at: activity_date
+    activity_type_default: upload
+
+    columns:
+      email:
+        aliases:
+          - Email or Identifier (Required)
+          - Email or Identifier
+          - Email
+          - Email Address
+        field: email
+        transform: email
+        verified: false
+        note: >-
+          ADR 0008, and no setting changes it. An upload is a file somebody
+          hands us: nothing in it is evidence that an address was ever
+          confirmed, so it can never satisfy the deterministic verified-email
+          rule from this side. It still links this person to a GitHub or Slack
+          identity whose address *is* verified, which is the one auto-link an
+          import is allowed.
+
+      identifier:
+        aliases:
+          - Identifier
+          - Unique Identifier
+          - Unique Identifier (instead of email)
+          - External ID
+          - external_id
+          - user_id
+          - User ID
+        reads: email
+        skip: true
+        transform: text
+        note: >-
+          The second reading of the required column: whichever of an address or
+          an identifier a cell holds, the file has one column for it, and only
+          the value says which. `email` refuses anything that is not an address
+          and this takes what is left, verbatim — no case folding, no
+          normalisation, because a customer's key is theirs and `CRM-4471` and
+          `crm-4471` may well be two records in the system that produced it.
+          A file that carries its own `Identifier` header binds this column
+          directly instead, and both columns are then read from their own cells.
+
+      first_name:
+        aliases: [First Name, first_name, firstName, Given Name]
+        skip: true
+        note: Joined with last_name into a single `name` by the derived rule below.
+
+      last_name:
+        aliases: [Last Name, last_name, lastName, Surname, Family Name]
+        skip: true
+        note: See first_name.
+
+      full_name:
+        aliases: [Full Name, full_name, fullName, Name]
+        field: name
+        transform: text
+
+      company_name:
+        aliases: [Company Name, company_name, companyName, Company, Organization Name, organization_name]
+        field: company
+        transform: text
+
+      company_domain:
+        aliases: [Company Domain, company_domain, companyDomain, Company Website, Organization Domain, organization_domain]
+        custom_key: company_domain
+        transform: domain
+        note: >-
+          Real data with nowhere to live: core's observation fields carry
+          `company` as a name, not a domain. Reduced to the bare host first —
+          their own template writes `https://acme.com` in this column, and
+          `acme.com`, `www.acme.com` and that value are one company — so the
+          day it does get an observation field it will already be comparable.
+
+      linkedin:
+        aliases: [LinkedIn URL / Handle, LinkedIn URL, LinkedIn Handle, LinkedIn, linkedin, linkedin_url]
+        field: xref
+        transform: linkedin_ref
+        note: >-
+          `xref`, not `xref_mention`: a social account in a column the customer
+          filled in about this person is a claim they make about themselves,
+          which is what lets the deterministic xref rule use it. Bare slug,
+          `@slug` and a full linkedin.com/in/<slug> URL all land on
+          `linkedin:<slug>` through core's own resolver, so an upload and a
+          connector that read the same account meet on the same key.
+
+      github:
+        aliases: [GitHub URL / Handle, GitHub URL, GitHub Handle, GitHub Username, GitHub, github, github_url]
+        field: xref
+        transform: github_ref
+
+      twitter:
+        aliases: [Twitter URL / Handle, Twitter URL, Twitter Handle, Twitter, twitter, X, twitter_url]
+        field: xref
+        transform: twitter_ref
+
+      discord:
+        aliases: [Discord Username, Discord, discord, discord_username, discordUsername]
+        field: xref
+        transform: discord_ref
+        note: >-
+          A legacy `name#1234` keeps its discriminator: two accounts that differ
+          only in those four digits are two people, and folding them would merge
+          strangers.
+
+      website:
+        aliases: [Website URL, Website, website, website_url, Personal Website]
+        field: url
+        transform: url
+
+      avatar_url:
+        aliases: [Avatar URL, avatar_url, avatarUrl, Avatar]
+        field: avatar_url
+        transform: url
+
+      location:
+        aliases: [Location, location, rawLocation]
+        field: location_city
+        transform: location_city
+        note: >-
+          One combined "City, Region, Country" string, as in the export. The
+          leading segment goes to the city and the derived rule below takes the
+          trailing one as the country. A single-segment value stays in the city:
+          location_city is not a blocking key, so a country name landing there
+          costs a weak scoring signal, where a city in location_country would
+          sit in the golden record as a stated fact.
+
+      city:
+        aliases: [City, city]
+        field: location_city
+        transform: text
+
+      country:
+        aliases: [Country, country]
+        field: location_country
+        transform: text
+
+      region:
+        aliases: [Region, region, State, state]
+        custom_key: region
+        note: No equivalent observation field, so it is a custom field on the member (ADR 0023).
+
+      activity_date:
+        aliases: [signed_up_at, joined_at, Activity Date, activity_date, activityDate]
+        skip: true
+        transform: datetime
+        note: >-
+          Read as the row's event date, not as an observation about the person.
+          Their importer treats it as when this contact was active; ours turns it
+          into one `upload` event per dated row, keyed on the person and the date
+          so re-uploading the same list does not stack duplicate events.
+
+    derived:
+      - field: name
+        join: [first_name, last_name]
+        separator: ' '
+        unless: full_name
+        note: >-
+          Core's `name` is one field. Emitting "Test" and "User" as two name
+          observations would give the matcher two half-names to build keys from,
+          and neither would match a full name on the GitHub side.
+      - field: location_country
+        join: [location]
+        transform: location_country
+        unless: country
+
+  organizations:
+    kind: identity
+    description: >-
+      The organizations half of the same template: a `Domain` column and no
+      person in the row. Accepted, counted and reported — see the note below for
+      why nothing lands in the graph yet.
+    detect:
+      # `Domain` alone, and only when no person-column outscores it: a contacts
+      # file that happens to call its company domain `Domain` anchors here too,
+      # and is then won by the contacts stream on score.
+      requires_one_of: [domain]
+      columns: [domain, company_name, website]
+      min_matches: 1
+      # The same export headers the contacts stream refuses, for the same
+      # reason: an anchor as broad as a bare `Domain` must not be able to claim
+      # a file the exporter wrote.
+      excludes: *commonroom_export_headers
+
+    external_id:
+      from: [domain]
+      fallback: drop
+    unknown_columns: custom
+
+    # Every column here is a custom value, which means this stream emits no
+    # fragments and creates nothing. That is the honest state of it: ocmgr
+    # has no organisation record for a company to be, and the alternative —
+    # writing companies into the member graph as identities with a `company`
+    # observation — would put Acme Corp in the review queue against the people
+    # who work there. Tags and custom fields got a table in ADR 0023; an
+    # organisation still has no *member* to hang one on, which is the part that
+    # is missing. So the file is read and its columns are named in the run
+    # report, because a customer who uploads organisations should hear that we
+    # read the file and what we did with it.
+    columns:
+      domain:
+        aliases: [Domain, domain]
+        custom_key: company_domain
+        transform: domain
+        note: >-
+          `Domain` and nothing else. It is this stream's anchor, and an anchor
+          that also answered to `organization_domain` would claim a *contacts*
+          export — where that header is a column about a person's employer —
+          and take it away from the mapping written for it.
+
+      company_name:
+        aliases: [Company Name, company_name, Organization Name, organization_name, Name]
+        custom_key: company_name
+        transform: text
+
+      website:
+        aliases: [Website URL, Website, website_url]
+        custom_key: company_website
+        transform: url
+
+samples:
+  - name: their own upload template, header row and sample row verbatim
+    stream: contacts
+    row:
+      'Email or Identifier (Required)': 'test@acme.com'
+      'First Name': 'Test'
+      'Last Name': 'User'
+      'Company Name': 'Acme Corp'
+      'Company Domain': 'https://acme.com'
+      'LinkedIn URL / Handle': 'test OR https://www.linkedin.com/in/test/'
+      'GitHub URL / Handle': 'test OR https://github.com/test'
+      'Twitter URL / Handle': '@test OR https://www.twitter.com/test'
+      'Discord Username': 'test#1234'
+      'Website URL': 'https://www.commonroom.io/blog/'
+      '<Custom Field>': 'custom value'
+    expect:
+      externalId: 'row:eedf4ec3919c901eeca0b79358cdf500'
+      fragments:
+        - { field: email, value: 'test@acme.com', verified: false }
+        - { field: name, value: 'Test User' }
+        - { field: company, value: 'Acme Corp' }
+        - { field: xref, value: 'discord:test#1234' }
+        - { field: url, value: 'https://www.commonroom.io/blog/' }
+      custom:
+        company_domain: 'acme.com'
+        '<Custom Field>': 'custom value'
+      # The three "x OR https://..." cells are the template *documenting* the
+      # forms it accepts, not a value. Neither reading is a handle or a URL, so
+      # both are refused rather than stored as junk for the matcher to block on;
+      # the sample below imports the same columns filled in for real.
+
+  - name: a social column takes a bare handle, an @handle or a full URL
+    stream: contacts
+    row:
+      'Email or Identifier (Required)': 'rowan@northwind.test'
+      'GitHub URL / Handle': 'rowanash'
+      'Twitter URL / Handle': '@rowanash'
+      'LinkedIn URL / Handle': 'https://www.linkedin.com/in/rowanash/'
+      'Discord Username': 'rowanash'
+    expect:
+      externalId: 'email:rowan@northwind.test'
+      fragments:
+        - { field: xref, value: 'github:rowanash' }
+        - { field: xref, value: 'twitter:rowanash' }
+        - { field: xref, value: 'linkedin:rowanash' }
+        - { field: xref, value: 'discord:rowanash' }
+
+  - name: an identifier in the required column keys the row, and is kept verbatim
+    stream: contacts
+    row:
+      'Email or Identifier (Required)': 'CRM-4471'
+      'Full Name': 'Ines Vantablack'
+    expect:
+      externalId: 'identifier:CRM-4471'
+      absentFields: [email]
+      fragments:
+        - { field: name, value: 'Ines Vantablack' }
+
+  - name: a file mapped in their UI carries Email and Identifier as separate columns
+    stream: contacts
+    row:
+      Email: 'ines@meridian.test'
+      Identifier: 'CRM-4471'
+      'Full Name': 'Ines Vantablack'
+      'Avatar URL': 'https://cdn.example.test/ines.png'
+      City: 'Utrecht'
+      Country: 'Netherlands'
+      Region: 'Utrecht'
+    expect:
+      # A dedicated identifier survives an email-address change.
+      externalId: 'identifier:CRM-4471'
+      fragments:
+        - { field: email, value: 'ines@meridian.test' }
+        - { field: avatar_url, value: 'https://cdn.example.test/ines.png' }
+        - { field: location_city, value: 'Utrecht' }
+        - { field: location_country, value: 'Netherlands' }
+      custom:
+        region: 'Utrecht'
+
+  - name: a combined location splits into city and country
+    stream: contacts
+    row:
+      Email: 'wren@northwind.test'
+      Location: 'Bristol, England, United Kingdom'
+    expect:
+      fragments:
+        - { field: location_city, value: 'Bristol' }
+        - { field: location_country, value: 'United Kingdom' }
+
+  - name: an Activity Date makes the row an event as well as a person
+    stream: contacts
+    row:
+      Email: 'ada@analytical.test'
+      'Full Name': 'Ada Byron'
+      'Activity Date': '2026-03-03'
+    expect:
+      externalId: 'email:ada@analytical.test'
+      fragments:
+        - { field: name, value: 'Ada Byron' }
+      activity:
+        type: 'upload'
+        occurredAt: '2026-03-03T00:00:00.000Z'
+        identityExternalId: 'email:ada@analytical.test'
+
+  - name: junk in a typed column is refused, not stored
+    stream: contacts
+    row:
+      Email: 'grace@example.test'
+      'GitHub URL / Handle': 'https://www.linkedin.com/in/someone-else'
+      'Website URL': 'n/a'
+      'Full Name': 'Grace H'
+    expect:
+      absentFields: [xref, url]
+      fragments:
+        - { field: name, value: 'Grace H' }
+
+  - name: an organizations file is read, and every column of it is reported
+    stream: organizations
+    row:
+      Domain: 'https://www.northwind.test/'
+      'Company Name': 'Northwind Systems'
+      'Employee Count': '240'
+    expect:
+      externalId: 'domain:northwind.test'
+      custom:
+        company_domain: 'northwind.test'
+        company_name: 'Northwind Systems'
+        'Employee Count': '240'

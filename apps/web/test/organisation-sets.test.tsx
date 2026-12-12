@@ -1,0 +1,153 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, screen, within } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import type { ReactNode } from 'react';
+import { beforeEach, expect, it } from 'vitest';
+import { useTagOrganisation } from '../src/api/queries/organisations.js';
+import { mountAt } from './render.js';
+import { reset, server } from './server.js';
+
+beforeEach(() => reset());
+
+it('refreshes saved set counts and open membership after an organization tag changes', async () => {
+  const id = '018f0000-0000-7000-8000-000000000001';
+  const organisationId = '018f0000-0000-7000-8000-000000000002';
+  let tagged = false;
+  const currentSet = () => ({
+    id,
+    name: 'Champions',
+    description: '',
+    filter: { field: 'organisation.tags', op: 'any_of', value: ['champion'] },
+    definitionVersion: 1,
+    evaluatedAt: '2026-10-24T00:00:00.000Z',
+    organisationCount: tagged ? 1 : 0,
+  });
+  server.use(
+    http.get('/v1/organisation-sets', () =>
+      HttpResponse.json({ sets: [currentSet()], nextCursor: null }),
+    ),
+    http.get('/v1/organisation-sets/:id', () =>
+      HttpResponse.json({
+        set: currentSet(),
+        organisations: tagged ? [{ organisationId, enteredAt: '2026-10-24T00:00:00.000Z' }] : [],
+        nextCursor: null,
+      }),
+    ),
+    http.post('/v1/organisations/:id/tags', () => {
+      tagged = true;
+      return HttpResponse.json({ changed: true });
+    }),
+  );
+  const { user, queryClient } = mountAt('/organisations');
+  await user.click(await screen.findByRole('button', { name: 'Community' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Saved sets' }));
+  await user.click(await screen.findByRole('button', { name: 'View Champions' }));
+  await screen.findByText('No organizations in this set.');
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  const write = renderHook(useTagOrganisation, { wrapper });
+  await act(async () => {
+    await write.result.current.mutateAsync({ organisation: organisationId, tag: 'champion' });
+  });
+  await screen.findByText('Champions · 1 organizations');
+  await screen.findByRole('link', { name: organisationId });
+});
+it('requires a fresh preview before saving and offers editing saved organization filters', async () => {
+  const id = '018f0000-0000-7000-8000-000000000001';
+  const filter = { field: 'organisation.members', op: 'gte', value: 3 };
+  const set = {
+    id,
+    name: 'Growing',
+    description: '',
+    filter,
+    definitionVersion: 1,
+    evaluatedAt: null,
+    organisationCount: 2,
+  };
+  const saved: unknown[] = [];
+  server.use(
+    http.get('/v1/organisation-sets', () => HttpResponse.json({ sets: [set], nextCursor: null })),
+    http.post('/v1/organisation-sets/preview', () =>
+      HttpResponse.json({ count: 2, organisationIds: [], sampled: false }),
+    ),
+    http.patch('/v1/organisation-sets/:id', async ({ request }) => {
+      saved.push(await request.json());
+      return HttpResponse.json(set);
+    }),
+  );
+  const { user } = mountAt('/organisations');
+  await user.click(await screen.findByRole('button', { name: 'Community' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Saved sets' }));
+  await user.click(await screen.findByRole('button', { name: 'Edit Growing' }));
+  const region = within(screen.getByRole('region', { name: 'Organization sets' }));
+  expect(region.getByRole('button', { name: 'Save set' })).toBeDisabled();
+  await user.click(region.getByRole('button', { name: 'Preview set' }));
+  await region.findByText('2 organizations match.');
+  expect(region.getByRole('button', { name: 'Save set' })).toBeEnabled();
+  const count = region.getByRole('spinbutton');
+  await user.clear(count);
+  await user.type(count, '5');
+  expect(region.getByRole('button', { name: 'Save set' })).toBeDisabled();
+  await user.click(region.getByRole('button', { name: 'Preview set' }));
+  await region.findByText('2 organizations match.');
+  await user.click(region.getByRole('button', { name: 'Save set' }));
+  await region.findByText('Organization set saved.');
+  expect(saved).toEqual([{ name: 'Growing', filter: { all: [{ ...filter, value: 5 }] } }]);
+});
+
+it('reads membership pages, refreshes and archives a saved set', async () => {
+  const id = '018f0000-0000-7000-8000-000000000001';
+  const organisationId = '018f0000-0000-7000-8000-000000000002';
+  const set = {
+    id,
+    name: 'Growing',
+    description: '',
+    filter: { field: 'organisation.members', op: 'gte', value: 3 },
+    definitionVersion: 1,
+    evaluatedAt: null,
+    organisationCount: 1,
+  };
+  let archived = false;
+  let refreshes = 0;
+  const cursors: (string | null)[] = [];
+  server.use(
+    http.get('/v1/organisation-sets', () =>
+      HttpResponse.json({ sets: archived ? [] : [set], nextCursor: null }),
+    ),
+    http.get('/v1/organisation-sets/:id', ({ request }) => {
+      const cursor = new URL(request.url).searchParams.get('cursor');
+      cursors.push(cursor);
+      return HttpResponse.json({
+        set,
+        organisations: cursor ? [] : [{ organisationId, enteredAt: '2026-10-17T00:00:00.000Z' }],
+        nextCursor: cursor ? null : organisationId,
+      });
+    }),
+    http.post('/v1/organisation-sets/:id/refresh', () => {
+      refreshes++;
+      return HttpResponse.json({ set, entered: 0, left: 0 });
+    }),
+    http.delete('/v1/organisation-sets/:id', () => {
+      archived = true;
+      return HttpResponse.json({ deleted: true });
+    }),
+  );
+  const { user } = mountAt('/organisations');
+  await user.click(await screen.findByRole('button', { name: 'Community' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Saved sets' }));
+  await user.click(await screen.findByRole('button', { name: 'View Growing' }));
+  expect(await screen.findByRole('link', { name: organisationId })).toHaveAttribute(
+    'href',
+    `/organisations/${organisationId}`,
+  );
+  await user.click(screen.getByRole('button', { name: 'More organizations' }));
+  await screen.findByText('No organizations in this set.');
+  expect(cursors).toContain(organisationId);
+  await user.click(screen.getByRole('button', { name: 'Refresh Growing' }));
+  await screen.findByText('Organization set refreshed.');
+  expect(refreshes).toBe(1);
+  await user.click(screen.getByRole('button', { name: 'Archive Growing' }));
+  await screen.findByText('No organization sets yet.');
+  expect(screen.queryByRole('region', { name: 'Set membership' })).not.toBeInTheDocument();
+});

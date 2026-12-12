@@ -1,0 +1,50 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "types": ["node"],
+    "paths": {
+      "@ocmgr/api": ["../../apps/api/src/index.ts"],
+      "@ocmgr/auth": ["../auth/src/index.ts"],
+      "@ocmgr/connector-catalogue": ["../connectors/catalogue/src/index.ts"],
+      "@ocmgr/connector-csv": ["../connectors/csv/src/index.ts"],
+      "@ocmgr/connector-discourse": ["../connectors/discourse/src/index.ts"],
+      "@ocmgr/connector-github": ["../connectors/github/src/index.ts"],
+      "@ocmgr/connector-slack": ["../connectors/slack/src/index.ts"],
+      "@ocmgr/connectors": ["../connectors/registry/src/index.ts"],
+      "@ocmgr/core": ["../core/src/index.ts"],
+      "@ocmgr/db": ["../db/src/index.ts"],
+      "@ocmgr/db/system": ["../db/src/system.ts"],
+      "@ocmgr/events": ["../events/src/index.ts"],
+      "@ocmgr/engine": ["../engine/src/index.ts"],
+      "@ocmgr/judgment": ["../judgment/src/index.ts"],
+      "@ocmgr/fixtures": ["../../fixtures/src/index.ts"],
+      "@ocmgr/jobs": ["../jobs/src/index.ts"],
+      "@ocmgr/mcp": ["../mcp/src/index.ts"],
+      "@ocmgr/vault": ["../vault/src/index.ts"],
+      "@ocmgr/connector-oauth": ["../connectors/oauth/src/index.ts"],
+      "@ocmgr/connector-stackoverflow": ["../connectors/stackoverflow/src/index.ts"],
+      "@ocmgr/connector-dev": ["../connectors/dev/src/index.ts"],
+      "@ocmgr/connector-discord": ["../connectors/discord/src/index.ts"],
+      "@ocmgr/connector-meetup": ["../connectors/meetup/src/index.ts"],
+      "@ocmgr/connector-vanilla": ["../connectors/vanilla/src/index.ts"],
+      "@ocmgr/connector-bettermode": ["../connectors/bettermode/src/index.ts"],
+      "@ocmgr/connector-circle": ["../connectors/circle/src/index.ts"],
+      "@ocmgr/connector-flarum": ["../connectors/flarum/src/index.ts"],
+      "@ocmgr/connector-verint": ["../connectors/verint/src/index.ts"],
+      "@ocmgr/connector-bevy": ["../connectors/bevy/src/index.ts"],
+      "@ocmgr/connector-gainsight-cc": ["../connectors/gainsight-cc/src/index.ts"],
+      "@ocmgr/connector-gradual": ["../connectors/gradual/src/index.ts"],
+      "@ocmgr/connector-http": ["../connectors/http/src/index.ts"]
+    }
+  },
+  "include": [
+    "src",
+    "test",
+    "scripts",
+    "vitest.config.ts",
+    "../db/test/global-setup.ts",
+    "../../scripts/generate-cli-commands.ts"
+  ]
+}

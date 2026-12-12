@@ -1,0 +1,480 @@
+# Zoom webinars: registrants and attendees, and one community event per
+# webinar.
+#
+# WHAT THE PINNED PACKAGE HAS. `@activepieces/piece-zoom@0.8.0` exports four
+# write actions (create/update meeting, create meeting registrant), one read
+# (`zoom_find_meeting`) and `custom_api_call` on https://api.zoom.us/v2. It has
+# no triggers at all, so there is no webhook to subscribe to: live is a
+# recipe-poll, backfill the same walk, both through `custom_api_call` with the
+# piece's own OAuth token. The written actions are never named here.
+#
+# THE WALK. `/users/me/webinars` (Zoom's "scheduled": previous unexpired, live
+# and upcoming webinars) is the parent; for each webinar the registrants list
+# and the participant report are read as children. A webinar id goes into a
+# URL path, so it must be all digits or it is not walked. A report for a
+# webinar that has not been held yet answers 404, which is an empty page.
+#
+# COST. Each hourly poll re-walks every listed webinar's registrants and
+# participant report, held or not, because nothing marks a webinar as read
+#. Rows are idempotent; the cost is requests, and Zoom rates the
+# past-participant API "Medium". A since-window (attendance only for webinars started in
+# the last N days) is the remedy once a real account shows the cost.
+#
+# THE EVENT. Each listed webinar is a `community_events` row (`venue: online`,
+# `platform: zoom`) whose thread ref is `zoom:event:<id>`, and every
+# registration and attendance carries the same ref in `payload.thread_ref` —
+# the shared event join, so `analytics.events` and the event-scorecard recipe
+# count Zoom beside Luma. Zoom's listing cannot say a webinar was cancelled (a
+# deleted one simply stops being listed), so a stored cancellation is kept.
+# The event's `url` stays null: a webinar join link can carry its passcode.
+#
+# WHO. A registrant has no Zoom user id in the registrants list, so the
+# identity is the registrant id (`registrant:<id>`, instance-scoped). The
+# participant report names the registrant id for a registered attendee, and
+# that is preferred over the attendee's Zoom user id so an attendance lands on
+# the identity its registration created; the Zoom user id is used only when
+# there is no registrant id. An attendee with neither is a row of the report,
+# not a person, and is skipped. Every email is unverified: a registration form
+# is not proof of ownership. A registrant id belongs to one registration for one
+# webinar, so a person who registers for ten webinars is ten identities.
+# `per_registration_ids` below lets the matcher link them (`registration_email`,
+# ADR 0008 amendment 2026-10-06): same connection, same address, names that
+# agree; reversible links, and the address stays unverified for every other
+# source. Keying on the address instead would be an address as an id, which it
+# must not be.
+#
+# NEVER READ. Registration questions, custom questions, addresses, phone
+# numbers, join URLs, durations, devices and IP-derived locations are in the
+# responses and are not columns here, so they reach no record. Attendance is
+# `attendance_basis: joined` (the report lists people who joined); a duration
+# is never stored as a score.
+#
+# RECURRING WEBINARS. A recurring webinar is listed once, by its numeric id,
+# and is one community event. Zoom answers the participant report by numeric
+# id for the latest occurrence only. Optional all-occurrences attendance reads
+# /past_webinars/{id}/instances and each UUID report (double-encoded when the
+# UUID begins with / or contains //), adding session_attended per instance.
+# It preserves the series event, registrations and legacy event_attended IDs.
+# This needs the additional read-only list_past_instances scope.
+#
+# MEETINGS ARE NOT READ. Zoom's meeting listing does not say whether a meeting
+# has registration on, so a community event per listed meeting would put every
+# internal 1:1 into the event scorecard.
+#
+# EGRESS. https://zoom.us (OAuth, through the host) and https://api.zoom.us
+# (every recipe URL below is relative to the piece's base; the only value
+# substituted into a path is a validated numeric webinar ID or encoded UUID).
+format: json
+version: 1
+source_kind: generic
+docs: docs/pieces.md
+id: zoom
+title: Zoom webinars and Events
+description: >-
+  Registrations and attendance for the connected user's webinars or hosted
+  Zoom Events. Events mode also imports session attendance.
+piece:
+  name: '@activepieces/piece-zoom'
+  version: 0.8.0
+  integrity: sha512-wb9bLpxc3REJuv6Aa+yIhpZbvjYGCfEqG+1qjgCCa4WtykxkyhoTxRhUgad6w6EMb9NxM5GRdsgGSgUW7DlG3A==
+  lockfile: pieces/zoom.lock.json
+  framework: 0.32.0
+  per_registration_ids: true
+  licence_override:
+    licence: MIT
+    reason: >-
+      Published bundles omit the licence field. Reviewed upstream Activepieces
+      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
+      packages/ee and server/api/src/app/ee.
+      https://github.com/activepieces/activepieces/blob/main/LICENSE
+  auth_type: OAUTH2
+  props:
+    webinar_attendance:
+      required: false
+      default: latest
+      values: [latest, all-occurrences]
+    product:
+      required: false
+      default: webinars
+      values: [webinars, events]
+  setup:
+    auth:
+      kind: oauth2
+      authorizeUrl: https://zoom.us/oauth/authorize
+      tokenUrl: https://zoom.us/oauth/token
+      # The piece's own scope list is empty and its setup text asks for five
+      # meeting *write* scopes. Reading webinars, their registrants and their
+      # participant report needs these three granular read scopes and nothing
+      # else.
+      scopes:
+        - webinar:read:list_webinars
+        - webinar:read:list_registrants
+        - webinar:read:list_past_participants
+      pkce: S256
+      # Zoom's confidential PKCE exchange requires credentials in both Basic
+      # authorization and the form body; refresh uses Basic only.
+      # https://developers.zoom.us/blog/public-pkce/
+      tokenAuth: basic-pkce-body
+      refresh: standard
+    inputs:
+      - name: webinar_attendance
+        label: Webinar attendance history
+        kind: string
+        required: false
+        options: [latest, all-occurrences]
+      - name: product
+        label: Zoom product
+        kind: string
+        required: false
+        options: [webinars, events]
+    humanSteps:
+      - human_url: https://marketplace.zoom.us/develop/create
+        what_to_say: >-
+          Create a General App (user-managed) in the Zoom App Marketplace. Under
+          Scopes add only webinar:read:list_webinars,
+          webinar:read:list_registrants and webinar:read:list_past_participants
+          — no write scopes. Copy the client ID and secret into the connection.
+          Attendance needs a Pro or higher plan with a webinar licence.
+          For Events mode, use zoom_events:read:list_events,
+          zoom_events:read:event_registration and zoom_events:read:event_attendance
+          instead. Events mode needs a Zoom Events or Webinars Plus licence.
+          To connect both products, use a separate Zoom app for each connection
+          so authorizing one does not invalidate the other. Keep public client
+          OAuth off; Datum uses the confidential client with PKCE.
+          To read past recurring occurrences, select all-occurrences and add
+          webinar:read:list_past_instances before authorizing. This adds session
+          attendance; registrations and the calendar event remain series-level.
+    verify:
+      description: >-
+        Run the pinned piece in isolation and read one page of the connected
+        user's webinars or hosted Events, according to the selected product,
+        without importing data.
+  events:
+    webinars:
+      id: /id
+      thread_prefix: 'zoom:event:'
+      title: /topic
+      starts_at: /start_time
+      timezone: /timezone
+      venue:
+        value: online
+      platform:
+        value: zoom
+      cancellation_known: false
+  backfill:
+    - action: custom_api_call
+      stream: registrants
+      records: /body/registrants
+      props: &registrants
+        method: GET
+        url:
+          url: /webinars/{ocmgr_parent}/registrants
+        headers: {}
+        queryParams:
+          page_size: 300
+          status: approved
+        body_type: none
+        failsafe: false
+        timeout: 60
+        followRedirects: false
+      page: &zoompage
+        cursor_from: /body/next_page_token
+        cursor_prop: next_page_token
+        mode: value
+      each: &registrantsEach
+        id_pattern: '^[0-9]{9,12}$'
+        carry: &carry
+          id: /id
+          title: /topic
+        recipe:
+          action: custom_api_call
+          # The listing is mapped here, once per walk: each webinar becomes
+          # its community event.
+          stream: webinars
+          records: /body/webinars
+          props: &webinarList
+            method: GET
+            url:
+              url: /users/me/webinars
+            headers: {}
+            queryParams:
+              page_size: 300
+            body_type: none
+            failsafe: false
+            timeout: 60
+            followRedirects: false
+          page: *zoompage
+    - action: custom_api_call
+      stream: attendance
+      records: /body/participants
+      props: &participants
+        method: GET
+        url:
+          url: /past_webinars/{ocmgr_parent}/participants
+        headers: {}
+        queryParams:
+          page_size: 300
+          include_fields: registrant_id
+        body_type: none
+        failsafe: false
+        timeout: 60
+        followRedirects: false
+      page: *zoompage
+      each: &attendanceEach
+        id_pattern: '^[0-9]{9,12}$'
+        carry: *carry
+        # Zoom answers 404 for the report of a webinar that has not been held.
+        # Any 404 is skipped, without a vendor code: a wrong path after an API
+        # change would also read as "no attendees" rather than failing. Narrow
+        # this with `code:` once a real connection shows the code Zoom sends for
+        # a webinar not yet held; qualifying it with a guessed code
+        # would turn every upcoming webinar into a failed walk.
+        skip:
+          - status: 404
+        recipe:
+          action: custom_api_call
+          records: /body/webinars
+          props: *webinarList
+          page: *zoompage
+    - &eventsWalk
+      action: custom_api_call
+      walk: zoom-events
+      stream: registrants
+      records: /body/events
+      props:
+        url:
+          url: /zoom_events/events
+    - &instancesWalk
+      action: custom_api_call
+      walk: zoom-webinar-instances
+      stream: attendance
+      records: ''
+      props:
+        url:
+          url: /users/me/webinars
+  triggers:
+    - name: webinar-registrants
+      kind: recipe-poll
+      stream: registrants
+      cadence_minutes: 60
+      recipe:
+        action: custom_api_call
+        stream: registrants
+        records: /body/registrants
+        props: *registrants
+        page: *zoompage
+        each: *registrantsEach
+    - name: webinar-attendance
+      kind: recipe-poll
+      stream: attendance
+      cadence_minutes: 60
+      recipe:
+        action: custom_api_call
+        stream: attendance
+        records: /body/participants
+        props: *participants
+        page: *zoompage
+        each: *attendanceEach
+    - name: zoom-events
+      kind: recipe-poll
+      stream: registrants
+      cadence_minutes: 60
+      recipe: *eventsWalk
+    - name: webinar-past-occurrences
+      kind: recipe-poll
+      stream: attendance
+      cadence_minutes: 60
+      recipe: *instancesWalk
+streams:
+  registrants:
+    records: ''
+    kind: activity
+    external_id:
+      from: [registrant]
+      fallback: drop
+    actor_from: [registrant]
+    activity_key: [event]
+    activity_type_default: event_registered
+    occurred_at: time
+    columns:
+      registrant:
+        aliases: [id]
+        pointer: /id
+        skip: true
+      event:
+        aliases: [webinar]
+        pointer: /ocmgr_parent/id
+        skip: true
+      email:
+        aliases: [email]
+        pointer: /email
+        field: email
+        transform: email
+        note: Unverified; a registration form is not proof of ownership.
+      first_name:
+        aliases: [first_name]
+        pointer: /first_name
+        skip: true
+      last_name:
+        aliases: [last_name]
+        pointer: /last_name
+        skip: true
+      time:
+        aliases: [create_time]
+        pointer: /create_time
+        skip: true
+        transform: datetime
+      title:
+        aliases: [topic]
+        pointer: /ocmgr_parent/title
+        custom_key: title
+      thread:
+        aliases: [thread]
+        pointer: /ocmgr_parent/id
+        custom_key: thread_ref
+        prefix: 'zoom:event:'
+      event_id:
+        aliases: [event_id]
+        pointer: /ocmgr_parent/id
+        custom_key: event_id
+    derived:
+      - field: name
+        join: [first_name, last_name]
+        transform: text
+    unknown_columns: ignore
+  attendance:
+    records: ''
+    kind: activity
+    external_id:
+      from: [registrant, zoom_user]
+      fallback: drop
+    actor_from: [registrant, zoom_user]
+    activity_key: [event]
+    # The report lists a person once per join; the first join is the attendance.
+    dedupe_key: [event, registrant, zoom_user]
+    activity_type_default: event_attended
+    occurred_at: time
+    columns:
+      registrant:
+        aliases: [registrant_id]
+        pointer: /registrant_id
+        skip: true
+      zoom_user:
+        aliases: [id]
+        pointer: /id
+        skip: true
+      event:
+        aliases: [webinar]
+        pointer: /ocmgr_parent/id
+        skip: true
+      name:
+        aliases: [name]
+        pointer: /name
+        field: name
+        transform: text
+      email:
+        aliases: [user_email]
+        pointer: /user_email
+        field: email
+        transform: email
+        note: Unverified.
+      time:
+        aliases: [join_time]
+        pointer: /join_time
+        skip: true
+        transform: datetime
+      basis:
+        aliases: [attendance_basis]
+        value: joined
+        custom_key: attendance_basis
+      title:
+        aliases: [topic]
+        pointer: /ocmgr_parent/title
+        custom_key: title
+      thread:
+        aliases: [thread]
+        pointer: /ocmgr_parent/id
+        custom_key: thread_ref
+        prefix: 'zoom:event:'
+      event_id:
+        aliases: [event_id]
+        pointer: /ocmgr_parent/id
+        custom_key: event_id
+    unknown_columns: ignore
+samples:
+  - name: a registrant, with the questions they answered left behind
+    stream: registrants
+    json:
+      id: 9tboDiHUQAeOnbmudzWa5g
+      email: Ada@Example.com
+      first_name: Ada
+      last_name: Lovelace
+      create_time: '2026-09-01T10:00:00Z'
+      status: approved
+      phone: '+44 20 7946 0000'
+      comments: please never store this
+      custom_questions:
+        - title: What do you want to learn?
+          value: never stored
+      join_url: https://zoom.us/w/85746065432?tk=secret
+      ocmgr_parent:
+        id: '85746065432'
+        title: Community call
+    expect:
+      externalId: registrant:9tboDiHUQAeOnbmudzWa5g
+      fragments:
+        - field: email
+          value: ada@example.com
+        - field: name
+          value: Ada Lovelace
+      absentFields: [title, company, location_city, bio]
+      activity:
+        externalId: 85746065432:registrant:9tboDiHUQAeOnbmudzWa5g:event_registered
+        type: event_registered
+        occurredAt: '2026-09-01T10:00:00.000Z'
+        identityExternalId: registrant:9tboDiHUQAeOnbmudzWa5g
+        payload:
+          title: Community call
+          thread_ref: zoom:event:85746065432
+          event_id: '85746065432'
+  - name: a registered attendee lands on the registration's identity
+    stream: attendance
+    json:
+      id: 30R7kT7bTIKSNUFEuH_Qlg
+      user_id: '16778240'
+      registrant_id: 9tboDiHUQAeOnbmudzWa5g
+      name: Ada Lovelace
+      user_email: ada@example.com
+      join_time: '2026-09-10T17:01:00Z'
+      leave_time: '2026-09-10T17:58:00Z'
+      duration: 3420
+      ocmgr_parent:
+        id: '85746065432'
+        title: Community call
+    expect:
+      externalId: registrant:9tboDiHUQAeOnbmudzWa5g
+      activity:
+        externalId: 85746065432:registrant:9tboDiHUQAeOnbmudzWa5g:event_attended
+        type: event_attended
+        occurredAt: '2026-09-10T17:01:00.000Z'
+        payload:
+          title: Community call
+          thread_ref: zoom:event:85746065432
+          event_id: '85746065432'
+          attendance_basis: joined
+  - name: a signed-in attendee who never registered
+    stream: attendance
+    json:
+      id: 30R7kT7bTIKSNUFEuH_Qlg
+      name: Grace Hopper
+      user_email: ''
+      join_time: '2026-09-10T17:05:00Z'
+      ocmgr_parent:
+        id: '85746065432'
+        title: Community call
+    expect:
+      externalId: zoom_user:30R7kT7bTIKSNUFEuH_Qlg
+      absentFields: [email]
+      activity:
+        type: event_attended
+        identityExternalId: zoom_user:30R7kT7bTIKSNUFEuH_Qlg

@@ -1,0 +1,153 @@
+[
+  {
+    "event": "installation_repositories",
+    "payload": {
+      "action": "added",
+      "sender": {
+        "login": "ivy-maintainer",
+        "id": 92731,
+        "type": "User"
+      },
+      "requester": {
+        "login": "ivy-maintainer",
+        "id": 92731,
+        "type": "User"
+      },
+      "installation": {
+        "id": 8241,
+        "account": {
+          "login": "lantern-labs",
+          "id": 8240,
+          "type": "Organization"
+        },
+        "repository_selection": "selected",
+        "app_id": 43021
+      },
+      "repositories_added": [
+        {
+          "id": 73501,
+          "name": "garden",
+          "full_name": "lantern-labs/garden",
+          "private": false
+        }
+      ],
+      "repositories_removed": [],
+      "repository_selection": "selected"
+    }
+  },
+  {
+    "event": "installation_repositories",
+    "payload": {
+      "action": "removed",
+      "sender": {
+        "login": "ivy-maintainer",
+        "id": 92731,
+        "type": "User"
+      },
+      "requester": null,
+      "installation": {
+        "id": 8241,
+        "account": {
+          "login": "lantern-labs",
+          "id": 8240,
+          "type": "Organization"
+        },
+        "repository_selection": "selected",
+        "app_id": 43021
+      },
+      "repositories_added": [],
+      "repositories_removed": [
+        {
+          "id": 73501,
+          "name": "garden",
+          "full_name": "lantern-labs/garden",
+          "private": false
+        }
+      ],
+      "repository_selection": "selected"
+    }
+  },
+  {
+    "event": "installation",
+    "payload": {
+      "action": "deleted",
+      "sender": {
+        "login": "ivy-maintainer",
+        "id": 92731,
+        "type": "User"
+      },
+      "installation": {
+        "id": 8241,
+        "account": {
+          "login": "lantern-labs",
+          "id": 8240,
+          "type": "Organization"
+        },
+        "repository_selection": "selected",
+        "app_id": 43021
+      },
+      "repositories": [
+        {
+          "id": 73501,
+          "name": "garden",
+          "full_name": "lantern-labs/garden",
+          "private": false
+        }
+      ]
+    }
+  },
+  {
+    "event": "installation_target",
+    "payload": {
+      "action": "renamed",
+      "account": {
+        "login": "lantern-labs",
+        "id": 8240,
+        "type": "Organization"
+      },
+      "installation": {
+        "id": 8241,
+        "account": {
+          "login": "lantern-labs",
+          "id": 8240,
+          "type": "Organization"
+        },
+        "repository_selection": "selected",
+        "app_id": 43021
+      },
+      "sender": {
+        "login": "ivy-maintainer",
+        "id": 92731,
+        "type": "User"
+      },
+      "changes": {
+        "login": {
+          "from": "old-lantern-labs"
+        }
+      }
+    }
+  },
+  {
+    "event": "github_app_authorization",
+    "payload": {
+      "action": "revoked",
+      "sender": {
+        "login": "ivy-maintainer",
+        "id": 92731,
+        "type": "User"
+      }
+    }
+  },
+  {
+    "event": "ping",
+    "payload": {
+      "zen": "Fictional webhook fixture",
+      "hook_id": 64201,
+      "hook": {
+        "type": "App",
+        "id": 64201,
+        "active": true
+      }
+    }
+  }
+]

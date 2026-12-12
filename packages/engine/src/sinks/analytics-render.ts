@@ -1,0 +1,466 @@
+/** Analytics has a closed event vocabulary projection: never copy payloads. */
+
+import { schema, type TenantTx } from '@ocmgr/db';
+import { eventsIncludePersonalData } from '@ocmgr/events';
+import {
+  type AnalyticsAdapter,
+  type AnalyticsEvent,
+  AnalyticsSinkConfig,
+  analyticsAdapter,
+  applySinkFields,
+} from '@ocmgr/pieces-host';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { notErasedActivitySql } from '../erasedGuard.js';
+import {
+  activityOrganisationIds,
+  renderOrganisationSubjects,
+  renderSinkSubjects,
+  type SinkSubject,
+} from '../sinks-render.js';
+import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
+import { sinkSelects } from './configuration.js';
+import { possibleSinkCopy } from './copy-evidence.js';
+import type { LoadedSink } from './runtime.js';
+import { type DeliveryRow, deterministicId, SinkFilter, sinkDeliveries } from './shared.js';
+
+const SOURCE_NAMES: Readonly<Record<string, string>> = {
+  github: 'GitHub',
+  slack: 'Slack',
+  discourse: 'Discourse',
+  dev: 'DEV',
+  stackoverflow: 'Stack Overflow',
+  luma: 'Luma',
+  meetup: 'Meetup',
+  zoom: 'Zoom',
+  youtube: 'YouTube',
+  posthog: 'PostHog',
+  discord: 'Discord',
+};
+export function analyticsEventName(type: string): string {
+  const [source = 'community', ...verb] = type.split('.');
+  const label =
+    SOURCE_NAMES[source] ?? source.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  return `Community: ${label} ${verb.join(' ').replace(/[_-]/g, ' ')}`.trim().slice(0, 1024);
+}
+
+export function analyticsUserKey(
+  config: AnalyticsSinkConfig,
+  subject: Pick<SinkSubject, 'member_id' | 'primary_email' | 'email_verified'>,
+  adapter: AnalyticsAdapter,
+  personal: boolean,
+  custom?: string,
+  sticky?: string,
+): string | undefined {
+  // A custom product ID may itself be an address, including on the first
+  // delivery before there is a sticky reservation. Never reserve or send it.
+  if (!personal && (config.user_key === 'verified_email' || (sticky ?? custom)?.includes('@')))
+    return undefined;
+  if (sticky !== undefined) return adapter.userIdValid(sticky) ? sticky : undefined;
+  const candidate =
+    config.user_key === 'member_id'
+      ? subject.member_id
+      : config.user_key === 'verified_email'
+        ? subject.email_verified === true
+          ? config.lowercase_email
+            ? subject.primary_email?.toLowerCase()
+            : subject.primary_email
+          : undefined
+        : custom;
+  return adapter.userIdValid(candidate)
+    ? candidate
+    : config.missing_key === 'member_id'
+      ? subject.member_id
+      : undefined;
+}
+
+// Provider profile links have many ordinary forms, including a bare GitHub
+// or DEV username and Discourse/Flarum's /u/{handle}. Accept known activity
+// and container routes instead of trying to enumerate every kind of profile.
+function activityPath(url: URL): boolean {
+  const path = url.pathname;
+  if (/\/(?:u|users?|members?|people|profiles?)\//i.test(path)) return false;
+  if (url.hostname === 'github.com')
+    return (
+      /^\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+(?:\/(?:issues|pull|discussions)\/\d+|\/commit\/[a-f0-9]{7,64})?\/?$/i.test(
+        path,
+      ) && !/^\/(?:orgs|settings|account|users|marketplace|sponsors|organizations)\//i.test(path)
+    );
+  if (url.hostname === 'dev.to') return /^\/[\w-]+\/[\w-]+\/?$/.test(path);
+  if (url.hostname === 'discord.com') return /^\/channels\/\d+\/\d+(?:\/\d+)?\/?$/.test(path);
+  if (url.hostname === 'slack.com' || url.hostname.endsWith('.slack.com'))
+    return /^\/archives\/[CG][A-Z0-9]+(?:\/p\d+)?\/?$/.test(path);
+  if (url.hostname === 'meetup.com' || url.hostname === 'www.meetup.com')
+    return /^\/[\w-]+\/events\/\d+\/?$/.test(path);
+  // Numeric forum discussions/posts, Stack Exchange questions/answers and
+  // event pages. Retain common self-hosted forum installation prefixes.
+  return /^(?:\/(?:community|forum|forums|discuss))?\/(?:t\/(?:[\w-]+\/)?\d+(?:\/\d+)?|d\/\d+(?:-[\w-]+)?(?:\/\d+)?|(?:discussions?|questions|posts?|events)\/\d+(?:\/[\w-]+)?|[aq]\/\d+)\/?$/.test(
+    path,
+  );
+}
+
+/** Only structural locators travel, including when personal data is enabled. */
+export function publicActivityLocator(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 1024 || /[@%\\\s]/.test(value)) return undefined;
+  if (/^https?:\/\//.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.username || url.password || url.search || url.hash || !activityPath(url))
+        return undefined;
+      return url.toString();
+    } catch {
+      return undefined;
+    }
+  }
+  return /^(?:#[A-Za-z0-9_-]+|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:#\d+)?)$/.test(value) &&
+    !/^(?:u|users?|members?|people|profiles?)\//i.test(value)
+    ? value
+    : undefined;
+}
+export function analyticsActivityEvent(input: {
+  sinkId: string;
+  activityId: string;
+  memberId: string;
+  userId: string;
+  type: string;
+  source: string;
+  connectionId: string;
+  occurredAt: Date | string;
+  ref: string | null;
+  payload: Record<string, unknown>;
+  tags: string[];
+  config: AnalyticsSinkConfig;
+  personal: boolean;
+  groups?: string[];
+}): AnalyticsEvent {
+  const ref = publicActivityLocator(input.ref);
+  const url = publicActivityLocator(input.payload.url);
+  const containerValue = input.payload.repo ?? input.payload.channel ?? input.payload.channel_id;
+  const container =
+    publicActivityLocator(containerValue) ??
+    (typeof containerValue === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(containerValue)
+      ? containerValue
+      : undefined);
+  const title =
+    input.config.include_titles && input.personal && typeof input.payload.title === 'string'
+      ? input.payload.title.slice(0, 1024)
+      : undefined;
+  return {
+    userId: input.userId,
+    name: analyticsEventName(input.type),
+    time: new Date(input.occurredAt).getTime(),
+    insertId: deterministicId('analytics-activity', input.sinkId, input.activityId),
+    properties: {
+      source: input.source,
+      connection_id: input.connectionId,
+      ocmgr_member_id: input.memberId,
+      ocmgr_activity_id: input.activityId,
+      tags: input.tags.map((tag) => tag.slice(0, 1024)),
+      ...(ref ? { ref } : {}),
+      ...(url ? { url } : {}),
+      ...(container ? { container } : {}),
+      ...(title ? { title } : {}),
+    },
+    ...(input.config.groups && input.groups?.length
+      ? { groups: { [input.config.group_type]: input.groups.slice(0, 10) } }
+      : {}),
+  };
+}
+
+export async function analyticsMemberEligible(tx: TenantTx, memberId: string): Promise<boolean> {
+  const outside = isOutsideCommunitySql(await getWorkspaceSettings(tx));
+  return (
+    (
+      await tx.execute(sql`select m.id from members m where m.id = ${memberId}::uuid and m.status = 'active' and not ${outside}
+    and not exists (select 1 from audit_events e where e.action = 'member.redacted' and e.subjects->>'memberId' = m.id::text)`)
+    ).rows.length > 0
+  );
+}
+
+/** Called under the delivery's graph and member fences, before vendor I/O.
+ * far_id is reserved even on an ambiguous attempt; retries can never re-key. */
+export async function analyticsProperties(
+  tx: TenantTx,
+  loaded: Pick<LoadedSink, 'sink' | 'mapping'>,
+  row: DeliveryRow,
+  departedAudience = false,
+): Promise<{ properties: Record<string, unknown>; reason?: string }> {
+  const config = AnalyticsSinkConfig.parse(loaded.sink.config);
+  const personal = await eventsIncludePersonalData(tx);
+  if (row.organisationId) {
+    if (!config.groups && row.action !== 'dissolve')
+      return { properties: {}, reason: 'Analytics groups are off' };
+    const org = (await renderOrganisationSubjects(tx, [row.organisationId])).get(
+      row.organisationId,
+    );
+    let clear = row.action === 'dissolve' || !org;
+    if (!clear) {
+      const people = await tx
+        .select({ id: schema.organisationMembers.memberId })
+        .from(schema.organisationMembers)
+        .where(eq(schema.organisationMembers.organisationId, row.organisationId));
+      let selected = false;
+      for (const member of people)
+        if (
+          (await analyticsMemberEligible(tx, member.id)) &&
+          (await sinkSelects(tx, SinkFilter.parse(loaded.sink.filter), member.id))
+        ) {
+          selected = true;
+          break;
+        }
+      if (!selected) clear = true;
+    }
+    if (clear && row.action !== 'dissolve') {
+      const prior = (
+        await tx.execute(sql`select id from sink_deliveries where sink_id = ${row.sinkId}::uuid
+        and organisation_id = ${row.organisationId}::uuid and ${possibleSinkCopy()} and id <> ${row.id}::uuid limit 1`)
+      ).rows.length;
+      if (!prior)
+        return { properties: {}, reason: 'organisation has no selected community members' };
+    }
+    return {
+      properties: {
+        backfill: row.usageBackfill === true,
+        group: {
+          insertId: row.eventId,
+          time: row.createdAt.getTime(),
+          type: config.group_type,
+          key: row.organisationId,
+          ...(clear || !org
+            ? { set: { members: 0 }, unset: ['name', 'domain'] }
+            : {
+                set: {
+                  name: org.name.slice(0, 1024),
+                  domain: org.domain?.slice(0, 1024),
+                  members: org.members,
+                },
+              }),
+        },
+      },
+    };
+  }
+  if (row.analyticsEvent && !row.activityId && !config.segment_events)
+    return { properties: {}, reason: 'Analytics segment events are off' };
+  const memberId = row.memberId;
+  if (!memberId) return { properties: {}, reason: 'analytics requires a member' };
+  const history = await tx
+    .select({ farId: sinkDeliveries.farId })
+    .from(sinkDeliveries)
+    .where(
+      and(
+        eq(sinkDeliveries.sinkId, row.sinkId),
+        eq(sinkDeliveries.memberId, memberId),
+        isNotNull(sinkDeliveries.farId),
+      ),
+    )
+    .orderBy(sinkDeliveries.sequence)
+    .limit(1);
+  const sticky = history[0]?.farId ?? undefined;
+  if (row.action === 'redact') {
+    const allIds = await tx
+      .selectDistinct({ farId: sinkDeliveries.farId })
+      .from(sinkDeliveries)
+      .where(
+        and(
+          eq(sinkDeliveries.sinkId, row.sinkId),
+          eq(sinkDeliveries.memberId, memberId),
+          isNotNull(sinkDeliveries.farId),
+        ),
+      );
+    const ids =
+      row.deletion?.confirmation?.userIds ?? allIds.flatMap((h) => (h.farId ? [h.farId] : []));
+    if (sticky)
+      await tx.update(sinkDeliveries).set({ farId: sticky }).where(eq(sinkDeliveries.id, row.id));
+    return ids.length
+      ? {
+          properties: {
+            user_ids: ids,
+            deletion: row.deletion?.state === 'requested' ? row.deletion : undefined,
+          },
+        }
+      : { properties: {}, reason: 'no analytics identity was sent' };
+  }
+  if (config.user_key === 'verified_email' && !personal)
+    return {
+      properties: {},
+      reason: 'events_include_personal_data is off; verified email IDs are held back',
+    };
+  if (row.action !== 'merge' && !(await analyticsMemberEligible(tx, memberId)))
+    return { properties: {}, reason: 'member is erased, merged, team or a classified bot' };
+  if (departedAudience && !sticky)
+    return { properties: {}, reason: 'No previous analytics identity to update' };
+  const profile = departedAudience
+    ? undefined
+    : (await renderSinkSubjects(tx, [memberId], { includePersonalData: personal })).get(memberId);
+  const subject = profile ?? { member_id: memberId, segments: [], tags: [] };
+  const custom =
+    !sticky && config.user_key.startsWith('custom_field:')
+      ? ((
+          await tx
+            .select({ value: schema.memberCustomValues.value })
+            .from(schema.memberCustomValues)
+            .innerJoin(
+              schema.customFields,
+              eq(schema.customFields.id, schema.memberCustomValues.fieldId),
+            )
+            .where(
+              and(
+                eq(schema.memberCustomValues.memberId, memberId),
+                eq(schema.customFields.key, config.user_key.slice(13)),
+                isNull(schema.customFields.archivedAt),
+              ),
+            )
+            .limit(1)
+        )[0]?.value ?? undefined)
+      : undefined;
+  const userId = analyticsUserKey(
+    config,
+    subject,
+    analyticsAdapter(loaded.mapping.sink.adapter),
+    personal,
+    custom,
+    sticky,
+  );
+  if (!userId)
+    return {
+      properties: {},
+      reason: 'analytics user key is missing, invalid or withheld by the personal-data setting',
+    };
+  const deleted = await tx
+    .select({ id: sinkDeliveries.id })
+    .from(sinkDeliveries)
+    .where(
+      and(
+        eq(sinkDeliveries.sinkId, row.sinkId),
+        eq(sinkDeliveries.action, 'redact'),
+        eq(sinkDeliveries.farId, userId),
+      ),
+    )
+    .limit(1);
+  const owed = (
+    await tx.execute(sql`select d.id from sink_deliveries d where d.sink_id = ${row.sinkId}::uuid and d.far_id = ${userId}
+    and exists (select 1 from sink_deliveries r where r.sink_id = d.sink_id and r.member_id = d.member_id and r.action = 'redact') limit 1`)
+  ).rows.length;
+  if (deleted.length || owed)
+    return {
+      properties: {},
+      reason: 'this analytics user ID has an erasure request; it cannot be sent again',
+    };
+  await tx.update(sinkDeliveries).set({ farId: userId }).where(eq(sinkDeliveries.id, row.id));
+  if (row.action === 'merge')
+    return { properties: { userId, insertId: row.eventId, time: row.createdAt.getTime() } };
+  if (row.activityId || row.analyticsEvent) {
+    const identified =
+      (
+        await tx.execute(sql`select id from sink_deliveries where sink_id = ${row.sinkId}::uuid and member_id = ${memberId}::uuid
+      and status = 'sent' and action = 'upsert' and activity_id is null and analytics_event is null limit 1`)
+      ).rows.length > 0;
+    if (!identified)
+      return { properties: {}, reason: 'member identify did not succeed before this event' };
+  }
+  if (row.activityId) {
+    const eligible = (await notErasedActivitySql(tx)) ?? sql`true`;
+    if (
+      !(
+        await tx.execute(
+          sql`select a.id from activity_events a join identities i on i.id = a.identity_id where a.id = ${row.activityId}::uuid and ${eligible}`,
+        )
+      ).rows.length
+    )
+      return { properties: {}, reason: 'activity belongs to an erased identity' };
+    const activity = (
+      await tx
+        .select()
+        .from(schema.activityEvents)
+        .where(eq(schema.activityEvents.id, row.activityId))
+    )[0];
+    if (!activity) return { properties: {}, reason: 'activity no longer exists' };
+    const actor = (
+      await tx
+        .select({ memberId: schema.identities.memberId, source: schema.identities.sourceKind })
+        .from(schema.identities)
+        .where(eq(schema.identities.id, activity.identityId))
+    )[0];
+    if (actor?.memberId !== memberId)
+      return { properties: {}, reason: 'activity member changed before delivery' };
+    const tags = (
+      await tx
+        .select({ name: schema.tags.name })
+        .from(schema.activityTags)
+        .innerJoin(schema.tags, eq(schema.tags.id, schema.activityTags.tagId))
+        .where(
+          and(
+            eq(schema.activityTags.activityEventId, activity.id),
+            isNull(schema.activityTags.removedAt),
+            isNull(schema.tags.deletedAt),
+          ),
+        )
+    ).map((t) => t.name);
+    const groups = config.groups ? await activityOrganisationIds(tx, memberId, 10) : [];
+    return {
+      properties: {
+        event: analyticsActivityEvent({
+          sinkId: row.sinkId,
+          activityId: activity.id,
+          memberId,
+          userId,
+          type: activity.type,
+          source: actor.source,
+          connectionId: activity.connectionId,
+          occurredAt: activity.occurredAt,
+          ref: activity.ref,
+          payload: (activity.payload ?? {}) as Record<string, unknown>,
+          tags,
+          config,
+          personal,
+          groups,
+        }),
+        backfill: row.usageBackfill === true,
+      },
+    };
+  }
+  if (row.analyticsEvent)
+    return {
+      properties: {
+        event: {
+          userId: userId,
+          name: row.analyticsEvent.type,
+          time: row.analyticsEvent.time,
+          insertId: row.eventId,
+          properties: {
+            ocmgr_member_id: memberId,
+            ...(row.analyticsEvent.segmentId ? { segment_id: row.analyticsEvent.segmentId } : {}),
+          },
+        },
+        backfill: row.usageBackfill === true,
+      },
+    };
+  // The sink still needs the departure, but no longer selects this person's
+  // profile, tags or other segment memberships.
+  const properties = departedAudience
+    ? {}
+    : applySinkFields(loaded.mapping, subject, {
+        includePersonalData: personal,
+        allow: loaded.sink.fields,
+      });
+  // Names and labels have the same bounded strings as track properties.
+  for (const [key, value] of Object.entries(properties))
+    properties[key] =
+      typeof value === 'string'
+        ? value.slice(0, 1024)
+        : Array.isArray(value)
+          ? value.map((v) => (typeof v === 'string' ? v.slice(0, 1024) : v))
+          : value;
+  return {
+    properties: {
+      userId: userId,
+      insertId: row.eventId,
+      time: row.createdAt.getTime(),
+      backfill: row.usageBackfill === true,
+      properties: {
+        ...properties,
+        ocmgr_member_id: memberId,
+        ocmgr_segments: subject.segments.map((name) => name.slice(0, 1024)),
+      },
+    },
+  };
+}

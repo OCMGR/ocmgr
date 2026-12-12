@@ -1,0 +1,545 @@
+id: commonroom-export
+version: 2
+title: Common Room export (contacts and activities)
+source_kind: csv
+docs: docs/migration-from-common-room.md
+
+description: >-
+  Legacy flat CSV adapter for Common Room exports. S3 lists use commas.
+  Use ocmgr migration for historical migration: it resolves every contact token,
+  preserves separate account claims, uses immutable row IDs for events without
+  vendor IDs, reconciles source totals and performs silent imports with cutover.
+  This mapping alone does not provide those migration guarantees.
+
+# Why the table below looks the way it does.
+#
+# Common Room has THREE separate field vocabularies, and the export does not
+# mirror the API. Verified 2026-09-07 against their public docs:
+#
+#  1. The S3 data export (docs → Using Common Room → Reporting → "Exporting data
+#     with S3", last updated 15 May 2025) is the ONLY documented column schema.
+#     It is snake_case: full_name, primary_email, profiles, emails,
+#     first_activity_date, first_activity_source, last_activity_date,
+#     last_activity_source, location, organization_name, organization_domain,
+#     job_title, tags, segment_names, contact_tokens, plus custom fields on
+#     request. Their own page calls it a "sample data contract" and says the
+#     format is JSONL unless CSV is requested, so treat it as the best-attested
+#     shape rather than a guarantee.
+#  2. The in-app Contacts "Export" button is NOT documented — and not merely
+#     undocumented: its columns are chosen per workspace under "Edit columns",
+#     and the docs warn the choice applies to every teammate. There is no fixed
+#     header set to target, by design.
+#  3. API v2 contacts is camelCase (primaryEmail, title, companyName) and Core
+#     API v1 is a third set again (email, titleAtCompany, roleAtCompany).
+#
+# So the mapping is header-driven and every column carries aliases from all
+# three, plus the headers Common Room documents for its own CSV *import*
+# (Email, GitHub URL/Handle, Discord Username, …) — which is what a customer
+# who round-trips their data through that importer will hand us — and the UI
+# labels the docs use for exported views ("First Active", "Last Active").
+#
+# Headers no alias claims are not dropped: `unknown_columns: custom` reports
+# them as custom values, which is where a workspace's own custom fields land.
+
+streams:
+  contacts:
+    kind: identity
+    description: >-
+      The contacts / community members file. One row per contact, though an
+      export filtered by segment will repeat a person once per segment.
+    # Person-identifying columns only. `organization_name` and
+    # `organization_domain` are mapped below but deliberately absent here: the
+    # same export ships an organizations file carrying both and nothing else,
+    # and a detector that counted them would read a list of companies as a list
+    # of people.
+    detect:
+      columns:
+        - contact_token
+        - full_name
+        - first_name
+        - last_name
+        - primary_email
+        - emails
+        - profiles
+        - github
+        - twitter
+        - linkedin
+        - discord
+        - username
+      min_matches: 2
+
+    # REST v2 has c_* contact IDs; S3 uses contact_tokens. Keep the namespaces
+    # separate. The migration engine resolves every token through its persisted
+    # crosswalk; this legacy flat adapter uses the first token only.
+    external_id:
+      from: [api_contact_id, contact_token, primary_email, github, twitter, linkedin, username]
+      fallback: row_hash
+
+    dedupe_key: [contact_token, primary_email, full_name]
+    unknown_columns: custom
+
+    columns:
+      api_contact_id:
+        aliases: [id, ID, contact_id, Contact ID, contactId, user_id, User ID]
+        skip: true
+        note: REST contact identifier, separate from S3 tokens.
+      contact_token:
+        aliases:
+          - contact_token
+          - contact_tokens
+          - Contact Token
+          - Contact Tokens
+          - contactToken
+        split: ','
+        skip: true
+        note: >-
+          Their join key, used as the external id rather than stored as an
+          observation. A contact merged in the source carries several tokens in
+          one cell; the first becomes the identity and the rest are reported as
+          contact_token_alias, because we have no way to say "this identity is
+          also known as" without asserting a merge the file does not justify.
+
+      full_name:
+        aliases: [full_name, Full Name, fullName, name, Name, Contact, Contact Name, Member]
+        field: name
+        transform: text
+
+      first_name:
+        aliases: [first_name, First Name, firstName, Given Name]
+        skip: true
+        note: Joined with last_name into a single `name` by the derived rule below.
+
+      last_name:
+        aliases: [last_name, Last Name, lastName, Surname, Family Name]
+        skip: true
+        note: See first_name.
+
+      primary_email:
+        aliases: [primary_email, Primary Email, primaryEmail, email, Email, Email Address]
+        field: email
+        transform: email
+        verified: false
+        note: >-
+          ADR 0008. An export is a file somebody hands us: we have no evidence
+          the address was ever confirmed, so it can never satisfy the
+          deterministic verified-email rule from this side. It still links this
+          person to a GitHub or Slack identity whose address *is* verified,
+          which is the one auto-link an import is allowed.
+
+      emails:
+        aliases: [emails, Emails, All Emails, Other Emails, additional_emails, Additional Emails]
+        field: email
+        transform: email
+        split: ','
+        verified: false
+
+      profiles:
+        aliases: [profiles, Profiles, Social Profiles, socialProfiles, externalProfiles, External Profiles]
+        field: xref
+        transform: profile_ref
+        split: ','
+        note: >-
+          One cell holding every social account Common Room knows about, across
+          platforms. `xref`, not `xref_mention`: these came from profile fields,
+          so they are claims the member makes about themselves, which is what
+          lets the deterministic xref rule use them.
+
+      github:
+        aliases: [github, GitHub, GitHub Handle, GitHub URL, GitHub Username, github_handle, github_url, GitHub URL/Handle]
+        field: xref
+        transform: github_ref
+
+      twitter:
+        aliases: [twitter, Twitter, X, Twitter Handle, Twitter URL, twitter_handle, twitter_url, Twitter URL/Handle]
+        field: xref
+        transform: twitter_ref
+
+      linkedin:
+        aliases: [linkedin, LinkedIn, LinkedIn Handle, LinkedIn URL, linkedin_url, LinkedIn URL/Handle]
+        field: xref
+        transform: linkedin_ref
+
+      discord:
+        aliases: [discord, Discord, Discord Username, discord_username, discordUsername]
+        field: xref
+        transform: discord_ref
+
+      username:
+        aliases: [username, Username, handle, Handle, identifier, Identifier]
+        field: handle
+        transform: handle
+
+      website:
+        aliases: [website, Website, Website URL, website_url, personal_website, Personal Website]
+        field: url
+        transform: url
+
+      avatar_url:
+        aliases: [avatar_url, Avatar URL, avatarUrl, avatar, Avatar]
+        field: avatar_url
+        transform: url
+
+      bio:
+        aliases: [bio, Bio, About, description, Description]
+        field: bio
+        transform: text
+
+      job_title:
+        aliases: [job_title, Job Title, title, Title, titleAtCompany, Title at Company, role, Role, roleAtCompany]
+        field: title
+        transform: text
+
+      organization_name:
+        aliases: [organization_name, Organization Name, Organization, organizationName, company_name, Company Name, companyName, Company]
+        field: company
+        transform: text
+
+      organization_domain:
+        aliases: [organization_domain, Organization Domain, organizationDomain, company_domain, Company Domain, companyDomain, companyWebsite, Company Website]
+        custom_key: organization_domain
+        note: >-
+          Real data with nowhere to live: core's observation fields carry
+          `company` as a name, not a domain. Reported rather than dropped —
+          it is a custom field on the member (ADR 0023).
+
+      location:
+        aliases: [location, Location, rawLocation, Raw Location]
+        field: location_city
+        transform: location_city
+        note: >-
+          Their export writes one combined "City, Region, Country" string. The
+          leading segment goes to the city and the derived rule below takes the
+          trailing one as the country. A single-segment value stays in the city:
+          location_city is not a blocking key, so a country name landing there
+          costs a weak scoring signal, where a city in location_country would
+          sit in the golden record as a stated fact.
+
+      city:
+        aliases: [city, City]
+        field: location_city
+        transform: text
+
+      country:
+        aliases: [country, Country]
+        field: location_country
+        transform: text
+
+      region:
+        aliases: [region, Region, state, State]
+        custom_key: region
+
+      first_activity_date:
+        aliases: [first_activity_date, First Activity Date, firstActivityDate, First Active, first_active, First Seen, first_seen, Joined, joined_at, signed_up_at, Created At]
+        field: joined_at
+        transform: datetime
+
+      last_activity_date:
+        aliases: [last_activity_date, Last Activity Date, lastActivityDate, Last Active, last_active, Last Seen, last_seen]
+        custom_key: last_active
+        note: >-
+          We derive last-seen from the activity we hold, not from an assertion
+          in a file. Kept as a custom value so an operator can compare the two
+          after the import and see how much history the export left behind.
+
+      first_activity_source:
+        aliases: [first_activity_source, First Activity Source, firstActivitySource]
+        skip: true
+        note: Metadata about the other system's graph, not an attribute of the person.
+
+      last_activity_source:
+        aliases: [last_activity_source, Last Activity Source, lastActivitySource]
+        skip: true
+        note: See first_activity_source.
+
+      tags:
+        aliases: [tags, Tags]
+        custom_key: tags
+        label_kind: tag
+        split: ','
+        note: One tag per value, on the member (ADR 0023). A name that does not exist yet is created.
+
+      segment_names:
+        aliases: [segment_names, Segment Names, segmentNames, segments, Segments]
+        custom_key: segments
+        label_kind: segment
+        split: ','
+        note: >-
+          A segment here is a saved filter plus an explicit list (ADR 0023). An
+          exported membership is a fact about who was in it, which no filter of
+          ours could reconstruct, so it is imported as explicit membership of a
+          segment with an empty definition.
+
+      phone_numbers:
+        aliases: [phone_numbers, Phone Numbers, phoneNumbers, phone, Phone]
+        custom_key: phone
+        split: ','
+        note: No phone field, and adding one is a data-minimisation decision rather than a schema one.
+
+      common_room_url:
+        aliases: [common_room_url, Common Room URL, commonRoomUrl, common_room_member_url]
+        skip: true
+        note: A link into the system being left. The compat layer answers with our own member URL under that name.
+
+      activity_count:
+        aliases: [activity_count, Activity Count, activityCountAll, activity_count_all, Activity Level]
+        skip: true
+        note: A derived metric of their graph. Ours comes from the activities we hold.
+
+      spark_summary:
+        aliases: [spark_summary, Spark Summary, sparkSummary]
+        skip: true
+        note: >-
+          An enrichment product. ADR 0022 answers the whole class with 501 and
+          points at the BYO-enrichment position rather than pretending to be a
+          data vendor; importing their output would be the same pretence.
+
+      lead_score:
+        aliases: [lead_score, Lead Score, leadScore, Lead Scores]
+        skip: true
+        note: See spark_summary.
+
+    derived:
+      - field: name
+        join: [first_name, last_name]
+        separator: ' '
+        unless: full_name
+        note: >-
+          Core's `name` is one field. Emitting "Ada" and "Lovelace" as two name
+          observations would give the matcher two half-names to build name keys
+          from, and neither would match the full name on the GitHub side.
+      - field: location_country
+        join: [location]
+        transform: location_country
+        unless: country
+
+  activities:
+    kind: activity
+    description: >-
+      The activity file. Documented for the S3 export as one row per activity
+      with the actor's identity repeated on it; the docs note it carries no
+      activity bodies.
+    # Only columns that are about the *event*. An activity row repeats the
+    # actor's identity columns, so it also scores against the contacts stream;
+    # the highest score wins, and these are the ones a contacts file never has.
+    detect:
+      columns: [activity_id, activity_timestamp, activity_type, service_name, url]
+      min_matches: 2
+
+    external_id:
+      from: [api_contact_id, contact_token, primary_email]
+      fallback: drop
+
+    # This legacy adapter hashes events without IDs and can collapse distinct
+    # identical-looking events. Use migration bundles for immutable file/row
+    # identifiers and accurate activity counts; do not use this for cutover.
+    activity_id: activity_id
+    activity_type: activity_type
+    activity_type_default: commonroom_activity
+    occurred_at: activity_timestamp
+    activity_ref: url
+    actor_from: [api_contact_id, contact_token, primary_email]
+    unknown_columns: custom
+
+    columns:
+      activity_id:
+        aliases: [activity_id, Activity ID, activityId, id, ID]
+        skip: true
+        note: >-
+          Not in the documented contract, but an export that happens to carry
+          one is better keyed on it than on a hash, so we look.
+
+      api_contact_id:
+        aliases: [contact_id, Contact ID, contactId]
+        skip: true
+        note: REST contact reference; activity id is a different field.
+      contact_token:
+        aliases: [contact_token, Contact Token, contactToken]
+        skip: true
+        note: Attributes the row to the identity the contacts file created under the same key.
+
+      primary_email:
+        aliases: [primary_email, Primary Email, primaryEmail, email, Email]
+        field: email
+        transform: email
+        verified: false
+
+      emails:
+        aliases: [emails, Emails, All Emails]
+        field: email
+        transform: email
+        split: ','
+        verified: false
+
+      profiles:
+        aliases: [profiles, Profiles, Social Profiles, socialProfiles]
+        field: xref
+        transform: profile_ref
+        split: ','
+
+      full_name:
+        aliases: [full_name, Full Name, fullName, name, Name]
+        field: name
+        transform: text
+
+      first_activity_date:
+        aliases: [first_activity_date, First Activity Date, firstActivityDate, First Active]
+        field: joined_at
+        transform: datetime
+
+      activity_timestamp:
+        aliases: [activity_timestamp, Activity Timestamp, activityTimestamp, activity_time, activityTime, timestamp, Timestamp, occurred_at, Date]
+        skip: true
+        note: Read as the event's occurred_at, not as an observation about the person.
+
+      activity_type:
+        aliases: [activity_type, Activity Type, activityType, type, Type]
+        skip: true
+        note: Read as the event's type.
+
+      service_name:
+        aliases: [service_name, Service Name, serviceName, source, Source, providerName, Provider]
+        custom_key: service
+        note: The source system the activity happened on. Lands in the event payload.
+
+      url:
+        aliases: [url, URL, Activity URL, activity_url, link, Link, Permalink]
+        skip: true
+        note: Read as the event's ref.
+
+# Recorded rows and what they must produce. `pnpm test` runs these through the
+# same applyRecord the importer uses, so a change to an alias, a transform or a
+# field shows up here rather than in somebody's import.
+samples:
+  - name: S3 contact contract, the documented shape
+    stream: contacts
+    row:
+      contact_token: 'ct_7f3a'
+      full_name: 'Ada Byron'
+      primary_email: 'Ada.Byron@Example.Test'
+      emails: 'ada@analytical.test, ada.byron@example.test'
+      profiles: 'https://github.com/adabyron, https://twitter.com/adabyron'
+      first_activity_date: '2024-03-11'
+      last_activity_date: '2026-08-30'
+      location: 'Nottingham, England, United Kingdom'
+      organization_name: 'Analytical Engines Ltd'
+      organization_domain: 'analytical.test'
+      job_title: 'Principal Engineer'
+      tags: 'champion, speaker'
+      segment_names: 'Advocates'
+    expect:
+      externalId: 'contact_token:ct_7f3a'
+      fragments:
+        - { field: name, value: 'Ada Byron' }
+        - { field: email, value: 'ada.byron@example.test' }
+        - { field: email, value: 'ada@analytical.test' }
+        - { field: xref, value: 'github:adabyron' }
+        - { field: xref, value: 'twitter:adabyron' }
+        - { field: joined_at, value: '2024-03-11T00:00:00.000Z' }
+        - { field: location_city, value: 'Nottingham' }
+        - { field: location_country, value: 'United Kingdom' }
+        - { field: company, value: 'Analytical Engines Ltd' }
+        - { field: title, value: 'Principal Engineer' }
+      custom:
+        tags: 'champion'
+        segments: 'Advocates'
+        organization_domain: 'analytical.test'
+        last_active: '2026-08-30'
+
+  - name: an email is never verified from an export (ADR 0008)
+    stream: contacts
+    row:
+      primary_email: 'grace@example.test'
+      full_name: 'Grace H'
+    expect:
+      externalId: 'primary_email:grace@example.test'
+      fragments:
+        - { field: email, value: 'grace@example.test', verified: false }
+
+  - name: API v2 camelCase headers resolve to the same columns
+    stream: contacts
+    row:
+      primaryEmail: 'katherine@example.test'
+      fullName: 'Katherine J'
+      companyName: 'Orbit Mechanics'
+      title: 'Mathematician'
+    expect:
+      externalId: 'primary_email:katherine@example.test'
+      fragments:
+        - { field: name, value: 'Katherine J' }
+        - { field: company, value: 'Orbit Mechanics' }
+        - { field: title, value: 'Mathematician' }
+
+  - name: their own CSV import vocabulary, and a first/last name split
+    stream: contacts
+    row:
+      Email: 'annie@example.test'
+      'First Name': 'Annie'
+      'Last Name': 'Easley'
+      'GitHub URL/Handle': '@aeasley'
+      'Discord Username': 'aeasley'
+      'Company Domain': 'example.test'
+      City: 'Cleveland'
+      Country: 'United States'
+    expect:
+      externalId: 'primary_email:annie@example.test'
+      fragments:
+        - { field: name, value: 'Annie Easley' }
+        - { field: xref, value: 'github:aeasley' }
+        - { field: xref, value: 'discord:aeasley' }
+        - { field: location_city, value: 'Cleveland' }
+        - { field: location_country, value: 'United States' }
+
+  - name: junk in a typed column is refused, not stored
+    stream: contacts
+    row:
+      contact_token: 'ct_junk'
+      primary_email: 'not an address'
+      github: 'https://www.linkedin.com/in/someone-else'
+      website: 'n/a'
+      full_name: 'Placeholder Person'
+    expect:
+      externalId: 'contact_token:ct_junk'
+      absentFields: [email, url]
+      fragments:
+        - { field: name, value: 'Placeholder Person' }
+
+  - name: a workspace's own columns become custom values rather than vanishing
+    stream: contacts
+    row:
+      contact_token: 'ct_custom'
+      full_name: 'Mary Jackson'
+      'Renewal Quarter': 'Q3 FY27'
+      'NPS Score': '9'
+    expect:
+      custom:
+        'Renewal Quarter': 'Q3 FY27'
+        'NPS Score': '9'
+
+  - name: a row with nothing to key on still becomes a visible identity
+    stream: contacts
+    row:
+      full_name: 'No Key Person'
+      job_title: 'Unknown'
+    expect:
+      fragments:
+        - { field: name, value: 'No Key Person' }
+
+  - name: an activity is keyed on a hash and attributed by contact token
+    stream: activities
+    row:
+      contact_token: 'ct_7f3a'
+      primary_email: 'ada.byron@example.test'
+      full_name: 'Ada Byron'
+      activity_timestamp: '2026-08-30T09:15:00.000Z'
+      activity_type: 'github_star'
+      service_name: 'github'
+      url: 'https://github.com/acme/widget'
+    expect:
+      activity:
+        type: 'github_star'
+        occurredAt: '2026-08-30T09:15:00.000Z'
+        identityExternalId: 'contact_token:ct_7f3a'
+        ref: 'https://github.com/acme/widget'
+      fragments:
+        - { field: email, value: 'ada.byron@example.test' }
+        - { field: name, value: 'Ada Byron' }

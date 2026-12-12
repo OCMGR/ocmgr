@@ -1,0 +1,209 @@
+import { type SegmentChange, type SegmentDefinition, segmentFilterConditions } from '@ocmgr/core';
+import { schema, type TenantTx } from '@ocmgr/db';
+import { type SQL, sql } from 'drizzle-orm';
+import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team-state.js';
+
+/**
+ * Only name causes established by the writer. A manual write can also trigger
+ * other segments' filters (or re-enter its own); the hook name alone does not
+ * establish a manual transition. Unknown causes use the UI fallback.
+ */
+export function membershipChange(
+  by: string,
+  direction: 'entered' | 'left',
+  mutation: 'explicit' | 'filter' | 'merge',
+  definition?: SegmentDefinition,
+): SegmentChange | undefined {
+  if (
+    mutation === 'explicit' &&
+    ['segment.added', 'segment.removed', 'explicit', 'removed', 'promoted-to-explicit'].includes(by)
+  )
+    return {
+      summary:
+        direction === 'entered'
+          ? 'added by hand'
+          : by === 'promoted-to-explicit'
+            ? 'kept by hand'
+            : 'removed by hand',
+      cause: 'explicit',
+    };
+  if (by === 'segment.updated') return { summary: 'filter changed', cause: 'filter_edit' };
+  const filter = definition?.filter;
+  if (
+    filter &&
+    'field' in filter &&
+    ['contact.tags', 'contact.is_team', 'organisation.tags'].includes(filter.field) &&
+    (by.startsWith('tag.') || by.startsWith('organisation.tag') || by === 'organisation.untagged')
+  )
+    return {
+      summary:
+        by.endsWith('removed') || by.endsWith('untagged') || by.endsWith('deleted')
+          ? 'tag removed'
+          : by.endsWith('renamed')
+            ? 'tag renamed'
+            : 'tag added',
+      cause: 'tag',
+      field: filter.field,
+    };
+  if (by === 'merged') return { summary: 'linked accounts', cause: 'link' };
+  // A single activity window has an unambiguous clock-driven departure. A
+  // compound filter can fail for another condition, so do not guess its cause.
+  if (
+    direction === 'left' &&
+    ['segment.refresh', 'segment.refresh.requested', 'refresh'].includes(by) &&
+    filter &&
+    'field' in filter &&
+    filter.field === 'activity.last_at' &&
+    filter.op === 'within_last' &&
+    typeof filter.value === 'object' &&
+    filter.value !== null &&
+    'days' in filter.value &&
+    typeof filter.value.days === 'number'
+  )
+    return {
+      summary: `no activity in ${filter.value.days} days`,
+      field: filter.field,
+      cause: 'time',
+    };
+  if (mutation === 'filter')
+    return {
+      summary: direction === 'entered' ? 'matched the filter' : 'no longer matches the filter',
+    };
+  return undefined;
+}
+
+export interface MembershipMove {
+  id: string;
+  member_id: string;
+  direction: 'entered' | 'left';
+}
+
+/**
+ * Stamp only rows returned by this mutation. The graph/segment lock is held by
+ * every caller. One count and one window over the batch, never a count per row.
+ * Ties are applied in member/id order, the reverse of history's keyset order.
+ * No values are backfilled into old history or changed on a no-op evaluation.
+ */
+export async function recordMembershipDetails(
+  tx: TenantTx,
+  segmentId: string,
+  moves: readonly MembershipMove[],
+  by: string,
+  mutation: 'explicit' | 'filter' | 'merge',
+  definition?: SegmentDefinition,
+  accounts?: AccountCountChange,
+  moveRows?: SQL,
+): Promise<void> {
+  if (moves.length === 0 && moveRows === undefined) return;
+  const settings = await getWorkspaceSettings(tx);
+  const changes = new Map<string, SegmentChange>();
+  if (accounts && definition?.filter) {
+    const after = await captureAccountCounts(
+      tx,
+      moves.map((m) => m.member_id),
+    );
+    for (const move of moves) {
+      const from = accounts.before.get(move.member_id);
+      const to = after.get(move.member_id);
+      if (from === undefined || to === undefined || from === to) continue;
+      const condition = segmentFilterConditions(definition.filter).find(
+        (c) =>
+          c.field === 'contact.identity_count' &&
+          numberMatches(from, c.op, c.value) !== numberMatches(to, c.op, c.value),
+      );
+      if (condition)
+        changes.set(move.id, {
+          summary:
+            accounts.cause === 'link'
+              ? 'linked accounts'
+              : accounts.cause === 'split'
+                ? 'split: account unlinked'
+                : 'accounts unmerged',
+          field: condition.field,
+          from,
+          to,
+          cause: accounts.cause,
+          ...(accounts.cause === 'unmerge' ? { note: 'unmerged in review' } : {}),
+        });
+    }
+  }
+  const enteredChange = membershipChange(by, 'entered', mutation, definition);
+  const leftChange = membershipChange(by, 'left', mutation, definition);
+  await tx.execute(sql`
+    with moved as materialized (
+      select v.*, case when v.direction = 'entered' then sm.entered_at else sm.left_at end as at,
+        case when ${isOutsideCommunitySetSql(settings, sql`v.member_id`)} then 0
+        when direction = 'entered' then 1 else -1 end as delta
+      from (${
+        moveRows ??
+        sql`select * from jsonb_to_recordset(${JSON.stringify(moves.map((m) => ({ ...m, detail: changes.get(m.id) ?? null })))}::jsonb)
+        as x(id uuid, member_id uuid, direction text, detail jsonb)`
+      }) v(id, member_id, direction, detail)
+      join ${schema.segmentMemberships} sm on sm.id = v.id
+    ), final_size as (
+      select count(*)::int as n from ${schema.segmentMemberships} sm
+      where sm.segment_id = ${segmentId}::uuid and sm.left_at is null
+        and not ${isOutsideCommunitySetSql(settings, sql`sm.member_id`)}
+    ), sizes as (
+      select id, direction, detail, (n - sum(delta) over () + sum(delta) over (
+        order by at, member_id, direction, id rows unbounded preceding))::int as n
+      from moved cross join final_size
+    )
+    , endpoints as (
+      select id, max(n) filter (where direction = 'entered') as entered_size,
+        max(n) filter (where direction = 'left') as left_size,
+        (jsonb_agg(detail) filter (where direction = 'entered'))->0 as entered_detail,
+        (jsonb_agg(detail) filter (where direction = 'left'))->0 as left_detail
+      from sizes group by id
+    )
+    update ${schema.segmentMemberships} sm set
+      change = case when sm.size_after is null and s.entered_size is not null then coalesce(nullif(s.entered_detail, 'null'::jsonb), ${enteredChange ? JSON.stringify(enteredChange) : null}::jsonb) else sm.change end,
+      size_after = coalesce(sm.size_after, s.entered_size),
+      left_change = case when sm.left_size_after is null and s.left_size is not null then coalesce(nullif(s.left_detail, 'null'::jsonb), ${leftChange ? JSON.stringify(leftChange) : null}::jsonb) else sm.left_change end,
+      left_size_after = coalesce(sm.left_size_after, s.left_size)
+    from endpoints s where sm.id = s.id
+  `);
+}
+
+export interface AccountCountChange {
+  before: ReadonlyMap<string, number>;
+  cause: 'link' | 'split' | 'unmerge';
+}
+
+export async function captureAccountCounts(
+  tx: TenantTx,
+  ids: readonly string[],
+): Promise<Map<string, number>> {
+  if (!ids.length) return new Map();
+  const rows = (
+    await tx.execute<{ member_id: string; n: number }>(sql`
+    select member_id, count(*)::int as n from ${schema.identities}
+    where member_id in (${sql.join(
+      [...new Set(ids)].map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )}) group by member_id
+  `)
+  ).rows;
+  return new Map(rows.map((r) => [r.member_id, r.n]));
+}
+
+function numberMatches(n: number, op: string, value: unknown): boolean | undefined {
+  if (op === 'between' && Array.isArray(value)) return n >= value[0] && n <= value[1];
+  if (typeof value !== 'number') return undefined;
+  switch (op) {
+    case 'eq':
+      return n === value;
+    case 'ne':
+      return n !== value;
+    case 'gt':
+      return n > value;
+    case 'gte':
+      return n >= value;
+    case 'lt':
+      return n < value;
+    case 'lte':
+      return n <= value;
+    default:
+      return undefined;
+  }
+}

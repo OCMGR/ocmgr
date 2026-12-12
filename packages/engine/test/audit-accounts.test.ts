@@ -1,0 +1,82 @@
+/**
+ * A merge row in History names its two accounts and the member
+ * they belong to, so "Undo this merge" says which merge it undoes.
+ */
+import { link } from '@ocmgr/db';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedAdditionalWorkspace,
+  seedConnection,
+  seedIdentity,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { listAudit } from '../src/unmerge.js';
+
+describe.skipIf(databaseUrl() === null)('merge rows in the audit trail', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+
+  it('carry both accounts, masked, with their current member', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { a, b } = await t.db.tenant(ws, async (tx) => {
+      const conn = await seedConnection(tx, 'github');
+      const a = await seedIdentity(tx, conn, { externalId: 'ada' });
+      const b = await seedIdentity(tx, conn, { externalId: 'primary_email:ada@acme.io' });
+      await link(tx, b.id, a.id, {
+        confidence: 1,
+        method: 'manual',
+        createdBy: { type: 'user' },
+        pinned: true,
+      });
+      return { a, b };
+    });
+    const page = await t.db.tenant(ws, (tx) => listAudit(tx, { action: 'link.added' }));
+    const [row] = page.events;
+    expect(row?.accounts).toHaveLength(2);
+    const labels = (row?.accounts ?? []).map((account) => account.label).sort();
+    expect(labels).toEqual(['github:ada', 'github:primary_email:a***@acme.io']);
+    const members = new Set((row?.accounts ?? []).map((account) => account.memberId));
+    expect(members.size).toBe(1);
+    expect([a.memberId, b.memberId]).toContain([...members][0]);
+  });
+  it('lists workspace creation in the source, or in a terminal root itself', async () => {
+    const actor = { type: 'operator' as const, id: 'test-operator' };
+    const root = await seedAdditionalWorkspace(
+      t,
+      {
+        origin: 'terminal',
+        name: 'Audit root',
+        addOwnerMember: false,
+        actor,
+      },
+      {},
+    );
+    const child = await seedAdditionalWorkspace(
+      t,
+      {
+        origin: 'terminal',
+        name: 'Audit child',
+        fromWorkspaceId: root.id,
+        addOwnerMember: false,
+        actor,
+      },
+      {},
+    );
+    const page = await t.db.tenant(root.id, (tx) => listAudit(tx, { action: 'workspace.created' }));
+    expect(page.events).toHaveLength(2);
+    expect(page.events.map((event) => event.subjects)).toEqual(
+      expect.arrayContaining([{ workspaceId: root.id }, { workspaceId: child.id }]),
+    );
+    expect(
+      (await t.db.tenant(child.id, (tx) => listAudit(tx, { action: 'workspace.created' }))).events,
+    ).toEqual([]);
+  });
+});

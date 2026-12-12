@@ -1,0 +1,413 @@
+# Salesforce contacts, upserted by external id (ADR 0031).
+#
+# Four things in here are worth the sentence.
+#
+# THE KEY IS OURS, AND IT IS NOT AN ADDRESS. `ocmgr_member_id__c` is a text
+# field marked External ID on the Contact object. Salesforce will happily upsert
+# on `Email` instead and that is exactly the mistake this file exists to not
+# make: an address moves when a better observation arrives, and a key that moves
+# would re-point somebody else's CRM records on our evidence.
+#
+# THE PIN. `@activepieces/piece-salesforce@0.7.8`, which is a release behind, and
+# deliberately: 0.8.0 is unreviewed. It was never a dependency question — both
+# releases are dependency-free, and the rule that refused dependencies is gone
+# (ADR 0028 amendment, 2026-09-14) — so moving this pin is a review of 0.8.0's
+# actions and request shapes, not a version string. The action name and the
+# request shape below were read out of the 0.7.8 bundle; it is the one piece of
+# the four in this directory that ships `custom_api_call`.
+#
+# ONE OBJECT, NOT TWO. This mapping writes Contacts. An Account per derived
+# organisation is a second mapping, not a second action here: a sink header has
+# one `key_property` and one upsert, and the organisation would need a key of
+# its own (`ocmgr_organisation_id__c`) and a subject rendered from an
+# organisation rather than a member. `organisation_name` and
+# `organisation_domain` ride along on the Contact meanwhile, which is what the
+# renderer already holds.
+#
+# A FULL NAME GOES TO `LastName`. Salesforce requires it on insert and a golden
+# record has one name, not two — so "Ada Lovelace" lands in LastName whole
+# rather than being guessed apart into FirstName. A member with no name at all
+# cannot be inserted: Salesforce answers REQUIRED_FIELD_MISSING and the delivery
+# is skipped carrying those words, which is the honest outcome.
+id: salesforce
+version: 1
+title: Salesforce contacts
+description: >-
+  Upserts community members as Salesforce Contacts through the external-id
+  endpoint, keyed on ocmgr_member_id__c. Blanks the mapped fields on erasure and
+  re-points the losing record on a merge.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-salesforce'
+  version: 0.7.8
+  lockfile: sinks/salesforce.lock.json
+  kind: crm
+  merge_property: OCMGR_Merged_Into__c
+  # Lower-case because a key property is a lower-case identifier here; the field
+  # a Salesforce admin creates is `OCMGR_Member_Id__c` and the two are the same
+  # field — field API names are matched case-insensitively in both the sObject
+  # path and the JSON body.
+  key_property: ocmgr_member_id__c
+
+  # The reviewed pin, in the file rather than in a documentation table:
+  # no *ingest* mapping names this package, so `pieces/` has no header to
+  # carry its digest and `installPiece` had nothing to check it against.
+  # Without these three lines `sinkPieceMapping` refuses the mapping
+  # outright — a piece with no digest is a piece with no pin — so a sink
+  # against it could not be created, delivered or put in the image.
+  integrity: sha512-GqBR3MH7w7v0mVEMIgYDxAYAoZNfXpTnUeZuubSIZCDuvzG0H2ZCgBQPoFcWXKM+My8u1iQuF6ysIGhrwrJHdA==
+  auth_type: OAUTH2
+  licence_override:
+    licence: MIT
+    reason: >-
+      Published bundles omit the licence field. Reviewed upstream Activepieces
+      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
+      packages/ee and server/api/src/app/ee.
+      https://github.com/activepieces/activepieces/blob/main/LICENSE
+
+  # OCMGR runs OAuth through its own client. REST describes and upserts need api;
+  # refresh_token keeps unattended delivery working. The piece's broader full
+  # scope is unnecessary for these actions.
+  #
+  # The production login host is pinned. A sandbox org authorises at
+  # test.salesforce.com, which this cannot express — `OAuth2Auth.authorizeUrl`
+  # is one string — so a sandbox is a connection this mapping does not make, and
+  # the human step says so rather than failing at the redirect.
+  setup:
+    auth:
+      kind: oauth2
+      authorizeUrl: https://login.salesforce.com/services/oauth2/authorize
+      tokenUrl: https://login.salesforce.com/services/oauth2/token
+      scopes:
+        - refresh_token
+        - api
+      pkce: S256
+      tokenAuth: body
+      refresh: standard
+    inputs: []
+    humanSteps:
+      - human_url: https://login.salesforce.com/lightning/setup/ManageExternalClientApplication/home
+        what_to_say: >-
+          In Setup → External Client App Manager, create a Local app and enable
+          OAuth. Paste Datum's callback URL exactly; select Manage user data via
+          APIs (api) and Perform requests at any time (refresh_token, offline_access).
+          Keep PKCE and client-secret requirements enabled. Save the consumer key
+          and secret in Datum, then authorize the connection. Use a Salesforce user
+          whose object permissions are limited to the records you intend to sync.
+          This is a production org; a sandbox authorises at
+          test.salesforce.com and is not supported by this mapping.
+      - human_url: https://login.salesforce.com/lightning/setup/CustomFields/home
+        what_to_say: >-
+          On the Contact object, create a text custom field OCMGR_Member_Id__c
+          marked External ID and Unique. Also create OCMGR_Merged_Into__c as Text(80).
+          Merges keep the original external ID and set this marker to the survivor.
+          Create the remaining Contact fields listed at
+          https://ocmgr.com/docs/sinks/crm-and-warehouse#salesforce. Sink
+          verification lists any missing mapped fields.
+    verify:
+      description: >-
+        Read Salesforce API limits to check API access. This does not verify Contact or Account fields; verify each destination separately.
+        This is a sink-only connection: it has no backfill recipe and no trigger,
+        so there is nothing to read a page of.
+
+  key_property_hint: >-
+    In Salesforce Setup → Object Manager → Contact → Fields & Relationships,
+    create OCMGR_Member_Id__c (ocmgr_member_id__c) as Text(80), Unique and External ID;
+    OCMGR_Merged_Into__c as Text(80); OCMGR_Handle__c, OCMGR_Company__c,
+    OCMGR_Profile_Url__c, OCMGR_Organisation__c and OCMGR_Organisation_Domain__c as
+    Text(255); OCMGR_Tags__c, OCMGR_Segments__c and OCMGR_Sources__c as Long Text Area;
+    OCMGR_First_Seen__c and OCMGR_Last_Seen__c as Date/Time; OCMGR_Activity_90d__c as
+    Number(18,0). The standard fields LastName, Email, Title, MailingCity and
+    MailingCountry must also be accessible. Keep custom fields optional and grant
+    the connecting user read/write field access. Datum cannot create Salesforce
+    fields. Verify again after setup; docs/sinks.md lists the complete field table.
+
+  key_property_check:
+    action: custom_api_call
+    method: GET
+    path: /services/data/v59.0/sobjects/Contact/describe
+    ok_status: [200]
+
+  properties_check:
+    action:
+      action: custom_api_call
+      method: GET
+      path: /services/data/v59.0/sobjects/Contact/describe
+      ok_status: [200]
+    records: /body/fields
+
+  actions:
+    # PATCH /sobjects/{object}/{externalIdField}/{value} is Salesforce's
+    # single-record upsert by external id: it creates the Contact when the id is
+    # new and updates it when it is not, which is what makes a replayed event
+    # harmless. The body is the field map itself — no envelope — which is why
+    # `{fields}` is the whole body rather than a property of one.
+    upsert:
+      action: custom_api_call
+      method: PATCH
+      path: /services/data/v59.0/sobjects/Contact/{key_property}/{key}
+      ok_status: [200, 201, 204]
+      far_id: /body/id
+      body: '{fields}'
+
+    # Erasure (ADR 0016). The same request; `{fields}` for a redact is every
+    # field this mapping writes, blanked, and the engine builds it — so a
+    # mapping cannot forget the field it grew last week. The Contact itself
+    # stays: deleting somebody else's CRM record is a decision for the person
+    # whose CRM it is, and what we put there is the whole of what we owe.
+    redact:
+      action: custom_api_call
+      method: PATCH
+      path: /services/data/v59.0/sobjects/Contact/{key_property}/{key}
+      ok_status: [200, 201, 204]
+      far_id: /body/id
+      body: '{fields}'
+
+    # Keep the unique loser ID; the marker points to the survivor.
+    merge:
+      action: custom_api_call
+      method: PATCH
+      path: /services/data/v59.0/sobjects/Contact/{key_property}/{key}
+      ok_status: [200, 201, 204]
+      far_id: /body/id
+      body:
+        OCMGR_Member_Id__c: '{key}'
+        OCMGR_Merged_Into__c: '{survivor}'
+
+fields:
+  - from: /member_id
+    to: OCMGR_Member_Id__c
+    when: always
+    note: The key. The host sends it in the external-ID URL, not the PATCH body.
+  - from: /name
+    to: LastName
+    redact_value: Redacted
+    note: >-
+      Whole, not split. See this file's header. No `default`: a placeholder
+      here would be PATCHed over a real surname on any Contact an admin had
+      already linked by hand.
+  - from: /handle
+    to: OCMGR_Handle__c
+    redact_value: null
+  - from: /primary_email
+    to: Email
+    redact_value: null
+    note: Personal data; absent unless the workspace has turned it on.
+  - from: /title
+    to: Title
+    redact_value: null
+  - from: /company
+    to: OCMGR_Company__c
+    redact_value: null
+    note: Contact has no Company — that is Lead's — and the Account lookup is not ours to set.
+  - from: /location_city
+    to: MailingCity
+    redact_value: null
+  - from: /location_country
+    to: MailingCountry
+    redact_value: null
+  - from: /profile_url
+    to: OCMGR_Profile_Url__c
+    redact_value: null
+    note: Personal data.
+  - from: /tags
+    to: OCMGR_Tags__c
+    redact_value: null
+    join: ';'
+    when: always
+    note: Always, so removing somebody's last tag clears the field rather than leaving last month's.
+  - from: /segments
+    to: OCMGR_Segments__c
+    redact_value: null
+    join: ';'
+    when: always
+  - from: /sources
+    to: OCMGR_Sources__c
+    redact_value: null
+    join: ';'
+  - from: /first_seen
+    to: OCMGR_First_Seen__c
+    redact_value: null
+  - from: /last_seen
+    to: OCMGR_Last_Seen__c
+    redact_value: null
+  - from: /activity_90d
+    to: OCMGR_Activity_90d__c
+    redact_value: null
+  - from: /organisation_name
+    to: OCMGR_Organisation__c
+    redact_value: null
+    note: Derived from a corporate domain or a GitHub org, never reported by a source.
+  - from: /organisation_domain
+    to: OCMGR_Organisation_Domain__c
+    redact_value: null
+
+samples:
+  # `member.updated` with the gate open: the whole record, as a workspace that
+  # has turned `events_include_personal_data` on sends it.
+  - name: a champion, with personal data allowed
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      company: Acme
+      title: Engineer
+      location_city: London
+      location_country: United Kingdom
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion, speaker]
+      segments: [Champions]
+      sources: [github, slack]
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      activity_90d: 42
+      organisation_name: Acme
+      organisation_domain: acme.io
+    expect:
+      properties:
+        OCMGR_Merged_Into__c: ''
+        OCMGR_Member_Id__c: 018f0000-0000-7000-8000-000000000010
+        LastName: Ada Lovelace
+        OCMGR_Handle__c: ada
+        Email: ada@acme.io
+        Title: Engineer
+        OCMGR_Company__c: Acme
+        MailingCity: London
+        MailingCountry: United Kingdom
+        OCMGR_Profile_Url__c: https://github.com/ada
+        OCMGR_Tags__c: champion;speaker
+        OCMGR_Segments__c: Champions
+        OCMGR_Sources__c: github;slack
+        OCMGR_First_Seen__c: '2025-02-01T09:00:00.000Z'
+        OCMGR_Last_Seen__c: '2026-09-01T09:00:00.000Z'
+        OCMGR_Activity_90d__c: 42
+        OCMGR_Organisation__c: Acme
+        OCMGR_Organisation_Domain__c: acme.io
+
+  # The same person with the gate shut. The address and the profile link are
+  # absent rather than blank: "we have nothing to say about this", not "clear
+  # what your own staff typed".
+  - name: the same person with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      handle: ada
+      company: Acme
+      title: Engineer
+      location_city: London
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion, speaker]
+      segments: [Champions]
+    expect:
+      properties:
+        OCMGR_Merged_Into__c: ''
+        OCMGR_Member_Id__c: 018f0000-0000-7000-8000-000000000010
+        LastName: Ada Lovelace
+        OCMGR_Handle__c: ada
+        Title: Engineer
+        OCMGR_Company__c: Acme
+        OCMGR_Tags__c: champion;speaker
+        OCMGR_Segments__c: Champions
+      absent: [Email, OCMGR_Profile_Url__c, MailingCity, MailingCountry]
+
+  # `segment.member_entered`: the delivery a segment transition causes. The
+  # subject is the member as they are now, so the segment list is what travels —
+  # the topic decides *when* we write, the renderer decides *what*.
+  - name: somebody who has just entered a segment
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+      name: Grace Hopper
+      segments: [Champions, Speakers]
+      tags: []
+      sources: [discourse]
+    expect:
+      properties:
+        OCMGR_Merged_Into__c: ''
+        OCMGR_Member_Id__c: 018f0000-0000-7000-8000-000000000011
+        LastName: Grace Hopper
+        OCMGR_Segments__c: Champions;Speakers
+        OCMGR_Tags__c: ''
+        OCMGR_Sources__c: discourse
+
+  # A member the graph has no name for — an account whose source reported none,
+  # or one matched minutes ago. `LastName` is *absent*, so Salesforce refuses
+  # the insert with REQUIRED_FIELD_MISSING and the delivery is skipped. That is
+  # this file's header's own decision, and the alternative is worse: a
+  # placeholder would be PATCHed over the surname on whatever Contact carries
+  # this external id, including one a Salesforce admin linked by hand.
+  - name: somebody the graph has no name for
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000012
+      handle: nemo
+      sources: [github]
+    expect:
+      properties:
+        OCMGR_Merged_Into__c: ''
+        OCMGR_Member_Id__c: 018f0000-0000-7000-8000-000000000012
+        OCMGR_Handle__c: nemo
+        OCMGR_Sources__c: github
+        OCMGR_Tags__c: ''
+        OCMGR_Segments__c: ''
+      absent: [LastName]
+
+  # `member.redacted`: the subject an erasure renders is ids and nothing else,
+  # so every field with something to say has nothing, and the two that are
+  # `always` clear the far record rather than leaving last month's answer.
+  - name: an erasure, which leaves the Contact and empties what we wrote
+    action: redact
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+    expect:
+      properties:
+        OCMGR_Merged_Into__c: ''
+        OCMGR_Member_Id__c: 018f0000-0000-7000-8000-000000000010
+        LastName: Redacted
+        OCMGR_Handle__c: null
+        Email: null
+        Title: null
+        OCMGR_Company__c: null
+        MailingCity: null
+        MailingCountry: null
+        OCMGR_Profile_Url__c: null
+        OCMGR_Tags__c: null
+        OCMGR_Segments__c: null
+        OCMGR_Sources__c: null
+        OCMGR_First_Seen__c: null
+        OCMGR_Last_Seen__c: null
+        OCMGR_Activity_90d__c: null
+        OCMGR_Organisation__c: null
+        OCMGR_Organisation_Domain__c: null
+
+  # `member.merged`, at the *loser's* record. The action names `{survivor}` and
+  # no `{fields}`, so it sends no mapped property at all — only the re-pointed
+  # external id and the marker. The survivor's own record is written by the
+  # `member.updated` beside it, which is an ordinary upsert.
+  - name: the loser of a merge, which carries no mapped field
+    action: merge
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+      name: Ada Lovelace
+      handle: ada
+      tags: [champion]
+      segments: [Champions]
+    expect:
+      properties: {}
+      absent:
+        - LastName
+        - Email
+        - OCMGR_Tags__c

@@ -1,0 +1,14 @@
+[
+  {
+    "id": 501,
+    "html_url": "https://github.com/acme/widgets/issues/1#issuecomment-501",
+    "created_at": "2026-01-12T08:00:00Z",
+    "user": {
+      "id": 1002,
+      "login": "bob",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1002?v=4",
+      "html_url": "https://github.com/bob",
+      "type": "User"
+    }
+  }
+]

@@ -1,0 +1,393 @@
+import { randomUUID } from 'node:crypto';
+import { agentTextScrubber } from '@ocmgr/core';
+import { readUsageLimit, schema, type TenantTx, type Tx } from '@ocmgr/db';
+import { egressFetch, readJsonBounded } from '@ocmgr/egress';
+import { lockWorkspace as lockVault } from '@ocmgr/vault';
+import { and, eq, inArray, isNull, lte, not, sql } from 'drizzle-orm';
+import { agentGraph } from './agent-privacy.js';
+import {
+  RoutineUrl,
+  routineHeaders,
+  routineMatches,
+  routineSessionUrl,
+  routineText,
+} from './claude-routine.js';
+import { recordedEventColumns } from './log.js';
+import type { TenantRunner } from './publish.js';
+import { routineRow, routineVault } from './routine-store.js';
+import { agentPersonalData, agentPseudonymous } from './settings.js';
+
+const d = schema.routineDeliveries;
+type BillingMode = 'off' | 'polar';
+
+/** Connection tests and erasure notices can still run while new event publications wait. */
+async function allowedByUsageCap(tx: TenantTx, mode: BillingMode, now: Date) {
+  if ((await readUsageLimit(tx, mode, now))?.state !== 'capped') return undefined;
+  return sql`(${d.test} or ${d.eventId} in (
+    select id::text from outbound_events where topic = 'member.redacted'
+  ))`;
+}
+
+/** Events read per destination in one scan transaction. */
+export const ROUTINE_SCAN_PAGE = 500;
+/**
+ * Claude accepts 30 API fires an hour per routine (Run now, API fires and
+ * one-off re-runs share the count; past it the fire is refused until the
+ * hour resets). Due deliveries are released at that pace per destination, so
+ * a burst waits its turn instead of spending its eight attempts on 429s.
+ */
+export const ROUTINE_FIRES_PER_HOUR = 30;
+/**
+ * A queued notice that has not been sent a day after it was queued is
+ * skipped as `backlog_expired`, like routing's `held_too_long`: a run about a
+ * day-old event is rarely what the owner wanted, and a topic busier than the
+ * hourly allowance would otherwise build a backlog that only grows staler.
+ * Erasure notices, tests, manual retries and rows already attempted are kept.
+ * An observed usage-cap hold pauses this clock.
+ */
+export const ROUTINE_BACKLOG_HOURS = 24;
+
+// Old rows have no per-attempt times: conservatively keep all their attempts
+// in the window of the last attempt until that hour passes.
+function recentAttempts(now: Date) {
+  return sql`array(select attempted_at from unnest(
+    coalesce(${d.attemptTimes}, case when ${d.status} = 'skipped' then array[]::timestamptz[] else array_fill(${d.lastAttemptAt}, array[${d.attempts}]) end)
+  ) as attempted_at where attempted_at > ${now}::timestamptz - interval '1 hour')`;
+}
+function backlogExpired(now: Date) {
+  return and(
+    eq(d.attempts, 0),
+    eq(d.test, false),
+    eq(d.manual, false),
+    isNull(d.usageHeldAt),
+    sql`coalesce(${d.backlogExpiresAt}, ${d.createdAt} + make_interval(hours => ${ROUTINE_BACKLOG_HOURS})) < ${now}::timestamptz`,
+    sql`${d.eventId} not in (select id::text from outbound_events where topic = 'member.redacted')`,
+  );
+}
+/** Pause the backlog clock while billing holds a notice; resume it only once. */
+async function updateUsageHolds(
+  tx: TenantTx,
+  now: Date,
+  capped: Awaited<ReturnType<typeof allowedByUsageCap>>,
+  id?: string,
+) {
+  const pending = and(eq(d.status, 'pending'), id ? eq(d.id, id) : undefined);
+  if (capped) {
+    await tx
+      .update(d)
+      .set({ usageHeldAt: now })
+      .where(and(pending, not(capped), isNull(d.usageHeldAt)));
+  } else {
+    await tx
+      .update(d)
+      .set({
+        backlogExpiresAt: sql`coalesce(${d.backlogExpiresAt}, ${d.createdAt} + make_interval(hours => ${ROUTINE_BACKLOG_HOURS}))
+        + greatest(interval '0', ${now}::timestamptz - ${d.usageHeldAt})`,
+        usageHeldAt: null,
+      })
+      .where(and(pending, sql`${d.usageHeldAt} is not null`));
+  }
+}
+
+/**
+ * One page of the event log per destination: receipt and delivery commit
+ * together, and concurrent scans converge on the receipt's unique key.
+ * Only the destination's own topics are read, so a quiet topic is never
+ * queued behind a busy one, and other topics leave no receipts. `more` is
+ * true when any destination filled its page and has more to read now.
+ */
+export async function scanRoutineEvents(tx: TenantTx, now = new Date()) {
+  const destinations = await tx
+    .select()
+    .from(schema.routineDestinations)
+    .where(isNull(schema.routineDestinations.disabledAt))
+    .orderBy(schema.routineDestinations.id)
+    .for('share');
+  let more = false;
+  for (const destination of destinations) {
+    if (destination.topics.length === 0) continue;
+    const events = await tx
+      .select()
+      .from(schema.outboundEventRead)
+      .where(
+        and(
+          destination.topics.includes('*')
+            ? undefined
+            : inArray(schema.outboundEventRead.topic, destination.topics),
+          // The selection stays locked through receipt creation. Compare the
+          // windows in Postgres so a Date round trip cannot round a cutoff
+          // down to milliseconds.
+          sql`exists (select 1 from routine_destinations current_destination
+            where current_destination.id = ${destination.id}
+              and current_destination.disabled_at is null
+              and ${schema.outboundEventRead.createdAt} >= greatest(
+                coalesce(current_destination.enabled_at, current_destination.created_at),
+                (current_destination.topic_enabled_at ->> ${schema.outboundEventRead.topic})::timestamptz))`,
+          sql`not exists (select 1 from routine_event_receipts r where r.destination_id = ${destination.id} and r.event_id = ${schema.outboundEventRead.id}::text)`,
+        ),
+      )
+      .orderBy(schema.outboundEventRead.createdAt, schema.outboundEventRead.id)
+      .limit(ROUTINE_SCAN_PAGE);
+    if (events.length === ROUTINE_SCAN_PAGE) more = true;
+    for (const event of events) {
+      const [receipt] = await tx
+        .insert(schema.routineEventReceipts)
+        .values({ destinationId: destination.id, eventId: event.id })
+        .onConflictDoNothing()
+        .returning();
+      if (!receipt) continue;
+      if (!destination.topics.includes('*') && !destination.topics.includes(event.topic)) continue;
+      if (event.redactedAt || !event.payload) {
+        await tx.insert(d).values({
+          id: `rd_${randomUUID()}`,
+          destinationId: destination.id,
+          eventId: event.id,
+          status: 'skipped',
+          errorCode: 'redacted',
+          finishedAt: now,
+        });
+      } else if (await routineMatches(tx, event, destination.filters[event.topic])) {
+        await tx
+          .insert(d)
+          // Due at the sweep's own clock, which the select below compares
+          // against; the column default is Postgres's transaction time, and a
+          // Docker or database clock a few ms ahead of this process's would
+          // leave the new row not yet due until the next sweep.
+          .values({
+            id: `rd_${randomUUID()}`,
+            destinationId: destination.id,
+            eventId: event.id,
+            nextAttemptAt: now,
+          });
+      }
+    }
+  }
+  return { more };
+}
+
+/** One scan page, then the deliveries due now, at most the hourly allowance per destination. */
+export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: BillingMode = 'off') {
+  await scanRoutineEvents(tx, now);
+  // Do not automatically repeat an HTTP call whose process died before recording its result.
+  await tx
+    .update(d)
+    .set({ status: 'failed', errorCode: 'outcome_unknown', finishedAt: now })
+    .where(
+      and(
+        eq(d.status, 'sending'),
+        sql`${d.lastAttemptAt} < ${now}::timestamptz - interval '5 minutes'`,
+      ),
+    );
+  const capped = await allowedByUsageCap(tx, billing, now);
+  await updateUsageHolds(tx, now, capped);
+  await tx
+    .update(d)
+    .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
+    .where(and(eq(d.status, 'pending'), backlogExpired(now)));
+  const due = await tx.execute<{ id: string }>(sql`
+    with recent as (
+      select ${d.destinationId} as destination_id, sum(cardinality(${recentAttempts(now)}))::int as fired
+      from ${d}
+      where ${d.lastAttemptAt} > ${now}::timestamptz - interval '1 hour'
+      group by ${d.destinationId}
+    ), ranked as (
+      select ${d.id} as id, ${d.nextAttemptAt} as next_attempt_at,
+        row_number() over (
+          partition by ${d.destinationId}
+          order by ${d.test} desc, ${d.nextAttemptAt}, ${d.id}
+        ) as position,
+        coalesce(recent.fired, 0) as fired
+      from ${d}
+      left join recent on recent.destination_id = ${d.destinationId}
+      where ${d.status} = 'pending' and ${d.nextAttemptAt} <= ${now}::timestamptz
+        ${capped ? sql`and ${capped}` : sql``}
+    )
+    select id from ranked
+    where position <= ${ROUTINE_FIRES_PER_HOUR} - fired
+    order by next_attempt_at, id
+    limit 500`);
+  return due.rows.map((row) => ({ id: row.id }));
+}
+export function routineRetryAt(attempt: number, retryAfter: string | null, now: Date) {
+  const exponential = Math.min(3600_000, 30_000 * 2 ** Math.min(20, Math.max(0, attempt - 1)));
+  const seconds = retryAfter && /^\d+(\.\d+)?$/.test(retryAfter) ? Number(retryAfter) * 1000 : NaN;
+  const parsed = retryAfter ? Date.parse(retryAfter) - now.getTime() : NaN;
+  const requested = Number.isFinite(seconds) ? seconds : Number.isFinite(parsed) ? parsed : 0;
+  const deadline = new Date(now.getTime() + Math.max(exponential, requested));
+  // An unrepresentable date is an invalid Retry-After, not a reason to lose the row.
+  return Number.isNaN(deadline.getTime()) ? new Date(now.getTime() + exponential) : deadline;
+}
+/** Fixed target, pinned public DNS in deny mode, no redirects and no raw error/response retention. */
+export async function deliverRoutine(
+  run: TenantRunner,
+  id: string,
+  options: { fetch?: typeof fetch; now?: Date; billing?: BillingMode } = {},
+) {
+  const now = options.now ?? new Date();
+  const prepared = await run(async (tx) => {
+    const [candidate] = await tx
+      .select({ destinationId: d.destinationId })
+      .from(d)
+      .where(eq(d.id, id));
+    if (!candidate) return null;
+    // Lock in the same order as destination edits. Serializing claims here makes
+    // stale/overlapping sweep results harmless, across processes as well as jobs.
+    await lockVault(tx, 'shared');
+    const destination = await routineRow(tx, candidate.destinationId, { lockForUpdate: true });
+    const capped = await allowedByUsageCap(tx, options.billing ?? 'off', now);
+    await updateUsageHolds(tx, now, capped, id);
+    await tx
+      .update(d)
+      .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
+      .where(and(eq(d.id, id), eq(d.status, 'pending'), backlogExpired(now)));
+    const usage = await tx.execute<{ fired: number }>(sql`
+      select coalesce(sum(cardinality(${recentAttempts(now)})), 0)::int as fired
+      from ${d} where ${d.destinationId} = ${destination.id}
+        and ${d.lastAttemptAt} > ${now}::timestamptz - interval '1 hour'`);
+    if ((usage.rows[0]?.fired ?? 0) >= ROUTINE_FIRES_PER_HOUR) return null;
+    const [row] = await tx
+      .update(d)
+      .set({
+        status: 'sending',
+        attempts: sql`${d.attempts} + 1`,
+        lastAttemptAt: now,
+        attemptTimes: recentAttempts(now),
+      })
+      .where(and(eq(d.id, id), eq(d.status, 'pending'), lte(d.nextAttemptAt, now), capped))
+      .returning();
+    if (!row) return null;
+    async function skip(code: string) {
+      await tx
+        .update(d)
+        .set({ status: 'skipped', errorCode: code, finishedAt: now })
+        .where(eq(d.id, id));
+      return null;
+    }
+    if (destination.disabledAt) return skip('disabled');
+    if (!RoutineUrl.safeParse(destination.url).success) return skip('invalid_url');
+    let text: string;
+    if (row.test)
+      text = `DATUM TEST — this is a connection test, not a community event. Confirm that the Datum connector is available. Do not perform community actions or fetch this test ID.\nTest id: ${row.eventId}`;
+    else {
+      const [event] = await tx
+        .select(recordedEventColumns)
+        .from(schema.outboundEventRead)
+        .where(eq(schema.outboundEventRead.id, row.eventId));
+      if (!event || event.redactedAt || !event.payload) return skip('redacted');
+      if (
+        (!destination.topics.includes('*') && !destination.topics.includes(event.topic)) ||
+        !(await routineMatches(tx, event, destination.filters[event.topic]))
+      )
+        return skip('filtered');
+      const personal = await agentPersonalData(tx);
+      const pseudonymous = await agentPseudonymous(tx);
+      let name: string | undefined;
+      if (personal && typeof event.payload.member_id === 'string') {
+        const [profile] = await tx
+          .select({ attrs: schema.memberProfiles.attrs })
+          .from(schema.memberProfiles)
+          .where(eq(schema.memberProfiles.memberId, event.payload.member_id));
+        if (typeof profile?.attrs.name === 'string') name = profile.attrs.name;
+      }
+      text = routineText(event, personal, destination.instructions, name, pseudonymous);
+      if (pseudonymous) {
+        const graph = await agentGraph(
+          tx,
+          typeof event.payload.member_id === 'string' ? [event.payload.member_id] : [],
+        );
+        text = agentTextScrubber(graph.members, true)(text);
+      }
+    }
+    // Vault fence shared (or held exclusive): only excludes erasure and rotation (ADR 0053).
+    const vault = await routineVault().forWorkspace(tx);
+    const token = vault
+      .decrypt('routine_destinations', 'token_enc', destination.id, destination.tokenEnc)
+      .toString();
+    await tx
+      .update(d)
+      .set({ attemptTimes: sql`array_append(${d.attemptTimes}, ${now}::timestamptz)` })
+      .where(eq(d.id, id));
+    return { url: destination.url, token, text, attempts: row.attempts };
+  });
+  if (!prepared) return;
+  const fired = await fireRoutine(prepared, options.fetch);
+  let status: typeof d.$inferSelect.status = fired.outcome === 'retry' ? 'pending' : fired.outcome;
+  const { code, sessionUrl, retryAfter } = fired;
+  const completedAt = options.now ?? new Date();
+  if (status === 'pending' && prepared.attempts >= 8) status = 'failed';
+  await run(async (tx) => {
+    await tx
+      .update(d)
+      .set({
+        status,
+        errorCode: code,
+        sessionUrl: sessionUrl ?? null,
+        nextAttemptAt: routineRetryAt(prepared.attempts, retryAfter, completedAt),
+        finishedAt: status === 'pending' ? null : completedAt,
+      })
+      .where(and(eq(d.id, id), eq(d.status, 'sending')));
+  });
+}
+/**
+ * One POST to a routine's fire URL, and nothing else: no row is read or written.
+ *
+ * `retry` is a 429 or a 5xx, or the network; `failed` is any other refusal.
+ * The receiver's body is never kept — only the session link, and only when it
+ * is the bounded public URL `routineSessionUrl` accepts.
+ */
+export async function fireRoutine(
+  prepared: { url: string; token: string; text: string },
+  fetchImpl?: typeof fetch,
+): Promise<{
+  outcome: 'success' | 'retry' | 'failed';
+  code: string | null;
+  sessionUrl?: string;
+  retryAfter: string | null;
+}> {
+  try {
+    const response = await (fetchImpl ?? egressFetch(undefined, undefined, { kind: 'routine' }))(
+      prepared.url,
+      {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+        headers: { ...routineHeaders(prepared.token), 'content-type': 'application/json' },
+        body: JSON.stringify({ text: prepared.text }),
+      },
+    );
+    if (response.ok) {
+      // HTTP success is final even when the optional session link cannot be read.
+      let sessionUrl: string | undefined;
+      try {
+        sessionUrl = routineSessionUrl(
+          await readJsonBounded(response, { maxBytes: 16384, timeoutMs: 5000 }),
+        );
+      } catch {
+        /* Never retry a successful fire. */
+      }
+      if (sessionUrl?.includes(prepared.token)) sessionUrl = undefined;
+      return {
+        outcome: 'success',
+        code: null,
+        ...(sessionUrl ? { sessionUrl } : {}),
+        retryAfter: null,
+      };
+    }
+    // Record the known result even if the transport cannot finish cancelling its body.
+    void response.body?.cancel().catch(() => undefined);
+    return {
+      outcome: response.status === 429 || response.status >= 500 ? 'retry' : 'failed',
+      code: `http_${response.status}`,
+      retryAfter: response.headers.get('retry-after'),
+    };
+  } catch {
+    return { outcome: 'retry', code: 'network_error', retryAfter: null };
+  }
+}
+/** Only the restricted sweeper can delete history, and RLS enforces the cutoff. */
+export async function pruneRoutineDeliveries(tx: Tx) {
+  const result = await tx.execute(sql`delete from routine_deliveries where id in (
+    select id from routine_deliveries where finished_at < now() - interval '30 days' order by finished_at, id limit 1000
+  ) returning id`);
+  return result.rows.length;
+}

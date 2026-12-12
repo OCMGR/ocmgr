@@ -1,0 +1,58 @@
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+/data/
+/fixtures/out/
+# Spike outputs (real-community review HTML holds names); only fixture summaries are kept.
+/docs/spike/*
+!/docs/spike/fixture-*.summary.json
+
+# Fiberplane local issue tracking
+.fp/
+.claude/settings.local.json
+
+# Real-community inputs (Slack exports etc). Never committed.
+/local/
+
+# Screenshots are build output of `pnpm --filter @ocmgr/web shoot`: they
+# are regenerated from the fixtures on demand and would otherwise be a binary
+# diff on every UI change.
+apps/web/screenshots/
+
+# The private age key and generated database archives used by backup/restore.
+backup-key.txt
+ocmgr-*.dump*
+
+# Private Fly provisioning outputs, including custom --out directories.
+secrets.json
+events-secrets.json
+app.env
+worker.env
+pieces.env
+postgres.env
+postgres-bootstrap.sql
+postgres-create.private.log
+
+# Private fleet inventories name customers and must live outside this checkout.
+cells*.json
+
+# Private material lives in OCMGR/ocmgr-internal, cloned at ./internal/.
+/internal/
+/FP_CLAUDE.md
+/POLAR_SETUP.md
+/.claude/skills/fp-*
+/docs/decisions/0*.md
+/docs/handoff/
+/docs/review/
+/docs/design/
+/docs/build-plan.md
+/docs/spike-report.md
+/docs/community-platform-connector-investigation.md
+/docs/reference/commonroom/

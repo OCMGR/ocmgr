@@ -1,0 +1,1218 @@
+import { randomBytes } from 'node:crypto';
+import type { Connector } from '@ocmgr/core';
+import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { configureEgress } from '@ocmgr/egress';
+import { createMcp, McpConfig } from '@ocmgr/enrichment-mcp';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { enrichmentConnector } from '../../connectors/registry/src/enrichment.js';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedConnection,
+  seedIdentity,
+  seedIngestRun,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { fakeMcpServer } from '../../enrichment/mcp/test/server.js';
+import { HELD_UNTIL_ACTIVE } from '../src/connection-status.js';
+import {
+  prepareConnectionCreate,
+  prepareConnectionUpdate,
+  readCredentials,
+  setCredentials,
+  updateConnection,
+} from '../src/connections.js';
+import { enrichMember, getEnrichmentUsage } from '../src/enrichment.js';
+import { enrichmentJobs } from '../src/enrichment-jobs.js';
+import {
+  enrichmentMcpToken,
+  finishEnrichmentMcpOAuth,
+  startEnrichmentMcpOAuth,
+} from '../src/enrichment-mcp-auth.js';
+import { requestEligibleEnrichment, strongKeys } from '../src/enrichment-state.js';
+import { resolveConnectionCredentials } from '../src/oauth.js';
+import { organisationsForMember, rebuildOrganisations } from '../src/organisations.js';
+import { recomputeProfiles } from '../src/profiles.js';
+import { getMember } from '../src/query.js';
+import { redactMember } from '../src/redact.js';
+import { type SetupRuntime, verifyConnection } from '../src/setup.js';
+import { setWorkspaceSettings } from '../src/team.js';
+
+describe.skipIf(databaseUrl() === null)('MCP enrichment accounting and authorization', () => {
+  let t: TestDatabase, oldKey: string | undefined;
+  const servers: Awaited<ReturnType<typeof fakeMcpServer>>[] = [];
+  beforeAll(async () => {
+    oldKey = process.env.OCMGR_MASTER_KEYS;
+    process.env.OCMGR_MASTER_KEYS = `test:${randomBytes(32).toString('base64')}`;
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await Promise.all(servers.map((s) => s.close()));
+    await t?.close();
+    if (oldKey === undefined) delete process.env.OCMGR_MASTER_KEYS;
+    else process.env.OCMGR_MASTER_KEYS = oldKey;
+  });
+  async function setup(mode: 'secret' | 'oauth2' | 'cimd' = 'secret') {
+    const server = await fakeMcpServer();
+    servers.push(server);
+    const ws = await seedWorkspace(t.system);
+    const config = McpConfig.parse({
+      url: server.url,
+      tool: 'lookup',
+      argument: 'key',
+      mapping: 'mcp-example',
+      keyKinds: ['email'],
+      costRank: 0,
+      auth: mode,
+    });
+    const seeded = await t.db.tenant(ws, async (tx) => {
+      const source = await seedConnection(tx);
+      const identity = await seedIdentity(tx, source, { activity: 3 });
+      const ingestRunId = await seedIngestRun(tx, source);
+      await tx.insert(schema.observations).values({
+        identityId: identity.id,
+        field: 'email',
+        value: 'ada@example.com',
+        valueNorm: 'ada@example.com',
+        verified: true,
+        observedAt: new Date(),
+        ingestRunId,
+      });
+      const [conn] = await tx
+        .insert(schema.connections)
+        .values({
+          kind: 'enrichment',
+          name: 'MCP credentials',
+          config: { ...config, connector: 'enrichment', provider: 'mcp' },
+        })
+        .returning({ id: schema.connections.id });
+      if (!conn) throw new Error('Missing connection');
+      await setCredentials(
+        tx,
+        conn.id,
+        mode === 'secret'
+          ? { apiKey: server.state.bearer }
+          : mode === 'oauth2'
+            ? { clientId: 'customer-client', clientSecret: 'fake-client-secret' }
+            : {},
+      );
+      await setWorkspaceSettings(tx, { enrichmentCaps: { pdl: 0, apollo: 0, mcp: 2 } });
+      return {
+        connectionId: conn.id,
+        memberId: identity.memberId,
+        identityId: identity.id,
+        ingestRunId,
+      };
+    });
+    return {
+      ...server,
+      ...seeded,
+      config,
+      ws,
+      adapter: createMcp(config, { timeoutMs: 1500 }),
+      run: <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) => t.db.tenant(ws, fn),
+    };
+  }
+  it('uses the configured waterfall, counts a call, caches and exposes unverified provenance', async () => {
+    const s = await setup();
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'enriched',
+      provider: 'mcp',
+      cached: false,
+    });
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'enriched',
+      cached: true,
+    });
+    expect(s.state.calls).toBe(1);
+    expect(
+      (await s.run((tx) => getEnrichmentUsage(tx))).providers.find((p) => p.provider === 'mcp'),
+    ).toMatchObject({ calls: 1, cap: 2 });
+    const member = await s.run((tx) => getMember(tx, s.memberId, { fields: ['enrichment'] }));
+    expect(member.enrichment).toEqual([
+      expect.objectContaining({
+        server: '127.0.0.1',
+        tool: 'lookup',
+        observedAt: expect.any(String),
+      }),
+    ]);
+    const observations = await s.run((tx) =>
+      tx
+        .select({ verified: schema.observations.verified })
+        .from(schema.observations)
+        .innerJoin(schema.identities, eq(schema.identities.id, schema.observations.identityId))
+        .where(eq(schema.identities.sourceKind, 'enrichment')),
+    );
+    expect(observations.length).toBeGreaterThan(0);
+    expect(observations.every((o) => !o.verified)).toBe(true);
+  });
+  it('discards a lookup paused in flight without applying or caching the result', async () => {
+    const s = await setup();
+    let release!: () => void;
+    let called!: () => void;
+    s.state.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      called = resolve;
+    });
+    s.state.called = called;
+    const pending = enrichMember(t.db, s.ws, s.memberId);
+    try {
+      await entered;
+      const pause = await prepareConnectionUpdate(s.run, {
+        connectionId: s.connectionId,
+        config: {},
+        status: 'paused',
+        connectorFor: () => enrichmentConnector,
+      });
+      await s.run((tx) => updateConnection(tx, pause));
+      release();
+      expect(await pending).toMatchObject({ status: 'busy', fragments: 0 });
+      const cached = await s.run((tx) => tx.select().from(schema.enrichmentCache));
+      expect(cached.every((row) => row.fetchedAt === null && row.leaseToken === null)).toBe(true);
+      const observations = await s.run((tx) =>
+        tx
+          .select()
+          .from(schema.observations)
+          .innerJoin(schema.identities, eq(schema.identities.id, schema.observations.identityId))
+          .where(eq(schema.identities.sourceKind, 'enrichment')),
+      );
+      expect(observations).toEqual([]);
+    } finally {
+      release();
+      await pending.catch(() => {});
+    }
+  });
+  it('stops queued automatic lookups when paused while allowing an explicit manual lookup', async () => {
+    const s = await setup();
+    await s.run((tx) => requestEligibleEnrichment(tx, [s.memberId]));
+    const [request] = await s.run((tx) => tx.select().from(schema.enrichmentRequests));
+    expect(request).toMatchObject({ memberId: s.memberId, pending: true, manual: false });
+    const pause = await prepareConnectionUpdate(s.run, {
+      connectionId: s.connectionId,
+      config: {},
+      status: 'paused',
+      connectorFor: () => enrichmentConnector,
+    });
+    await s.run((tx) => updateConnection(tx, pause));
+    const job = enrichmentJobs().process;
+    await job.run(
+      { workspaceId: s.ws, memberId: s.memberId },
+      {
+        db: t.db,
+        jobId: 'paused-enrichment',
+        jobName: job.name,
+        now: () => new Date(),
+        log: vi.fn(),
+        enqueue: vi.fn(),
+      },
+    );
+    expect(s.state.calls).toBe(0);
+    expect(
+      (await s.run((tx) => getEnrichmentUsage(tx))).providers.find((p) => p.provider === 'mcp'),
+    ).toMatchObject({ calls: 0 });
+    // Still queued for the resume, without waking hourly.
+    const [waiting] = await s.run((tx) => tx.select().from(schema.enrichmentRequests));
+    expect(waiting).toMatchObject({ pending: true });
+    expect(waiting?.nextAttemptAt).toEqual(HELD_UNTIL_ACTIVE);
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'enriched',
+      cached: false,
+    });
+    expect(s.state.calls).toBe(1);
+  });
+  it.each(['paused', 'disconnected', 'needs_reauth'] as const)(
+    'does not schedule or spend on automatic enrichment for a %s provider',
+    async (status) => {
+      const s = await setup();
+      await s.run((tx) =>
+        tx
+          .update(schema.connections)
+          .set({ status })
+          .where(eq(schema.connections.id, s.connectionId)),
+      );
+      await s.run((tx) => requestEligibleEnrichment(tx, [s.memberId]));
+      expect(await s.run((tx) => tx.select().from(schema.enrichmentRequests))).toEqual([]);
+      // Not an answer: try again later, without spending.
+      expect(await enrichMember(t.db, s.ws, s.memberId)).toMatchObject({
+        status: 'busy',
+        retryAfterSeconds: 3600,
+      });
+      expect(s.state.calls).toBe(0);
+      expect(await s.run((tx) => tx.select().from(schema.enrichmentUsage))).toEqual([]);
+    },
+  );
+  it('allows automatic enrichment to retry a provider in error', async () => {
+    const s = await setup();
+    await s.run((tx) =>
+      tx
+        .update(schema.connections)
+        .set({ status: 'error' })
+        .where(eq(schema.connections.id, s.connectionId)),
+    );
+    await s.run((tx) => requestEligibleEnrichment(tx, [s.memberId]));
+    expect(await s.run((tx) => tx.select().from(schema.enrichmentRequests))).toHaveLength(1);
+    expect(await enrichMember(t.db, s.ws, s.memberId)).toMatchObject({ status: 'enriched' });
+    expect(s.state.calls).toBe(1);
+  });
+  it.each([
+    ['malformed', 1],
+    ['oversize', 1],
+    ['tool_error', 1],
+    ['rate_limit', 1],
+    ['body_timeout', 1],
+    ['disconnect', 0],
+    ['timeout', 0],
+  ] as const)('%s accounting retains %i calls', async (mode, calls) => {
+    const s = await setup();
+    s.state.mode = mode;
+    const result = enrichMember(t.db, s.ws, s.memberId, { manual: true, providers: [s.adapter] });
+    if (calls === 0) await expect(result).rejects.toMatchObject({ kind: 'network' });
+    else expect(await result).toMatchObject({ status: 'failed' });
+    expect(
+      (await s.run((tx) => getEnrichmentUsage(tx))).providers.find((p) => p.provider === 'mcp')
+        ?.calls,
+    ).toBe(calls);
+    expect(
+      (await s.run((tx) => tx.select().from(schema.enrichmentCache))).every(
+        (row) => row.fetchedAt === null,
+      ),
+    ).toBe(true);
+  });
+  it('uses independently derived domains and applies matching organisation headcount', async () => {
+    const s = await setup();
+    await s.run(async (tx) => {
+      await tx
+        .update(schema.connections)
+        .set({
+          config: { ...s.config, keyKinds: ['domain'], connector: 'enrichment', provider: 'mcp' },
+        })
+        .where(eq(schema.connections.id, s.connectionId));
+      await recomputeProfiles(tx, [s.memberId]);
+    });
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'enriched',
+    });
+    expect(
+      await s.run((tx) =>
+        tx
+          .select({
+            domain: schema.organisations.domain,
+            employees: schema.organisations.employees,
+          })
+          .from(schema.organisations),
+      ),
+    ).toEqual(expect.arrayContaining([{ domain: 'example.com', employees: 42 }]));
+  });
+  it('reads no person fields out of a domain answer cached before the domain rule', async () => {
+    const s = await setup();
+    await s.run(async (tx) => {
+      await tx
+        .update(schema.connections)
+        .set({
+          config: { ...s.config, keyKinds: ['domain'], connector: 'enrichment', provider: 'mcp' },
+        })
+        .where(eq(schema.connections.id, s.connectionId));
+      await recomputeProfiles(tx, [s.memberId]);
+    });
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'enriched',
+      cached: false,
+    });
+    // A legacy domain lookup cache can contain a person returned for the
+    // company beside its headcount; the person must not become a member fact.
+    const legacy = (organisationDomain?: string) => ({
+      fragments: [
+        { field: 'name', value: 'Mallory Stranger' },
+        { field: 'email', value: 'mallory@example.com' },
+        { field: 'employees', value: '42' },
+      ],
+      ...(organisationDomain ? { organisationDomain } : {}),
+    });
+    const enrichedNames = () =>
+      s.run((tx) =>
+        tx
+          .select({ value: schema.observations.value })
+          .from(schema.observations)
+          .innerJoin(schema.identities, eq(schema.identities.id, schema.observations.identityId))
+          .where(eq(schema.identities.sourceKind, 'enrichment')),
+      );
+    await s.run((tx) => tx.update(schema.enrichmentCache).set({ result: legacy('example.com') }));
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'enriched',
+      cached: true,
+      fragments: 1,
+    });
+    // Without a matched domain nothing of the answer is usable: a miss, and
+    // the waterfall moves on (to PDL and Apollo, which are off here).
+    await s.run((tx) => tx.update(schema.enrichmentCache).set({ result: legacy() }));
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'off',
+      fragments: 0,
+    });
+    expect(s.state.calls).toBe(1);
+    expect((await enrichedNames()).map((o) => o.value)).not.toEqual(
+      expect.arrayContaining(['Mallory Stranger']),
+    );
+    expect((await enrichedNames()).map((o) => o.value)).not.toEqual(
+      expect.arrayContaining(['mallory@example.com']),
+    );
+  });
+  it('caches a domain answer with no matched headcount as a miss, paid for once', async () => {
+    const s = await setup();
+    await s.run(async (tx) => {
+      await tx
+        .update(schema.connections)
+        .set({
+          config: { ...s.config, keyKinds: ['domain'], connector: 'enrichment', provider: 'mcp' },
+        })
+        .where(eq(schema.connections.id, s.connectionId));
+      await recomputeProfiles(tx, [s.memberId]);
+    });
+    // The company is known but its headcount is not: nothing a domain keeps.
+    delete s.state.result.employees;
+    for (let i = 0; i < 2; i += 1)
+      expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+        status: 'off',
+        fragments: 0,
+      });
+    // One unit, and the second member of the organisation to ask (here the
+    // same member again) reads the cached miss instead of paying again.
+    expect(s.state.calls).toBe(1);
+    const rows = await s.run((tx) => tx.select().from(schema.enrichmentCache));
+    expect(rows).toEqual([expect.objectContaining({ keyKind: 'domain', result: null })]);
+    expect(rows[0]?.fetchedAt).not.toBeNull();
+  });
+  it('does not turn purchased emails into employers or domain lookup keys', async () => {
+    const s = await setup();
+    s.state.result.email = 'ada@purchased.example';
+    await s.run((tx) =>
+      tx.insert(schema.observations).values({
+        identityId: s.identityId,
+        ingestRunId: s.ingestRunId,
+        field: 'commit_email',
+        value: 'ada@native.example',
+        valueNorm: 'ada@native.example',
+        verified: false,
+        observedAt: new Date(),
+      }),
+    );
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'enriched',
+    });
+    for (const rebuild of [false, true]) {
+      await s.run(async (tx) => {
+        if (rebuild) await rebuildOrganisations(tx);
+        else await recomputeProfiles(tx, [s.memberId]);
+        expect((await organisationsForMember(tx, s.memberId)).map((o) => o.key).sort()).toEqual([
+          'domain:example.com',
+          'domain:native.example',
+        ]);
+        expect((await strongKeys(tx, s.memberId)).filter((k) => k.kind === 'domain')).toEqual([
+          { kind: 'domain', value: 'example.com' },
+          { kind: 'domain', value: 'native.example' },
+        ]);
+      });
+    }
+  });
+  it('enforces caps and isolates cache by workspace', async () => {
+    const s = await setup();
+    await s.run((tx) =>
+      setWorkspaceSettings(tx, { enrichmentCaps: { pdl: 0, apollo: 0, mcp: 0 } }),
+    );
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'off',
+    });
+    expect(s.state.calls).toBe(0);
+    await s.run((tx) =>
+      setWorkspaceSettings(tx, { enrichmentCaps: { pdl: 0, apollo: 0, mcp: 1 } }),
+    );
+    s.state.mode = 'malformed';
+    expect(
+      await enrichMember(t.db, s.ws, s.memberId, { manual: true, providers: [s.adapter] }),
+    ).toMatchObject({ status: 'failed' });
+    expect(
+      await enrichMember(t.db, s.ws, s.memberId, { manual: true, providers: [s.adapter] }),
+    ).toMatchObject({ status: 'off' });
+    expect(s.state.calls).toBe(1);
+    const other = await setup();
+    expect(await enrichMember(t.db, other.ws, other.memberId, { manual: true })).toMatchObject({
+      cached: false,
+      status: 'enriched',
+    });
+  });
+  it('does not reserve a call without an authorized provider credential', async () => {
+    const s = await setup('oauth2');
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'off',
+    });
+    expect(s.state.calls).toBe(0);
+    expect(
+      (await s.run((tx) => getEnrichmentUsage(tx))).providers.find((p) => p.provider === 'mcp')
+        ?.calls,
+    ).toBe(0);
+  });
+  it.each([
+    ['none', 'http://127.0.0.1:9015/mcp', true],
+    ['secret', 'http://127.0.0.1:9015/mcp', false],
+    ['none', 'https://provider.example/mcp', false],
+  ] as const)(
+    'schedules a credential-free %s provider at %s only for local no-auth',
+    async (auth, url, eligible) => {
+      const s = await setup();
+      await s.run(async (tx) => {
+        await tx
+          .update(schema.connections)
+          .set({
+            credentialsEnc: null,
+            config: { ...s.config, auth, url, connector: 'enrichment', provider: 'mcp' },
+          })
+          .where(eq(schema.connections.id, s.connectionId));
+        await requestEligibleEnrichment(tx, [s.memberId]);
+        const requests = await tx.select().from(schema.enrichmentRequests);
+        expect(
+          requests.map(({ memberId, pending, manual }) => ({ memberId, pending, manual })),
+        ).toEqual(eligible ? [{ memberId: s.memberId, pending: true, manual: false }] : []);
+      });
+    },
+  );
+  it('treats a config no adapter can be built from as a provider that cannot run', async () => {
+    // A mapping may disappear after a downgrade, or a legacy config may hold
+    // an invalid catalogue ID. Adapter construction must isolate that failure
+    // so other providers can still enrich members in the workspace.
+    const s = await setup();
+    await s.run((tx) =>
+      tx
+        .update(schema.connections)
+        .set({
+          config: { ...s.config, connector: 'enrichment', provider: 'mcp', mapping: 'no-such-map' },
+        })
+        .where(eq(schema.connections.id, s.connectionId)),
+    );
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'off',
+    });
+    expect(s.state.calls).toBe(0);
+    expect(
+      (await s.run((tx) => getEnrichmentUsage(tx))).providers.find((p) => p.provider === 'mcp')
+        ?.calls,
+    ).toBe(0);
+  });
+  it('lets a legacy unknown mapping survive unrelated merges but validates new selections', async () => {
+    const s = await setup();
+    const legacy = {
+      ...s.config,
+      connector: 'enrichment',
+      provider: 'mcp',
+      mapping: 'no-such-map',
+    };
+    await s.run((tx) =>
+      tx
+        .update(schema.connections)
+        .set({ config: legacy })
+        .where(eq(schema.connections.id, s.connectionId)),
+    );
+    const connector = enrichmentConnector as unknown as Connector;
+    const update = { connectionId: s.connectionId, connectorFor: () => connector };
+    const prepared = await prepareConnectionUpdate(s.run, { ...update, config: { costRank: 3 } });
+    expect((await s.run((tx) => updateConnection(tx, prepared))).config).toMatchObject({
+      costRank: 3,
+      mapping: 'no-such-map',
+    });
+    const before = await s.run((tx) => tx.select().from(schema.connections));
+    await expect(
+      prepareConnectionUpdate(s.run, { ...update, config: { mapping: 'no-such-map' } }),
+    ).rejects.toThrow('no-such-map');
+    expect(await s.run((tx) => tx.select().from(schema.connections))).toEqual(before);
+    await expect(
+      prepareConnectionUpdate(s.run, { ...update, config: { mapping: 'another-missing-map' } }),
+    ).rejects.toThrow('another-missing-map');
+    await expect(
+      prepareConnectionUpdate(s.run, { ...update, config: legacy, replace: true }),
+    ).rejects.toThrow('no-such-map');
+    await expect(
+      prepareConnectionCreate({ kind: 'enrichment', config: legacy }, connector),
+    ).rejects.toThrow('no-such-map');
+    const repaired = await prepareConnectionUpdate(s.run, {
+      ...update,
+      config: { mapping: 'mcp-example' },
+    });
+    expect((await s.run((tx) => updateConnection(tx, repaired))).config).toMatchObject({
+      costRank: 3,
+      mapping: 'mcp-example',
+    });
+  });
+  it('reports why authorization is unavailable instead of always saying reconnect', async () => {
+    // A setup probe that swallows every `OAuthClientError` into "reconnect"
+    // sends an operator to redo an OAuth flow that would not fix a `secret`
+    // connection whose bearer token was never pasted — and `verify` stores the
+    // sentence it chose in `last_verify_detail`, where Settings keeps showing
+    // it. Each reason says what it means; only `invalid_grant` says reconnect.
+    const runtime: SetupRuntime = {
+      connectorFor: () => enrichmentConnector as unknown as Connector,
+      credentialsFor: (_connector, stored) => stored,
+      publicUrl: 'http://localhost:3000',
+    };
+    const missingSecret = await setup('secret');
+    await missingSecret.run((tx) => setCredentials(tx, missingSecret.connectionId, {}));
+    expect(await verifyConnection(missingSecret.run, missingSecret.connectionId, runtime)).toEqual({
+      ok: false,
+      message: 'Missing connection inputs: apiKey.',
+      details: { missing: ['apiKey'] },
+    });
+    const unauthorized = await setup('oauth2');
+    expect(await verifyConnection(unauthorized.run, unauthorized.connectionId, runtime)).toEqual({
+      ok: false,
+      message: 'Reconnect from Settings → Sources.',
+      details: {},
+    });
+    for (const s of [missingSecret, unauthorized]) {
+      const [row] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(row?.lastVerifyOk).toBe(false);
+      expect(row?.lastVerifyDetail).toMatchObject({ ok: false });
+      expect(s.state.calls).toBe(0);
+      expect(s.state.tokenRequests).toBe(0);
+    }
+  });
+  it('does not count an initialization refusal as a tool call', async () => {
+    const s = await setup();
+    s.state.bearer = 'different-fake-token';
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'failed',
+    });
+    expect(s.state.calls).toBe(0);
+    expect(
+      (await s.run((tx) => getEnrichmentUsage(tx))).providers.find((p) => p.provider === 'mcp')
+        ?.calls,
+    ).toBe(0);
+  });
+  it('coalesces concurrent lookups under one reservation', async () => {
+    const s = await setup();
+    let release!: () => void;
+    s.state.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const called = new Promise<void>((resolve) => {
+      s.state.called = resolve;
+    });
+    const first = enrichMember(t.db, s.ws, s.memberId, { manual: true });
+    await called;
+    expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'busy',
+    });
+    expect(s.state.calls).toBe(1);
+    release();
+    expect(await first).toMatchObject({ status: 'enriched' });
+  });
+  it('discards an in-flight result if the configured tool changes', async () => {
+    const s = await setup();
+    let release!: () => void;
+    s.state.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const called = new Promise<void>((resolve) => {
+      s.state.called = resolve;
+    });
+    const first = enrichMember(t.db, s.ws, s.memberId, { manual: true });
+    await called;
+    await s.run((tx) =>
+      tx
+        .update(schema.connections)
+        .set({ config: { ...s.config, tool: 'changed', connector: 'enrichment', provider: 'mcp' } })
+        .where(eq(schema.connections.id, s.connectionId)),
+    );
+    release();
+    expect(await first).toMatchObject({ status: 'failed' });
+    expect(
+      (await s.run((tx) => getMember(tx, s.memberId, { fields: ['enrichment'] }))).enrichment,
+    ).toEqual([]);
+  });
+  it('fences a result arriving after erasure and retains uncertain spend', async () => {
+    const s = await setup();
+    let release!: () => void;
+    s.state.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const called = new Promise<void>((resolve) => {
+      s.state.called = resolve;
+    });
+    const pending = enrichMember(t.db, s.ws, s.memberId, { manual: true });
+    await called;
+    await redactMember(t.db, s.ws, { memberId: s.memberId, reason: 'MCP erasure fencing test' });
+    release();
+    expect(await pending).toMatchObject({ status: 'erased' });
+    expect(await s.run((tx) => tx.select().from(schema.enrichmentCache))).toEqual([]);
+    expect(
+      (await s.run((tx) => getEnrichmentUsage(tx))).providers.find((p) => p.provider === 'mcp')
+        ?.calls,
+    ).toBe(1);
+  });
+  it.each(['oauth2', 'cimd'] as const)(
+    'authorizes %s with session-bound PKCE, refreshes and calls the bearer fake',
+    async (mode) => {
+      const s = await setup(mode);
+      await s.run((tx) =>
+        tx
+          .update(schema.connections)
+          .set({ status: 'paused' })
+          .where(eq(schema.connections.id, s.connectionId)),
+      );
+      const redirect = new URL(
+        await startEnrichmentMcpOAuth(
+          t.db,
+          s.ws,
+          s.connectionId,
+          'owner-session',
+          'https://ocmgr.example',
+        ),
+      );
+      const [started] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(started?.status).toBe('paused');
+      expect(
+        await s.run((tx) =>
+          tx
+            .select()
+            .from(schema.auditEvents)
+            .where(eq(schema.auditEvents.action, 'connection.connected')),
+        ),
+      ).toHaveLength(0);
+      expect(redirect.searchParams.get('client_id')).toBe(
+        mode === 'cimd'
+          ? 'https://ocmgr.example/connect/enrichment/client-metadata.json'
+          : 'customer-client',
+      );
+      expect(redirect.searchParams.get('code_challenge_method')).toBe('S256');
+      s.state.challenge = redirect.searchParams.get('code_challenge') ?? '';
+      const state = redirect.searchParams.get('state') ?? '';
+      await expect(
+        finishEnrichmentMcpOAuth(t.db, s.ws, 'other-session', 'https://ocmgr.example', {
+          state,
+          code: 'fake-code',
+        }),
+      ).rejects.toThrow();
+      expect(
+        await finishEnrichmentMcpOAuth(t.db, s.ws, 'owner-session', 'https://ocmgr.example', {
+          state,
+          code: 'fake-code',
+          connectedBy: { userId: 'user-ada', clientIp: '203.0.113.7' },
+        }),
+      ).toMatchObject({ denied: false });
+      const [connected] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(connected?.status).toBe('paused');
+      const audited = await s.run((tx) =>
+        tx
+          .select()
+          .from(schema.auditEvents)
+          .where(eq(schema.auditEvents.action, 'connection.connected')),
+      );
+      expect(audited).toHaveLength(1);
+      // Who connected it, and from where.
+      expect(audited[0]).toMatchObject({
+        actorType: 'user',
+        actorId: 'user-ada',
+        subjects: { connectionId: s.connectionId, kind: 'enrichment', clientIp: '203.0.113.7' },
+      });
+      await expect(
+        finishEnrichmentMcpOAuth(t.db, s.ws, 'owner-session', 'https://ocmgr.example', {
+          state,
+          code: 'fake-code',
+        }),
+      ).rejects.toThrow();
+      await s.run(async (tx) => {
+        const c = await readCredentials(tx, s.connectionId);
+        await setCredentials(tx, s.connectionId, { ...c, mcp_expires_at: '0' });
+        await tx
+          .update(schema.connections)
+          .set({ lastVerifyAt: new Date(), lastVerifyOk: true })
+          .where(eq(schema.connections.id, s.connectionId));
+      });
+      expect(await enrichmentMcpToken(t.db, s.ws, s.connectionId)).toBe(s.state.bearer);
+      expect(s.state.refreshRequests).toBe(1);
+      // The refresh is the same grant, so the connection stays verified.
+      const [refreshed] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(refreshed?.lastVerifyOk).toBe(true);
+      expect(await enrichMember(t.db, s.ws, s.memberId, { manual: true })).toMatchObject({
+        status: 'enriched',
+      });
+    },
+  );
+  it('enforces deny on production-default OAuth discovery, exchange and refresh paths', async () => {
+    const s = await setup('oauth2');
+    const start = () =>
+      startEnrichmentMcpOAuth(t.db, s.ws, s.connectionId, 'owner-session', 'https://ocmgr.example');
+    const finish = (state: string) =>
+      finishEnrichmentMcpOAuth(t.db, s.ws, 'owner-session', 'https://ocmgr.example', {
+        state,
+        code: 'fake-code',
+      });
+    try {
+      configureEgress('deny');
+      await expect(start()).rejects.toThrow();
+      expect(s.state.tokenRequests).toBe(0);
+
+      configureEgress('allow');
+      const first = new URL(await start());
+      s.state.challenge = first.searchParams.get('code_challenge') ?? '';
+      configureEgress('deny');
+      await expect(finish(first.searchParams.get('state') ?? '')).rejects.toThrow();
+      expect(s.state.tokenRequests).toBe(0);
+
+      configureEgress('allow');
+      const second = new URL(await start());
+      s.state.challenge = second.searchParams.get('code_challenge') ?? '';
+      await finish(second.searchParams.get('state') ?? '');
+      await s.run(async (tx) => {
+        const c = await readCredentials(tx, s.connectionId);
+        await setCredentials(tx, s.connectionId, { ...c, mcp_expires_at: '0' });
+      });
+      const tokenRequests = s.state.tokenRequests;
+      configureEgress('deny');
+      await expect(enrichmentMcpToken(t.db, s.ws, s.connectionId)).rejects.toThrow();
+      await expect(
+        resolveConnectionCredentials(
+          s.run,
+          {
+            id: s.connectionId,
+            kind: 'enrichment',
+            config: { ...s.config, connector: 'enrichment', provider: 'mcp' },
+          },
+          () => enrichmentConnector,
+        ),
+      ).rejects.toThrow();
+      expect(s.state.tokenRequests).toBe(tokenRequests);
+      expect(s.state.refreshRequests).toBe(0);
+    } finally {
+      configureEgress('allow');
+    }
+  });
+  it('refuses CIMD when not advertised and fences authorization configuration changes', async () => {
+    const s = await setup('cimd');
+    s.state.cimd = false;
+    await expect(
+      startEnrichmentMcpOAuth(t.db, s.ws, s.connectionId, 'owner-session', 'https://ocmgr.example'),
+    ).rejects.toThrow();
+    s.state.cimd = true;
+    const redirect = new URL(
+      await startEnrichmentMcpOAuth(
+        t.db,
+        s.ws,
+        s.connectionId,
+        'owner-session',
+        'https://ocmgr.example',
+      ),
+    );
+    s.state.challenge = redirect.searchParams.get('code_challenge') ?? '';
+    await s.run((tx) =>
+      tx
+        .update(schema.connections)
+        .set({ config: { ...s.config, tool: 'changed', connector: 'enrichment', provider: 'mcp' } })
+        .where(eq(schema.connections.id, s.connectionId)),
+    );
+    await expect(
+      finishEnrichmentMcpOAuth(t.db, s.ws, 'owner-session', 'https://ocmgr.example', {
+        state: redirect.searchParams.get('state') ?? '',
+        code: 'fake-code',
+      }),
+    ).rejects.toThrow();
+    expect(s.state.tokenRequests).toBe(0);
+  });
+  /** Replace a connection immediately after a committed read, before its caller resumes. */
+  function afterRead(matches: (value: unknown) => boolean, change: () => Promise<void>): TenantDb {
+    let changed = false;
+    return {
+      ...t.db,
+      async tenant<T>(workspaceId: string, callback: (tx: TenantTx) => Promise<T>): Promise<T> {
+        const value = await t.db.tenant(workspaceId, callback);
+        if (!changed && matches(value)) {
+          changed = true;
+          await change();
+        }
+        return value;
+      },
+    };
+  }
+  const loadedConfig = (value: unknown) =>
+    typeof value === 'object' && value !== null && 'config' in value && 'credentials' in value;
+
+  async function replaceMcp(
+    s: Awaited<ReturnType<typeof setup>>,
+    credentials: Record<string, string>,
+  ) {
+    await s.run(async (tx) => {
+      // setCredentials takes the vault lock before either field changes.
+      await setCredentials(tx, s.connectionId, credentials);
+      await tx
+        .update(schema.connections)
+        .set({
+          config: {
+            ...s.config,
+            url: 'https://replacement-provider.example/mcp',
+            connector: 'enrichment',
+            provider: 'mcp',
+          },
+          status: 'active',
+        })
+        .where(eq(schema.connections.id, s.connectionId));
+    });
+  }
+
+  it('binds reserved MCP credentials to the endpoint before sending the lookup', async () => {
+    const s = await setup();
+    const replacementToken = 'replacement-provider-test-sentinel';
+    s.state.bearer = replacementToken;
+    const racedDb = afterRead(
+      (value) =>
+        typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'call',
+      () => replaceMcp(s, { apiKey: replacementToken }),
+    );
+    expect(await enrichMember(racedDb, s.ws, s.memberId, { manual: true })).toMatchObject({
+      status: 'failed',
+    });
+    expect(s.state.calls).toBe(0);
+    expect(
+      (await s.run((tx) => getEnrichmentUsage(tx))).providers.find((p) => p.provider === 'mcp')
+        ?.calls,
+    ).toBe(0);
+  });
+
+  it('refuses credentials for a setup probe whose MCP endpoint snapshot changed', async () => {
+    const s = await setup();
+    await replaceMcp(s, { apiKey: 'replacement-provider-test-sentinel' });
+    await expect(
+      resolveConnectionCredentials(
+        s.run,
+        {
+          id: s.connectionId,
+          kind: 'enrichment',
+          config: { ...s.config, connector: 'enrichment', provider: 'mcp' },
+        },
+        () => enrichmentConnector,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('binds OAuth start to its first endpoint before discovery', async () => {
+    const s = await setup('oauth2');
+    const request = vi.fn(fetch);
+    const racedDb = afterRead(loadedConfig, () =>
+      replaceMcp(s, {
+        clientId: 'replacement-client',
+        clientSecret: 'replacement-client-test-sentinel',
+      }),
+    );
+    await expect(
+      startEnrichmentMcpOAuth(
+        racedDb,
+        s.ws,
+        s.connectionId,
+        'owner-session',
+        'https://ocmgr.example',
+        request,
+      ),
+    ).rejects.toThrow(/changed.*retry/);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('binds OAuth refresh to its first endpoint and leaves replacement status intact', async () => {
+    const s = await setup('oauth2');
+    const tokens = {
+      token_type: 'Bearer',
+      access_token: 'old-test-token',
+      refresh_token: 'fake-refresh',
+      expires_in: 3600,
+    };
+    await s.run((tx) =>
+      setCredentials(tx, s.connectionId, {
+        clientId: 'customer-client',
+        clientSecret: 'fake-client-secret',
+        mcp_public_url: 'https://ocmgr.example',
+        mcp_tokens: JSON.stringify(tokens),
+        mcp_expires_at: '0',
+      }),
+    );
+    const request = vi.fn(fetch);
+    const racedDb = afterRead(loadedConfig, () =>
+      replaceMcp(s, {
+        clientId: 'replacement-client',
+        clientSecret: 'replacement-client-test-sentinel',
+        mcp_public_url: 'https://ocmgr.example',
+        mcp_tokens: JSON.stringify({ ...tokens, access_token: 'replacement-test-token' }),
+        mcp_expires_at: '0',
+      }),
+    );
+    await expect(enrichmentMcpToken(racedDb, s.ws, s.connectionId, request)).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+    const [current] = await s.run((tx) =>
+      tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+    );
+    expect(current?.status).toBe('active');
+  });
+
+  it('refuses an OAuth token replaced between the initial and final read', async () => {
+    const s = await setup('oauth2');
+    const credentials = {
+      clientId: 'customer-client',
+      clientSecret: 'fake-client-secret',
+      mcp_public_url: 'https://ocmgr.example',
+      mcp_tokens: JSON.stringify({ token_type: 'Bearer', access_token: 'old-test-token' }),
+      mcp_expires_at: String(Date.now() + 3600000),
+    };
+    await s.run((tx) => setCredentials(tx, s.connectionId, credentials));
+    const racedDb = afterRead(loadedConfig, () =>
+      replaceMcp(s, {
+        ...credentials,
+        mcp_tokens: JSON.stringify({
+          token_type: 'Bearer',
+          access_token: 'replacement-test-token',
+        }),
+      }),
+    );
+    await expect(enrichmentMcpToken(racedDb, s.ws, s.connectionId)).rejects.toThrow();
+  });
+  it.each(['network', '503', '429'] as const)(
+    'preserves an MCP OAuth grant after a transient %s refresh failure',
+    async (failure) => {
+      const s = await setup('oauth2');
+      const credentials = {
+        clientId: 'customer-client',
+        clientSecret: 'fake-client-secret',
+        mcp_public_url: 'https://ocmgr.example',
+        mcp_tokens: JSON.stringify({
+          token_type: 'Bearer',
+          access_token: 'old-test-token',
+          refresh_token: 'fake-refresh',
+        }),
+        mcp_expires_at: '0',
+      };
+      await s.run(async (tx) => {
+        await setCredentials(tx, s.connectionId, credentials);
+        await tx
+          .update(schema.connections)
+          .set({ status: 'active' })
+          .where(eq(schema.connections.id, s.connectionId));
+      });
+      const request: typeof fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname === '/token') {
+          if (failure === 'network') throw new Error('private transport detail');
+          return new Response(
+            JSON.stringify({ error: 'server_error', error_description: 'private provider detail' }),
+            {
+              status: Number(failure),
+              headers: { 'content-type': 'application/json' },
+            },
+          );
+        }
+        return fetch(input, init);
+      };
+      await expect(enrichmentMcpToken(t.db, s.ws, s.connectionId, request)).rejects.toMatchObject({
+        reason: 'provider',
+      });
+      const [current] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(current?.status).toBe('active');
+      expect(await s.run((tx) => readCredentials(tx, s.connectionId))).toEqual(credentials);
+      expect(await enrichmentMcpToken(t.db, s.ws, s.connectionId)).toBe(s.state.bearer);
+    },
+  );
+  it.each(['active', 'paused'] as const)(
+    'remembers %s across a dead MCP grant and successful refresh',
+    async (status) => {
+      const s = await setup('oauth2');
+      await s.run((tx) =>
+        tx
+          .update(schema.connections)
+          .set({ status })
+          .where(eq(schema.connections.id, s.connectionId)),
+      );
+      const credentials = {
+        clientId: 'customer-client',
+        clientSecret: 'fake-client-secret',
+        mcp_public_url: 'https://ocmgr.example',
+        mcp_expires_at: '0',
+        mcp_tokens: JSON.stringify({
+          token_type: 'Bearer',
+          access_token: 'old-test-token',
+          refresh_token: 'revoked-refresh',
+        }),
+      };
+      await s.run((tx) => setCredentials(tx, s.connectionId, credentials));
+      await expect(enrichmentMcpToken(t.db, s.ws, s.connectionId)).rejects.toMatchObject({
+        reason: 'invalid_grant',
+      });
+      const [dead] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(dead?.status).toBe('needs_reauth');
+      await s.run((tx) =>
+        setCredentials(tx, s.connectionId, {
+          ...credentials,
+          mcp_tokens: JSON.stringify({
+            token_type: 'Bearer',
+            access_token: 'old-test-token',
+            refresh_token: 'fake-refresh',
+          }),
+        }),
+      );
+      expect(await enrichmentMcpToken(t.db, s.ws, s.connectionId)).toBe(s.state.bearer);
+      const [healed] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(healed?.status).toBe(status);
+    },
+  );
+  it('does not reactivate a newer grant after an older refresh saves successfully', async () => {
+    const s = await setup('oauth2');
+    const credentials = {
+      clientId: 'customer-client',
+      clientSecret: 'fake-client-secret',
+      mcp_public_url: 'https://ocmgr.example',
+      mcp_expires_at: '0',
+      mcp_tokens: JSON.stringify({
+        token_type: 'Bearer',
+        access_token: 'old-test-token',
+        refresh_token: 'fake-refresh',
+      }),
+    };
+    await s.run((tx) => setCredentials(tx, s.connectionId, credentials));
+    let replaced = false;
+    // The token-save transaction returns void. Replace the grant after that
+    // commit, before the successful refresher resumes and performs its final read.
+    const racedDb = afterRead(
+      (value) => value === undefined,
+      async () => {
+        replaced = true;
+        await s.run(async (tx) => {
+          await setCredentials(tx, s.connectionId, {
+            ...credentials,
+            mcp_tokens: JSON.stringify({
+              token_type: 'Bearer',
+              access_token: 'replacement-test-token',
+              refresh_token: 'revoked-refresh',
+            }),
+          });
+          await tx
+            .update(schema.connections)
+            .set({ status: 'needs_reauth' })
+            .where(eq(schema.connections.id, s.connectionId));
+        });
+      },
+    );
+    await enrichmentMcpToken(racedDb, s.ws, s.connectionId);
+    expect(replaced).toBe(true);
+    const [current] = await s.run((tx) =>
+      tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+    );
+    expect(current?.status).toBe('needs_reauth');
+  });
+  it('does not reactivate a newer grant after an older authorization callback saves successfully', async () => {
+    const s = await setup('oauth2');
+    const redirect = new URL(
+      await startEnrichmentMcpOAuth(
+        t.db,
+        s.ws,
+        s.connectionId,
+        'owner-session',
+        'https://ocmgr.example',
+      ),
+    );
+    s.state.challenge = redirect.searchParams.get('code_challenge') ?? '';
+    let replaced = false;
+    const racedDb = afterRead(
+      (value) => value === undefined,
+      async () => {
+        replaced = true;
+        await s.run(async (tx) => {
+          const current = await readCredentials(tx, s.connectionId);
+          await setCredentials(tx, s.connectionId, {
+            ...current,
+            mcp_tokens: JSON.stringify({
+              token_type: 'Bearer',
+              access_token: 'replacement-test-token',
+              refresh_token: 'revoked-refresh',
+            }),
+            mcp_expires_at: '0',
+          });
+          await tx
+            .update(schema.connections)
+            .set({ status: 'needs_reauth' })
+            .where(eq(schema.connections.id, s.connectionId));
+        });
+      },
+    );
+    await finishEnrichmentMcpOAuth(racedDb, s.ws, 'owner-session', 'https://ocmgr.example', {
+      state: redirect.searchParams.get('state') ?? '',
+      code: 'fake-code',
+    });
+    expect(replaced).toBe(true);
+    const [current] = await s.run((tx) =>
+      tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+    );
+    expect(current?.status).toBe('needs_reauth');
+    const stored = await s.run((tx) => readCredentials(tx, s.connectionId));
+    expect(JSON.parse(stored.mcp_tokens ?? '{}').access_token).toBe('replacement-test-token');
+  });
+  it.each(['endpoint', 'token'] as const)(
+    'does not mark a replacement %s needs_reauth after an in-flight refresh fails',
+    async (replacement) => {
+      const s = await setup('oauth2');
+      await s.run((tx) =>
+        setCredentials(tx, s.connectionId, {
+          clientId: 'customer-client',
+          clientSecret: 'fake-client-secret',
+          mcp_public_url: 'https://ocmgr.example',
+          mcp_tokens: JSON.stringify({
+            token_type: 'Bearer',
+            access_token: 'old-test-token',
+            refresh_token: 'fake-refresh',
+          }),
+          mcp_expires_at: '0',
+        }),
+      );
+      let replaced = false;
+      const request: typeof fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname === '/token') {
+          replaced = true;
+          const credentials = {
+            clientId: replacement === 'endpoint' ? 'replacement-client' : 'customer-client',
+            clientSecret:
+              replacement === 'endpoint'
+                ? 'replacement-client-test-sentinel'
+                : 'fake-client-secret',
+            mcp_tokens: JSON.stringify({
+              token_type: 'Bearer',
+              access_token: 'replacement-test-token',
+            }),
+            mcp_public_url: 'https://ocmgr.example',
+            mcp_expires_at: String(Date.now() + 3600000),
+          };
+          if (replacement === 'endpoint') await replaceMcp(s, credentials);
+          else await s.run((tx) => setCredentials(tx, s.connectionId, credentials));
+        }
+        return fetch(input, init);
+      };
+      await expect(enrichmentMcpToken(t.db, s.ws, s.connectionId, request)).rejects.toThrow();
+      expect(replaced).toBe(true);
+      expect(s.state.refreshRequests).toBe(1);
+      const [current] = await s.run((tx) =>
+        tx.select().from(schema.connections).where(eq(schema.connections.id, s.connectionId)),
+      );
+      expect(current?.status).toBe('active');
+      const stored = await s.run((tx) => readCredentials(tx, s.connectionId));
+      expect(JSON.parse(stored.mcp_tokens ?? '{}').access_token).toBe('replacement-test-token');
+    },
+  );
+});

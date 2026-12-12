@@ -1,0 +1,14 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "types": ["node"],
+    "paths": {
+      "@ocmgr/egress": ["../../egress/src/index.ts"],
+      "@ocmgr/core": ["../../core/src/index.ts"],
+      "@ocmgr/connector-http": ["../http/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}

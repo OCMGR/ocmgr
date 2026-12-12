@@ -1,0 +1,24 @@
+[
+  {
+    "id": "C1",
+    "name": "general",
+    "created": 1767000000,
+    "creator": "U1",
+    "is_archived": false,
+    "is_general": true,
+    "members": ["U1", "U2"],
+    "topic": { "value": "" },
+    "purpose": { "value": "Everyone" }
+  },
+  {
+    "id": "C2",
+    "name": "random",
+    "created": 1767000000,
+    "creator": "U1",
+    "is_archived": false,
+    "is_general": false,
+    "members": ["U1"],
+    "topic": { "value": "" },
+    "purpose": { "value": "" }
+  }
+]

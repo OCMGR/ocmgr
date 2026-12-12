@@ -1,0 +1,481 @@
+# Typeform: one activity per submission of a form the operator names
+#.
+#
+# WHAT THE PINNED PACKAGE HAS. `@activepieces/piece-typeform@0.6.1` exports one
+# trigger, `new_submission` (WEBHOOK: on enable it PUTs
+# `/forms/{form_id}/webhooks/<tag>` with the connection's webhook URL and sets
+# no secret, so Typeform would sign nothing; its `run` returns the
+# `form_response` unchanged), many form-management actions this mapping never
+# names, and `custom_api_call` on https://api.typeform.com. This mapping does not
+# use the trigger: the host makes the same subscription through
+# `custom_api_call` with a per-connection signing key as the webhook `secret`,
+# and the gateway requires both the secret URL and a valid `Typeform-Signature`
+# before a delivery is stored. The backfill uses `custom_api_call` too.
+#
+# NO ANSWER TEXT IS STORED. Not in a fragment, not in a payload, not in a
+# label. What is read is an allowlist of exactly two things the operator names
+# in the connection config, and nothing else:
+#   - `identity_field`: one hidden field (a member id your own site appends to
+#     the form URL), read from `hidden.<name>`. Every other hidden field is
+#     never read.
+#   - `email_field_ref`: the `field.ref` of one email question, read from the
+#     one answer whose ref it is. Every other answer is never read.
+# With neither, the respondent is keyed on the response token (one identity per
+# response, a row a human can still merge). The identity is instance-scoped.
+# An email is unverified: a form field is not proof of ownership.
+#
+# ATTRIBUTION (ADR 0046). Six more hidden fields are read, by these exact
+# names and no others: `utm_source`, `utm_medium`, `utm_campaign`,
+# `utm_content`, `utm_term` and `oc_click` (the click token a tracked link
+# appends). They become the submission's source-reported attribution, which
+# ingest stores only while OCMGR_LINKS=on; a value that is not a short label
+# (or a 16-character token) is dropped. Declare them as hidden fields on the
+# form for Typeform to keep them from the form's URL.
+#
+# WHAT IS STORED. One `form_submitted` per response, at `submitted_at`, keyed on
+# the response token; `payload.title` is the form's title, and the attribution
+# above sits beside it. The form's
+# questions, the respondent's metadata (user agent, referer, network id) and
+# calculated scores are not read.
+#
+# HISTORY. A backfill reads the form (for its title) and then its completed
+# responses newest first, `page_size=1000`, paging with `before=<the last
+# token>`. Typeform's EU data centre (api.eu.typeform.com) is not the piece's
+# base URL, so EU accounts are not supported by this pin.
+#
+# EGRESS. https://admin.typeform.com and https://api.typeform.com (OAuth,
+# through the host) and https://api.typeform.com. The form id substituted into
+# a path must match ^[A-Za-z0-9]{6,32}$.
+format: json
+version: 1
+source_kind: generic
+docs: docs/pieces.md
+id: typeform
+title: Typeform form submissions
+description: >-
+  One form_submitted activity per response to a configured form, identified only
+  by the hidden field or email answer the operator names; no answer text stored.
+piece:
+  name: '@activepieces/piece-typeform'
+  version: 0.6.1
+  integrity: sha512-qTdOcZd/Zb76qVenHJVAo8JDyTA8/pKc4UMwGqFmuq5OHdwjsg30dbMowGRr7tuxIseCt+pQQDywW1Qr+VUt6w==
+  lockfile: pieces/typeform.lock.json
+  framework: 0.32.0
+  per_registration_ids: { unless_config: [identity_field, email_field_ref, form_overrides] }
+  licence_override:
+    licence: MIT
+    reason: >-
+      Published bundles omit the licence field. Reviewed upstream Activepieces
+      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
+      packages/ee and server/api/src/app/ee.
+      https://github.com/activepieces/activepieces/blob/main/LICENSE
+  auth_type: OAUTH2
+  setup:
+    auth:
+      kind: oauth2
+      # Typeform documents https://api.typeform.com/oauth/authorize; retain the pinned piece URL.
+      authorizeUrl: https://admin.typeform.com/oauth/authorize
+      tokenUrl: https://api.typeform.com/oauth/token
+      # The piece asks for thirteen scopes, most of them writes (forms,
+      # responses, themes, images, workspaces). Reading one form and its
+      # responses, and registering the trigger's webhook, needs these four.
+      scopes:
+        - forms:read
+        - responses:read
+        - webhooks:write
+        - offline
+      pkce: none
+      tokenAuth: body
+      refresh: standard
+    inputs:
+      - name: form_mode
+        kind: string
+        required: false
+        label: Forms to import
+        options: [single, all]
+        description: Choose once when creating the source. All includes newly accessible forms; identity choices are explicit per form.
+      - name: form_overrides
+        kind: json
+        required: false
+        label: Identity choices by form ID
+        description: All-form mode only. Map each form ID to email_field_ref and/or identity_field. Other forms remain anonymous.
+      # Needed by single-form sources only; all-form config refuses it, so
+      # `missingSetupInputs` and the connect form decide by form_mode.
+      - name: form_id
+        kind: string
+        required: false
+        label: Form ID or URL
+        description: Single-form mode only, where it is required. Paste the public form URL in the web form, or use the ID after /to/ with the API or CLI.
+      - name: identity_field
+        kind: string
+        required: false
+        label: Hidden member ID field
+        description: A hidden field your site fills with its own member ID.
+      - name: email_field_ref
+        kind: string
+        required: false
+        label: Email question reference
+        description: Choose an email question after authorization, or enter its reference manually here. Other answers are not imported.
+      - name: secret
+        kind: secret
+        required: false
+        label: Webhook URL secret
+        description: Generated securely when the connection is created. Override only for an existing webhook setup.
+      - name: webhookSigningKey
+        kind: secret
+        required: false
+        label: Webhook signing key
+        description: Generated separately from the URL secret. Override only for an existing webhook setup.
+    humanSteps:
+      - human_url: https://admin.typeform.com/
+        what_to_say: >-
+          Open the organization menu, choose Developer apps, and register an app.
+          Copy its client ID and secret
+          into the connection. Only forms:read, responses:read, webhooks:write
+          and offline are requested. Authorize the account, then choose a form
+          and its email question. Datum generates the webhook secrets and subscribes
+          the form automatically. Hidden member IDs and manual references are optional
+          advanced settings.
+    verify:
+      description: >-
+        Checks access to the chosen form, or to form discovery for an all-form
+        source, without importing responses.
+  props:
+    form_mode:
+      required: false
+      values: [single, all]
+      default: single
+    form_id:
+      required: false # Authorization precedes choosing a form; verify/import still require it.
+      pattern: '^[A-Za-z0-9]{6,32}$'
+    identity_field:
+      pattern: '^[A-Za-z0-9_]{1,64}$'
+      required: false
+    email_field_ref:
+      pattern: '^[A-Za-z0-9_-]{1,128}$'
+      required: false
+  backfill:
+    - action: custom_api_call
+      stream: responses
+      records: /body/items
+      props:
+        method: GET
+        url:
+          url: /forms/{ocmgr_parent}/responses
+        headers: {}
+        queryParams:
+          page_size: 1000
+          completed: 'true'
+        body_type: none
+        failsafe: false
+        timeout: 60
+        followRedirects: false
+      page:
+        cursor_from: /token
+        cursor_prop: before
+        mode: last-record
+      each:
+        id_pattern: '^[A-Za-z0-9]{6,32}$'
+        carry:
+          id: /id
+          title: /title
+        recipe:
+          action: custom_api_call
+          records: /body
+          props:
+            method: GET
+            url:
+              url: /forms/{form_id}
+            headers: {}
+            queryParams: {}
+            body_type: none
+            failsafe: false
+            timeout: 60
+            followRedirects: false
+  triggers:
+    # Not the piece's `new_submission`: its subscribe PUTs `{enabled, url}` and no
+    # secret, so Typeform would sign nothing. The host makes the same PUT through
+    # the piece's `custom_api_call` with the connection's signing key as the
+    # webhook `secret`, and the gateway checks `Typeform-Signature` (HMAC-SHA256
+    # of the body) before anything is stored. The record is the delivery's
+    # `form_response`, which is what the piece's `run` returned.
+    - name: submissions
+      kind: signed-webhook
+      stream: submissions
+      signature:
+        scheme: typeform
+        credential: webhookSigningKey
+        records: /form_response
+        subscribe:
+          method: PUT
+          url:
+            url: /forms/{form_id}/webhooks/ocmgr-{ocmgr_connection}
+          headers: {}
+          queryParams: {}
+          body_type: json
+          body:
+            data:
+              url: '{ocmgr_webhook_url}'
+              enabled: true
+              secret: '{ocmgr_signing_key}'
+              verify_ssl: true
+          failsafe: false
+          timeout: 30
+          followRedirects: false
+        unsubscribe:
+          method: DELETE
+          url:
+            url: /forms/{form_id}/webhooks/ocmgr-{ocmgr_connection}
+          headers: {}
+          queryParams: {}
+          body_type: none
+          failsafe: false
+          timeout: 30
+          followRedirects: false
+streams:
+  # The trigger's `form_response`.
+  submissions:
+    records: ''
+    kind: activity
+    external_id:
+      from: [respondent, email, response]
+      fallback: drop
+    actor_from: [respondent, email, response]
+    activity_id: response
+    activity_type_default: form_submitted
+    occurred_at: time
+    activity_attribution:
+      utm_source_from: utm_source
+      utm_medium_from: utm_medium
+      utm_campaign_from: utm_campaign
+      utm_content_from: utm_content
+      utm_term_from: utm_term
+      click_token_from: click_token
+    columns:
+      response:
+        aliases: [token]
+        pointer: /token
+        skip: true
+      respondent:
+        aliases: [identity_field]
+        pointer: /hidden/{identity_field}
+        transform: text
+        skip: true
+        note: The one hidden field the operator named, and no other.
+      email:
+        aliases: [email]
+        select:
+          array: /answers
+          where: /field/ref
+          equals: '{email_field_ref}'
+          value: /email
+        field: email
+        transform: email
+        note: The one email answer whose ref the operator named. Unverified.
+      time:
+        aliases: [submitted_at]
+        pointer: /submitted_at
+        skip: true
+        transform: datetime
+      title:
+        aliases: [title]
+        pointer: /definition/title
+        custom_key: title
+      utm_source:
+        aliases: [utm_source]
+        pointer: /hidden/utm_source
+        skip: true
+      utm_medium:
+        aliases: [utm_medium]
+        pointer: /hidden/utm_medium
+        skip: true
+      utm_campaign:
+        aliases: [utm_campaign]
+        pointer: /hidden/utm_campaign
+        skip: true
+      utm_content:
+        aliases: [utm_content]
+        pointer: /hidden/utm_content
+        skip: true
+      utm_term:
+        aliases: [utm_term]
+        pointer: /hidden/utm_term
+        skip: true
+      click_token:
+        aliases: [oc_click]
+        pointer: /hidden/oc_click
+        skip: true
+    unknown_columns: ignore
+  # A backfilled response: the same, with the form's title from the walk.
+  responses:
+    records: ''
+    kind: activity
+    external_id:
+      from: [respondent, email, response]
+      fallback: drop
+    actor_from: [respondent, email, response]
+    activity_id: response
+    activity_type_default: form_submitted
+    occurred_at: time
+    activity_attribution:
+      utm_source_from: utm_source
+      utm_medium_from: utm_medium
+      utm_campaign_from: utm_campaign
+      utm_content_from: utm_content
+      utm_term_from: utm_term
+      click_token_from: click_token
+    columns:
+      response:
+        aliases: [token]
+        pointer: /token
+        skip: true
+      respondent:
+        aliases: [identity_field]
+        pointer: /hidden/{identity_field}
+        transform: text
+        skip: true
+      email:
+        aliases: [email]
+        select:
+          array: /answers
+          where: /field/ref
+          equals: '{email_field_ref}'
+          value: /email
+        field: email
+        transform: email
+      time:
+        aliases: [submitted_at]
+        pointer: /submitted_at
+        skip: true
+        transform: datetime
+      title:
+        aliases: [title]
+        pointer: /ocmgr_parent/title
+        custom_key: title
+      utm_source:
+        aliases: [utm_source]
+        pointer: /hidden/utm_source
+        skip: true
+      utm_medium:
+        aliases: [utm_medium]
+        pointer: /hidden/utm_medium
+        skip: true
+      utm_campaign:
+        aliases: [utm_campaign]
+        pointer: /hidden/utm_campaign
+        skip: true
+      utm_content:
+        aliases: [utm_content]
+        pointer: /hidden/utm_content
+        skip: true
+      utm_term:
+        aliases: [utm_term]
+        pointer: /hidden/utm_term
+        skip: true
+      click_token:
+        aliases: [oc_click]
+        pointer: /hidden/oc_click
+        skip: true
+    unknown_columns: ignore
+samples:
+  - name: a submission keyed on the hidden member id, every answer left behind
+    stream: submissions
+    config:
+      identity_field: member_id
+      email_field_ref: work_email
+    json:
+      form_id: lT4Z3j
+      token: a3a12ec67a1365927098a606107fac15
+      landed_at: '2026-09-20T08:59:00Z'
+      submitted_at: '2026-09-20T09:00:00Z'
+      hidden:
+        member_id: m-1234
+        utm_source: newsletter
+        utm_campaign: october
+        oc_click: AbCdEfGhIjKlMnOp
+        gclid: never stored
+        landing_page: https://example.com/never-stored
+      definition:
+        id: lT4Z3j
+        title: Community survey
+        fields:
+          - id: q1
+            ref: work_email
+            type: email
+            title: Your work email?
+      answers:
+        - type: email
+          email: Ada@Example.com
+          field: { id: q1, ref: work_email, type: email }
+        - type: email
+          email: personal@example.com
+          field: { id: q2, ref: personal_email, type: email }
+        - type: text
+          text: never stored
+          field: { id: q3, ref: feedback, type: long_text }
+    expect:
+      externalId: respondent:m-1234
+      fragments:
+        - field: email
+          value: ada@example.com
+      absentFields: [name, title, company]
+      activity:
+        externalId: a3a12ec67a1365927098a606107fac15
+        type: form_submitted
+        occurredAt: '2026-09-20T09:00:00.000Z'
+        identityExternalId: respondent:m-1234
+        payload:
+          title: Community survey
+        attribution:
+          version: 1
+          utmSource: newsletter
+          utmCampaign: october
+          clickToken: AbCdEfGhIjKlMnOp
+  - name: with nothing configured, the response token is the respondent
+    stream: submissions
+    json:
+      token: b3a12ec67a1365927098a606107fac16
+      submitted_at: '2026-09-21T09:00:00Z'
+      hidden:
+        member_id: never read without the config
+        oc_click: not-a-token
+      definition:
+        title: Community survey
+      answers:
+        - type: email
+          email: never-read@example.com
+          field: { ref: work_email, type: email }
+    expect:
+      externalId: response:b3a12ec67a1365927098a606107fac16
+      absentFields: [email]
+      activity:
+        type: form_submitted
+        identityExternalId: response:b3a12ec67a1365927098a606107fac16
+        attribution: null
+  - name: a backfilled response keyed on the named email answer
+    stream: responses
+    config:
+      email_field_ref: work_email
+    json:
+      response_id: c3a12ec67a1365927098a606107fac17
+      token: c3a12ec67a1365927098a606107fac17
+      submitted_at: '2026-08-01T12:00:00Z'
+      hidden:
+        utm_source: slack
+      answers:
+        - type: email
+          email: grace@example.com
+          field: { ref: work_email, type: email }
+      ocmgr_parent:
+        id: lT4Z3j
+        title: Community survey
+    expect:
+      externalId: email:grace@example.com
+      activity:
+        externalId: c3a12ec67a1365927098a606107fac17
+        type: form_submitted
+        payload:
+          title: Community survey
+        attribution:
+          version: 1
+          utmSource: slack

@@ -1,0 +1,8 @@
+contact_token,full_name,primary_email,emails,profiles,github,discord,first_activity_date,last_activity_date,location,organization_name,organization_domain,job_title,tags,segment_names,Renewal Quarter
+ct_0001,Rowan Ashdown,rowan.ashdown@northwind.test,,https://github.com/rowanash,,,2024-02-01,2026-08-01,"Bristol, England, United Kingdom",Northwind Systems,northwind.test,Staff Engineer,"champion,speaker",Advocates,Q3 FY27
+ct_0001,Rowan Ashdown,rowan.ashdown@northwind.test,,https://github.com/rowanash,,,2024-02-01,2026-08-01,"Bristol, England, United Kingdom",Northwind Systems,northwind.test,Staff Engineer,"champion,speaker",Advocates,Q3 FY27
+ct_0002,R. Ashdown,ROWAN.ASHDOWN@Northwind.test,,,rowanash,,2024-02-02,2026-07-19,Bristol,Northwind Systems,northwind.test,Engineer,,,
+ct_0003,Wren Callowbrook,not an email address,,,https://www.linkedin.com/in/somebody-else,,2023-11-15,,Leeds,Meridian Labs,meridian.test,Designer,,,Q1 FY27
+ct_0004,Ines Vantablack,ines@meridian.test,ines.vantablack@personal.test,"https://twitter.com/inesvb, https://github.com/inesvb",,inesvb,2025-06-30,2026-08-22,"Rotterdam, Netherlands",Meridian Labs,meridian.test,Head of Community,,Champions,
+ct_0005,Tamsin Orrery,tamsin.orrery@northwind.test,,,tamsinorrery,,2022-09-09,2026-09-01,"Cardiff, Wales, United Kingdom",Northwind Systems,northwind.test,Principal Engineer,champion,Advocates,Q4 FY27
+,Quill Farraday,,,,,,2026-01-04,,,,,Volunteer,,,

@@ -1,0 +1,222 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mountAt } from './render.js';
+import { ROUTING_RULES, reset, server, setAuth } from './server.js';
+import { SOURCE_FIXTURES } from './source-fixtures.js';
+
+const at = new Date().toISOString();
+const destination = {
+  id: 'webhook-phone',
+  type: 'webhook',
+  target: 'https://ops.example.test/datum',
+  topics: ['member.updated'],
+  disabledAt: null,
+  createdAt: at,
+  recentFailures: 2,
+  lastAttemptStatus: 'failed',
+  config: { url: 'https://ops.example.test/datum' },
+};
+const attempt = {
+  id: 'attempt-phone',
+  eventId: 'event-phone',
+  destinationId: destination.id,
+  topic: 'member.updated',
+  status: 'failed',
+  code: '410',
+  time: at,
+  attemptNumber: 4,
+  manual: false,
+  reason: 'The endpoint refused this address.',
+};
+beforeEach(() => {
+  reset();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it('groups sources by health and renders the same matching figure and repair link', async () => {
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [
+          {
+            ...SOURCE_FIXTURES[0],
+            health: {
+              state: 'attention',
+              reason: 'email_scope_missing',
+              fix: { action: 'grant_scope' },
+            },
+          },
+          { ...SOURCE_FIXTURES[1], health: { state: 'no_recent_data' } },
+          {
+            ...SOURCE_FIXTURES[4],
+            health: { state: 'healthy' },
+            matching: { share: 0.75, verifiedEmailAccounts: 15 },
+          },
+        ],
+      }),
+    ),
+  );
+  const { user, router } = mountAt('/sources');
+  expect(await screen.findByText('3 connected · 1 needs attention')).toBeInTheDocument();
+  expect(screen.getByRole('rowheader', { name: 'No recent data · 1' })).toBeInTheDocument();
+  expect(screen.getByRole('rowheader', { name: /Healthy · 1\s*Matching/ })).toBeInTheDocument();
+  expect(within(screen.getByTestId('source-c-hubspot')).getAllByText('75%').length).toBeGreaterThan(
+    0,
+  );
+  await user.click(within(screen.getByTestId('source-c1')).getByRole('button', { name: 'Fix' }));
+  await waitFor(() => expect(router.state.location.pathname).toBe('/sources/c1'));
+});
+
+it('shows source repair steps, three facts and a working settings action', async () => {
+  const { user, router } = mountAt('/sources/c-discourse');
+  // A definition list has no implicit region role; its accessible label identifies the strip.
+  expect(await screen.findByLabelText('Source facts')).toHaveTextContent('Last good sync');
+  const repair = (await screen.findByRole('heading', { name: 'Discourse needs a new token' }))
+    .parentElement;
+  expect(repair).not.toBeNull();
+  const button = within(repair as HTMLElement).getByRole('button', { name: 'Replace token' });
+  await user.click(button);
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: 'settings' }));
+});
+
+it('browses catalogue categories and searches tools outside the suggested set', async () => {
+  const { user } = mountAt('/sources/connect');
+  const browse = await screen.findByRole('region', { name: 'Browse source categories' });
+  await user.click(await within(browse).findByRole('button', { name: /Data and files/ }));
+  expect(await screen.findByRole('heading', { name: 'Generic', level: 3 })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '‹ All categories' }));
+  const search = screen.getByRole('searchbox', { name: 'Search connectors' });
+  expect(search).toHaveAttribute('placeholder', 'Find a tool');
+  await user.type(search, 'Generic');
+  expect(screen.getByRole('heading', { name: 'Generic', level: 3 })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Slack', level: 3 })).toBeNull();
+});
+
+it('uses rule sentences with emphasis, live delivery counts and the existing fix dialog', async () => {
+  server.use(
+    http.get('/v1/routing-rules', () =>
+      HttpResponse.json({
+        rules: [
+          {
+            ...ROUTING_RULES[0],
+            destination: { ...ROUTING_RULES[0]?.destination, kind: 'channel' },
+            deliveryStats: {
+              windowDays: 7,
+              lastDeliveredAt: at,
+              counts: { delivered: 41, skipped: 3, failed: 0, held: 0 },
+              byReason: [{ status: 'skipped', reason: 'not_in_channel', count: 3 }],
+              days: [],
+            },
+          },
+        ],
+        readiness: [],
+        total: 1,
+      }),
+    ),
+  );
+  const { user } = mountAt('/settings?section=routing');
+  const sentence = await screen.findByRole('button', { name: 'Edit New issues → #support' });
+  expect(sentence).toHaveTextContent('When someone in the community');
+  expect(sentence.querySelector('strong')).toHaveTextContent('someone in the community');
+  expect(screen.getByText(/Last posted .*41 in 7 days/)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Start from a template' })).toBeInTheDocument();
+  const card = sentence.closest('.routing-phone-row') as HTMLElement;
+  await user.click(within(card).getByRole('button', { name: 'Fix' }));
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+});
+
+function serveDeliveries(extra: object[] = []) {
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, destinations: [destination] }),
+    ),
+    http.get('/v1/destinations/webhook-phone', () => HttpResponse.json(destination)),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [attempt, ...extra] })),
+    http.get('/v1/events/attempts/:id', () => HttpResponse.json(attempt)),
+    http.get('/v1/sinks', () => HttpResponse.json({ sinks: [] })),
+  );
+}
+it('opens the phone failure sheet with the recorded response, retry and edit actions', async () => {
+  serveDeliveries();
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
+  const sheet = await screen.findByRole('dialog', { name: 'Delivery attempt' });
+  expect(within(sheet).getByRole('heading', { name: 'member.updated' })).toBeInTheDocument();
+  expect(within(sheet).getByText(/To https:.*4 attempts/)).toBeInTheDocument();
+  expect(within(sheet).getByText('The endpoint refused this address.')).toBeInTheDocument();
+  expect(await within(sheet).findByRole('button', { name: 'Edit address' })).toBeInTheDocument();
+  await user.click(within(sheet).getByRole('button', { name: /Retry now/ }));
+  expect(await screen.findByRole('dialog', { name: /Send member.updated/ })).toBeInTheDocument();
+});
+
+it('deduplicates retry-all events and keeps retries behind the existing confirmation', async () => {
+  serveDeliveries([{ ...attempt, id: 'attempt-older' }]);
+  const retry = vi.fn(() => HttpResponse.json({ ok: true }));
+  server.use(http.post('/v1/events/:id/retry', retry));
+  const { user, queryClient } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Retry all' }));
+  expect(retry).not.toHaveBeenCalled();
+  const confirmation = screen.getByRole('dialog', { name: 'Retry 1 failed delivery?' });
+  serveDeliveries([
+    { ...attempt, id: 'new-failure', eventId: 'new-event', topic: 'member.created' },
+  ]);
+  await act(() => queryClient.invalidateQueries({ queryKey: ['delivery-attempts'] }));
+  await screen.findByRole('button', { name: 'Inspect member.created attempt' });
+  expect(confirmation).toHaveAccessibleName('Retry 1 failed delivery?');
+  await user.click(within(confirmation).getByRole('button', { name: 'Retry all' }));
+  await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+});
+
+it('leaves skipped and pending held events out of retry-all', async () => {
+  serveDeliveries([
+    // #545: held receipts keep status "failed" whatever their real outcome.
+    {
+      ...attempt,
+      id: 'held_skipped',
+      eventId: 'held-1',
+      status: 'failed',
+      deliveryStatus: 'skipped',
+    },
+    {
+      ...attempt,
+      id: 'held_pending',
+      eventId: 'held-2',
+      status: 'failed',
+      deliveryStatus: 'pending',
+    },
+    {
+      ...attempt,
+      id: 'held_failed',
+      eventId: 'held-3',
+      status: 'failed',
+      deliveryStatus: 'failed',
+    },
+  ]);
+  const retry = vi.fn(() => HttpResponse.json({ ok: true }));
+  server.use(http.post('/v1/events/:id/retry', retry));
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Retry all' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Retry 1 failed delivery?' });
+  await user.click(within(confirmation).getByRole('button', { name: 'Retry all' }));
+  await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+  expect(retry).toHaveBeenCalledWith(
+    expect.objectContaining({ params: expect.objectContaining({ id: attempt.eventId }) }),
+  );
+});
+
+it('does not offer retries or editing to a non-owner', async () => {
+  setAuth({ role: 'member' });
+  serveDeliveries();
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
+  const sheet = await screen.findByRole('dialog', { name: 'Delivery attempt' });
+  expect(within(sheet).queryByRole('button', { name: /Retry|Edit address/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry all' })).toBeNull();
+});

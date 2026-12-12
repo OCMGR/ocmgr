@@ -1,0 +1,2 @@
+CREATE POLICY "tool_idempotency_retention_read_bound" ON "tool_idempotency" AS RESTRICTIVE FOR SELECT TO "ocmgr_sweeper" USING (expires_at < now());--> statement-breakpoint
+CREATE POLICY "tool_idempotency_retention_delete_bound" ON "tool_idempotency" AS RESTRICTIVE FOR DELETE TO "ocmgr_sweeper" USING (expires_at < now());

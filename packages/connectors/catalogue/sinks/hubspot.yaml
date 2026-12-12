@@ -1,0 +1,341 @@
+# HubSpot contacts, upserted on a custom property (ADR 0031).
+#
+# The launch CRM sink, and the same pinned piece the inbound HubSpot connector
+# already uses — this is that connector run backwards.
+#
+# Two decisions in here are worth the sentence:
+#
+# `ocmgr_member_id` is the key, never `email`. HubSpot's own `batch/upsert`
+# accepts `email` as an `idProperty` and it is the obvious thing to reach for;
+# it is also how ocmgr would quietly merge two of somebody else's contacts on
+# our evidence, with no review queue and no undo from here. A member's primary
+# address also changes when a better observation arrives, and a key that moves
+# is not a key.
+#
+# A full name goes to `ocmgr_name`, not to `firstname`. We do not split names
+# (there is one `name` in a golden record, deliberately — see
+# `packages/core`), and writing "Ada Lovelace" into `firstname` would put it in
+# the greeting line of every mail merge that HubSpot account runs.
+id: hubspot
+version: 1
+title: HubSpot contacts
+description: >-
+  Upserts community members as HubSpot contacts, keyed on the custom property
+  ocmgr_member_id. Blanks the mapped properties on erasure and re-points the
+  losing record on a merge.
+docs: docs/sinks.md
+
+sink:
+  piece: '@activepieces/piece-hubspot'
+  version: 0.9.0
+  lockfile: pieces/hubspot.lock.json
+  kind: crm
+  merge_property: ocmgr_merged_into
+  key_property: ocmgr_member_id
+
+  # The grant must hold these. `pieces/hubspot.yaml` requests them
+  # as HubSpot *optional* scopes, so a source-only install is never asked for
+  # CRM write; `verify` names any the connection was not granted.
+  scopes:
+    - crm.objects.contacts.write
+    - crm.schemas.contacts.write
+
+  # Does the key property exist? A 404 here is what `verify` offers to fix.
+  key_property_check:
+    action: custom_api_call
+    method: GET
+    path: /crm/v3/properties/contacts/{key_property}
+    ok_status: [200]
+
+  # Create the key property and the six community properties the fields below
+  # write, in one call. HubSpot refuses a duplicate name, so re-running verify
+  # on an account that already has them is a 409 the engine reads as "present".
+  key_property_create:
+    action: custom_api_call
+    method: POST
+    path: /crm/v3/properties/contacts/batch/create
+    ok_status: [200, 201, 207]
+    body:
+      inputs:
+        - name: '{key_property}'
+          label: Datum member ID
+          groupName: contactinformation
+          type: string
+          fieldType: text
+          # HubSpot idProperty upserts require a unique value.
+          hasUniqueValue: true
+        - name: ocmgr_name
+          label: Datum display name
+          groupName: contactinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_tags
+          label: Datum tags
+          groupName: contactinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_segments
+          label: Datum segments
+          groupName: contactinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_sources
+          label: Datum sources
+          groupName: contactinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_first_seen
+          label: Datum first seen
+          groupName: contactinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_last_seen
+          label: Datum last seen
+          groupName: contactinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_activity_90d
+          label: Datum activity (90 days)
+          groupName: contactinformation
+          type: string
+          fieldType: text
+        - name: ocmgr_merged_into
+          label: Datum merged into
+          groupName: contactinformation
+          type: string
+          fieldType: text
+
+  # Every property a delivery writes, not only the key: an
+  # upsert naming a property HubSpot does not have is refused whole.
+  properties_check:
+    records: /body/results
+    action:
+      action: custom_api_call
+      method: GET
+      path: /crm/v3/properties/contacts
+      ok_status: [200]
+
+  key_property_hint: >-
+    This HubSpot account is missing contact properties this sink writes, and
+    the connected app could not create them. On the Contact object (Settings →
+    Properties → Create property) create each of these as a single-line text
+    property (type string, field type text): ocmgr_member_id with "Require
+    unique values" on, then ocmgr_name, ocmgr_tags, ocmgr_segments,
+    ocmgr_sources, ocmgr_first_seen, ocmgr_last_seen, ocmgr_activity_90d and
+    ocmgr_merged_into. The standard contact properties email, company,
+    jobtitle, city, country and website must also exist (HubSpot ships them).
+    Then run `ocmgr sink verify <sink>` again.
+
+  actions:
+    # `idProperty` plus `id` is HubSpot's upsert-by-custom-property: one call
+    # that creates the contact when the id is new and updates it when it is not,
+    # which is what makes a replayed event harmless.
+    upsert:
+      action: custom_api_call
+      method: POST
+      path: /crm/v3/objects/contacts/batch/upsert
+      ok_status: [200, 201, 207]
+      far_id: /body/results/0/id
+      body:
+        inputs:
+          - idProperty: '{key_property}'
+            id: '{key}'
+            properties: '{fields}'
+
+    # Erasure (ADR 0016). `{fields}` for a redact is every property this mapping
+    # writes, blanked — the engine builds it, so a mapping cannot forget one it
+    # added last week. The contact itself stays: deleting somebody else's CRM
+    # record is a decision for the person whose CRM it is, and the fields we put
+    # there are the whole of what we owe.
+    redact:
+      action: custom_api_call
+      method: POST
+      path: /crm/v3/objects/contacts/batch/upsert
+      ok_status: [200, 201, 207]
+      far_id: /body/results/0/id
+      body:
+        inputs:
+          - idProperty: '{key_property}'
+            id: '{key}'
+            properties: '{fields}'
+
+    # Keep the unique loser ID; the marker points to the survivor.
+    merge:
+      action: custom_api_call
+      method: POST
+      path: /crm/v3/objects/contacts/batch/upsert
+      ok_status: [200, 201, 207]
+      far_id: /body/results/0/id
+      body:
+        inputs:
+          - idProperty: '{key_property}'
+            id: '{key}'
+            properties:
+              ocmgr_member_id: '{key}'
+              ocmgr_merged_into: '{survivor}'
+
+fields:
+  - from: /member_id
+    to: ocmgr_member_id
+    when: always
+    note: The key. Sent on every upsert so a record created by hand acquires one.
+  - from: /primary_email
+    to: email
+    note: Personal data; absent unless the workspace has turned it on.
+  - from: /name
+    to: ocmgr_name
+    note: Not `firstname` — see this file's header.
+  - from: /company
+    to: company
+  - from: /title
+    to: jobtitle
+  - from: /location_city
+    to: city
+  - from: /location_country
+    to: country
+  - from: /profile_url
+    to: website
+    note: Personal data.
+  - from: /tags
+    to: ocmgr_tags
+    join: ';'
+    when: always
+    note: Always, so removing a person's last tag clears the property rather than leaving last month's.
+  - from: /segments
+    to: ocmgr_segments
+    join: ';'
+    when: always
+  - from: /sources
+    to: ocmgr_sources
+    join: ';'
+  - from: /first_seen
+    to: ocmgr_first_seen
+  - from: /last_seen
+    to: ocmgr_last_seen
+  - from: /activity_90d
+    to: ocmgr_activity_90d
+
+samples:
+  - name: a champion, with personal data allowed
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      company: Acme
+      title: Engineer
+      location_city: London
+      location_country: United Kingdom
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion, speaker]
+      segments: [Champions]
+      sources: [github, slack]
+      first_seen: '2025-02-01T09:00:00.000Z'
+      last_seen: '2026-09-01T09:00:00.000Z'
+      activity_90d: 42
+    expect:
+      properties:
+        ocmgr_merged_into: ''
+        ocmgr_member_id: 018f0000-0000-7000-8000-000000000010
+        email: ada@acme.io
+        ocmgr_name: Ada Lovelace
+        company: Acme
+        jobtitle: Engineer
+        city: London
+        country: United Kingdom
+        website: https://github.com/ada
+        ocmgr_tags: champion;speaker
+        ocmgr_segments: Champions
+        ocmgr_sources: github;slack
+        ocmgr_first_seen: '2025-02-01T09:00:00.000Z'
+        ocmgr_last_seen: '2026-09-01T09:00:00.000Z'
+        ocmgr_activity_90d: 42
+
+  - name: the same person with the personal-data gate off
+    action: upsert
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+      name: Ada Lovelace
+      company: Acme
+      primary_email: ada@acme.io
+      email_verified: true
+      profile_url: https://github.com/ada
+      tags: [champion]
+      segments: []
+    expect:
+      properties:
+        ocmgr_merged_into: ''
+        ocmgr_member_id: 018f0000-0000-7000-8000-000000000010
+        ocmgr_name: Ada Lovelace
+        company: Acme
+        ocmgr_tags: champion
+        ocmgr_segments: ''
+      absent: [email, website]
+
+  - name: somebody with nothing but an id, which is still a contact
+    action: upsert
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+      tags: []
+      segments: []
+    expect:
+      properties:
+        ocmgr_merged_into: ''
+        ocmgr_member_id: 018f0000-0000-7000-8000-000000000011
+        ocmgr_tags: ''
+        ocmgr_segments: ''
+      absent: [email, ocmgr_name, company, jobtitle, city, country, website, ocmgr_sources]
+
+  # `member.redacted` (ADR 0016). What an erasure sends is every property this
+  # mapping writes, blanked, and the key — *not* the empty object an upsert of a
+  # blank subject would send. The difference is the whole point: a `present`
+  # field is omitted from an upsert, which leaves last month's answer sitting in
+  # the CRM, and is `''` here, which clears it. The engine builds this from the
+  # field list rather than from the sample, so a field added next week is
+  # blanked without anybody remembering to come back here.
+  - name: an erasure, which leaves the contact and empties what we wrote
+    action: redact
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000010
+    expect:
+      properties:
+        ocmgr_merged_into: ''
+        ocmgr_member_id: 018f0000-0000-7000-8000-000000000010
+        email: ''
+        ocmgr_name: ''
+        company: ''
+        jobtitle: ''
+        city: ''
+        country: ''
+        website: ''
+        ocmgr_tags: ''
+        ocmgr_segments: ''
+        ocmgr_sources: ''
+        ocmgr_first_seen: ''
+        ocmgr_last_seen: ''
+        ocmgr_activity_90d: ''
+
+  # `member.merged`, at the *loser's* contact. The action names `{survivor}` and
+  # no `{fields}`, so it sends no mapped property at all — only the re-pointed
+  # `ocmgr_member_id` and the `ocmgr_merged_into` marker beside it. The
+  # survivor's own record is written by the `member.updated` next to it, which is
+  # an ordinary upsert.
+  - name: the loser of a merge, which carries no mapped field
+    action: merge
+    personal_data: true
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+      name: Ada Lovelace
+      tags: [champion]
+      segments: []
+    expect:
+      properties: {}
+      absent:
+        - email
+        - ocmgr_name
+        - ocmgr_tags

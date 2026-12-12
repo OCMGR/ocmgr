@@ -1,0 +1,357 @@
+import { randomUUID } from 'node:crypto';
+import type { Actor } from '@ocmgr/core';
+import { schema, type TenantTx } from '@ocmgr/db';
+import { createVault, lockWorkspace } from '@ocmgr/vault';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import type { z } from 'zod';
+import {
+  ROUTINE_TOPICS,
+  RoutineConfig,
+  RoutineCredentials,
+  RoutineSelection,
+} from './claude-routine.js';
+import {
+  type AttemptQuery,
+  type AttemptView,
+  DestinationConfigError,
+  type DestinationCreateInput,
+  DestinationError,
+  type DestinationPatch,
+  type DestinationView,
+  destinationPresentation,
+} from './destinations.js';
+
+const destinations = schema.routineDestinations;
+const deliveries = schema.routineDeliveries;
+/** Delivery event ids for a member sent by hand: never an outbound event id. */
+export const ROUTINE_MEMBER_EVENT_PREFIX = 'member_';
+/** …and for an organisation sent by hand. */
+export const ROUTINE_ORGANISATION_EVENT_PREFIX = 'organisation_';
+/** A delivery somebody sent by hand, whose note was never kept. */
+export const isHandSentRoutineEvent = (eventId: string) =>
+  eventId.startsWith(ROUTINE_MEMBER_EVENT_PREFIX) ||
+  eventId.startsWith(ROUTINE_ORGANISATION_EVENT_PREFIX);
+export const isRoutine = (id: string) => id.startsWith('cr_');
+export const isRoutineAttempt = (id: string) => id.startsWith('rd_');
+export const routineVault = () => createVault();
+export async function routineRow(
+  tx: TenantTx,
+  id: string,
+  options: { lockForDelivery?: boolean; lockForUpdate?: boolean } = {},
+) {
+  const query = tx.select().from(destinations).where(eq(destinations.id, id));
+  const [row] = await (options.lockForUpdate
+    ? query.for('no key update')
+    : options.lockForDelivery
+      ? query.for('share')
+      : query);
+  if (!row) throw new DestinationError(404, true);
+  return row;
+}
+export async function routineDestination(tx: TenantTx, id: string): Promise<DestinationView> {
+  const row = await routineRow(tx, id);
+  const recent = await tx
+    .select()
+    .from(deliveries)
+    .where(eq(deliveries.destinationId, id))
+    .orderBy(desc(deliveries.createdAt))
+    .limit(20);
+  const last = recent.find((d) => d.attempts > 0 && d.status !== 'skipped');
+  const [success] = await tx
+    .select({ time: deliveries.finishedAt })
+    .from(deliveries)
+    .where(and(eq(deliveries.destinationId, id), eq(deliveries.status, 'success')))
+    .orderBy(desc(deliveries.finishedAt))
+    .limit(1);
+  return destinationPresentation({
+    id,
+    type: 'claude_routine',
+    topics: row.topics,
+    filters: row.filters,
+    disabledAt: row.disabledAt?.toISOString() ?? null,
+    archivedAt: row.archivedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+    target: row.url,
+    config: { url: row.url, instructions: row.instructions },
+    recentFailures: recent.filter(
+      (d) => d.status === 'failed' || (d.status === 'pending' && d.errorCode),
+    ).length,
+    lastAttemptStatus: last ? (last.status === 'success' ? 'success' : 'failed') : null,
+    lastDeliveredAt: success?.time?.toISOString() ?? null,
+    failureReason:
+      last?.status !== 'success' ? routineFailureReason(last?.errorCode ?? null) : null,
+  });
+}
+export async function listRoutineDestinations(tx: TenantTx) {
+  const rows = await tx
+    .select({ id: destinations.id })
+    .from(destinations)
+    .orderBy(destinations.createdAt);
+  const result: DestinationView[] = [];
+  for (const row of rows) result.push(await routineDestination(tx, row.id));
+  return result;
+}
+async function audit(tx: TenantTx, actor: Actor, action: string, subjects: Record<string, string>) {
+  await tx
+    .insert(schema.auditEvents)
+    .values({ actorType: actor.type, actorId: actor.id ?? null, action, subjects });
+}
+function settings(raw: unknown) {
+  const input = raw as z.infer<typeof DestinationCreateInput>;
+  const config = RoutineConfig.safeParse(input.config);
+  const selection = RoutineSelection.safeParse({ topics: input.topics, filters: input.filters });
+  const credentials = RoutineCredentials.safeParse(input.credentials);
+  // Name the part that is wrong so callers can tell whether the URL, the
+  // token or a filter was refused.
+  if (!config.success) {
+    const url = config.error.issues.some((issue) => issue.path[0] === 'url');
+    throw new DestinationConfigError(
+      url ? 'The Fire URL is not one Claude issues.' : 'Invalid Claude routine instructions.',
+      url
+        ? 'Paste the Fire URL from the routine’s Edit → Instructions in Claude: https://api.anthropic.com/v1/claude_code/routines/trig_…/fire, with nothing after /fire.'
+        : 'Keep the instructions to 4,000 characters.',
+    );
+  }
+  if (!credentials.success)
+    throw new DestinationConfigError(
+      'The routine token is missing or malformed.',
+      'Paste the API trigger token Claude showed when you added the trigger, not a Claude API key.',
+    );
+  if (!selection.success)
+    throw new DestinationConfigError(
+      'Invalid Claude routine events or filters.',
+      'Choose native event topics, and only the filters each topic supports.',
+    );
+  return { ...selection.data, ...config.data, token: credentials.data.token };
+}
+export async function createRoutine(
+  tx: TenantTx,
+  input: z.infer<typeof DestinationCreateInput>,
+  actor: Actor,
+) {
+  const value = settings(input);
+  const id = `cr_${randomUUID()}`;
+  // Vault fence shared (or held exclusive): only excludes erasure and rotation (ADR 0053).
+  const vault = await routineVault().forWorkspace(tx);
+  await tx.insert(destinations).values({
+    id,
+    url: value.url,
+    instructions: value.instructions ?? '',
+    topics: value.topics === '*' ? ['*'] : value.topics,
+    filters: value.filters ?? {},
+    tokenEnc: vault.encrypt('routine_destinations', 'token_enc', id, Buffer.from(value.token)),
+  });
+  await audit(tx, actor, 'destination.created', { destinationId: id });
+  return { destination: await routineDestination(tx, id) };
+}
+export async function updateRoutine(
+  tx: TenantTx,
+  id: string,
+  patch: z.infer<typeof DestinationPatch>,
+  actor: Actor,
+) {
+  // Vault fence shared: only excludes erasure and rotation; the row serializes edits (ADR 0053).
+  await lockWorkspace(tx, 'shared');
+  const row = await routineRow(tx, id, { lockForUpdate: true });
+  const value = settings({
+    type: 'claude_routine',
+    topics: patch.topics ?? (row.topics.includes('*') ? '*' : row.topics),
+    filters: patch.filters ?? row.filters,
+    config: { ...{ url: row.url, instructions: row.instructions }, ...patch.config },
+    credentials: patch.credentials ?? { token: 'unchanged' },
+  });
+  // Vault fence shared (or held exclusive): only excludes erasure and rotation (ADR 0053).
+  const vault = patch.credentials ? await routineVault().forWorkspace(tx) : undefined;
+  const topics = value.topics === '*' ? ['*'] : value.topics;
+  // Only newly selected topics start at the edit. Keep the database timestamp's
+  // full precision and preserve windows for topics that remained selected.
+  const added = row.topics.includes('*')
+    ? []
+    : (topics.includes('*') ? ROUTINE_TOPICS : topics).filter(
+        (topic) => !row.topics.includes(topic),
+      );
+  await tx
+    .update(destinations)
+    .set({
+      url: value.url,
+      instructions: value.instructions ?? '',
+      topics,
+      ...(added.length
+        ? {
+            topicEnabledAt: sql`${destinations.topicEnabledAt} || (
+          select jsonb_object_agg(topic, clock_timestamp())
+          from unnest(${sql.param(added)}::text[]) as topic
+        )`,
+          }
+        : {}),
+      filters: value.filters ?? {},
+      ...(vault
+        ? {
+            tokenEnc: vault.encrypt(
+              'routine_destinations',
+              'token_enc',
+              id,
+              Buffer.from(value.token),
+            ),
+          }
+        : {}),
+    })
+    .where(eq(destinations.id, id));
+  await audit(tx, actor, 'destination.updated', { destinationId: id });
+  return routineDestination(tx, id);
+}
+export async function enableRoutine(
+  tx: TenantTx,
+  id: string,
+  enabled: boolean,
+  actor: Actor,
+  archive = false,
+) {
+  const current = await routineRow(tx, id, { lockForUpdate: true });
+  if (!enabled && current.archivedAt) return routineDestination(tx, id);
+  // Switching on (or restoring) a destination that was off starts it from now:
+  // a backlog of the events it missed would be one Claude run each.
+  const switchedOn = enabled && current.disabledAt !== null;
+  await tx
+    .update(destinations)
+    .set({
+      disabledAt: enabled ? null : new Date(),
+      archivedAt: archive ? new Date() : null,
+      ...(switchedOn ? { enabledAt: sql`clock_timestamp()` } : {}),
+    })
+    .where(eq(destinations.id, id));
+  await audit(
+    tx,
+    actor,
+    archive ? 'destination.archived' : enabled ? 'destination.enabled' : 'destination.disabled',
+    { destinationId: id },
+  );
+  return routineDestination(tx, id);
+}
+export function routineFailureReason(code: string | null) {
+  if (!code) return null;
+  if (code === 'http_401')
+    return 'Token rejected or revoked. Replace the token, then retry this failed delivery.';
+  if (code === 'http_403')
+    return 'Claude denied access. Check the token and the account or organization permissions before retrying.';
+  if (code === 'http_404')
+    return 'Routine trigger not found. Check the trigger URL and whether the routine still exists.';
+  if (code === 'http_400')
+    return 'Claude rejected the request. Check the routine settings before retrying.';
+  if (code === 'outcome_unknown')
+    return 'The worker stopped during delivery. Check Claude for a run before retrying; its outcome is unknown.';
+  if (code === 'redacted') return 'Event was erased before delivery.';
+  if (code === 'backlog_expired')
+    return 'Still queued for 24 hours outside an observed usage-cap hold: Claude accepts 30 fires an hour per routine. Narrow the topics or filters.';
+  return `Routine delivery: ${code}.`;
+}
+function attemptView(row: typeof deliveries.$inferSelect): AttemptView {
+  return {
+    id: row.id,
+    destinationId: row.destinationId,
+    eventId: row.eventId,
+    topic: null,
+    status: row.status === 'success' ? 'success' : 'failed',
+    deliveryStatus: row.status,
+    time: (row.lastAttemptAt ?? row.createdAt).toISOString(),
+    code: row.errorCode,
+    attemptNumber: row.attempts,
+    manual: row.manual,
+    ...(row.memberId ? { memberId: row.memberId } : {}),
+    ...(row.organisationId ? { organisationId: row.organisationId } : {}),
+    ...(row.sessionUrl ? { sessionUrl: row.sessionUrl } : {}),
+    reason: routineFailureReason(row.errorCode),
+    nextAttemptAt: row.status === 'pending' ? row.nextAttemptAt.toISOString() : null,
+  };
+}
+export async function routineAttempts(tx: TenantTx, query: AttemptQuery) {
+  const rows = await tx
+    .select()
+    .from(deliveries)
+    .where(
+      and(
+        query.destinationId ? eq(deliveries.destinationId, query.destinationId) : undefined,
+        query.eventId ? eq(deliveries.eventId, query.eventId) : undefined,
+        query.status ? eq(deliveries.status, query.status) : undefined,
+        query.since
+          ? sql`coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt}) >= ${query.since}::timestamptz`
+          : undefined,
+        query.cursor
+          ? sql`(coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt}), ${deliveries.id}) < (select coalesce(last_attempt_at, created_at), id from routine_deliveries where id = ${query.cursor})`
+          : undefined,
+      ),
+    )
+    .orderBy(
+      desc(sql`coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt})`),
+      desc(deliveries.id),
+    )
+    .limit(21);
+  return {
+    attempts: rows.slice(0, 20).map(attemptView),
+    ...(rows.length > 20 && rows[19] ? { nextCursor: rows[19].id } : {}),
+  };
+}
+export async function routineAttempt(tx: TenantTx, id: string, destinationId?: string) {
+  const [row] = await tx
+    .select()
+    .from(deliveries)
+    .where(
+      and(
+        eq(deliveries.id, id),
+        destinationId ? eq(deliveries.destinationId, destinationId) : undefined,
+      ),
+    );
+  if (!row) throw new DestinationError(404, true);
+  return attemptView(row);
+}
+export async function retryRoutine(tx: TenantTx, id: string, eventId: string, actor: Actor) {
+  const destination = await routineRow(tx, id);
+  // A member or organisation sent by hand carries a note that is never
+  // stored, so the sweeper could only resend half of it. Sending it again is
+  // the caller's to decide.
+  if (eventId.startsWith(ROUTINE_ORGANISATION_EVENT_PREFIX))
+    throw new DestinationConfigError(
+      'An organisation sent by hand cannot be retried from the delivery log.',
+      'Send the organisation again with send_organisation_to_agent.',
+    );
+  if (isHandSentRoutineEvent(eventId))
+    throw new DestinationConfigError(
+      'A member sent by hand cannot be retried from the delivery log.',
+      'Send the member again with send_member_to_agent.',
+    );
+  if (destination.disabledAt)
+    throw new DestinationConfigError('Destination is disabled.', 'Enable it before retrying.');
+  const [row] = await tx
+    .update(deliveries)
+    .set({ status: 'pending', nextAttemptAt: new Date(), finishedAt: null, manual: true })
+    .where(
+      and(
+        eq(deliveries.destinationId, id),
+        eq(deliveries.eventId, eventId),
+        eq(deliveries.status, 'failed'),
+      ),
+    )
+    .returning({ id: deliveries.id });
+  if (!row)
+    throw new DestinationConfigError(
+      'Only a failed routine delivery can be retried.',
+      'Successful, skipped and pending deliveries cannot be retried.',
+    );
+  await audit(tx, actor, 'destination.delivery_retried', { destinationId: id, eventId });
+  return { success: true };
+}
+export async function testRoutine(tx: TenantTx, id: string, actor: Actor) {
+  const destination = await routineRow(tx, id);
+  if (destination.disabledAt)
+    throw new DestinationConfigError(
+      'Select an enabled Claude routine destination.',
+      'Enable the destination, then send a test.',
+    );
+  const eventId = `test_${randomUUID()}`;
+  await tx.insert(schema.routineEventReceipts).values({ destinationId: id, eventId });
+  await tx
+    .insert(deliveries)
+    .values({ id: `rd_${randomUUID()}`, destinationId: id, eventId, test: true });
+  await audit(tx, actor, 'destination.test_sent', { destinationId: id, eventId });
+  return { eventId };
+}

@@ -1,0 +1,33 @@
+/* Signed-out brand surfaces only; never overrides the signed-in app theme. */
+[data-brand="datum"] {
+  --brand-ground: #fff;
+  --brand-ink: #000;
+  --brand-muted: #555;
+  --brand-rule: #d2d2d2;
+  --brand-wash: #e4e4e4;
+  --brand-accent: #ff2d8a;
+  --brand-accent-text: #b0175c;
+  --brand-menu: #d8d8d8;
+  --brand-rail-width: 240px;
+  --brand-column-width: 440px;
+  --brand-top: 56px;
+  --brand-control-height: 56px;
+  --brand-ocmgr-tile: 35px;
+  --brand-ocmgr-letter: 32px;
+  --brand-ocmgr-gap: 2px;
+  --brand-ocmgr-radius: 3px;
+  --brand-datum-tile: 72px;
+  --brand-datum-letter: 66px;
+  --brand-datum-gap: 3px;
+  --brand-datum-radius: 6px;
+}
+@media (max-width: 760px) {
+  [data-brand="datum"] {
+    --brand-ocmgr-tile: 28px;
+    --brand-ocmgr-letter: 26px;
+    --brand-datum-tile: 52px;
+    --brand-datum-letter: 48px;
+    --brand-datum-gap: 2px;
+    --brand-datum-radius: 4px;
+  }
+}

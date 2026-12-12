@@ -1,0 +1,53 @@
+{
+  "name": "@ocmgr/api",
+  "version": "0.0.0",
+  "description": "The ocmgr REST process: Hono on Node, /v1 derived from the MCP tool list, the Common Room compatibility router at /community/v1, /openapi.json and /healthz.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node ../../packages/cli/scripts/stamp-version.mjs --api-only",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/connector-generic": "workspace:*",
+    "@ocmgr/connector-catalogue": "workspace:*",
+    "@ocmgr/auth": "workspace:*",
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/connectors": "workspace:*",
+    "@ocmgr/db": "workspace:*",
+    "@ocmgr/egress": "workspace:*",
+    "@ocmgr/pieces-host": "workspace:*",
+    "@ocmgr/engine": "workspace:*",
+    "@ocmgr/events": "workspace:*",
+    "@ocmgr/mcp": "workspace:*",
+    "@hono/node-server": "2.1.6",
+    "@hono/zod-openapi": "1.6.3",
+    "@modelcontextprotocol/sdk": "1.32.0",
+    "ajv-formats": "3.0.1",
+    "drizzle-orm": "0.45.2",
+    "hono": "4.13.16",
+    "pg": "8.23.0",
+    "zod": "4.6.6",
+    "@ocmgr/connector-oauth": "workspace:*",
+    "@ocmgr/connector-github": "workspace:*",
+    "@ocmgr/connector-slack": "workspace:*",
+    "@ocmgr/connector-discord": "workspace:*",
+    "@ocmgr/telemetry": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "ajv": "8.20.0"
+  }
+}

@@ -1,0 +1,102 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import {
+  filterInstant,
+  microsecondBound,
+  postgresMicrosecondBound,
+  preciseIsoTimestamp,
+} from '../src/filter-instant.js';
+
+/**
+ * Numeric offsets may omit the colon or minutes, or touch the time with no
+ * space between them. `+01` is what Postgres prints for a timestamptz in a
+ * session one hour east of UTC; it must not be read as UTC or refused.
+ */
+const CASES: Array<[string, string | undefined]> = [
+  // Attached numeric offsets, every spelling.
+  ['2026-06-01 10:00:00+01', '2026-06-01T09:00:00.000Z'],
+  ['2026-06-01 10:00:00-07', '2026-06-01T17:00:00.000Z'],
+  ['2026-06-01 10:00:00-0700', '2026-06-01T17:00:00.000Z'],
+  ['2026-06-01 10:00:00-07:00', '2026-06-01T17:00:00.000Z'],
+  ['2026-06-01T10:00:00+0100', '2026-06-01T09:00:00.000Z'],
+  ['2026-06-01T10:00:00+01', '2026-06-01T09:00:00.000Z'],
+  ['2026-06-01T10:00:00.000+0000', '2026-06-01T10:00:00.000Z'],
+  ['2026-06-01T10:00:00.123456+0100', '2026-06-01T09:00:00.123456Z'],
+  ['+002026-06-01T10:00:00.123456+0100', '2026-06-01T09:00:00.123456Z'],
+  ['+010000-06-01T10:00:00.123456Z', '+010000-06-01T10:00:00.123456Z'],
+  ['2026-06-01T24:00:00.000000Z', '2026-06-02T00:00:00.000000Z'],
+  ['2026-06-01T24:00:00.000001Z', undefined],
+  ['2026/06/01 10:00:00+0100', '2026-06-01T09:00:00.000Z'],
+  ['2026/06/01 10:00:00+01', '2026-06-01T09:00:00.000Z'],
+  ['June 1, 2026 10:00+0100', '2026-06-01T09:00:00.000Z'],
+  ['June 1, 2026 10:00 -0700', '2026-06-01T17:00:00.000Z'],
+  ['6/1/2026 10:00:00-07:00', '2026-06-01T17:00:00.000Z'],
+  // Zone-less: UTC on every host.
+  ['2026-06-01', '2026-06-01T00:00:00.000Z'],
+  ['2026-06-01T10:00', '2026-06-01T10:00:00.000Z'],
+  ['2026-06-01 10:00:00', '2026-06-01T10:00:00.000Z'],
+  ['June 1, 2026', '2026-06-01T00:00:00.000Z'],
+  ['2026/06/01 10:00', '2026-06-01T10:00:00.000Z'],
+  ['6/1/2026', '2026-06-01T00:00:00.000Z'],
+  // Named zones keep their zone.
+  ['2026-06-01T10:00:00Z', '2026-06-01T10:00:00.000Z'],
+  ['June 1, 2026 10:00 GMT+0100', '2026-06-01T09:00:00.000Z'],
+  ['June 1, 2026 10:00 PDT', '2026-06-01T17:00:00.000Z'],
+  ['Mon, 01 Jun 2026 00:00:00 GMT', '2026-06-01T00:00:00.000Z'],
+  // Days that do not exist are still refused.
+  ['2026-02-30', undefined],
+  ['2026-02-30T10:00:00+0100', undefined],
+  ['+002026-02-30T10:00:00Z', undefined],
+  ['-000000-02-28', undefined],
+  ['Feb 30 2026 10:00+0100', undefined],
+];
+
+const ZONES = ['UTC', 'Europe/London', 'America/Los_Angeles'];
+it('keeps UTC ISO outputs while binding expanded and BC years in PostgreSQL notation', () => {
+  const last = '9999-12-31T23:59:59.9999991Z';
+  expect(microsecondBound(last, 'ceil')).toBe('+010000-01-01T00:00:00.000Z');
+  expect(postgresMicrosecondBound(last, 'ceil')).toBe('10000-01-01T00:00:00.000Z');
+  expect(postgresMicrosecondBound('0000-12-31T23:59:59.9999991Z', 'ceil')).toBe(
+    '0001-01-01T00:00:00.000Z',
+  );
+  expect(postgresMicrosecondBound('0000-12-31T23:59:59.9999991Z', 'floor')).toBe(
+    '0001-12-31T23:59:59.999999Z BC',
+  );
+  expect(postgresMicrosecondBound('-004713-11-24T00:00:00.000Z', 'floor')).toBe(
+    '4714-11-24T00:00:00.000Z BC',
+  );
+  expect(postgresMicrosecondBound('-004714-01-01T00:00:00.000Z', 'floor')).toBe('-infinity');
+  expect(postgresMicrosecondBound('-004714-01-01T00:00:00.000Z', 'ceil')).toBe(
+    '4714-11-24T00:00:00Z BC',
+  );
+});
+const original = process.env.TZ;
+afterAll(() => {
+  if (original === undefined) delete process.env.TZ;
+  else process.env.TZ = original;
+});
+
+describe.each(ZONES)('filterInstant under TZ=%s', (zone) => {
+  it('retains the ingest parser’s local instant and legacy forms while restoring source fractions', () => {
+    process.env.TZ = zone;
+    const source = '2026-06-01T10:00:00.123456';
+    const local = new Date(source).toISOString();
+    expect(preciseIsoTimestamp(source, local)).toBe(local.replace('.123Z', '.123456Z'));
+    const legacy = 'June 1, 2026 10:00';
+    expect(preciseIsoTimestamp(legacy, new Date(legacy).toISOString())).toBe(
+      new Date(legacy).toISOString(),
+    );
+    expect(preciseIsoTimestamp('2026-06-01 10:00:00.123456+01')).toBe(
+      '2026-06-01T09:00:00.123456Z',
+    );
+    // Zero padding past the millisecond is not precision.
+    expect(preciseIsoTimestamp('2026-09-20T09:00:00.000000Z', '2026-09-20T09:00:00.000Z')).toBe(
+      '2026-09-20T09:00:00.000Z',
+    );
+    expect(preciseIsoTimestamp('2026-06-01 10:00:00.1234+00')).toBe('2026-06-01T10:00:00.1234Z');
+    expect(preciseIsoTimestamp('2026-06-01T10:00:00.123400Z')).toBe('2026-06-01T10:00:00.1234Z');
+  });
+  it.each(CASES)('%s', (value, expected) => {
+    process.env.TZ = zone;
+    expect(filterInstant(value)?.text).toBe(expected);
+  });
+});

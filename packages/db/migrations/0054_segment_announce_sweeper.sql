@@ -1,0 +1,19 @@
+-- The fifth column the sweep reads, and the one migration 0053 left it unable
+-- to see (CF-gftyfmfp, ADR 0025).
+--
+-- Clearing a filter on a large segment closes every row it opened inline and
+-- writes `segments.announce_left_at`, and `segment.refresh` announces the
+-- departures from that mark. `staleSegments` — the *tenant* half — matches it,
+-- so a self-host stack finds the work. The cross-tenant half,
+-- `workspacesWithStaleSegments`, could not: the mark sits on a segment whose
+-- `evaluated_at` was just stamped, so the workspace holding it looks freshly
+-- walked to `ocmgr_sweeper` and the announcement waits for something else in
+-- that workspace to go stale. On a hosted instance that is a departure nobody
+-- is told about until the segment ages an hour past its own clearing.
+--
+-- One column, added to the four migration 0049 granted, for the same reason and
+-- with the same care: `announce_left_at` is a timestamp, and a timestamp says
+-- when a clearing happened and nothing about what the segment asks for.
+-- `definition`, `name` and `description` stay out of the sweeper's reach, and
+-- `packages/db/test/migrations.test.ts` asserts both halves of that.
+GRANT SELECT ("announce_left_at") ON "segments" TO ocmgr_sweeper;

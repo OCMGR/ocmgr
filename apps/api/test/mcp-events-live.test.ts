@@ -1,0 +1,519 @@
+/** Opt in: OCMGR_MCP_EVENTS_LIVE=1. Real Outpost 1.9 and a disposable TLS receiver.
+ * Only the test receiver bypasses public DNS validation; production always denies private IPs.
+ */
+import { execFileSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer, request as httpsRequest, type Server } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { configureEgress, matchIdentities } from '@ocmgr/engine';
+import {
+  createOutpostClient,
+  type EventsClient,
+  mcpTenantId,
+  publishEvent,
+  publishMcpEvent,
+  recordEvent,
+  recordEventsDeliverySince,
+  withEventActor,
+} from '@ocmgr/events';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Webhook } from '../../../packages/events/node_modules/standardwebhooks/dist/index.js';
+import { type ApiHarness, apiHarness } from './harness.js';
+import { liveStack, NEW_OUTPOST, waitFor } from './outpost-live-stack.js';
+
+const receiver = vi.hoisted(() => ({ url: '', ca: Buffer.alloc(0) }));
+vi.mock('@ocmgr/egress', async (original) => {
+  const real = await original<typeof import('@ocmgr/egress')>();
+  return {
+    ...real,
+    assertPublicDestination: (url: string | URL, ...args: unknown[]) =>
+      String(url) === receiver.url
+        ? Promise.resolve()
+        : real.assertPublicDestination(url, args[0] as 'deny'),
+  };
+});
+vi.mock('../../../packages/events/src/mcp-callback.js', async (original) => {
+  const real = await original<typeof import('../../../packages/events/src/mcp-callback.js')>();
+  return {
+    ...real,
+    verifyMcpCallback: real.createCallbackVerifier({
+      validate: async (url) => {
+        if (url.href !== receiver.url) throw new Error('Unexpected receiver');
+      },
+      fetch: async (url, init) =>
+        new Promise<Response>((resolve, reject) => {
+          const local = new URL(String(url));
+          local.hostname = '127.0.0.1';
+          const req = httpsRequest(
+            local,
+            {
+              method: init?.method,
+              headers: init?.headers as Record<string, string>,
+              ca: receiver.ca,
+              servername: 'host.docker.internal',
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on('data', (c) => chunks.push(c));
+              res.on('end', () =>
+                resolve(new Response(Buffer.concat(chunks), { status: res.statusCode ?? 500 })),
+              );
+            },
+          );
+          req.on('error', reject);
+          req.end(String(init?.body));
+        }),
+    }),
+  };
+});
+
+describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
+  'MCP Events through real Outpost 1.9',
+  () => {
+    let h: ApiHarness;
+    let stack: ReturnType<typeof liveStack>;
+    let client: EventsClient;
+    let server: Server;
+    let dir: string;
+    const secret = `whsec_${randomBytes(32).toString('base64')}`;
+    const received: { path: string; body: string; headers: Record<string, string> }[] = [];
+    let verified = 0;
+    let callbackDown = false;
+    const rpc = async (method: string, params: unknown) => {
+      const response = await h.request(`/mcp/${h.workspaceId}`, {
+        method: 'POST',
+        token: h.readToken,
+        headers: {
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      expect(response.status).toBe(200);
+      return response.json() as Promise<{
+        result: { id: string; cursor: string };
+        error?: { code: number };
+      }>;
+    };
+    beforeAll(async () => {
+      configureEgress('allow');
+      dir = mkdtempSync(join(tmpdir(), 'ocmgr-mcp-receiver-'));
+      execFileSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-keyout',
+          join(dir, 'key.pem'),
+          '-out',
+          join(dir, 'cert.pem'),
+          '-days',
+          '1',
+          '-subj',
+          '/CN=host.docker.internal',
+          '-addext',
+          'subjectAltName=DNS:host.docker.internal',
+        ],
+        { stdio: 'ignore' },
+      );
+      receiver.ca = readFileSync(join(dir, 'cert.pem'));
+      server = createServer(
+        { key: readFileSync(join(dir, 'key.pem')), cert: receiver.ca },
+        async (req, res) => {
+          let body = '';
+          for await (const chunk of req) body += chunk;
+          const headers = req.headers as Record<string, string>;
+          const data = JSON.parse(body);
+          if (data.type === 'verification') {
+            new Webhook(secret).verify(body, headers);
+            verified++;
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify({ challenge: data.challenge }));
+          } else {
+            received.push({ path: req.url ?? '', body, headers });
+            if (callbackDown && req.url === '/agent') res.statusCode = 503;
+            res.end('ok');
+          }
+        },
+      );
+      await new Promise<void>((resolve) => server.listen(0, '0.0.0.0', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No receiver port');
+      receiver.url = `https://host.docker.internal:${address.port}/agent`;
+      stack = liveStack();
+      h = await apiHarness({ eventsClient: () => client });
+      await h.t.db.tenant(h.workspaceId, (tx) => recordEventsDeliverySince(tx));
+      await stack.prepare(h.t);
+      stack.env.SSL_CERT_FILE = '/receiver-ca.pem';
+      stack.env.MAX_DESTINATIONS_PER_TENANT = '2';
+      stack.migrate(NEW_OUTPOST);
+      await stack.serve('allow', '', NEW_OUTPOST, [
+        '-v',
+        `${join(dir, 'cert.pem')}:/receiver-ca.pem:ro`,
+      ]);
+      client = createOutpostClient({ url: stack.url, apiKey: stack.apiKey });
+      // Only this disposable test admits a TLS loopback receiver. Production's
+      // deny-mode subscribe gate is exercised by mcp-review.test.ts.
+      client.assertMcpDelivery = async () => {};
+    }, 180_000);
+    afterAll(async () => {
+      stack?.close();
+      await h?.close();
+      if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (dir) rmSync(dir, { recursive: true, force: true });
+      configureEgress('allow');
+    });
+    it('verifies, filters and signs the MCP envelope while preserving native wildcard payloads', async () => {
+      const admin = await client.createDestination(h.workspaceId, {
+        type: 'webhook',
+        topics: '*',
+        config: { url: receiver.url.replace('/agent', '/admin') },
+      });
+      const earlierPortal = await client.portalUrl(h.workspaceId);
+      const subscribed = await rpc('events/subscribe', {
+        name: 'member.created',
+        arguments: { source: 'generic' },
+        delivery: { mode: 'webhook', url: receiver.url, secret },
+      });
+      expect(subscribed.error).toBeUndefined();
+      expect(subscribed.result?.id).toMatch(/^sub_/);
+      expect(verified).toBe(1);
+      await expect(client.portalUrl(h.workspaceId)).resolves.toEqual(expect.any(String));
+      const token = new URL(earlierPortal).searchParams.get('token');
+      const { schema: tables } = await import('@ocmgr/db');
+      const [stored] = await h.t.db.tenant(h.workspaceId, (tx) =>
+        tx.select().from(tables.mcpSubscriptions),
+      );
+      if (!stored) throw new Error('Missing principal binding');
+      const principalTenant = mcpTenantId(h.workspaceId, stored.principal);
+      // A workspace token issued before creation cannot read the agent at
+      // either the workspace path or the actual principal-tenant path.
+      for (const tenant of [h.workspaceId, principalTenant]) {
+        const reachable = await fetch(
+          `${stack.url}/api/v1/tenants/${tenant}/destinations/${subscribed.result.id}`,
+          { headers: { authorization: `Bearer ${token}` } },
+        );
+        expect([401, 403, 404]).toContain(reachable.status);
+        await reachable.arrayBuffer();
+      }
+      expect((await client.destination(h.workspaceId, admin.destination.id)).topics).toEqual(['*']);
+      const wrong = await rpc('events/subscribe', {
+        name: 'member.created',
+        arguments: { source: 'github' },
+        delivery: { mode: 'webhook', url: receiver.url, secret },
+      });
+      expect(wrong.result?.id).toMatch(/^sub_/);
+      const capped = await rpc('events/subscribe', {
+        name: 'member.created',
+        arguments: { source: 'slack' },
+        delivery: { mode: 'webhook', url: receiver.url, secret },
+      });
+      expect(capped.error).toMatchObject({ code: -32013 });
+      const pushed = await h.request('/community/v1/source/9101/user', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: 'mcp-live-person',
+          fullName: 'Live Member',
+          email: 'private@example.com',
+        }),
+      });
+      expect(pushed.status).toBeLessThan(300);
+      const events = await h.json<{
+        events: { id: string; topic: string; payload: Record<string, unknown> }[];
+      }>('/v1/events');
+      const event = events.events.find((e) => e.topic === 'member.created');
+      if (!event) throw new Error('Push produced no member event');
+      const original = event;
+      const published = await h.request('/v1/events/publish', {
+        method: 'POST',
+        token: h.adminToken,
+        body: JSON.stringify({ event_id: event.id }),
+      });
+      expect(published.status).toBe(200);
+      expect(await published.json()).toMatchObject({ published: 1 });
+      await waitFor(async () =>
+        received.some((r) => r.path === '/admin' && JSON.parse(r.body).event_id === event.id),
+      );
+      await publishMcpEvent(
+        (fn) => h.t.db.tenant(h.workspaceId, fn),
+        h.workspaceId,
+        event.id,
+        stored.principal,
+        client,
+        'https://ocmgr.test',
+      );
+      expect(received.filter((r) => r.path === '/agent')).toHaveLength(0);
+      await h.t.db.tenant(h.workspaceId, async (tx) => {
+        const identities = await tx
+          .select({ id: tables.identities.id })
+          .from(tables.identities)
+          .where(eq(tables.identities.memberId, String(event.payload.member_id)));
+        expect(identities).toHaveLength(1);
+        await matchIdentities(
+          tx,
+          identities.map((i) => i.id),
+        );
+      });
+      await publishMcpEvent(
+        (fn) => h.t.db.tenant(h.workspaceId, fn),
+        h.workspaceId,
+        event.id,
+        stored.principal,
+        client,
+        'https://ocmgr.test',
+      );
+      await waitFor(
+        async () =>
+          received.some((r) => r.path === '/agent') &&
+          received.some((r) => r.path === '/admin' && JSON.parse(r.body).event_id === event.id),
+      );
+      const agent = received.filter((r) => r.path === '/agent');
+      expect(agent).toHaveLength(1);
+      const delivery = agent[0];
+      if (!delivery) throw new Error('Missing agent delivery');
+      new Webhook(secret).verify(delivery.body, delivery.headers);
+      const envelope = JSON.parse(delivery.body);
+      expect(envelope).toMatchObject({
+        eventId: `mcp.${h.workspaceId}.${event.id}.${principalTenant}.${subscribed.result.id}`,
+        name: 'member.created',
+        cursor: expect.any(String),
+        data: { workspace_id: h.workspaceId },
+      });
+      expect(delivery.headers['webhook-id']).toBe(envelope.eventId);
+      expect(delivery.headers['x-mcp-subscription-id']).toBe(subscribed.result.id);
+      expect(delivery.body).not.toContain('private@example.com');
+      const native = received.find(
+        (r) => r.path === '/admin' && JSON.parse(r.body).event_id === event.id,
+      );
+      if (!native) throw new Error('Missing native delivery');
+      expect(JSON.parse(native.body)).toEqual(original.payload);
+      new Webhook(admin.signingSecret ?? '').verify(native.body, native.headers);
+      expect(
+        received.filter((r) => r.path === '/admin').every((r) => !JSON.parse(r.body).eventId),
+      ).toBe(true);
+      expect((await client.destinations(h.workspaceId)).map((d) => d.id)).toEqual([
+        admin.destination.id,
+      ]);
+      await expect(
+        client.updateDestination(h.workspaceId, subscribed.result.id, { topics: '*' }),
+      ).rejects.toThrow();
+      const run = <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) =>
+        h.t.db.tenant(h.workspaceId, fn);
+      const { schema } = await import('@ocmgr/db');
+      const [subscription] = await run((tx) => tx.select().from(schema.mcpSubscriptions));
+      if (!subscription) throw new Error('No subscription');
+      const own = await withEventActor(
+        { type: 'api', id: subscription.principal.slice('api:'.length) },
+        () =>
+          run((tx) =>
+            recordEvent(tx, {
+              topic: 'member.created',
+              data: { member_id: randomUUID(), sources: ['generic'] },
+            }),
+          ),
+      );
+      await publishEvent(run, h.workspaceId, own.id, client, { publicUrl: 'https://ocmgr.test' });
+      await publishMcpEvent(
+        run,
+        h.workspaceId,
+        own.id,
+        stored.principal,
+        client,
+        'https://ocmgr.test',
+      );
+      await waitFor(async () =>
+        received.some((r) => r.path === '/admin' && JSON.parse(r.body).event_id === own.id),
+      );
+      expect(
+        received.some((r) => r.path === '/agent' && JSON.parse(r.body).eventId.includes(own.id)),
+      ).toBe(false);
+      await rpc('events/unsubscribe', {
+        name: 'member.created',
+        arguments: { source: 'generic' },
+        delivery: { mode: 'webhook', url: receiver.url },
+      });
+      const missed = await run((tx) =>
+        recordEvent(tx, {
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['generic'] },
+        }),
+      );
+      await publishEvent(run, h.workspaceId, missed.id, client, {
+        publicUrl: 'https://ocmgr.test',
+      });
+      await waitFor(async () =>
+        received.some((r) => r.path === '/admin' && JSON.parse(r.body).event_id === missed.id),
+      );
+      // Count native deliveries only. The wildcard destination also receives each
+      // event's `.commonroom` companion, which can land after this snapshot
+      // without any replay reaching the native destination.
+      const nativeDeliveries = () =>
+        received.filter((r) => r.path === '/admin' && JSON.parse(r.body).event_id !== undefined);
+      const nativeCount = nativeDeliveries().length;
+      const resumed = await rpc('events/subscribe', {
+        name: 'member.created',
+        arguments: { source: 'generic' },
+        delivery: { mode: 'webhook', url: receiver.url, secret },
+        cursor: subscribed.result.cursor,
+      });
+      expect(resumed.error).toBeUndefined();
+      await waitFor(async () =>
+        received.some((r) => r.path === '/agent' && JSON.parse(r.body).eventId.includes(missed.id)),
+      );
+      expect(nativeDeliveries()).toHaveLength(nativeCount);
+      const replayed = received.find(
+        (r) => r.path === '/agent' && JSON.parse(r.body).eventId.includes(missed.id),
+      );
+      if (!replayed) throw new Error('Missing replay');
+      new Webhook(secret).verify(replayed.body, replayed.headers);
+      expect(replayed.headers['x-mcp-subscription-id']).toBe(resumed.result.id);
+    }, 120_000);
+    it('delivers to two authorized destinations and retries live failures under the same webhook IDs', async () => {
+      for (const source of ['generic', 'github'])
+        await rpc('events/unsubscribe', {
+          name: 'member.created',
+          arguments: { source },
+          delivery: { mode: 'webhook', url: receiver.url },
+        });
+      const inputs = [{}, { skip_self: false }].map((args) => ({
+        name: 'member.updated',
+        arguments: args,
+        delivery: { mode: 'webhook', url: receiver.url, secret },
+      }));
+      const subs = [];
+      for (const input of inputs) {
+        const result = await rpc('events/subscribe', input);
+        expect(result.error).toBeUndefined();
+        subs.push(result.result);
+      }
+      const { schema } = await import('@ocmgr/db');
+      const run = <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) =>
+        h.t.db.tenant(h.workspaceId, fn);
+      const [stored] = await run((tx) => tx.select().from(schema.mcpSubscriptions));
+      if (!stored) throw new Error('Missing subscription');
+      const tenant = mcpTenantId(h.workspaceId, stored.principal);
+      expect(tenant).toMatch(/^mcp_[a-f0-9]{64}$/);
+      const event = await run((tx) =>
+        recordEvent(tx, {
+          topic: 'member.updated',
+          data: { member_id: randomUUID(), changed: ['profile'] },
+        }),
+      );
+      callbackDown = true;
+      await publishEvent(run, h.workspaceId, event.id, client);
+      await publishMcpEvent(
+        run,
+        h.workspaceId,
+        event.id,
+        stored.principal,
+        client,
+        'https://ocmgr.test',
+      );
+      const deliveries = () =>
+        received.filter(
+          (r) => r.path === '/agent' && JSON.parse(r.body).eventId.includes(event.id),
+        );
+      await waitFor(async () => {
+        const page = await client.attempts(tenant, { status: 'failed' });
+        return (
+          new Set(
+            page.attempts.filter((a) => a.eventId.includes(event.id)).map((a) => a.destinationId),
+          ).size === 2
+        );
+      });
+      expect(new Set(deliveries().map((r) => r.headers['x-mcp-subscription-id'])).size).toBe(2);
+      const liveIds = new Set(deliveries().map((r) => r.headers['webhook-id']));
+      expect(liveIds.size).toBe(2);
+      callbackDown = false;
+      for (let i = 0; i < inputs.length; i++) {
+        const result = await rpc('events/subscribe', { ...inputs[i], cursor: subs[i]?.cursor });
+        expect(result.error).toBeUndefined();
+      }
+      await waitFor(async () => {
+        const page = await client.attempts(tenant, { status: 'success' });
+        return (
+          new Set(
+            page.attempts.filter((a) => a.eventId.includes(event.id)).map((a) => a.destinationId),
+          ).size === 2
+        );
+      });
+      expect(new Set(deliveries().map((r) => r.headers['webhook-id']))).toEqual(liveIds);
+      for (const delivery of deliveries()) {
+        new Webhook(secret).verify(delivery.body, delivery.headers);
+        expect(JSON.parse(delivery.body).eventId).toBe(delivery.headers['webhook-id']);
+      }
+    }, 120_000);
+    it('delivers filtered tag and organisation-set triggers with once-per-member admission', async () => {
+      for (const args of [{}, { skip_self: false }])
+        await rpc('events/unsubscribe', {
+          name: 'member.updated',
+          arguments: args,
+          delivery: { mode: 'webhook', url: receiver.url },
+        });
+      const tagId = randomUUID();
+      const setId = randomUUID();
+      const subscribed: string[] = [];
+      for (const input of [
+        { name: 'member.tagged', arguments: { tag_id: tagId, once_per_member: true } },
+        { name: 'organisation_set.entered', arguments: { organisation_set_id: setId } },
+      ]) {
+        const result = await rpc('events/subscribe', {
+          ...input,
+          delivery: { mode: 'webhook', url: receiver.url, secret },
+        });
+        expect(result.error).toBeUndefined();
+        subscribed.push(result.result.id);
+      }
+      const { schema } = await import('@ocmgr/db');
+      const run = <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) =>
+        h.t.db.tenant(h.workspaceId, fn);
+      const [member] = await run((tx) => tx.select().from(schema.identities).limit(1));
+      const [stored] = await run((tx) => tx.select().from(schema.mcpSubscriptions));
+      if (!member || !stored) throw new Error('Missing test member or subscription');
+      const inputs = [
+        { topic: 'member.tagged', data: { member_id: member.memberId, tag_id: randomUUID() } },
+        { topic: 'member.tagged', data: { member_id: member.memberId, tag_id: tagId } },
+        { topic: 'member.tagged', data: { member_id: member.memberId, tag_id: tagId } },
+        {
+          topic: 'organisation_set.entered',
+          data: { organisation_set_id: setId, organisation_id: randomUUID() },
+        },
+      ];
+      const events = [];
+      for (const input of inputs) {
+        const event = await run((tx) => recordEvent(tx, input));
+        events.push(event);
+        await publishEvent(run, h.workspaceId, event.id, client);
+        await publishMcpEvent(
+          run,
+          h.workspaceId,
+          event.id,
+          stored.principal,
+          client,
+          'https://ocmgr.test',
+        );
+      }
+      const deliveries = () =>
+        received.filter(
+          (r) =>
+            r.path === '/agent' && subscribed.includes(r.headers['x-mcp-subscription-id'] ?? ''),
+        );
+      await waitFor(async () => deliveries().length >= 2);
+      expect(deliveries()).toHaveLength(2);
+      for (const delivery of deliveries()) {
+        new Webhook(secret).verify(delivery.body, delivery.headers);
+        const id = JSON.parse(delivery.body).eventId;
+        expect(
+          [events[1]?.id, events[3]?.id].some((eventId) => eventId && id.includes(eventId)),
+        ).toBe(true);
+      }
+      expect(await run((tx) => tx.select().from(schema.mcpSubscriptionMembers))).toHaveLength(1);
+    }, 120_000);
+  },
+);

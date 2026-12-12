@@ -1,0 +1,92 @@
+[
+  {
+    "sha": "aaa111",
+    "html_url": "https://github.com/acme/widgets/commit/aaa111",
+    "author": {
+      "id": 1001,
+      "login": "alice",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1001?v=4",
+      "html_url": "https://github.com/alice",
+      "type": "User"
+    },
+    "commit": {
+      "author": {
+        "name": "Alice Example",
+        "email": "alice@acme.io",
+        "date": "2026-01-02T10:00:00Z"
+      }
+    }
+  },
+  {
+    "sha": "bbb222",
+    "html_url": "https://github.com/acme/widgets/commit/bbb222",
+    "author": {
+      "id": 1002,
+      "login": "bob",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1002?v=4",
+      "html_url": "https://github.com/bob",
+      "type": "User"
+    },
+    "commit": {
+      "author": {
+        "name": "Bob Builder",
+        "email": "1002+bob@users.noreply.github.com",
+        "date": "2026-01-03T10:00:00Z"
+      }
+    }
+  },
+  {
+    "sha": "ccc333",
+    "html_url": "https://github.com/acme/widgets/commit/ccc333",
+    "author": null,
+    "commit": {
+      "author": {
+        "name": "Dan Unknown",
+        "email": "dan@unknown.dev",
+        "date": "2026-01-04T10:00:00Z"
+      }
+    }
+  },
+  {
+    "sha": "ddd444",
+    "html_url": "https://github.com/acme/widgets/commit/ddd444",
+    "author": null,
+    "commit": {
+      "author": {
+        "name": "Erin Resolved",
+        "email": "1005+erin@users.noreply.github.com",
+        "date": "2026-01-05T10:00:00Z"
+      }
+    }
+  },
+  {
+    "sha": "eee555",
+    "html_url": "https://github.com/acme/widgets/commit/eee555",
+    "author": null,
+    "commit": {
+      "author": {
+        "name": "Frank Former",
+        "email": "2006+frank@users.noreply.github.com",
+        "date": "2026-01-06T10:00:00Z"
+      }
+    }
+  },
+  {
+    "sha": "fff666",
+    "html_url": "https://github.com/acme/widgets/commit/fff666",
+    "author": {
+      "id": 49699333,
+      "login": "dependabot[bot]",
+      "avatar_url": "https://avatars.githubusercontent.com/in/29110?v=4",
+      "html_url": "https://github.com/apps/dependabot",
+      "type": "Bot"
+    },
+    "commit": {
+      "author": {
+        "name": "dependabot[bot]",
+        "email": "49699333+dependabot[bot]@users.noreply.github.com",
+        "date": "2026-01-07T10:00:00Z"
+      }
+    }
+  }
+]

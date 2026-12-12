@@ -1,0 +1,11 @@
+{
+  "U2BOB": {
+    "real_name": "Bob Builder",
+    "display_name": "bobb",
+    "email": "bob@builder.dev",
+    "fields": {
+      "Xf0101": { "value": "torvalds", "alt": "", "label": "GitHub" },
+      "Xf0102": { "value": "https://bob.example.com", "alt": "", "label": "Website" }
+    }
+  }
+}

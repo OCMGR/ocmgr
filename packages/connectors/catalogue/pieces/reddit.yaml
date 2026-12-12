@@ -1,0 +1,378 @@
+{
+  "format": "json",
+  "version": 1,
+  "source_kind": "generic",
+  "docs": "docs/pieces.md",
+  "id": "reddit",
+  "title": "Reddit subreddit posts and comments",
+  "piece": {
+    "name": "@activepieces/piece-reddit",
+    "version": "0.2.1",
+    "integrity": "sha512-vJ1rh5fpL9S/ktBF07NQXQ67EK61obFhHFGE67V9Yfq8wFbK3MlPqA+MHHvwkQmCehpu+aWtMPuBMnWXyv4v5w==",
+    "lockfile": "pieces/reddit.lock.json",
+    "framework": "0.32.0",
+    "licence_override": {
+      "licence": "MIT",
+      "reason": "Published bundles omit the licence field. Reviewed upstream Activepieces LICENSE: packages/pieces are MIT; enterprise exclusions cover only packages/ee and server/api/src/app/ee. https://github.com/activepieces/activepieces/blob/main/LICENSE"
+    },
+    "auth_type": "OAUTH2",
+    "setup": {
+      "auth": {
+        "kind": "oauth2",
+        "authorizeUrl": "https://www.reddit.com/api/v1/authorize",
+        "tokenUrl": "https://www.reddit.com/api/v1/access_token",
+        "scopes": [
+          "identity",
+          "read"
+        ],
+        "pkce": "none",
+        "tokenAuth": "basic",
+        "refresh": "standard",
+        "extraAuthorizeParams": {
+          "duration": "permanent"
+        }
+      },
+      "inputs": [
+        {
+          "name": "subreddit",
+          "kind": "string",
+          "required": true,
+          "label": "Subreddit name without r/"
+        }
+      ],
+      "humanSteps": [],
+      "verify": {
+        "description": "Run the pinned piece in isolation and make one read request without importing data."
+      }
+    },
+    "props": {
+      "subreddit": {
+        "pattern": "^[A-Za-z0-9_]{2,21}$"
+      }
+    },
+    "backfill": [
+      {
+        "action": "custom_api_call",
+        "props": {
+          "method": "GET",
+          "url": {
+            "url": "/r/{subreddit}/new"
+          },
+          "headers": {},
+          "queryParams": {
+            "limit": 100,
+            "raw_json": 1
+          },
+          "body_type": "none",
+          "failsafe": false,
+          "timeout": 60,
+          "followRedirects": false
+        },
+        "stream": "posts",
+        "records": "/body/data/children",
+        "page": {
+          "cursor_from": "/body/data/after",
+          "cursor_prop": "after",
+          "mode": "value"
+        },
+        "walk": "reddit-comment-trees"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "new-posts",
+        "kind": "recipe-poll",
+        "stream": "posts",
+        "recipe": {
+          "action": "custom_api_call",
+          "props": {
+            "method": "GET",
+            "url": {
+              "url": "/r/{subreddit}/new"
+            },
+            "headers": {},
+            "queryParams": {
+              "limit": 100,
+              "raw_json": 1
+            },
+            "body_type": "none",
+            "failsafe": false,
+            "timeout": 60,
+            "followRedirects": false
+          },
+          "stream": "posts",
+          "records": "/body/data/children",
+          "page": {
+            "cursor_from": "/body/data/after",
+            "cursor_prop": "after",
+            "mode": "value"
+          }
+        },
+        "cadence_minutes": 15
+      },
+      {
+        "name": "new-comments",
+        "kind": "recipe-poll",
+        "stream": "comments",
+        "recipe": {
+          "action": "custom_api_call",
+          "props": {
+            "method": "GET",
+            "url": {
+              "url": "/r/{subreddit}/comments"
+            },
+            "headers": {},
+            "queryParams": {
+              "limit": 100,
+              "raw_json": 1
+            },
+            "body_type": "none",
+            "failsafe": false,
+            "timeout": 60,
+            "followRedirects": false
+          },
+          "stream": "comments",
+          "records": "/body/data/children",
+          "page": {
+            "cursor_from": "/body/data/after",
+            "cursor_prop": "after",
+            "mode": "value"
+          }
+        },
+        "cadence_minutes": 15
+      }
+    ]
+  },
+  "streams": {
+    "posts": {
+      "records": "",
+      "kind": "activity",
+      "body_pointer": "/data/selftext",
+      "exclude_records": [
+        {
+          "pointer": "/data/author",
+          "equals": "[deleted]"
+        },
+        {
+          "pointer": "/data/author",
+          "equals": "AutoModerator"
+        }
+      ],
+      "external_id": {
+        "from": [
+          "author"
+        ],
+        "fallback": "drop"
+      },
+      "actor_from": [
+        "author"
+      ],
+      "activity_id": "id",
+      "occurred_at": "time",
+      "activity_type_default": "post",
+      "columns": {
+        "id": {
+          "aliases": [
+            "name"
+          ],
+          "pointer": "/data/name",
+          "skip": true
+        },
+        "author": {
+          "aliases": [
+            "author"
+          ],
+          "pointer": "/data/author",
+          "field": "handle",
+          "transform": "handle"
+        },
+        "time": {
+          "aliases": [
+            "created_utc"
+          ],
+          "pointer": "/data/created_utc",
+          "skip": true,
+          "transform": "unix_seconds"
+        },
+        "thread": {
+          "aliases": [
+            "thread"
+          ],
+          "pointer": "/data/name",
+          "prefix": "reddit:post:",
+          "custom_key": "thread_ref"
+        }
+      },
+      "unknown_columns": "ignore",
+      "activity_context": {
+        "content_from": "id"
+      }
+    },
+    "comments": {
+      "records": "",
+      "kind": "activity",
+      "body_pointer": "/data/body",
+      "exclude_records": [
+        {
+          "pointer": "/data/author",
+          "equals": "[deleted]"
+        },
+        {
+          "pointer": "/data/author",
+          "equals": "AutoModerator"
+        }
+      ],
+      "external_id": {
+        "from": [
+          "author"
+        ],
+        "fallback": "drop"
+      },
+      "actor_from": [
+        "author"
+      ],
+      "activity_id": "id",
+      "occurred_at": "time",
+      "activity_type_default": "comment",
+      "columns": {
+        "id": {
+          "aliases": [
+            "name"
+          ],
+          "pointer": "/data/name",
+          "skip": true
+        },
+        "author": {
+          "aliases": [
+            "author"
+          ],
+          "pointer": "/data/author",
+          "field": "handle",
+          "transform": "handle"
+        },
+        "time": {
+          "aliases": [
+            "created_utc"
+          ],
+          "pointer": "/data/created_utc",
+          "skip": true,
+          "transform": "unix_seconds"
+        },
+        "parent": {
+          "aliases": [
+            "parent_id"
+          ],
+          "pointer": "/data/parent_id",
+          "skip": true
+        },
+        "thread": {
+          "aliases": [
+            "thread"
+          ],
+          "pointer": "/data/link_id",
+          "prefix": "reddit:post:",
+          "custom_key": "thread_ref"
+        }
+      },
+      "unknown_columns": "ignore",
+      "activity_context": {
+        "content_from": "id",
+        "kind": "reply",
+        "target_content_from": "parent"
+      }
+    }
+  },
+  "samples": [
+    {
+      "name": "post metadata",
+      "stream": "posts",
+      "json": {
+        "data": {
+          "name": "t3_1",
+          "author": "ada",
+          "created_utc": 1789128000,
+          "selftext": "never store message text"
+        }
+      },
+      "expect": {
+        "absentFields": [
+          "email"
+        ],
+        "activity": {
+          "type": "post",
+          "payload": {
+            "thread_ref": "reddit:post:t3_1"
+          }
+        }
+      }
+    },
+    {
+      "name": "direct reply to a source parent",
+      "stream": "comments",
+      "json": {
+        "kind": "t1",
+        "data": {
+          "name": "t1_c1",
+          "parent_id": "t3_1",
+          "author": "grace",
+          "created_utc": 1789128000,
+          "body": "never stored",
+          "link_id": "t3_1"
+        }
+      },
+      "expect": {
+        "absentFields": [
+          "email"
+        ],
+        "activity": {
+          "type": "comment",
+          "context": {
+            "version": 1,
+            "contentKey": "t1_c1",
+            "response": {
+              "kind": "reply",
+              "targetContentKey": "t3_1"
+            }
+          },
+          "payload": {
+            "thread_ref": "reddit:post:t3_1"
+          }
+        }
+      }
+    },
+    {
+      "name": "nested reply retains the submission thread",
+      "stream": "comments",
+      "json": {
+        "kind": "t1",
+        "data": {
+          "name": "t1_c2",
+          "parent_id": "t1_c1",
+          "author": "grace",
+          "created_utc": 1789128000,
+          "body": "never stored",
+          "link_id": "t3_1"
+        }
+      },
+      "expect": {
+        "absentFields": [
+          "email"
+        ],
+        "activity": {
+          "type": "comment",
+          "context": {
+            "version": 1,
+            "contentKey": "t1_c2",
+            "response": {
+              "kind": "reply",
+              "targetContentKey": "t1_c1"
+            }
+          },
+          "payload": {
+            "thread_ref": "reddit:post:t3_1"
+          }
+        }
+      }
+    }
+  ]
+}

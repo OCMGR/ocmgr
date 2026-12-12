@@ -1,0 +1,1 @@
+ALTER TABLE "member_custom_values" ALTER COLUMN "created_at" SET DEFAULT clock_timestamp();

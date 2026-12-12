@@ -1,0 +1,1734 @@
+/** Analytics keeps the sink's existing ordering, erasure and billing contracts. */
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Connector } from '@ocmgr/core';
+import { countUsageDay, MIGRATIONS_FOLDER, schema } from '@ocmgr/db';
+import { setEventsIncludePersonalData } from '@ocmgr/events';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { amplitudeConnector } from '../../connectors/registry/src/amplitude.js';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { createConnection } from '../src/connections.js';
+import { createTag, tagMember } from '../src/labels.js';
+import { mergeMembers } from '../src/merge-members.js';
+import { redactMember } from '../src/redact.js';
+import { deterministicId, SINK_DELIVERY_LOCK_CLASS } from '../src/sinks/shared.js';
+import {
+  backfillSink,
+  backfillSinkPage,
+  closeHeldSinkErasure,
+  createSink,
+  deleteSink,
+  deliverSink,
+  enqueueSinkDeliveries,
+  listSinkDeliveries,
+  previewSinkBackfill,
+  pruneSinkReceipts,
+  recoverSinkDeliveries,
+  retrySinkDelivery,
+  type SinkRuntime,
+  sinkCounts,
+  sweepSinkEvents,
+  sweepSinkEventsPage,
+  updateSink,
+  verifySink,
+} from '../src/sinks.js';
+import { splitMemberIdentity } from '../src/unmerge.js';
+
+const connectorFor = () => amplitudeConnector as unknown as Connector;
+describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    vi.stubEnv('OCMGR_MASTER_KEYS', `analytics:${randomBytes(32).toString('base64')}`);
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+    vi.unstubAllEnvs();
+  });
+
+  async function fixture(config: Record<string, unknown> = { user_key: 'member_id' }) {
+    const ws = await seedWorkspace(t.system);
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(
+        tx,
+        {
+          kind: 'amplitude',
+          config: { connector: 'amplitude', region: 'eu' },
+          credentials: { apiKey: 'test-api-key', secretKey: 'test-secret-key' },
+        },
+        connectorFor(),
+      ),
+    );
+    const sink = await t.db.tenant(ws, async (tx) => {
+      const sink = await createSink(tx, {
+        name: 'Community analytics',
+        mapping: 'amplitude',
+        connectionId: connection.id,
+        config,
+      });
+      await tx
+        .update(schema.sinks)
+        .set({ verifiedAt: new Date() })
+        .where(eq(schema.sinks.id, sink.id));
+      return updateSink(tx, sink.id, { enabled: true });
+    });
+    const person = await member(ws, connection.id);
+    const calls: { path: string; body: Record<string, unknown> }[] = [];
+    const runtime: SinkRuntime = {
+      connectorFor,
+      amplitudeFetch: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        const body =
+          path === '/identify' || path === '/groupidentify'
+            ? {
+                identification: JSON.parse(
+                  new URLSearchParams(String(init?.body)).get('identification') ?? '[]',
+                ),
+              }
+            : (JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        calls.push({ path, body });
+        return Response.json(
+          path.includes('/deletions/')
+            ? { day: '2026-12-01', status: 'staging', amplitude_ids: [123] }
+            : { code: 200 },
+        );
+      },
+    };
+    return { ws, connection, sink, ...person, calls, runtime };
+  }
+  async function member(ws: string, connectionId: string) {
+    return t.db.tenant(ws, async (tx) => {
+      const memberId = randomUUID();
+      const identityId = randomUUID();
+      await tx.insert(schema.members).values({ id: memberId });
+      await tx.insert(schema.memberProfiles).values({ memberId, attrs: { name: 'Ada' } });
+      await tx.insert(schema.identities).values({
+        id: identityId,
+        connectionId,
+        memberId,
+        sourceKind: 'slack',
+        externalId: identityId,
+      });
+      return { memberId, identityId };
+    });
+  }
+  async function activity(f: Awaited<ReturnType<typeof fixture>>, date = '2020-01-01T00:00:00Z') {
+    const id = randomUUID();
+    await t.db.tenant(f.ws, (tx) =>
+      tx.insert(schema.activityEvents).values({
+        id,
+        connectionId: f.connection.id,
+        identityId: f.identityId,
+        externalId: id,
+        type: 'github.issue_opened',
+        occurredAt: new Date(date),
+        ref: 'acme/project#1',
+        payload: { title: 'not sent', text: 'never sent' },
+      }),
+    );
+    return id;
+  }
+  async function enqueue(
+    f: Awaited<ReturnType<typeof fixture>>,
+    topic: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    return t.db.tenant(f.ws, (tx) =>
+      enqueueSinkDeliveries(tx, {
+        eventId: randomUUID(),
+        topic,
+        payload: { member_id: f.memberId, ...extra },
+      }),
+    );
+  }
+  async function identify(f: Awaited<ReturnType<typeof fixture>>) {
+    const rows = await enqueue(f, 'member.created');
+    expect(rows).toHaveLength(1);
+    expect(await deliverSink(t.db, f.ws, rows[0]?.deliveryId as string, f.runtime)).toMatchObject({
+      status: 'sent',
+    });
+  }
+
+  async function movingActivity() {
+    const f = await fixture();
+    const id = await activity(f);
+    const other = await member(f.ws, f.connection.id);
+    // Deterministically make the other member the merge survivor.
+    await activity({ ...f, ...other }, '2020-01-02T00:00:00Z');
+    await activity({ ...f, ...other }, '2020-01-03T00:00:00Z');
+    const rows = await enqueue(f, 'activity.created', { activity_id: id });
+    const event = rows.find((row) => row.activityId === id);
+    if (!event) throw new Error('Missing activity delivery');
+    return { f, id, other, rows, event };
+  }
+
+  async function sendRetargeted(
+    f: Awaited<ReturnType<typeof fixture>>,
+    deliveryId: string,
+    activityId: string,
+    ownerId: string,
+  ) {
+    expect(await deliverSink(t.db, f.ws, deliveryId, f.runtime)).toMatchObject({
+      status: 'retry_after',
+    });
+    // Reversed delivery order cannot claim/reserve the event before identify.
+    expect(await deliverSink(t.db, f.ws, deliveryId, f.runtime)).toMatchObject({
+      status: 'retry_after',
+    });
+    expect(f.calls).toEqual([]);
+    const stored = await t.db.tenant(f.ws, (tx) =>
+      tx.select().from(schema.sinkDeliveries).orderBy(schema.sinkDeliveries.sequence),
+    );
+    const event = stored.find((row) => row.id === deliveryId);
+    const identify = stored.find(
+      (row) => row.memberId === ownerId && !row.activityId && row.status === 'pending',
+    );
+    expect(event).toMatchObject({
+      memberId: ownerId,
+      activityId,
+      eventId: deterministicId('analytics-activity', f.sink.id, activityId),
+      attempts: 0,
+      farId: null,
+      status: 'pending',
+    });
+    if (!identify || !event) throw new Error('Missing retargeted delivery pair');
+    expect(identify.sequence).toBeLessThan(event.sequence);
+    expect(identify.usageBackfill).toBe(event.usageBackfill);
+    const recovered = await t.db.tenant(f.ws, (tx) =>
+      recoverSinkDeliveries(tx, 200, new Date('2100-01-01')),
+    );
+    expect(recovered.map((row) => row.id)).toContain(identify.id);
+    expect(await deliverSink(t.db, f.ws, identify.id, f.runtime)).toMatchObject({ status: 'sent' });
+    expect(await deliverSink(t.db, f.ws, deliveryId, f.runtime)).toMatchObject({ status: 'sent' });
+    expect(await deliverSink(t.db, f.ws, deliveryId, f.runtime)).toMatchObject({ status: 'noop' });
+    expect(f.calls.map((call) => call.path)).toEqual([
+      '/identify',
+      event.usageBackfill ? '/batch' : '/2/httpapi',
+    ]);
+    expect(f.calls[1]?.body.events).toMatchObject([
+      {
+        user_id: ownerId,
+        insert_id: event.eventId,
+        event_properties: { ocmgr_member_id: ownerId, ocmgr_activity_id: activityId },
+      },
+    ]);
+    expect(await enqueue(f, 'activity.created', { activity_id: activityId })).toEqual([]);
+  }
+
+  it('receipts during an uncommitted manual merge, then sends once under the survivor', async () => {
+    const f = await fixture();
+    const id = await activity(f);
+    const other = await member(f.ws, f.connection.id);
+    await activity({ ...f, ...other }, '2020-01-02T00:00:00Z');
+    await activity({ ...f, ...other }, '2020-01-03T00:00:00Z');
+    const eventId = randomUUID();
+    await t.db.tenant(f.ws, (tx) =>
+      tx.insert(schema.outboundEvents).values({
+        id: eventId,
+        topic: 'activity.created',
+        payload: { member_id: f.memberId, activity_id: id },
+      }),
+    );
+    const page = await t.db.tenant(f.ws, async (writer) => {
+      const merged = await mergeMembers(writer, {
+        memberId: other.memberId,
+        otherMemberId: f.memberId,
+      });
+      expect(merged.memberId).toBe(other.memberId);
+      // The real graph writer remains uncommitted throughout the sweep. Its
+      // NO KEY UPDATE member locks are compatible with the sweep prelock;
+      // the page must succeed, not wait for commit or raise 55P03.
+      const page = await t.db.tenant(f.ws, async (tx) => {
+        await tx.execute(sql`set local statement_timeout = '2s'`);
+        return sweepSinkEventsPage(tx, { sinkIds: [f.sink.id] });
+      });
+      expect(page.created.find((row) => row.activityId === id)).toMatchObject({
+        memberId: f.memberId,
+      });
+      expect(await writer.select().from(schema.sinkEventReceipts)).toEqual([
+        expect.objectContaining({ eventId, sinkId: f.sink.id }),
+      ]);
+      return page;
+    });
+    const event = page.created.find((row) => row.activityId === id);
+    if (!event) throw new Error('Missing activity delivery');
+    // The stale identify may already have been skipped by another job.
+    for (const row of page.created.filter((row) => !row.activityId))
+      await deliverSink(t.db, f.ws, row.deliveryId, f.runtime);
+    await sendRetargeted(f, event.deliveryId, id, other.memberId);
+    expect(
+      (
+        await t.db.tenant(f.ws, (tx) => sweepSinkEventsPage(tx, { sinkIds: [f.sink.id] }))
+      ).created.filter((row) => row.activityId === id),
+    ).toEqual([]);
+    const copies = await t.db.tenant(f.ws, (tx) =>
+      tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.activityId, id)),
+    );
+    expect(copies).toHaveLength(1);
+  });
+
+  it('retries without waiting when the new owner has another delivery claimant', async () => {
+    const { f, other, event, id } = await movingActivity();
+    await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, { memberId: other.memberId, otherMemberId: f.memberId }),
+    );
+    const bounded: typeof t.db = {
+      ...t.db,
+      tenant: (workspaceId, fn) =>
+        t.db.tenant(workspaceId, async (tx) => {
+          await tx.execute(sql`set local statement_timeout = '2s'`);
+          return fn(tx);
+        }),
+    };
+    await t.db.tenant(f.ws, async (holder) => {
+      await holder.execute(sql`select pg_catalog.pg_advisory_xact_lock(
+        ${SINK_DELIVERY_LOCK_CLASS},
+        pg_catalog.hashtext(${`${f.ws}:${f.sink.id}:${other.memberId}`}))`);
+      expect(await deliverSink(bounded, f.ws, event.deliveryId, f.runtime)).toMatchObject({
+        status: 'retry_after',
+      });
+      const [stored] = await holder
+        .select()
+        .from(schema.sinkDeliveries)
+        .where(eq(schema.sinkDeliveries.id, event.deliveryId));
+      expect(stored).toMatchObject({ memberId: f.memberId, attempts: 0, farId: null });
+    });
+    await sendRetargeted(f, event.deliveryId, id, other.memberId);
+  });
+
+  it('keeps a retargeted backfill event behind its backfill identify', async () => {
+    const { f, other, event, id } = await movingActivity();
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({ usageBackfill: true })
+        .where(eq(schema.sinkDeliveries.id, event.deliveryId));
+      await mergeMembers(tx, { memberId: other.memberId, otherMemberId: f.memberId });
+    });
+    await sendRetargeted(f, event.deliveryId, id, other.memberId);
+  });
+
+  it('does not send an activity or identify for an erased survivor', async () => {
+    const { f, id, other, rows } = await movingActivity();
+    await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, { memberId: other.memberId, otherMemberId: f.memberId }),
+    );
+    await redactMember(t.db, f.ws, { memberId: other.memberId, reason: 'erased survivor' });
+    for (const row of rows) await deliverSink(t.db, f.ws, row.deliveryId, f.runtime);
+    expect(f.calls).toEqual([]);
+    const stored = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.sinkDeliveries));
+    expect(stored.find((row) => row.activityId === id)).toMatchObject({ status: 'skipped' });
+    expect(stored.filter((row) => row.memberId === other.memberId)).toEqual([]);
+  });
+
+  it.each(['attempted', 'reserved', 'sticky', 'possible copy', 'leased'] as const)(
+    'does not retarget a %s activity delivery',
+    async (state) => {
+      const { f, other, rows, event } = await movingActivity();
+      await t.db.tenant(f.ws, async (tx) => {
+        if (state === 'sticky') {
+          const identify = rows.find((row) => !row.activityId);
+          if (!identify) throw new Error('Missing original identify');
+          await tx
+            .update(schema.sinkDeliveries)
+            .set({ farId: 'reserved-old-id' })
+            .where(eq(schema.sinkDeliveries.id, identify.deliveryId));
+        } else if (state === 'possible copy') {
+          await tx.insert(schema.auditEvents).values({
+            action: 'sink.delivery_interrupted',
+            actorType: 'system',
+            subjects: { deliveryId: event.deliveryId },
+          });
+        } else {
+          await tx
+            .update(schema.sinkDeliveries)
+            .set(
+              state === 'attempted'
+                ? { attempts: 1 }
+                : state === 'reserved'
+                  ? { farId: 'reserved-old-id' }
+                  : { leasedUntil: new Date('2100-01-01') },
+            )
+            .where(eq(schema.sinkDeliveries.id, event.deliveryId));
+        }
+        await mergeMembers(tx, { memberId: other.memberId, otherMemberId: f.memberId });
+      });
+      // Drain the stale identify first so it cannot hide the event's guards.
+      for (const row of rows.filter((row) => !row.activityId))
+        await deliverSink(t.db, f.ws, row.deliveryId, f.runtime);
+      const before = await t.db.tenant(f.ws, (tx) =>
+        tx
+          .select()
+          .from(schema.sinkDeliveries)
+          .where(eq(schema.sinkDeliveries.id, event.deliveryId)),
+      );
+      await deliverSink(t.db, f.ws, event.deliveryId, f.runtime);
+      const after = await t.db.tenant(f.ws, (tx) =>
+        tx
+          .select()
+          .from(schema.sinkDeliveries)
+          .where(eq(schema.sinkDeliveries.id, event.deliveryId)),
+      );
+      expect(after[0]).toMatchObject({
+        memberId: f.memberId,
+        eventId: before[0]?.eventId,
+        sequence: before[0]?.sequence,
+        farId: before[0]?.farId,
+        attempts: before[0]?.attempts,
+      });
+      expect(f.calls).toEqual([]);
+    },
+  );
+
+  it('retargets an untouched activity after a real split to a new member', async () => {
+    const f = await fixture();
+    const id = await activity(f);
+    const other = await member(f.ws, f.connection.id);
+    await activity({ ...f, ...other }, '2020-01-02T00:00:00Z');
+    await activity({ ...f, ...other }, '2020-01-03T00:00:00Z');
+    await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, { memberId: other.memberId, otherMemberId: f.memberId }),
+    );
+    const rows = await enqueue(f, 'activity.created', { activity_id: id });
+    const event = rows.find((row) => row.activityId === id);
+    expect(event?.memberId).toBe(other.memberId);
+    const split = await t.db.tenant(f.ws, (tx) =>
+      splitMemberIdentity(tx, f.identityId, {
+        by: { type: 'user' },
+        allowPinned: true,
+        reason: 'different people',
+      }),
+    );
+    expect(split.toMemberId).not.toBe(other.memberId);
+    if (!event) throw new Error('Missing split activity');
+    await sendRetargeted(f, event.deliveryId, id, split.toMemberId);
+  });
+
+  it.each(['team', 'bot'] as const)('does not retarget to a %s survivor', async (excluded) => {
+    const { f, other, event, rows } = await movingActivity();
+    await t.db.tenant(f.ws, async (tx) => {
+      await mergeMembers(tx, { memberId: other.memberId, otherMemberId: f.memberId });
+      if (excluded === 'team') {
+        const tag = await createTag(tx, { name: 'team' });
+        await tagMember(tx, { memberId: other.memberId, tag: tag.id });
+      } else {
+        await tx.insert(schema.nonPersonAccounts).values(
+          [f.identityId, other.identityId].map((externalId) => ({
+            connectionId: f.connection.id,
+            externalId,
+            evidence: 'bot' as const,
+            evidenceAt: new Date(),
+            classifiedAt: new Date(),
+          })),
+        );
+      }
+    });
+    for (const row of rows) await deliverSink(t.db, f.ws, row.deliveryId, f.runtime);
+    expect(f.calls).toEqual([]);
+    const stored = await t.db.tenant(f.ws, (tx) =>
+      tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, event.deliveryId)),
+    );
+    expect(stored[0]).toMatchObject({ memberId: f.memberId, status: 'skipped' });
+  });
+
+  it('refuses email keys and titles without the personal-data switch on create/update/enable', async () => {
+    const f = await fixture();
+    await expect(
+      t.db.tenant(f.ws, (tx) =>
+        createSink(tx, { name: 'Email', mapping: 'amplitude', connectionId: f.connection.id }),
+      ),
+    ).rejects.toMatchObject({ code: 'CONFIG' });
+    await expect(
+      t.db.tenant(f.ws, (tx) =>
+        updateSink(tx, f.sink.id, { config: { user_key: 'verified_email' } }),
+      ),
+    ).rejects.toThrow('events_include_personal_data');
+    await expect(
+      t.db.tenant(f.ws, (tx) =>
+        updateSink(tx, f.sink.id, { config: { user_key: 'member_id', include_titles: true } }),
+      ),
+    ).rejects.toThrow('events_include_personal_data');
+    await t.db.tenant(f.ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, true);
+      await updateSink(tx, f.sink.id, { enabled: false, config: { user_key: 'verified_email' } });
+      await setEventsIncludePersonalData(tx, false);
+    });
+    await expect(
+      t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: true })),
+    ).rejects.toThrow('events_include_personal_data');
+    await expect(t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).rejects.toThrow(
+      'events_include_personal_data',
+    );
+  });
+
+  it('sweeps activity.created into identify then one idempotent event, and fences reversed delivery order', async () => {
+    const f = await fixture();
+    const id = await activity(f);
+    await t.db.tenant(f.ws, async (tx) => {
+      const kept = randomUUID(),
+        removed = randomUUID(),
+        deleted = randomUUID();
+      await tx.insert(schema.tags).values([
+        { id: kept, name: 'keep' },
+        { id: removed, name: 'removed' },
+        { id: deleted, name: 'deleted', deletedAt: new Date() },
+      ]);
+      await tx.insert(schema.activityTags).values([
+        { activityEventId: id, tagId: kept },
+        { activityEventId: id, tagId: removed, removedAt: new Date() },
+        { activityEventId: id, tagId: deleted },
+      ]);
+    });
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .insert(schema.outboundEvents)
+        .values({ topic: 'activity.created', payload: { member_id: f.memberId, activity_id: id } }),
+    );
+    const rows = await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+    expect(rows).toHaveLength(2);
+    expect(await deliverSink(t.db, f.ws, rows[1]?.deliveryId as string, f.runtime)).toMatchObject({
+      status: 'retry_after',
+    });
+    expect(f.calls).toEqual([]);
+    for (const row of rows)
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    expect(f.calls.map((c) => c.path)).toEqual(['/identify', '/2/httpapi']);
+    expect(f.calls[1]?.body.events).toMatchObject([
+      {
+        user_id: f.memberId,
+        time: Date.parse('2020-01-01T00:00:00Z'),
+        event_type: 'Community: GitHub issue opened',
+      },
+    ]);
+    expect(JSON.stringify(f.calls)).not.toContain('never sent');
+    expect(await enqueue(f, 'activity.created', { activity_id: id })).toEqual([]);
+    expect(f.calls[1]?.body.events).toMatchObject([{ event_properties: { tags: ['keep'] } }]);
+    const nextActivity = await activity(f);
+    const next = await enqueue(f, 'activity.created', { activity_id: nextActivity });
+    expect(next).toHaveLength(1);
+    expect(await deliverSink(t.db, f.ws, next[0]?.deliveryId as string, f.runtime)).toMatchObject({
+      status: 'sent',
+    });
+    expect(f.calls.map((c) => c.path)).toEqual(['/identify', '/2/httpapi', '/2/httpapi']);
+
+    const stored = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.sinkDeliveries));
+    expect(stored.every((d) => d.usageBackfill === false)).toBe(true);
+  });
+
+  it('excludes team and classified bots from identifies, events and preview', async () => {
+    const f = await fixture();
+    await activity(f);
+    await t.db.tenant(f.ws, async (tx) => {
+      const tag = await createTag(tx, { name: 'team' });
+      await tagMember(tx, { memberId: f.memberId, tag: tag.id });
+    });
+    expect(await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).toEqual({
+      users: 0,
+      events: 0,
+      groups: 0,
+    });
+    for (const row of await enqueue(f, 'member.updated'))
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'skipped',
+      });
+    const bot = await fixture();
+    await activity(bot);
+    await t.db.tenant(bot.ws, (tx) =>
+      tx.insert(schema.nonPersonAccounts).values({
+        connectionId: bot.connection.id,
+        externalId: bot.identityId,
+        evidence: 'bot',
+        evidenceAt: new Date(),
+        classifiedAt: new Date(),
+      }),
+    );
+    expect(await t.db.tenant(bot.ws, (tx) => previewSinkBackfill(tx, bot.sink.id))).toEqual({
+      users: 0,
+      events: 0,
+      groups: 0,
+    });
+    for (const row of await enqueue(bot, 'member.updated'))
+      expect(await deliverSink(t.db, bot.ws, row.deliveryId, bot.runtime)).toMatchObject({
+        status: 'skipped',
+      });
+    expect([...f.calls, ...bot.calls]).toEqual([]);
+  });
+
+  it('withholds email in a custom product ID before reservation and after the first send', async () => {
+    const f = await fixture({ user_key: 'custom_field:product_id' });
+    const fieldId = randomUUID();
+    const email = 'fixture@example.test';
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx
+        .insert(schema.customFields)
+        .values({ id: fieldId, key: 'product_id', name: 'Product ID' });
+      await tx
+        .insert(schema.memberCustomValues)
+        .values({ memberId: f.memberId, fieldId, value: email });
+    });
+    const suppressed = async () => {
+      expect(await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).toMatchObject({
+        users: 0,
+      });
+      const [row] = await enqueue(f, 'member.updated');
+      if (!row) throw new Error('Expected an identify delivery');
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'skipped',
+      });
+      const [delivery] = await t.db.tenant(f.ws, (tx) =>
+        tx
+          .select({ farId: schema.sinkDeliveries.farId })
+          .from(schema.sinkDeliveries)
+          .where(eq(schema.sinkDeliveries.id, row.deliveryId)),
+      );
+      expect(delivery?.farId).toBeNull();
+    };
+    await suppressed();
+    expect(f.calls).toHaveLength(0);
+    await t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, true));
+    await identify(f);
+    expect(f.calls[0]?.body.identification).toMatchObject([{ user_id: email }]);
+    await t.db.tenant(f.ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, false);
+      await updateSink(tx, f.sink.id, { config: { user_key: 'member_id' } });
+    });
+    await suppressed();
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it('uses only a verified primary email and keeps it after the primary address changes', async () => {
+    const f = await fixture();
+    await t.db.tenant(f.ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, true);
+      await updateSink(tx, f.sink.id, { config: { user_key: 'verified_email' } });
+      await tx
+        .update(schema.memberProfiles)
+        .set({ attrs: { email: 'Ada@Example.com' } })
+        .where(eq(schema.memberProfiles.memberId, f.memberId));
+    });
+    for (const row of await enqueue(f, 'member.updated'))
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'skipped',
+      });
+    await t.db.tenant(f.ws, async (tx) => {
+      const [run] = await tx
+        .insert(schema.ingestRuns)
+        .values({ connectionId: f.connection.id, kind: 'poll' })
+        .returning();
+      await tx.insert(schema.observations).values({
+        identityId: f.identityId,
+        ingestRunId: run?.id as string,
+        field: 'email',
+        value: 'Ada@Example.com',
+        valueNorm: 'ada@example.com',
+        verified: true,
+        observedAt: new Date(),
+      });
+    });
+    await identify(f);
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.memberProfiles)
+        .set({ attrs: { email: 'different@example.com' } })
+        .where(eq(schema.memberProfiles.memberId, f.memberId)),
+    );
+    for (const row of await enqueue(f, 'member.updated'))
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+        farId: 'ada@example.com',
+      });
+    expect(f.calls.at(-1)?.body.identification).toMatchObject([
+      { user_id: 'ada@example.com', user_properties: { $set: { ocmgr_member_id: f.memberId } } },
+    ]);
+  });
+
+  it('retains the first user ID when key configuration changes and marks only the merge loser', async () => {
+    const f = await fixture();
+    await identify(f);
+    await t.db.tenant(f.ws, (tx) =>
+      updateSink(tx, f.sink.id, { config: { user_key: 'custom_field:absent' } }),
+    );
+    for (const row of await enqueue(f, 'member.updated'))
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+        farId: f.memberId,
+      });
+    const survivor = await member(f.ws, f.connection.id);
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.members)
+        .set({ status: 'tombstone', mergedInto: survivor.memberId })
+        .where(eq(schema.members.id, f.memberId)),
+    );
+    const merges = await enqueue(f, 'member.merged', {
+      member_id: survivor.memberId,
+      merged_member_ids: [f.memberId],
+    });
+    for (const row of merges)
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    expect(f.calls.at(-1)?.body.identification).toMatchObject([
+      { user_id: f.memberId, user_properties: { $set: { ocmgr_merged_into: survivor.memberId } } },
+    ]);
+  });
+
+  it('requests erasure from an archived sink, retaining the vendor day and forbidding later sends', async () => {
+    const f = await fixture();
+    await identify(f);
+    await t.db.tenant(f.ws, (tx) => deleteSink(tx, f.sink.id));
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'test erasure' });
+    const rows = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+    expect(rows).toHaveLength(1);
+    const id = rows[0]?.deliveryId as string;
+    // Reproduce the final receipt left by the old request format.
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ status: 'skipped', attempts: 1, lastError: 'Amplitude request refused (400)' })
+        .where(eq(schema.sinkDeliveries.id, id)),
+    );
+    const retry = () =>
+      t.db.tenant(f.ws, (tx) => retrySinkDelivery(tx, id, { actor: { type: 'operator' } }));
+    expect(await retry()).toMatchObject({ status: 'pending' });
+    expect(await deliverSink(t.db, f.ws, id, f.runtime)).toMatchObject({
+      status: 'sent',
+    });
+    await expect(retry()).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(f.calls.at(-1)).toEqual({
+      path: '/api/2/deletions/users',
+      body: { user_ids: [f.memberId], requester: 'ocmgr', ignore_invalid_id: 'true' },
+    });
+    const view = await t.db.tenant(f.ws, (tx) => listSinkDeliveries(tx, { sinkId: f.sink.id }));
+    expect(view.deliveries.find((d) => d.action === 'redact')?.deletion).toEqual({
+      state: 'requested',
+      day: '2026-12-01',
+      days: ['2026-12-01'],
+      userIds: [f.memberId],
+      vendorStatus: 'staging',
+    });
+    expect(await enqueue(f, 'member.updated')).toEqual([]);
+  });
+
+  async function heldErasure(userKey = 'verified_email', changeToMemberId = false) {
+    const f = await fixture();
+    await t.db.tenant(f.ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, true);
+      await updateSink(tx, f.sink.id, { config: { user_key: userKey } });
+    });
+    // Reserve a previously sent sticky ID, independent of the now-erased profile.
+    const userId = userKey === 'verified_email' ? 'ada@example.com' : 'product-user-123';
+    await t.db.tenant(f.ws, (tx) =>
+      tx.insert(schema.sinkDeliveries).values({
+        sinkId: f.sink.id,
+        memberId: f.memberId,
+        eventId: randomUUID(),
+        action: 'upsert',
+        status: 'sent',
+        attempts: 1,
+        farId: userId,
+      }),
+    );
+    if (changeToMemberId)
+      await t.db.tenant(f.ws, (tx) =>
+        updateSink(tx, f.sink.id, { config: { user_key: 'member_id' } }),
+      );
+    await redactMember(t.db, f.ws, { memberId: f.memberId, reason: 'TICKET-1' });
+    const [row] = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+    const id = row?.deliveryId as string;
+    expect(await deliverSink(t.db, f.ws, id, f.runtime)).toEqual({
+      status: 'noop',
+      reason: 'awaiting admin confirmation',
+    });
+    return { ...f, id, userId };
+  }
+
+  it.each(['verified_email', 'custom_field:product_id'])(
+    'holds the previously reserved %s after switching to member_id',
+    async (userKey) => {
+      const f = await heldErasure(userKey, true);
+      expect(f.calls).toHaveLength(0);
+      const held = await t.db.tenant(f.ws, (tx) => listSinkDeliveries(tx, { heldErasures: true }));
+      expect(held.deliveries[0]?.deletion?.confirmation?.userIds).toEqual([f.userId]);
+    },
+  );
+
+  it.each(['verified_email', 'custom_field:product_id'])(
+    'holds %s erasures indefinitely with exact IDs, blocking retries, repairs and later sends',
+    async (userKey) => {
+      const f = await heldErasure(userKey);
+      const held = await t.db.tenant(f.ws, (tx) =>
+        listSinkDeliveries(tx, { sinkId: f.sink.id, heldErasures: true }),
+      );
+      expect(held.total).toBe(1);
+      expect(held.deliveries[0]).toMatchObject({
+        id: f.id,
+        status: 'pending',
+        attempts: 0,
+        lastError: 'awaiting_admin_confirmation',
+        deletion: {
+          state: 'awaiting_admin_confirmation',
+          userIds: [f.userId],
+          confirmation: { userIds: [f.userId] },
+        },
+        hint: 'Confirming asks Amplitude to delete everything it holds for this user ID, including your own product data that Datum never sent. Close instead if you only want Datum to stop sending.',
+      });
+      expect(await t.db.tenant(f.ws, (tx) => sinkCounts(tx))).toMatchObject({
+        pending: 1,
+        heldForReconnect: { erasures: 1 },
+      });
+      // An inherited final attempt must not let the retry sweeper expire approval.
+      await t.db.tenant(f.ws, (tx) =>
+        tx
+          .update(schema.sinkDeliveries)
+          .set({ attempts: 6 })
+          .where(eq(schema.sinkDeliveries.id, f.id)),
+      );
+      expect(
+        await t.db.tenant(f.ws, (tx) => recoverSinkDeliveries(tx, 200, new Date('2100-01-01'))),
+      ).toEqual([]);
+      expect(
+        (await t.db.tenant(f.ws, (tx) => listSinkDeliveries(tx, { heldErasures: true }))).total,
+      ).toBe(1);
+      await expect(
+        t.db.tenant(f.ws, (tx) =>
+          retrySinkDelivery(tx, f.id, { actor: { type: 'operator', id: 'test' } }),
+        ),
+      ).rejects.toThrow(/only a failed/);
+      await t.db.tenant(f.ws, (tx) =>
+        updateSink(tx, f.sink.id, { enabled: false, config: { user_key: 'member_id' } }),
+      );
+      expect(await deliverSink(t.db, f.ws, f.id, f.runtime)).toMatchObject({ status: 'noop' });
+      expect(f.calls).toEqual([]);
+      expect(
+        await verifySink(t.db, f.ws, f.sink.id, {
+          ...f.runtime,
+          amplitudeFetch: async (url, init) =>
+            init?.method === 'GET'
+              ? Response.json([])
+              : (f.runtime.amplitudeFetch as typeof fetch)(url, init),
+        }),
+      ).toMatchObject({ ok: true });
+      expect(
+        await t.db.tenant(f.ws, (tx) => recoverSinkDeliveries(tx, 200, new Date('2100-01-01'))),
+      ).toEqual([]);
+      expect(await deliverSink(t.db, f.ws, f.id, f.runtime)).toMatchObject({ status: 'noop' });
+      // Another live member holding this same sticky ID is also fenced out.
+      await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: true }));
+      await t.db.tenant(f.ws, (tx) => setEventsIncludePersonalData(tx, true));
+      const other = await member(f.ws, f.connection.id);
+      await t.db.tenant(f.ws, (tx) =>
+        tx.insert(schema.sinkDeliveries).values({
+          sinkId: f.sink.id,
+          memberId: other.memberId,
+          eventId: randomUUID(),
+          action: 'upsert',
+          status: 'sent',
+          attempts: 1,
+          farId: f.userId,
+        }),
+      );
+      const [later] = await enqueue({ ...f, ...other }, 'member.updated');
+      expect(await deliverSink(t.db, f.ws, later?.deliveryId as string, f.runtime)).toMatchObject({
+        status: 'skipped',
+        reason: expect.stringContaining('erasure request'),
+      });
+      expect(f.calls).toEqual([]);
+    },
+  );
+
+  it('confirms once with an audit reason and requests deletion exactly once', async () => {
+    const f = await heldErasure();
+    await t.db.tenant(f.ws, async (tx) => {
+      await deleteSink(tx, f.sink.id);
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({ attempts: 6 })
+        .where(eq(schema.sinkDeliveries.id, f.id));
+    });
+    const options = {
+      actor: { type: 'operator' as const, id: 'admin' },
+      action: 'confirm_vendor_deletion' as const,
+      confirm: true,
+      reason: ' TICKET-2 ',
+    };
+    const preview = await t.db.tenant(f.ws, (tx) =>
+      closeHeldSinkErasure(tx, f.id, { ...options, confirm: false }),
+    );
+    expect(preview.status).toBe('preview');
+    expect(preview.delivery.deletion?.confirmation?.userIds).toEqual([f.userId]);
+    expect(f.calls).toEqual([]);
+    await expect(
+      t.db.tenant(f.ws, (tx) => closeHeldSinkErasure(tx, f.id, { ...options, reason: ' ' })),
+    ).rejects.toThrow(/reason/);
+    const results = await Promise.all([
+      t.db.tenant(f.ws, (tx) => closeHeldSinkErasure(tx, f.id, options)),
+      t.db.tenant(f.ws, (tx) => closeHeldSinkErasure(tx, f.id, options)),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(['already_confirmed', 'confirmed']);
+    expect(await deliverSink(t.db, f.ws, f.id, f.runtime)).toMatchObject({ status: 'sent' });
+    expect(await deliverSink(t.db, f.ws, f.id, f.runtime)).toMatchObject({ status: 'noop' });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]?.body.user_ids).toEqual([f.userId]);
+    const [stored] = await t.db.tenant(f.ws, (tx) =>
+      tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, f.id)),
+    );
+    expect(stored?.deletion).toMatchObject({
+      state: 'requested',
+      userIds: [f.userId],
+      vendorStatus: 'staging',
+      confirmation: { userIds: [f.userId], confirmedAt: expect.any(String) },
+    });
+    expect((await t.db.tenant(f.ws, (tx) => closeHeldSinkErasure(tx, f.id, options))).status).toBe(
+      'already_confirmed',
+    );
+    const audit = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'sink.erasure_confirmed')),
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.after).toMatchObject({
+      reason: 'TICKET-2',
+      action: 'confirm_vendor_deletion',
+    });
+    expect(JSON.stringify(audit)).not.toContain(f.userId);
+  });
+
+  it('preserves accepted chunks when an older partial erasure first needs approval', async () => {
+    const f = await heldErasure();
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.insert(schema.sinkDeliveries).values({
+        sinkId: f.sink.id,
+        memberId: f.memberId,
+        eventId: randomUUID(),
+        action: 'upsert',
+        status: 'sent',
+        attempts: 1,
+        farId: 'previous@example.com',
+      });
+      await tx
+        .update(schema.sinkDeliveries)
+        .set({
+          nextAttemptAt: null,
+          lastError: null,
+          deletion: {
+            state: 'requested',
+            userIds: [f.userId],
+            day: '2026-12-01',
+            vendorStatus: 'staging',
+          },
+        })
+        .where(eq(schema.sinkDeliveries.id, f.id));
+    });
+    expect(await deliverSink(t.db, f.ws, f.id, f.runtime)).toMatchObject({
+      status: 'noop',
+      reason: 'awaiting admin confirmation',
+    });
+    const held = await t.db.tenant(f.ws, (tx) => listSinkDeliveries(tx, { heldErasures: true }));
+    expect(held.deliveries[0]?.deletion?.userIds).toEqual([f.userId]);
+    expect(held.deliveries[0]?.deletion?.confirmation?.userIds.sort()).toEqual(
+      [f.userId, 'previous@example.com'].sort(),
+    );
+    await t.db.tenant(f.ws, (tx) =>
+      closeHeldSinkErasure(tx, f.id, {
+        actor: { type: 'operator', id: 'admin' },
+        action: 'confirm_vendor_deletion',
+        confirm: true,
+        reason: 'TICKET-PARTIAL',
+      }),
+    );
+    expect(await deliverSink(t.db, f.ws, f.id, f.runtime)).toMatchObject({ status: 'sent' });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]?.body.user_ids).toEqual(['previous@example.com']);
+  });
+
+  it('closes a confirmation hold without a vendor call, audits the reason and cannot then confirm', async () => {
+    const f = await heldErasure('custom_field:product_id');
+    const options = {
+      actor: { type: 'operator' as const, id: 'admin' },
+      confirm: true,
+      reason: 'TICKET-3: stop sending only',
+    };
+    expect((await t.db.tenant(f.ws, (tx) => closeHeldSinkErasure(tx, f.id, options))).status).toBe(
+      'closed',
+    );
+    expect((await t.db.tenant(f.ws, (tx) => closeHeldSinkErasure(tx, f.id, options))).status).toBe(
+      'already_closed',
+    );
+    await expect(
+      t.db.tenant(f.ws, (tx) =>
+        closeHeldSinkErasure(tx, f.id, { ...options, action: 'confirm_vendor_deletion' }),
+      ),
+    ).rejects.toThrow(/awaiting admin confirmation/);
+    expect(await deliverSink(t.db, f.ws, f.id, f.runtime)).toMatchObject({ status: 'noop' });
+    expect(f.calls).toEqual([]);
+    const audit = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'sink.erasure_closed')),
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.after).toMatchObject({ reason: options.reason, vendorDeletionSent: false });
+  });
+
+  it.each(['member_id', 'custom_field:product_id'])(
+    'persists %s erasure chunks and resumes after the per-connection privacy budget',
+    async (userKey) => {
+      const f = await fixture();
+      await identify(f);
+      await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { config: { user_key: userKey } }));
+      await t.db.tenant(f.ws, (tx) =>
+        tx.insert(schema.sinkDeliveries).values(
+          Array.from({ length: 200 }, (_, i) => ({
+            sinkId: f.sink.id,
+            eventId: randomUUID(),
+            memberId: f.memberId,
+            action: 'upsert',
+            status: 'sent',
+            attempts: 1,
+            farId: `historical-${i}`,
+          })),
+        ),
+      );
+      await redactMember(t.db, f.ws, {
+        memberId: f.memberId,
+        reason: 'test all historical analytics IDs',
+      });
+      const rows = await enqueue(f, 'member.redacted', { identity_ids: [f.identityId] });
+      expect(rows).toHaveLength(1);
+      const id = rows[0]?.deliveryId as string;
+      // Every batch here includes legacy product IDs, under either current key setting.
+      expect(await deliverSink(t.db, f.ws, id, f.runtime)).toMatchObject({
+        status: 'noop',
+        reason: 'awaiting admin confirmation',
+      });
+      await t.db.tenant(f.ws, (tx) =>
+        closeHeldSinkErasure(tx, id, {
+          actor: { type: 'operator', id: 'admin' },
+          action: 'confirm_vendor_deletion',
+          confirm: true,
+          reason: 'TICKET-CHUNKS',
+        }),
+      );
+      let now = Date.now();
+      f.runtime.now = () => new Date(now);
+      for (const expected of [100, 200]) {
+        expect(await deliverSink(t.db, f.ws, id, { ...f.runtime })).toMatchObject({
+          status: 'retry_after',
+          seconds: 1,
+        });
+        const [stored] = await t.db.tenant(f.ws, (tx) =>
+          tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, id)),
+        );
+        expect(stored?.status).toBe('pending');
+        expect(stored?.attempts).toBe(0);
+        expect(stored?.deletion?.userIds).toHaveLength(expected);
+        const count = f.calls.length;
+        expect(await deliverSink(t.db, f.ws, id, { ...f.runtime })).toMatchObject({
+          status: 'retry_after',
+        });
+        expect(f.calls).toHaveLength(count);
+        now += 2000;
+      }
+      expect(await deliverSink(t.db, f.ws, id, { ...f.runtime })).toMatchObject({ status: 'sent' });
+      const calls = f.calls.filter((c) => c.path.includes('/deletions/'));
+      expect(calls.map((c) => (c.body.user_ids as string[]).length)).toEqual([100, 100, 1]);
+      expect(new Set(calls.flatMap((c) => c.body.user_ids as string[])).size).toBe(201);
+      const [stored] = await t.db.tenant(f.ws, (tx) =>
+        tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, id)),
+      );
+      expect(stored?.deletion?.userIds).toHaveLength(201);
+      expect(stored?.deletion?.state).toBe('requested');
+    },
+  );
+
+  it.each([401, 403])(
+    'holds credential refusal %s and resumes the same event after verify without leaking secrets',
+    async (status) => {
+      const f = await fixture();
+      await identify(f);
+      const id = await activity(f);
+      const [delivery] = await enqueue(f, 'activity.created', { activity_id: id });
+      if (!delivery) throw new Error('missing event delivery');
+      const log = vi.fn();
+      f.runtime.log = log;
+      const secrets = [
+        'test-api-key',
+        'test-secret-key',
+        Buffer.from('test-api-key:test-secret-key').toString('base64'),
+      ];
+      f.runtime.amplitudeFetch = async () =>
+        Response.json({ error: secrets.join(' ') }, { status });
+      expect(await deliverSink(t.db, f.ws, delivery.deliveryId, f.runtime)).toMatchObject({
+        status: 'retry_after',
+      });
+      const [stored] = await t.db.tenant(f.ws, (tx) =>
+        tx
+          .select()
+          .from(schema.sinkDeliveries)
+          .where(eq(schema.sinkDeliveries.id, delivery.deliveryId)),
+      );
+      expect(stored).toMatchObject({ status: 'pending', attempts: 0 });
+      expect(stored?.lastError).toContain('credentials');
+      for (const secret of secrets) {
+        expect(stored?.lastError).not.toContain(secret);
+        expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
+      }
+      f.runtime.amplitudeFetch = async (_url, init) =>
+        Response.json(init?.method === 'GET' ? [] : { code: 200 });
+      expect(await verifySink(t.db, f.ws, f.sink.id, f.runtime)).toMatchObject({ ok: true });
+      expect(await deliverSink(t.db, f.ws, delivery.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    },
+  );
+
+  it('erases every sticky ID in merged membership history, including at a disabled sink', async () => {
+    const f = await fixture();
+    const other = await member(f.ws, f.connection.id);
+    await identify(f);
+    await identify({ ...f, ...other });
+    const merged = await t.db.tenant(f.ws, (tx) =>
+      mergeMembers(tx, { memberId: f.memberId, otherMemberId: other.memberId }),
+    );
+    const survivor = merged.memberId;
+    await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: false }));
+    await redactMember(t.db, f.ws, { memberId: survivor, reason: 'test merged erasure' });
+    const rows = await enqueue(f, 'member.redacted', {
+      member_id: survivor,
+      identity_ids: [f.identityId, other.identityId],
+    });
+    expect(rows).toHaveLength(2);
+    let tick = Date.now();
+    f.runtime.now = () => new Date(tick);
+    for (const row of rows) {
+      tick += 2000;
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    }
+    expect(
+      f.calls
+        .filter((c) => c.path.includes('/deletions/'))
+        .flatMap((c) => c.body.user_ids)
+        .sort(),
+    ).toEqual([f.memberId, other.memberId].sort());
+  });
+
+  it('identifies segment names on entry/departure and tracks transitions only when enabled', async () => {
+    const f = await fixture();
+    const segmentId = randomUUID();
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.insert(schema.segments).values({ id: segmentId, name: 'Champions' });
+      await tx.insert(schema.segmentMemberships).values({ segmentId, memberId: f.memberId });
+    });
+    for (const row of await enqueue(f, 'segment.member_entered', { segment_id: segmentId }))
+      await deliverSink(t.db, f.ws, row.deliveryId, f.runtime);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]?.body.identification).toMatchObject([
+      { user_properties: { $set: { ocmgr_segments: ['Champions'] } } },
+    ]);
+    await t.db.tenant(f.ws, async (tx) => {
+      await updateSink(tx, f.sink.id, { config: { user_key: 'member_id', segment_events: true } });
+      await tx
+        .update(schema.segmentMemberships)
+        .set({ leftAt: new Date() })
+        .where(eq(schema.segmentMemberships.segmentId, segmentId));
+    });
+    for (const row of await enqueue(f, 'segment.member_left', {
+      segment_id: segmentId,
+      occurred_at: '2000-01-01T00:00:00Z',
+    }))
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    expect(f.calls[1]?.body.identification).toMatchObject([
+      { user_properties: { $set: { ocmgr_segments: [] } } },
+    ]);
+    expect(f.calls[2]?.body.events).toMatchObject([
+      { event_type: 'Community: Segment left', time: Date.parse('2000-01-01T00:00:00Z') },
+    ]);
+  });
+
+  it('rechecks the segment-event opt-in before sending a queued transition', async () => {
+    const f = await fixture({ user_key: 'member_id', segment_events: true });
+    const rows = await enqueue(f, 'segment.member_entered', { segment_id: randomUUID() });
+    expect(rows).toHaveLength(2);
+    await t.db.tenant(f.ws, (tx) =>
+      updateSink(tx, f.sink.id, { config: { user_key: 'member_id', segment_events: false } }),
+    );
+    for (const row of rows) await deliverSink(t.db, f.ws, row.deliveryId, f.runtime);
+    expect(f.calls.map((call) => call.path)).toEqual(['/identify']);
+  });
+
+  it('limits previously sent members outside the audience to their selected segment departure', async () => {
+    const f = await fixture({ user_key: 'member_id', segment_events: true });
+    await identify(f);
+    const audience = randomUUID();
+    const unrelated = randomUUID();
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.insert(schema.segments).values([
+        { id: audience, name: 'Audience' },
+        { id: unrelated, name: 'Other' },
+      ]);
+      await tx
+        .insert(schema.segmentMemberships)
+        .values({ segmentId: unrelated, memberId: f.memberId });
+    });
+    async function leave(segmentId: string) {
+      return t.db.tenant(f.ws, async (tx) => {
+        const event = {
+          eventId: randomUUID(),
+          topic: 'segment.member_left',
+          payload: { member_id: f.memberId, segment_id: segmentId },
+        };
+        await tx
+          .insert(schema.outboundEvents)
+          .values({ id: event.eventId, topic: event.topic, payload: event.payload });
+        return enqueueSinkDeliveries(tx, event);
+      });
+    }
+    // Queued under the old, broad audience, then revalidated against the current one.
+    const queued = await leave(unrelated);
+    expect(queued).toHaveLength(2);
+    await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { filter: { segmentId: audience } }));
+    for (const row of queued)
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'noop',
+      });
+    expect(await leave(unrelated)).toEqual([]);
+    expect(f.calls).toHaveLength(1);
+
+    const cleanup = await leave(audience);
+    expect(cleanup).toHaveLength(2);
+    for (const row of cleanup)
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    expect(f.calls[1]?.body.identification).toEqual([
+      {
+        user_id: f.memberId,
+        user_properties: { $set: { ocmgr_member_id: f.memberId, ocmgr_segments: [] } },
+      },
+    ]);
+    expect(f.calls[2]?.body.events).toMatchObject([
+      { event_type: 'Community: Segment left', event_properties: { segment_id: audience } },
+    ]);
+  });
+
+  it('backfills group identifies between users and events and carries groups only with the add-on enabled', async () => {
+    const f = await fixture({ user_key: 'member_id', groups: true });
+    const organisationId = randomUUID();
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.insert(schema.organisations).values({
+        id: organisationId,
+        key: 'domain:acme.io',
+        kind: 'email_domain',
+        name: 'Acme',
+        domain: 'acme.io',
+        memberCount: 1,
+      });
+      await tx.insert(schema.organisationMembers).values({ organisationId, memberId: f.memberId });
+      // A one-person organisation's name is personal data (ADR 0031's second
+      // amendment), so its group is only sent with this on.
+      await setEventsIncludePersonalData(tx, true);
+    });
+    await activity(f);
+    expect(await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).toEqual({
+      users: 1,
+      events: 1,
+      groups: 1,
+    });
+    await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id));
+    let done = false;
+    for (let i = 0; i < 12 && !done; i++) {
+      const page = await t.db.tenant(f.ws, (tx) => backfillSinkPage(tx, f.sink.id));
+      for (const row of page.deliveries)
+        expect(await deliverSink(t.db, f.ws, row.id, f.runtime)).toMatchObject({ status: 'sent' });
+      done = page.done;
+    }
+    expect(done).toBe(true);
+    expect(f.calls.map((c) => c.path)).toEqual(['/identify', '/groupidentify', '/batch']);
+    expect(f.calls[1]?.body.identification).toMatchObject([
+      {
+        group_type: 'ocmgr_organisation',
+        group_value: organisationId,
+        group_properties: { $set: { name: 'Acme', domain: 'acme.io', members: 1 } },
+      },
+    ]);
+    expect(f.calls[2]?.body.events).toMatchObject([
+      { groups: { ocmgr_organisation: [organisationId] } },
+    ]);
+    await expect(
+      t.db.tenant(f.ws, (tx) =>
+        updateSink(tx, f.sink.id, { config: { user_key: 'member_id', group_type: 'other' } }),
+      ),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    await t.db.tenant(f.ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, false);
+      await updateSink(tx, f.sink.id, { enabled: false });
+    });
+    const [cleanup] = await enqueue(f, 'organisation.dissolved', {
+      organisation_id: organisationId,
+    });
+    if (!cleanup) throw new Error('Expected a group dissolution delivery');
+    expect(await deliverSink(t.db, f.ws, cleanup.deliveryId, f.runtime)).toMatchObject({
+      status: 'sent',
+    });
+    expect(f.calls.at(-1)?.body.identification).toEqual([
+      {
+        group_type: 'ocmgr_organisation',
+        group_value: organisationId,
+        group_properties: { $set: { members: 0 }, $unset: { name: '-', domain: '-' } },
+      },
+    ]);
+  });
+
+  it.each(['archived', 'unsubscribed', 'already pruned'])(
+    'keeps a month-old group cleanup reachable for an %s analytics sink',
+    async (mode) => {
+      const f = await fixture({ user_key: 'member_id', groups: true });
+      const group = randomUUID();
+      const created = new Date(Date.now() - 40 * 86400000);
+      const dissolved = new Date(Date.now() - 31 * 86400000);
+      await t.db.tenant(f.ws, async (tx) => {
+        await tx
+          .update(schema.sinks)
+          .set({ createdAt: created })
+          .where(eq(schema.sinks.id, f.sink.id));
+        await tx.insert(schema.sinkDeliveries).values({
+          sinkId: f.sink.id,
+          eventId: randomUUID(),
+          subjectKind: 'organisation',
+          organisationId: group,
+          action: 'upsert',
+          status: 'sent',
+          createdAt: created,
+          sentAt: created,
+        });
+        if (mode === 'unsubscribed')
+          await updateSink(tx, f.sink.id, { topics: ['activity.created'] });
+        else await deleteSink(tx, f.sink.id);
+        await tx.insert(schema.outboundEvents).values({
+          topic: 'organisation.dissolved',
+          payload: { organisation_id: group },
+          createdAt: dissolved,
+        });
+      });
+      let swept: { deliveryId: string; action: string; organisationId?: string | null }[];
+      if (mode === 'already pruned') {
+        await t.db.tenant(f.ws, (tx) =>
+          tx
+            .update(schema.sinks)
+            .set({ receiptsPrunedThrough: new Date() })
+            .where(eq(schema.sinks.id, f.sink.id)),
+        );
+        expect(await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx))).toEqual([]);
+        const migration = (await readdir(MIGRATIONS_FOLDER)).find((file) =>
+          file.endsWith('_recover_analytics_group_cleanups.sql'),
+        );
+        if (!migration) throw new Error('Missing analytics group cleanup migration');
+        const repair = await readFile(join(MIGRATIONS_FOLDER, migration), 'utf8');
+        await t.pool.query(repair);
+        await t.pool.query(repair);
+        swept = await t.db.tenant(f.ws, (tx) =>
+          tx
+            .select({
+              organisationId: schema.sinkDeliveries.organisationId,
+              action: schema.sinkDeliveries.action,
+              deliveryId: schema.sinkDeliveries.id,
+            })
+            .from(schema.sinkDeliveries)
+            .where(eq(schema.sinkDeliveries.action, 'dissolve')),
+        );
+      } else {
+        await pruneSinkReceipts(t.db, f.ws);
+        swept = await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx));
+      }
+      expect(swept).toMatchObject([{ organisationId: group, action: 'dissolve' }]);
+      const [cleanup] = swept;
+      if (!cleanup) throw new Error('Missing group cleanup');
+      expect(await deliverSink(t.db, f.ws, cleanup.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+      expect(f.calls[0]?.body.identification).toMatchObject([
+        {
+          group_value: group,
+          group_properties: { $set: { members: 0 }, $unset: { name: '-', domain: '-' } },
+        },
+      ]);
+      expect(await t.db.tenant(f.ws, (tx) => sweepSinkEvents(tx))).toEqual([]);
+    },
+  );
+
+  it('recovers hidden analytics groups without clearing reversed aliases or exclusions', async () => {
+    const f = await fixture({ user_key: 'member_id', groups: true });
+    const before = new Date(Date.now() - 40 * 86400000);
+    const dissolved = new Date(Date.now() - 35 * 86400000);
+    const expected: string[] = [];
+    await t.db.tenant(f.ws, async (tx) => {
+      for (const kind of ['alias', 'exclusion']) {
+        for (const reversed of [false, true]) {
+          const group = randomUUID();
+          const key = `domain:${group}.example`;
+          await tx.insert(schema.organisations).values({
+            id: group,
+            key,
+            kind: 'email_domain',
+            name: 'Example',
+            memberCount: 0,
+          });
+          if (kind === 'alias')
+            await tx.insert(schema.organisationAliases).values({
+              canonicalKey: 'domain:canonical.example',
+              aliasKey: key,
+              createdAt: dissolved,
+              removedAt: reversed ? new Date() : null,
+            });
+          else
+            await tx.insert(schema.organisationExclusions).values({
+              key,
+              excludedByType: 'user',
+              excludedAt: dissolved,
+              endedAt: reversed ? new Date() : null,
+            });
+          await tx.insert(schema.sinkDeliveries).values({
+            sinkId: f.sink.id,
+            eventId: randomUUID(),
+            subjectKind: 'organisation',
+            organisationId: group,
+            action: 'upsert',
+            status: 'sent',
+            sentAt: before,
+            createdAt: before,
+          });
+          await tx.insert(schema.outboundEvents).values({
+            topic: 'organisation.dissolved',
+            payload: { organisation_id: group },
+            createdAt: dissolved,
+          });
+          if (!reversed) expected.push(group);
+        }
+      }
+      await deleteSink(tx, f.sink.id);
+      await tx
+        .update(schema.sinks)
+        .set({ createdAt: before, receiptsPrunedThrough: new Date() })
+        .where(eq(schema.sinks.id, f.sink.id));
+    });
+    const migration = (await readdir(MIGRATIONS_FOLDER)).find((file) =>
+      file.endsWith('_recover_hidden_analytics_groups.sql'),
+    );
+    if (!migration) throw new Error('Missing hidden analytics group cleanup migration');
+    const repair = await readFile(join(MIGRATIONS_FOLDER, migration), 'utf8');
+    await t.pool.query(repair);
+    await t.pool.query(repair);
+    const rows = await t.db.tenant(f.ws, (tx) =>
+      tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.action, 'dissolve')),
+    );
+    expect(rows.map((row) => row.organisationId).sort()).toEqual(expected.sort());
+    for (const row of rows) {
+      expect(await deliverSink(t.db, f.ws, row.id, f.runtime)).toMatchObject({ status: 'sent' });
+      expect(f.calls.at(-1)?.body.identification).toMatchObject([
+        {
+          group_value: row.organisationId,
+          group_properties: { $set: { members: 0 }, $unset: { name: '-', domain: '-' } },
+        },
+      ]);
+    }
+  });
+
+  it('keeps microsecond activity cursors exact so a full page cannot repeat forever', async () => {
+    const f = await fixture();
+    const id = await activity(f);
+    // Activity rows are append-only. Insert the precise timestamp, not an UPDATE.
+    const microId = randomUUID();
+    await t.db.tenant(f.ws, (tx) =>
+      tx.insert(schema.activityEvents).values({
+        id: microId,
+        connectionId: f.connection.id,
+        identityId: f.identityId,
+        externalId: microId,
+        type: 'github.issue_opened',
+        occurredAt: sql`'2020-01-01 00:00:00.123456+00'::timestamptz`,
+      }),
+    );
+    await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id));
+    let done = false;
+    const seen: string[] = [];
+    for (let i = 0; i < 12 && !done; i++) {
+      const page = await t.db.tenant(f.ws, (tx) =>
+        backfillSinkPage(tx, f.sink.id, { pageSize: 1 }),
+      );
+      for (const row of page.deliveries) {
+        await deliverSink(t.db, f.ws, row.id, f.runtime);
+        const [d] = await t.db.tenant(f.ws, (tx) =>
+          tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, row.id)),
+        );
+        if (d?.activityId) seen.push(d.activityId);
+      }
+      done = page.done;
+    }
+    expect(done).toBe(true);
+    expect(seen).toEqual([id, microId]);
+  });
+
+  it('recovers an interrupted backfill page past older live writes, then releases those writes', async () => {
+    const f = await fixture();
+    // Opposite sequence and UUID order, as can happen within one bulk insert.
+    const ids = Array.from({ length: 201 }, () => randomUUID())
+      .sort()
+      .reverse();
+    await t.db.tenant(f.ws, (tx) =>
+      tx.insert(schema.sinkDeliveries).values(
+        ids.map((id, i) => ({
+          id,
+          sinkId: f.sink.id,
+          eventId: randomUUID(),
+          memberId: f.memberId,
+          subjectKind: 'member' as const,
+          action: 'upsert' as const,
+          // Live writes can have a null sequence and must remain deliverable.
+          usageBackfill: i % 2 === 0 ? null : false,
+          createdAt: new Date('2020-01-01T00:00:00Z'),
+        })),
+      ),
+    );
+    await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id));
+    const step = () => t.db.tenant(f.ws, (tx) => backfillSinkPage(tx, f.sink.id));
+    const first = await step();
+    expect(first.deliveries).toHaveLength(1);
+    // The worker stopped after creating the delivery but before dispatch.
+    expect(await step()).toMatchObject({ waitSeconds: 30, deliveries: [] });
+    const recover = () =>
+      t.db.tenant(f.ws, (tx) => recoverSinkDeliveries(tx, 200, new Date('2100-01-01')));
+    const due = await recover();
+    expect(due.map((row) => row.id)).toEqual(first.deliveries.map((row) => row.id));
+    for (const row of due)
+      expect(await deliverSink(t.db, f.ws, row.id, f.runtime)).toMatchObject({ status: 'sent' });
+    expect(await step()).toMatchObject({ done: false }); // users to groups
+    expect(await step()).toMatchObject({ done: false }); // groups to events
+    expect(await step()).toMatchObject({ done: true });
+    const resumed = await recover();
+    // Recovery admits only the dependency head, leaving its followers for later.
+    expect(resumed.map((row) => row.id)).toEqual(ids.slice(0, 1));
+    const [head] = resumed;
+    if (!head) throw new Error('Missing recovered live delivery');
+    expect(await deliverSink(t.db, f.ws, head.id, f.runtime)).toMatchObject({ status: 'sent' });
+  });
+
+  it('settles a live write when its interrupted backfill is disabled', async () => {
+    const f = await fixture();
+    const [live] = await enqueue(f, 'member.created');
+    if (!live) throw new Error('Missing live delivery');
+    await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id));
+    expect(await deliverSink(t.db, f.ws, live.deliveryId, f.runtime)).toMatchObject({
+      status: 'retry_after',
+    });
+    await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { enabled: false }));
+    const due = await t.db.tenant(f.ws, (tx) =>
+      recoverSinkDeliveries(tx, 200, new Date('2100-01-01')),
+    );
+    expect(due.map((row) => row.id)).toEqual([live.deliveryId]);
+    await deliverSink(t.db, f.ws, live.deliveryId, f.runtime);
+    const [row] = await t.db.tenant(f.ws, (tx) =>
+      tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, live.deliveryId)),
+    );
+    expect(row?.status).toBe('skipped');
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it('recovers a lower sequence from overlapping transactions and passes deferred subjects', async () => {
+    const f = await fixture();
+    const values = (memberId: string) => ({
+      sinkId: f.sink.id,
+      memberId,
+      action: 'upsert' as const,
+      eventId: randomUUID(),
+    });
+    const head = await t.db.tenant(f.ws, async (olderTx) => {
+      // The older transaction inserts last. Its rows have the earlier
+      // created_at but must wait for the sequence assigned by the second writer.
+      const [first] = await t.db.tenant(f.ws, (newerTx) =>
+        newerTx.insert(schema.sinkDeliveries).values(values(f.memberId)).returning(),
+      );
+      if (!first) throw new Error('Missing head delivery');
+      await olderTx
+        .insert(schema.sinkDeliveries)
+        .values(Array.from({ length: 200 }, () => values(f.memberId)));
+      return first;
+    });
+    const other = await member(f.ws, f.connection.id);
+    const [independent] = await t.db.tenant(f.ws, (tx) =>
+      tx.insert(schema.sinkDeliveries).values(values(other.memberId)).returning(),
+    );
+    if (!independent) throw new Error('Missing independent delivery');
+    const later = new Date(Date.now() + 60_000);
+    const recover = () => t.db.tenant(f.ws, (tx) => recoverSinkDeliveries(tx, 200, later));
+    expect((await recover()).map((row) => row.id)).toContain(head.id);
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({
+          nextAttemptAt: new Date(later.getTime() + 3_600_000),
+        })
+        .where(eq(schema.sinkDeliveries.id, head.id)),
+    );
+    expect((await recover()).map((row) => row.id)).toEqual([independent.id]);
+    const [cleanup] = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .insert(schema.sinkDeliveries)
+        .values({ ...values(f.memberId), action: 'redact' })
+        .returning(),
+    );
+    if (!cleanup) throw new Error('Missing erasure');
+    expect((await recover()).map((row) => row.id)).toEqual([independent.id, cleanup.id]);
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.sinkDeliveries)
+        .set({ leasedUntil: new Date(later.getTime() + 60_000) })
+        .where(eq(schema.sinkDeliveries.id, head.id)),
+    );
+    expect((await recover()).map((row) => row.id)).toEqual([independent.id]);
+  });
+
+  it('persists user rate limits and does not spend attempts while waiting', async () => {
+    const f = await fixture();
+    const now = new Date();
+    f.runtime.now = () => now;
+    f.runtime.amplitudeFetch = async () => Response.json({}, { status: 429 });
+    const rows = await enqueue(f, 'member.created');
+    expect(await deliverSink(t.db, f.ws, rows[0]?.deliveryId as string, f.runtime)).toMatchObject({
+      status: 'retry_after',
+      seconds: 30,
+    });
+    const [row] = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.sinkDeliveries));
+    expect(row?.nextAttemptAt?.getTime()).toBe(now.getTime() + 30_000);
+    expect(row?.attempts).toBe(0);
+    expect(await deliverSink(t.db, f.ws, rows[0]?.deliveryId as string, f.runtime)).toMatchObject({
+      status: 'retry_after',
+      seconds: 30,
+    });
+  });
+
+  it('re-arms skipped activity rows on backfill without duplicating sent or superseded events', async () => {
+    const f = await fixture();
+    const refused = await activity(f, '2020-01-01T00:00:00Z');
+    const sent = await activity(f, '2020-01-02T00:00:00Z');
+    const superseded = await activity(f, '2020-01-03T00:00:00Z');
+    for (const id of [refused, sent, superseded]) {
+      // The event also queues an identify for the member; take the activity row.
+      await enqueue(f, 'activity.created', { activity_id: id });
+      const [row] = await t.db.tenant(f.ws, (tx) =>
+        tx
+          .select({ deliveryId: schema.sinkDeliveries.id })
+          .from(schema.sinkDeliveries)
+          .where(eq(schema.sinkDeliveries.activityId, id)),
+      );
+      if (!row) throw new Error('Missing delivery');
+      await t.db.tenant(f.ws, (tx) =>
+        tx
+          .update(schema.sinkDeliveries)
+          .set({
+            status: id === sent ? 'sent' : 'skipped',
+            attempts: 1,
+            usageBackfill: false,
+            nextAttemptAt: new Date('2099-01-01'),
+            lastError: id === superseded ? 'superseded by redact delivery old' : 'vendor refusal',
+          })
+          .where(eq(schema.sinkDeliveries.id, row.deliveryId)),
+      );
+    }
+    expect(await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).toMatchObject({
+      events: 1,
+    });
+    await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id, { restart: true }));
+    const activities: string[] = [];
+    let done = false;
+    for (let i = 0; i < 10 && !done; i++) {
+      const page = await t.db.tenant(f.ws, (tx) => backfillSinkPage(tx, f.sink.id));
+      for (const delivery of page.deliveries) {
+        const [row] = await t.db.tenant(f.ws, (tx) =>
+          tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, delivery.id)),
+        );
+        if (row?.activityId) {
+          activities.push(row.activityId);
+          expect(row).toMatchObject({
+            status: 'pending',
+            attempts: 0,
+            lastError: null,
+            nextAttemptAt: null,
+            leasedUntil: null,
+            usageBackfill: true,
+          });
+        }
+        expect(await deliverSink(t.db, f.ws, delivery.id, f.runtime)).toMatchObject({
+          status: 'sent',
+        });
+      }
+      done = page.done;
+    }
+    expect(done).toBe(true);
+    expect(activities).toEqual([refused]);
+    const rows = await t.db.tenant(f.ws, (tx) => tx.select().from(schema.sinkDeliveries));
+    expect(rows.filter((row) => row.activityId)).toHaveLength(3);
+    expect(rows.find((row) => row.activityId === superseded)?.status).toBe('skipped');
+    // The reset kept the evidence that the refused row may have reached the vendor.
+    const requeued = await t.db.tenant(f.ws, (tx) =>
+      tx
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.action, 'sink.delivery_requeued')),
+    );
+    expect(requeued.map((e) => e.after)).toEqual([{ action: 'upsert', attempts: 1 }]);
+  });
+
+  it('previews without mutations and backfills silent activities oldest first after all identifies, free of usage', async () => {
+    const f = await fixture();
+    const newer = await activity(f, '2022-01-01T00:00:00Z');
+    const older = await activity(f, '2020-01-01T00:00:00Z');
+    expect(await t.db.tenant(f.ws, (tx) => previewSinkBackfill(tx, f.sink.id))).toEqual({
+      users: 1,
+      events: 2,
+      groups: 0,
+    });
+    expect(await t.db.tenant(f.ws, (tx) => tx.select().from(schema.sinkDeliveries))).toEqual([]);
+    await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id));
+    const order: string[] = [];
+    let done = false;
+    for (let i = 0; i < 12 && !done; i++) {
+      const page = await t.db.tenant(f.ws, (tx) =>
+        backfillSinkPage(tx, f.sink.id, { pageSize: 1 }),
+      );
+      for (const d of page.deliveries) {
+        const [row] = await t.db.tenant(f.ws, (tx) =>
+          tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, d.id)),
+        );
+        expect(row?.usageBackfill).toBe(true);
+        order.push(row?.activityId ?? 'identify');
+        expect(await deliverSink(t.db, f.ws, d.id, f.runtime)).toMatchObject({ status: 'sent' });
+      }
+      done = page.done;
+    }
+    expect(done).toBe(true);
+    expect(order).toEqual(['identify', older, newer]);
+    expect(f.calls.map((c) => c.path)).toEqual(['/identify', '/batch', '/batch']);
+    const usage = await t.db.tenant(f.ws, (tx) =>
+      countUsageDay(tx, new Date().toISOString().slice(0, 10)),
+    );
+    expect(usage.find((u) => u.metric === 'events_out')?.count).toBe(0);
+    expect(usage.find((u) => u.metric === 'events_out_backfill')?.count).toBe(3);
+  });
+});

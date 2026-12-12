@@ -1,0 +1,14 @@
+[
+  {
+    "id": 77,
+    "full_name": "bob/widgets",
+    "created_at": "2026-02-07T09:00:00Z",
+    "owner": {
+      "id": 1002,
+      "login": "bob",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1002?v=4",
+      "html_url": "https://github.com/bob",
+      "type": "User"
+    }
+  }
+]

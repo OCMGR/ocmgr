@@ -1,0 +1,51 @@
+import { expect, it, vi } from 'vitest';
+import { GitHubClient } from '../src/client.js';
+
+it('yields a queued GitHub rate limit without an in-process wait', async () => {
+  const sleep = vi.fn();
+  const fetcher = vi.fn().mockResolvedValue(
+    new Response('{}', {
+      status: 429,
+      headers: { 'retry-after': '120', 'content-type': 'application/json' },
+    }),
+  );
+  const client = new GitHubClient({
+    token: 'fixture',
+    fetch: fetcher,
+    sleep,
+    deferRateLimits: true,
+  });
+  await expect(client.request('GET /user')).rejects.toMatchObject({ retryAfterSeconds: 120 });
+  expect(sleep).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('cancels an active retry wait without waiting for Retry-After to elapse', async () => {
+  vi.useFakeTimers();
+  try {
+    const abort = new AbortController();
+    const fetcher = vi.fn().mockResolvedValue(
+      new Response('{}', {
+        status: 429,
+        headers: { 'retry-after': '120', 'content-type': 'application/json' },
+      }),
+    );
+    const client = new GitHubClient({
+      token: 'fixture',
+      fetch: fetcher,
+      signal: abort.signal,
+    });
+    const rejected = vi.fn();
+    const pending = client.request('GET /user').catch(rejected);
+    await vi.waitFor(() => expect(client.stats.sleeps).toBe(1));
+    abort.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rejected).toHaveBeenCalledOnce();
+    expect(rejected.mock.calls[0]?.[0]).toMatchObject({ name: 'AbortError' });
+    expect(fetcher).toHaveBeenCalledOnce();
+    await pending;
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});

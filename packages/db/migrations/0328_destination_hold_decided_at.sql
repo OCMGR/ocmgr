@@ -1,0 +1,1 @@
+ALTER TABLE "destination_holds" ADD COLUMN "decided_at" timestamp with time zone;

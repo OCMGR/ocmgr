@@ -1,0 +1,20 @@
+{
+  "name": "ocmgr-piece-install",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "ocmgr-piece-install",
+      "version": "1.0.0",
+      "dependencies": {
+        "@activepieces/piece-typeform": "0.6.1"
+      }
+    },
+    "node_modules/@activepieces/piece-typeform": {
+      "version": "0.6.1",
+      "resolved": "https://registry.npmjs.org/@activepieces/piece-typeform/-/piece-typeform-0.6.1.tgz",
+      "integrity": "sha512-qTdOcZd/Zb76qVenHJVAo8JDyTA8/pKc4UMwGqFmuq5OHdwjsg30dbMowGRr7tuxIseCt+pQQDywW1Qr+VUt6w=="
+    }
+  }
+}

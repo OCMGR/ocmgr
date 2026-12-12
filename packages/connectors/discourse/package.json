@@ -1,0 +1,29 @@
+{
+  "name": "@ocmgr/connector-discourse",
+  "version": "0.0.0",
+  "description": "Discourse connector for ocmgr: admin API key + Api-Username, users (with emails and linked login providers), categories, topics and posts, plus signed webhooks.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ocmgr/core": "workspace:*",
+    "@ocmgr/egress": "workspace:*",
+    "mdast-util-from-markdown": "2.0.2",
+    "zod": "4.6.6"
+  }
+}

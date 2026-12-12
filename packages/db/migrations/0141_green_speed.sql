@@ -1,0 +1,1 @@
+ALTER TABLE "observations" ALTER COLUMN "created_at" SET DEFAULT clock_timestamp();

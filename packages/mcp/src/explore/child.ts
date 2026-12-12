@@ -1,0 +1,298 @@
+/** Only this process loads QuickJS. No tool handlers, database or credentials. */
+import {
+  newQuickJSWASMModule,
+  newVariant,
+  type QuickJSDeferredPromise,
+  type QuickJSWASMModule,
+  RELEASE_SYNC,
+} from 'quickjs-emscripten';
+
+// Node exposes WebAssembly, but this package intentionally excludes the browser DOM lib.
+declare const WebAssembly: {
+  Memory: new (options: {
+    initial: number;
+    maximum: number;
+  }) => ReturnType<QuickJSWASMModule['getWasmMemory']>;
+};
+// Native type stripping keeps source tests under the same permissions as production,
+// without a loader worker or subprocess. Compiled builds resolve the .js siblings.
+const ext = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
+const {
+  boundedValue,
+  checkpointValue,
+  failure,
+  EXPLORE_LIMITS: L,
+} = await import(new URL(`./protocol.${ext}`, import.meta.url).href);
+const { readFrames, writeFrame } = await import(new URL(`./framing.${ext}`, import.meta.url).href);
+const send = (message: unknown) => writeFrame(process.stdout, message);
+let started = false;
+let receiveReply: ((reply: { id: number; json: string; bytesIn: number }) => void) | undefined;
+readFrames(
+  process.stdin,
+  L.parentMessageBytes,
+  (message: unknown) => {
+    if (!started) {
+      started = true;
+      void start(
+        message as {
+          bindings?: 'explore' | 'act';
+          code: string;
+          deadline: number;
+          resume: unknown;
+          cutoff: string;
+          resultBytes: number;
+        },
+      );
+    } else receiveReply?.(message as { id: number; json: string; bytesIn: number });
+  },
+  () => process.exit(1),
+);
+process.stdin.on('end', () => process.exit(0));
+
+async function start(start: {
+  bindings?: 'explore' | 'act';
+  code: string;
+  deadline: number;
+  resume: unknown;
+  cutoff: string;
+  resultBytes: number;
+}) {
+  try {
+    const wasm = await newQuickJSWASMModule(
+      newVariant(RELEASE_SYNC, {
+        wasmMemory: new WebAssembly.Memory({ initial: 256, maximum: 1280 }),
+      }),
+    );
+    const runtime = wasm.newRuntime();
+    runtime.setMemoryLimit(L.memoryBytes);
+    runtime.setMaxStackSize(L.stackBytes);
+    runtime.setInterruptHandler(() => Date.now() >= start.deadline);
+    // No loader, network, filesystem, timers, Node globals or host references.
+    runtime.setModuleLoader(() => {
+      throw new Error('Imports are unavailable');
+    });
+    const vm = runtime.newContext();
+    const pending = new Map<number, QuickJSDeferredPromise>();
+    const logs: string[] = [];
+    let logBytes = 0;
+    let logsTruncated = false;
+    let nextId = 0;
+    let messages = 0;
+    let calls = 0;
+    let checkpointBytes =
+      start.resume == null ? 0 : Buffer.byteLength(JSON.stringify(start.resume));
+    let bytesIn = 0;
+    const rpc = vm.newFunction('rpc', (payload) => {
+      if (++messages > L.messages) return { error: vm.newError('Explore message limit exceeded') };
+      ++nextId;
+      const length = vm.getProp(payload, 'length');
+      const chars = vm.getNumber(length);
+      length.dispose();
+      if (chars > L.inputBytes) return { error: vm.newError('Call input exceeds 64KB') };
+      const json = vm.getString(payload);
+      if (Buffer.byteLength(json) > L.inputBytes)
+        return { error: vm.newError('Call input exceeds 64KB') };
+      if (JSON.parse(json).op === 'call') calls++;
+      const promise = vm.newPromise();
+      pending.set(nextId, promise);
+      send({ type: 'request', json, id: nextId });
+      return promise.handle;
+    });
+    // Synchronous, JSON-only helpers. Budget reads use the host clock, so guest
+    // Date/prototype replacement cannot reset a deadline or a counter.
+    const budget = vm.newFunction('budget', () =>
+      vm.newString(
+        JSON.stringify({
+          callsLeft: Math.max(0, L.calls - calls),
+          msLeft: Math.max(0, start.deadline - Date.now()),
+          resultBytesLeft: start.resultBytes - bytesIn,
+          checkpointBytesLeft: L.checkpointBytes - checkpointBytes,
+        }),
+      ),
+    );
+    const checkpoint = vm.newFunction('checkpoint', (payload) => {
+      if (++messages > L.messages) return { error: vm.newError('Explore message limit exceeded') };
+      const length = vm.getProp(payload, 'length');
+      const chars = vm.getNumber(length);
+      length.dispose();
+      if (chars > L.checkpointBytes) return { error: vm.newError('Checkpoint exceeds 64KB') };
+      const json = vm.getString(payload);
+      try {
+        checkpointValue(json);
+      } catch {
+        return { error: vm.newError('Checkpoint must fit 64KB and 64 levels') };
+      }
+      checkpointBytes = Buffer.byteLength(json);
+      send({ type: 'checkpoint', json });
+    });
+    const log = vm.newFunction('log', (payload) => {
+      // Check primitive string length in the host before copying guest memory.
+      const length = vm.getProp(payload, 'length');
+      const chars = vm.getNumber(length);
+      length.dispose();
+      if (logs.length >= L.logLines || chars > L.logBytes) {
+        logsTruncated = true;
+        return;
+      }
+      const line = vm.getString(payload);
+      const size = Buffer.byteLength(JSON.stringify(line));
+      if (logs.length >= L.logLines || logBytes + size > L.logBytes) logsTruncated = true;
+      else {
+        logs.push(line);
+        logBytes += size;
+      }
+    });
+    const resume = vm.newString(JSON.stringify(start.resume));
+    const cutoff = vm.newString(start.cutoff);
+    vm.setProp(vm.global, '__resume', resume);
+    vm.setProp(vm.global, '__cutoff', cutoff);
+    resume.dispose();
+    cutoff.dispose();
+    vm.setProp(vm.global, '__rpc', rpc);
+    vm.setProp(vm.global, '__log', log);
+    vm.setProp(vm.global, '__budget', budget);
+    vm.setProp(vm.global, '__checkpoint', checkpoint);
+    rpc.dispose();
+    log.dispose();
+    budget.dispose();
+    checkpoint.dispose();
+    // Capture intrinsics before guest code can replace them. JSON strings are the
+    // entire bridge: a guest prototype or Function constructor is never a host one.
+    const bootstrap = vm.unwrapResult(
+      vm.evalCode(`(() => {
+      const rpc = __rpc, log = __log, stringify = JSON.stringify, parse = JSON.parse;
+      const budget = __budget, checkpoint = __checkpoint, resume = __resume, cutoff = __cutoff;
+      delete globalThis.__resume; delete globalThis.__cutoff;
+      const slice = Function.prototype.call.bind(String.prototype.slice);
+      const push = Function.prototype.call.bind(Array.prototype.push);
+      const pop = Function.prototype.call.bind(Array.prototype.pop);
+      delete globalThis.__rpc; delete globalThis.__log;
+      delete globalThis.__budget; delete globalThis.__checkpoint;
+      const request = async (op, name, args, pick, server) => {
+        if (typeof name !== 'string' || name.length > 256)
+          return {error:{code:'USAGE',message:op + ' requires a string name of at most 256 characters'}};
+        return parse(await rpc(stringify({op, name, args, pick, server})));
+      };
+      const serialize = value => {
+        const ancestors = [];
+        return stringify(value === undefined ? null : value, function(key, v) {
+          if (v !== null && typeof v === 'object') {
+            while (ancestors.length && ancestors[ancestors.length - 1] !== this) pop(ancestors);
+            if (ancestors.length >= ${L.depth}) throw new Error('Return nesting exceeds ${L.depth}');
+            push(ancestors, v);
+          }
+          return v;
+        });
+      };
+      globalThis.ocmgr = Object.freeze({
+        ${
+          start.bindings === 'act'
+            ? `
+        gateway: async (server, tool, args = {}) => { const reply = await request('gateway', tool, args, undefined, server); return reply.error ? {ok:false,error:reply.error} : reply; },
+        gatewaySearch: (query = '', options = {}) => request('gatewaySearch', query, undefined, undefined, options.server),
+        gatewayHelp: (server, tool) => request('gatewayHelp', tool, undefined, undefined, server),
+        `
+            : ''
+        }
+        call: (name, args = {}, options = {}) => request('call', name, args, options.pick),
+        search: (query = '') => request('search', query),
+        help: (name) => request('help', name),
+        budget: () => parse(budget()),
+        resume: () => parse(resume),
+        cutoff: () => cutoff,
+        checkpoint: value => checkpoint(serialize(value))
+      });
+      globalThis.console = Object.freeze({ log: (...args) => log(slice(stringify(args), 0, ${L.logBytes + 1})) });
+      return { serialize, parse };
+    })()`),
+    );
+    const serialize = vm.getProp(bootstrap, 'serialize');
+    const parse = vm.getProp(bootstrap, 'parse');
+    const evaluated = vm.evalCode(`(async () => {\n${start.code}\n})()`, 'explore.js');
+    if (evaluated.error) {
+      evaluated.error.dispose();
+      send({
+        type: 'done',
+        result: failure(
+          'SANDBOX',
+          'JavaScript failed or exceeded its memory limit, stack limit or CPU limit',
+        ),
+      });
+      return;
+    }
+    const resultPromise = evaluated.value;
+    const pump = () => {
+      const jobs = runtime.executePendingJobs();
+      if (jobs.error) {
+        jobs.error.dispose();
+        throw new Error('Sandbox jobs failed');
+      }
+    };
+    receiveReply = (reply: { id: number; json: string; bytesIn: number }) => {
+      const deferred = pending.get(reply.id);
+      if (!deferred) return;
+      pending.delete(reply.id);
+      bytesIn = reply.bytesIn;
+      const text = vm.newString(reply.json);
+      deferred.resolve(text);
+      text.dispose();
+      deferred.dispose();
+      try {
+        pump();
+      } catch {
+        send({
+          type: 'done',
+          result: failure('SANDBOX', 'JavaScript exceeded its execution limit'),
+        });
+      }
+    };
+    const resolved = vm.resolvePromise(resultPromise);
+    pump();
+    const settled = await resolved;
+    if (settled.error) {
+      settled.error.dispose();
+      send({
+        type: 'done',
+        result: {
+          ...failure(
+            'SANDBOX',
+            'JavaScript failed or exceeded its memory limit, stack limit or CPU limit',
+          ),
+          logs,
+          logsTruncated,
+        },
+      });
+    } else {
+      const encoded = vm.callFunction(serialize, vm.undefined, settled.value);
+      settled.value.dispose();
+      if (encoded.error) {
+        encoded.error.dispose();
+        send({
+          type: 'done',
+          result: failure(
+            'SERIALIZATION',
+            'Return value must be JSON serializable with nesting at most 64',
+          ),
+        });
+      } else {
+        const json = vm.getString(encoded.value);
+        encoded.value.dispose();
+        send({
+          type: 'done',
+          result: { ...boundedValue(json, L.returnBytes), logs, logsTruncated },
+        });
+      }
+    }
+    // The parent kills/reaps this disposable process even with unawaited calls.
+    // Dispose reachable handles; the process boundary reclaims pending guests.
+    resultPromise.dispose();
+    serialize.dispose();
+    parse.dispose();
+    bootstrap.dispose();
+  } catch {
+    send({
+      type: 'done',
+      result: failure('SANDBOX', 'Sandbox failed or exceeded its resource limits'),
+    });
+  }
+}

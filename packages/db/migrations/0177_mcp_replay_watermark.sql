@@ -1,0 +1,1 @@
+ALTER TABLE "mcp_subscriptions" ADD COLUMN "replay_cursor" text;

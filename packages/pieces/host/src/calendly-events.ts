@@ -1,0 +1,64 @@
+import type { ConnectorContext } from '@ocmgr/core';
+import { z } from 'zod';
+import type { PieceMapping } from './catalogue.js';
+import { callPiece, type PieceConfig, PieceHttpError, type PieceRuntime } from './runtime.js';
+
+const eventUri = /^https:\/\/api\.calendly\.com\/scheduled_events\/([A-Za-z0-9-]{1,64})$/;
+const CurrentEvent = z.object({
+  uri: z.string().regex(eventUri),
+  name: z.string().min(1),
+  status: z.enum(['active', 'canceled']),
+  start_time: z.iso.datetime({ offset: true }),
+  end_time: z.iso.datetime({ offset: true }).nullable().optional(),
+  location: z.object({ type: z.string() }).nullable().optional(),
+  event_memberships: z.array(z.object({ user: z.string() })).optional(),
+});
+
+/** Historical invitee deliveries must not rewind the scheduled event's metadata. */
+export async function currentCalendlyEvent(
+  mapping: PieceMapping,
+  ctx: ConnectorContext<PieceConfig>,
+  uri: unknown,
+  runtime: PieceRuntime,
+) {
+  const id = typeof uri === 'string' ? eventUri.exec(uri)?.[1] : undefined;
+  if (!id) throw new Error('Invalid Calendly scheduled event reference');
+  try {
+    const outcome = await callPiece(
+      mapping,
+      ctx,
+      {
+        kind: 'action',
+        name: 'custom_api_call',
+        propsValue: {
+          method: 'GET',
+          url: { url: `/scheduled_events/${id}` },
+          headers: {},
+          queryParams: {},
+          body_type: 'none',
+          failsafe: false,
+          timeout: 10,
+          followRedirects: false,
+        },
+      },
+      runtime,
+      10000,
+    );
+    const response = outcome.result as { status?: number; body?: { resource?: unknown } } | null;
+    if (response?.status !== 200) throw new PieceHttpError(response?.status ?? 502);
+    const parsed = CurrentEvent.safeParse(response.body?.resource);
+    if (!parsed.success || parsed.data.uri !== uri)
+      throw new Error('Invalid Calendly scheduled event response');
+    if (
+      ctx.config.scope !== 'organization' &&
+      !parsed.data.event_memberships?.some((host) => host.user === ctx.config.user)
+    )
+      return null;
+    return parsed.data;
+  } catch (error) {
+    // A removed event can still have valid historical invitee activity. Keep that
+    // history, but leave existing event metadata untouched rather than guessing.
+    if (error instanceof PieceHttpError && [404, 410].includes(error.status)) return null;
+    throw error;
+  }
+}

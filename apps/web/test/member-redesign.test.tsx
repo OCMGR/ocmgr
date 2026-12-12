@@ -1,0 +1,351 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { beforeEach, expect, it } from 'vitest';
+import { keyboardFocus } from './member-focus.js';
+import { mountAt } from './render.js';
+import { MEMBER, recorded, reset, server, setAuth } from './server.js';
+
+beforeEach(reset);
+const event = (n: number) => ({
+  id: `event-${n}`,
+  source: 'github',
+  type: n % 2 ? 'comment' : 'issue',
+  title: n === 1 ? null : `Contribution ${n}`,
+  ref: 'Help',
+  url: `https://example.test/thread/${n}`,
+  occurredAt: '2026-10-01T12:00:00Z',
+});
+const fail = (code: string, message: string, status = 503) =>
+  HttpResponse.json({ error: { code, message } }, { status });
+
+it('shows twenty-five titles, source counts, sent-only routing and earlier history without tabs', async () => {
+  server.use(
+    http.get('/v1/activity', ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      return HttpResponse.json({
+        events: q.get('limit') === '1' ? [] : Array.from({ length: 28 }, (_, n) => event(n)),
+        total: 28,
+      });
+    }),
+    http.get('/v1/routing-deliveries', () =>
+      HttpResponse.json({
+        deliveries: [
+          {
+            id: 'sent',
+            activityId: 'event-0',
+            status: 'sent',
+            ruleName: 'Wins',
+            destinationName: '#community-wins',
+            postedAt: '2026-10-01T12:00:00Z',
+          },
+          {
+            id: 'failed',
+            activityId: 'event-1',
+            status: 'skipped',
+            ruleName: 'Secret failed destination',
+          },
+        ],
+        total: 2,
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const history = await screen.findByRole('region', { name: 'Contribution history' });
+  expect(await within(history).findByText('Contribution 24')).toBeVisible();
+  expect(within(history).queryByText('Contribution 25')).toBeNull();
+  expect(within(history).getByRole('link', { name: 'In a thread' })).toHaveAttribute(
+    'href',
+    'https://example.test/thread/1',
+  );
+  expect(await within(history).findByText('Routed → #community-wins · 1 Oct')).toBeVisible();
+  expect(within(history).queryByText(/Secret failed destination/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Overview' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Add note' })).toHaveClass('bg-accent');
+  await user.click(within(history).getByRole('button', { name: /Show 3 earlier/ }));
+  expect(within(history).getByText('Contribution 27')).toBeVisible();
+});
+
+it('keeps the source in the URL and sends it to the history API', async () => {
+  const requests: string[] = [];
+  server.use(
+    http.get('/v1/activity', ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      if (q.get('limit') !== '1') requests.push(q.get('source') ?? 'all');
+      return HttpResponse.json({ events: [event(0)], total: 1 });
+    }),
+  );
+  const { user, router } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'GitHub 1' }));
+  await waitFor(() => expect(requests.at(-1)).toBe('github'));
+  expect(router.state.location.search.source).toBe('github');
+  expect(screen.getByRole('button', { name: 'GitHub 1' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(screen.getByRole('button', { name: 'All' }));
+  await waitFor(() => expect(requests.at(-1)).toBe('all'));
+});
+
+it('retries an earlier page without discarding visible history', async () => {
+  let failed = true;
+  server.use(
+    http.get('/v1/activity', ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      if (q.get('cursor')) {
+        return failed
+          ? fail('DATABASE', 'offline')
+          : HttpResponse.json({ events: [event(10)], total: 11 });
+      }
+      return HttpResponse.json({
+        events: Array.from({ length: 10 }, (_, n) => event(n)),
+        nextCursor: 'earlier',
+        total: 11,
+      });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: /Show 1 earlier/ }));
+  expect(await screen.findByRole('button', { name: "Couldn't load. Retry" })).toBeVisible();
+  expect(screen.getByText('Contribution 9')).toBeVisible();
+  failed = false;
+  await user.click(screen.getByRole('button', { name: "Couldn't load. Retry" }));
+  expect(await screen.findByText('Contribution 10')).toBeVisible();
+});
+
+it('confirms a capped enrichment lookup and calls the member API', async () => {
+  let lookups = 0;
+  server.use(
+    http.get('/v1/enrichment/usage', () =>
+      HttpResponse.json({
+        month: '2026-10',
+        providers: [{ provider: 'pdl', hasKey: true, calls: 0, cap: 10, remaining: 10 }],
+      }),
+    ),
+    http.post('/v1/members/mem-1/enrich', () => {
+      lookups += 1;
+      return HttpResponse.json({});
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Enrich now' }));
+  const dialog = screen.getByRole('dialog', { name: 'Enrich this member?' });
+  expect(lookups).toBe(0);
+  await user.click(within(dialog).getByRole('button', { name: 'Enrich now' }));
+  await waitFor(() => expect(lookups).toBe(1));
+  expect(await screen.findByText('Lookup queued')).toBeVisible();
+});
+
+it('renders member skeletons while the member read is pending', async () => {
+  server.use(http.get('/v1/members/:id', () => new Promise<never>(() => {})));
+  mountAt('/members/mem-1');
+  expect(await screen.findByRole('status', { name: 'Loading member' })).toBeVisible();
+  expect(screen.queryByText('No contributions recorded.')).toBeNull();
+});
+
+it.each([
+  ['NOT_FOUND', 'missing', 'No member with this id in this workspace.'],
+  ['DATABASE', 'offline', "Can't reach the database. Try again."],
+  ['CONFLICT', 'member erased', 'This person was erased.'],
+])('handles %s without inventing member data', async (code, message, copy) => {
+  server.use(http.get('/v1/members/:id', () => fail(code, message)));
+  mountAt('/members/mem-1');
+  expect(await screen.findByRole('alert')).toHaveTextContent(copy);
+  expect(screen.queryByRole('region', { name: 'Contribution history' })).toBeNull();
+  if (code === 'DATABASE') expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  if (code === 'CONFLICT')
+    expect(screen.queryByRole('link', { name: 'Back to members' })).toBeNull();
+});
+
+it('renders empty sections without an email reveal or an organization explanation', async () => {
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        activityCount: 0,
+        emails: [],
+        emailsMasked: [],
+        profile: {},
+        provenance: [],
+        customFields: [],
+        organisations: [],
+        segments: [],
+        tags: [],
+      }),
+    ),
+    http.get('/v1/activity', () => HttpResponse.json({ events: [], total: 0 })),
+  );
+  mountAt('/members/mem-1');
+  expect(await screen.findByText('No contributions recorded.')).toBeVisible();
+  expect(screen.queryByRole('group', { name: 'History sources' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Show addresses' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Organization' })).toBeNull();
+  expect(screen.getByText('None')).toBeVisible();
+});
+
+it('keeps the rail usable after history or links fail and retries each region', async () => {
+  let failed = true;
+  server.use(
+    http.get('/v1/activity', () =>
+      failed ? fail('DATABASE', 'offline') : HttpResponse.json({ events: [event(0)], total: 1 }),
+    ),
+    http.get('/v1/members/:id/explain', () => fail('DATABASE', 'links offline')),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const history = await screen.findByRole('region', { name: 'Contribution history' });
+  await within(history).findByText(/Couldn't load history/);
+  expect(await screen.findByText(/Couldn't load links/)).toBeVisible();
+  expect(screen.getByText('priyar', { exact: true })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Add note' })).toBeEnabled();
+  failed = false;
+  await user.click(within(history).getByRole('button', { name: 'Retry' }));
+  expect(await within(history).findByText('Contribution 0')).toBeVisible();
+});
+
+it('opens documented tooltips on hover and focus, with keyboard access to Explain', async () => {
+  const { user, router } = mountAt('/members/mem-1');
+  const history = await screen.findByRole('heading', { name: 'History' });
+  expect(screen.getByRole('heading', { name: 'Identity' })).toBeVisible();
+  await user.hover(within(history).getByText('History'));
+  expect(
+    await screen.findByText('Titles and places only. Message text is never stored.'),
+  ).toBeVisible();
+  await user.unhover(within(history).getByText('History'));
+  const explain = screen.getByRole('button', { name: 'Explain' });
+  keyboardFocus(explain);
+  expect(
+    await screen.findByText("Each link's evidence, method, score and who made it."),
+  ).toBeVisible();
+  await user.keyboard('{Escape}{Enter}');
+  expect(await screen.findByRole('dialog', { name: 'Explain identity' })).toBeVisible();
+  expect(router.state.location.search.tab).toBe('accounts');
+  await user.keyboard('{Escape}');
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog', { name: 'Explain identity' })).toBeNull(),
+  );
+  expect(explain).toHaveFocus();
+});
+
+it('chooses a split account, keeps the reason, and calls the split API', async () => {
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Split an account…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Split this identity out' });
+  await user.click(within(dialog).getByRole('radio', { name: 'GitHub · priyar' }));
+  const reason = within(dialog).getByRole('textbox');
+  await user.clear(reason);
+  await user.type(reason, 'Different people confirmed');
+  await user.click(within(dialog).getByRole('checkbox', { name: 'And never propose it again' }));
+  await user.click(within(dialog).getByRole('button', { name: 'Split it out' }));
+  await waitFor(() =>
+    expect(recorded.find((r) => r.path.endsWith('/split'))?.body).toMatchObject({
+      identity_id: 'id-b',
+      reason: 'Different people confirmed',
+      never_again: true,
+    }),
+  );
+});
+
+it('shows one anchor when a link stores its endpoints in reverse order', async () => {
+  server.use(
+    http.get('/v1/members/:id/explain', () =>
+      HttpResponse.json({
+        memberId: 'mem-1',
+        links: [
+          {
+            linkId: 'link-1',
+            a: 'id-b',
+            b: 'id-a',
+            aLabel: 'github:priyar',
+            bLabel: 'slack:priya.r',
+            method: 'probabilistic',
+            confidence: 0.87,
+            pinned: false,
+            createdBy: { type: 'system' },
+            createdAt: '2026-10-01T12:00:00Z',
+            evidence: [],
+            signals: [],
+            gate: [],
+            guards: [],
+          },
+        ],
+        openReviewItems: [],
+      }),
+    ),
+  );
+  mountAt('/members/mem-1');
+  expect(await screen.findByText(/GitHub · probabilistic 0.87/)).toBeVisible();
+  expect(screen.getAllByText(/anchor account/)).toHaveLength(1);
+});
+
+it('keeps correction and manual-activity carriers off Identity and out of Split (F-members-18)', async () => {
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        identities: [
+          ...MEMBER.identities,
+          {
+            identityId: 'id-correction',
+            source: 'self',
+            externalId: 'member:mem-1',
+            connectionId: 'conn-manual',
+            label: 'self:member:mem-1',
+            carrier: true,
+          },
+          {
+            identityId: 'id-talk',
+            source: 'generic',
+            externalId: 'manual:mem-1',
+            connectionId: 'conn-manual-activity',
+            label: 'generic:manual:mem-1',
+            carrier: true,
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  expect(await screen.findByText('2 accounts', { exact: false })).toBeVisible();
+  expect(screen.queryByText(/Added by hand/)).toBeNull();
+  expect(screen.queryByText(/Push API/)).toBeNull();
+  expect(screen.queryByText('member:mem-1')).toBeNull();
+  expect(screen.queryByText('manual:mem-1')).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Split an account…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Split this identity out' });
+  const radios = within(dialog).getAllByRole('radio');
+  expect(radios).toHaveLength(2);
+  expect(within(dialog).queryByRole('radio', { name: /member:mem-1|manual:mem-1/ })).toBeNull();
+  expect(radios[0]).toBeChecked();
+  expect(radios[0]).toHaveAttribute('value', MEMBER.identities[0]?.identityId);
+});
+
+it('focuses the inline note composer and saves without leaving the member', async () => {
+  const { user, router } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Add note' }));
+  const input = await screen.findByLabelText('Add a note');
+  await waitFor(() => expect(input).toHaveFocus());
+  await user.type(input, 'Discuss a case study');
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  await waitFor(() =>
+    expect(recorded.find((r) => r.method === 'POST' && r.path === '/v1/notes')?.body).toMatchObject(
+      { targetType: 'member', targetId: 'mem-1', body: 'Discuss a case study' },
+    ),
+  );
+  expect(router.state.location.pathname).toBe('/members/mem-1');
+});
+
+it('confirms Notify me before creating a team DM rule and disables it for non-owners', async () => {
+  const view = mountAt('/members/mem-1');
+  await view.user.click(await screen.findByRole('button', { name: 'Notify me' }));
+  expect(
+    recorded.filter((r) => r.method === 'POST' && r.path === '/v1/routing-rules'),
+  ).toHaveLength(0);
+  await view.user.click(screen.getByRole('button', { name: 'Follow' }));
+  expect(await screen.findByRole('button', { name: 'Following' })).toBeDisabled();
+  expect(
+    recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+  ).toMatchObject({ destination_user_email: 'ada@lattice.com', filter: { member: 'mem-1' } });
+  view.unmount();
+  setAuth({ role: 'member' });
+  mountAt('/members/mem-1');
+  const button = await screen.findByRole('button', { name: 'Notify me' });
+  expect(button).toBeDisabled();
+  keyboardFocus(button.closest('[tabindex]') as HTMLElement);
+  expect(await screen.findByText('Ask an owner to turn this on.')).toBeVisible();
+});
