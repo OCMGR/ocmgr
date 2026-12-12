@@ -15,7 +15,7 @@ Track member and organization activity, create segments, workflows and reports.
 - **Follow up where your team works.** Route member profiles or activity to a colleague or an agent. Send unanswered forum questions to Slack, notify a teammate when someone joins a segment, or send the event to your own webhook.
 - **Show what changed.** Report on active members, first-time contributors and questions answered, with your own staff excluded from community counts. Query the graph through the REST API, the CLI or an agent such as Claude or ChatGPT using Datum’s MCP tools.
 
-[Connector coverage](https://ocmgr.com/docs/sources/coverage#sources-and-what-they-can-match-on) · [Workflow examples](https://ocmgr.com/docs/agents/workflows#workflow-recipes) · [Reporting](https://ocmgr.com/docs/reports/queries) · [Project status](https://ocmgr.com/docs/getting-started/status)
+[Connector coverage](https://ocmgr.com/docs/sources/coverage#sources-and-what-they-can-match-on) · [Workflow examples](https://ocmgr.com/docs/agents/workflows#workflow-recipes) · [Reporting](https://ocmgr.com/docs/reports/queries)
 
 ## Self-hosting
 

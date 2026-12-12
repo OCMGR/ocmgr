@@ -897,31 +897,6 @@ fails open: the visitor is redirected whatever happens to it, and
 address is stored or logged; repeat clicks are told apart by an HMAC under a
 salt the database draws once per UTC day and destroys when the day has passed.
 
-## Billing, when the instance sells itself
-
-Only on a hosted instance (`OCMGR_BILLING=polar`). On a self-hosted one
-none of these addresses exist and no write is ever refused for money.
-See [Optional billing](https://ocmgr.com/docs/self-hosting/billing).
-
-| Address | What it is |
-|---|---|
-| `POST /webhooks/polar` | Polar's deliveries. Unauthenticated and signature-checked (Standard Webhooks, over the raw bytes), idempotent on Polar's own delivery id, filtered to `POLAR_PRODUCT_STARTER` and `POLAR_PRODUCT_PRO`, and ordered by Polar's `modified_at` rather than by arrival. A bad signature is 401; an event about a workspace that is not here, about another product, or of a type Datum does not model, is 200 and ignored. |
-| `POST /v1/billing/checkout` | A Polar-hosted checkout URL for this workspace. **`admin`, and a session** — an owner in a browser; an API key is 403. No MCP tool and no CLI command: what it returns is a link to a page with a card form on it, and an agent has no browser and no card. `packages/mcp/src/parity.ts` carries the reason. |
-| `POST /v1/billing/portal` | A one-time link into Polar's customer portal — card, invoices, cancellation. **`admin`, and a session**, and the same argument. A key that could open it would be a key that could read the workspace's invoices and cancel its subscription. |
-
-The read half *is* on all three surfaces: `workspace_stats.billing`,
-`GET /v1/stats` and `ocmgr billing status`.
-
-A workspace whose plan has lapsed is **read-only**, not deleted. Writes answer
-`402 PAYMENT_REQUIRED` with the fix in the hint — on `/v1`, on
-`/community/v1`, on `/api/v2` and on `/mcp/{workspace}`, where a `tools/call`
-naming a write tool gets the same status and the same sentence. Every read, the
-export, the API-key routes, the two billing routes and
-`DELETE /community/v1/user/{email}` keep working. Nothing is removed for
-non-payment, ever. "Write" is the tool's own flag, not the HTTP method: a read
-that has to POST because its input is a tree — `POST /v1/segments/preview` — is
-a read to the gate as well as to the scope check.
-
 ## Masked email addresses, and the one way to ask for them whole
 
 `get_review_queue` masks every address it returns — in the cards, in the
@@ -1551,8 +1526,8 @@ or a tool the token's scope does not reach. Read the hint — it names the fix.
 
 Over HTTP there are five more, because a route has a caller and a command does
 not: `UNAUTHENTICATED` 401, `PAYMENT_REQUIRED` 402, `FORBIDDEN` 403,
-`PAYLOAD_TOO_LARGE` 413 and `RATE_LIMITED` 429. The 402 is the billing gate and
-nothing else; see the Billing section above.
+`PAYLOAD_TOO_LARGE` 413 and `RATE_LIMITED` 429. On the hosted service, a lapsed plan returns
+`402 PAYMENT_REQUIRED` for writes. You can still read and export your data.
 
 ## What is deliberately missing
 

@@ -493,7 +493,7 @@ envVarGroups:
       #
       # Set the POLAR_* values manually: two of them are shown once by
       # Polar and never again, and none of them belongs in a repository that
-      # carries a deploy button. `https://ocmgr.com/docs/self-hosting/billing` is the setup page.
+      # carries a deploy button.
       # Optional: OCMGR_BILLING
       # Optional: POLAR_ACCESS_TOKEN
       # Cells forwarded by the control plane use this instead of the Polar secret.

@@ -1085,7 +1085,7 @@ export async function billingPolarCheck(
     return skipped(
       name,
       'OCMGR_BILLING is not `polar`, so nothing is billed',
-      'The default, and what a self-hosted instance is: no checkout, no gate, no webhook route. https://ocmgr.com/docs/self-hosting/billing is the page for the hosted shape.',
+      'Keep OCMGR_BILLING=off when self-hosting.',
       anchor,
     );
   }
@@ -1106,7 +1106,7 @@ export async function billingPolarCheck(
     return failed(
       name,
       `OCMGR_BILLING=polar but the configuration is incomplete, so billing is off: ${problem ?? 'the required POLAR_* variables are not all set'}`,
-      '`serve` starts with billing off rather than with a gate it cannot decide — no checkout, no /webhooks/polar and no gate, with nothing in the log to say so. Set all required POLAR_* variables (https://ocmgr.com/docs/self-hosting/billing, "Configuring the instance"); POLAR_WEBHOOK_SECRET comes from the endpoint you register in step 6.',
+      'Set OCMGR_BILLING=off when self-hosting. For hosted billing, set the required POLAR_* variables and use the webhook secret for the registered endpoint.',
       anchor,
     );
   }
@@ -1151,7 +1151,7 @@ export async function billingPolarCheck(
       return failed(
         name,
         'the token cannot read products (403)',
-        'Create the organisation access token with `products:read`, `checkouts:write`, `customer_sessions:write`, `subscriptions:read` and `customers:read` (https://ocmgr.com/docs/self-hosting/billing, step 5).',
+        'Create the organisation access token with `products:read`, `checkouts:write`, `customer_sessions:write`, `subscriptions:read` and `customers:read`.',
         anchor,
       );
     }
@@ -1240,7 +1240,7 @@ export async function billingPolarCheck(
     return failed(
       name,
       `the token can read the product but is missing: ${missing.join('; ')}`,
-      'Without subscriptions:read the nightly billing.reconcile cannot heal a lost webhook; without customers:read a webhook cannot be attributed. Recreate the token with `products:read`, `checkouts:write`, `customer_sessions:write`, `subscriptions:read` and `customers:read` (https://ocmgr.com/docs/self-hosting/billing, step 5). `customer_sessions:write` cannot be probed from here — check it on the token.',
+      'Without subscriptions:read the nightly billing.reconcile cannot heal a lost webhook; without customers:read a webhook cannot be attributed. Recreate the token with `products:read`, `checkouts:write`, `customer_sessions:write`, `subscriptions:read` and `customers:read`. `customer_sessions:write` cannot be probed from here — check it on the token.',
       anchor,
     );
   }
@@ -1256,7 +1256,7 @@ export async function billingPolarCheck(
     return failed(
       name,
       meterProblem,
-      'Set both meter IDs. usage.sync validates the meters, prices and credits before submitting; see https://ocmgr.com/docs/self-hosting/billing.',
+      'Set both meter IDs. usage.sync validates the meters, prices and credits before submitting.',
       anchor,
     );
   return ok(

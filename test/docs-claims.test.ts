@@ -507,122 +507,18 @@ describe('the exit-code table in AGENTS.md', () => {
 });
 
 // ---------------------------------------------------------------------------
-// "Not built yet"
+// README claims
 // ---------------------------------------------------------------------------
 
-/**
- * The project status page divides the repository in two, and both halves rot
- * in the same way: something gets written and the banner keeps saying it has
- * not been, or something is named as shipping and never lands.
- *
- * Each entry is the phrase the banner uses and the thing on disk that decides
- * whether it is true. `present: false` means "the banner says this is missing";
- * the check is that it *is* missing, and that the banner still says so.
- */
-const CLAIMS: { phrase: string; present: boolean; evidence: () => boolean }[] = [
-  { phrase: 'the CLI', present: true, evidence: () => exists('packages/cli/src/bin.ts') },
-  { phrase: 'the web UI', present: true, evidence: () => exists('apps/web/package.json') },
-  { phrase: 'Discourse', present: true, evidence: () => exists('packages/connectors/discourse') },
-  { phrase: 'pg-boss queue', present: true, evidence: () => exists('packages/jobs/src/runner.ts') },
-  { phrase: 'worker', present: true, evidence: () => exists('packages/cli/src/worker.ts') },
-  {
-    phrase: 'routing to Slack',
-    present: true,
-    evidence: () => exists('packages/engine/src/routing.ts'),
-  },
-  {
-    phrase: 'OAuth 2.1 endpoint',
-    present: true,
-    evidence: () => exists('packages/auth/src/resource.ts'),
-  },
-  { phrase: '`packages/vault`', present: true, evidence: () => exists('packages/vault') },
-  {
-    phrase: 'pieces host',
-    present: true,
-    evidence: () => exists('packages/pieces/host') && tools().some((t) => t.name === 'list_pieces'),
-  },
-  {
-    phrase: 'generic webhook/push source',
-    present: true,
-    // A mapping package alone is not a usable intake surface.
-    evidence: () => tools().some((tool) => tool.name === 'push_source_data'),
-  },
-  {
-    phrase: 'outbound events',
-    present: true,
-    evidence: () => exists('packages/events/src/catalogue.ts'),
-  },
-  {
-    phrase: 'enrichment adapters',
-    present: true,
-    evidence: () => exists('packages/enrichment'),
-  },
-  /*
-   * The Blueprint and a hosted product are separate claims: a deployment
-   * template on disk does not prove there is an instance to sign up to.
-   */
-  {
-    phrase: 'the Render Blueprint',
-    present: true,
-    evidence: () => exists('deploy/render.yaml'),
-  },
-  /*
-   * Billing (ADR 0018) is separate from self-serve sign-up. The billing module
-   * establishes that integration exists; the sign-up screen has its own check.
-   */
-  {
-    phrase: 'billing',
-    present: true,
-    evidence: () => exists('packages/auth/src/billing.ts'),
-  },
-  /*
-   * Backups (ADR 0014). The phrase names the *proof* rather than the dump,
-   * because a backup nobody has restored is the thing this repository
-   * specifically declines to claim.
-   */
-  {
-    phrase: 'restore test',
-    present: true,
-    evidence: () => exists('packages/cli/src/commands/restore.ts'),
-  },
-  {
-    phrase: 'a hosted deployment you can sign up for',
-    present: false,
-    evidence: () => exists('apps/web/src/screens/SignUp.tsx'),
-  },
-];
-
-describe('the project status page', () => {
-  const banner = flat(
-    read('test/fixtures/site/project-status.md')
-      .split('\n')
-      .filter((l) => l.startsWith('> '))
-      .map((l) => l.slice(2))
-      .join(' '),
-  );
-
-  it('is present, and says both halves', () => {
-    expect(banner, 'test/fixtures/site/project-status.md has no status summary').toContain(
-      'Running today',
-    );
-    expect(banner).toContain('Not built');
+describe('the README', () => {
+  it('links to the current guides and includes its banner', () => {
+    expect(README).toContain('https://ocmgr.com/docs/self-hosting/fly');
+    expect(README).toContain('https://ocmgr.com/docs/self-hosting/install');
+    expect(README).toContain('(docs/assets/datum-banner.png)');
+    expect(exists('docs/assets/datum-banner.png')).toBe(true);
   });
 
-  for (const claim of CLAIMS) {
-    it(`${claim.present ? 'still claims' : 'stops claiming'} ${claim.phrase}`, () => {
-      expect(
-        claim.evidence(),
-        claim.present
-          ? `${claim.phrase} is named as shipping but is not in the tree`
-          : `${claim.phrase} now exists — take it out of the status page's "Not built" list, and out of test/docs-claims.test.ts`,
-      ).toBe(claim.present);
-      expect(banner.toLowerCase(), `the banner no longer mentions ${claim.phrase}`).toContain(
-        claim.phrase.toLowerCase(),
-      );
-    });
-  }
-
-  it('no longer says the four things that were false for a whole release', () => {
+  it('does not repeat obsolete feature claims', () => {
     for (const dead of [
       'no queue',
       'no worker',

@@ -860,7 +860,7 @@ happening now ([routing](https://ocmgr.com/docs/routing/rules#activity-thread-la
 `/webhooks/generic/<connectionId>` is the source's own and is always live.
 On a hosted instance a pushed or webhook-delivered row counts as incoming usage
 from the first event, with no free initial window: bulk-load history with CSV,
-not the push endpoint (see [billing](https://ocmgr.com/docs/self-hosting/billing)).
+not the push endpoint. See [Usage](https://ocmgr.com/docs/reports/usage).
 Vendors send to `/webhooks/generic/<connectionId>` with
 `x-ocmgr-signature: sha256=<hex HMAC-SHA256 of the exact body>`.
 Set `signature` in connection config to change the header, prefix or encoding.

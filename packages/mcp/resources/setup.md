@@ -358,26 +358,7 @@ the process runs as. Exports, the avatar cache and pre-upgrade dumps go there.
 
 ### billing
 
-`OCMGR_BILLING`, and when it is `polar`, the four `POLAR_*` variables. **Skipped when billing is off**, which is the default and what a
-self-hosted instance is.
-
-It first asks whether the process would bill anybody at all. An incomplete
-`polar` configuration — POLAR_WEBHOOK_SECRET unset, say — starts `serve` with
-billing *off*: no checkout, no `/webhooks/polar`, no gate and no Billing
-section, and nothing in any log to say so. That is a failure here rather than
-a green check about four strings.
-
-Then it asks Polar three read questions with the token as configured — the
-product, one subscription, one customer — because the scopes that make a
-checkout page open are not the ones the nightly reconcile and the webhook path
-need, and a token missing `subscriptions:read` fails only at 03:17 in a log. It
-reads the product back while it is there: it must be in this organisation and
-environment, recurring (the gate reads subscription status), not archived, and
-carrying no price anybody can pay nothing for — a fixed price of zero, which is
-what "free forever in one currency" looks like when a second currency was added
-by hand; a legacy `free` price; or a pay-what-you-want price with no minimum.
-`customer_sessions:write` cannot be probed without minting a session, so the
-hint names it instead. [Optional billing](https://ocmgr.com/docs/self-hosting/billing), step 5, is the scope list.
+Doctor skips this check on self-hosted installations. Keep billing off in [Configuration](https://ocmgr.com/docs/self-hosting/configuration#backups-events-judgment-and-billing).
 
 ### backups
 
@@ -1083,10 +1064,9 @@ At a terminal on the instance, the equivalent is:
 ocmgr workspace create --name "Another community" --from <workspace-id-or-slug> --owner-email <you> --json
 ```
 
-The email must belong to an existing user who owns the source workspace. The new
-workspace shares its billing plan; nothing else is copied: sources, settings,
-members and SSO remain separate. SSO stays in its original workspace; sign in
-to the new workspace by magic link.
+Use the email address of an existing owner of the source workspace. The new
+workspace has its own sources, settings, members and SSO configuration.
+Sign in to the new workspace by magic link.
 
 `OCMGR_MAX_WORKSPACES` counts every workspace on the instance, including the
 first. Managed cells set it to `3`; unset means unlimited. At a terminal,
