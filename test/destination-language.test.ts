@@ -17,9 +17,11 @@ function files(path: string): string[] {
  */
 it('keeps delivery implementation names out of web source and customer event documentation', () => {
   for (const path of files('apps/web/src')) expect(read(path), path).not.toMatch(/outpost/i);
-  expect(read('docs/events.md').split('## Running the events profile')[0]).not.toMatch(/outpost/i);
+  expect(
+    read('test/fixtures/site/events.md').split('## Running the events profile')[0],
+  ).not.toMatch(/outpost/i);
   expect(read('README.md').split('## Self-hosting')[0]).not.toMatch(/outpost/i);
-  expect(read('docs/api.md')).not.toMatch(/outpost/i);
+  expect(read('packages/mcp/resources/api.md')).not.toMatch(/outpost/i);
   expect(read('packages/events/src/jobs.ts')).not.toMatch(
     /(?:ctx\.log|throw new Error)\([^\n]*Outpost/i,
   );

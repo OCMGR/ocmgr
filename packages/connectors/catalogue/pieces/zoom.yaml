@@ -67,7 +67,7 @@
 format: json
 version: 1
 source_kind: generic
-docs: docs/pieces.md
+docs: https://ocmgr.com/docs/sources/pieces
 id: zoom
 title: Zoom webinars and Events
 description: >-

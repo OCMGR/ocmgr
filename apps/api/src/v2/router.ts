@@ -106,7 +106,7 @@ async function json(c: Context<ApiEnv>, limit: number): Promise<Record<string, u
  * The endpoints that answer 501, with the reason each one does.
  *
  * Written as data because the list *is* the product statement: it is published
- * in `docs/api-compat.md`, and the contract test asserts these and only these.
+ * in `https://ocmgr.com/docs/agents/compatibility`, and the contract test asserts these and only these.
  */
 export const V2_NOT_IMPLEMENTED: { path: string; methods: ('get' | 'post')[]; why: string }[] = [
   {

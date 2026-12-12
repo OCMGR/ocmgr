@@ -11,7 +11,7 @@
  * - a longer range: one date-only `last_seen` on the member's last-active day,
  *   when that day is inside the range, and **nothing for the other days** —
  *   the export does not say which they were, and presence never invents an
- *   intermediate visit (`docs/presence.md`).
+ *   intermediate visit (`https://ocmgr.com/docs/activity/presence-imports`).
  *
  * Three columns are read and every other one is ignored: an allowlist, so an
  * email, a name or a column Slack adds next year never reaches a variable that
@@ -175,7 +175,7 @@ export function mapSlackAnalyticsHeaders(
       'USAGE',
       `The Slack analytics export is missing the ${missing.join(' and ')} column${
         missing.length > 1 ? 's' : ''
-      }. Export Admin → Analytics → Members as CSV; accepted headers are listed in docs/presence.md.`,
+      }. Export Admin → Analytics → Members as CSV; accepted headers are listed in https://ocmgr.com/docs/activity/presence-imports.`,
     );
   return { index, columns };
 }

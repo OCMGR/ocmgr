@@ -14,7 +14,7 @@
  * exists before any customer has a key and before anybody's real accounts are
  * sent anywhere. The shipped `fake` provider makes the *shape* of the report
  * reproducible with no account at all; the real numbers come from running the
- * same command with a real key, which `docs/matching.md` says in as many words.
+ * same command with a real key, which `https://ocmgr.com/docs/members/matching-rules` says in as many words.
  *
  * The command stores no judgments. It reads shadow rows where their state hash still
  * matches — the evidence has not moved, so the answer is still about the same

@@ -43,7 +43,7 @@ title: Snowflake members table
 description: >-
   One row per community member, merged on member_id into a Snowflake table.
   Erasure blanks the row rather than deleting it, so a reader can act on it.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
   piece: '@activepieces/piece-snowflake'

@@ -1323,7 +1323,7 @@ export class InvalidInstantError extends Error {
  */
 export class JudgmentProviderUnavailableError extends RequestRefusedError {
   constructor(readonly reason: string) {
-    super('CONFIG', reason, 'See docs/matching.md.');
+    super('CONFIG', reason, 'See https://ocmgr.com/docs/members/matching-rules.');
     this.name = 'JudgmentProviderUnavailableError';
   }
 }
@@ -1538,7 +1538,7 @@ export class RoutingScopeError extends Error {
  * `#community` is a room the customer's colleagues chose to be in. A direct
  * message is a notification on a stranger's phone, from an app they never
  * installed, about themselves — and the person it is about had no say in it.
- * Outreach is a stated non-goal (`docs/routing.md`, "What this deliberately
+ * Outreach is a stated non-goal (`https://ocmgr.com/docs/routing/rules`, "What this deliberately
  * does not do"), and the single most direct way to turn this product into an
  * outreach tool is a rule that DMs every new contributor.
  *

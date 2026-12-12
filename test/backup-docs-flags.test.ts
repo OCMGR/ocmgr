@@ -168,6 +168,8 @@ describe('documented backup and restore invocations', () => {
   it('parses every documented invocation against the command declarations', () => {
     const docs = [
       ...markdown('docs'),
+      ...markdown('test/fixtures/site'),
+      ...markdown('packages/mcp/resources'),
       ...markdown('deploy/claude-plugin'),
       'README.md',
       'AGENTS.md',

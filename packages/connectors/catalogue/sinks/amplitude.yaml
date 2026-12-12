@@ -9,7 +9,7 @@ version: 1
 subject: activity
 title: Amplitude
 description: Community events and user properties in your product analytics project.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 sink:
   adapter: amplitude
   version: 1.0.0

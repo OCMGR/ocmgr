@@ -137,7 +137,7 @@ describe('the environment schema', () => {
     expect(r.detail).toContain('OCMGR_JUDGMENT_FAKE');
     expect(r.detail).toContain('community.example');
     expect(r.hint).toContain('Unset OCMGR_JUDGMENT_FAKE');
-    expect(r.docs_url).toMatch(/\/docs\/setup\.md#judgment-fake$/);
+    expect(r.docs_url).toMatch(/\/docs\/self-hosting\/setup#judgment-fake$/);
     // A development machine is what the flag is for.
     for (const url of [
       undefined,
@@ -1776,7 +1776,7 @@ describe('the report as a whole', () => {
     expect(results.length).toBeGreaterThan(8);
 
     const docs = readFileSync(
-      fileURLToPath(new URL('../../../docs/setup.md', import.meta.url)),
+      fileURLToPath(new URL('../../../packages/mcp/resources/setup.md', import.meta.url)),
       'utf8',
     );
     const headings = new Set(
@@ -1796,7 +1796,7 @@ describe('the report as a whole', () => {
         expect(url).toBe('https://ocmgr.com/docs/self-hosting/profiles');
         continue;
       }
-      expect(url, check.name).toMatch(/\/docs\/setup\.md#/);
+      expect(url, check.name).toMatch(/\/docs\/self-hosting\/setup#/);
       const anchor = url.split('#')[1] as string;
       expect(
         headings.has(anchor),

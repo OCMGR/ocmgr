@@ -397,7 +397,7 @@ it.each(precisionCases)(
     }
   },
 );
-it('keys the same second at two real precisions apart: the caveat docs/connectors.md names', async () => {
+it('keys the same second at two real precisions apart: the caveat packages/mcp/resources/connectors.md names', async () => {
   // If Luma's list and its webhook ever report one instant at different real
   // precision (.456Z in one, Z in the other), the keys differ and one
   // registration becomes two rows. Nothing here can tell which is right, so

@@ -31,7 +31,7 @@
  * lead scores — that ocmgr does not collect and will not estimate. Their
  * own compatibility policy says additive fields are not breaking and absent
  * ones must be tolerated, which is the policy this relies on.
- * `docs/events.md` has the table of what never appears, and why.
+ * `https://ocmgr.com/docs/events/operations` has the table of what never appears, and why.
  *
  * **`content` is never message text** (ADR 0007). It is the one field in their
  * activity shape that would carry what somebody said, and it is omitted rather

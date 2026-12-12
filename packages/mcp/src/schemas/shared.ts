@@ -112,7 +112,7 @@ export const limit = z
  * The second is mechanical: the tree is recursive, and a recursive `z.lazy`
  * cannot be rendered into `/openapi.json` at all — the generator recurses until
  * the stack goes. The document says "an object"; `list_segment_fields` is the
- * machine-readable half, and `docs/segments.md` is the prose one.
+ * machine-readable half, and `https://ocmgr.com/docs/segments/language` is the prose one.
  */
 export const SegmentFilterSchema = z
   .record(z.string(), z.unknown())

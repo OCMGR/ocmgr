@@ -26,7 +26,10 @@ describe.skipIf(databaseUrl() === null || !backupTools().all)(
     let dir: string;
     let source: URL;
     beforeAll(async () => {
-      const guide = await readFile(new URL('../../../docs/events.md', import.meta.url), 'utf8');
+      const guide = await readFile(
+        new URL('../../../test/fixtures/site/events.md', import.meta.url),
+        'utf8',
+      );
       dbaSql = /^PGSERVICE=restore-dba psql .*<<'SQL'\n([\s\S]*?)\nSQL$/m.exec(guide)?.[1] ?? '';
       expect(dbaSql).toBeTruthy();
       t = await freshDatabase();

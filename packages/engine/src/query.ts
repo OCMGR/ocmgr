@@ -2011,7 +2011,7 @@ export interface BusyThread {
  *   with created_at at or before that instant. Later-started ingestion waits
  *   for the next walk. Current membership/filter changes and earlier-started
  *   transactions that commit mid-walk can still move the ranking; this is not
- *   a historical graph snapshot (see docs/api.md).
+ *   a historical graph snapshot (see https://ocmgr.com/docs/agents/api-reference).
  */
 async function listBusyThreadsPage(
   tx: TenantTx,

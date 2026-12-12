@@ -6,7 +6,7 @@ version: 1
 subject: activity
 title: Segment
 description: Community events and user properties in your product analytics project.
-docs: docs/sinks.md
+docs: https://ocmgr.com/docs/sinks/mappings
 sink:
   adapter: segment
   version: 1.0.0

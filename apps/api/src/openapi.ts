@@ -13,7 +13,7 @@
  * The compatibility routes are deliberately *not* in here. They are Common
  * Room's API, their document is theirs (its shapes are in `test/fixtures/commonroom/`),
  * and publishing our own paraphrase of it would give a client two specs to
- * disagree about. `docs/api-compat.md` says what we implement of it.
+ * disagree about. `https://ocmgr.com/docs/agents/compatibility` says what we implement of it.
  */
 import { OpenAPIHono, z } from '@hono/zod-openapi';
 import { WorkspaceRole } from '@ocmgr/core';

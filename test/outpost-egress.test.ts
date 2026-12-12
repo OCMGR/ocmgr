@@ -203,7 +203,7 @@ it('starts the egress proxy before Outpost under deny, and not under allow', asy
       );
       expect(r.stderr, policy).toContain('applying migrations before serving (attempt 3)');
       // The mode is the first line, before any migration, which
-      // is where docs/events.md tells an operator to read it.
+      // is where test/fixtures/site/events.md tells an operator to read it.
       expect(r.stderr.split('\n')[0], policy).toMatch(
         new RegExp(`^ocmgr-outpost: egress mode ${policy}: `),
       );

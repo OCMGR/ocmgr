@@ -18,44 +18,30 @@ export function remoteLoad(
   host: string,
   run?: typeof import('node:child_process').spawnSync,
 ): Load | null;
-export function remoteScript(input: {
+export function remoteScript(input: { sha: string; args: string[]; machine: string }): string;
+export function httpsUrl(url: string): string;
+interface RemoteInput {
+  host: string;
   sha: string;
   args: string[];
-  machine: string;
-  train?: boolean;
-  maxWait?: number;
-  attempt?: string;
-}): string;
-export function httpsUrl(url: string): string;
+  base: string;
+  detach: boolean;
+}
+export function prepareRemote(
+  input: RemoteInput,
+  run?: typeof import('node:child_process').spawnSync,
+  deadline?: number,
+): string | null;
+export function startRemote(
+  host: string,
+  script: string,
+  options: { tty: boolean; stdio: import('node:child_process').StdioOptions },
+  start?: typeof import('node:child_process').spawn,
+): import('node:child_process').ChildProcess;
 export function runRemote(
-  input: {
-    host: string;
-    sha: string;
-    args: string[];
-    base: string;
-    detach: boolean;
-    train?: boolean;
-    maxWait?: number;
-    attempt?: string;
-    startTimeout?: number;
-  },
+  input: RemoteInput,
   deps?: {
     run?: typeof import('node:child_process').spawnSync;
     start?: typeof import('node:child_process').spawn;
   },
-): Promise<number | null>;
-export function waitForRemoteTrain(
-  child: import('node:child_process').ChildProcessWithoutNullStreams,
-  timeout: number,
-): Promise<number | null>;
-
-export interface RemoteTrainState {
-  receipt: { phase: 'ready' | 'queued' | 'running' | 'finished'; code?: number } | null;
-  active: boolean;
-}
-export function remoteTrainState(
-  host: string,
-  sha: string,
-  attempt: string,
-  run?: typeof import('node:child_process').spawnSync,
-): RemoteTrainState | null;
+): Promise<number>;

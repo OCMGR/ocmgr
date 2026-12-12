@@ -58,7 +58,7 @@ describe('events.publish', () => {
   });
 
   /**
-   * The operator-facing recovery window in docs/events.md, derived from the
+   * The operator-facing recovery window in test/fixtures/site/events.md, derived from the
    * queue: pg-boss waits retryDelay × 2^n to retryDelay × 2^(n+1) after the
    * failure with retry_count n (measured against pg-boss 12).
    */
@@ -71,7 +71,10 @@ describe('events.publish', () => {
     const most = Math.min(least * 2, retries * (publish.queue?.retryDelayMax ?? Infinity));
     const minutes = `${Math.floor(least / 60)}–${Math.round(most / 60)} minutes`;
     expect(minutes).toBe('42–85 minutes');
-    const docs = readFileSync(new URL('../../../docs/events.md', import.meta.url), 'utf8');
+    const docs = readFileSync(
+      new URL('../../../test/fixtures/site/events.md', import.meta.url),
+      'utf8',
+    );
     expect(docs.replace(/\s+/g, ' ')).toContain(`roughly ${minutes} of waits in total`);
   });
 });
