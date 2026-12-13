@@ -391,6 +391,9 @@ export function registerServe(program: Command): void {
                 ops: h.pool,
                 workspaceId,
               }),
+            // Segments a save or a team-domain change deferred, on the router's
+            // one lazy handle: walked by a worker now, not at the hourly sweep.
+            enqueueSegmentRefresh: (workspaceId) => relabelRouter.segmentsDeferred(workspaceId),
             // The sink walk, on the `pieces` partition (ADR 0031). Enqueue-only,
             // per request, so an instance with no sinks opens nothing.
             enqueueSinkBackfill: (workspaceId, sinkId) =>

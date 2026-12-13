@@ -213,6 +213,14 @@ export interface ToolContext extends ApiKeyCapabilities {
    * `enqueueInbound`'s reason; absent, the hourly sweep fetches them instead.
    */
   enqueueLinkIcons?(): Promise<void>;
+  /**
+   * Ask a worker to walk the segments a write just deferred (`segment.refresh`)
+   * instead of leaving them for the hourly sweep: a filter saved on a community
+   * over `INLINE_MEMBER_LIMIT`, or a team-domain change. Called after the write
+   * commits. Injected for `enqueueInbound`'s reason; absent, or with no live
+   * worker, the segments stay marked and the sweep walks them.
+   */
+  enqueueSegmentRefresh?(): Promise<void>;
   workspaceId: string;
   /** Who the writes are attributed to; `{type: 'api', id: <client>}` over MCP. */
   actor: Actor;
@@ -317,6 +325,7 @@ export interface DirectContextOptions extends ApiKeyCapabilities {
   enqueueInbound?(id: string): Promise<void>;
   enqueueBackfill?(input: BackfillRequest): Promise<BackfillSubmission>;
   enqueueLinkIcons?(): Promise<void>;
+  enqueueSegmentRefresh?(): Promise<void>;
   db: TenantDb;
   workspaceId: string;
   writeEnabled?: boolean;
@@ -465,6 +474,9 @@ export function directContext(options: DirectContextOptions): ToolContext {
     ...(options.enqueueLinkIcons === undefined
       ? {}
       : { enqueueLinkIcons: options.enqueueLinkIcons }),
+    ...(options.enqueueSegmentRefresh === undefined
+      ? {}
+      : { enqueueSegmentRefresh: options.enqueueSegmentRefresh }),
     ...(options.scimAccess ? { scimAccess: options.scimAccess } : {}),
     ...(options.createWorkspace ? { createWorkspace: options.createWorkspace } : {}),
     ...(options.enterpriseClientAccess

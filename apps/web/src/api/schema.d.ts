@@ -18998,9 +18998,9 @@ export interface operations {
              * @description When the walk finished.
              */
             evaluatedAt: string;
-            /** @description People the walk moved in. */
+            /** @description Community members the walk moved in; the team is left out, as in memberCount. */
             entered: number;
-            /** @description People the walk moved out. */
+            /** @description Community members the walk moved out; the team is left out, as in memberCount. */
             left: number;
           };
         };

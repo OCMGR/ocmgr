@@ -45,6 +45,7 @@ import {
   configureEgress,
   connectionForRouting,
   crmClearJobs,
+  deferredSegments,
   ENRICHMENT_SWEEP_CRON,
   enqueueBehindKeyRebuilds,
   enrichmentJobs,
@@ -82,6 +83,7 @@ import {
   resolveConnectionCredentials,
   routingJobs,
   SEGMENT_SWEEP_CRON,
+  type SegmentRefreshPayload,
   SINK_RECEIPT_SWEEP_MINUTE,
   SINK_SWEEP_CRON,
   segmentJobs,
@@ -826,6 +828,60 @@ export async function submitLinkIcons(options: {
   });
 }
 
+/**
+ * Send `segment.refresh` for every segment this workspace's last write deferred
+ * (`deferredSegments`), on an enqueue-only handle the caller already holds.
+ * Called after the write commits, so the job cannot start before the row it
+ * walks is visible. The ids it sent.
+ */
+async function enqueueDeferredSegments(
+  handles: Pick<JobHandles, 'worker' | 'segments'>,
+  db: TenantDb,
+  workspaceId: string,
+): Promise<string[]> {
+  const ids = await db.tenant(workspaceId, (tx) => deferredSegments(tx));
+  if (ids.length === 0) return [];
+  await enqueueBatch<SegmentRefreshPayload>(
+    handles.worker,
+    handles.segments.refresh,
+    ids.map((segmentId) => ({ workspaceId, segmentId })),
+  );
+  return ids;
+}
+
+/**
+ * A served or terminal write deferred one or more segments past the inline
+ * bound (a filter saved on a community over `INLINE_MEMBER_LIMIT`, a team-domain
+ * change): ask a worker to walk them now rather than at the next hourly sweep.
+ *
+ * `queued: false` with the deferred ids when no core worker is alive: the
+ * segments stay marked, which is the durable half, and the caller decides what
+ * to tell the person (the CLI points at `ocmgr segments refresh`).
+ */
+export async function submitSegmentRefresh(options: {
+  db: TenantDb;
+  connectionString: string;
+  ops: OpsDb;
+  workspaceId: string;
+}): Promise<{ queued: boolean; segmentIds: string[] }> {
+  // Ask the database first: most writes defer nothing, and those never reach pg-boss.
+  const due = await options.db.tenant(options.workspaceId, (tx) => deferredSegments(tx));
+  if (due.length === 0) return { queued: false, segmentIds: [] };
+  if (!(await workerIsLive(options.ops, { partition: 'core' })))
+    return { queued: false, segmentIds: due };
+  const handles = buildWorker({
+    db: options.db,
+    connectionString: options.connectionString,
+    work: false,
+  });
+  return withResources(async (defer) => {
+    defer(() => handles.worker.stop());
+    await handles.worker.start();
+    const sent = await enqueueDeferredSegments(handles, options.db, options.workspaceId);
+    return { queued: true, segmentIds: sent };
+  });
+}
+
 /** Group hints must not prevent a receipt from reaching the queue. */
 async function inboundGroupOptions(
   db: TenantDb,
@@ -1224,6 +1280,12 @@ export interface RelabelRouter {
    * Needs `ops` in the options; without it the liveness check is skipped.
    */
   inboundReceived(workspaceId: string, id: string): Promise<void>;
+  /**
+   * A write committed that deferred segments (`deferredSegments`): send their
+   * `segment.refresh` on this router's one handle, if a core worker is alive.
+   * Never throws: the segments stay marked and the hourly sweep walks them.
+   */
+  segmentsDeferred(workspaceId: string): Promise<void>;
   /** Durable failure marker, even with no live worker; the API retries failed writes. */
   githubIntakeFailed(failedAt: string): Promise<void>;
   /** Relabel and routing jobs enqueued so far, for the command's own report. */
@@ -1411,6 +1473,20 @@ export function createRelabelRouter(options: RelabelRouterOptions): RelabelRoute
           const h = await open();
           const group = await inboundGroupOptions(options.db, workspaceId, id, options.warn);
           await h.worker.enqueue(h.inbound.process, { workspaceId, id }, group);
+        },
+      );
+    },
+    async segmentsDeferred(workspaceId): Promise<void> {
+      await attempt(
+        (detail) =>
+          `segments: could not queue a refresh (${detail}). The change was saved; the hourly sweep will walk the segment.`,
+        async () => {
+          // The database first: most saves defer nothing and never reach pg-boss.
+          const due = await options.db.tenant(workspaceId, (tx) => deferredSegments(tx));
+          if (due.length === 0) return;
+          if (options.ops && !(await coreWorkerIsLive(options.ops))) return;
+          const h = await open();
+          count += (await enqueueDeferredSegments(h, options.db, workspaceId)).length;
         },
       );
     },
