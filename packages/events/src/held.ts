@@ -390,6 +390,12 @@ export function heldOriginalId(id: string): string | undefined {
 /** Page checkpoints are receipts committed before advancing. Late commits remain discoverable. */
 async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<number> {
   return run(async (tx) => {
+    // NOT IN below is fast only as a hashed subplan, and Postgres hashes it
+    // only when the estimated receipt set fits in hash memory. At the 4 MB
+    // default that ends between 200k and 400k receipts; past it the plan
+    // rescans every receipt per candidate and a page never finishes. 64 MB
+    // keeps a multi-million-receipt hold hashed, for this transaction only.
+    await tx.execute(sql`set local work_mem = '64MB'`);
     const rows = (
       await tx.execute<{ id: string; topic: string }>(sql`
       select e.id, e.topic from outbound_events e
