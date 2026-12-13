@@ -16,11 +16,25 @@ export interface ErrorCopy {
   message: string;
   action: ErrorAction;
 }
+/**
+ * A request that never reached Datum: `fetch` rejects with a TypeError whose
+ * wording is the browser's own ("Failed to fetch", "NetworkError when
+ * attempting to fetch resource.", "Load failed").
+ */
+export function isNetworkError(error: unknown): boolean {
+  return (
+    error instanceof TypeError &&
+    /failed to fetch|fetch failed|networkerror|load failed/i.test(error.message)
+  );
+}
+export const NETWORK_ERROR_MESSAGE = "Couldn't reach Datum. Check your connection and try again.";
+
 /** Screens supply domain nouns and may override copy; provider hints remain visible. */
 export function errorCopy(
   error: unknown,
   { thing = 'That item', provider = 'The provider' }: { thing?: string; provider?: string } = {},
 ): ErrorCopy {
+  if (isNetworkError(error)) return { message: NETWORK_ERROR_MESSAGE, action: 'retry' };
   const code = error instanceof ApiError ? error.code : 'INTERNAL';
   if (import.meta.env.PROD && code === 'INTERNAL')
     return { message: 'Something went wrong in Datum. Please try again.', action: 'retry' };
