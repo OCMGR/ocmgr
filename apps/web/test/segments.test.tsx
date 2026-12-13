@@ -641,6 +641,19 @@ describe('the filter builder', () => {
         },
       });
     });
+    await user.click(screen.getByRole('checkbox', { name: 'started by the member' }));
+    await waitFor(() => {
+      const last = requestsTo('/v1/segments/preview').at(-1);
+      expect(bodyOf(last as (typeof recorded)[number])).toMatchObject({
+        filter: {
+          all: [
+            {
+              where: { within_last_days: 30, is_contribution: true, initiated_by_member: true },
+            },
+          ],
+        },
+      });
+    });
   });
 
   it('renders the path the server named when a filter is refused', async () => {

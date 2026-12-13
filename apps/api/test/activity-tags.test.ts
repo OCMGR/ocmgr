@@ -241,7 +241,7 @@ describe.skipIf(databaseUrl() === null)('B2 activity REST/MCP contract', () => {
 });
 
 describe.skipIf(databaseUrl() === null)('initiated activity from a generic source', () => {
-  it('keeps lifecycle events in history and identifies the first contribution after them', async () => {
+  it('keeps lifecycle events in history and identifies the first authored post', async () => {
     const h = await apiHarness();
     const types = ['user_created', 'signed_up', 'activated', 'signed_in', 'reaction', 'post'];
     try {
@@ -276,12 +276,8 @@ describe.skipIf(databaseUrl() === null)('initiated activity from a generic sourc
         ).events.map((event) => event.type);
       expect(await activity('')).toEqual(types);
       expect(await activity('initiated_by_member=true')).toEqual(['post']);
-      // A reaction is a contribution, as Home counts first-time contributors;
-      // the account events before it are not.
-      expect(await activity('first_contribution=true')).toEqual(['reaction']);
-      expect(await activity('first_contribution=false')).toEqual(
-        types.filter((type) => type !== 'reaction'),
-      );
+      expect(await activity('first_contribution=true')).toEqual(['post']);
+      expect(await activity('first_contribution=false')).toEqual(types.slice(0, -1));
     } finally {
       await h.close();
     }

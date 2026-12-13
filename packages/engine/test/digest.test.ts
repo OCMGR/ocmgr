@@ -12,6 +12,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { tagActivity } from '../src/activity-tags.js';
+import { PASSIVE_EVENT_TYPES } from '../src/activity-types.js';
 import { runQuery } from '../src/analytics.js';
 import { DigestOutput, type DigestRuntime, digestPeriods, getDigest } from '../src/digest.js';
 import { digestKpiSql } from '../src/digest-kpi-sql.js';
@@ -33,19 +34,23 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 // Full-history oracle retained to detect drift from the analytics view definitions.
+// Active is is_contribution; new is a first *initiated* contribution (no
+// reactions, stars or forks: PASSIVE_EVENT_TYPES) inside the period.
+const PASSIVE_SQL = [...PASSIVE_EVENT_TYPES].map((type) => `'${type}'`).join(',');
 const LEGACY_KPI_SQL = `with bounds as (
     select 'current' as period, $1::timestamptz as lo, $2::timestamptz as hi
     union all select 'previous', $3::timestamptz, $1::timestamptz
   ), act as (
-    select activity_id, member_id, occurred_at, thread_id, is_team, is_contribution from analytics.activity
+    select activity_id, member_id, occurred_at, thread_id, type, is_team, is_contribution from analytics.activity
   ), firsts as (
-    select member_id, min(occurred_at) as first_at from act where not is_team and is_contribution group by member_id
+    select member_id, min(occurred_at) as first_at from act
+    where not is_team and type not in (${PASSIVE_SQL}) group by member_id
   ), recent as (
     select activity_id, member_id, occurred_at, thread_id from act
     where not is_team and is_contribution and occurred_at >= $3::timestamptz and occurred_at < $2::timestamptz
   ), counts as (
     select b.period, count(distinct a.member_id)::int as active,
-      count(distinct a.member_id) filter (where f.first_at >= b.lo)::int as newcomers,
+      count(distinct a.member_id) filter (where f.first_at >= b.lo and f.first_at < b.hi)::int as newcomers,
       count(a.activity_id)::int as contributions
     from bounds b left join recent a on a.occurred_at >= b.lo and a.occurred_at < b.hi
     left join firsts f on f.member_id=a.member_id group by b.period
@@ -270,26 +275,25 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
               field: 'activity.first_at',
               op: 'after',
               value: digest.period.start,
-              where: { is_contribution: true },
+              where: { initiated_by_member: true },
             },
             {
               field: 'activity.first_at',
               op: 'before',
               value: digest.period.end,
-              where: { is_contribution: true },
+              where: { initiated_by_member: true },
             },
           ],
         },
       }),
     );
     const item = digest.needs_you?.items.find((item) => item.kind === 'newcomers');
-    expect(item).toMatchObject({ count: 2 });
-    expect(result.total).toBe(2);
-    expect(result.members.map((member) => member.memberId).sort()).toEqual(
-      [f.newcomer.memberId, f.second.memberId].sort(),
-    );
+    // `second` only starred in the period; their first post lands after it.
+    expect(item).toMatchObject({ count: 1 });
+    expect(result.total).toBe(1);
+    expect(result.members.map((member) => member.memberId)).toEqual([f.newcomer.memberId]);
   });
-  it('counts the same first-time contributors as Activity and See newcomers when a like comes first', async () => {
+  it('counts only posts and replies as a first contribution, on the card, the KPI, Activity and See newcomers', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
       const connection = await seedConnection(tx);
@@ -298,6 +302,7 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
         onlyReacted: await seedIdentity(tx, connection),
         posted: await seedIdentity(tx, connection),
         joinedThenPosted: await seedIdentity(tx, connection),
+        postedBefore: await seedIdentity(tx, connection),
         staff: await seedIdentity(tx, connection),
       };
       await tagMember(tx, { memberId: people.staff.memberId, tag: 'team' });
@@ -309,6 +314,8 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
         ['posted', 'message', '2026-10-15T00:00:00Z'],
         ['joinedThenPosted', 'membership', '2026-10-07T00:00:00Z'],
         ['joinedThenPosted', 'message', '2026-10-16T00:00:00Z'],
+        ['postedBefore', 'message', '2026-10-08T00:00:00Z'],
+        ['postedBefore', 'reaction', '2026-10-14T00:00:00Z'],
         ['staff', 'reaction', '2026-10-17T00:00:00Z'],
       ];
       await tx.insert(schema.activityEvents).values(
@@ -345,13 +352,13 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
                 field: 'activity.first_at',
                 op: 'after',
                 value: window.start,
-                where: { is_contribution: true },
+                where: { initiated_by_member: true },
               },
               {
                 field: 'activity.first_at',
                 op: 'before',
                 value: window.end,
-                where: { is_contribution: true },
+                where: { initiated_by_member: true },
               },
             ],
           },
@@ -360,18 +367,25 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       expect(activity.total).toBe(expected);
       expect(members.total).toBe(expected);
     }
-    // The like on 6 October was the first contribution, so the later post is not.
+    // A like is not a first contribution: the post on 13 October after the
+    // like on 6 October is new this week, and a member who has only reacted is
+    // never new. Last week's one newcomer is the post on 8 October.
     expect(card).toMatchObject({ count: 3 });
     expect(digest.kpis?.new_members).toEqual({ value: 3, previous: 1 });
+    // Reactions still make somebody active, so they are returning: new +
+    // returning = active, in both periods.
+    expect(digest.kpis?.active_members).toEqual({ value: 5, previous: 2 });
+    expect(digest.kpis?.returning_members).toEqual({ value: 2, previous: 1 });
   });
   it('shares closed analytics metrics, filters, counts and tenant boundaries', async () => {
     const f = await fixture();
     const result = DigestOutput.parse(await getDigest(runtime(f.ws), { format: 'text' }, now));
     expect(result.team_excluded).toBe(1);
     expect(result.kpis).toEqual({
+      // `second` only starred this week: active and returning, not new.
       active_members: { value: 3, previous: 1 },
-      new_members: { value: 2, previous: 0 },
-      returning_members: { value: 1, previous: 1 },
+      new_members: { value: 1, previous: 0 },
+      returning_members: { value: 2, previous: 1 },
       contributions: { value: 3, previous: 1 },
       median_first_reply: {
         seconds: 7200,
@@ -393,9 +407,9 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       oldest: { activity_id: required(f.events[6]).id, title: 'Help a***@example.org' },
     });
     expect(items.find((i) => i.kind === 'newcomers')).toMatchObject({
-      count: 2,
-      at_known_organisations: 2,
-      top_organisation: { key: 'domain:example.org', name: 'Example', count: 2 },
+      count: 1,
+      at_known_organisations: 1,
+      top_organisation: { key: 'domain:example.org', name: 'Example', count: 1 },
     });
     expect(items.find((i) => i.kind === 'routing')).toMatchObject({
       open: true,

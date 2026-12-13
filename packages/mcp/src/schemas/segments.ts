@@ -319,7 +319,7 @@ export const ListSegmentFieldsOutput = z.object({
   activityWhere: z
     .record(z.string(), z.unknown())
     .describe(
-      'JSON Schema for the optional where on activity conditions, including source, types, channel, within_last_days, is_contribution and needs_reply.',
+      'JSON Schema for the optional where on activity conditions, including source, types, channel, within_last_days, is_contribution, initiated_by_member and needs_reply.',
     ),
   activityTypes: z
     .array(

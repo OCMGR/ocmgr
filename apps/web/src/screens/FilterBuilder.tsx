@@ -1209,6 +1209,19 @@ function Where({
         />
         contributions only
       </label>
+      {/*
+       * Activity's "Started by the member": no reactions, stars, forks or
+       * account events. With `activity.first_at` it is a first contribution,
+       * which is how Home's See newcomers link opens Members.
+       */}
+      <label className="inline-flex items-center gap-1.5 text-fine text-muted">
+        <input
+          type="checkbox"
+          checked={w.initiated_by_member === true}
+          onChange={(e) => set({ initiated_by_member: e.target.checked ? true : undefined })}
+        />
+        started by the member
+      </label>
     </div>
   );
 }

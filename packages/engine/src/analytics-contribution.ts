@@ -13,14 +13,13 @@ import { type SQL, sql } from 'drizzle-orm';
  *   list — the view is SQL a migration wrote, so it carries a copy, and
  *   `test/contribution-types.test.ts` fails if that copy and this list differ,
  * - every shipped recipe that counts active, posted, contributor, returning or
- *   reactivated people filters on `is_contribution` rather than on a list,
- * - a *first* contribution (Home's first-time contributors and new members,
- *   Activity's First contributions, the `activity.first_at` segment field with
- *   `is_contribution`) is the earliest row this list admits, through
- *   `isContributionSql`. Reactions, stars and forks are contributions here, so
- *   a like can be somebody's first; only membership and account events cannot.
- *   Activity's "Started by the member" (`PASSIVE_EVENT_TYPES`) is a different
- *   question, about the feed, and must not decide who is new.
+ *   reactivated people filters on `is_contribution` rather than on a list.
+ *
+ * A *first* contribution — who is new — is narrower: the earliest row
+ * `initiatedByMemberSql` (`PASSIVE_EVENT_TYPES`, in activity-types.ts) admits,
+ * so a like, reaction, star or fork never makes somebody new. Reactions still
+ * make somebody active here, so the digest's returning members are active
+ * minus new, which keeps "new + returning = active".
  *
  * Changing the list is therefore a migration that replaces the view, in the
  * same commit as the change here.
