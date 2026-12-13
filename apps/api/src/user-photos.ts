@@ -195,7 +195,7 @@ export function mountUserPhotos(
     const image = (await canSeeUserPhoto(auth, db, session, userId))
       ? await userPhotoBytes(auth, userId)
       : null;
-    return imageResponse(c, image, 'private, no-cache');
+    return imageResponse(c, image);
   });
 
   /** Upload: the raw image as the body. Stored re-encoded, never as sent. */

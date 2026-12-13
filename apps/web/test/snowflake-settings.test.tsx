@@ -54,9 +54,9 @@ beforeEach(() => {
 
 it('updates only changed table settings and preserves credentials and SQL context', async () => {
   const { user, queryClient } = mountAt('/sources/c1?tab=settings');
+  const table = await screen.findByRole('textbox', { name: 'Members table' });
   queryClient.setQueryDefaults(['sinks'], { gcTime: Infinity });
   queryClient.setQueryData(['sinks'], { sinks: [] });
-  const table = await screen.findByRole('textbox', { name: 'Members table' });
   expect(table).toHaveValue('TEST_MEMBERS');
   expect(screen.getByRole('textbox', { name: 'Organisations table' })).toHaveValue('TEST_ORGS');
   expect(screen.getByRole('button', { name: 'Save table settings' })).toBeDisabled();

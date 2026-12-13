@@ -243,6 +243,16 @@ it('uses the existing GitHub install cookie when the relay setup returns no stat
     headers: { cookie: `${cookie}; ${pending}` },
   });
   expect(setup.status).toBe(302);
+  for (const response of [start, setup]) {
+    const line = response.headers
+      .getSetCookie()
+      .find((value) => value.startsWith('ocmgr_github_install='));
+    expect(line).toContain('Path=/connect/github');
+    expect(line).toContain('HttpOnly');
+    expect(line).toContain('Secure');
+    expect(line).toContain('SameSite=Lax');
+    expect(line).not.toContain('Domain=');
+  }
   expect(new URL(setup.headers.get('location') ?? '').searchParams.get('state')).toMatch(/^acme\./);
 });
 

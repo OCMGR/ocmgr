@@ -382,6 +382,14 @@
     --shadow-float: 0 0 0 1px oklch(1 0 0 / 0.08), 0 12px 32px -8px oklch(0 0 0 / 0.6);
   }
 }
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  /* biome-ignore lint/complexity/noImportantStyles: the two-frame guard must override every component transition */
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --press-scale: 1;
@@ -974,6 +982,34 @@
 .chart-canvas svg {
   max-width: 100%;
   height: auto;
+}
+/* Vega positions its tooltip relative to the viewport. */
+.vg-tooltip {
+  position: fixed;
+  z-index: 1000;
+  visibility: hidden;
+  pointer-events: none;
+  max-width: min(30rem, 95vw);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  padding: 8px;
+  border: 1px solid var(--color-rule);
+  border-radius: 4px;
+  background: var(--color-raised);
+  color: var(--color-ink);
+  font-size: 12px;
+}
+.vg-tooltip.visible {
+  visibility: visible;
+}
+.vg-tooltip td {
+  vertical-align: top;
+  padding-block: 2px;
+}
+.vg-tooltip td.key {
+  color: var(--color-muted);
+  padding-right: 6px;
+  text-align: right;
 }
 .chart-message {
   min-height: 220px;

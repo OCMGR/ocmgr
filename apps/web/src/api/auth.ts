@@ -87,6 +87,7 @@ export class AuthError extends Error {
 
 export async function call<T>(path: string, body?: unknown): Promise<T> {
   const request = new Request(new URL(`auth${path}`, BASE_URL), {
+    cache: 'no-store',
     method: body === undefined ? 'GET' : 'POST',
     ...(body === undefined
       ? {}

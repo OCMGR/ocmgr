@@ -44,16 +44,16 @@ describe('the theme-switch guard', () => {
     expect(scheme.listeners.size).toBe(1);
 
     scheme.flip();
-    const override = document.head.querySelector('style');
-    expect(override?.textContent).toContain('transition:none !important');
+    expect(document.documentElement).toHaveClass('theme-switching');
+    expect(document.head.querySelector('style')).toBeNull();
 
     // Frame one, then frame two: the override goes with the second.
     expect(frames).toHaveLength(1);
     frames[0]?.(0);
-    expect(document.head.contains(override as Node)).toBe(true);
+    expect(document.documentElement).toHaveClass('theme-switching');
     expect(frames).toHaveLength(2);
     frames[1]?.(0);
-    expect(document.head.contains(override as Node)).toBe(false);
+    expect(document.documentElement).not.toHaveClass('theme-switching');
 
     unmount();
     expect(scheme.listeners.size).toBe(0);

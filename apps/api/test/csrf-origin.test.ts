@@ -9,6 +9,7 @@
  * and the consent form's four cases: `Origin`, `Sec-Fetch-Site`, a hidden
  * token, and no proof at all.
  */
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type ApiHarness, apiHarness, databaseUrl, PUBLIC_URL } from './harness.js';
 
@@ -209,6 +210,13 @@ describe.skipIf(databaseUrl() === null)('the consent form', () => {
     });
     expect(page.status).toBe(200);
     const csp = page.headers.get('content-security-policy') ?? '';
+    const css = (await page.text()).match(/<style>([\s\S]+?)<\/style>/)?.[1];
+    expect(css).toBeTruthy();
+    const hash = createHash('sha256')
+      .update(css ?? '')
+      .digest('base64');
+    expect(csp).toContain(`style-src 'sha256-${hash}'`);
+    expect(csp).not.toContain('unsafe-inline');
     expect(csp).toContain("form-action 'self' https://agent.example http://127.0.0.1:*;");
     const selection = new URLSearchParams({
       client_id: clientId,
