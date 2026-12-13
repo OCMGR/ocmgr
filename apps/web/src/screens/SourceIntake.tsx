@@ -5,7 +5,16 @@ import { LogCell, LogRow, LogTable, ResultDot, Segmented } from '../ui/LogTable.
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
 
-export function SourceIntake({ connectionId }: { connectionId: string }) {
+// Matches INBOUND_RETENTION_DAYS in the engine.
+const RETENTION_DAYS = 14;
+
+export function SourceIntake({
+  connectionId,
+  upload = false,
+}: {
+  connectionId: string;
+  upload?: boolean;
+}) {
   const [errors, setErrors] = useState(false);
   const [selected, setSelected] = useState<string>();
   const client = useQueryClient();
@@ -75,7 +84,7 @@ export function SourceIntake({ connectionId }: { connectionId: string }) {
             close();
           }}
         />
-        <span className="text-fine text-muted">Kept for 14 days</span>
+        <span className="text-fine text-muted">Kept for {RETENTION_DAYS} days</span>
       </div>
       {log.error && <p role="alert">{log.error.message}</p>}
       <LogTable
@@ -98,7 +107,11 @@ export function SourceIntake({ connectionId }: { connectionId: string }) {
             <>
               <span>
                 {rows.length} {rows.length === 1 ? 'delivery' : 'deliveries'}
-                {log.hasNextPage ? ' loaded' : errors ? ' failed' : ' in the last 14 days'}
+                {log.hasNextPage
+                  ? ' loaded'
+                  : errors
+                    ? ' failed'
+                    : ` in the last ${RETENTION_DAYS} days`}
               </span>
               {log.hasNextPage && (
                 <button
@@ -221,15 +234,19 @@ export function SourceIntake({ connectionId }: { connectionId: string }) {
                     {capitalise(event.status)}
                     {event.error ? ` · ${event.error}` : ''}
                   </dd>
-                  <dt className="text-fine text-muted">Signature</dt>
-                  <dd>{event.verified ? 'Valid' : 'Not verified'}</dd>
+                  {!upload && (
+                    <>
+                      <dt className="text-fine text-muted">Signature</dt>
+                      <dd>{event.verified ? 'Valid' : 'Not verified'}</dd>
+                    </>
+                  )}
                   <dt className="text-fine text-muted">Attempts</dt>
                   <dd>Not recorded</dd>
                   <dt className="text-fine text-muted">Expires</dt>
                   <dd>
-                    {new Date(Date.parse(event.receivedAt) + 30 * 86400000).toLocaleDateString(
-                      'en-GB',
-                    )}
+                    {new Date(
+                      Date.parse(event.receivedAt) + RETENTION_DAYS * 86400000,
+                    ).toLocaleDateString('en-GB')}
                   </dd>
                 </dl>
               </div>

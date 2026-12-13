@@ -339,11 +339,12 @@ function ConnectionScreen({
       ),
   });
   const push = kind === 'generic';
+  const slackUpload = kind === 'slack-export' && c?.browserUpload === true;
   const tabs: SourceTab[] = [
     'overview',
     // Nothing is read through a write-only connection, so it has no runs.
     ...(!push && c?.direction !== 'sink' ? ['runs' as const] : []),
-    ...(push || webhook ? ['intake' as const] : []),
+    ...(push || webhook || slackUpload ? ['intake' as const] : []),
     'settings',
   ];
   const tab: SourceTab = requestedTab && tabs.includes(requestedTab) ? requestedTab : 'overview';
@@ -1322,7 +1323,7 @@ function ConnectionScreen({
 
         {tab === 'intake' && (
           <div className="min-w-0 px-4 md:px-6 py-6">
-            <SourceIntake key={c.id} connectionId={c.id} />
+            <SourceIntake key={c.id} connectionId={c.id} upload={slackUpload} />
           </div>
         )}
       </ScrollPage>
