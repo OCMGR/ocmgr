@@ -1281,6 +1281,7 @@ function OrganisationAliases({
     undo && !undo.remove ? undo.key : undefined,
   );
   const [removing, setRemoving] = useState<string | undefined>(undo?.remove ? undo.key : undefined);
+  const [shapeError, setShapeError] = useState(false);
   const mutation = useOrganisationAlias();
   const matches = useOrganisations({ query: alias }, !!alias.trim());
   const toast = useToast();
@@ -1333,8 +1334,12 @@ function OrganisationAliases({
         className="space-y-3"
         onSubmit={(event) => {
           event.preventDefault();
-          setConfirmedAlias(alias.trim());
           mutation.reset();
+          if (!ALIAS_KEY.test(alias.trim())) {
+            setShapeError(true);
+            return;
+          }
+          setConfirmedAlias(alias.trim());
         }}
       >
         <label className="flex flex-col gap-2 text-base">
@@ -1343,7 +1348,16 @@ function OrganisationAliases({
             aria-label="Alternate organization key"
             list="alias-organisations"
             value={alias}
-            onChange={(e) => setAlias(e.target.value)}
+            aria-invalid={shapeError || undefined}
+            aria-describedby={shapeError ? 'alias-key-shape' : undefined}
+            onChange={(e) => {
+              setAlias(e.target.value);
+              // A confirmation (or a failed save) was about the old value; an
+              // edit asks again rather than resending what was confirmed.
+              setShapeError(false);
+              if (!removing) setConfirmedAlias(undefined);
+              if (mutation.error) mutation.reset();
+            }}
             className="rounded-control border border-input-rule bg-ground p-2"
           />
         </label>
@@ -1357,6 +1371,11 @@ function OrganisationAliases({
               </option>
             ))}
         </datalist>
+        {shapeError && (
+          <p id="alias-key-shape" role="alert" className="text-base">
+            Enter a key like domain:acme.io or github:acme.
+          </p>
+        )}
         {matches.isError && (
           <p role="alert">
             Couldn't search organizations.{' '}
@@ -1400,9 +1419,31 @@ function OrganisationAliases({
         </>
       )}
       {!sinksReady && <p className="text-fine text-muted">CRM status unavailable.</p>}
-      {mutation.error && <p role="alert">{errorCopy(mutation.error).message}</p>}
+      {mutation.error && <p role="alert">{aliasErrorMessage(mutation.error, name)}</p>}
     </Overlay>
   );
+}
+
+/** What the API accepts as an organisation key (`organisationKeyOf`, then this shape). */
+const ALIAS_KEY = /^(domain|github):[^\s:]+$/i;
+
+/** The engine's alias refusals, in the dialog's words rather than the API's. */
+function aliasErrorMessage(error: unknown, name: string): string {
+  if (error instanceof ApiError && error.code === 'USAGE') {
+    const message = error.message;
+    if (/expected domain:/i.test(message)) return 'Enter a key like domain:acme.io or github:acme.';
+    if (/to itself/i.test(message)) return `That is ${name}'s own key.`;
+    if (/already an alias/i.test(message))
+      return `${name} is itself an alias of another organization, so it can't take aliases.`;
+    if (/already canonical/i.test(message))
+      return 'That organization has aliases of its own. Remove them first.';
+    if (/already linked/i.test(message))
+      return 'That key is already an alias of another organization.';
+    return `Not saved: ${message.replace(/^(alias|canonical):\s*/, '').replace(/[.!?]+$/, '')}.`;
+  }
+  if (error instanceof ApiError && error.code === 'NOT_FOUND')
+    return 'No organization in this workspace has that key.';
+  return errorCopy(error).message;
 }
 
 /** The API's twelve buckets end at the current Monday UTC. */
