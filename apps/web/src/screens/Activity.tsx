@@ -666,18 +666,7 @@ function ActivityList({
                         month: 'short',
                       })
                     }
-                    range={[
-                      Math.max(
-                        0,
-                        days.findIndex((d) => d.date === search.since),
-                      ),
-                      search.until
-                        ? Math.max(
-                            0,
-                            days.findIndex((d) => d.date === search.until),
-                          )
-                        : days.length - 1,
-                    ]}
+                    {...stripRange(days, search.since, search.until)}
                     label={
                       days.every((d) => d.count === 0)
                         ? 'No contributions in the last 30 days'
@@ -2005,4 +1994,35 @@ function ActivityTagRemove({ id, tag }: { id: string; tag: string }) {
       </Tag>
     </span>
   );
+}
+
+const stripDate = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
+/**
+ * Where `since`/`until` fall on the thirty-day strip. A range that starts or
+ * ends off the strip is still said in its own dates, and one that misses it
+ * entirely selects no bars, rather than pretending to be the strip's first day.
+ */
+export function stripRange(
+  days: readonly { date: string }[],
+  since: string | undefined,
+  until: string | undefined,
+): { range: readonly [number, number]; rangeLabel?: string; outside?: boolean } {
+  const last = days.length - 1;
+  const first = days[0]?.date ?? '';
+  const end = days[last]?.date ?? '';
+  const startIndex = since ? days.findIndex((d) => d.date >= since) : 0;
+  const after = until ? days.findIndex((d) => d.date > until) : -1;
+  const endIndex = !until ? last : after === -1 ? last : after - 1;
+  const outside = startIndex === -1 || endIndex === -1 || startIndex > endIndex;
+  const offStrip = (since !== undefined && since < first) || (until !== undefined && until > end);
+  const rangeLabel =
+    outside || offStrip
+      ? since
+        ? `Showing ${stripDate(since)} – ${until ? stripDate(until) : 'today'}`
+        : `Showing up to ${stripDate(until ?? end)}`
+      : undefined;
+  if (outside) return { range: [0, last], outside: true, ...(rangeLabel ? { rangeLabel } : {}) };
+  return { range: [startIndex, endIndex], ...(rangeLabel ? { rangeLabel } : {}) };
 }

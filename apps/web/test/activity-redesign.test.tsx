@@ -3,7 +3,7 @@ import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ActivityEvent } from '../src/api/client.js';
 import { feedKey } from '../src/api/queries/keys.js';
-import { collapseActivity } from '../src/screens/Activity.js';
+import { collapseActivity, stripRange } from '../src/screens/Activity.js';
 import { mountAt } from './render.js';
 import { reset, server } from './server.js';
 
@@ -492,4 +492,36 @@ it('applies the displayed threads scope to counts and export, restoring Everyone
   await user.click(screen.getByRole('button', { name: 'Busiest threads' }));
   expect(await screen.findByRole('button', { name: 'Community' })).toBeVisible();
   expect(exported().get('team')).toBe('false');
+});
+
+// QA 2026-12-13 #7: a range older than the strip read "Showing 14 Nov – 14 Nov".
+it('says an off-strip range in its own dates and selects no bars', async () => {
+  const fmt = (date: string) =>
+    new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  mountAt(`/activity?view=all&since=${day(-60)}&until=${day(-45)}`);
+  const strip = await screen.findByRole('region', { name: 'Activity volume' });
+  expect(
+    await within(strip).findByText(`Showing ${fmt(day(-60))} – ${fmt(day(-45))}`),
+  ).toBeVisible();
+  expect(strip.querySelectorAll('[role="img"] .bg-accent')).toHaveLength(0);
+});
+it('places since/until on the strip by date, clipping a range that starts before it', () => {
+  const fmt = (date: string) =>
+    new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  expect(stripRange(daily, undefined, undefined)).toEqual({ range: [0, 29] });
+  expect(stripRange(daily, day(-9), day(-2))).toEqual({ range: [20, 27] });
+  expect(stripRange(daily, day(-40), day(-10))).toEqual({
+    range: [0, 19],
+    rangeLabel: `Showing ${fmt(day(-40))} – ${fmt(day(-10))}`,
+  });
+  expect(stripRange(daily, day(-40), undefined)).toEqual({
+    range: [0, 29],
+    rangeLabel: `Showing ${fmt(day(-40))} – today`,
+  });
+  expect(stripRange(daily, day(-60), day(-45))).toMatchObject({ outside: true });
+  expect(stripRange(daily, undefined, day(-45))).toEqual({
+    range: [0, 29],
+    outside: true,
+    rangeLabel: `Showing up to ${fmt(day(-45))}`,
+  });
 });
