@@ -144,6 +144,22 @@ async function membersOf(
 }
 
 /**
+ * The members a separation left the given pairs in. Every member a removal
+ * split off holds one end of a separated pair, so these are all the members
+ * whose review items the separation can have changed.
+ */
+function sidesOf(
+  pairs: readonly { a: string; b: string }[],
+  members: ReadonlyMap<string, string>,
+): string[] {
+  return [
+    ...new Set(
+      pairs.flatMap((p) => [members.get(p.a), members.get(p.b)]).filter((m) => m !== undefined),
+    ),
+  ];
+}
+
+/**
  * Write "these two are not the same person" for every pair the batch actually
  * separated, under the batch's own group id.
  *
@@ -394,7 +410,8 @@ export async function bulkUnmerge(
     const b = after.get(p.b);
     return a !== undefined && b !== undefined && a !== b;
   });
-  if (options.allowRelink === true) await reopenSeparatedReviews(tx, separatedPairs, options.by);
+  if (options.allowRelink === true)
+    await reopenSeparatedReviews(tx, separatedPairs, options.by, sidesOf(separatedPairs, after));
   if (options.allowRelink !== true && separatedPairs.length > 0) {
     await assertPairsNotSame(tx, separatedPairs, { by: options.by, reason, groupId, now });
   }
@@ -739,7 +756,8 @@ export async function undoGroup(
       const b = after.get(p.b);
       return a !== undefined && b !== undefined && a !== b;
     });
-    if (meta.allowRelink === true) await reopenSeparatedReviews(tx, separated, meta.by);
+    if (meta.allowRelink === true)
+      await reopenSeparatedReviews(tx, separated, meta.by, sidesOf(separated, after));
     if (meta.allowRelink !== true && separated.length > 0) {
       await assertPairsNotSame(tx, separated, {
         by: meta.by,

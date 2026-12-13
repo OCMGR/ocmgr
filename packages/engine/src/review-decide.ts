@@ -415,8 +415,9 @@ async function decideReviewItem(
 
   /*
    * A decided item is settled only while the graph still says what its status
-   * says. `unmerge_link` (or a split) leaves a merge's item `accepted` or
-   * `linked` with the pair in two members; `merge_members
+   * says. A split, or a bulk unmerge without allow-relink, leaves a merge's
+   * item `accepted` or `linked` with the pair in two members (`unmerge_link`
+   * reopens it with allow-relink and otherwise moves it to `rejected`); `merge_members
    * --override-assertion` revokes a "not the same" and links the pair, and
    * leaves its item `rejected`. Such an item is answered as an undecided one:
    * the same decision again is a fresh decision, through the checks a fresh

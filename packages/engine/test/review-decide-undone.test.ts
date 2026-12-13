@@ -1,11 +1,12 @@
 /**
  * Deciding `merge` again on an item whose merge was undone.
  *
- * `unmerge_link` removes the link and leaves the item `accepted`. Reporting
- * `alreadyDecided: true` on a second `merge` would claim success about two
- * people the graph holds apart, possibly with a "not the same" on file.
- * An `accepted` item is settled only while its pair is one member; otherwise
- * the decision is a fresh merge, with the same standing-assertion check.
+ * `unmerge_link --allow-relink` removes the link and reopens the item; by
+ * default it also records "not the same" and moves the item to `rejected`.
+ * An item a split or an older undo left `accepted` is settled only while its
+ * pair is one member: reporting `alreadyDecided: true` on a second `merge`
+ * would claim success about two people the graph holds apart. Otherwise the
+ * decision is a fresh merge, with the same standing-assertion check.
  */
 import { schema } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
@@ -105,7 +106,7 @@ describe.skipIf(databaseUrl() === null)('resolveReviewItem after the merge was u
         .select({ status: schema.reviewItems.status })
         .from(schema.reviewItems)
         .where(eq(schema.reviewItems.id, seeded.itemId));
-      expect(row?.status).toBe(allowRelink ? 'open' : 'accepted');
+      expect(row?.status).toBe(allowRelink ? 'open' : 'rejected');
     });
     return seeded;
   }
