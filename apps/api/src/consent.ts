@@ -79,7 +79,12 @@ import { eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { parseBody } from 'hono/utils/body';
 import { readBodyBytes } from './body.js';
-import { BROWSER_PAGE_STYLE, html, transportSecurity } from './browser-page.js';
+import {
+  BROWSER_PAGE_STYLE,
+  BROWSER_PAGE_STYLE_POLICY,
+  html,
+  transportSecurity,
+} from './browser-page.js';
 import { ApiError } from './errors.js';
 import type { ApiEnv } from './principal.js';
 import { crossSiteWrite } from './principal.js';
@@ -113,7 +118,7 @@ const CONSENT_HEADERS: Record<string, string> = {
   'x-frame-options': 'DENY',
   'content-security-policy': [
     "default-src 'none'",
-    "style-src 'unsafe-inline'",
+    BROWSER_PAGE_STYLE_POLICY,
     "form-action 'self'",
     "frame-ancestors 'none'",
     "base-uri 'none'",

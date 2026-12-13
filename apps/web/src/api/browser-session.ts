@@ -1,6 +1,6 @@
-import type { QueryClient } from '@tanstack/react-query';
+import { hashKey, type QueryClient } from '@tanstack/react-query';
 import type { AuthContext } from './auth.js';
-import { clearSessionData, SESSION_KEY } from './session-cache.js';
+import { clearSessionData, isSessionKey, SESSION_KEY } from './session-cache.js';
 
 interface Binding {
   client: QueryClient;
@@ -28,6 +28,7 @@ export function installBrowserSession(
       ).toString(),
     ),
 ) {
+  const defaults = client.getDefaultOptions();
   const binding: Binding = { client, changed: false };
   const refresh = () => void client.refetchQueries({ queryKey: SESSION_KEY });
   if (typeof window.BroadcastChannel === 'function') {
@@ -42,7 +43,7 @@ export function installBrowserSession(
   bindings.set(client, binding);
   const unsubscribe = client.getQueryCache().subscribe((event) => {
     const key = event.query.queryKey;
-    if (key.length !== 2 || key[0] !== 'auth' || key[1] !== 'context') return;
+    if (!isSessionKey(key)) return;
     const context = event.query.state.data as AuthContext | undefined;
     if (context === undefined || binding.changed) return;
     const identity = JSON.stringify([
@@ -53,6 +54,16 @@ export function installBrowserSession(
     ]);
     if (binding.identity === undefined) {
       binding.identity = identity;
+      // Frame waits for this first answer before mounting tenant queries.
+      // Keep partial-key invalidation intact and bind lookups to the original
+      // user, workspace and role. Context itself must still detect changes.
+      client.setDefaultOptions({
+        ...defaults,
+        queries: {
+          ...defaults.queries,
+          queryKeyHashFn: (key) => hashKey(isSessionKey(key) ? key : [identity, key]),
+        },
+      });
       if (context.signedIn && context.user) binding.userId = context.user.id;
       if (context.signedIn && context.activeWorkspaceId)
         binding.workspace = context.activeWorkspaceId;
@@ -68,9 +79,22 @@ export function installBrowserSession(
     window.removeEventListener('pageshow', restored);
     binding.channel?.close();
     unsubscribe();
-    if (bindings.get(client) === binding) bindings.delete(client);
+    if (bindings.get(client) === binding) {
+      bindings.delete(client);
+      // Prefix searches use the original keys, bypassing queryKeyHashFn.
+      // A client reused after teardown must have no entries from this document.
+      client.clear();
+      client.setDefaultOptions(defaults);
+    }
     if (active === binding) active = undefined;
   };
+}
+
+/** Never adopt an unscoped preference from an earlier login on this browser. */
+export function workspaceStorageKey(client: QueryClient, key: string): string | undefined {
+  const binding = bindings.get(client);
+  if (!binding?.userId || !binding.workspace || binding.changed) return undefined;
+  return `${key}.${JSON.stringify([binding.userId, binding.workspace])}`;
 }
 
 /** A fixed destination on the fresh document; never render another tenant in this one. */
@@ -117,7 +141,7 @@ export async function workspaceFetch(request: Request): Promise<Response> {
   if (binding?.workspace !== undefined) headers.set('x-ocmgr-workspace', binding.workspace);
   if (binding?.userId !== undefined) headers.set('x-ocmgr-user', binding.userId);
   const response = await globalThis.fetch(
-    new Request(request, { headers, mode: 'same-origin', redirect: 'error' }),
+    new Request(request, { headers, cache: 'no-store', mode: 'same-origin', redirect: 'error' }),
   );
   if (binding?.userId !== undefined && (response.status === 401 || response.status === 403)) {
     void binding.client.refetchQueries({ queryKey: SESSION_KEY });

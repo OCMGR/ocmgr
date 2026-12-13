@@ -99,6 +99,8 @@ describe('HTML noindex policy', () => {
         const response = await app.request(path, init);
         expect(response.status).toBe(status);
         expect(response.headers.get('content-type')).toContain('text/html');
+        expect(response.headers.get('content-security-policy')).toContain("default-src 'none'");
+        expect(response.headers.get('content-security-policy')).not.toContain('unsafe-inline');
         expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow');
         expect(response.headers.get('cache-control')).toContain('no-store');
         expect(response.headers.get('strict-transport-security')).toBe(

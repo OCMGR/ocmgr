@@ -15,11 +15,21 @@ export const STATISTICS_SQL = {
   archivePending: `select count(*)::float8 as pending
     from pg_ls_archive_statusdir() where name like '%.ready'`,
   archiver: `select current_setting('archive_mode') <> 'off' as enabled,
+    pg_is_in_recovery() as recovery,
     extract(epoch from now() - last_archived_time)::float8 as lag,
     failed_count::float8 as failed,
+    extract(epoch from last_archived_time)::float8 as archived_time,
+    extract(epoch from last_failed_time)::float8 as failed_time,
     extract(epoch from stats_reset)::float8 as reset_time,
     extract(epoch from pg_postmaster_start_time())::float8 as start_time
     from pg_stat_archiver`,
+  // The WAL generated so far: what a restore would have to replay once archived.
+  // The insert position, not the write position, which trails it by up to the WAL
+  // writer's delay. Null on a standby, where the function raises and a primary's
+  // RTO is not this node's to report.
+  walPosition: `select case when pg_is_in_recovery() then null
+    else pg_current_wal_insert_lsn()::text end as lsn,
+    system_identifier::text as system_id from pg_control_system()`,
   // Fixed names; at most 1,000 physical relations per name, plus a cap witness.
   // Statistics functions address OIDs directly rather than joining the all-tables view.
   tables: `select names.name as table,

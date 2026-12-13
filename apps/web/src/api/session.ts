@@ -89,7 +89,9 @@ export function useSwitchWorkspace(destination?: 'billing') {
       setWorkspaceDestination(client, destination);
       clearSessionData(client);
       notifySessionChange(client);
-      await client.refetchQueries({ queryKey: SESSION_KEY });
+      // The cookie has already switched. Drop the previous context and its
+      // mounted editors even if the next context read is slow or fails.
+      await client.resetQueries({ queryKey: SESSION_KEY, exact: true });
     },
   });
 }

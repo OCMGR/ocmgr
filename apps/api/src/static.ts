@@ -77,31 +77,28 @@ const typeOf = (path: string): string => {
 /**
  * The headers every response from this mount carries.
  *
- * The CSP is the built SPA's actual needs and no more: Vite emits one external
- * module script and one external stylesheet, so `script-src 'self'` holds with
- * nothing inlined. `style-src` needs `'unsafe-inline'` and that is not laziness
- * — React sets `style` attributes (the virtualiser positions every row that
- * way), which CSP3 covers under `style-src`, and there is no build-time way to
- * hash an attribute a component computes. `connect-src 'self'` is enough
- * because the API is this origin. Review portraits are
- * stored thumbnails from this origin; external image hosts are refused. Those
- * thumbnails are fetched by the worker through pinned egress.
- * `frame-ancestors 'none'` is the one that
- * matters, since a framed UI is a framed session against that API.
+ * Vite emits external scripts, styles and fonts. React positions rows through
+ * individual CSS properties, which work with inline style attributes blocked.
+ * Slack export previews use a bundled worker. QR codes and saved charts use
+ * data and blob images. Only the local API serves portraits and accepts fetches.
  */
 export const SECURITY_HEADERS: Record<string, string> = {
   ...PAGE_HEADERS,
   'content-security-policy': [
-    "default-src 'self'",
-    "base-uri 'self'",
+    "default-src 'none'",
+    "base-uri 'none'",
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
     "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
+    "script-src-attr 'none'",
+    "style-src 'self'",
+    "style-src-attr 'none'",
     "img-src 'self' data: blob:",
-    "font-src 'self' data:",
+    "font-src 'self'",
     "connect-src 'self'",
+    "worker-src 'self'",
+    "frame-src 'none'",
   ].join('; '),
 };
 
