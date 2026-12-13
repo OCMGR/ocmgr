@@ -840,6 +840,14 @@ export function classifyError(err: unknown): ClassifiedError {
       details: { connectionId: err.connectionId, scope: err.scope },
     };
   }
+  if (err instanceof RoutingTokenMissingError) {
+    return {
+      kind: 'routing_destination',
+      code: 'USAGE',
+      message: err.message,
+      details: { connectionId: err.connectionId },
+    };
+  }
   /*
    * Asked to post a test message again too soon.
    *
@@ -1524,9 +1532,27 @@ export class RoutingScopeError extends Error {
         `Add the \`${scope}\` bot scope in the app's "OAuth & Permissions" page ` +
         'and reinstall the app to the workspace. ' +
         `Store its new bot token with \`ocmgr connection update ${connectionId} --secret-file <file>\`, then run \`ocmgr connection verify ${connectionId}\` ` +
-        'to confirm. The rule can be created disabled in the meantime.',
+        'to confirm. To save the rule in the meantime, create it switched off (`--disabled`, or enabled: false).',
     );
     this.name = 'RoutingScopeError';
+  }
+}
+
+/**
+ * The destination has no bot token at all, so there is no scope to name: the
+ * fix is connecting the app or storing its token, and a rule can be saved
+ * switched off until then.
+ */
+export class RoutingTokenMissingError extends Error {
+  constructor(readonly connectionId: string) {
+    super(
+      `connection ${connectionId} has no Slack bot token stored, so a live rule cannot post through it. ` +
+        `Connect the Slack app (connect_connection; CLI: \`ocmgr connection connect ${connectionId}\`) ` +
+        `or store its xoxb- bot token (update_connection credentials.token; CLI: \`ocmgr connection update ${connectionId} --secret-file <file>\`), ` +
+        `then run verify_connection (\`ocmgr connection verify ${connectionId}\`). ` +
+        'To save the rule now, create it switched off (`--disabled`, or enabled: false) and enable it once verify passes.',
+    );
+    this.name = 'RoutingTokenMissingError';
   }
 }
 

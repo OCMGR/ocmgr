@@ -7,6 +7,7 @@ import {
   RoutingDestinationError,
   RoutingDestinationNotTeamError,
   RoutingScopeError,
+  RoutingTokenMissingError,
 } from '../errors.js';
 import { getWorkspaceSettings, isTeamMemberSql } from '../team.js';
 import {
@@ -36,6 +37,8 @@ export interface DestinationCheck {
   hasImWrite?: boolean;
   /** Whether this connection is allowed to join a public channel it is not in. */
   joinChannels: boolean;
+  /** No bot token is stored (or allowed from the environment): not a scope problem. */
+  tokenMissing?: boolean;
   /** Why not, when `hasChatWrite` is false and the reason is not the obvious one. */
   detail?: string;
 }
@@ -98,6 +101,9 @@ export async function assertCanPost(
         'Connect the Slack app with create_connection and connect_connection (kind slack; CLI: `ocmgr connection setup slack`) and point the rule at that.',
     );
   }
+  // No token is not a missing scope: adding `chat:write` and reinstalling would
+  // send somebody to the wrong page. Say what is missing and how to save the rule.
+  if (result.tokenMissing === true) throw new RoutingTokenMissingError(connectionId);
   const held = result.scopes.length === 0 ? 'no scopes we could read' : result.scopes.join(', ');
   if (!result.hasChatWrite) {
     throw new RoutingScopeError(

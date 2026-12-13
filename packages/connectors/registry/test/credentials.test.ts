@@ -45,6 +45,8 @@ describe('a Slack connection with no usable bot token', () => {
     expect('skip' in result && result.skip).not.toMatch(/SLACK_BOT_TOKEN is not set/);
     expect('skip' in result && result.skip).toContain('update_connection credentials.token');
     const check = await checkRoutingDestination(row, servedCredentialEnv());
+    // Not a scope problem: the engine refuses it as a missing token.
+    expect(check.tokenMissing).toBe(true);
     expect(check.detail).toContain('update_connection credentials.token');
     expect(check.detail).not.toContain('OCMGR_ENV_CREDENTIALS');
   });
