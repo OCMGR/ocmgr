@@ -186,7 +186,7 @@ export const list_resolutions = defineTool({
   privacy: TOOL_PRIVACY.list_resolutions,
   title: 'list resolutions',
   description:
-    'Read per-call disclosure audit by server, member or time, newest first. Returns member IDs and field names, never values. Pass nextCursor for the next page.',
+    'Read per-call disclosure audit by server, member or time, newest first. Returns member IDs and field names, never values. Viewers see only their own. Pass nextCursor for the next page.',
   input: ResolutionPageInput,
   output: ResolutionPage,
   annotations: READ('resolutions gateway server'),
@@ -194,7 +194,8 @@ export const list_resolutions = defineTool({
   adminOnly: false,
   cli: 'ocmgr gateway resolutions',
   route: 'GET /v1/resolutions',
-  handler: (ctx, input) => {
-    return ctx.run((tx) => listResolutions(tx, input));
+  handler: async (ctx, input) => {
+    const viewer = await ctx.workspaceAccess?.historyActor?.();
+    return ctx.run((tx) => listResolutions(tx, input, viewer));
   },
 });

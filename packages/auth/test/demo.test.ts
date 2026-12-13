@@ -118,6 +118,19 @@ describe.skipIf(databaseUrl() === null)('demo magic links', () => {
             expect(response.status, `${role} ${route}${query}`).toBe(role === 'viewer' ? 403 : 200);
           }
         }
+        const someoneElse = required(visitors.find((v) => v.userId !== visitor.userId)).userId;
+        for (const [userId, viewerStatus] of [
+          [someoneElse, 403],
+          [visitor.userId, 200],
+        ] as const) {
+          const response = await h.call(
+            `/auth/organization/get-active-member-role?organizationId=${workspaceId}&userId=${userId}`,
+            { cookies: visitor.cookies },
+          );
+          expect(response.status, `${role} member role of ${userId}`).toBe(
+            role === 'viewer' ? viewerStatus : 200,
+          );
+        }
       }
       await h.auth.db
         .update(schema.authMember)

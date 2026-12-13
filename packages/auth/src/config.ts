@@ -664,11 +664,15 @@ export function createAuth(options: CreateAuthOptions) {
       if (
         member.id === target &&
         member.role === 'viewer' &&
-        [
+        ([
           '/organization/list-members',
           '/organization/get-full-organization',
           '/organization/list-invitations',
-        ].includes(ctx.path)
+        ].includes(ctx.path) ||
+          // Another person's role, by their user id: viewers read only their own.
+          (ctx.path === '/organization/get-active-member-role' &&
+            typeof ctx.query?.userId === 'string' &&
+            ctx.query.userId !== human.user.id))
       )
         throw new APIError('FORBIDDEN', {
           message: 'Viewers cannot list workspace members or invitations.',
