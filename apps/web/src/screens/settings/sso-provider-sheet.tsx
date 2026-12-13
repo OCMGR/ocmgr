@@ -6,6 +6,7 @@ import {
   useSetSsoProvider,
   useTestSsoProvider,
 } from '../../api/sso.js';
+import { providerHref } from '../../lib/redirect.js';
 import { type SsoPreset, ssoPreset, ssoPresets } from '../../lib/sso.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Field, inputClass } from '../../ui/Field.js';
@@ -313,7 +314,7 @@ export function SsoProviderSheet({
                     )
                       throw new Error('Discovery is missing an OIDC endpoint.');
                     if (!popup) throw new Error('Allow pop-ups, then test sign-in again.');
-                    popup.location.href = diagnostics.signInUrl;
+                    popup.location.href = providerHref(diagnostics.signInUrl, 'sso');
                     setStep(2);
                     setResult(
                       'Discovery checked. Complete sign-in in the new tab, then return here to show SSO on the sign-in page.',

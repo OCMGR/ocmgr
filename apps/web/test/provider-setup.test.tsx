@@ -66,7 +66,7 @@ it('normalizes a channel URL, gates verification and creates a fresh authorizati
     ),
     http.post('/v1/connections/:id/connect', () =>
       HttpResponse.json({
-        human_url: `https://accounts.google.com/authorize?attempt=${++attempt}`,
+        human_url: `http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=${++attempt}`,
         what_to_say: 'Authorize your channel.',
       }),
     ),
@@ -82,7 +82,7 @@ it('normalizes a channel URL, gates verification and creates a fresh authorizati
   await screen.findByText('Waiting for authorization in the other tab…');
   expect(screen.getByRole('link', { name: /Continue authorization/ })).toHaveAttribute(
     'href',
-    'https://accounts.google.com/authorize?attempt=1',
+    'http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=1',
   );
   expect(screen.getByLabelText('clientSecret')).toHaveValue('');
   expect(
@@ -93,10 +93,10 @@ it('normalizes a channel URL, gates verification and creates a fresh authorizati
   await waitFor(() => expect(attempt).toBe(2));
   expect(screen.getByRole('link', { name: /Continue authorization/ })).toHaveAttribute(
     'href',
-    'https://accounts.google.com/authorize?attempt=2',
+    'http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=2',
   );
   expect(window.open).toHaveBeenLastCalledWith(
-    'https://accounts.google.com/authorize?attempt=2',
+    'http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=2',
     '_blank',
     'noopener,noreferrer',
   );

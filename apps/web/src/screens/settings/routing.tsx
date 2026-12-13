@@ -14,6 +14,7 @@ import { useEventSubscriptions } from '../../api/event-subscriptions.js';
 import { useConnections, useDestinations } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { sourceName } from '../../lib/language.js';
+import { connectionHref } from '../../lib/redirect.js';
 import { routingSourceGroups } from '../../lib/routing-sources.js';
 import { ago } from '../../lib/since.js';
 import { Confirm } from '../../ui/Confirm.js';
@@ -1008,13 +1009,13 @@ function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; prima
         }),
       ),
     onSuccess: (result) => {
-      const next = new URL(result.human_url, window.location.origin);
-      if (!['https:', 'http:'].includes(next.protocol)) {
+      const next = connectionHref(result.human_url);
+      if (!next) {
         toast({ message: 'Invalid Slack consent URL.' });
         return;
       }
-      setUrl(next.href);
-      window.open(next.href, '_blank', 'noopener,noreferrer');
+      setUrl(next);
+      window.open(next, '_blank', 'noopener,noreferrer');
     },
     onError: (err) => toast({ message: message(err) }),
   });

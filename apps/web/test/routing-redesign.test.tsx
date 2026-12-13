@@ -95,14 +95,17 @@ it('starts OAuth with the connect API and verifies once on return', async () => 
         search: new URLSearchParams(),
         body: await request.json(),
       });
-      return HttpResponse.json({ human_url: 'https://slack.com/oauth/authorize', what_to_say: '' });
+      return HttpResponse.json({
+        human_url: 'http://ocmgr.test/connect/slack/start?connection=c1',
+        what_to_say: '',
+      });
     }),
   );
   const { user } = mountAt('/settings?section=routing');
   await user.click(await screen.findByRole('button', { name: 'Grant Slack permission' }));
   await waitFor(() =>
     expect(open).toHaveBeenCalledWith(
-      'https://slack.com/oauth/authorize',
+      'http://ocmgr.test/connect/slack/start?connection=c1',
       '_blank',
       'noopener,noreferrer',
     ),

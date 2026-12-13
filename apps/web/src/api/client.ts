@@ -48,6 +48,13 @@ export interface ApiErrorBody {
   error: { code: string; message: string; hint?: string };
 }
 
+export const SERVER_ERROR =
+  'The server could not complete the request. Try again in a few minutes.';
+
+export function hideErrorDetails(status: number, code?: string) {
+  return import.meta.env.PROD && (status >= 500 || code === 'INTERNAL' || code === 'DATABASE');
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -55,7 +62,13 @@ export class ApiError extends Error {
     message: string,
     readonly hint?: string,
   ) {
-    super(message);
+    const hide = hideErrorDetails(status, code);
+    super(hide ? SERVER_ERROR : message);
+    if (hide) {
+      this.hint = undefined;
+      if (!['DATABASE', 'CONFIG', 'CONNECTOR', 'NOT_IMPLEMENTED'].includes(code))
+        this.code = 'INTERNAL';
+    }
     this.name = 'ApiError';
   }
 
@@ -73,7 +86,15 @@ export class ApiError extends Error {
 function isErrorBody(body: unknown): body is ApiErrorBody {
   if (typeof body !== 'object' || body === null) return false;
   const error = (body as { error?: unknown }).error;
-  return typeof error === 'object' && error !== null && 'message' in error;
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string' &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    (!('hint' in error) || typeof error.hint === 'string')
+  );
 }
 
 /**
@@ -95,7 +116,7 @@ export function unwrap<T>(result: { data?: T; error?: unknown; response: Respons
     throw new ApiError(
       result.response.status,
       'INTERNAL',
-      `${result.response.status} ${result.response.statusText || 'request failed'}`,
+      `${result.response.status} request failed`,
     );
   }
   return result.data;

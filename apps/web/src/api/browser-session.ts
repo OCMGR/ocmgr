@@ -118,8 +118,8 @@ function bindNavigation(url: URL): void {
 
 /** Private image and download requests use the same document binding as fetch. */
 export function workspaceDownloadHref(href: string): string {
-  if (active?.workspace === undefined) return href;
   const url = new URL(href);
+  if (url.origin !== globalThis.location.origin) throw new Error('Expected a local download URL.');
   bindNavigation(url);
   return url.href;
 }
@@ -134,11 +134,15 @@ export function connectionStartHref(kind: string, connectionId: string): string 
 
 /** Only known tenant clients use this; auth/context must still observe drift. */
 export async function workspaceFetch(request: Request): Promise<Response> {
+  if (new URL(request.url).origin !== globalThis.location.origin)
+    throw new Error('Expected a local workspace request.');
   const binding = active;
   const headers = new Headers(request.headers);
   if (binding?.workspace !== undefined) headers.set('x-ocmgr-workspace', binding.workspace);
   if (binding?.userId !== undefined) headers.set('x-ocmgr-user', binding.userId);
-  const response = await globalThis.fetch(new Request(request, { headers, cache: 'no-store' }));
+  const response = await globalThis.fetch(
+    new Request(request, { headers, cache: 'no-store', mode: 'same-origin', redirect: 'error' }),
+  );
   if (binding?.userId !== undefined && (response.status === 401 || response.status === 403)) {
     void binding.client.refetchQueries({ queryKey: SESSION_KEY });
   } else if (response.status === 409 && binding !== undefined) {

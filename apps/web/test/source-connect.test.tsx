@@ -206,7 +206,7 @@ it('opens the tool-provided OAuth URL and polls the credential-name summary', as
     await screen.findByText('Authorization is on file. Verify to check access.'),
   ).toBeVisible();
   expect(open).toHaveBeenCalledWith(
-    'https://ocmgr.example/connect/slack/start?connection=created-source',
+    'http://ocmgr.test/connect/slack/start?connection=created-source',
     '_blank',
     'noopener,noreferrer',
   );

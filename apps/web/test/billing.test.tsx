@@ -203,12 +203,14 @@ describe('with billing on', () => {
     },
   );
 
-  it('refuses to follow a payment URL that is not a web address', async () => {
+  it.each([
+    'javascript:alert(1)',
+    'https://other.example/checkout',
+    'http://polar.sh/portal',
+    'https://polar.sh.other.example/portal',
+  ])('refuses a payment URL outside Polar (%s)', async (portal) => {
     const navigation = captureNavigation();
-    // A vendor response is not a trusted string: it is the one value this app
-    // turns into a navigation, so it gets the allowlist `lib/href.ts` applies
-    // to every link.
-    setBillingUrls({ portal: 'javascript:alert(1)' });
+    setBillingUrls({ portal });
     setBilling({ mode: 'polar', status: 'active', state: 'open', writes: true });
     const { user } = mountAt('/settings?section=billing');
 

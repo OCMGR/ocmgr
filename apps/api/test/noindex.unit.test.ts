@@ -46,7 +46,7 @@ function fixture(noindex: boolean, root?: string) {
     publicUrl,
     noindex,
     ...(root ? { webRoot: root } : {}),
-    auth: { publicUrl, handler } as unknown as OcmgrAuth,
+    auth: { publicUrl, handler, api: { getSession: async () => null } } as unknown as OcmgrAuth,
   });
 }
 
@@ -68,6 +68,10 @@ describe('HTML noindex policy', () => {
       expect(response.status).toBe(200);
       expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow');
       expect(response.headers.get('cache-control')).toBe('no-cache');
+      expect(response.headers.get('x-frame-options')).toBe('DENY');
+      expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+      expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(response.headers.get('permissions-policy')).toContain('camera=()');
       for (const [name, value] of Object.entries(SECURITY_HEADERS))
         expect(response.headers.get(name)).toBe(value);
       expect(response.headers.get('strict-transport-security')).toBe(

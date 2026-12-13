@@ -10,6 +10,7 @@ import {
   useVerifyConnection,
 } from '../api/sources.js';
 import { setupGuideUrl } from '../lib/docs.js';
+import { providerHref } from '../lib/redirect.js';
 import { SearchInput } from '../ui/Field.js';
 import { Control, cx } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
@@ -651,11 +652,13 @@ function SetupForm({
             body: {},
           }),
         );
-        const url = new URL(next.human_url, window.location.origin);
-        if (!['https:', 'http:'].includes(url.protocol))
-          throw new Error('The provider returned an invalid authorization URL.');
-        setAuthorization((previous) => ({ ...next, attempt: (previous?.attempt ?? 0) + 1 }));
-        window.open(url.href, '_blank', 'noopener,noreferrer');
+        const href = providerHref(next.human_url, 'connect');
+        setAuthorization((previous) => ({
+          ...next,
+          human_url: href,
+          attempt: (previous?.attempt ?? 0) + 1,
+        }));
+        window.open(href, '_blank', 'noopener,noreferrer');
       } else {
         try {
           await verify.mutateAsync(connectionId);

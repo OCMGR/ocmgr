@@ -25,48 +25,47 @@ interface Props {
 }
 
 interface State {
-  error: Error | null;
+  failed: boolean;
 }
 
 export class Boundary extends Component<Props, State> {
-  override state: State = { error: null };
+  override state: State = { failed: false };
 
-  static getDerivedStateFromError(error: Error): State {
-    return { error };
+  static getDerivedStateFromError(): State {
+    return { failed: true };
   }
 
   override componentDidUpdate(previous: Props): void {
-    if (previous.resetKey !== this.props.resetKey && this.state.error !== null) {
-      this.setState({ error: null });
+    if (previous.resetKey !== this.props.resetKey && this.state.failed) {
+      this.setState({ failed: false });
     }
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
-    // The console is the only sink this app has; there is no error reporter and
-    // adding one is a product decision (and a third-party request) nobody has
-    // made. The component stack is the half that says *where*.
-    console.error('screen failed to render', error, info.componentStack);
+    if (import.meta.env.DEV) console.error('screen failed to render', error, info.componentStack);
   }
 
   override render(): ReactNode {
-    const { error } = this.state;
-    if (error === null) return this.props.children;
-    return (
-      <div className="flex grow flex-col items-center justify-center gap-4 px-8 py-16">
-        <p className="max-w-[52ch] text-center text-nav text-ink">
-          This screen could not be drawn. Nothing was written and nothing is lost — the graph is
-          untouched by a display failure.
-        </p>
-        <p className="max-w-[52ch] text-center font-mono text-fine text-muted">{error.message}</p>
-        <div className="flex items-center gap-2">
-          <Control onClick={() => this.setState({ error: null })}>Try again</Control>
-          <Control variant="ghost" onClick={() => globalThis.location?.reload()}>
-            Reload
-          </Control>
-        </div>
-      </div>
-    );
+    if (!this.state.failed) return this.props.children;
+    return <ScreenFailure reset={() => this.setState({ failed: false })} />;
   }
+}
+
+/** Safe for route failures and for the outer boundary, before a session exists. */
+export function ScreenFailure({ reset }: { reset: () => void }) {
+  return (
+    <div role="alert" className="flex grow flex-col items-center justify-center gap-4 px-8 py-16">
+      <p className="max-w-[52ch] text-center text-nav text-ink">
+        We couldn’t load this screen. Try again or reload the page.
+      </p>
+      <div className="flex items-center gap-2">
+        <Control onClick={reset}>Try again</Control>
+        <Control variant="ghost" onClick={() => globalThis.location?.reload()}>
+          Reload
+        </Control>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -93,7 +92,7 @@ export function Refused({ error }: { error: unknown }) {
           ? 'Members can read the graph and decide the review queue; the rest is an owner’s. Ask an owner, or ask one to make you an owner in Settings → Members.'
           : 'Reload the page to sign in again. Nothing was changed and nothing is lost.'}
       </p>
-      {error instanceof Error && (
+      {import.meta.env.DEV && error instanceof Error && (
         <p className="max-w-[52ch] text-center font-mono text-fine text-muted">{error.message}</p>
       )}
       {forbidden ? (

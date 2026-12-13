@@ -1,4 +1,5 @@
 import type { WorkspaceRole } from '@ocmgr/core';
+
 /**
  * Signing in, from the browser's side.
  *
@@ -14,8 +15,9 @@ import type { WorkspaceRole } from '@ocmgr/core';
  * not read it if it tried.
  */
 
+import { localCallback } from '../lib/redirect.js';
 import { workspaceFetch } from './browser-session.js';
-import { BASE_URL } from './client.js';
+import { BASE_URL, hideErrorDetails, SERVER_ERROR } from './client.js';
 
 /** What `/auth/context` answers. The only endpoint that is useful unauthenticated. */
 export interface AuthContext {
@@ -68,11 +70,8 @@ export interface Invitation {
 }
 
 /**
- * An `/auth` failure, carrying the message Better Auth gave.
- *
- * Its bodies are `{message, code}` rather than our `{error: {…}}` envelope, and
- * paraphrasing them here would lose the only sentence that says which of a
- * dozen things went wrong.
+ * Keep actionable sign-in errors from either response format. Production
+ * server failures use the same generic message as the rest of the UI.
  */
 export class AuthError extends Error {
   constructor(
@@ -80,13 +79,24 @@ export class AuthError extends Error {
     message: string,
     readonly code?: string,
   ) {
-    super(message);
+    const hide = hideErrorDetails(status, code);
+    super(hide ? SERVER_ERROR : message);
+    if (hide) this.code = 'INTERNAL';
     this.name = 'AuthError';
   }
 }
 
 export async function call<T>(path: string, body?: unknown): Promise<T> {
+  // Only session creation can redirect to the local SSO-required page.
+  const challenge = [
+    '/passkey/verify-authentication',
+    '/two-factor/passkey/verify',
+    '/two-factor/verify-totp',
+    '/two-factor/verify-backup-code',
+  ].includes(path);
   const request = new Request(new URL(`auth${path}`, BASE_URL), {
+    mode: 'same-origin',
+    redirect: challenge ? 'follow' : 'error',
     cache: 'no-store',
     method: body === undefined ? 'GET' : 'POST',
     ...(body === undefined
@@ -102,9 +112,11 @@ export async function call<T>(path: string, body?: unknown): Promise<T> {
     : fetch(request));
   // A policy change during a factor challenge redirects the POST to the SSO
   // sign-in page. Fetch followed it in the background; navigate the browser too.
-  if (response.redirected && (path.startsWith('/two-factor/') || path.startsWith('/passkey/'))) {
-    const target = new URL(response.url);
+  if (response.redirected) {
+    const target = URL.parse(response.url);
     if (
+      challenge &&
+      target &&
       target.origin === globalThis.location.origin &&
       target.pathname === '/' &&
       target.searchParams.get('error') === 'SSO_REQUIRED'
@@ -112,27 +124,33 @@ export async function call<T>(path: string, body?: unknown): Promise<T> {
       globalThis.location.assign(target.href);
       throw new AuthError(403, 'Sign in with your workspace SSO provider.', 'SSO_REQUIRED');
     }
+    throw new AuthError(502, 'Unexpected sign-in redirect.');
   }
   const text = await response.text();
   let parsed: unknown = null;
   try {
     parsed = text === '' ? null : JSON.parse(text);
   } catch {
-    /* An HTML error page from a proxy. The status is what we have. */
+    if (response.ok) throw new AuthError(502, 'Unexpected sign-in response.');
   }
   if (!response.ok) {
     const envelope = parsed as { error?: { message?: string; code?: string } } | null;
     const problem = envelope?.error ?? (parsed as { message?: string; code?: string } | null);
     throw new AuthError(
       response.status,
-      problem?.message ?? `${response.status} ${response.statusText || 'request failed'}`,
-      problem?.code,
+      typeof problem?.message === 'string' ? problem.message : `${response.status} request failed`,
+      typeof problem?.code === 'string' ? problem.code : undefined,
     );
   }
   return parsed as T;
 }
 
-export const authContext = (): Promise<AuthContext> => call<AuthContext>('/context');
+export async function authContext(): Promise<AuthContext> {
+  const context = await call<AuthContext>('/context');
+  if (typeof context?.signedIn !== 'boolean' || !context.methods)
+    throw new AuthError(502, 'Unexpected session response.');
+  return context;
+}
 
 /** What the photo routes answer: the same two fields `/auth/context` carries. */
 export interface PhotoState {
@@ -178,13 +196,14 @@ export const updateName = (name: string): Promise<unknown> => call('/update-user
  * membership list of somebody's community.
  */
 export const sendMagicLink = (email: string, callbackURL = '/'): Promise<{ status: boolean }> =>
-  call('/sign-in/magic-link', { email, callbackURL });
+  call('/sign-in/magic-link', { email, callbackURL: localCallback(callbackURL) });
 
 /** Start a social round trip; the caller sends the browser to `url`. */
 export const socialSignIn = (
   provider: 'github' | 'slack',
   callbackURL = '/',
-): Promise<{ url: string }> => call('/sign-in/social', { provider, callbackURL });
+): Promise<{ url: string }> =>
+  call('/sign-in/social', { provider, callbackURL: localCallback(callbackURL) });
 
 export const signOut = (): Promise<unknown> => call('/sign-out', {});
 
@@ -325,7 +344,8 @@ export const ssoLookupOptions = (domain: string) => ({
 });
 export const ssoSignInUrl = (providerId: string, callbackURL = '/'): string => {
   const url = new URL(`auth/sso/start?providerId=${encodeURIComponent(providerId)}`, BASE_URL);
-  if (callbackURL !== '/') url.searchParams.set('callbackURL', callbackURL);
+  const callback = localCallback(callbackURL);
+  if (callback !== '/') url.searchParams.set('callbackURL', callback);
   return url.toString();
 };
 

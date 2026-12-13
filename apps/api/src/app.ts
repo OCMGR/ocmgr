@@ -52,7 +52,7 @@ import { type Context, Hono } from 'hono';
 import { mountAuth } from './auth-mount.js';
 import { billingRouter, polarWebhookRouter } from './billing.js';
 import { billingGate, planGate } from './billing-gate.js';
-import { noindexHtml } from './browser-page.js';
+import { browserPagePolicy, noindexHtml } from './browser-page.js';
 import { privateCompatWrite } from './compat/privacy.js';
 import { communityV1Router } from './compat/router.js';
 import { connectRouter } from './connect.js';
@@ -238,6 +238,8 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
       { root: true },
     ),
   );
+
+  app.use('*', browserPagePolicy());
 
   /*
    * A link domain (a pool host, or a workspace's custom host) serves links and

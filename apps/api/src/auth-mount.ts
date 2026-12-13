@@ -87,6 +87,28 @@ export function isSignInAttempt(path: string): boolean {
   );
 }
 
+/** Validate only the landing page after sign-in. OAuth authorization and
+ * consent have their own registered client redirect URIs. */
+function localLanding(value: string, publicUrl: string) {
+  if (
+    value.length > 8192 ||
+    value.trim() !== value ||
+    value.startsWith('//') ||
+    value.includes('\\') ||
+    [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
+    !(value.startsWith('/') || /^https?:\/\/[^/]/i.test(value))
+  )
+    return false;
+  const url = URL.parse(value, publicUrl);
+  return (
+    url !== null &&
+    url.origin === new URL(publicUrl).origin &&
+    !url.username &&
+    !url.password &&
+    !/^\/(?:\/|%(?:25)*(?:2f|5c)|l\/)/i.test(url.pathname)
+  );
+}
+
 export interface AuthContextBody {
   signedIn: boolean;
   /** Which buttons the sign-in page should draw. Never a client secret. */
@@ -333,6 +355,18 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
     }
     const memberships = reconcile && session ? await listMemberships(auth, session.userId) : [];
     await next();
+    if (
+      c.res.status >= 300 &&
+      c.res.status < 400 &&
+      /^\/auth\/(?:magic-link\/verify|verify-email|(?:sso\/)?callback\/[^/]+|sso\/saml2\/sp\/acs\/[^/]+)$/.test(
+        c.req.path.replace(/\/+$/, ''),
+      )
+    ) {
+      const target = c.res.headers.get('location');
+      if (target && !localLanding(target, auth.publicUrl)) {
+        c.header('location', '/?error=invalid_callback');
+      }
+    }
     // Library-rendered error pages need no active content. Preserve the
     // flow-specific directives on SSO and SAML documents.
     if (isHtmlDocument(c.res) && !c.res.headers.has('content-security-policy'))
@@ -621,13 +655,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
         throw badRequest('A providerId is required.');
       // Preserve invitation and OAuth consent destinations, but only local paths.
       const callbackURL = params.get('callbackURL') ?? '/';
-      if (
-        !callbackURL.startsWith('/') ||
-        callbackURL.startsWith('//') ||
-        callbackURL.includes('\\') ||
-        [...callbackURL].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
-        callbackURL.length > 8192
-      )
+      if (!callbackURL.startsWith('/') || !localLanding(callbackURL, auth.publicUrl))
         throw badRequest('The callback URL must be a local path.');
       const site = c.req.header('sec-fetch-site');
       const referer = c.req.header('referer');
