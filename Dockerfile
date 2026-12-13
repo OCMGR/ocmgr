@@ -236,7 +236,8 @@ ENV NODE_ENV=production \
 # not land.
 COPY --from=age /usr/local/bin/age /usr/local/bin/age-keygen /usr/local/bin/
 COPY --from=age /usr/local/share/doc/age/LICENSE /usr/local/share/doc/age/LICENSE
-COPY deploy/pgdg-ACCC4CF8.asc /usr/share/keyrings/pgdg.asc
+# A ZIP extracted with umask 077 leaves the public key unreadable by _apt.
+COPY --chmod=0644 deploy/pgdg-ACCC4CF8.asc /usr/share/keyrings/pgdg.asc
 RUN set -eu; \
     echo '0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /usr/share/keyrings/pgdg.asc' \
       | sha256sum -c -; \

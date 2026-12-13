@@ -279,7 +279,9 @@ describe('Dockerfile', () => {
     expect(aptPackages, 'Debian’s age (1.1) would shadow the pinned release').not.toMatch(
       /\bage\b/,
     );
-    expect(dockerfile).toContain('COPY deploy/pgdg-ACCC4CF8.asc /usr/share/keyrings/pgdg.asc');
+    expect(dockerfile).toContain(
+      'COPY --chmod=0644 deploy/pgdg-ACCC4CF8.asc /usr/share/keyrings/pgdg.asc',
+    );
     expect(dockerfile).toContain('signed-by=/usr/share/keyrings/pgdg.asc');
     // A key fetched at build time is a build that depends on a key server and
     // a change nobody reviews.
