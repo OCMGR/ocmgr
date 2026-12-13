@@ -301,7 +301,11 @@ LABEL org.opencontainers.image.title="Datum" \
 
 # The same probe `deploy/docker-compose.yml` uses, so `docker run … serve` and
 # any orchestrator that is not compose get a liveness signal too. `/healthz` is
-# the process plus `select 1`, and needs no credential.
+# the process plus `select 1`, and needs no credential. Only `serve` answers it:
+# a container running `ocmgr worker` from this image needs its healthcheck
+# disabled (`--no-healthcheck`, or `healthcheck: {disable: true}` in compose, as
+# the scale-out comment in `deploy/docker-compose.yml` shows), and its liveness
+# is the `system.canary` heartbeat in `ocmgr jobs status`.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
   CMD node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 

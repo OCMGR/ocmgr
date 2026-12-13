@@ -121,29 +121,31 @@ curl -fsS -H "Authorization: Bearer <token>" \
 that same member. That is the whole graph working: a push became an identity,
 the identity became a member, and the member reads back.
 
-## Step 7 — sign a person in (only with a public URL)
+## Step 7 — sign a person in
 
 The web UI is served at `/` on the same origin as the API, but `/auth/*` and the
 sign-in page are mounted only when `OCMGR_AUTH_SECRET` *and*
 `OCMGR_PUBLIC_URL` are both set in `deploy/.env`. `doctor --init` writes
 both — the URL defaults to `http://localhost:3000`, where the compose stack
-answers — so a local stack has a sign-in surface at that address. Anything
-else people will type goes in with `doctor --init --public-url https://…`.
+answers — so a local stack has a sign-in surface at that address with no
+domain at all: a loopback address is the one exemption from the https rule, and
+`cookie_security` passes it because that is what a browser wants there. If
+`OCMGR_PORT` moves the host port, set `OCMGR_PUBLIC_URL` to the same port
+(`http://localhost:<port>`) and `docker compose -f deploy/docker-compose.yml up -d`
+to pick it up. Anything else people will type goes in with
+`doctor --init --public-url https://…`.
 
-To try it locally anyway, set `OCMGR_PUBLIC_URL=http://localhost:3000` (a
-loopback address is the one exemption from the https rule, and
-`cookie_security` passes it because that is what a browser wants there),
-`docker compose -f deploy/docker-compose.yml up -d` to pick it up, and then —
-because nobody can invite the first owner:
+Nobody can invite the first owner, so the terminal does:
 
 ```sh
 docker compose -f deploy/docker-compose.yml exec -T app \
   ocmgr admin user create --email you@example.com --json
 ```
 
-**Check**: the JSON carries `signInUrl`. Open it. With no `SMTP_URL` the same
-link is printed to the server log under a banner, so
-`docker compose -f deploy/docker-compose.yml logs app` recovers it.
+**Check**: the JSON carries `signInUrl`. Open it. That output is the only copy
+of this link: it is emailed as well only when `SMTP_URL` is set, and it is never
+written to the server log, so keep it until it has been used. If it is lost or
+expires, run the same command again for a fresh one.
 
 ## Step 8 — point an agent at it
 
@@ -154,7 +156,7 @@ claude mcp add datum \
   -- docker compose -f "$PWD/deploy/docker-compose.yml" exec -T app ocmgr mcp
 ```
 
-**Check**: `/mcp` in Claude Code lists `ocmgr` with its tools.
+**Check**: `/mcp` in Claude Code lists `datum` with its tools.
 
 No `--env DATABASE_URL` here, and three separate reasons why not. The server
 runs *inside* the container, which already has `DATABASE_URL` and
@@ -173,10 +175,11 @@ different facts.
 
 The hosted route — `claude mcp add --transport http datum
 https://<host>/mcp/<workspace-id>`, with a consent page and per-person
-attribution instead of a switch in a file (ADR 0009) — needs a public https URL,
-which a local stack does not have. `ocmgr doctor` reports `agent_auth` as
-`skipped` here for exactly that reason, and that is the right answer rather than
-a thing to fix. `https://ocmgr.com/docs/agents/client-setup` is the page for when there is a domain.
+attribution instead of a switch in a file (ADR 0009) — needs a public https URL
+for a hosted client such as Claude.ai, which a local stack does not have.
+`ocmgr doctor`'s `agent_auth` can still pass on the loopback URL, because a
+client on this machine can use it; that does not make it reachable from
+anywhere else. `https://ocmgr.com/docs/agents/client-setup` is the page for when there is a domain.
 
 ## Outbound events, if they want them (optional)
 
