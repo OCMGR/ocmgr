@@ -63,7 +63,7 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
   it('keeps two demo visitors private across REST, MCP and auth directory routes', async () => {
     const app = createApp({ db: h.t.db, auth: h.auth, publicUrl: PUBLIC_URL });
     const workspaceId = required(h.auth.demoWorkspaceId);
-    const visitors = [];
+    const visitors: { email: string; cookie: string; userId: string }[] = [];
     for (const email of ['visitor-a@example.com', 'visitor-b@example.com']) {
       expect(
         (
