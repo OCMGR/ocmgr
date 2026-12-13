@@ -124,8 +124,33 @@ describe.skipIf(databaseUrl() === null)('demo magic links', () => {
             });
             expect(response.status, `${role} ${route}${query}`).toBe(role === 'viewer' ? 403 : 200);
           }
+          // Postgres reads these as the same uuid. Only the canonical spelling
+          // is accepted, so the viewer check and the plugin read the same id.
+          for (const spelling of [
+            workspaceId.replaceAll('-', ''),
+            `%7B${workspaceId}%7D`,
+            ` ${workspaceId}`,
+          ]) {
+            const response = await h.call(
+              `/auth/organization/${route}?organizationId=${spelling}`,
+              { cookies: visitor.cookies },
+            );
+            expect(response.status, `${role} ${route} ${spelling}`).toBe(400);
+            for (const other of visitors)
+              expect(JSON.stringify(response.body)).not.toContain(other.email);
+          }
         }
         const someoneElse = required(visitors.find((v) => v.userId !== visitor.userId)).userId;
+        for (const spelling of [workspaceId.replaceAll('-', ''), `%7B${workspaceId}%7D`])
+          expect(
+            (
+              await h.call(
+                `/auth/organization/get-active-member-role?organizationId=${spelling}&userId=${someoneElse}`,
+                { cookies: visitor.cookies },
+              )
+            ).status,
+            `${role} member role via ${spelling}`,
+          ).toBe(400);
         for (const organizationId of ['', workspaceId, workspaceId.toUpperCase()])
           for (const [userId, viewerStatus] of [
             [someoneElse, 403],
