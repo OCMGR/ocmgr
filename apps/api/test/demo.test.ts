@@ -90,7 +90,24 @@ describe.skipIf(databaseUrl() === null)('public demo entry', () => {
       expiresAt: new Date(Date.now() + 60_000),
       inviterId: required(visitors[0]).userId,
     });
+    const serverId = randomUUID();
+    await h.t.db.tenant(workspaceId, async (tx) => {
+      for (const visitor of visitors)
+        await tx.insert(schema.auditEvents).values({
+          action: 'member.fields_resolved',
+          actorType: 'user',
+          actorId: visitor.userId,
+          subjects: { serverId, memberIds: [] },
+          after: { members: [], tool: 'demo', surface: 'mcp' },
+        });
+    });
     for (const visitor of visitors) {
+      const resolutions = await app.request('/v1/resolutions', {
+        headers: { cookie: visitor.cookie },
+      });
+      expect(resolutions.status).toBe(200);
+      const page = (await resolutions.json()) as { resolutions: { actor: { id: string } }[] };
+      expect(page.resolutions.map((r) => r.actor.id)).toEqual([visitor.userId]);
       const grantId = randomUUID();
       await h.t.system.insert(schema.oauthConsent).values({
         id: grantId,

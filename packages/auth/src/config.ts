@@ -590,7 +590,12 @@ export function createAuth(options: CreateAuthOptions) {
     const human = await getSessionFromCtx(ctx);
     if (!human) return;
     const active = human.session.activeOrganizationId;
-    let target = ctx.body?.organizationId ?? ctx.query?.organizationId ?? active;
+    // Better Auth treats an empty id as absent (`||`, so the active workspace)
+    // and ids are uuids, compared without regard to case. Match both, or a
+    // viewer reaches the directory with `?organizationId=` or an uppercase id.
+    let target: unknown =
+      ctx.body?.organizationId || ctx.query?.organizationId || active || undefined;
+    if (typeof target === 'string') target = target.toLowerCase();
     // Use Better Auth's lookup precedence. Invitation cancellation names the
     // invitation directly, and list-invitations only supports the workspace ID.
     if (
@@ -672,7 +677,8 @@ export function createAuth(options: CreateAuthOptions) {
           // Another person's role, by their user id: viewers read only their own.
           (ctx.path === '/organization/get-active-member-role' &&
             typeof ctx.query?.userId === 'string' &&
-            ctx.query.userId !== human.user.id))
+            ctx.query.userId !== '' &&
+            ctx.query.userId.toLowerCase() !== human.user.id.toLowerCase()))
       )
         throw new APIError('FORBIDDEN', {
           message: 'Viewers cannot list workspace members or invitations.',
