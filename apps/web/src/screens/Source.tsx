@@ -1323,7 +1323,7 @@ function ConnectionScreen({
 
         {tab === 'intake' && (
           <div className="min-w-0 px-4 md:px-6 py-6">
-            <SourceIntake key={c.id} connectionId={c.id} />
+            <SourceIntake key={c.id} connectionId={c.id} upload={slackUpload} />
           </div>
         )}
       </ScrollPage>

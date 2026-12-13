@@ -5,35 +5,43 @@ import { mountAt } from './render.js';
 import { server } from './server.js';
 import { INBOUND_FIXTURES, SOURCE_FIXTURES } from './source-fixtures.js';
 
-it('keeps Runs and opens the intake log for a browser-uploaded Slack export', async () => {
+it('shows the intake log only for Slack exports uploaded in the browser', async () => {
   const source = SOURCE_FIXTURES.find((item) => item.id === 'c-export');
   if (!source) throw new Error('Slack export fixture missing');
+  const upload = { ...source, id: 'c-upload', browserUpload: true };
+  const batch = {
+    ...INBOUND_FIXTURES[0],
+    id: 'upload-batch',
+    connectionId: upload.id,
+    eventType: null,
+    providerEventId: 'slack-export:batch:hash',
+    receivedAt: '2026-01-05T12:00:00Z',
+    live: false,
+  };
   server.use(
-    http.get('/v1/connections', () =>
-      HttpResponse.json({ connections: [{ ...source, browserUpload: true }] }),
-    ),
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [source, upload] })),
     http.get('/v1/inbound', ({ request }) =>
       HttpResponse.json({
-        events:
-          new URL(request.url).searchParams.get('connection') === source.id
-            ? [
-                {
-                  ...INBOUND_FIXTURES[0],
-                  connectionId: source.id,
-                  eventType: null,
-                  providerEventId: 'slack-export:batch:hash',
-                },
-              ]
-            : [],
+        events: new URL(request.url).searchParams.get('connection') === upload.id ? [batch] : [],
       }),
     ),
+    http.get('/v1/inbound/upload-batch', () =>
+      HttpResponse.json({ ...batch, redacted: false, payloadVisible: false }),
+    ),
   );
-  const { user } = mountAt('/sources/c-export');
-  const sections = within(await screen.findByRole('navigation', { name: 'Source sections' }));
-  expect(sections.getByRole('link', { name: 'Runs' })).toBeVisible();
-  await user.click(sections.getByRole('link', { name: 'Intake log' }));
+  const { router, user } = mountAt('/sources/c-export');
+  const sections = await screen.findByRole('navigation', { name: 'Source sections' });
+  expect(within(sections).queryByRole('link', { name: 'Intake log' })).toBeNull();
+  await act(() => router.navigate({ to: '/sources/$id', params: { id: upload.id } }));
+  await user.click(await screen.findByRole('link', { name: 'Intake log' }));
+  expect(screen.getByRole('link', { name: 'Runs' })).toBeVisible();
   const log = await screen.findByRole('region', { name: 'Intake log' });
-  expect(await within(log).findByText('slack-export:batch:hash')).toBeVisible();
+  await user.click(await within(log).findByText(batch.providerEventId));
+  const detail = within(await screen.findByRole('region', { name: 'Delivery metadata' }));
+  expect(detail.getByRole('button', { name: 'Replay' })).toBeEnabled();
+  const expires = new Date('2026-01-19T12:00:00Z').toLocaleDateString('en-GB');
+  expect(detail.getByText(expires)).toBeVisible();
+  expect(detail.queryByText('Signature')).toBeNull();
 });
 
 it('clears the inspected delivery when navigating to another source intake', async () => {
