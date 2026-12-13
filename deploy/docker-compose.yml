@@ -297,8 +297,8 @@ services:
       DELIVERY_MAX_CONCURRENCY: ${DELIVERY_MAX_CONCURRENCY:-8}
       # Retry a failed delivery-log write for up to five minutes, with backoff,
       # instead of returning it to RabbitMQ at once (our Outpost patch 0001).
-      # Without it a Postgres restart or failover moves the logs in flight to
-      # outpost-log.dlq. Stays well under RabbitMQ's 30-minute consumer timeout.
+      # Leave room under RabbitMQ's 30-minute consumer timeout for buffering,
+      # waiting behind another batch and the writes themselves.
       LOG_WRITE_RETRY_SECONDS: ${LOG_WRITE_RETRY_SECONDS:-300}
       # Time-ordered attempt ids: Outpost's attempts id index grows at one end
       # instead of taking a random page per attempt (cheaper inserts, less WAL).

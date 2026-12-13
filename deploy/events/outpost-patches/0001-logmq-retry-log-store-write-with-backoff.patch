@@ -15,8 +15,10 @@ LOG_WRITE_RETRY_SECONDS retries the failed write with exponential backoff
 (1s doubling to 30s) for up to that long before nacking. The batcher runs one
 flush at a time, so the consumer is held back meanwhile instead of cycling
 messages through the broker. Default 0 keeps the current behaviour.
+Shorten the last delay to use the full window. PostgreSQL data exceptions
+use the normal nack path without blocking later batches for minutes.
 
-Shutdown cuts the wait short and nacks. Retries stop as soon as the
+Shutdown cancels backoff and in-flight retries. Retries stop as soon as the
 shutdown signal arrives, before the consumers are waited for: a handler
 blocked in Add behind a retrying batch would otherwise hold its consumer,
 and so the whole shutdown, for up to the retry window.
@@ -28,12 +30,13 @@ Claude-Session: https://claude.ai/code/session_01Mp6yzz9jLs5SqD5AvbhSQX
  docs/content/self-hosting/configuration.mdoc |   1 +
  internal/app/app.go                          |   3 +
  internal/config/config.go                    |   1 +
+ internal/config/config_retry_test.go         |  21 ++
  internal/config/logging.go                   |   1 +
- internal/config/validation.go                |   4 +
- internal/logmq/batchprocessor.go             | 128 ++++++++-
- internal/logmq/write_retry_test.go           | 265 +++++++++++++++++++
- internal/services/builder.go                 |  14 +
- 9 files changed, 411 insertions(+), 7 deletions(-)
+ internal/config/validation.go                |  11 +
+ internal/logmq/batchprocessor.go             | 101 +++++++-
+ internal/logmq/write_retry_test.go           | 346 +++++++++++++++++++++++++++
+ internal/services/builder.go                 |  14 ++
+ 10 files changed, 496 insertions(+), 4 deletions(-)
  create mode 100644 internal/logmq/write_retry_test.go
 
 diff --git a/.outpost.yaml.example b/.outpost.yaml.example
@@ -49,14 +52,14 @@ index c6bf21f..03ff86b 100644
  ## Portal
  portal:
 diff --git a/docs/content/self-hosting/configuration.mdoc b/docs/content/self-hosting/configuration.mdoc
-index 53c4ee6..20a19a6 100644
+index 53c4ee6..4b2226b 100644
 --- a/docs/content/self-hosting/configuration.mdoc
 +++ b/docs/content/self-hosting/configuration.mdoc
 @@ -95,6 +95,7 @@ Choose one for event log persistence:
  | `CLICKHOUSE_IDLE_CLOSE_SECONDS` | Seconds without any ClickHouse call after which the connection pool is closed; the next call reconnects (default: `300`) |
  | `CLICKHOUSE_LOG_RETENTION_TTL_DAYS` | Days to retain event and delivery logs in ClickHouse (default: `0`, retained indefinitely). No PostgreSQL equivalent; see the [Event & Delivery Log](/docs/outpost/self-hosting/guides/event-delivery-log) guide. |
  | `LOG_BATCH_SIZE` | Max delivery attempts written to the log store in one batch (default: `1000`) |
-+| `LOG_WRITE_RETRY_SECONDS` | Max seconds a failed log store write is retried, with backoff from 1 second doubling up to 30 seconds, before its delivery attempts are returned to the log queue (default: `0`, returned on the first failure). The log consumer pauses while a write retries, so a short database restart or failover does not use up the log queue's redeliveries and move the attempts to its dead-letter queue. Attempts stay unacknowledged while they retry: keep this below the log queue's visibility timeout on SQS, GCP Pub/Sub and Azure Service Bus (60 seconds by default), or RabbitMQ's `consumer_timeout` (30 minutes by default). |
++| `LOG_WRITE_RETRY_SECONDS` | Seconds to retry a failed log write from its first failure (default `0`, immediate nack). Backoff doubles from 1s to 30s with a final try at the window boundary. PostgreSQL data exceptions (SQLSTATE class 22) return immediately. Retries require a positive `LOG_BATCH_SIZE`. Allow for buffering, waiting behind another batch, and the initial and final writes (up to 30s each) when sizing the broker visibility or consumer timeout. Shutdown cancels retries. |
  | `LOG_BATCH_THRESHOLD_SECONDS` | Max seconds delivery attempts are buffered before they are written to the log store (default: `10`). Also the minimum retry delay; retries at this minimum can run up to about this long late while the attempt is written. A lower value allows shorter retries in exchange for more frequent, smaller writes, and `0` writes each attempt right away with no minimum. |
  
  ## Delivery
@@ -75,17 +78,56 @@ index 90e531e..5d1090e 100644
  		err := <-errChan
  		// context.Canceled is expected during graceful shutdown
 diff --git a/internal/config/config.go b/internal/config/config.go
-index cf99a7b..4ba80d0 100644
+index cf99a7b..07bf284 100644
 --- a/internal/config/config.go
 +++ b/internal/config/config.go
 @@ -109,6 +109,7 @@ type Config struct {
  	// Log batcher configuration
  	LogBatchThresholdSeconds int `yaml:"log_batch_threshold_seconds" env:"LOG_BATCH_THRESHOLD_SECONDS" desc:"Maximum time in seconds to buffer logs before flushing them to storage, if batch size is not reached." required:"N"`
  	LogBatchSize             int `yaml:"log_batch_size" env:"LOG_BATCH_SIZE" desc:"Maximum number of log entries to batch together before writing to storage." required:"N"`
-+	LogWriteRetrySeconds     int `yaml:"log_write_retry_seconds" env:"LOG_WRITE_RETRY_SECONDS" desc:"Maximum time in seconds a failed log store write is retried, with backoff from 1s doubling up to 30s, before its messages are returned to the log queue. The log consumer pauses while a write retries, so a short log store outage does not use up the queue's redeliveries and dead-letter the messages. Messages stay unacknowledged meanwhile: keep it below the log queue's visibility timeout (SQS, GCP Pub/Sub, Azure Service Bus) or consumer timeout (RabbitMQ). 0 returns them on the first failure. Default: 0" required:"N"`
++	LogWriteRetrySeconds     int `yaml:"log_write_retry_seconds" env:"LOG_WRITE_RETRY_SECONDS" desc:"Maximum time in seconds a failed log store write is retried, with backoff from 1s doubling up to 30s, before its messages are returned to the log queue. Requires a positive LOG_BATCH_SIZE. PostgreSQL data exceptions skip retries. Allow for buffering, queued batches and write timeouts within the broker visibility or consumer timeout. 0 returns them on the first failure. Default: 0" required:"N"`
  
  	DisableTelemetry bool `yaml:"disable_telemetry" env:"DISABLE_TELEMETRY" desc:"Global flag to disable all telemetry (anonymous usage statistics to Hookdeck and error reporting to Sentry). If true, overrides 'telemetry.disabled'." required:"N"`
  
+diff --git a/internal/config/config_retry_test.go b/internal/config/config_retry_test.go
+index 13f3fde..637aa62 100644
+--- a/internal/config/config_retry_test.go
++++ b/internal/config/config_retry_test.go
+@@ -45,6 +45,12 @@ func TestRetryMaxConcurrency(t *testing.T) {
+ 	}
+ }
+ 
++func TestLogWriteRetrySeconds(t *testing.T) {
++	assert.Zero(t, parseConfig(t, nil, "").LogWriteRetrySeconds)
++	assert.Equal(t, 300, parseConfig(t, map[string]string{"LOG_WRITE_RETRY_SECONDS": "300"}, "").LogWriteRetrySeconds)
++	assert.Equal(t, 7, parseConfig(t, nil, "log_write_retry_seconds: 7\n").LogWriteRetrySeconds)
++}
++
+ func TestRetryMaxReceiveCount(t *testing.T) {
+ 	tests := []struct {
+ 		name string
+@@ -290,6 +296,21 @@ func TestRetryConfigurationValidation(t *testing.T) {
+ 			yaml:    "retry_max_concurrency: -1\n",
+ 			wantErr: "retry_max_concurrency must not be negative",
+ 		},
++		{
++			name:    "negative log write window",
++			yaml:    "log_write_retry_seconds: -1\n",
++			wantErr: "log_write_retry_seconds must not be negative",
++		},
++		{
++			name:    "log write window overflows duration",
++			yaml:    "log_write_retry_seconds: 9223372037\n",
++			wantErr: "log_write_retry_seconds exceeds maximum duration",
++		},
++		{
++			name:    "unbounded log buffer during retries",
++			yaml:    "log_write_retry_seconds: 300\nlog_batch_size: 0\n",
++			wantErr: "log_batch_size must be positive",
++		},
+ 		{
+ 			name:    "zero retry_max_receive_count rejected",
+ 			yaml:    "retry_max_receive_count: 0\n",
 diff --git a/internal/config/logging.go b/internal/config/logging.go
 index 9b7c758..0b716b0 100644
 --- a/internal/config/logging.go
@@ -99,25 +141,50 @@ index 9b7c758..0b716b0 100644
  		// Telemetry
  		zap.Bool("telemetry_disabled", c.Telemetry.Disabled || c.DisableTelemetry),
 diff --git a/internal/config/validation.go b/internal/config/validation.go
-index 0e0f6bd..2c59a66 100644
+index 0e0f6bd..7c7e92b 100644
 --- a/internal/config/validation.go
 +++ b/internal/config/validation.go
-@@ -268,6 +268,10 @@ func (c *Config) validateRetryConfiguration() error {
+@@ -3,9 +3,11 @@ package config
+ import (
+ 	"context"
+ 	"fmt"
++	"math"
+ 	"net/url"
+ 	"regexp"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/hookdeck/outpost/internal/netguard"
+ 	"github.com/hookdeck/outpost/internal/proxychain"
+@@ -268,6 +270,15 @@ func (c *Config) validateRetryConfiguration() error {
  	if c.RetryMaxConcurrency < 0 {
  		return fmt.Errorf("config validation error: retry_max_concurrency must not be negative, got %d", c.RetryMaxConcurrency)
  	}
 +	if c.LogWriteRetrySeconds < 0 {
 +		return fmt.Errorf("config validation error: log_write_retry_seconds must not be negative, got %d", c.LogWriteRetrySeconds)
 +	}
-+
++	if int64(c.LogWriteRetrySeconds) > math.MaxInt64/int64(time.Second) {
++		return fmt.Errorf("config validation error: log_write_retry_seconds exceeds maximum duration")
++	}
++	if c.LogWriteRetrySeconds > 0 && c.LogBatchSize <= 0 {
++		return fmt.Errorf("config validation error: log_batch_size must be positive when log write retries are enabled")
++	}
  	if c.RetryMaxReceiveCount < 1 {
  		return fmt.Errorf("config validation error: retry_max_receive_count must be at least 1, got %d", c.RetryMaxReceiveCount)
  	}
 diff --git a/internal/logmq/batchprocessor.go b/internal/logmq/batchprocessor.go
-index eefa8fa..b64aff9 100644
+index eefa8fa..e4d5d34 100644
 --- a/internal/logmq/batchprocessor.go
 +++ b/internal/logmq/batchprocessor.go
-@@ -27,6 +27,16 @@ var ErrInvalidLogEntry = errors.New("invalid log entry: both event and attempt a
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"strings"
+ 	"sync"
+ 	"time"
+ 
+@@ -27,6 +28,16 @@ var ErrInvalidLogEntry = errors.New("invalid log entry: both event and attempt a
  // slower fails into the nack/redelivery path.
  const emitTimeout = 5 * time.Second
  
@@ -134,7 +201,7 @@ index eefa8fa..b64aff9 100644
  // LogStore defines the interface for persisting log entries.
  // This is a consumer-defined interface containing only what logmq needs.
  type LogStore interface {
-@@ -99,6 +109,21 @@ type BatchProcessorConfig struct {
+@@ -99,6 +110,15 @@ type BatchProcessorConfig struct {
  	// EmitTimeout is a test-only override for the per-send timeout; zero means
  	// the emitTimeout default. Production always runs the default.
  	EmitTimeout time.Duration
@@ -144,68 +211,42 @@ index eefa8fa..b64aff9 100644
 +	// brief log store outage costs the queue no redeliveries. Zero nacks on
 +	// the first failure.
 +	//
-+	// Every message in the batch stays unacknowledged for up to this long plus
-+	// one write timeout, so keep it below the log queue's visibility timeout
-+	// or consumer timeout.
++	// Allow room in the broker timeout for buffering, the batch ahead,
++	// and both the initial and final write timeouts.
 +	WriteRetryWindow time.Duration
-+	// WriteRetryInitialDelay and WriteRetryMaxDelay are test-only overrides
-+	// for the backoff between write retries; zero means the defaults (1s,
-+	// doubling up to 30s).
-+	WriteRetryInitialDelay time.Duration
-+	WriteRetryMaxDelay     time.Duration
  }
  
  // BatchProcessor batches log entries and writes them to the log store, then
-@@ -118,6 +143,11 @@ type BatchProcessor struct {
+@@ -118,6 +138,12 @@ type BatchProcessor struct {
  	alerts      AlertPipeline
  	batcher     *batcher.Batcher[*mqs.Message]
  	emitTimeout time.Duration
-+	// writeRetryWindow, writeRetryInitialDelay and writeRetryMaxDelay bound
-+	// the retries of a failed log store write; see BatchProcessorConfig.
-+	writeRetryWindow       time.Duration
-+	writeRetryInitialDelay time.Duration
-+	writeRetryMaxDelay     time.Duration
++
++	writeRetryWindow time.Duration
++	// Shutdown interrupts backoff and in-progress retries. Initial writes,
++	// including the final flush, still use ctx so they can drain normally.
++	retryCtx  context.Context
++	stopRetry context.CancelFunc
  	// alertsEnabled and emitsAttemptEvents are derived once from the pipeline's
  	// static config. alertsEnabled=false skips the replay gate on the failed
  	// path (nothing to protect); both false skips per-entry work entirely.
-@@ -127,6 +157,10 @@ type BatchProcessor struct {
- 	// bounded by emitTimeout, so the wait is bounded too.
- 	inflight     sync.WaitGroup
- 	shutdownOnce sync.Once
-+	// stopRetry is closed by StopRetrying: no failed write is retried after
-+	// it, and a wait between retries ends at once.
-+	stopRetry     chan struct{}
-+	stopRetryOnce sync.Once
- }
- 
- // NewBatchProcessor creates a new batch processor for log entries.
-@@ -150,6 +184,16 @@ func NewBatchProcessor(ctx context.Context, logger *logging.Logger, logStore Log
+@@ -150,6 +176,7 @@ func NewBatchProcessor(ctx context.Context, logger *logging.Logger, logStore Log
  	if bp.emitTimeout <= 0 {
  		bp.emitTimeout = emitTimeout
  	}
-+	bp.stopRetry = make(chan struct{})
-+	bp.writeRetryWindow = max(cfg.WriteRetryWindow, 0)
-+	bp.writeRetryInitialDelay = cfg.WriteRetryInitialDelay
-+	if bp.writeRetryInitialDelay <= 0 {
-+		bp.writeRetryInitialDelay = writeRetryInitialDelay
-+	}
-+	bp.writeRetryMaxDelay = cfg.WriteRetryMaxDelay
-+	if bp.writeRetryMaxDelay <= 0 {
-+		bp.writeRetryMaxDelay = writeRetryMaxDelay
-+	}
++	bp.writeRetryWindow = cfg.WriteRetryWindow
  	bp.alertsEnabled = alerts.Evaluator.SignalsEnabled()
  	bp.emitsAttemptEvents = alerts.Emitter.Enabled(opevents.TopicAttemptSuccess) ||
  		alerts.Emitter.Enabled(opevents.TopicAttemptFailed)
-@@ -160,7 +204,7 @@ func NewBatchProcessor(ctx context.Context, logger *logging.Logger, logStore Log
- 		MaxItems:    max(cfg.ItemCountThreshold, 0), // negative: no count limit, as before
- 		MaxWait:     cfg.DelayThreshold,
- 		MaxInFlight: 1,
--	}, func(_ context.Context, msgs []*mqs.Message) { bp.processBatch(msgs) })
-+	}, func(flushCtx context.Context, msgs []*mqs.Message) { bp.processBatch(flushCtx, msgs) })
- 	if err != nil {
+@@ -165,6 +192,7 @@ func NewBatchProcessor(ctx context.Context, logger *logging.Logger, logStore Log
  		return nil, err
  	}
-@@ -174,6 +218,16 @@ func (bp *BatchProcessor) Add(ctx context.Context, msg *mqs.Message) error {
+ 
++	bp.retryCtx, bp.stopRetry = context.WithCancel(ctx)
+ 	bp.batcher = b
+ 	return bp, nil
+ }
+@@ -174,6 +202,16 @@ func (bp *BatchProcessor) Add(ctx context.Context, msg *mqs.Message) error {
  	return bp.batcher.Add(ctx, msg)
  }
  
@@ -216,13 +257,13 @@ index eefa8fa..b64aff9 100644
 +// up to the retry window otherwise; Shutdown itself runs only after the
 +// consumers have stopped. Idempotent.
 +func (bp *BatchProcessor) StopRetrying() {
-+	bp.stopRetryOnce.Do(func() { close(bp.stopRetry) })
++	bp.stopRetry()
 +}
 +
  // Shutdown gracefully shuts down the batch processor: the batcher first
  // (flushes pending batches, which may still dispatch entry goroutines), then
  // the in-flight entries drain. Every dispatched message reaches a terminal
-@@ -181,13 +235,15 @@ func (bp *BatchProcessor) Add(ctx context.Context, msg *mqs.Message) error {
+@@ -181,6 +219,7 @@ func (bp *BatchProcessor) Add(ctx context.Context, msg *mqs.Message) error {
  // Idempotent.
  func (bp *BatchProcessor) Shutdown() {
  	bp.shutdownOnce.Do(func() {
@@ -230,17 +271,7 @@ index eefa8fa..b64aff9 100644
  		bp.batcher.Close()
  		bp.inflight.Wait()
  	})
- }
- 
--// processBatch processes a batch of messages.
--func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
-+// processBatch processes a batch of messages. flushCtx is canceled when the
-+// batcher closes; it only cuts short the wait between write retries.
-+func (bp *BatchProcessor) processBatch(flushCtx context.Context, msgs []*mqs.Message) {
- 	logger := bp.logger.Ctx(bp.ctx)
- 	logger.Debug("processing batch", zap.Int("message_count", len(msgs)))
- 
-@@ -257,14 +313,13 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
+@@ -257,14 +296,13 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
  		return
  	}
  
@@ -249,7 +280,7 @@ index eefa8fa..b64aff9 100644
 -
  	insertStart := time.Now()
 -	if err := bp.logStore.InsertMany(insertCtx, entries); err != nil {
-+	tries, err := bp.insertWithRetry(flushCtx, entries)
++	tries, err := bp.insertWithRetry(entries)
 +	if err != nil {
  		logger.Error("failed to insert log entries",
  			zap.Error(err),
@@ -258,7 +289,7 @@ index eefa8fa..b64aff9 100644
  			zap.Int64("insert_duration_ms", time.Since(insertStart).Milliseconds()))
  		for _, msg := range validMsgs {
  			msg.Nack()
-@@ -274,6 +329,7 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
+@@ -274,6 +312,7 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
  
  	logger.Info("batch persisted",
  		zap.Int("count", len(validMsgs)),
@@ -266,28 +297,24 @@ index eefa8fa..b64aff9 100644
  		zap.Int64("insert_duration_ms", time.Since(insertStart).Milliseconds()))
  
  	// Spawn one goroutine per persisted entry and return — the batch loop
-@@ -305,6 +361,64 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
+@@ -305,6 +344,60 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
  	}
  }
  
-+// insertWithRetry writes entries to the log store. A failed write is retried
-+// with exponential backoff while the next try can start inside
-+// writeRetryWindow, measured from the first failure, so a log store that is
-+// briefly unavailable (a restart, a failover) does not spend the messages'
-+// redeliveries in milliseconds and dead-letter them. It gives up early when
-+// the processor's context ends or the batcher closes (shutdown). It returns
-+// the number of writes tried and the last error.
-+func (bp *BatchProcessor) insertWithRetry(flushCtx context.Context, entries []*models.LogEntry) (int, error) {
-+	logger := bp.logger.Ctx(bp.ctx)
-+	delay := bp.writeRetryInitialDelay
++// insertWithRetry starts the retry window at the first failure. Shorten
++// the final wait to try once at the window boundary, even for a 1s window.
++// Each write has its own timeout. The first write drains during shutdown.
++func (bp *BatchProcessor) insertWithRetry(entries []*models.LogEntry) (int, error) {
++	ctx := bp.ctx
++	delay := writeRetryInitialDelay
 +	var firstFailure time.Time
 +	for tries := 1; ; tries++ {
-+		insertCtx, cancel := context.WithTimeout(bp.ctx, insertTimeout)
++		insertCtx, cancel := context.WithTimeout(ctx, insertTimeout)
 +		err := bp.logStore.InsertMany(insertCtx, entries)
 +		cancel()
 +		if err == nil {
 +			if tries > 1 {
-+				logger.Info("log store write succeeded after retry",
++				bp.logger.Ctx(bp.ctx).Info("log store write succeeded after retry",
 +					zap.Int("tries", tries),
 +					zap.Int("entry_count", len(entries)),
 +					zap.Int64("retry_duration_ms", time.Since(firstFailure).Milliseconds()))
@@ -297,34 +324,34 @@ index eefa8fa..b64aff9 100644
 +		if tries == 1 {
 +			firstFailure = time.Now()
 +		}
-+		if bp.writeRetryWindow <= 0 || time.Since(firstFailure)+delay > bp.writeRetryWindow {
++		remaining := bp.writeRetryWindow - time.Since(firstFailure)
++		if remaining <= 0 || bp.retryCtx.Err() != nil {
 +			return tries, err
 +		}
-+		select {
-+		case <-bp.stopRetry:
++		// Postgres data exceptions (e.g. invalid encoding) will recur with
++		// identical input. Use normal broker handling without stalling all
++		// later batches. Unknown, connection and transaction errors retry.
++		var state interface{ SQLState() string }
++		if errors.As(err, &state) && strings.HasPrefix(state.SQLState(), "22") {
 +			return tries, err
-+		default:
 +		}
 +
-+		logger.Warn("log store write failed, retrying",
++		wait := min(delay, remaining)
++		bp.logger.Ctx(bp.ctx).Warn("log store write failed, retrying",
 +			zap.Error(err),
 +			zap.Int("tries", tries),
 +			zap.Int("entry_count", len(entries)),
-+			zap.Duration("retry_in", delay))
-+		timer := time.NewTimer(delay)
++			zap.Duration("retry_in", wait))
++		ctx = bp.retryCtx
 +		select {
-+		case <-timer.C:
-+		case <-flushCtx.Done():
-+			timer.Stop()
-+			return tries, err
-+		case <-bp.ctx.Done():
-+			timer.Stop()
-+			return tries, err
-+		case <-bp.stopRetry:
-+			timer.Stop()
++		case <-time.After(wait):
++			if ctx.Err() != nil {
++				return tries, err
++			}
++		case <-ctx.Done():
 +			return tries, err
 +		}
-+		delay = min(delay*2, bp.writeRetryMaxDelay)
++		delay = min(delay*2, writeRetryMaxDelay)
 +	}
 +}
 +
@@ -333,15 +360,16 @@ index eefa8fa..b64aff9 100644
  // build the operator events), deliver the events, ack/nack.
 diff --git a/internal/logmq/write_retry_test.go b/internal/logmq/write_retry_test.go
 new file mode 100644
-index 0000000..f0b688c
+index 0000000..e2743b4
 --- /dev/null
 +++ b/internal/logmq/write_retry_test.go
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,346 @@
 +package logmq_test
 +
 +import (
 +	"context"
 +	"errors"
++	"fmt"
 +	"sync"
 +	"testing"
 +	"testing/synctest"
@@ -351,6 +379,7 @@ index 0000000..f0b688c
 +	"github.com/hookdeck/outpost/internal/models"
 +	"github.com/hookdeck/outpost/internal/mqs"
 +	"github.com/hookdeck/outpost/internal/util/testutil"
++	"github.com/jackc/pgx/v5/pgconn"
 +	"github.com/stretchr/testify/assert"
 +	"github.com/stretchr/testify/require"
 +)
@@ -439,8 +468,7 @@ index 0000000..f0b688c
 +	})
 +}
 +
-+// An outage longer than the window nacks once, after the last try that could
-+// start inside it.
++// An outage longer than the window nacks once, after a final try at the deadline.
 +func TestBatchProcessor_WriteRetry_GivesUpAfterWindow(t *testing.T) {
 +	synctest.Test(t, func(t *testing.T) {
 +		store := &outageLogStore{down: true}
@@ -455,9 +483,9 @@ index 0000000..f0b688c
 +
 +		assert.True(t, mock.nacked.Load(), "an outage longer than the window nacks")
 +		assert.False(t, mock.acked.Load())
-+		// Tries at 0s, 1s, 3s and 7s; the next would wait 8s, past the 10s window.
++		// The 8s wait is shortened to reach the 10s boundary.
 +		gaps, _ := store.snapshot()
-+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}, gaps)
++		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 3 * time.Second}, gaps)
 +	})
 +}
 +
@@ -477,7 +505,7 @@ index 0000000..f0b688c
 +		assert.True(t, mock.nacked.Load())
 +		gaps, _ := store.snapshot()
 +		// 1+2+4+8+16 = 31s, then 30s steps while the next try starts by 180s.
-+		want := []time.Duration{1, 2, 4, 8, 16, 30, 30, 30, 30}
++		want := []time.Duration{1, 2, 4, 8, 16, 30, 30, 30, 30, 29}
 +		require.Len(t, gaps, len(want))
 +		for i, w := range want {
 +			assert.Equal(t, w*time.Second, gaps[i], "gap %d", i)
@@ -602,6 +630,86 @@ index 0000000..f0b688c
 +		assert.False(t, second.acked.Load())
 +	})
 +}
++
++func TestBatchProcessor_WriteRetry_RecoversInLastBackoff(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		store := &outageLogStore{down: true}
++		bp := newRetryProcessor(t, store, 300*time.Second)
++		defer shutdownBounded(t, bp)
++		mock, msg := newValidMessage()
++		require.NoError(t, bp.Add(context.Background(), msg))
++		time.Sleep(299 * time.Second)
++		synctest.Wait()
++		require.False(t, mock.nacked.Load())
++		store.recover()
++		time.Sleep(time.Second)
++		synctest.Wait()
++		assert.True(t, mock.acked.Load())
++		assert.False(t, mock.nacked.Load())
++	})
++}
++
++type insertFunc func(context.Context, []*models.LogEntry) error
++
++func (f insertFunc) InsertMany(ctx context.Context, entries []*models.LogEntry) error {
++	return f(ctx, entries)
++}
++
++func TestBatchProcessor_WriteRetry_SQLState(t *testing.T) {
++	for _, code := range []string{"22021", "08006", "40P01"} {
++		t.Run(code, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				calls := 0
++				store := insertFunc(func(context.Context, []*models.LogEntry) error {
++					calls++
++					if calls == 1 {
++						return fmt.Errorf("insert attempts failed: %w", &pgconn.PgError{Code: code})
++					}
++					return nil
++				})
++				bp := newRetryProcessor(t, store, time.Second)
++				defer shutdownBounded(t, bp)
++				mock, msg := newValidMessage()
++				require.NoError(t, bp.Add(context.Background(), msg))
++				synctest.Wait()
++				if code == "22021" {
++					assert.True(t, mock.nacked.Load(), "invalid encoding must not hold the batcher")
++					assert.Equal(t, 1, calls)
++					return
++				}
++				time.Sleep(time.Second)
++				synctest.Wait()
++				assert.True(t, mock.acked.Load())
++				assert.Equal(t, 2, calls)
++			})
++		})
++	}
++}
++
++func TestBatchProcessor_WriteRetry_StopDuringInsert(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		calls := 0
++		store := insertFunc(func(ctx context.Context, _ []*models.LogEntry) error {
++			calls++
++			if calls == 1 {
++				return errLogStoreDown
++			}
++			<-ctx.Done()
++			return ctx.Err()
++		})
++		bp := newRetryProcessor(t, store, time.Minute)
++		defer shutdownBounded(t, bp)
++		mock, msg := newValidMessage()
++		require.NoError(t, bp.Add(context.Background(), msg))
++		time.Sleep(2 * time.Second)
++		synctest.Wait()
++		require.Equal(t, 2, calls)
++		bp.StopRetrying()
++		synctest.Wait()
++		assert.True(t, mock.nacked.Load(), "shutdown must interrupt an in-progress retry")
++		assert.False(t, mock.acked.Load())
++	})
++}
 diff --git a/internal/services/builder.go b/internal/services/builder.go
 index f800fb1..597f6ee 100644
 --- a/internal/services/builder.go
@@ -641,6 +749,3 @@ index f800fb1..597f6ee 100644
  
  	// Create log handler with batcher
  	handler := logmq.NewMessageHandler(b.logger, batchProcessor)
--- 
-2.39.3 (Apple Git-146)
-

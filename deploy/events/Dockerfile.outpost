@@ -9,16 +9,15 @@ FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:5ef534d3db0ac0c43bee379a
 # Outpost v1.10.0 rebuilt from its tagged commit with the patches in
 # outpost-patches/, until an upstream release carries them. 0001 retries a
 # failed log store write with backoff (LOG_WRITE_RETRY_SECONDS) instead of
-# nacking at once, so a Postgres restart or failover no longer moves delivery
+# nacking at once, so brief Postgres interruptions need not send delivery
 # logs to outpost-log.dlq. Fetching the full commit id pins the source; the
 # build steps are the upstream release's (.github/workflows/release.yml builds
 # the portal, build/.goreleaser.yaml the binaries), so `outpost --version`
 # still names 1.10.0. Drop these three stages, and the COPY below, when the
 # pinned release includes the fix.
 FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS outpost-source
-ARG OUTPOST_COMMIT=86826f18fadafde6f9aba15b4935361f727e1a7c
-# An ARG does not reach the stages built FROM this one; the build stage needs it.
-ENV OUTPOST_COMMIT=$OUTPOST_COMMIT
+# Fix the source revision in the image definition, including for child stages.
+ENV OUTPOST_COMMIT=86826f18fadafde6f9aba15b4935361f727e1a7c
 WORKDIR /src
 RUN git init -q \
  && git fetch -q --depth 1 https://github.com/hookdeck/outpost.git "$OUTPOST_COMMIT" \

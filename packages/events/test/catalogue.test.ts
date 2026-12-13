@@ -273,8 +273,12 @@ describe('deploy/docker-compose.yml', () => {
       if (stage) stages.add(stage);
     }
     // v1.10.0's commit, by full id: a tag can move, a commit id cannot.
-    expect(guarded).toMatch(/^ARG OUTPOST_COMMIT=86826f18fadafde6f9aba15b4935361f727e1a7c$/m);
+    expect(guarded).toMatch(/^ENV OUTPOST_COMMIT=86826f18fadafde6f9aba15b4935361f727e1a7c$/m);
+    expect(guarded).not.toMatch(/^ARG OUTPOST_COMMIT\b/m);
     expect(guarded).toContain('git apply --verbose /patches/*.patch');
+    expect(guarded).toContain(
+      'COPY --from=outpost-build /out/outpost /out/outpost-server /usr/local/bin/',
+    );
     // outpost-server embeds the portal UI from internal/portal/dist, which the
     // source holds empty: the build must produce it, or the portal is blank.
     expect(guarded).toContain('COPY --from=outpost-portal /portal/dist/ internal/portal/dist/');
