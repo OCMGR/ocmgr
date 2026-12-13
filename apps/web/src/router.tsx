@@ -449,6 +449,7 @@ const segmentsRoute = createRoute({
          */
         ...(filter !== undefined ? { filter } : {}),
         ...(search.team === true || search.team === 'true' ? { team: true as const } : {}),
+        ...(search.team === 'only' ? { team: 'only' as const } : {}),
       };
     },
   ),

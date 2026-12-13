@@ -94,6 +94,7 @@ it('builds a community pre-call brief, unions champions and scopes lists without
   const { user, router } = mountAt('/organisations/domain:acme.com');
   await screen.findByText('Retry the import');
   const people = screen.getByRole('table', { name: 'Key people' });
+  expect(within(people).getByRole('columnheader', { name: 'Last seen' })).toBeVisible();
   expect(within(people).getAllByRole('link', { name: /Sam/ })).toHaveLength(1);
   expect(within(people).getByText('Engineer')).toBeVisible();
   expect(within(people).getByRole('columnheader', { name: '12 wk' })).toBeVisible();

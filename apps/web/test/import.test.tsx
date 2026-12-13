@@ -165,6 +165,63 @@ it('imports an accepted file from the browser into a new upload CSV source', asy
   expect((uploads[0] as { batchId: string }).batchId).toMatch(/^[a-f0-9]{64}$/);
 });
 
+it.each([false, true])(
+  'refreshes the source after a browser upload (still processing on arrival: %s)',
+  async (pending) => {
+    const { HttpResponse, http } = await import('msw');
+    const { server } = await import('./server.js');
+    let complete = false;
+    const checks: URLSearchParams[] = [];
+    server.use(
+      http.get('/v1/connections', () =>
+        HttpResponse.json({
+          connections: [
+            {
+              id: 'created-source',
+              name: 'contacts',
+              kind: 'csv',
+              connector: 'csv',
+              browserUpload: true,
+              status: 'active',
+              direction: 'source',
+              health: { state: complete ? 'healthy' : 'never' },
+              identityCount: complete ? 2 : 0,
+            },
+          ],
+        }),
+      ),
+      http.post('/v1/connections/:id/csv-upload', () =>
+        HttpResponse.json(
+          {
+            inbound_event_id: '00000000-0000-4000-8000-000000000001',
+            duplicate: false,
+            rows: 2,
+            accounts: 2,
+          },
+          { status: 202 },
+        ),
+      ),
+      http.get('/v1/inbound', ({ request }) => {
+        checks.push(new URL(request.url).searchParams);
+        complete = !pending || checks.length > 1;
+        return HttpResponse.json({ events: complete ? [] : [{ status: 'received' }] });
+      }),
+    );
+    const { user } = mountAt('/import');
+    await choose('Email,Full Name\nada@example.test,Ada\ncleo@example.test,Cleo\n');
+    await user.click(screen.getByText('Use suggested mapping'));
+    await user.click(screen.getByRole('button', { name: 'Import rows' }));
+    await user.click(await screen.findByRole('link', { name: /View the source/ }));
+    const summary = await screen.findByTestId('source-summary');
+    if (pending) await waitFor(() => expect(summary).toHaveTextContent('Importing…'));
+    await waitFor(() => expect(summary).toHaveTextContent('2 accounts'), { timeout: 4000 });
+    expect(summary).toHaveTextContent('Connected');
+    expect(checks[0]?.get('connection')).toBe('created-source');
+    expect(checks[0]?.get('status')).toBe('received');
+    expect(checks).toHaveLength(pending ? 2 : 1);
+  },
+);
+
 it('saves and uploads the same complete header across a quoted multiline UTF-8 boundary', async () => {
   const { HttpResponse, http } = await import('msw');
   const { recorded, server } = await import('./server.js');

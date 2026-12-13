@@ -232,6 +232,32 @@ function ConnectionScreen({
   const prepare = usePrepareConnectionWebhook(id);
   const lastVerify = useLatest<Verification>(VERIFY_CONNECTION, id);
   const client = useQueryClient();
+  // A CSV upload is acknowledged before its worker updates the source. The
+  // cached connection can still say "Never run" even after the last batch
+  // has finished. Check delivery metadata only, including on a later visit.
+  const csvPending = useQuery({
+    queryKey: ['csv-pending', id],
+    enabled: kind === 'csv' && c?.browserUpload === true,
+    gcTime: 0,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET('/v1/inbound', {
+          params: { query: { connection: id, status: 'received', limit: 1 } },
+          signal,
+        }),
+      ).events.length > 0,
+    refetchInterval: ({ state }) => {
+      if (!state.data || state.error || c?.status !== 'active') return false;
+      return state.dataUpdateCount < 5 ? 2_000 : 10_000;
+    },
+  });
+  useEffect(() => {
+    if (csvPending.data !== false) return;
+    void client.invalidateQueries({ queryKey: ['connections'] });
+    void client.invalidateQueries({ queryKey: ['connection-stats', id] });
+    void client.invalidateQueries({ queryKey: ['connection-runs', id] });
+    void client.invalidateQueries({ queryKey: ['setup-status'] });
+  }, [csvPending.data, client, id]);
   const pause = useMutation({
     mutationFn: async (connection: Connection) =>
       unwrap(
@@ -438,11 +464,13 @@ function ConnectionScreen({
     ? 'Archived'
     : stopped
       ? 'Disconnected'
-      : health.state === 'healthy'
-        ? 'Connected'
-        : health.state === 'attention'
-          ? 'Needs attention'
-          : health.sentence;
+      : csvPending.data && c.status === 'active' && health.state !== 'attention'
+        ? 'Importing…'
+        : health.state === 'healthy'
+          ? 'Connected'
+          : health.state === 'attention'
+            ? 'Needs attention'
+            : health.sentence;
   const inHistoryTab = tab === 'overview' || tab === 'settings';
   const repairing = stopped && tokenRepair && tab === 'settings' && isOwner;
   const credentials = {

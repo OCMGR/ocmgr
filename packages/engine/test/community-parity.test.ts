@@ -25,7 +25,11 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // The web's own translation, not a copy of it: the thing under test is that the
 // tree it builds selects what the table showed.
-import { chipsToFilter, type MemberChips } from '../../../apps/web/src/lib/member-filter.js';
+import {
+  chipsToFilter,
+  type MemberChips,
+  memberTableFilter,
+} from '../../../apps/web/src/lib/member-filter.js';
 import {
   databaseUrl,
   freshDatabase,
@@ -45,6 +49,7 @@ import {
   createSegment,
   createTag,
   deliver,
+  exportMemberPages,
   getOrganisation,
   getSegment,
   getSegmentMemberStatus,
@@ -57,6 +62,7 @@ import {
   listOrganisations,
   MergeMembersConflictError,
   matchIdentities,
+  membersToCsv,
   mergeMembers,
   PinnedLinkError,
   previewSegment,
@@ -67,6 +73,7 @@ import {
   recomputeProfiles,
   redactMember,
   refreshSegment,
+  renderExport,
   SEGMENT_STATUS_TONES,
   SegmentStatusError,
   segmentStatus,
@@ -351,6 +358,9 @@ describe.skipIf(databaseUrl() === null)('community parity: Save as segment', () 
       await person('github', 'widgets', 'bo', 'Bo Widget', 10, 'bo@acme.io');
       // On Slack, at acme.io, long quiet.
       await person('slack', undefined, 'cy', 'Cy Slack', 120, 'cy@acme.io');
+      // One hour on either side of the rolling 90-day cutoff.
+      await person('slack', undefined, 'inside', 'Still active', 90 - 1 / 24);
+      await person('slack', undefined, 'outside', 'Just expired', 90 + 1 / 24);
       // Staff, in the acme org too.
       await person('github', 'acme', 'sam', 'Sam Staff', 1, 'sam@ourcompany.io');
       const rows = await tx.execute<{ external_id: string; member_id: string }>(
@@ -388,9 +398,41 @@ describe.skipIf(databaseUrl() === null)('community parity: Save as segment', () 
     ...(chips.tag !== undefined ? { tags: [chips.tag] } : {}),
     // Absent means the default, and the default is the community.
     ...(chips.team === true ? {} : { team: false }),
-    ...(chips.seen !== undefined ? { seenSince: ago(chips.seen) } : {}),
+    ...memberTableFilter(chips.seen, undefined),
     ...(chips.segment !== undefined ? { segment: chips.segment } : {}),
     limit: 200,
+  });
+
+  it('keeps the same identities across Active 90d, export, preview and saved membership', async () => {
+    const chips = { source: 'slack', seen: 90 };
+    const options = tableOptions(chips);
+    const expected = [member.get('inside')];
+    const pages = exportMemberPages((fn) => t.db.tenant(ws, fn), options);
+    const csv = renderExport(pages, {
+      format: 'csv',
+      workspaceId: ws,
+      subject: 'members',
+      csv: membersToCsv,
+    });
+    let content = '';
+    for await (const chunk of csv) content += chunk.text;
+    expect(
+      content
+        .trimEnd()
+        .split('\n')
+        .slice(1)
+        .map((row) => row.split(',')[0]),
+    ).toEqual(expected);
+    await t.db.tenant(ws, async (tx) => {
+      const table = await listMembers(tx, options);
+      expect(table.members.map((m) => m.memberId)).toEqual(expected);
+      const definition = { filter: chipsToFilter(chips, undefined) as SegmentFilter };
+      const preview = await previewSegment(tx, definition, { limit: 200, team: false });
+      expect(preview.sample.map((m) => m.memberId)).toEqual(expected);
+      const saved = await createSegment(tx, { name: 'Active on Slack', definition });
+      const members = await listMembers(tx, { segment: saved.id, limit: 200 });
+      expect(members.members.map((m) => m.memberId)).toEqual(expected);
+    });
   });
 
   const CHIPS: [string, () => MemberChips][] = [

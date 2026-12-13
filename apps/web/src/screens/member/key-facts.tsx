@@ -37,7 +37,7 @@ export function KeyFacts({ member, pending }: { member: Member; pending: number 
           ) : undefined
         }
       />
-      <Fact label="Last active" value={member.lastSeen ? ago(member.lastSeen) : '—'} />
+      <Fact label="Last seen" value={member.lastSeen ? ago(member.lastSeen) : '—'} />
       <Fact
         label="Member since"
         value={member.firstSeen ? monthYear(member.firstSeen) : '—'}

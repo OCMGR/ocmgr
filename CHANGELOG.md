@@ -30,6 +30,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 ### Fixed
 
 - Retry temporary database cleanup after a brief connection outage and explain when a PostgreSQL version mismatch may have caused a restore to fail. ([#13](https://github.com/OCMGR/ocmgr/pull/13))
+- Apply the same last-seen cutoff to Members, CSV exports and saved segments. Refresh the source page when a CSV import finishes. ([#12](https://github.com/OCMGR/ocmgr/pull/12))
 
 ### Security
 

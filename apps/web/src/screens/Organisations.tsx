@@ -107,6 +107,10 @@ export const monthYear = (value?: string) =>
       })
     : '—';
 
+function companyCount(n: number) {
+  return `${grouped(n)} ${n === 1 ? 'company' : 'companies'}`;
+}
+
 export function Organisations() {
   const phone = usePhone();
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
@@ -178,7 +182,7 @@ export function Organisations() {
                 content="Derived from non-enrichment work-email domains and GitHub orgs. Your own team is left out by default."
                 docsHref={docsUrl('members/organisations')}
               >
-                <span>{grouped(total ?? 0)} companies</span>
+                <span>{companyCount(total ?? 0)}</span>
               </Tooltip>
               {!!warming && ` · ${grouped(warming)} warming up`}
               {staffCount.data !== undefined && (
@@ -814,7 +818,7 @@ function OrganisationSelectionBar({
     setAliasBusy(false);
     if (successes.length)
       toast({
-        message: `Aliased ${successes.length} companies${failures.length ? ` · ${failures.join('; ')}` : ''}`,
+        message: `Aliased ${companyCount(successes.length)}${failures.length ? ` · ${failures.join('; ')}` : ''}`,
         action: {
           label: 'Undo',
           run: async () => {
@@ -960,7 +964,7 @@ function OrganisationSelectionBar({
                 {
                   onSuccess: (result) => {
                     toast({
-                      message: `Tagged ${result.changed} companies ‘${tag.trim()}’`,
+                      message: `Tagged ${companyCount(result.changed)} ‘${tag.trim()}’`,
                       ...(result.unchanged ? { detail: `${result.unchanged} unchanged` } : {}),
                     });
                     reset();
@@ -1019,7 +1023,8 @@ function OrganisationSelectionBar({
           </label>
           {sending.data?.plan && (
             <p className="text-base">
-              Write {sending.data.plan.count} companies to {sending.data.plan.name} ({sink?.mapping}
+              Write {companyCount(sending.data.plan.count)} to {sending.data.plan.name} (
+              {sink?.mapping}
               )?
             </p>
           )}
@@ -1099,7 +1104,7 @@ function OrganisationSelectionBar({
               disabled={!canonicalVisible || !!busy || sinks.isPending || sinks.isError}
               onClick={() => void performAlias()}
             >
-              Alias {ids.length - 1} {ids.length === 2 ? 'company' : 'companies'}
+              Alias {companyCount(ids.length - 1)}
             </Control>
           </div>
           {sinks.isError && (

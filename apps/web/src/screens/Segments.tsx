@@ -1,6 +1,6 @@
 /**
  * Segment screens: saved audiences, movement and a live filter editor.
- * Counts always describe the community; member scope changes only the table.
+ * Headlines describe the community. Previews and the Members tab follow the selected audience.
  */
 
 import { useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
@@ -48,6 +48,9 @@ import {
   describeFilter,
   filterIsReady,
   hasLegacy,
+  isAll,
+  isAny,
+  isCondition,
   legacyRows,
   legacyToFilter,
   type SegmentDefinition,
@@ -59,7 +62,7 @@ import {
 import { shortAgo } from '../lib/since.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Avatar, Control, cx, Menu, More, Tag } from '../ui/primitives.js';
-import { Scope, type ScopeValue } from '../ui/Scope.js';
+import { Scope, scopeFromSearch, scopeSearch } from '../ui/Scope.js';
 import {
   DETAIL_TABS,
   grouped,
@@ -90,6 +93,7 @@ import {
   SegmentMembers,
   type SegmentMembersView,
   segmentMembersFilter,
+  useSegmentCount,
 } from './SegmentMembers.js';
 
 /**
@@ -101,6 +105,24 @@ const arrivals = (n: number): string => (n === 0 ? '0' : `+${grouped(n)}`);
 const departures = (n: number): string => (n === 0 ? '0' : `−${grouped(n)}`);
 
 type SegmentTab = 'filter' | 'members' | 'activity' | 'history' | 'notes';
+
+// Members can distribute the Team only chip across a deep OR tree.
+// An OR requires staff only when every alternative requires them.
+function requiresTeam(filter: SegmentFilter | null | undefined): boolean {
+  if (!filter) return false;
+  if (isAll(filter)) return filter.all.some(requiresTeam);
+  if (isAny(filter)) return filter.any.length > 0 && filter.any.every(requiresTeam);
+  return (
+    isCondition(filter) &&
+    filter.field === 'contact.is_team' &&
+    filter.op === 'is' &&
+    filter.value === true
+  );
+}
+
+function teamParam(team: 'only' | true | undefined) {
+  return team === undefined ? {} : { team };
+}
 
 export function Segments() {
   const canWrite = useCanWrite();
@@ -395,7 +417,12 @@ function Row({
         ]
       : []),
   ];
-  const empty = segment.memberCount === 0 && segment.evaluatedAt != null && !segment.broken;
+  const rowScope = teamParam(requiresTeam(segment.definition.filter) ? 'only' : undefined);
+  const empty =
+    segment.memberCount === 0 &&
+    !segment.teamExcluded &&
+    segment.evaluatedAt != null &&
+    !segment.broken;
   const values = (segment.sizeHistory ?? []).slice(-12).map((p) => p.memberCount);
   const peak = Math.max(1, ...values);
   const points = values
@@ -406,7 +433,7 @@ function Row({
       <td className="py-3 pr-3 pl-4 md:py-2 md:pr-6 md:pl-6 align-middle">
         <Link
           to="/segments"
-          search={{ open: segment.id }}
+          search={{ open: segment.id, ...rowScope }}
           data-row-link
           className="flex flex-col gap-0.5 text-left"
         >
@@ -436,6 +463,12 @@ function Row({
             {segment.broken ? ' · filter broken' : !segment.evaluatedAt ? ' · not checked yet' : ''}
           </p>
         )}
+        {segment.memberCount === 0 && segment.teamExcluded > 0 && (
+          <p className="text-fine text-muted">
+            {grouped(segment.teamExcluded)} team {segment.teamExcluded === 1 ? 'member' : 'members'}{' '}
+            excluded from community size
+          </p>
+        )}
         {empty && (
           <div className="flex gap-2.5 pt-1.5 text-fine">
             <span>0 people</span>
@@ -446,7 +479,11 @@ function Row({
               >
                 <Link
                   to="/segments"
-                  search={{ open: segment.id, tab: 'filter' }}
+                  search={{
+                    open: segment.id,
+                    tab: 'filter',
+                    ...rowScope,
+                  }}
                   className="text-accent-text"
                 >
                   Edit filter
@@ -491,7 +528,7 @@ function Row({
         {phone && (segment.enteredLast7d > 0 || segment.leftLast7d > 0) && (
           <Link
             to="/segments"
-            search={{ open: segment.id, tab: 'history' }}
+            search={{ open: segment.id, tab: 'history', ...rowScope }}
             className="block text-right text-fine tabular-nums"
           >
             <span className="text-healthy">{arrivals(segment.enteredLast7d)}</span>
@@ -502,7 +539,7 @@ function Row({
       <td className="hidden md:table-cell pr-4 text-right text-cell whitespace-nowrap">
         <Link
           to="/segments"
-          search={{ open: segment.id, tab: 'history' }}
+          search={{ open: segment.id, tab: 'history', ...rowScope }}
           className={segment.enteredLast7d > 0 ? 'text-healthy' : 'text-muted'}
         >
           {arrivals(segment.enteredLast7d)}
@@ -510,7 +547,7 @@ function Row({
         <span className="text-muted"> / </span>
         <Link
           to="/segments"
-          search={{ open: segment.id, tab: 'history' }}
+          search={{ open: segment.id, tab: 'history', ...rowScope }}
           className={segment.leftLast7d > 0 ? 'text-ink' : 'text-muted'}
         >
           {departures(segment.leftLast7d)}
@@ -622,7 +659,8 @@ function Detail({
   const toast = useToast();
   const status = useSegmentStatus(creating ? undefined : id, tab === 'filter' ? 5_000 : 10_000);
   const stats = useStats();
-  const [scope, setScope] = useState<ScopeValue>('community');
+  const search = useSearch({ from: '/segments' });
+  const scope = scopeFromSearch(search.team);
   const [window, setWindow] = useState<MovementWindow>('7');
   const since = useMemo(
     () =>
@@ -644,7 +682,15 @@ function Detail({
   const [root, setRoot] = useState<BuilderNode>(() => toBuilderRoot(null));
   /** The definition as loaded, so the legacy keys survive a save untouched. */
   const [definition, setDefinition] = useState<SegmentDefinition>({});
-  const [view, setView] = useState<SegmentMembersView>(DEFAULT_MEMBERS_VIEW);
+  const [viewState, setView] = useState<SegmentMembersView>(DEFAULT_MEMBERS_VIEW);
+  const view = useMemo(
+    () => ({
+      ...viewState,
+      withTeam: scope === 'everyone',
+      onlyTeam: scope === 'team',
+    }),
+    [viewState, scope],
+  );
 
   /**
    * Which segment the controls above are holding.
@@ -713,10 +759,21 @@ function Detail({
    * while somebody is still typing.
    */
   const ready = filterIsReady(debounced);
-  const preview = useSegmentPreview(debounced, editing && loaded && ready, false);
+  // The preview API's team flag includes staff. The saved filter itself
+  // restricts matches to staff when Team only was selected in Members.
+  const staffOnly = requiresTeam(filter);
+  const includeTeam = staffOnly || scope !== 'community';
+  const previewTeam = scopeSearch(staffOnly ? 'team' : includeTeam ? 'everyone' : 'community');
+  const preview = useSegmentPreview(debounced, editing && loaded && ready, includeTeam);
 
   const legacy = legacyRows(definition, referenceLabels);
   const membersFilter = segmentMembersFilter(id, view);
+  // Reuse the table's All query. A narrower search or status chip should
+  // not change the tab total.
+  const scopedCount = useSegmentCount(
+    segmentMembersFilter(id, { ...view, query: '', onlyStatus: undefined }),
+    !editing && scope !== 'community',
+  );
   const snapshot = JSON.stringify([name, description, statuses, filter, definition]);
   const dirty = editing && loaded && baseline !== '' && snapshot !== baseline;
   const leaving = useRef(false);
@@ -752,7 +809,7 @@ function Detail({
     JSON.stringify(filter) !== JSON.stringify(debounced);
   const community = stats.data?.members.community;
   const share =
-    shownPreview && community !== undefined
+    !includeTeam && shownPreview && community !== undefined
       ? community
         ? (shownPreview.count / community) * 100
         : 0
@@ -764,7 +821,8 @@ function Detail({
         ? shownPreview.sentence
         : describeFilter(filter, fields, 0, referenceLabels);
 
-  const toMembers = () => void navigate({ to: '/segments', search: { open: id } });
+  const toMembers = () =>
+    void navigate({ to: '/segments', search: { open: id, ...teamParam(search.team) } });
 
   const submit = () => {
     if (!loaded) return;
@@ -797,7 +855,10 @@ function Detail({
           toast({ message: creating ? 'Segment created' : 'Saved' });
           // New and edited segments return to Members, as Cancel does.
           leaving.current = true;
-          void navigate({ to: '/segments', search: { open: segment.id, tab: 'members' } });
+          void navigate({
+            to: '/segments',
+            search: { open: segment.id, tab: 'members', ...teamParam(previewTeam) },
+          });
         },
       },
     );
@@ -886,14 +947,12 @@ function Detail({
               {tab !== 'activity' && (
                 <Scope
                   value={scope}
-                  onChange={(next) => {
-                    setScope(next);
-                    setView((v) => ({
-                      ...v,
-                      withTeam: next === 'everyone',
-                      onlyTeam: next === 'team',
-                    }));
-                  }}
+                  onChange={(next) =>
+                    void navigate({
+                      to: '/segments',
+                      search: { open: id, tab, ...teamParam(scopeSearch(next)) },
+                    })
+                  }
                 />
               )}
               <WriteAccess>
@@ -920,7 +979,8 @@ function Detail({
               {!creating && status.data && (
                 <span className="text-fine text-muted">
                   {grouped(status.data.memberCount)} saved
-                  {!stalePreview && shownPreview && !status.data.explicitCount
+                  {includeTeam && ' in the community'}
+                  {!includeTeam && !stalePreview && shownPreview && !status.data.explicitCount
                     ? ` · ${grouped(Math.abs(shownPreview.count - status.data.memberCount))} ${shownPreview.count >= status.data.memberCount ? 'more' : 'fewer'}`
                     : ''}
                 </span>
@@ -1147,12 +1207,16 @@ function Detail({
                     </span>
                   </div>
                   <Tooltip
-                    content="Your team is left out of every count."
+                    content={
+                      includeTeam
+                        ? 'This preview includes staff. Saved segment headlines count the community only.'
+                        : 'Your team is left out of this preview.'
+                    }
                     docsHref={docsUrl('admin/workspace', 'what-team-changes')}
                   >
                     <span className="self-start text-cell text-muted">
                       {share === undefined ? '' : `${Math.round(share)}% of the community · `}
-                      excludes team
+                      {staffOnly ? 'team only' : includeTeam ? 'includes team' : 'excludes team'}
                     </span>
                   </Tooltip>
                   {share !== undefined && (
@@ -1202,7 +1266,7 @@ function Detail({
                       <div className="pt-2 text-right">
                         <Link
                           to="/members"
-                          search={{ filter: encodeFilter(filter) }}
+                          search={{ filter: encodeFilter(filter), ...teamParam(previewTeam) }}
                           className="text-fine text-accent-text"
                         >
                           See all {grouped(shownPreview.count)}
@@ -1269,7 +1333,7 @@ function Detail({
                         }
                       >
                         <span className="text-cell text-ink">
-                          Saved:{' '}
+                          {includeTeam ? 'Saved in community' : 'Saved'}:{' '}
                           <span className="font-mono font-semibold">
                             {status.data ? grouped(status.data.memberCount) : '…'}
                           </span>{' '}
@@ -1376,7 +1440,7 @@ function Detail({
               tab="members"
               current={tab}
               label="Members"
-              count={status.data?.memberCount}
+              count={scope === 'community' ? status.data?.memberCount : scopedCount.data}
             />
             <TabLink
               id={id}
@@ -1447,6 +1511,7 @@ function Hero({
 }) {
   const phone = usePhone();
   const stats = useStats();
+  const { team } = useSearch({ from: '/segments' });
   const mutating =
     useIsMutating({
       mutationKey: ['segment-refresh'],
@@ -1489,7 +1554,8 @@ function Hero({
           </h2>
           {phone && (
             <p className="text-base text-muted">
-              {grouped(status.memberCount)} members
+              {grouped(status.memberCount)} {team && 'community '}
+              {status.memberCount === 1 ? 'member' : 'members'}
               {status.evaluatedAt
                 ? ` · counted ${shortAgo(status.evaluatedAt)} ago`
                 : ' · not checked yet'}
@@ -1505,7 +1571,7 @@ function Hero({
             <WriteAccess>
               <Link
                 to="/segments"
-                search={{ open: id, tab: 'filter' }}
+                search={{ open: id, tab: 'filter', ...teamParam(team) }}
                 className="shrink-0 text-base text-accent-text"
               >
                 Edit
@@ -1524,6 +1590,7 @@ function Hero({
                 data-testid="segment-member-count"
               >
                 {grouped(status.memberCount)} {status.memberCount === 1 ? 'person' : 'people'}
+                {team && ' in the community'}
               </span>
             </Tooltip>
             <ExplicitMembership count={status.explicitCount} />
@@ -1542,7 +1609,7 @@ function Hero({
             {status.evaluatedAt && <span>· updated {shortAgo(status.evaluatedAt)}</span>}
             {status.teamExcluded > 0 && (
               <Tooltip
-                content="Your own staff (team-domain email or team tag) are left out of every count."
+                content="Community totals exclude your own staff (team-domain email or team tag)."
                 docsHref={docsUrl('admin/workspace', 'what-team-changes')}
               >
                 <span className="ml-1.5 text-fine">
@@ -1614,6 +1681,7 @@ function Broken() {
 
 /** The `···` menu: what is done to a segment rarely enough not to need a button. */
 function MoreActions({ id, pinned }: { id: string; pinned: boolean }) {
+  const { team } = useSearch({ from: '/segments' });
   const pin = usePinSegment();
   const refresh = useRefreshSegment();
   const toast = useToast();
@@ -1662,7 +1730,12 @@ function MoreActions({ id, pinned }: { id: string; pinned: boolean }) {
               {refresh.isPending ? 'Refreshing…' : 'Refresh now'}
             </button>
           </WriteAccess>
-          <Link to="/members" search={{ segment: id }} role="menuitem" className={item}>
+          <Link
+            to="/members"
+            search={{ segment: id, ...teamParam(team) }}
+            role="menuitem"
+            className={item}
+          >
             View in Members
           </Link>
         </>
@@ -2140,28 +2213,30 @@ function TabLink({
   label,
   count,
 }: {
-  count?: number | undefined;
+  count?: number | string | undefined;
   id: string;
   tab: SegmentTab;
   current: string;
   label: string;
 }) {
+  const { team } = useSearch({ from: '/segments' });
+  const countLabel = typeof count === 'number' ? grouped(count) : count;
   const link = (
     <Link
       to="/segments"
-      search={tab === 'members' ? { open: id } : { open: id, tab }}
+      search={{ open: id, ...teamParam(team), ...(tab === 'members' ? {} : { tab }) }}
       className={cx(
         'flex h-full items-center border-b-2 text-base',
         current === tab
           ? 'border-ink font-semibold text-ink'
           : 'border-transparent text-muted hover:text-ink',
       )}
-      aria-label={count === undefined ? label : `${label} ${grouped(count)}`}
+      aria-label={countLabel === undefined ? label : `${label} ${countLabel}`}
       aria-current={current === tab ? 'page' : undefined}
     >
       <span className={tab === 'history' ? 'tip-trigger' : undefined}>{label}</span>
       {count !== undefined && (
-        <span className="ml-1.5 font-mono text-fine text-muted">{grouped(count)}</span>
+        <span className="ml-1.5 font-mono text-fine text-muted">{countLabel}</span>
       )}
     </Link>
   );
@@ -2339,6 +2414,7 @@ function HistoryPage({
   window: MovementWindow;
   onAll: () => void;
 }) {
+  const { team } = useSearch({ from: '/segments' });
   const query = useSegmentHistory(id, cursor, options);
   const transitions = (query.data?.transitions ?? []).filter((t) => t.direction !== 'status');
   return (
@@ -2387,7 +2463,7 @@ function HistoryPage({
           <td colSpan={5} className="py-3">
             <Link
               to="/segments"
-              search={{ open: id, tab: 'history' }}
+              search={{ open: id, tab: 'history', ...teamParam(team) }}
               className="text-base text-accent-text"
             >
               {query.data?.totals

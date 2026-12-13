@@ -836,7 +836,7 @@ function KeyPeople({
             </th>
             <th className="w-[24%] font-normal">Accounts</th>
             <th className="w-[8%] text-right font-normal">12 wk</th>
-            <th className="w-[10%] text-right font-normal">Last active</th>
+            <th className="w-[10%] text-right font-normal">Last seen</th>
           </tr>
         </thead>
         <tbody>

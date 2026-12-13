@@ -191,6 +191,15 @@ describe('Members redesign views and scope', () => {
     expect(screen.getByRole('button', { name: 'Save as segment' })).toBeVisible();
   });
 
+  it('labels the workspace account total separately from a single staff member', async () => {
+    people(1);
+    mountAt('/members?team=only');
+    const summary = await screen.findByTestId('page-summary');
+    expect(summary).toHaveTextContent('1 person · team only');
+    expect(summary).toHaveTextContent('linked accounts in workspace');
+    expect(await screen.findByText('1 person')).toBeVisible();
+  });
+
   it('supports all three scopes and keeps the whole-community header independent of filtered totals', async () => {
     // The workspace stats include 18,415 active members, 18,402 in the
     // community. Of the other 13, only 11 are staff; two are classified bots.
