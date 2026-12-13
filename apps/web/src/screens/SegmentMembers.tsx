@@ -85,9 +85,10 @@ export function segmentMembersFilter(id: string, view: SegmentMembersView): Memb
  * one row asked for. Keyed under `members-table` so every write that moves a
  * member row (a status, a snooze, a walk) moves these counts too.
  */
-function useSegmentCount(filter: MembersFilter) {
+export function useSegmentCount(filter: MembersFilter, enabled = true) {
   const query = memberQuery(filter);
   return useQuery<string, Error>({
+    enabled,
     queryKey: ['members-table', 'segment-count', query],
     queryFn: async ({ signal }) =>
       memberTotalLabel(
@@ -288,9 +289,11 @@ export function SegmentMembers({
             : []),
         ]}
         empty={
-          withTeam
-            ? 'Nobody is in this segment yet.'
-            : 'Nobody from the community is in this segment.'
+          view.onlyTeam
+            ? 'Nobody from your team is in this segment.'
+            : withTeam
+              ? 'Nobody is in this segment yet.'
+              : 'Nobody from the community is in this segment.'
         }
       />
 

@@ -1,8 +1,8 @@
 /**
  * The Members chips as one filter tree, for "Save as segment" (ADR 0036).
  *
- * The table's chips — the search box, source, tag, organisation, the team
- * switch and the ninety-day window — are flat parameters on `/v1/members`.
+ * Most chips are flat parameters on `/v1/members`. The rolling last-seen
+ * window uses the same filter language for both the table and the segment.
  * Saving what is on screen as a segment translates them into one definition:
  * every chip as its condition in the segment vocabulary, `all`-ed with the
  * tree the builder holds.
@@ -11,6 +11,7 @@
  * previews it through `POST /v1/segments/preview` — the one compiler — before
  * anybody presses Create.
  */
+import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
 import {
   conditionsOf,
   FILTER_DEPTH_LIMIT,
@@ -20,6 +21,7 @@ import {
   type SegmentCondition,
   type SegmentFilter,
 } from './segment-filter.js';
+import { daysAgo } from './since.js';
 
 export interface MemberChips {
   q?: string | undefined;
@@ -101,6 +103,26 @@ export function chipsToFilter(
   }
   if (parts.length === 0) return null;
   return parts.length === 1 ? (parts[0] as SegmentFilter) : { all: parts };
+}
+
+/**
+ * Use the server's rolling cutoff for the list, counts and export, just as
+ * for a saved segment. Team scope already has its own query parameter.
+ * Keep legacy URLs that exceed the segment language's day or tree limits
+ * readable through their original flat date parameter.
+ */
+export function memberTableFilter(
+  seen: number | undefined,
+  tree: SegmentFilter | undefined,
+): { filter?: SegmentFilter; seenSince?: string } {
+  if (seen !== undefined) {
+    const combined = chipsToFilter({ team: true, seen }, tree);
+    if (combined && safeParseSegmentFilter(combined).ok) return { filter: combined };
+  }
+  return {
+    ...(tree !== undefined ? { filter: tree } : {}),
+    ...(seen !== undefined ? { seenSince: daysAgo(seen) } : {}),
+  };
 }
 
 /** Levels on the wire, counted the way `parseSegmentFilter` counts them. */

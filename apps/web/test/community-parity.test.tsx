@@ -38,12 +38,17 @@ beforeEach(() => {
   }
 });
 
+const ACTIVE_90: SegmentFilter = {
+  field: 'contact.last_seen',
+  op: 'within_last',
+  value: { days: 90 },
+};
 const TREE: SegmentFilter = {
   all: [{ field: 'contact.tags', op: 'any_of', value: ['champion'] }],
 };
 
 describe('the Members filter bar (decisions 1–3)', () => {
-  it('reads every URL parameter onto the request, untouched', async () => {
+  it('combines the rolling last-seen window with the URL filter and keeps all other chips', async () => {
     const filter = encodeFilter(TREE);
     mountAt(
       `/members?q=priya&source=github&tag=champion&organisation=domain%3Alattice.dev&segment=seg-1&filter=${filter}&sort=first_seen&seen=90&team=true`,
@@ -55,10 +60,11 @@ describe('the Members filter bar (decisions 1–3)', () => {
     expect(last?.search.get('tag')).toBe('champion');
     expect(last?.search.get('organisation')).toBe('domain:lattice.dev');
     expect(last?.search.get('segment')).toBe('seg-1');
-    expect(last?.search.get('filter')).toBe(filter);
-    expect(decodeFilter(last?.search.get('filter') ?? undefined)).toEqual(TREE);
+    expect(decodeFilter(last?.search.get('filter') ?? undefined)).toEqual({
+      all: [ACTIVE_90, ...TREE.all],
+    });
     expect(last?.search.get('sort')).toBe('first_seen');
-    expect(last?.search.get('seen_since')).not.toBeNull();
+    expect(last?.search.get('seen_since')).toBeNull();
     // Everyone must opt out of the API's community-only default.
     expect(last?.search.get('team')).toBe('all');
     // …and the bar shows each of them back.
@@ -164,7 +170,98 @@ describe('the Members search box and sort', () => {
 });
 
 describe('Save as segment', () => {
-  it('keeps the unrestricted seed but previews community only', async () => {
+  it.each([
+    { label: 'Active 90d', conditions: [ACTIVE_90] },
+    {
+      label: 'Newcomers',
+      conditions: [{ field: 'contact.first_seen', op: 'within_last', value: { days: 30 } }],
+    },
+    { label: 'Champions', conditions: TREE.all },
+    {
+      label: 'Gone quiet',
+      conditions: [
+        { field: 'activity.last_at', op: 'not_within_last', value: { days: 90 } },
+        { field: 'activity.last_at', op: 'within_last', value: { days: 365 } },
+      ],
+    },
+  ])('previews the $label preset without needing another chip', async ({ label, conditions }) => {
+    const { user } = mountAt('/members');
+    await user.click(await screen.findByRole('radio', { name: new RegExp(label) }));
+    await user.click(await screen.findByRole('button', { name: 'Save as segment' }));
+    await screen.findByTestId('preview-count');
+    await waitFor(() => {
+      const preview = recorded.find((r) => r.path === '/v1/segments/preview');
+      expect(bodyOf(preview)).toEqual({
+        team: false,
+        filter: { all: [{ field: 'contact.is_team', op: 'is', value: false }, ...conditions] },
+      });
+    });
+  });
+
+  it('uses the same rolling window for the Active 90d count, filtered list, export and preview', async () => {
+    const { user } = mountAt('/members?active=90&source=generic');
+    await screen.findByText('Priya Raghunathan');
+    const filter = encodeFilter(ACTIVE_90);
+    const list = tableRequests().at(-1)?.search;
+    expect(list?.get('source')).toBe('generic');
+    expect(list?.get('filter')).toBe(filter);
+    expect(list?.has('seen_since')).toBe(false);
+    const count = recorded.find(
+      (r) =>
+        r.path === '/v1/members' &&
+        r.search.get('limit') === '1' &&
+        r.search.get('filter') === filter,
+    );
+    expect(count?.search.get('team')).toBe('false');
+    expect(count?.search.has('source')).toBe(false);
+    const link = screen.getByRole('link', { name: 'Export' });
+    const exported = new URL(link.getAttribute('href') ?? '', location.href).searchParams;
+    expect(exported.get('source')).toBe('generic');
+    expect(exported.get('filter')).toBe(filter);
+    expect(exported.has('seen_since')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Save as segment' }));
+    await waitFor(() => {
+      const preview = recorded.find((r) => r.path === '/v1/segments/preview');
+      expect(bodyOf(preview)).toEqual({
+        team: false,
+        filter: {
+          all: [
+            { field: 'contact.is_team', op: 'is', value: false },
+            { field: 'contact.sources', op: 'any_of', value: ['generic'] },
+            ACTIVE_90,
+          ],
+        },
+      });
+    });
+  });
+
+  it('keeps long legacy windows readable without saving an incomplete segment', async () => {
+    const { router, user } = mountAt('/members?seen=3651');
+    await screen.findByText('Priya Raghunathan');
+    expect(tableRequests().at(-1)?.search.has('seen_since')).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Save as segment' }));
+    expect(await screen.findByText(/exceed the segment limits/)).toBeVisible();
+    expect(router.state.location.pathname).toBe('/members');
+  });
+
+  it('saves Team only without needing a search or an additional chip', async () => {
+    const { router, user } = mountAt('/members?team=only');
+    await user.click(await screen.findByRole('button', { name: 'Save as segment' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/segments'));
+    const search = router.state.location.search as { team?: string; filter?: string };
+    expect(search.team).toBe('only');
+    expect(decodeFilter(search.filter)).toEqual({
+      field: 'contact.is_team',
+      op: 'is',
+      value: true,
+    });
+    await waitFor(() => {
+      const preview = recorded.find((r) => r.path === '/v1/segments/preview');
+      expect(bodyOf(preview)).toMatchObject({ team: true });
+    });
+  });
+
+  it('previews everyone when the original list includes the team', async () => {
     const { router, user } = mountAt('/members?source=github&team=true');
     await screen.findByText('Priya Raghunathan');
     await user.click(screen.getByRole('button', { name: 'Save as segment' }));
@@ -178,9 +275,9 @@ describe('Save as segment', () => {
     });
     await waitFor(() => {
       const previews = recorded.filter((r) => r.path === '/v1/segments/preview');
-      expect(bodyOf(previews.at(-1))).toMatchObject({ team: false });
+      expect(bodyOf(previews.at(-1))).toMatchObject({ team: true });
     });
-    expect(screen.getByText(/excludes team/)).toBeVisible();
+    expect(await screen.findByText(/includes team/)).toBeVisible();
   });
   it('opens the create form with the tree on screen filled in, and previews it', async () => {
     const encoded = encodeFilter(TREE);
@@ -235,7 +332,9 @@ describe('Save as segment with an organization id on the chip', () => {
 describe('legacy saved-view URLs after the sidebar restructure', () => {
   it('keeps legacy saved-view bookmarks working after removing the sidebar links', async () => {
     const { router } = mountAt('/members?seen=90');
-    await waitFor(() => expect(tableRequests().at(-1)?.search.has('seen_since')).toBe(true));
+    await waitFor(() =>
+      expect(tableRequests().at(-1)?.search.get('filter')).toBe(encodeFilter(ACTIVE_90)),
+    );
     for (const preset of memberPresets()) {
       await router.navigate({ to: '/members', search: preset.search });
       await waitFor(() =>

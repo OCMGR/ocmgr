@@ -7,14 +7,16 @@ import { bodyOf, MEMBER, recorded, reset, server } from './server.js';
 beforeEach(reset);
 
 it.each(['only', 'true', 'community'])(
-  'preserves the %s Members filter while previewing community segment membership',
+  'preserves the %s Members scope and filter while previewing segment membership',
   async (scope) => {
-    const { user } = mountAt(
+    const { user, router } = mountAt(
       `/members?source=github${scope === 'community' ? '' : `&team=${scope}`}`,
     );
     await screen.findByText('Priya Raghunathan');
     await user.click(screen.getByRole('button', { name: 'Save as segment' }));
     await screen.findByTestId('preview-count');
+    const search = router.state.location.search as { team?: boolean | 'only' };
+    expect(search.team).toBe(scope === 'community' ? undefined : scope === 'only' ? 'only' : true);
     await waitFor(() => expect(recorded.some((r) => r.path === '/v1/segments/preview')).toBe(true));
     const body = bodyOf(recorded.find((r) => r.path === '/v1/segments/preview'));
     expect(body).toEqual({
@@ -27,7 +29,7 @@ it.each(['only', 'true', 'community'])(
                 { field: 'contact.sources', op: 'any_of', value: ['github'] },
               ],
             },
-      team: false,
+      team: scope !== 'community',
     });
     await waitFor(() => expect(screen.getByTestId('preview-count')).toHaveTextContent('142'));
   },

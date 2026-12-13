@@ -51,6 +51,7 @@ it('shows twenty-five titles, source counts, sent-only routing and earlier histo
   );
   const { user } = mountAt('/members/mem-1');
   const history = await screen.findByRole('region', { name: 'Contribution history' });
+  expect(screen.getByText('Last seen')).toBeVisible();
   expect(await within(history).findByText('Contribution 24')).toBeVisible();
   expect(within(history).queryByText('Contribution 25')).toBeNull();
   expect(within(history).getByRole('link', { name: 'In a thread' })).toHaveAttribute(
