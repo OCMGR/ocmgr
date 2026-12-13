@@ -39,6 +39,32 @@ describe.skipIf(databaseUrl() === null)('deferred segment walks are queued', () 
 
   const filter = (tag: string) => ({ field: 'contact.tags', op: 'any_of', value: [tag] });
 
+  it('walks a segment that refers to the edited one through contact.segments', async () => {
+    const base = await h.json<{ id: string }>('/v1/segments', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Referenced', filter: filter('champion') }),
+    });
+    const referrer = await h.json<{ id: string }>('/v1/segments', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Refers to it',
+        filter: { field: 'contact.segments', op: 'any_of', value: [base.id] },
+      }),
+    });
+    await h.t.db.tenant(h.workspaceId, (tx) =>
+      tx.execute(sql`update segments set evaluated_at = now(), refresh_queued_at = null`),
+    );
+    enqueueSegmentRefresh.mockClear();
+    seen.length = 0;
+    const updated = await h.request(`/v1/segments/${base.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ filter: filter('speaker') }),
+    });
+    expect(updated.status).toBe(200);
+    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId);
+    expect(seen.at(-1)).toEqual(expect.arrayContaining([base.id, referrer.id]));
+  });
+
   it('asks for the walk after create_segment and update_segment over REST', async () => {
     const created = await h.request('/v1/segments', {
       method: 'POST',
@@ -48,8 +74,8 @@ describe.skipIf(databaseUrl() === null)('deferred segment walks are queued', () 
     const segment = (await created.json()) as { id: string; evaluatedAt?: string };
     // Deferred rather than walked inline: no completed evaluation yet.
     expect(segment.evaluatedAt).toBeUndefined();
-    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId, segment.id);
-    expect(seen.at(-1)).toEqual([segment.id]);
+    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId);
+    expect(seen.at(-1)).toContain(segment.id);
 
     enqueueSegmentRefresh.mockClear();
     const updated = await h.request(`/v1/segments/${segment.id}`, {
@@ -57,8 +83,8 @@ describe.skipIf(databaseUrl() === null)('deferred segment walks are queued', () 
       body: JSON.stringify({ filter: filter('speaker') }),
     });
     expect(updated.status).toBe(200);
-    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId, segment.id);
-    expect(seen.at(-1)).toEqual([segment.id]);
+    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId);
+    expect(seen.at(-1)).toContain(segment.id);
   });
 
   it('asks for the walk after a team-domain change marks every filter segment', async () => {
@@ -104,10 +130,9 @@ describe.skipIf(databaseUrl() === null)('deferred segment walks are queued', () 
       result: { structuredContent: { id: string }; isError?: boolean };
     };
     expect(body.result.isError).not.toBe(true);
-    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(
-      h.workspaceId,
-      body.result.structuredContent.id,
-    );
-    expect(seen.at(-1)).toEqual([body.result.structuredContent.id]);
+    // Unscoped: segments that refer to this one, or were deferred by a
+    // repair, are walked in the same pass.
+    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId);
+    expect(seen.at(-1)).toContain(body.result.structuredContent.id);
   });
 });

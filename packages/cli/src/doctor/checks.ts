@@ -780,7 +780,11 @@ async function inspectAuthorizationServer(
       'agent-auth',
     );
   }
-  const jwks = await fetchWithTimeout(jwksUrl, { headers: { accept: 'application/json' } }, 10_000);
+  const jwks = await fetchWithTimeout(
+    jwksUrl,
+    { headers: { accept: 'application/json' }, redirect: 'manual' },
+    10_000,
+  );
   if (!jwks.ok) {
     return failed(
       'agent_auth',

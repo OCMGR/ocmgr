@@ -144,7 +144,7 @@ export const create_segment = defineTool({
     );
     // Past the inline bound the save only marks the segment; send the walk now,
     // after the commit, so it is not at "Refreshing…" until the hourly sweep.
-    await ctx.enqueueSegmentRefresh?.(segment.id).catch(() => undefined);
+    await ctx.enqueueSegmentRefresh?.().catch(() => undefined);
     return { ...segment, definition: segmentDefinitionView(segment.definition) };
   },
 });
@@ -179,7 +179,7 @@ export const update_segment = defineTool({
       }).then((updated) => segmentStatus(tx, updated.id)),
     );
     // As create_segment: a deferred walk is sent once the save has committed.
-    await ctx.enqueueSegmentRefresh?.(segment.id).catch(() => undefined);
+    await ctx.enqueueSegmentRefresh?.().catch(() => undefined);
     return { ...segment, definition: segmentDefinitionView(segment.definition) };
   },
 });

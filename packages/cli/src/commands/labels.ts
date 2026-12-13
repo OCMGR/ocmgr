@@ -559,7 +559,7 @@ function registerSegments(program: Command): void {
             }),
           );
           out.result(saved);
-          if (opts.dryRun !== true) await queueDeferredSegments(out, ws, saved.id);
+          if (opts.dryRun !== true) await queueDeferredSegments(out, ws);
         },
       ),
     );
@@ -620,7 +620,7 @@ function registerSegments(program: Command): void {
             }).then((updated) => segmentStatus(tx, updated.id)),
           );
           out.result(saved);
-          if (opts.dryRun !== true) await queueDeferredSegments(out, ws, saved.id);
+          if (opts.dryRun !== true) await queueDeferredSegments(out, ws);
         },
       ),
     );
