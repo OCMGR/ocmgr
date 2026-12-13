@@ -14455,7 +14455,7 @@ export interface operations {
         contributed_since?: string;
         /** @description Latest identity last_seen at or after this instant: profile observation and activity timestamps (including reactions/joins); excludes presence. Use contact.last_visited or list_presence for visits. */
         seen_since?: string;
-        /** @description Defaults to false for community members. This excludes staff and members whose accounts are all classified as bots. true selects staff only. "all" includes everyone. */
+        /** @description Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team; the web app’s ?team=true). */
         team?: boolean | 'all';
         /** @description Only members carrying at least one of these tags, by name or id. */
         tags?: string;
@@ -17374,7 +17374,7 @@ export interface operations {
              * @description Latest identity last_seen at or after this instant: profile observation and activity timestamps (including reactions/joins); excludes presence. Use contact.last_visited or list_presence for visits.
              */
             seen_since?: string;
-            /** @description Defaults to false (community only). true selects staff only; "all" includes everyone. */
+            /** @description Omit or false: the community only. true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team). */
             team?: boolean | 'all';
             /** @description Only members carrying one of these tags. */
             tags?: string[];
@@ -19086,7 +19086,7 @@ export interface operations {
              * @description Latest identity last_seen at or after this instant: profile observation and activity timestamps (including reactions/joins); excludes presence. Use contact.last_visited or list_presence for visits.
              */
             seen_since?: string;
-            /** @description Defaults to false (community only). true selects staff only; "all" includes everyone. */
+            /** @description Omit or false: the community only. true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team). */
             team?: boolean | 'all';
             /** @description Only members carrying one of these tags. */
             tags?: string[];
@@ -20958,7 +20958,7 @@ export interface operations {
         contributed_since?: string;
         /** @description Latest identity last_seen at or after this instant: profile observation and activity timestamps (including reactions/joins); excludes presence. Use contact.last_visited or list_presence for visits. */
         seen_since?: string;
-        /** @description Defaults to false (community only). true selects staff only; "all" includes everyone. */
+        /** @description Omit or false: the community only. true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team). */
         team?: boolean | 'all';
         /** @description Only members carrying one of these tags. */
         tags?: string;
@@ -21443,7 +21443,7 @@ export interface operations {
         corporate_only?: boolean;
         /** @description Only organisations carrying one of these tags. */
         tags?: string;
-        /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals. */
+        /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only. */
         team?: boolean;
         /** @description members (default) is largest first; growth is fastest growing over twelve weeks; activity is the last ninety days; name is alphabetical; impact is weighted activity; warming ranks the change in active members between consecutive 90-day windows, then current active count, name and id. */
         sort?: 'members' | 'growth' | 'activity' | 'name' | 'impact' | 'warming';
@@ -21558,7 +21558,7 @@ export interface operations {
   get_organisation: {
     parameters: {
       query?: {
-        /** @description false leaves the workspace’s own staff out of the people list. links always leaves them out unless true. */
+        /** @description Who the people list shows; headline counts always leave staff out. Omit: everyone, staff included (the CLI default). false: the community only, with teamExcluded counting the staff left out (CLI --no-team). true: staff only. Tracked links leave staff out unless true. Unlike list_organisations, where true means everyone. */
         team?: boolean;
         limit?: number | null;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
@@ -21859,7 +21859,7 @@ export interface operations {
         corporate_only?: boolean;
         /** @description Only organisations carrying one of these tags. */
         tags?: string;
-        /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals. */
+        /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only. */
         team?: boolean;
         /** @description Organisation filter tree: all/any/not and organisation conditions. Independent of member fields; invalid fields name their path. In a query string: the tree as JSON, or base64url-encoded JSON. */
         filter?: string;

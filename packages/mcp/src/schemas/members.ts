@@ -66,7 +66,7 @@ export const SearchMembersInput = z.strictObject({
         .union([z.boolean(), z.literal('all')])
         .optional()
         .describe(
-          'Defaults to false for community members. This excludes staff and members whose accounts are all classified as bots. true selects staff only. "all" includes everyone.',
+          'Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team; the web app’s ?team=true).',
         ),
       tags: z
         .array(z.string())
@@ -604,7 +604,7 @@ export const ExportMembersInput = z.strictObject({
         .union([z.boolean(), z.literal('all')])
         .optional()
         .describe(
-          'Defaults to false (community only). true selects staff only; "all" includes everyone.',
+          'Omit or false: the community only. true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team).',
         ),
       tags: z.array(z.string()).optional().describe('Only members carrying one of these tags.'),
       organisation: z

@@ -1,5 +1,6 @@
 import { useConnections, useCreateRoutingRule } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { uiErrorMessage } from '../lib/ui-error-text.js';
 import { Control } from './primitives.js';
 import { useToast } from './Toast.js';
 export function NotifyMember({ memberId, memberName }: { memberId: string; memberName: string }) {
@@ -50,7 +51,7 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
                 toast({
                   message: `You will get a Slack message when “${memberName}” contributes.`,
                 }),
-              onError: (e) => toast({ message: e.message }),
+              onError: (e) => toast({ message: uiErrorMessage(e) }),
             },
           );
         }}

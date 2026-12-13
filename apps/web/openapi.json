@@ -26400,10 +26400,10 @@
                   ]
                 }
               ],
-              "description": "Defaults to false for community members. This excludes staff and members whose accounts are all classified as bots. true selects staff only. \"all\" includes everyone."
+              "description": "Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team; the web app’s ?team=true)."
             },
             "required": false,
-            "description": "Defaults to false for community members. This excludes staff and members whose accounts are all classified as bots. true selects staff only. \"all\" includes everyone.",
+            "description": "Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team; the web app’s ?team=true).",
             "name": "team",
             "in": "query"
           },
@@ -34001,7 +34001,7 @@
                             ]
                           }
                         ],
-                        "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone."
+                        "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team)."
                       },
                       "tags": {
                         "type": "array",
@@ -37865,7 +37865,7 @@
                             ]
                           }
                         ],
-                        "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone."
+                        "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team)."
                       },
                       "tags": {
                         "type": "array",
@@ -42916,10 +42916,10 @@
                   ]
                 }
               ],
-              "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone."
+              "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team)."
             },
             "required": false,
-            "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone.",
+            "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team).",
             "name": "team",
             "in": "query"
           },
@@ -44322,10 +44322,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals."
+              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only."
             },
             "required": false,
-            "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals.",
+            "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only.",
             "name": "team",
             "in": "query"
           },
@@ -44627,10 +44627,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "false leaves the workspace’s own staff out of the people list. links always leaves them out unless true."
+              "description": "Who the people list shows; headline counts always leave staff out. Omit: everyone, staff included (the CLI default). false: the community only, with teamExcluded counting the staff left out (CLI --no-team). true: staff only. Tracked links leave staff out unless true. Unlike list_organisations, where true means everyone."
             },
             "required": false,
-            "description": "false leaves the workspace’s own staff out of the people list. links always leaves them out unless true.",
+            "description": "Who the people list shows; headline counts always leave staff out. Omit: everyone, staff included (the CLI default). false: the community only, with teamExcluded counting the staff left out (CLI --no-team). true: staff only. Tracked links leave staff out unless true. Unlike list_organisations, where true means everyone.",
             "name": "team",
             "in": "query"
           },
@@ -45449,10 +45449,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals."
+              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only."
             },
             "required": false,
-            "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals.",
+            "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only.",
             "name": "team",
             "in": "query"
           },

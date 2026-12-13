@@ -47,6 +47,7 @@ import {
 import { docsUrl, setupGuideUrl } from '../lib/docs.js';
 import { ago, dayKey } from '../lib/since.js';
 import { isDestinationConnection, sourceHealth, sourceName } from '../lib/source-health.js';
+import { uiErrorMessage, uiErrorText } from '../lib/ui-error-text.js';
 import { Confirm } from '../ui/Confirm.js';
 import { FactStrip, Fact as KeyFact } from '../ui/Facts.js';
 import { LogCell, LogRow, LogTable, ResultDot, type ResultTone } from '../ui/LogTable.js';
@@ -720,12 +721,12 @@ function ConnectionScreen({
         )}
         {lastVerify?.status === 'error' && (
           <p role="alert" className="border-b border-rule px-4 md:px-6 py-3 text-base">
-            {lastVerify.error?.message}
+            {lastVerify.error ? uiErrorMessage(lastVerify.error) : null}
           </p>
         )}
         {lastVerify?.status === 'success' && lastVerify.data?.details.retryable === true && (
           <p role="status" className="border-b border-rule px-4 md:px-6 py-3 text-base">
-            {lastVerify.data.message}
+            {uiErrorText(lastVerify.data.message)}
           </p>
         )}
 
@@ -734,8 +735,8 @@ function ConnectionScreen({
             role={run.error || pause.error ? 'alert' : 'status'}
             className="border-b border-rule px-4 md:px-6 py-3 text-base"
           >
-            {run.error?.message ??
-              pause.error?.message ??
+            {(run.error ? uiErrorMessage(run.error) : undefined) ??
+              (pause.error ? uiErrorMessage(pause.error) : undefined) ??
               (run.data?.status === 'enqueued' ? (
                 observedRun ? (
                   'Run in progress.'

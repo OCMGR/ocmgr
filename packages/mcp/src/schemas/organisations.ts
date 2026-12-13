@@ -93,7 +93,7 @@ export const ListOrganisationsInput = z.strictObject({
         .boolean()
         .optional()
         .describe(
-          'Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals.',
+          'Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only.',
         ),
     })
     .optional()
@@ -131,7 +131,7 @@ export const GetOrganisationInput = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      'false leaves the workspace’s own staff out of the people list. links always leaves them out unless true.',
+      'Who the people list shows; headline counts always leave staff out. Omit: everyone, staff included (the CLI default). false: the community only, with teamExcluded counting the staff left out (CLI --no-team). true: staff only. Tracked links leave staff out unless true. Unlike list_organisations, where true means everyone.',
     ),
   limit: limit.optional(),
   cursor: cursor.optional(),
