@@ -462,7 +462,7 @@ export const set_workspace_settings = defineTool({
       input.events_include_personal_data !== undefined
         ? input.events_include_personal_data
         : input.eventsIncludePersonalData;
-    return ctx.run(async (tx) => ({
+    const saved = await ctx.run(async (tx) => ({
       ...(await setWorkspaceSettings(
         tx,
         {
@@ -490,6 +490,10 @@ export const set_workspace_settings = defineTool({
       )),
       teamTag: TEAM_TAG,
     }));
+    // A team-domain change marks every filter segment for a walk; ask a worker
+    // for it now, after the commit, rather than leaving it to the hourly sweep.
+    if (teamDomains !== undefined) await ctx.enqueueSegmentRefresh?.().catch(() => undefined);
+    return saved;
   },
 });
 

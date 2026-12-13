@@ -483,6 +483,10 @@ export const RefreshSegmentOutput = z.object({
     ),
   memberCount: z.int().describe('Community memberships after the completed walk.'),
   evaluatedAt: z.iso.datetime().describe('When the walk finished.'),
-  entered: z.int().describe('People the walk moved in.'),
-  left: z.int().describe('People the walk moved out.'),
+  entered: z
+    .int()
+    .describe('Community members the walk moved in; the team is left out, as in memberCount.'),
+  left: z
+    .int()
+    .describe('Community members the walk moved out; the team is left out, as in memberCount.'),
 });

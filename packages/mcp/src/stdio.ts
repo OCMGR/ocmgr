@@ -68,6 +68,13 @@ export interface StdioOptions extends McpServerOptions {
     connectionString: string;
     pool: pg.Pool;
   }): NonNullable<ToolContext['enqueueLinkIcons']>;
+  /** `segment.refresh` for what a segment save or settings change deferred. */
+  createSegmentRefresh?(args: {
+    db: TenantDb;
+    workspaceId: string;
+    connectionString: string;
+    pool: pg.Pool;
+  }): NonNullable<ToolContext['enqueueSegmentRefresh']>;
   /** Where diagnostics go. Never stdout. */
   log?: (message: string) => void;
   /**
@@ -171,6 +178,12 @@ export async function startStdioServer(options: StdioOptions = {}): Promise<Runn
     connectionString: url,
     pool,
   });
+  const enqueueSegmentRefresh = options.createSegmentRefresh?.({
+    db,
+    workspaceId,
+    connectionString: url,
+    pool,
+  });
   const ctx = directContext({
     agentChannel: true,
     // The terminal that started this server holds DATABASE_URL: it is the
@@ -184,6 +197,7 @@ export async function startStdioServer(options: StdioOptions = {}): Promise<Runn
     ...(enqueueInbound === undefined ? {} : { enqueueInbound }),
     ...(enqueueBackfill === undefined ? {} : { enqueueBackfill }),
     ...(enqueueLinkIcons === undefined ? {} : { enqueueLinkIcons }),
+    ...(enqueueSegmentRefresh === undefined ? {} : { enqueueSegmentRefresh }),
     ...(enqueueSinkBackfill === undefined
       ? {}
       : {

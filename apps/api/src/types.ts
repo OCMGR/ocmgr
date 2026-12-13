@@ -35,6 +35,8 @@ export interface ServerDeps {
   enqueueBackfill?(workspaceId: string, input: BackfillRequest): Promise<BackfillSubmission>;
   /** Ask a worker to fetch a workspace's new link favicons (`images.link_icons`, ADR 0046). */
   enqueueLinkIcons?(workspaceId: string): Promise<void>;
+  /** Ask a worker to walk the segments a committed write deferred (`segment.refresh`). */
+  enqueueSegmentRefresh?(workspaceId: string): Promise<void>;
   /** Ask a worker to walk a sink's members (`sync.backfill_page`, ADR 0031). */
   enqueueSinkBackfill?(
     workspaceId: string,
