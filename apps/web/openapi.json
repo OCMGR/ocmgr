@@ -27873,10 +27873,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else."
+              "description": "First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else."
             },
             "required": false,
-            "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+            "description": "First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else.",
             "name": "first_contribution",
             "in": "query"
           },
@@ -28444,10 +28444,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else."
+              "description": "First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else."
             },
             "required": false,
-            "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+            "description": "First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else.",
             "name": "first_contribution",
             "in": "query"
           },
@@ -29229,10 +29229,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else."
+              "description": "First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else."
             },
             "required": false,
-            "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+            "description": "First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else.",
             "name": "first_contribution",
             "in": "query"
           },
@@ -42523,10 +42523,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else."
+              "description": "First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else."
             },
             "required": false,
-            "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+            "description": "First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else.",
             "name": "first_contribution",
             "in": "query"
           },

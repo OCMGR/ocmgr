@@ -429,7 +429,7 @@ const ActivityReadInput = z.strictObject({
         .boolean()
         .optional()
         .describe(
-          'First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.',
+          'First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else.',
         ),
       source: sourceKind.optional().describe('Only events from this source.'),
       type: z

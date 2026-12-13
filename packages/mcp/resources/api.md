@@ -1357,10 +1357,13 @@ The same filter works on busy threads and exports; CLI
 ## First contributions
 
 `first_contribution=true` selects each non-team member's first **observed
-contribution**, not their first account or profile sighting. It uses
-`initiated_by_member` event types: reactions, stars, forks and account events
-cannot qualify. For example, after a source reports `signed_up`, `signed_in`
-and then `post`, the post is the first contribution. `false` selects the complement.
+contribution**, not their first account or profile sighting. A contribution is
+`analytics.activity.is_contribution`, the definition Home's first-time
+contributors and new members use, so this filter and Home count the same people:
+membership and account events cannot qualify; reactions, stars and forks can.
+For example, after a source reports `signed_up`, `signed_in` and then `post`,
+the post is the first contribution. `initiated_by_member` is a separate feed
+filter and does not change who is first. `false` selects the complement.
 `include=status` always returns
 `firstContribution: true` or `false`; minimal reads omit it.
 
@@ -2345,9 +2348,9 @@ and returning people contributed before it. **New + returning = active.** The
 newcomers item uses the same definition. Both sections and first-team-reply
 classification use the canonical team rule: the reserved tag or a team-domain
 email whose verification remains effective under current connection trust and
-newer sightings. Analytics includes reactions and stars;
-B2's `list_activity.first_contribution` currently means first *initiated* activity
-and excludes them. These reads can therefore differ. The pinned New vs returning
+newer sightings. Analytics includes reactions and stars, and so does
+`list_activity.first_contribution`, so the newcomers count and Activity's First
+contributions for the same period agree. The pinned New vs returning
 report still uses first seen; it is not yet aligned with digest's first contribution.
 
 Digest-only aggregates: `median_first_reply` applies the responsiveness report's

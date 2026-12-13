@@ -1,7 +1,7 @@
 import { type TenantTx, withStatementTimeout } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
+import { isContributionSql } from './analytics-contribution.js';
 import { digestEarlierContributionSql, digestKpiSql } from './digest-kpi-sql.js';
 import { type Digest, DigestInput, type NeedsYouItem } from './digest-schema.js';
 import { maskEmailsIn } from './email-masking.js';
@@ -339,7 +339,7 @@ async function digestNewcomers(tx: TenantTx, period: Digest['period']): Promise<
     with community as materialized (
       select m.id from members m where m.status='active' and not ${isOutsideCommunitySetSql(settings, sql`m.id`)}
     ), period_activity as materialized (
-      select a.identity_id from activity_events a where a.type not in ${NON_CONTRIBUTION_SQL}
+      select a.identity_id from activity_events a where ${isContributionSql(sql`a.type`)}
         and a.occurred_at >= ${period.start}::timestamptz and a.occurred_at < ${period.end}::timestamptz
     ), candidates as materialized (
       select distinct i.member_id from period_activity a join identities i on i.id=a.identity_id

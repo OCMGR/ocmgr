@@ -289,6 +289,81 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       [f.newcomer.memberId, f.second.memberId].sort(),
     );
   });
+  it('counts the same first-time contributors as Activity and See newcomers when a like comes first', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const people = {
+        likedThenPosted: await seedIdentity(tx, connection),
+        onlyReacted: await seedIdentity(tx, connection),
+        posted: await seedIdentity(tx, connection),
+        joinedThenPosted: await seedIdentity(tx, connection),
+        staff: await seedIdentity(tx, connection),
+      };
+      await tagMember(tx, { memberId: people.staff.memberId, tag: 'team' });
+      // The digest's week for `now` is 12–19 October; the previous one 5–12.
+      const rows: [keyof typeof people, string, string][] = [
+        ['likedThenPosted', 'like', '2026-10-06T00:00:00Z'],
+        ['likedThenPosted', 'message', '2026-10-13T00:00:00Z'],
+        ['onlyReacted', 'reaction', '2026-10-14T00:00:00Z'],
+        ['posted', 'message', '2026-10-15T00:00:00Z'],
+        ['joinedThenPosted', 'membership', '2026-10-07T00:00:00Z'],
+        ['joinedThenPosted', 'message', '2026-10-16T00:00:00Z'],
+        ['staff', 'reaction', '2026-10-17T00:00:00Z'],
+      ];
+      await tx.insert(schema.activityEvents).values(
+        rows.map(([who, type, at], index) => ({
+          identityId: people[who].id,
+          connectionId: connection,
+          externalId: `first-${index}`,
+          type,
+          occurredAt: new Date(at),
+        })),
+      );
+    });
+    const digest = await getDigest(runtime(ws), {}, now);
+    expect(digest.period).toMatchObject({
+      start: '2026-10-12T00:00:00.000Z',
+      end: '2026-10-19T00:00:00.000Z',
+    });
+    const card = digest.needs_you?.items.find((item) => item.kind === 'newcomers');
+    for (const [window, expected] of [
+      [digest.period, 3],
+      [digest.previous, 1],
+    ] as const) {
+      const [activity, members] = await t.db.tenant(ws, async (tx) => [
+        await activityTotals(tx, {
+          firstContribution: true,
+          since: window.start,
+          until: window.end,
+        }),
+        await listMembers(tx, {
+          team: false,
+          filter: {
+            all: [
+              {
+                field: 'activity.first_at',
+                op: 'after',
+                value: window.start,
+                where: { is_contribution: true },
+              },
+              {
+                field: 'activity.first_at',
+                op: 'before',
+                value: window.end,
+                where: { is_contribution: true },
+              },
+            ],
+          },
+        }),
+      ]);
+      expect(activity.total).toBe(expected);
+      expect(members.total).toBe(expected);
+    }
+    // The like on 6 October was the first contribution, so the later post is not.
+    expect(card).toMatchObject({ count: 3 });
+    expect(digest.kpis?.new_members).toEqual({ value: 3, previous: 1 });
+  });
   it('shares closed analytics metrics, filters, counts and tenant boundaries', async () => {
     const f = await fixture();
     const result = DigestOutput.parse(await getDigest(runtime(f.ws), { format: 'text' }, now));

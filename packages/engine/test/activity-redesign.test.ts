@@ -127,11 +127,13 @@ describe.skipIf(databaseUrl() === null)('B2 activity filters', () => {
     });
   });
 
-  it('finds first initiated events across merged identities, independent of page filters, with explicit status booleans', async () => {
+  it('finds first contributions across merged identities, independent of page filters, with explicit status booleans', async () => {
     const f = await fixture();
     await t.db.tenant(f.ws, async (tx) => {
+      // A star is a contribution (analytics is_contribution), as Home counts
+      // first-time contributors, so it is the first one rather than the issue.
       const first = await listActivity(tx, { firstContribution: true });
-      expect(first.events.map((e) => e.id)).toEqual([f.ids[3], f.ids[1]]);
+      expect(first.events.map((e) => e.id)).toEqual([f.ids[3], f.ids[0]]);
       expect(first.events.every((e) => e.firstContribution === true)).toBe(true);
       const all = await listActivity(tx, { include: ['status'] });
       expect(
@@ -139,7 +141,7 @@ describe.skipIf(databaseUrl() === null)('B2 activity filters', () => {
           .filter((e) => !e.firstContribution)
           .map((e) => e.id)
           .sort(),
-      ).toEqual([f.ids[0], f.ids[2], f.ids[4]].sort());
+      ).toEqual([f.ids[1], f.ids[2], f.ids[4]].sort());
       expect((await listActivity(tx)).events.every((e) => !('firstContribution' in e))).toBe(true);
       expect(JSON.stringify(all)).not.toContain('secret words');
       await link(tx, f.a.id, f.b.id, linkMeta());
@@ -148,7 +150,7 @@ describe.skipIf(databaseUrl() === null)('B2 activity filters', () => {
         (await listActivity(tx, { memberId: f.b.memberId, firstContribution: true })).events.map(
           (e) => e.id,
         ),
-      ).toEqual([f.ids[1]]);
+      ).toEqual([f.ids[0]]);
       for (const filters of [
         { source: 'slack' as const },
         { since: '2026-10-03T00:00:00Z' },

@@ -15028,7 +15028,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -15238,7 +15238,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -15517,7 +15517,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -20827,7 +20827,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution (analytics is_contribution, as Home counts newcomers) across the member’s current identities; team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:

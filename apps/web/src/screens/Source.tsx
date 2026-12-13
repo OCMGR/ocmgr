@@ -1990,10 +1990,10 @@ function SourceStats({ connection: c }: { connection: Connection }) {
       suffix:
         d && !empty ? (
           <a href="/review" className="text-accent-text">
-            of {grouped(d.review.workspaceOpen)} open →
+            of {grouped(d.review.workspaceOpen)} open, team excluded →
           </a>
         ) : undefined,
-      tip: 'Pairs involving this source, out of all open pairs; the link opens the whole workspace queue.',
+      tip: 'Pairs involving this source, out of all open pairs. Both counts leave out pairs with a team member, which the Review queue lists, so the queue this opens can show more.',
       doc: docsUrl('members/review'),
     },
     {
