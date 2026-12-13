@@ -20,6 +20,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { decodeFilter } from '../src/lib/filter-url.js';
 import { accountsShown } from '../src/screens/Members.js';
 import { keyboardFocus } from './member-focus.js';
 import { mountAt, pickSlackTarget } from './render.js';
@@ -52,7 +53,7 @@ describe('Members', () => {
     // said so rather than the screen filtering afterwards.
     await screen.findByText('Priya Raghunathan');
     expect(tableRequests().at(-1)?.search.get('team')).toBe('false');
-    expect(await screen.findByTestId('page-summary')).toHaveTextContent('people');
+    expect(await screen.findByTestId('page-summary')).toHaveTextContent('1 person');
   });
 
   it('shows the matcher’s open proposal on the row, not only in the queue', async () => {
@@ -228,7 +229,12 @@ describe('Members', () => {
     const href = link.getAttribute('href') ?? '';
     expect(href).toContain('/v1/export?');
     expect(href).toContain('team=false');
-    expect(href).toContain('seen_since=');
+    const search = new URL(href, location.href).searchParams;
+    expect(decodeFilter(search.get('filter') ?? undefined)).toEqual({
+      field: 'contact.last_seen',
+      op: 'within_last',
+      value: { days: 90 },
+    });
   });
 });
 

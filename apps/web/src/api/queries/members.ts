@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { encodeFilter } from '../../lib/filter-url.js';
+import { memberTableFilter } from '../../lib/member-filter.js';
 import type { SegmentFilter } from '../../lib/segment-filter.js';
 import { daysAgo } from '../../lib/since.js';
 import { workspaceDownloadHref } from '../browser-session.js';
@@ -202,6 +203,7 @@ export interface MembersFilter {
  * and the export cannot disagree about what is on screen.
  */
 export function memberQuery(filter: MembersFilter): Record<string, string | boolean> {
+  const table = memberTableFilter(filter.seenWithinDays, filter.filter);
   return {
     ...(filter.query !== undefined && filter.query !== '' ? { query: filter.query } : {}),
     ...(filter.source !== undefined ? { source: filter.source } : {}),
@@ -212,11 +214,11 @@ export function memberQuery(filter: MembersFilter): Record<string, string | bool
     ...(filter.contributedWithinDays !== undefined
       ? { contributed_since: daysAgo(filter.contributedWithinDays) }
       : {}),
-    ...(filter.seenWithinDays !== undefined ? { seen_since: daysAgo(filter.seenWithinDays) } : {}),
+    ...(table.seenSince !== undefined ? { seen_since: table.seenSince } : {}),
     ...(filter.segment !== undefined ? { segment: filter.segment } : {}),
     ...(filter.showSnoozed ? { show_snoozed: true } : {}),
     ...(filter.segmentStatus !== undefined ? { segment_status: filter.segmentStatus } : {}),
-    ...(filter.filter !== undefined ? { filter: encodeFilter(filter.filter) } : {}),
+    ...(table.filter !== undefined ? { filter: encodeFilter(table.filter) } : {}),
   };
 }
 

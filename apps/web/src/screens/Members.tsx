@@ -1,3 +1,4 @@
+import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMemberExport } from '../api/queries/member-export.js';
@@ -152,8 +153,10 @@ export function Members() {
 
   const [building, setBuilding] = useState(false);
 
-  const narrowed = MEMBER_FILTER_KEYS.some((key) => search[key] !== undefined);
+  const narrowed =
+    search.team === 'only' || MEMBER_FILTER_KEYS.some((key) => search[key] !== undefined);
   const people = counts[0]?.data;
+  const noun = (people?.estimatedTotal ?? people?.total) === 1 ? 'person' : 'people';
   const [picker, setPicker] = useState<'Source' | 'Tag' | 'Organization' | null>(null);
   const saveAsSegment = async () => {
     // The key, not the id, goes into what is saved.
@@ -174,12 +177,19 @@ export function Members() {
       },
       tree,
     );
+    if (combined !== null && !safeParseSegmentFilter(combined).ok) {
+      toast({
+        message:
+          'These filters exceed the segment limits. Try fewer conditions or a shorter date range.',
+      });
+      return;
+    }
     void navigate({
       to: '/segments',
       search: {
         open: 'new',
         tab: 'filter',
-        ...(search.team === true || search.team === 'only' ? { team: true } : {}),
+        ...(search.team !== undefined ? { team: search.team } : {}),
         ...(combined !== null ? { filter: encodeFilter(combined) } : {}),
       },
     });
@@ -207,19 +217,21 @@ export function Members() {
                   ? 'in the community · team left out'
                   : scope === 'team'
                     ? 'on the team'
-                    : 'people · including team'}
+                    : `${noun} · including team`}
               </span>
               <span className="hidden md:inline">
-                {people === undefined ? '–' : memberTotalLabel(people, true, false)} people ·{' '}
+                {people === undefined ? '–' : memberTotalLabel(people, true, false)} {noun} ·{' '}
                 {people !== undefined && memberTotalAsOf(people) !== undefined
                   ? `${memberTotalAsOf(people)} · `
                   : ''}
-                {grouped(stats.data.identities.accounts)} linked accounts ·{' '}
                 <ScopeStatus
                   value={scope}
                   teamExcluded={staffCount.data.total}
                   teamExcludedLabel={memberTotalLabel(staffCount.data)}
                 />
+                {' · '}
+                {grouped(stats.data.identities.accounts)} linked{' '}
+                {stats.data.identities.accounts === 1 ? 'account' : 'accounts'} in workspace
               </span>
             </>
           )
@@ -426,7 +438,7 @@ export function Members() {
            * A segment's language names source kinds, not connections, so a
            * list narrowed to one connection is not one a segment can save.
            */}
-          {narrowed && selected === null && search.connection === undefined && (
+          {narrowed && search.connection === undefined && (
             <WriteAccess>
               <Tooltip
                 content="Saves everything on screen as a segment you can preview first."
@@ -445,7 +457,8 @@ export function Members() {
         </div>
         <div className="daily-member-sort flex shrink-0 items-center gap-3">
           <span className="font-mono text-cap text-muted">
-            {query.data?.pages[0] ? memberTotalLabel(query.data.pages[0]) : '–'} people
+            {query.data?.pages[0] ? memberTotalLabel(query.data.pages[0]) : '–'}{' '}
+            {(query.data?.pages[0]?.estimatedTotal ?? total) === 1 ? 'person' : 'people'}
           </span>
           <Menu
             label={

@@ -30,7 +30,7 @@ export const MEMBER_VIEWS = [
     id: 'active',
     label: 'Active 90d',
     search: { active: 90 },
-    tooltip: 'People seen on any source in the last 90 days, team left out.',
+    tooltip: 'People seen on any source in the last 90 days.',
     docsHref: docsUrl('members', 'use-a-saved-view'),
   },
   {

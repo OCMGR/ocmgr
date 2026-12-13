@@ -1,7 +1,8 @@
 import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
+import { decodeFilter } from '../../lib/filter-url.js';
 import { MEMBER_VIEWS, type ViewSearch } from '../../lib/member-views.js';
-import { daysAgo } from '../../lib/since.js';
 import { api, unwrap } from '../client.js';
+import { memberQuery } from './members.js';
 
 function memberViewCount(team: boolean | undefined, id: string, search: ViewSearch = {}) {
   return queryOptions({
@@ -13,10 +14,12 @@ function memberViewCount(team: boolean | undefined, id: string, search: ViewSear
           params: {
             query: {
               limit: 1,
-              team: team ?? 'all',
-              ...(search.active !== undefined ? { seen_since: daysAgo(search.active) } : {}),
-              ...(search.tag !== undefined ? { tag: search.tag } : {}),
-              ...(search.filter !== undefined ? { filter: search.filter } : {}),
+              ...memberQuery({
+                team,
+                seenWithinDays: search.active ?? search.seen,
+                tags: search.tag !== undefined ? [search.tag] : undefined,
+                filter: decodeFilter(search.filter),
+              }),
             },
           },
         }),

@@ -1,9 +1,9 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { decodeFilter } from '../src/lib/filter-url.js';
+import { decodeFilter, encodeFilter } from '../src/lib/filter-url.js';
 import { mountAt } from './render.js';
-import { bodyOf, recorded, reset, SEGMENTS, server } from './server.js';
+import { bodyOf, MEMBER, recorded, reset, SEGMENTS, server } from './server.js';
 
 const segment = {
   ...SEGMENTS[0],
@@ -45,6 +45,39 @@ beforeEach(() => {
 });
 
 describe('approved segments list', () => {
+  it('opens Team only for a distributed staff condition but not a mixed OR', async () => {
+    const staff = { field: 'contact.is_team', op: 'is', value: true };
+    const first = { field: 'contact.search', op: 'contains', value: 'Ada' };
+    const second = { ...first, value: 'Dan' };
+    const segments = [
+      {
+        ...segment,
+        name: 'Staff alternatives',
+        definition: {
+          filter: { any: [{ all: [staff, first] }, { all: [staff, second] }] },
+        },
+      },
+      {
+        ...segment,
+        id: 'seg-2',
+        name: 'Mixed alternatives',
+        definition: {
+          filter: { any: [staff, second] },
+        },
+      },
+    ];
+    server.use(http.get('/v1/segments', () => HttpResponse.json({ segments, total: 2 })));
+    mountAt('/segments');
+    expect(await screen.findByRole('link', { name: 'Staff alternatives' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('team=only'),
+    );
+    expect(screen.getByRole('link', { name: 'Mixed alternatives' })).not.toHaveAttribute(
+      'href',
+      expect.stringContaining('team=only'),
+    );
+  });
+
   it('uses B7 summaries, usage, owner and history without per-row reads', async () => {
     const { user } = mountAt('/segments');
     expect(await screen.findByText(segment.sentence)).toBeVisible();
@@ -345,6 +378,11 @@ describe('approved segment detail', () => {
       }
       await waitFor(() => {
         expect(tableReads.at(-1)?.get('team')).toBe(team);
+        expect(
+          screen.getByRole('link', {
+            name: `Members ${scope === 'Community' ? segment.memberCount : all}`,
+          }),
+        ).toBeVisible();
         expect(screen.getByTestId('segment-members-all')).toHaveTextContent(`All${all}`);
         expect(screen.getByRole('button', { name: /Contacted/ })).toHaveTextContent(
           `Contacted${contacted}`,
@@ -392,7 +430,69 @@ describe('approved segment detail', () => {
 });
 
 describe('approved segment editor', () => {
-  it('shows the server sentence, organizations, share and saved count; always previews community', async () => {
+  it('keeps a team-only audience through preview, creation, navigation and reopening', async () => {
+    const filter: Parameters<typeof encodeFilter>[0] = {
+      all: [
+        { field: 'contact.is_team', op: 'is', value: true },
+        { field: 'contact.search', op: 'contains', value: 'Dan' },
+      ],
+    };
+    const staff = {
+      ...segment,
+      name: 'Staff',
+      id: 'seg-new',
+      definition: { filter },
+      memberCount: 0,
+      teamExcluded: 1,
+    };
+    const dan = { ...MEMBER, name: 'Dan', team: true };
+    const memberReads: URLSearchParams[] = [];
+    server.use(
+      http.post('/v1/segments/preview', async ({ request }) => {
+        const body = (await request.json()) as { team: boolean };
+        return HttpResponse.json({ count: body.team ? 1 : 0, sample: [] });
+      }),
+      http.get('/v1/segments/seg-new', () => HttpResponse.json(staff)),
+      http.get('/v1/members', ({ request }) => {
+        const query = new URL(request.url).searchParams;
+        if (query.get('segment') === staff.id && query.get('limit') !== '1')
+          memberReads.push(query);
+        const members = query.get('team') === 'true' ? [dan] : [];
+        return HttpResponse.json({ members, total: members.length });
+      }),
+    );
+    const { user, router } = mountAt(`/segments?open=new&team=only&filter=${encodeFilter(filter)}`);
+    expect(await screen.findByText('team only')).toBeVisible();
+    const all = await screen.findByRole('link', { name: 'See all 1' });
+    expect(all).toHaveAttribute('href', expect.stringContaining('team=only'));
+    expect(screen.getByTestId('preview-count')).toHaveTextContent('1');
+    expect(screen.queryByText(/% of the community/)).toBeNull();
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Staff');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({ open: 'seg-new', team: 'only' }),
+    );
+    expect(bodyOf(writes('/v1/segments')[0])).toMatchObject({ definition: { filter } });
+    await waitFor(() => expect(memberReads.at(-1)?.get('team')).toBe('true'));
+    expect(await screen.findByRole('link', { name: 'Members 1' })).toBeVisible();
+    expect(await screen.findByText('Dan')).toBeVisible();
+    expect(screen.getByTestId('segment-member-count')).toHaveTextContent(
+      '0 people in the community',
+    );
+    expect(screen.getByRole('button', { name: 'Team only' })).toBeVisible();
+
+    await user.click(screen.getByRole('link', { name: /Movement/ }));
+    await user.click(await screen.findByRole('link', { name: 'Members 1' }));
+    expect(router.state.location.search).toMatchObject({ open: 'seg-new', team: 'only' });
+    server.use(http.get('/v1/segments', () => HttpResponse.json({ segments: [staff], total: 1 })));
+    await act(() => router.navigate({ to: '/segments', search: {} }));
+    expect(await screen.findByText('1 team member excluded from community size')).toBeVisible();
+    await user.click(await screen.findByRole('link', { name: 'Staff' }));
+    expect(await screen.findByRole('button', { name: 'Team only' })).toBeVisible();
+    expect(await screen.findByRole('link', { name: 'Members 1' })).toBeVisible();
+  });
+  it('shows the server sentence, organizations, share and saved count and previews community by default', async () => {
     const requests: unknown[] = [];
     server.use(
       http.post('/v1/segments/preview', async ({ request }) => {

@@ -45,6 +45,22 @@ beforeEach(() => {
   );
 });
 
+it('uses the singular for one company in the summary', async () => {
+  server.use(
+    http.get('/v1/organisations', () =>
+      HttpResponse.json({
+        ...list,
+        organisations: companies.slice(0, 1),
+        total: 1,
+        warmingCount: 1,
+      }),
+    ),
+  );
+  mountAt('/organisations');
+  await screen.findByText('Acme');
+  expect(screen.getByTestId('page-summary')).toHaveTextContent('1 company · 1 warming up');
+});
+
 it('defaults to corporate companies with 2+ members and ranks warming accounts, including CSV', async () => {
   const { user } = mountAt('/organisations');
   await screen.findByText('Acme');
@@ -210,7 +226,7 @@ it('previews the sink target and requires confirmation before any queued write; 
   expect(writes).toEqual([]);
   await user.click(screen.getByRole('button', { name: 'Review send' }));
   expect(
-    await screen.findByText('Write 1 companies to Accounts → HubSpot (hubspot-companies)?'),
+    await screen.findByText('Write 1 company to Accounts → HubSpot (hubspot-companies)?'),
   ).toBeVisible();
   expect(writes[0]).toMatchObject({
     organisation_ids: ['domain:acme.com'],
@@ -252,7 +268,7 @@ it('aliases selected company keys to the chosen canonical company and supports U
   expect(writes).toEqual([]);
   expect(screen.getByText(/canonical company.*records will be updated/)).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Alias 1 company' }));
-  await screen.findByText('Aliased 1 companies');
+  await screen.findByText('Aliased 1 company');
   expect(writes[0]).toEqual({ canonical: 'domain:beta.com', alias: 'domain:acme.com' });
   await user.click(screen.getByRole('button', { name: 'Undo' }));
   expect(writes).toHaveLength(1);
