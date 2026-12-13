@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useConnections, useCreateRoutingRule } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
+import { uiErrorMessage } from '../../lib/ui-error-text.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
@@ -78,7 +79,7 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
           <p className="text-base">{connection.name} · DMs you when this person contributes.</p>
           {create.error && (
             <p role="alert" className="text-base">
-              {create.error.message}{' '}
+              {uiErrorMessage(create.error)}{' '}
               <Link to="/sources/$id" params={{ id: connection.id }} className="text-accent-text">
                 Grant scope
               </Link>

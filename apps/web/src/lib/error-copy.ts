@@ -1,4 +1,5 @@
 import { ApiError } from '../api/client.js';
+import { uiHint } from './ui-error-text.js';
 
 export type ErrorAction =
   | 'fix-input'
@@ -62,7 +63,7 @@ export function errorCopy(
   const selected = copy[code] ?? copy.INTERNAL;
   // INTERNAL is always present, including for a future server error code.
   return {
-    message: `${selected?.message}${hint ? ` ${hint}` : ''}`,
+    message: [selected?.message, uiHint(hint)].filter(Boolean).join(' '),
     action: selected?.action ?? null,
   };
 }

@@ -9,6 +9,7 @@ import { docsUrl } from '../lib/docs.js';
 import { sourceName as kindName } from '../lib/language.js';
 import { shortAgo } from '../lib/since.js';
 import { isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
+import { uiErrorMessage } from '../lib/ui-error-text.js';
 import { Control, cx } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
@@ -220,7 +221,7 @@ export function Sources() {
                           await verify.mutateAsync(c.id);
                         } catch (error) {
                           firstError ||=
-                            error instanceof Error ? error.message : 'Verification failed.';
+                            error instanceof Error ? uiErrorMessage(error) : 'Verification failed.';
                         }
                       }
                       setAllError(firstError);
@@ -249,7 +250,9 @@ export function Sources() {
             ? "Couldn't load sources. Try again in a moment."
             : connections.error instanceof ApiError && connections.error.code === 'FORBIDDEN'
               ? "You don't have access to this workspace's sources."
-              : connections.error?.message || allError || pause.error?.message}
+              : (connections.error && uiErrorMessage(connections.error)) ||
+                allError ||
+                (pause.error && uiErrorMessage(pause.error))}
           {connections.error && (
             <Control className="ml-2" onClick={() => void connections.refetch()}>
               Retry
