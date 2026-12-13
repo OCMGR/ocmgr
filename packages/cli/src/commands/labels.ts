@@ -101,7 +101,11 @@ async function read<T>(
  * no worker alive nothing would walk it at all, so say so and name the command
  * that does it here. Never fails the save: it has committed.
  */
-export async function queueDeferredSegments(out: Output, workspaceId: string): Promise<void> {
+export async function queueDeferredSegments(
+  out: Output,
+  workspaceId: string,
+  segmentId?: string,
+): Promise<void> {
   const h = openHandles();
   try {
     const { queued, segmentIds } = await submitSegmentRefresh({
@@ -109,6 +113,7 @@ export async function queueDeferredSegments(out: Output, workspaceId: string): P
       connectionString: databaseUrl(),
       ops: h.pool,
       workspaceId,
+      segmentId,
     });
     if (segmentIds.length === 0) return;
     const n = `${segmentIds.length} segment${segmentIds.length === 1 ? '' : 's'}`;
@@ -538,24 +543,23 @@ function registerSegments(program: Command): void {
           const ws = requireWorkspace(opts.workspace);
           const definition = definitionFrom(opts);
           const statuses = statusesFlag(opts.statuses);
-          out.result(
-            await write(ws, opts.dryRun === true, (tx) =>
-              createSegment(tx, {
-                name,
-                ...(opts.description !== undefined ? { description: opts.description } : {}),
-                ...(definition !== undefined ? { definition } : {}),
-                ...(statuses !== undefined ? { statuses } : {}),
-                actor: terminalActor(),
-              }).then(async (created) => {
-                if (!created.created)
-                  out.note(
-                    `Segment "${name}" already exists; reused it. Submitted filters, description and statuses were not applied. Use ocmgr segments update "${name}" to change it.`,
-                  );
-                return { ...(await segmentStatus(tx, created.id)), created: created.created };
-              }),
-            ),
+          const saved = await write(ws, opts.dryRun === true, (tx) =>
+            createSegment(tx, {
+              name,
+              ...(opts.description !== undefined ? { description: opts.description } : {}),
+              ...(definition !== undefined ? { definition } : {}),
+              ...(statuses !== undefined ? { statuses } : {}),
+              actor: terminalActor(),
+            }).then(async (created) => {
+              if (!created.created)
+                out.note(
+                  `Segment "${name}" already exists; reused it. Submitted filters, description and statuses were not applied. Use ocmgr segments update "${name}" to change it.`,
+                );
+              return { ...(await segmentStatus(tx, created.id)), created: created.created };
+            }),
           );
-          if (opts.dryRun !== true) await queueDeferredSegments(out, ws);
+          out.result(saved);
+          if (opts.dryRun !== true) await queueDeferredSegments(out, ws, saved.id);
         },
       ),
     );
@@ -604,20 +608,19 @@ function registerSegments(program: Command): void {
           const definition: SegmentDefinition | undefined =
             opts.clearFilter === true ? {} : filter !== undefined ? { filter } : undefined;
           const statuses = statusesFlag(opts.statuses);
-          out.result(
-            await write(ws, opts.dryRun === true, (tx) =>
-              updateSegment(tx, {
-                ...(opts.unpin ? { pinned: false } : opts.pin ? { pinned: true } : {}),
-                segment,
-                ...(opts.name !== undefined ? { name: opts.name } : {}),
-                ...(opts.description !== undefined ? { description: opts.description } : {}),
-                ...(definition !== undefined ? { definition } : {}),
-                ...(statuses !== undefined ? { statuses } : {}),
-                actor: terminalActor(),
-              }).then((updated) => segmentStatus(tx, updated.id)),
-            ),
+          const saved = await write(ws, opts.dryRun === true, (tx) =>
+            updateSegment(tx, {
+              ...(opts.unpin ? { pinned: false } : opts.pin ? { pinned: true } : {}),
+              segment,
+              ...(opts.name !== undefined ? { name: opts.name } : {}),
+              ...(opts.description !== undefined ? { description: opts.description } : {}),
+              ...(definition !== undefined ? { definition } : {}),
+              ...(statuses !== undefined ? { statuses } : {}),
+              actor: terminalActor(),
+            }).then((updated) => segmentStatus(tx, updated.id)),
           );
-          if (opts.dryRun !== true) await queueDeferredSegments(out, ws);
+          out.result(saved);
+          if (opts.dryRun !== true) await queueDeferredSegments(out, ws, saved.id);
         },
       ),
     );

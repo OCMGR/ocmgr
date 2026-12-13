@@ -162,6 +162,12 @@ describe.skipIf(databaseUrl() === null)('segment movement leaves the team out', 
       await refreshSegment(tx, large.id);
       await setWorkspaceSettings(tx, { teamDomains: ['staff.example'] });
       expect(await deferredSegments(tx)).toEqual([large.id]);
+      // Owed departures come first in a sweep. They must not crowd a newly
+      // edited segment out of its own refresh, or truncate a team change.
+      await tx.execute(sql`insert into segments (workspace_id, name, definition, announce_left_at)
+        select ${ws}::uuid, 'Owed ' || n, '{}'::jsonb, now() from generate_series(1,201) n`);
+      expect(await deferredSegments(tx, large.id)).toEqual([large.id]);
+      expect(await deferredSegments(tx)).toHaveLength(202);
     });
   });
 });

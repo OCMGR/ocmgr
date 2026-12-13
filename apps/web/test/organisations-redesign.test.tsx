@@ -45,6 +45,12 @@ beforeEach(() => {
   );
 });
 
+it('carries Everyone into company details from the organisation list', async () => {
+  mountAt('/organisations?team=true');
+  const link = (await screen.findByText('Acme')).closest('a');
+  expect(link?.getAttribute('href')).toContain('team=true');
+});
+
 it('uses the singular for one company in the summary', async () => {
   server.use(
     http.get('/v1/organisations', () =>

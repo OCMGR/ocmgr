@@ -735,6 +735,30 @@ describe('checks that need no database', () => {
         expect((await publicUrlCheck(env, servePort)).status).toBe('failed');
     });
 
+    it.each(['metadata', 'keys', 'redirect'])(
+      'does not mask broken public %s with the healthy local app',
+      async (failure) => {
+        const proxy = createServer((req, res) => {
+          if (failure === 'redirect') return res.writeHead(302, { location: '/login' }).end();
+          if (failure === 'metadata' || req.url === '/auth/jwks')
+            return res.end('<html>error</html>');
+          res.end(JSON.stringify({ issuer, jwks_uri: `${issuer}/auth/jwks` }));
+        });
+        await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+        try {
+          issuer = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+          const env = {
+            OCMGR_AUTH_SECRET: 'x'.repeat(32),
+            OCMGR_PUBLIC_URL: issuer,
+            OCMGR_PORT: new URL(issuer).port,
+          };
+          expect((await agentAuthCheck(env, servePort)).status).toBe('failed');
+        } finally {
+          await new Promise((resolve) => proxy.close(resolve));
+        }
+      },
+    );
+
     it('still fails a non-loopback URL that does not answer', async () => {
       const r = await publicUrlCheck({ OCMGR_PUBLIC_URL: 'http://doctor-test.invalid' }, servePort);
       expect(r.status).toBe('failed');

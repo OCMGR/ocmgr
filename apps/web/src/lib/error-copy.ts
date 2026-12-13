@@ -1,5 +1,5 @@
 import { ApiError } from '../api/client.js';
-import { uiHint } from './ui-error-text.js';
+import { isNetworkError, UI_NETWORK_ERROR, uiErrorText, uiHint } from './ui-error-text.js';
 
 export type ErrorAction =
   | 'fix-input'
@@ -17,29 +17,19 @@ export interface ErrorCopy {
   message: string;
   action: ErrorAction;
 }
-/**
- * A request that never reached Datum: `fetch` rejects with a TypeError whose
- * wording is the browser's own ("Failed to fetch", "NetworkError when
- * attempting to fetch resource.", "Load failed").
- */
-export function isNetworkError(error: unknown): boolean {
-  return (
-    error instanceof TypeError &&
-    /failed to fetch|fetch failed|networkerror|load failed/i.test(error.message)
-  );
-}
-export const NETWORK_ERROR_MESSAGE = "Couldn't reach Datum. Check your connection and try again.";
+export { isNetworkError, UI_NETWORK_ERROR as NETWORK_ERROR_MESSAGE } from './ui-error-text.js';
 
 /** Screens supply domain nouns and may override copy; provider hints remain visible. */
 export function errorCopy(
   error: unknown,
   { thing = 'That item', provider = 'The provider' }: { thing?: string; provider?: string } = {},
 ): ErrorCopy {
-  if (isNetworkError(error)) return { message: NETWORK_ERROR_MESSAGE, action: 'retry' };
+  if (isNetworkError(error)) return { message: UI_NETWORK_ERROR, action: 'retry' };
   const code = error instanceof ApiError ? error.code : 'INTERNAL';
   if (import.meta.env.PROD && code === 'INTERNAL')
     return { message: 'Something went wrong in Datum. Please try again.', action: 'retry' };
-  const detail = error instanceof Error ? error.message.replace(/[.!?]+$/, '') : 'Unknown error';
+  const detail =
+    error instanceof Error ? uiErrorText(error.message).replace(/[.!?]+$/, '') : 'Unknown error';
   const hint = error instanceof ApiError ? error.hint : undefined;
   const copy: Record<string, ErrorCopy> = {
     USAGE: { message: `That request couldn't be read: ${detail}.`, action: 'fix-input' },

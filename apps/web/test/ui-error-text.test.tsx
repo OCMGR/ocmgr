@@ -92,6 +92,16 @@ describe('uiErrorText', () => {
     ).toBe("That request couldn't be read: name is required.");
   });
 
+  it('also translates refusal details on screens that use errorCopy', () => {
+    const copy = errorCopy(new ApiError(400, 'USAGE', SCOPE_REFUSAL));
+    expect(copy.message).toContain('Replace token');
+    expect(copy.message).not.toMatch(API_WORDING);
+    expect(errorCopy(new TypeError('NetworkError when attempting to fetch resource.'))).toEqual({
+      message: UI_NETWORK_ERROR,
+      action: 'retry',
+    });
+  });
+
   it('says a failed fetch in words', () => {
     expect(uiErrorMessage(new TypeError('Failed to fetch'))).toBe(UI_NETWORK_ERROR);
     expect(uiErrorMessage('nope')).toBe('That did not go through.');

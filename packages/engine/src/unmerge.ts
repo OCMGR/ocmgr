@@ -487,7 +487,7 @@ export async function unmergeLink(
       tx,
       [{ a: row.aIdentityId, b: row.bIdentityId }],
       meta.by,
-      members,
+      splitBefore,
     );
   if (separated && meta.allowRelink !== true)
     await rejectUndoneReview(
@@ -1555,8 +1555,8 @@ export { IdentityNotFoundError, LinkNotFoundError, PinnedLinkError } from './err
  * Put back in the queue what an explicit allow-relink undo separated.
  *
  * The decided pairs reopen, whether a person accepted them or the matcher
- * closed them as `linked`. So does every other `linked` item that now spans
- * two of `members`: the matcher closes an item as `linked` whenever a merge
+ * closed them as `linked`. So does every other `linked` item that this undo
+ * separated: the matcher closes an item as `linked` whenever a merge
  * puts its two accounts in one member (`closeCoMemberedItems` in match.ts), so
  * merging A and B also closes A–B′ when B′ was already B's. Once the undo has
  * put those accounts in two members again, that question is open again too,
@@ -1568,13 +1568,22 @@ export async function reopenSeparatedReviews(
   tx: TenantTx,
   pairs: readonly { a: string; b: string }[],
   by: Actor,
-  members: Iterable<string> = [],
+  splitBefore: ReadonlyMap<string, string> = new Map(),
 ) {
   const { reviewItems } = schema;
   const now = new Date();
-  const notNegated = sql`not exists (select 1 from negative_assertions n where n.revoked_at is null
-    and n.a_identity_id = least(${reviewItems.aIdentityId}, ${reviewItems.bIdentityId})
-    and n.b_identity_id = greatest(${reviewItems.aIdentityId}, ${reviewItems.bIdentityId}))`;
+  // A standing assertion between any accounts of the two members
+  // prevents both the direct pair and its siblings being linked again.
+  const membersNotNegated = sql`not exists (
+      select 1 from ${identities} x
+        join ${identities} y on y.workspace_id = x.workspace_id
+          and y.member_id = (select rb.member_id from ${identities} rb
+            where rb.workspace_id = ${reviewItems.workspaceId} and rb.id = ${reviewItems.bIdentityId})
+        join negative_assertions n on n.revoked_at is null
+          and n.a_identity_id = least(x.id, y.id) and n.b_identity_id = greatest(x.id, y.id)
+      where x.workspace_id = ${reviewItems.workspaceId}
+        and x.member_id = (select ra.member_id from ${identities} ra
+          where ra.workspace_id = ${reviewItems.workspaceId} and ra.id = ${reviewItems.aIdentityId}))`;
   for (const pair of pairs) {
     const rows = await tx
       .update(reviewItems)
@@ -1586,7 +1595,7 @@ export async function reopenSeparatedReviews(
             and(eq(reviewItems.aIdentityId, pair.b), eq(reviewItems.bIdentityId, pair.a)),
           ),
           inArray(reviewItems.status, ['accepted', 'linked']),
-          notNegated,
+          membersNotNegated,
         ),
       )
       .returning({ id: reviewItems.id });
@@ -1606,64 +1615,45 @@ export async function reopenSeparatedReviews(
       where ra.workspace_id = ${reviewItems.workspaceId} and ra.id = ${reviewItems.aIdentityId})
     <> (select rb.member_id from ${identities} rb
       where rb.workspace_id = ${reviewItems.workspaceId} and rb.id = ${reviewItems.bIdentityId})`;
-  // `notNegated` asks about this exact pair only. A sibling A–B′ is just as
-  // closed when somebody has said A is not B and B′ is still B's: answering it
-  // "same" would put A in a member with B, which the assertion forbids. So no
-  // standing assertion between *any* account of each side's member.
-  const membersNotNegated = sql`not exists (
-      select 1 from ${identities} x
-        join ${identities} y on y.workspace_id = x.workspace_id
-          and y.member_id = (select rb.member_id from ${identities} rb
-            where rb.workspace_id = ${reviewItems.workspaceId} and rb.id = ${reviewItems.bIdentityId})
-        join negative_assertions n on n.revoked_at is null
-          and n.a_identity_id = least(x.id, y.id) and n.b_identity_id = greatest(x.id, y.id)
-      where x.workspace_id = ${reviewItems.workspaceId}
-        and x.member_id = (select ra.member_id from ${identities} ra
-          where ra.workspace_id = ${reviewItems.workspaceId} and ra.id = ${reviewItems.aIdentityId}))`;
-  // The accounts first, then an id list per side: `a in (subquery) or b in
-  // (subquery)` cannot become two index probes, so it would read every review
-  // item in the workspace under the exclusive lock. With the ids bound, each
-  // side is a probe on `review_items_pair_key` or `review_items_b_identity_idx`.
-  const accountIds: string[] = [];
-  for (const slice of chunk([...new Set(members)])) {
-    const found = await tx
-      .select({ id: identities.id })
-      .from(identities)
-      .where(inSet(identities.memberId, slice, 'uuid'));
-    for (const r of found) accountIds.push(r.id);
-  }
-  for (const slice of chunk(accountIds)) {
-    const rows = await tx
-      .update(reviewItems)
-      .set({ status: 'open', skippedAtScore: null, updatedAt: now })
+  // A previous split can already have left a linked item across members.
+  // Use the pre-undo snapshot to exclude those, including pairs between two
+  // independent splits in one batch. Each pair has exactly one A endpoint.
+  if (!pairs.length) return;
+  for (const slice of chunk([...splitBefore.keys()])) {
+    const candidates = await tx
+      .select({ id: reviewItems.id, a: reviewItems.aIdentityId, b: reviewItems.bIdentityId })
+      .from(reviewItems)
       .where(
         and(
           eq(reviewItems.status, 'linked'),
-          or(
-            inSet(reviewItems.aIdentityId, slice, 'uuid'),
-            inSet(reviewItems.bIdentityId, slice, 'uuid'),
-          ),
+          inSet(reviewItems.aIdentityId, slice, 'uuid'),
           separated,
-          membersNotNegated,
         ),
-      )
-      .returning({
-        id: reviewItems.id,
-        a: reviewItems.aIdentityId,
-        b: reviewItems.bIdentityId,
-      });
-    for (const rowSlice of chunk(rows))
-      await tx.insert(auditEvents).values(
-        rowSlice.map((row) => ({
-          action: 'review.reopened',
-          actorType: by.type,
-          actorId: by.id ?? null,
-          subjects: { reviewItemId: row.id, a: row.a, b: row.b },
-          before: { status: 'linked' },
-          after: { status: 'open' },
-          reason: 'Merge undone with allow-relink',
-        })),
       );
+    const ids = candidates
+      .filter(({ a, b }) => splitBefore.get(a) === splitBefore.get(b))
+      .map(({ id }) => id);
+    for (const batch of chunk(ids)) {
+      const rows = await tx
+        .update(reviewItems)
+        .set({ status: 'open', skippedAtScore: null, updatedAt: now })
+        .where(
+          and(eq(reviewItems.status, 'linked'), inArray(reviewItems.id, batch), membersNotNegated),
+        )
+        .returning({ id: reviewItems.id, a: reviewItems.aIdentityId, b: reviewItems.bIdentityId });
+      if (rows.length)
+        await tx.insert(auditEvents).values(
+          rows.map((row) => ({
+            action: 'review.reopened',
+            actorType: by.type,
+            actorId: by.id ?? null,
+            subjects: { reviewItemId: row.id, a: row.a, b: row.b },
+            before: { status: 'linked' },
+            after: { status: 'open' },
+            reason: 'Merge undone with allow-relink',
+          })),
+        );
+    }
   }
 }
 

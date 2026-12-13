@@ -236,6 +236,13 @@ it('keeps the range, source and scope in the URL, and reads them back on load', 
   await user.click(screen.getByRole('menuitemradio', { name: 'Community' }));
   await waitFor(() => expect(router.state.location.search).not.toHaveProperty('team'));
 });
+it('ignores a linked range longer than the API accepts', async () => {
+  mountAt('/activity?view=presence&from=2024-01-01&to=2026-01-01');
+  await screen.findByText('Quiet Grace');
+  expect(screen.getByRole('button', { name: 'Last 30 days' })).toBeVisible();
+  expect(reads.find((r) => r.pathname === '/v1/presence')?.searchParams.get('to')).toBe(today);
+});
+
 it('opens on the range, source and scope a link names', async () => {
   mountAt('/activity?view=presence&team=true&connection=s1&from=2026-09-01&to=2026-09-12');
   await screen.findByText('Quiet Grace');

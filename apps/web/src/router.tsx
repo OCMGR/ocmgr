@@ -644,7 +644,10 @@ const activityRoute = createRoute({
       ...(decimal(search.days) === 7 || decimal(search.days) === 90
         ? { days: decimal(search.days) as 7 | 90 }
         : {}),
-      ...(calendarDay(search.from) && calendarDay(search.to) && search.from <= search.to
+      ...(calendarDay(search.from) &&
+      calendarDay(search.to) &&
+      search.from <= search.to &&
+      Date.parse(search.to) - Date.parse(search.from) <= 365 * 86400000
         ? { from: search.from, to: search.to }
         : {}),
       ...(connection !== undefined ? { connection } : {}),

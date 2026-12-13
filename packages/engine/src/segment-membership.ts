@@ -1309,11 +1309,20 @@ export async function staleSegments(
   options: { olderThan?: Date; limit?: number } = {},
 ): Promise<string[]> {
   const cutoff = options.olderThan ?? (await segmentStaleCutoff(tx));
-  const limit = options.limit ?? 500;
+  return dueSegments(tx, cutoff, options.limit ?? 500);
+}
+
+async function dueSegments(
+  tx: TenantTx,
+  cutoff: Date | null,
+  limit: number | null,
+  segmentId?: string,
+): Promise<string[]> {
   const rows = (
     await tx.execute<{ id: string }>(sql`
       select s.id from ${segments} s
       where s.deleted_at is null
+        ${segmentId === undefined ? sql`` : sql`and s.id = ${segmentId}::uuid`}
         and (
           ((s.definition <> '{}'::jsonb or exists (select 1 from jsonb_array_elements(s.statuses) st where st ? 'filter'))
             and (s.evaluated_at is null or s.evaluated_at < ${cutoff}::timestamptz))
@@ -1342,8 +1351,11 @@ export async function staleSegments(
  * job sent from inside the transaction could start before the row it walks is
  * visible. The mark stays the durable half; this is only what makes it prompt.
  */
-export async function deferredSegments(tx: TenantTx, limit = 200): Promise<string[]> {
-  return staleSegments(tx, { olderThan: new Date(0), limit });
+export async function deferredSegments(tx: TenantTx, segmentId?: string): Promise<string[]> {
+  // A save only needs its own id. A team change invalidates the whole set:
+  // send all its ids (enqueueBatch chunks them), without the hourly sweep cap.
+  // A null cutoff admits no timed evaluations, only explicit deferrals.
+  return dueSegments(tx, null, segmentId === undefined ? null : 1, segmentId);
 }
 
 /**

@@ -116,6 +116,7 @@ export function Organisations() {
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
   const body = useRowLinks();
   const search = useSearch({ from: '/organisations' });
+  const teamSearch = search.team ? { team: true as const } : {};
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [sets, setSets] = useState(false);
@@ -480,6 +481,7 @@ export function Organisations() {
                                 void navigate({
                                   to: '/organisations/$key',
                                   params: { key: o.key ?? o.id },
+                                  search: teamSearch,
                                   hash: 'alias',
                                 }),
                             },
@@ -489,6 +491,7 @@ export function Organisations() {
                                 void navigate({
                                   to: '/organisations/$key',
                                   params: { key: o.key ?? o.id },
+                                  search: teamSearch,
                                   hash: 'exclude',
                                 }),
                             },
@@ -499,6 +502,7 @@ export function Organisations() {
                     <Link
                       to="/organisations/$key"
                       params={{ key: o.key ?? o.id }}
+                      search={teamSearch}
                       data-row-link
                       className="flex min-w-0 grow items-center gap-2.5 px-4 py-3 md:p-0"
                     >

@@ -14,7 +14,11 @@
 const NETWORK = /failed to fetch|fetch failed|networkerror|load failed/i;
 export const UI_NETWORK_ERROR = "Couldn't reach Datum. Check your connection and try again.";
 
-const KEEP_RULE_OFF = 'Until then, keep the rule switched off; it stays saved.';
+export function isNetworkError(error: unknown): boolean {
+  return error instanceof TypeError && NETWORK.test(error.message);
+}
+
+const KEEP_RULE_OFF = 'Until then, keep the rule switched off when you save it.';
 
 /** A sentence that only makes sense to a REST client or at a terminal. */
 const API_ONLY =
@@ -94,6 +98,6 @@ export function uiHint(hint: string | undefined): string | undefined {
 
 /** The text a toast or an inline error shows for a failed request. */
 export function uiErrorMessage(err: unknown, fallback = 'That did not go through.'): string {
-  if (err instanceof TypeError && NETWORK.test(err.message)) return UI_NETWORK_ERROR;
+  if (isNetworkError(err)) return UI_NETWORK_ERROR;
   return err instanceof Error ? uiErrorText(err.message) : fallback;
 }

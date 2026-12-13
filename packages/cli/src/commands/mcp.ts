@@ -69,8 +69,14 @@ export function registerMcp(program: Command): void {
           // Segments a save or a team-domain change deferred, walked by a worker now.
           createSegmentRefresh:
             ({ db, workspaceId, connectionString, pool }) =>
-            async () => {
-              await submitSegmentRefresh({ db, workspaceId, connectionString, ops: pool });
+            async (segmentId) => {
+              await submitSegmentRefresh({
+                db,
+                workspaceId,
+                connectionString,
+                ops: pool,
+                segmentId,
+              });
             },
           /*
            * The instance's Outpost, when it has one. An agent at a stdio MCP

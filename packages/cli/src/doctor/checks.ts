@@ -578,8 +578,8 @@ async function remappedLoopbackOrigin(
   env: NodeJS.ProcessEnv,
 ): Promise<string | null> {
   const url = new URL(base);
-  if (!isLoopbackHost(url.hostname)) return null;
-  const port = url.port === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(url.port);
+  if (url.protocol !== 'http:' || !isLoopbackHost(url.hostname)) return null;
+  const port = url.port === '' ? 80 : Number(url.port);
   if (port === servePort) return null;
   // Only a remap the operator declared: on the host, or with a mistyped port,
   // an unanswered loopback URL is a real failure, not a remap.
@@ -591,8 +591,11 @@ async function remappedLoopbackOrigin(
       { headers: { accept: 'application/json' }, redirect: 'manual' },
       5_000,
     );
-    const body = (await res.json().catch(() => null)) as { status?: unknown } | null;
-    return res.status === 200 && body?.status === 'ok' ? origin : null;
+    const body = (await res.json().catch(() => null)) as {
+      status?: unknown;
+      database?: unknown;
+    } | null;
+    return res.status === 200 && body?.status === 'ok' && body.database === 'ok' ? origin : null;
   } catch {
     return null;
   }
@@ -713,38 +716,44 @@ export async function agentAuthCheck(
 
   const root = base.replace(/\/+$/, '');
   try {
-    return await inspectAuthorizationServer(root, root);
-  } catch {
-    // Inside the container, a loopback URL on a remapped host port is not
-    // where the app listens. Ask the app itself; the identifiers stay `root`.
+    // Only an unreachable discovery endpoint can mean a remapped host port.
+    // Once the public port answers, report its own metadata and key errors.
+    const direct = await inspectAuthorizationServer(root, root);
+    if (direct !== null) return direct;
     const local = await remappedLoopbackOrigin(base, servePort, env);
     if (local !== null) {
-      const result = await inspectAuthorizationServer(root, local).catch(() => null);
+      const result = await inspectAuthorizationServer(root, local);
       if (result !== null)
         return result.status === 'ok'
           ? { ...result, detail: `${result.detail} (read at ${local}; ${remapHint(base)})` }
           : result;
     }
-    return failed(
-      'agent_auth',
-      `${root}/.well-known/oauth-authorization-server did not return valid authorization metadata or signing keys`,
-      'The same causes as the public_url check: DNS, the firewall, or TLS. An agent connector is only as reachable as the instance is.',
-      'agent-auth',
-    );
+  } catch {
+    // Malformed discovery documents and inaccessible signing keys fail below.
   }
+  return failed(
+    'agent_auth',
+    `${root}/.well-known/oauth-authorization-server did not return valid authorization metadata or signing keys`,
+    'The same causes as the public_url check: DNS, the firewall, or TLS. An agent connector is only as reachable as the instance is.',
+    'agent-auth',
+  );
 }
 
 /**
  * The metadata, issuer, `jwks_uri` and key questions, read from `fetchRoot` and
- * compared against `root`, the configured identity. Throws when nothing answers.
+ * compared against `root`, the configured identity. Returns null only if discovery did not answer.
  */
-async function inspectAuthorizationServer(root: string, fetchRoot: string): Promise<CheckResult> {
+async function inspectAuthorizationServer(
+  root: string,
+  fetchRoot: string,
+): Promise<CheckResult | null> {
   const metadataUrl = `${fetchRoot}/.well-known/oauth-authorization-server`;
   const response = await fetchWithTimeout(
     metadataUrl,
-    { headers: { accept: 'application/json' } },
+    { headers: { accept: 'application/json' }, redirect: 'manual' },
     10_000,
-  );
+  ).catch(() => null);
+  if (response === null) return null;
   if (!response.ok) {
     return failed(
       'agent_auth',

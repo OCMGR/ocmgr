@@ -29,6 +29,12 @@ describe('deploy/.env.example', () => {
       .filter((k): k is string => k !== undefined),
   );
 
+  it('passes the published app port to doctor even when it comes from the shell', () => {
+    const { app } = parse(read('deploy/docker-compose.yml')).services;
+    expect(app.environment.OCMGR_PORT).toMatch(/^\$\{OCMGR_PORT:-3000\}$/);
+    expect(app.ports[0]).toContain(`:${app.environment.OCMGR_PORT}:3000`);
+  });
+
   it('documents every variable doctor validates', () => {
     const missing = ENV_KEYS.filter((k) => !documented.has(k));
     expect(missing, 'add these to deploy/.env.example').toEqual([]);

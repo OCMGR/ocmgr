@@ -42,6 +42,7 @@ interface Seeded {
   a: string;
   b: string;
   b2: string;
+  siblingLink: string;
   /** The item a person decides: A–B. */
   decided: string;
   /** The item the merge closes only because B′ is already B's: A–B′. */
@@ -64,7 +65,7 @@ describe.skipIf(databaseUrl() === null)('review items around an undone review me
       const a = (await seedIdentity(tx, connectionId)).id;
       const b = (await seedIdentity(tx, connectionId)).id;
       const b2 = (await seedIdentity(tx, connectionId)).id;
-      await linkPair(tx, b, b2);
+      const siblingLink = await linkPair(tx, b, b2);
       const item = async (x: string, y: string) => {
         const [p, q] = x < y ? [x, y] : [y, x];
         const [row] = await tx
@@ -80,7 +81,15 @@ describe.skipIf(databaseUrl() === null)('review items around an undone review me
           .returning({ id: schema.reviewItems.id });
         return row?.id as string;
       };
-      return { ws, a, b, b2, decided: await item(a, b), sibling: await item(a, b2) };
+      return {
+        ws,
+        a,
+        b,
+        b2,
+        siblingLink: siblingLink.linkId,
+        decided: await item(a, b),
+        sibling: await item(a, b2),
+      };
     });
   }
 
@@ -166,42 +175,43 @@ describe.skipIf(databaseUrl() === null)('review items around an undone review me
     expect(await statuses(s)).toEqual({ decided: 'open', sibling: 'open' });
   });
 
-  it('leaves a sibling linked when somebody has said its pair is not the same', async () => {
+  it('does not reopen a linked item already separated before this undo', async () => {
     const s = await seed();
     const linkId = await mergeThroughReview(s);
     await t.db.tenant(s.ws, async (tx) => {
-      await unlink(tx, linkId, { by: userActor, reason: 'test' });
+      await unlink(tx, s.siblingLink, { by: userActor, reason: 'previous split' });
       expect(await memberOf(tx, s.a)).not.toBe(await memberOf(tx, s.b2));
-      const [p, q] = s.a < s.b2 ? [s.a, s.b2] : [s.b2, s.a];
-      await tx.insert(schema.negativeAssertions).values({
-        aIdentityId: p,
-        bIdentityId: q,
-        authorType: 'user',
-        groupId: randomUUID(),
-      });
-      await reopenSeparatedReviews(tx, [{ a: s.a, b: s.b }], userActor, [
-        await memberOf(tx, s.a),
-        await memberOf(tx, s.b),
-      ]);
+      await unmergeLink(tx, linkId, { by: userActor, allowRelink: true });
     });
     expect(await statuses(s)).toEqual({ decided: 'open', sibling: 'linked' });
   });
 
-  it('leaves a sibling linked when its members are held apart by another pair', async () => {
-    const s = await seed();
-    const linkId = await mergeThroughReview(s);
-    // "Undo this merge": A–B is asserted not the same, and A–B′ stays linked.
-    await t.db.tenant(s.ws, (tx) =>
-      unmergeLink(tx, linkId, { by: userActor, reason: 'two people' }),
-    );
-    expect(await statuses(s)).toEqual({ decided: 'rejected', sibling: 'linked' });
-    // A later allow-relink undo touching A's member must not reopen A–B′: answering
-    // it "same" would put A with B, which the standing assertion forbids.
-    await t.db.tenant(s.ws, async (tx) => {
-      await reopenSeparatedReviews(tx, [], userActor, [await memberOf(tx, s.a)]);
-    });
-    expect(await statuses(s)).toEqual({ decided: 'rejected', sibling: 'linked' });
-  });
+  it.each(['b', 'b2'] as const)(
+    'keeps both items closed when A and %s are held apart',
+    async (other) => {
+      const s = await seed();
+      const linkId = await mergeThroughReview(s);
+      await t.db.tenant(s.ws, async (tx) => {
+        const original = await memberOf(tx, s.a);
+        await unlink(tx, linkId, { by: userActor, reason: 'test' });
+        expect(await memberOf(tx, s.a)).not.toBe(await memberOf(tx, s.b2));
+        const [p, q] = s.a < s[other] ? [s.a, s[other]] : [s[other], s.a];
+        await tx.insert(schema.negativeAssertions).values({
+          aIdentityId: p,
+          bIdentityId: q,
+          authorType: 'user',
+          groupId: randomUUID(),
+        });
+        await reopenSeparatedReviews(
+          tx,
+          [{ a: s.a, b: s.b }],
+          userActor,
+          new Map([s.a, s.b, s.b2].map((id) => [id, original])),
+        );
+      });
+      expect(await statuses(s)).toEqual({ decided: 'accepted', sibling: 'linked' });
+    },
+  );
 
   it('moves the item to rejected when the undo records "not the same"', async () => {
     const s = await seed();

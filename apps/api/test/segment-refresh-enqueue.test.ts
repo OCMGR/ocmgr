@@ -17,8 +17,8 @@ describe.skipIf(databaseUrl() === null)('deferred segment walks are queued', () 
   let h: ApiHarness;
   /** What another transaction could see when the serving process was asked. */
   const seen: string[][] = [];
-  const enqueueSegmentRefresh = vi.fn(async (workspaceId: string) => {
-    seen.push(await h.t.db.tenant(workspaceId, (tx) => deferredSegments(tx)));
+  const enqueueSegmentRefresh = vi.fn(async (workspaceId: string, segmentId?: string) => {
+    seen.push(await h.t.db.tenant(workspaceId, (tx) => deferredSegments(tx, segmentId)));
   });
 
   beforeAll(async () => {
@@ -48,8 +48,8 @@ describe.skipIf(databaseUrl() === null)('deferred segment walks are queued', () 
     const segment = (await created.json()) as { id: string; evaluatedAt?: string };
     // Deferred rather than walked inline: no completed evaluation yet.
     expect(segment.evaluatedAt).toBeUndefined();
-    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId);
-    expect(seen.at(-1)).toContain(segment.id);
+    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId, segment.id);
+    expect(seen.at(-1)).toEqual([segment.id]);
 
     enqueueSegmentRefresh.mockClear();
     const updated = await h.request(`/v1/segments/${segment.id}`, {
@@ -57,8 +57,8 @@ describe.skipIf(databaseUrl() === null)('deferred segment walks are queued', () 
       body: JSON.stringify({ filter: filter('speaker') }),
     });
     expect(updated.status).toBe(200);
-    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId);
-    expect(seen.at(-1)).toContain(segment.id);
+    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId, segment.id);
+    expect(seen.at(-1)).toEqual([segment.id]);
   });
 
   it('asks for the walk after a team-domain change marks every filter segment', async () => {
@@ -104,7 +104,10 @@ describe.skipIf(databaseUrl() === null)('deferred segment walks are queued', () 
       result: { structuredContent: { id: string }; isError?: boolean };
     };
     expect(body.result.isError).not.toBe(true);
-    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(h.workspaceId);
-    expect(seen.at(-1)).toContain(body.result.structuredContent.id);
+    expect(enqueueSegmentRefresh).toHaveBeenCalledWith(
+      h.workspaceId,
+      body.result.structuredContent.id,
+    );
+    expect(seen.at(-1)).toEqual([body.result.structuredContent.id]);
   });
 });

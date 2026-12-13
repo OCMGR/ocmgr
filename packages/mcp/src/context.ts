@@ -220,7 +220,7 @@ export interface ToolContext extends ApiKeyCapabilities {
    * commits. Injected for `enqueueInbound`'s reason; absent, or with no live
    * worker, the segments stay marked and the sweep walks them.
    */
-  enqueueSegmentRefresh?(): Promise<void>;
+  enqueueSegmentRefresh?(segmentId?: string): Promise<void>;
   workspaceId: string;
   /** Who the writes are attributed to; `{type: 'api', id: <client>}` over MCP. */
   actor: Actor;
@@ -325,7 +325,7 @@ export interface DirectContextOptions extends ApiKeyCapabilities {
   enqueueInbound?(id: string): Promise<void>;
   enqueueBackfill?(input: BackfillRequest): Promise<BackfillSubmission>;
   enqueueLinkIcons?(): Promise<void>;
-  enqueueSegmentRefresh?(): Promise<void>;
+  enqueueSegmentRefresh?(segmentId?: string): Promise<void>;
   db: TenantDb;
   workspaceId: string;
   writeEnabled?: boolean;
