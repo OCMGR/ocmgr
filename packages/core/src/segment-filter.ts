@@ -187,7 +187,13 @@ export const ActivityWhere = z
       .boolean()
       .optional()
       .describe(
-        'Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it.',
+        'Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false.',
+      ),
+    is_post_or_reply: z
+      .boolean()
+      .optional()
+      .describe(
+        'Only authored posts or replies, including messages, questions and comments. Use true with activity.first_at for the first contribution counted on Home and in Activity. False selects all other events.',
       ),
   })
   .optional();

@@ -42,13 +42,13 @@ describe('Home digest', () => {
           field: 'activity.first_at',
           op: 'after',
           value: '2026-10-12T00:00:00Z',
-          where: { initiated_by_member: true },
+          where: { is_post_or_reply: true },
         },
         {
           field: 'activity.first_at',
           op: 'before',
           value: '2026-10-19T00:00:00Z',
-          where: { initiated_by_member: true },
+          where: { is_post_or_reply: true },
         },
       ],
     });

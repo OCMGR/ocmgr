@@ -16,7 +16,7 @@ import { type SQL, sql } from 'drizzle-orm';
  *   reactivated people filters on `is_contribution` rather than on a list.
  *
  * A *first* contribution — who is new — is narrower: the earliest row
- * `initiatedByMemberSql` (`PASSIVE_EVENT_TYPES`, in activity-types.ts) admits,
+ * `postOrReplySql` (`POST_OR_REPLY_TYPES`, in activity-types.ts) admits,
  * so a like, reaction, star or fork never makes somebody new. Reactions still
  * make somebody active here, so the digest's returning members are active
  * minus new, which keeps "new + returning = active".

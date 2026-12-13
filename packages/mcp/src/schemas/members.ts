@@ -429,7 +429,7 @@ const ActivityReadInput = z.strictObject({
         .boolean()
         .optional()
         .describe(
-          'First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.',
+          'First observed contribution across the member’s current identities: an authored post or reply, including a message, question or comment (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.',
         ),
       source: sourceKind.optional().describe('Only events from this source.'),
       type: z

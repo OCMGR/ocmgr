@@ -167,7 +167,7 @@ it('expands a run with the keyboard and opens tab and action explanations on hov
   );
   await user.hover(screen.getByRole('button', { name: 'First contributions 2' }));
   expect(
-    await screen.findByText('Someone outside the team contributing for the first time.'),
+    await screen.findByText('Someone outside the team posting or replying for the first time.'),
   ).toBeVisible();
   await user.unhover(screen.getByRole('button', { name: 'First contributions 2' }));
   const mark = screen.getAllByRole('button', { name: 'Mark handled' })[0] as HTMLElement;

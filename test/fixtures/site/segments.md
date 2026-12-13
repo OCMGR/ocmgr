@@ -67,7 +67,8 @@ optionally.
 | `channel` | where it happened: a Slack channel, a Discourse category, a repository. `#support` and `support` are one channel |
 | `within_last_days` | a trailing window, against `now()` |
 | `is_contribution` | `true` excludes membership and account lifecycle events; reactions count, as Home's active members do. `false` selects only those excluded events. |
-| `initiated_by_member` | `true` keeps only events the member started, as Activity's "Started by the member" does: no reactions, votes, stars, forks or membership and account events. `false` selects only those. Use `activity.first_at` with this flag and `after`/`before` bounds for a closed first-contribution cohort — the people Home's first-time contributors and Activity's First contributions count. |
+| `initiated_by_member` | `true` keeps only events the member started, as Activity's "Started by the member" does: no reactions, votes, stars, forks or membership and account events. `false` selects only those. |
+| `is_post_or_reply` | `true` keeps authored posts and replies, including messages, questions and comments. `false` selects other events. Use `activity.first_at` with this flag and `after`/`before` bounds for a closed first-contribution cohort — the people Home's first-time contributors and Activity's First contributions count. |
 | `needs_reply` | a question from a place, older than the workspace's reply window, that is the root of its conversation and has no later reply contribution. Passive events (reactions, votes, joins, account changes) and Discord's opening records do not count as replies |
 
 ```json

@@ -1,7 +1,7 @@
 import { type TenantTx, withStatementTimeout } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { initiatedByMemberSql } from './activity-types.js';
+import { postOrReplySql } from './activity-types.js';
 import { digestEarlierContributionSql, digestKpiSql } from './digest-kpi-sql.js';
 import { type Digest, DigestInput, type NeedsYouItem } from './digest-schema.js';
 import { maskEmailsIn } from './email-masking.js';
@@ -329,7 +329,7 @@ async function digestNewcomers(tx: TenantTx, period: Digest['period']): Promise<
     sql`${period.start}::timestamptz`,
   );
   // Start with people whose post or reply (never a reaction, star or fork:
-  // initiatedByMemberSql, as Activity's First contributions) is in the period;
+  // postOrReplySql, as Activity's First contributions) is in the period;
   // old current accounts supply a witness.
   const { rows } = await tx.execute<{
     count: number;
@@ -341,7 +341,7 @@ async function digestNewcomers(tx: TenantTx, period: Digest['period']): Promise<
     with community as materialized (
       select m.id from members m where m.status='active' and not ${isOutsideCommunitySetSql(settings, sql`m.id`)}
     ), period_activity as materialized (
-      select a.identity_id from activity_events a where ${initiatedByMemberSql(sql`a.type`)}
+      select a.identity_id from activity_events a where ${postOrReplySql(sql`a.type`)}
         and a.occurred_at >= ${period.start}::timestamptz and a.occurred_at < ${period.end}::timestamptz
     ), candidates as materialized (
       select distinct i.member_id from period_activity a join identities i on i.id=a.identity_id

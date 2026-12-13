@@ -47,6 +47,7 @@ it.each([
 it('keeps contribution qualifiers visible in a first-activity filter', () => {
   expect(describeWhere({ is_contribution: true })).toBe(' (contributions only)');
   expect(describeWhere({ is_contribution: false })).toBe(' (membership and account events only)');
+  expect(describeWhere({ is_post_or_reply: true })).toBe(' (posts and replies only)');
   expect(describeWhere({ initiated_by_member: true })).toBe(' (started by the member)');
   expect(describeWhere({ initiated_by_member: false })).toBe(
     ' (reactions, votes and account events only)',

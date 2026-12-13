@@ -156,16 +156,43 @@ export const VOCABULARY_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The same initiated-by-member rule for activity reads and member filters.
- *
- * It is also what a *first contribution* is: Activity's First contributions,
- * Home's first-time contributors and New members KPI, and the
- * `activity.first_at` segment field with `where.initiated_by_member` all take
- * the earliest row this admits. A like, a reaction, a star or a fork never
- * makes somebody new; their first post or reply does. Being *active* is the
- * wider analytics test (`isContributionSql`), which admits reactions, so a
- * member who has only reacted is active and returning, never new.
+ * First contributions require an authored post or reply. The broader feed
+ * filter also admits purchases, event attendance and arbitrary custom events.
+ * Keep unknown types out of the first-post cohort until classified here.
  */
+export const POST_OR_REPLY_TYPES: ReadonlySet<string> = new Set([
+  ...QUESTION_EVENT_TYPES,
+  'issue_opened',
+  'created_issue',
+  'post',
+  'post_created',
+  'created_post',
+  'article',
+  'comment',
+  'comment_created',
+  'reply',
+  'reply_created',
+  'replied',
+  'thread_reply',
+  'answer',
+  'vanilla.comment.created',
+  'bettermode.reply.published',
+  'gainsight-cc.idea.created',
+  'gainsight-cc.article.created',
+  'gainsight-cc.productUpdate.created',
+  'gainsight-cc.reply.created',
+  'gainsight-cc.answer.created',
+  'gradual.forum_comment_created',
+]);
+
+export function postOrReplySql(type: SQL): SQL {
+  return sql`${type} in (${sql.join(
+    [...POST_OR_REPLY_TYPES].map((t) => sql`${t}`),
+    sql`, `,
+  )})`;
+}
+
+/** The same initiated-by-member rule for activity reads and member filters. */
 export function initiatedByMemberSql(type: SQL = sql`a.type`): SQL {
   return sql`${type} not in (${sql.join(
     [...PASSIVE_EVENT_TYPES].sort().map((t) => sql`${t}`),

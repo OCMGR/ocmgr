@@ -12,7 +12,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { tagActivity } from '../src/activity-tags.js';
-import { PASSIVE_EVENT_TYPES } from '../src/activity-types.js';
+import { POST_OR_REPLY_TYPES } from '../src/activity-types.js';
 import { runQuery } from '../src/analytics.js';
 import { DigestOutput, type DigestRuntime, digestPeriods, getDigest } from '../src/digest.js';
 import { digestKpiSql } from '../src/digest-kpi-sql.js';
@@ -34,9 +34,8 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 // Full-history oracle retained to detect drift from the analytics view definitions.
-// Active is is_contribution; new is a first *initiated* contribution (no
-// reactions, stars or forks: PASSIVE_EVENT_TYPES) inside the period.
-const PASSIVE_SQL = [...PASSIVE_EVENT_TYPES].map((type) => `'${type}'`).join(',');
+// Active uses is_contribution. New requires a first post or reply in the period.
+const POST_SQL = [...POST_OR_REPLY_TYPES].map((type) => `'${type}'`).join(',');
 const LEGACY_KPI_SQL = `with bounds as (
     select 'current' as period, $1::timestamptz as lo, $2::timestamptz as hi
     union all select 'previous', $3::timestamptz, $1::timestamptz
@@ -44,7 +43,7 @@ const LEGACY_KPI_SQL = `with bounds as (
     select activity_id, member_id, occurred_at, thread_id, type, is_team, is_contribution from analytics.activity
   ), firsts as (
     select member_id, min(occurred_at) as first_at from act
-    where not is_team and type not in (${PASSIVE_SQL}) group by member_id
+    where not is_team and type in (${POST_SQL}) group by member_id
   ), recent as (
     select activity_id, member_id, occurred_at, thread_id from act
     where not is_team and is_contribution and occurred_at >= $3::timestamptz and occurred_at < $2::timestamptz
@@ -275,13 +274,13 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
               field: 'activity.first_at',
               op: 'after',
               value: digest.period.start,
-              where: { initiated_by_member: true },
+              where: { is_post_or_reply: true },
             },
             {
               field: 'activity.first_at',
               op: 'before',
               value: digest.period.end,
-              where: { initiated_by_member: true },
+              where: { is_post_or_reply: true },
             },
           ],
         },
@@ -299,7 +298,7 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       const connection = await seedConnection(tx);
       const people = {
         likedThenPosted: await seedIdentity(tx, connection),
-        onlyReacted: await seedIdentity(tx, connection),
+        activeWithoutPosting: await seedIdentity(tx, connection),
         posted: await seedIdentity(tx, connection),
         joinedThenPosted: await seedIdentity(tx, connection),
         postedBefore: await seedIdentity(tx, connection),
@@ -308,10 +307,13 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       await tagMember(tx, { memberId: people.staff.memberId, tag: 'team' });
       // The digest's week for `now` is 12–19 October; the previous one 5–12.
       const rows: [keyof typeof people, string, string][] = [
+        ['likedThenPosted', 'opened_email', '2026-10-05T01:00:00Z'],
+        ['activeWithoutPosting', 'event_attended', '2026-10-14T01:00:00Z'],
+        ['activeWithoutPosting', 'made_purchase', '2026-10-15T01:00:00Z'],
         ['likedThenPosted', 'like', '2026-10-06T00:00:00Z'],
         ['likedThenPosted', 'message', '2026-10-13T00:00:00Z'],
-        ['onlyReacted', 'reaction', '2026-10-14T00:00:00Z'],
-        ['posted', 'message', '2026-10-15T00:00:00Z'],
+        ['activeWithoutPosting', 'reaction', '2026-10-14T00:00:00Z'],
+        ['posted', 'bettermode.reply.published', '2026-10-15T00:00:00Z'],
         ['joinedThenPosted', 'membership', '2026-10-07T00:00:00Z'],
         ['joinedThenPosted', 'message', '2026-10-16T00:00:00Z'],
         ['postedBefore', 'message', '2026-10-08T00:00:00Z'],
@@ -352,13 +354,13 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
                 field: 'activity.first_at',
                 op: 'after',
                 value: window.start,
-                where: { initiated_by_member: true },
+                where: { is_post_or_reply: true },
               },
               {
                 field: 'activity.first_at',
                 op: 'before',
                 value: window.end,
-                where: { initiated_by_member: true },
+                where: { is_post_or_reply: true },
               },
             ],
           },
@@ -368,7 +370,7 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
       expect(members.total).toBe(expected);
     }
     // A like is not a first contribution: the post on 13 October after the
-    // like on 6 October is new this week, and a member who has only reacted is
+    // like on 6 October is new this week, and a member who never posts is
     // never new. Last week's one newcomer is the post on 8 October.
     expect(card).toMatchObject({ count: 3 });
     expect(digest.kpis?.new_members).toEqual({ value: 3, previous: 1 });

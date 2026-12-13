@@ -486,7 +486,7 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
           detail={`${grouped(item.at_known_organisations)} at organizations already here${item.top_organisation && item.top_organisation.count >= 2 ? ` · ${item.top_organisation.count} from ${item.top_organisation.name}` : ''}`}
           action={
             <Tooltip
-              content="Opens Members filtered to people whose first contribution (not a like or reaction) is in this period."
+              content="Opens Members filtered to people whose first post or reply is in this period."
               docsHref={docsUrl('reports/home', 'how-the-community-did')}
             >
               <Link
@@ -498,13 +498,13 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
                         field: 'activity.first_at',
                         op: 'after',
                         value: digest.period.start,
-                        where: { initiated_by_member: true },
+                        where: { is_post_or_reply: true },
                       },
                       {
                         field: 'activity.first_at',
                         op: 'before',
                         value: digest.period.end,
-                        where: { initiated_by_member: true },
+                        where: { is_post_or_reply: true },
                       },
                     ],
                   }),
@@ -708,12 +708,12 @@ const metrics = [
   [
     'new_members',
     'New members',
-    'People whose first post, reply or other contribution was in this period. A like or reaction doesn’t make someone new.',
+    'People whose first post or reply was in this period. This includes messages, questions and comments.',
   ],
   [
     'returning_members',
     'Returning members',
-    'Active this period and not new: they contributed before it, or have only reacted so far. New + returning = active.',
+    'Active this period and not new. This includes people who have been active without posting. New + returning = active.',
   ],
   [
     'contributions',

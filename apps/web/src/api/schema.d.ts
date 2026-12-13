@@ -12578,8 +12578,10 @@ export interface operations {
                       needs_reply?: boolean;
                       /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
-                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. */
                       initiated_by_member?: boolean;
+                      /** @description Only authored posts or replies, including messages, questions and comments. Use true with activity.first_at for the first contribution counted on Home and in Activity. False selects all other events. */
+                      is_post_or_reply?: boolean;
                     };
                   }[];
                 };
@@ -12661,8 +12663,10 @@ export interface operations {
                       needs_reply?: boolean;
                       /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
-                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. */
                       initiated_by_member?: boolean;
+                      /** @description Only authored posts or replies, including messages, questions and comments. Use true with activity.first_at for the first contribution counted on Home and in Activity. False selects all other events. */
+                      is_post_or_reply?: boolean;
                     };
                   }[];
                 };
@@ -12744,8 +12748,10 @@ export interface operations {
                       needs_reply?: boolean;
                       /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
-                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. */
                       initiated_by_member?: boolean;
+                      /** @description Only authored posts or replies, including messages, questions and comments. Use true with activity.first_at for the first contribution counted on Home and in Activity. False selects all other events. */
+                      is_post_or_reply?: boolean;
                     };
                   }[];
                 };
@@ -15034,7 +15040,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution across the member’s current identities: an authored post or reply, including a message, question or comment (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -15244,7 +15250,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution across the member’s current identities: an authored post or reply, including a message, question or comment (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -15523,7 +15529,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution across the member’s current identities: an authored post or reply, including a message, question or comment (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -18194,7 +18200,7 @@ export interface operations {
         };
         content: {
           'application/json': {
-            /** @description JSON Schema for the optional where on activity conditions, including source, types, channel, within_last_days, is_contribution, initiated_by_member and needs_reply. */
+            /** @description JSON Schema for the optional where on activity conditions, including source, types, channel, within_last_days, is_contribution, initiated_by_member, is_post_or_reply and needs_reply. */
             activityWhere: {
               [key: string]: unknown;
             };
@@ -20834,7 +20840,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution across the member’s current identities: an authored post or reply, including a message, question or comment (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:

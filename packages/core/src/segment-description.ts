@@ -134,6 +134,8 @@ export function describeWhere(where: ActivityWhere | undefined): string {
   if (where.needs_reply === true) parts.push('needing a reply');
   if (where.is_contribution !== undefined)
     parts.push(where.is_contribution ? 'contributions only' : 'membership and account events only');
+  if (where.is_post_or_reply !== undefined)
+    parts.push(where.is_post_or_reply ? 'posts and replies only' : 'excluding posts and replies');
   if (where.initiated_by_member !== undefined)
     parts.push(
       where.initiated_by_member

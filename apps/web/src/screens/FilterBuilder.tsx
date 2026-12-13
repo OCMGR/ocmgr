@@ -1211,8 +1211,7 @@ function Where({
       </label>
       {/*
        * Activity's "Started by the member": no reactions, stars, forks or
-       * account events. With `activity.first_at` it is a first contribution,
-       * which is how Home's See newcomers link opens Members.
+       * account events. The narrower filter below matches Home's newcomers.
        */}
       <label className="inline-flex items-center gap-1.5 text-fine text-muted">
         <input
@@ -1221,6 +1220,14 @@ function Where({
           onChange={(e) => set({ initiated_by_member: e.target.checked ? true : undefined })}
         />
         started by the member
+      </label>
+      <label className="inline-flex items-center gap-1.5 text-fine text-muted">
+        <input
+          type="checkbox"
+          checked={w.is_post_or_reply === true}
+          onChange={(e) => set({ is_post_or_reply: e.target.checked ? true : undefined })}
+        />
+        posts and replies only
       </label>
     </div>
   );

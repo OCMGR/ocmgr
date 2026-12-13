@@ -641,6 +641,7 @@ describe('the filter builder', () => {
         },
       });
     });
+    await user.click(screen.getByRole('checkbox', { name: 'posts and replies only' }));
     await user.click(screen.getByRole('checkbox', { name: 'started by the member' }));
     await waitFor(() => {
       const last = requestsTo('/v1/segments/preview').at(-1);
@@ -648,7 +649,12 @@ describe('the filter builder', () => {
         filter: {
           all: [
             {
-              where: { within_last_days: 30, is_contribution: true, initiated_by_member: true },
+              where: {
+                within_last_days: 30,
+                is_contribution: true,
+                is_post_or_reply: true,
+                initiated_by_member: true,
+              },
             },
           ],
         },

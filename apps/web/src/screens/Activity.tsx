@@ -162,7 +162,7 @@ const VIEWS = [
 type View = (typeof VIEWS)[number][0];
 const VIEW_HELP = {
   reply: 'A question from outside the team, unanswered past your reply window.',
-  first: 'Someone outside the team contributing for the first time.',
+  first: 'Someone outside the team posting or replying for the first time.',
   threads: 'Threads with the most replies and people in the range shown, team left out.',
   presence:
     'Who was seen in your sources, even without posting. Only days a source reported count.',
