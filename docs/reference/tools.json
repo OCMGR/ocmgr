@@ -645,7 +645,7 @@
   {
     "name": "list_resolutions",
     "title": "list resolutions",
-    "description": "Read per-call disclosure audit by server, member or time, newest first. Returns member IDs and field names, never values. Pass nextCursor for the next page.",
+    "description": "Read per-call disclosure audit by server, member or time, newest first. Returns member IDs and field names, never values. Viewers see only their own. Pass nextCursor for the next page.",
     "group": "gateway",
     "write": false,
     "scope": "read",

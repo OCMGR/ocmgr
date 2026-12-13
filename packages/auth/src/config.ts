@@ -581,6 +581,14 @@ export function createAuth(options: CreateAuthOptions) {
   const ssoWorkspace = defineRequestState<string | null>(() => null);
   const fetchOidc = oidcTransport(options.ssoTestTrustedOrigin);
 
+  /** Better Auth reads these paths' workspace from the body or the active one, never the query. */
+  const BODY_ONLY_ORGANIZATION_PATHS = [
+    '/organization/invite-member',
+    '/organization/remove-member',
+    '/organization/update-member-role',
+    '/organization/update',
+    '/organization/has-permission',
+  ];
   async function guardOrganization(ctx: GenericEndpointContext) {
     if (
       !ctx.path.startsWith('/organization/') ||
@@ -590,7 +598,22 @@ export function createAuth(options: CreateAuthOptions) {
     const human = await getSessionFromCtx(ctx);
     if (!human) return;
     const active = human.session.activeOrganizationId;
-    let target = ctx.body?.organizationId ?? ctx.query?.organizationId ?? active;
+    // Match Better Auth's own precedence, or a viewer reaches the directory
+    // through a spelling the plugin reads differently. It treats an empty id as
+    // absent (`||`, so the active workspace), and its membership and
+    // invitation writes read the body only.
+    const named: unknown = BODY_ONLY_ORGANIZATION_PATHS.includes(ctx.path)
+      ? ctx.body?.organizationId
+      : ctx.body?.organizationId || ctx.query?.organizationId;
+    // Postgres reads a uuid in any case, without hyphens or in braces. Accept
+    // only the canonical form, so a check below cannot compare one spelling
+    // while the plugin queries another.
+    if (named !== undefined && named !== null && named !== '') {
+      if (typeof named !== 'string' || !isWorkspaceId(named.toLowerCase()))
+        throw new APIError('BAD_REQUEST', { message: 'Unknown workspace id.' });
+    }
+    let target: unknown = (named || active || undefined) as unknown;
+    if (typeof target === 'string') target = target.toLowerCase();
     // Use Better Auth's lookup precedence. Invitation cancellation names the
     // invitation directly, and list-invitations only supports the workspace ID.
     if (
@@ -664,11 +687,16 @@ export function createAuth(options: CreateAuthOptions) {
       if (
         member.id === target &&
         member.role === 'viewer' &&
-        [
+        ([
           '/organization/list-members',
           '/organization/get-full-organization',
           '/organization/list-invitations',
-        ].includes(ctx.path)
+        ].includes(ctx.path) ||
+          // Another person's role, by their user id: viewers read only their own.
+          (ctx.path === '/organization/get-active-member-role' &&
+            typeof ctx.query?.userId === 'string' &&
+            ctx.query.userId !== '' &&
+            ctx.query.userId.toLowerCase() !== human.user.id.toLowerCase()))
       )
         throw new APIError('FORBIDDEN', {
           message: 'Viewers cannot list workspace members or invitations.',

@@ -484,17 +484,32 @@ export async function previewResolution(tx: TenantTx, input: z.infer<typeof Gate
   }
   return preview;
 }
-/** Audit shape: subjects {serverId, memberIds}; after {members:[{memberId,fields}], tool, surface}. */
-export async function listResolutions(tx: TenantTx, input: z.input<typeof ResolutionPageInput>) {
+/**
+ * Audit shape: subjects {serverId, memberIds}; after {members:[{memberId,fields}], tool, surface}.
+ *
+ * A viewer (`viewer`, from `historyActor`) reads only their own resolutions, as
+ * `listAudit` leaves out other people's `member.fields_resolved` rows: viewers
+ * share the demo workspace with strangers.
+ */
+export async function listResolutions(
+  tx: TenantTx,
+  input: z.input<typeof ResolutionPageInput>,
+  viewer?: Actor,
+) {
   const page = ResolutionPageInput.parse(input);
   const a = schema.auditEvents;
+  const own = viewer
+    ? viewer.id
+      ? and(eq(a.actorType, viewer.type), eq(a.actorId, viewer.id))
+      : sql`false`
+    : undefined;
   if (page.cursor) {
     // The cursor row supplies the position; a missing one would match nothing
     // and read as the end of the log.
     const [known] = await tx
       .select({ id: a.id })
       .from(a)
-      .where(and(eq(a.id, page.cursor), eq(a.action, 'member.fields_resolved')));
+      .where(and(eq(a.id, page.cursor), eq(a.action, 'member.fields_resolved'), own));
     if (!known) throw new RequestRefusedError('USAGE', 'Unknown resolution cursor.');
   }
   const rows = await tx
@@ -510,6 +525,7 @@ export async function listResolutions(tx: TenantTx, input: z.input<typeof Resolu
     .where(
       and(
         eq(a.action, 'member.fields_resolved'),
+        own,
         page.server ? sql`${a.subjects}->>'serverId' = ${page.server}` : undefined,
         page.member ? sql`${a.subjects}->'memberIds' ? ${page.member}` : undefined,
         page.since

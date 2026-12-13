@@ -472,4 +472,31 @@ describe.skipIf(databaseUrl() === null)('gateway resolution and administration',
       );
     });
   });
+  it('shows a viewer only their own resolutions', async () => {
+    const s = await fixture();
+    await t.db.tenant(s.ws, async (tx) => {
+      for (const actorId of ['admin', 'viewer-a'])
+        await tx.insert(schema.auditEvents).values({
+          action: 'member.fields_resolved',
+          actorType: 'user',
+          actorId,
+          subjects: { serverId: s.server.id, memberIds: [s.memberId] },
+          after: {
+            members: [{ memberId: s.memberId, fields: ['email'] }],
+            tool: actorId,
+            surface: 'mcp',
+          },
+        });
+      expect((await listResolutions(tx, {})).resolutions).toHaveLength(2);
+      const own = await listResolutions(tx, {}, { type: 'user', id: 'viewer-a' });
+      expect(own.resolutions.map((r) => r.actor)).toEqual([{ type: 'user', id: 'viewer-a' }]);
+      expect((await listResolutions(tx, {}, { type: 'user', id: 'viewer-b' })).resolutions).toEqual(
+        [],
+      );
+      const theirs = (await listResolutions(tx, {})).resolutions.find((r) => r.tool === 'admin');
+      await expect(
+        listResolutions(tx, { cursor: theirs?.id }, { type: 'user', id: 'viewer-a' }),
+      ).rejects.toMatchObject({ code: 'USAGE' });
+    });
+  });
 });

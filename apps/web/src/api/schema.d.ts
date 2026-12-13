@@ -1272,7 +1272,7 @@ export interface paths {
     };
     /**
      * list resolutions
-     * @description Read per-call disclosure audit by server, member or time, newest first. Returns member IDs and field names, never values. Pass nextCursor for the next page.
+     * @description Read per-call disclosure audit by server, member or time, newest first. Returns member IDs and field names, never values. Viewers see only their own. Pass nextCursor for the next page.
      *
      *     Needs the `read` scope. The same capability is `list_resolutions` over MCP and `ocmgr gateway resolutions` at a terminal.
      */
