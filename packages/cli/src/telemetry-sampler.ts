@@ -16,6 +16,14 @@ import { sql } from 'drizzle-orm';
 import { type CatalogSnapshot, readBarmanCatalog } from './barman-catalog.js';
 import type { s3Request } from './commands/backup-s3.js';
 import {
+  type ArchiveSuccessBaseline,
+  failuresSinceSuccess,
+  parseLsn,
+  projectedReplaySeconds,
+  walBytesSince,
+  walReplayRate,
+} from './restore-projection.js';
+import {
   BACKLOG_SCOPE_CAP,
   guardTelemetryQuery,
   OUTBOUND_BACKLOG_SQL,
@@ -92,6 +100,11 @@ export function createTelemetrySampler(
   const catalogUrl = env.OCMGR_BARMAN_CATALOG_URL;
   let storageSampledAt = Number.NEGATIVE_INFINITY;
   let archivePrevious: { failed: number; reset: number | null; start: number } | undefined;
+  let archiveBaseline: ArchiveSuccessBaseline | undefined;
+  // The newest DONE base's begin_xlog, refreshed with the catalog every fifteen minutes.
+  let restoreBase: CatalogSnapshot | undefined;
+  let restoreSampledAt = Number.NEGATIVE_INFINITY;
+  const replayRate = walReplayRate(env);
   let backlogSampledAt = Number.NEGATIVE_INFINITY;
   const removers: (() => void)[] = [];
   // Counts refresh at most once a minute; runnable ages have a separate, slower cadence.
@@ -104,6 +117,11 @@ export function createTelemetrySampler(
     values.set(name, read);
   };
   const set = (name: MetricName, rows: Observation[]) => observe(name, () => rows);
+  // Restore/RPO samples must not stay reassuringly low if the sampler stalls.
+  const setStorageSample = (name: MetricName, rows: Observation[]) => {
+    const sampledAt = now();
+    observe(name, () => (now() - sampledAt < 2 * STORAGE_SAMPLE_INTERVAL_MS ? rows : []));
+  };
   const gauge = (name: MetricName, value: number) => set(name, [{ value }]);
   const attempt = async (kind: string, run: () => Promise<void>, optional = false) => {
     if (stopped) return;
@@ -125,6 +143,8 @@ export function createTelemetrySampler(
     if (dbGaugesEnabled && catalogUrl) {
       if (now() - baseBackupSampledAt >= BASE_BACKUP_SAMPLE_INTERVAL_MS) {
         baseBackupSampledAt = now();
+        const previous = restoreBase;
+        let refreshed: CatalogSnapshot | undefined;
         await attempt('baseBackup', async () => {
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(), 10_000);
@@ -142,11 +162,47 @@ export function createTelemetrySampler(
                 { value: Math.max(0, (wallNow() - endTime) / 1000) },
               ]);
             if (snapshot.newest !== undefined) newestBackup = snapshot.newest;
+            if (!snapshot.partial && snapshot.beginLsn !== undefined && snapshot.systemId)
+              refreshed = snapshot;
             if (snapshot.partial) partial.add('baseBackup');
           } finally {
             clearTimeout(timeout);
           }
         });
+        restoreBase = refreshed;
+        // Catalog and WAL refreshes run on independent clocks. Keep a fresh sample
+        // for the same base, and re-sample immediately when the base changes.
+        if (
+          restoreBase?.beginLsn !== previous?.beginLsn ||
+          restoreBase?.systemId !== previous?.systemId
+        )
+          restoreSampledAt = Number.NEGATIVE_INFINITY;
+      }
+      if (now() - restoreSampledAt >= STORAGE_SAMPLE_INTERVAL_MS) {
+        restoreSampledAt = now();
+        let bytes: number | undefined;
+        const base = restoreBase;
+        await attempt(
+          'restore',
+          async () => {
+            if (!base) return;
+            const { rows } = await statistics<{ lsn: string | null; system_id: string }>(
+              STATISTICS_SQL.walPosition,
+            );
+            const position = rows[0];
+            if (position && position.system_id === base.systemId)
+              bytes = walBytesSince(parseLsn(position.lsn), base.beginLsn);
+          },
+          true,
+        );
+        setStorageSample(
+          'datum.db.restore.wal_bytes',
+          bytes === undefined ? [] : [{ value: bytes }],
+        );
+        setStorageSample(
+          'datum.db.restore.replay_projected',
+          bytes === undefined ? [] : [{ value: projectedReplaySeconds(bytes, replayRate) }],
+        );
       }
       gauge(
         'datum.db.base_backup.failed',
@@ -333,10 +389,14 @@ export function createTelemetrySampler(
       await attempt(
         'archiver',
         async () => {
+          set('datum.db.archive_failures_since_success', []);
           const { rows } = await statistics<{
             enabled: boolean;
+            recovery: boolean;
             lag: number | null;
             failed: number;
+            archived_time: number | null;
+            failed_time: number | null;
             reset_time: number | null;
             start_time: number;
           }>(STATISTICS_SQL.archiver);
@@ -367,6 +427,23 @@ export function createTelemetrySampler(
               : [],
           );
           archivePrevious = current;
+          // The RPO signal beside archive_lag: failures since the archiver last succeeded.
+          const since = failuresSinceSuccess(
+            {
+              enabled: row.enabled && row.recovery === false,
+              failed: Number(row.failed),
+              archivedTime: row.archived_time == null ? null : Number(row.archived_time),
+              failedTime: row.failed_time == null ? null : Number(row.failed_time),
+              reset: row.reset_time == null ? null : Number(row.reset_time),
+              start: Number(row.start_time),
+            },
+            archiveBaseline,
+          );
+          archiveBaseline = since.baseline;
+          setStorageSample(
+            'datum.db.archive_failures_since_success',
+            since.value === undefined ? [] : [{ value: since.value }],
+          );
         },
         true,
       );
