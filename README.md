@@ -21,7 +21,7 @@ Track member and organization activity, create segments, workflows and reports.
 
 We run Datum on [Fly.io](https://ocmgr.com/docs/self-hosting/fly) and recommend it for self-hosting. You can also [run it locally with Docker Compose](https://ocmgr.com/docs/self-hosting/install).
 
-The core stack runs on **Node.js 22** (included in the image) and **PostgreSQL 17**. Slack alerts use the built-in worker. Outbound webhooks and queue notifications also need **Outpost, Redis and RabbitMQ**. [Check host requirements](https://ocmgr.com/docs/self-hosting/fly#what-your-host-needs).
+The core stack runs on **Node.js 22** (included in the image) and **PostgreSQL 17**. Slack alerts use the built-in worker. Outbound webhooks and queue notifications also need **Redis and RabbitMQ**. [Check host requirements](https://ocmgr.com/docs/self-hosting/fly#what-your-host-needs).
 
 ## Contribute
 
