@@ -41,7 +41,6 @@ import {
   contributedSinceSql,
   initiatedByMemberSql,
   PASSIVE_EVENT_TYPES,
-  postOrReplySql,
 } from './activity-types.js';
 import { assertPersonalSelectionAllowed } from './agent-privacy.js';
 import { boundPage } from './bound-cursor.js';
@@ -1093,7 +1092,7 @@ export async function needsReplySql(
 }
 
 /** First observed contribution across the member’s current accounts: the
- * earliest row `postOrReplySql` admits, so reactions, stars, forks and
+ * earliest row `initiatedByMemberSql` admits, so reactions, stars, forks and
  * account events never qualify. Home's first-time contributors and New members
  * count the same definition. */
 export async function firstContributionSql(
@@ -1108,14 +1107,14 @@ export async function firstContributionSql(
   // identities_member_idx + activity_events_identity_occurred_idx probe each current account.
   // Do not restrict history by the page's source, date, type or tags. Equal
   // timestamps use the event id to choose exactly one first contribution.
-  return sql`(${postOrReplySql(sql`a.type`)}
+  return sql`(${initiatedByMemberSql(sql`a.type`)}
     and not ${team}
     and not exists (
       select 1 from identities fi cross join lateral (
         select fa.id from activity_events fa
         where fa.workspace_id = fi.workspace_id and fa.identity_id = fi.id
           and (fa.occurred_at, fa.id) < (a.occurred_at, a.id)
-          and ${postOrReplySql(sql`fa.type`)} ${erased ? sql`and ${erased}` : sql``}
+          and ${initiatedByMemberSql(sql`fa.type`)} ${erased ? sql`and ${erased}` : sql``}
         limit 1
       ) earlier
       where fi.workspace_id = i.workspace_id and fi.member_id = i.member_id

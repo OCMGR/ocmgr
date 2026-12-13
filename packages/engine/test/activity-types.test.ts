@@ -2,7 +2,6 @@ import { IMPACT_WEIGHTS } from '@ocmgr/core';
 import { describe, expect, it } from 'vitest';
 import {
   PASSIVE_EVENT_TYPES,
-  POST_OR_REPLY_TYPES,
   QUESTION_EVENT_TYPES,
   SEEDED_ACTIVITY_TYPES,
   VOCABULARY_ACTIVITY_TYPES,
@@ -168,23 +167,6 @@ describe('activity type classification', () => {
       expect(PASSIVE_EVENT_TYPES.has(type)).toBe(false);
     },
   );
-
-  it('counts authored posts and replies across all connectors, independent of impact', () => {
-    const nonPostContributions = new Set([
-      'pr',
-      'commit',
-      'event_published',
-      'event_created',
-      'event_hosted',
-      'gainsight-cc.answer.accepted',
-    ]);
-    for (const [source, type, kind] of EMITTED) {
-      const authored =
-        kind === 'question' || (kind === 'contribution' && !nonPostContributions.has(type));
-      expect(POST_OR_REPLY_TYPES.has(type), `${source} ${type}`).toBe(authored);
-    }
-    for (const type of POST_OR_REPLY_TYPES) expect(PASSIVE_EVENT_TYPES.has(type), type).toBe(false);
-  });
 
   it('agrees with the impact weights: nothing that counts as a contribution is passive', () => {
     const weighted = Object.entries(IMPACT_WEIGHTS)

@@ -127,7 +127,7 @@ describe.skipIf(databaseUrl() === null)('B2 activity filters', () => {
     });
   });
 
-  it('finds first posts or replies across merged identities, independent of page filters, with explicit status booleans', async () => {
+  it('finds first initiated events across merged identities, independent of page filters, with explicit status booleans', async () => {
     const f = await fixture();
     await t.db.tenant(f.ws, async (tx) => {
       const first = await listActivity(tx, { firstContribution: true });
@@ -168,9 +168,6 @@ describe.skipIf(databaseUrl() === null)('B2 activity filters', () => {
     'left_community',
     'logged_in',
     'completed_onboarding',
-    'attended_event',
-    'viewed_page',
-    'made_purchase',
   ])('does not let Common Room %s consume a first contribution', async (type) => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

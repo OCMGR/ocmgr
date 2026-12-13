@@ -1357,13 +1357,13 @@ The same filter works on busy threads and exports; CLI
 ## First contributions
 
 `first_contribution=true` selects each non-team member's first **observed
-contribution**, not their first account or profile sighting. Only an authored
-post or reply counts, including messages, questions and comments. Event
-attendance, reactions, purchases and account changes cannot qualify. For
+contribution**, not their first account or profile sighting. Only an event the
+member started counts — the `initiated_by_member` event types — so reactions,
+votes, stars, forks and membership and account events cannot qualify. For
 example, after a source reports `signed_up`, `reaction` and then `post`, the
 post is the first contribution. Home's first-time contributors and New members
 use the same definition, as does the `activity.first_at` segment field with
-`where: {"is_post_or_reply": true}`, so all of them count the same people.
+`where: {"initiated_by_member": true}`, so all of them count the same people.
 `false` selects the complement.
 `include=status` always returns
 `firstContribution: true` or `false`; minimal reads omit it.
@@ -2345,12 +2345,13 @@ created before the digest period and posted during it belongs in the digest.
 
 KPIs exclude team. Active people made an `analytics.activity.is_contribution`
 in the period, which includes reactions and stars. New people made their first
-post or reply in the period, as defined by `list_activity.first_contribution`.
-Returning people are every other active person, including those who have
-been active without posting.
+contribution in the period, where a first contribution is an event the member
+started, never a reaction, vote, star, fork or account event — the definition
+`list_activity.first_contribution` uses. Returning people are every other active
+person: they contributed before the period, or have so far only reacted.
 **New + returning = active.** The newcomers item, Activity's First contributions
 for the same period and Home's See newcomers link (`activity.first_at` with
-`where: {"is_post_or_reply": true}`) count the same people. Both sections and
+`where: {"initiated_by_member": true}`) count the same people. Both sections and
 first-team-reply classification use the canonical team rule: the reserved tag or
 a team-domain email whose verification remains effective under current
 connection trust and newer sightings. The pinned New vs returning
