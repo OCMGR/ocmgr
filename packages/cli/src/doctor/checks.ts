@@ -561,7 +561,44 @@ export async function rlsCheck(pool: pg.Pool): Promise<CheckResult> {
 // the public URL
 // ---------------------------------------------------------------------------
 
-export async function publicUrlCheck(env: NodeJS.ProcessEnv = process.env): Promise<CheckResult> {
+/** The port `serve` listens on inside the image: the compose file's `--port 3000`, and its default. */
+export const IMAGE_SERVE_PORT = 3000;
+
+/**
+ * A loopback `OCMGR_PUBLIC_URL` names a port on the *host*. Inside the compose
+ * container, with the host port remapped by `OCMGR_PORT`, that port is nothing,
+ * and the app is on the port it serves instead. When the configured port does
+ * not answer here and the serving port does, this returns the serving origin,
+ * so a check can still ask the instance its questions; `null` otherwise.
+ */
+async function remappedLoopbackOrigin(base: string, servePort: number): Promise<string | null> {
+  const url = new URL(base);
+  if (!isLoopbackHost(url.hostname)) return null;
+  const port = url.port === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(url.port);
+  if (port === servePort) return null;
+  const origin = `http://127.0.0.1:${servePort}`;
+  try {
+    const res = await fetchWithTimeout(
+      `${origin}/healthz`,
+      { headers: { accept: 'application/json' }, redirect: 'manual' },
+      5_000,
+    );
+    const body = (await res.json().catch(() => null)) as { status?: unknown } | null;
+    return res.status === 200 && body?.status === 'ok' ? origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function remapHint(base: string): string {
+  const { origin, port } = new URL(base);
+  return `OCMGR_PUBLIC_URL is a loopback address on port ${port || '(default)'}, which inside the container is not the port the app serves: the host port is remapped (OCMGR_PORT). Check it from the host with \`curl -s ${origin}/healthz\`.`;
+}
+
+export async function publicUrlCheck(
+  env: NodeJS.ProcessEnv = process.env,
+  servePort: number = IMAGE_SERVE_PORT,
+): Promise<CheckResult> {
   const base = env.OCMGR_PUBLIC_URL;
   if (base === undefined || base === '') {
     return skipped(
@@ -603,6 +640,14 @@ export async function publicUrlCheck(env: NodeJS.ProcessEnv = process.env): Prom
     }
     return ok('public_url', `${url} answers, database ok`, 'public-url');
   } catch (err) {
+    const local = await remappedLoopbackOrigin(base, servePort);
+    if (local !== null)
+      return skipped(
+        'public_url',
+        `${url} does not answer from here, but the instance answers at ${local}/healthz`,
+        remapHint(base),
+        'public-url',
+      );
     return failed(
       'public_url',
       `${url} did not answer: ${message(err)}`,
@@ -633,7 +678,10 @@ export async function publicUrlCheck(env: NodeJS.ProcessEnv = process.env): Prom
  * where Claude.ai will be standing. A check that asked the process about itself
  * would pass on an instance nobody can reach.
  */
-export async function agentAuthCheck(env: NodeJS.ProcessEnv = process.env): Promise<CheckResult> {
+export async function agentAuthCheck(
+  env: NodeJS.ProcessEnv = process.env,
+  servePort: number = IMAGE_SERVE_PORT,
+): Promise<CheckResult> {
   const secret = env.OCMGR_AUTH_SECRET;
   const base = env.OCMGR_PUBLIC_URL;
   if (secret === undefined || secret === '') {
@@ -656,74 +704,88 @@ export async function agentAuthCheck(env: NodeJS.ProcessEnv = process.env): Prom
   if (problem !== null) return failed('agent_auth', problem, HTTPS_HINT, 'agent-auth');
 
   const root = base.replace(/\/+$/, '');
-  const metadataUrl = `${root}/.well-known/oauth-authorization-server`;
   try {
-    const response = await fetchWithTimeout(
-      metadataUrl,
-      { headers: { accept: 'application/json' } },
-      10_000,
-    );
-    if (!response.ok) {
-      return failed(
-        'agent_auth',
-        `${metadataUrl} answered ${response.status}`,
-        'A client that cannot read this document cannot begin. If /healthz answers at the same host, something in front of the instance is filtering /.well-known — a proxy rule, or a CDN.',
-        'agent-auth',
-      );
-    }
-    const document = (await response.json()) as { issuer?: unknown; jwks_uri?: unknown };
-    if (document.issuer !== root) {
-      return failed(
-        'agent_auth',
-        `the issuer in the metadata at ${metadataUrl} differs from the configured public URL`,
-        'RFC 8414 §3.3 makes a client check that the issuer is the identifier whose well-known URI it fetched, so a mismatch is a connector that fails at the first step. It means OCMGR_PUBLIC_URL and the address people actually reach are different — a trailing slash, a port, or http against https.',
-        'agent-auth',
-      );
-    }
-    const jwksUrl = `${root}/auth/jwks`;
-    if (document.jwks_uri !== jwksUrl) {
-      return failed(
-        'agent_auth',
-        'The metadata does not identify the instance signing key endpoint.',
-        'Check that the public authorization server advertises /auth/jwks on this instance.',
-        'agent-auth',
-      );
-    }
-    const jwks = await fetchWithTimeout(
-      jwksUrl,
-      { headers: { accept: 'application/json' } },
-      10_000,
-    );
-    if (!jwks.ok) {
-      return failed(
-        'agent_auth',
-        `${jwksUrl} answered ${jwks.status}`,
-        'Every token verification fetches this. The failure looks like "the token is invalid" at the MCP endpoint while the authorization server is perfectly healthy.',
-        'agent-auth',
-      );
-    }
-    const keys = ((await jwks.json()) as { keys?: unknown }).keys;
-    if (!Array.isArray(keys) || keys.length === 0) {
-      return failed(
-        'agent_auth',
-        `${jwksUrl} answers with no keys`,
-        'The signing key is minted on first use. Sign in once, or connect one agent, and check again.',
-        'agent-auth',
-      );
-    }
-    return ok(
-      'agent_auth',
-      `issuer ${root}, ${keys.length} signing key${keys.length === 1 ? '' : 's'}`,
-      'agent-auth',
-    );
+    return await inspectAuthorizationServer(root, root);
   } catch {
+    // Inside the container, a loopback URL on a remapped host port is not
+    // where the app listens. Ask the app itself; the identifiers stay `root`.
+    const local = await remappedLoopbackOrigin(base, servePort);
+    if (local !== null) {
+      const result = await inspectAuthorizationServer(root, local).catch(() => null);
+      if (result !== null)
+        return result.status === 'ok'
+          ? { ...result, detail: `${result.detail} (read at ${local}; ${remapHint(base)})` }
+          : result;
+    }
     return failed(
       'agent_auth',
-      `${metadataUrl} did not return valid authorization metadata or signing keys`,
+      `${root}/.well-known/oauth-authorization-server did not return valid authorization metadata or signing keys`,
       'The same causes as the public_url check: DNS, the firewall, or TLS. An agent connector is only as reachable as the instance is.',
       'agent-auth',
     );
   }
+}
+
+/**
+ * The metadata, issuer, `jwks_uri` and key questions, read from `fetchRoot` and
+ * compared against `root`, the configured identity. Throws when nothing answers.
+ */
+async function inspectAuthorizationServer(root: string, fetchRoot: string): Promise<CheckResult> {
+  const metadataUrl = `${fetchRoot}/.well-known/oauth-authorization-server`;
+  const response = await fetchWithTimeout(
+    metadataUrl,
+    { headers: { accept: 'application/json' } },
+    10_000,
+  );
+  if (!response.ok) {
+    return failed(
+      'agent_auth',
+      `${metadataUrl} answered ${response.status}`,
+      'A client that cannot read this document cannot begin. If /healthz answers at the same host, something in front of the instance is filtering /.well-known — a proxy rule, or a CDN.',
+      'agent-auth',
+    );
+  }
+  const document = (await response.json()) as { issuer?: unknown; jwks_uri?: unknown };
+  if (document.issuer !== root) {
+    return failed(
+      'agent_auth',
+      `the issuer in the metadata at ${metadataUrl} differs from the configured public URL`,
+      'RFC 8414 §3.3 makes a client check that the issuer is the identifier whose well-known URI it fetched, so a mismatch is a connector that fails at the first step. It means OCMGR_PUBLIC_URL and the address people actually reach are different — a trailing slash, a port, or http against https.',
+      'agent-auth',
+    );
+  }
+  const jwksUrl = `${fetchRoot}/auth/jwks`;
+  if (document.jwks_uri !== `${root}/auth/jwks`) {
+    return failed(
+      'agent_auth',
+      'The metadata does not identify the instance signing key endpoint.',
+      'Check that the public authorization server advertises /auth/jwks on this instance.',
+      'agent-auth',
+    );
+  }
+  const jwks = await fetchWithTimeout(jwksUrl, { headers: { accept: 'application/json' } }, 10_000);
+  if (!jwks.ok) {
+    return failed(
+      'agent_auth',
+      `${jwksUrl} answered ${jwks.status}`,
+      'Every token verification fetches this. The failure looks like "the token is invalid" at the MCP endpoint while the authorization server is perfectly healthy.',
+      'agent-auth',
+    );
+  }
+  const keys = ((await jwks.json()) as { keys?: unknown }).keys;
+  if (!Array.isArray(keys) || keys.length === 0) {
+    return failed(
+      'agent_auth',
+      `${jwksUrl} answers with no keys`,
+      'The signing key is minted on first use. Sign in once, or connect one agent, and check again.',
+      'agent-auth',
+    );
+  }
+  return ok(
+    'agent_auth',
+    `issuer ${root}, ${keys.length} signing key${keys.length === 1 ? '' : 's'}`,
+    'agent-auth',
+  );
 }
 
 const HTTPS_HINT =
