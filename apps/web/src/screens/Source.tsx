@@ -339,11 +339,12 @@ function ConnectionScreen({
       ),
   });
   const push = kind === 'generic';
+  const slackUpload = kind === 'slack-export' && c?.browserUpload === true;
   const tabs: SourceTab[] = [
     'overview',
     // Nothing is read through a write-only connection, so it has no runs.
     ...(!push && c?.direction !== 'sink' ? ['runs' as const] : []),
-    ...(push || webhook ? ['intake' as const] : []),
+    ...(push || webhook || slackUpload ? ['intake' as const] : []),
     'settings',
   ];
   const tab: SourceTab = requestedTab && tabs.includes(requestedTab) ? requestedTab : 'overview';

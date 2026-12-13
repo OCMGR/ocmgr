@@ -5,6 +5,37 @@ import { mountAt } from './render.js';
 import { server } from './server.js';
 import { INBOUND_FIXTURES, SOURCE_FIXTURES } from './source-fixtures.js';
 
+it('keeps Runs and opens the intake log for a browser-uploaded Slack export', async () => {
+  const source = SOURCE_FIXTURES.find((item) => item.id === 'c-export');
+  if (!source) throw new Error('Slack export fixture missing');
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({ connections: [{ ...source, browserUpload: true }] }),
+    ),
+    http.get('/v1/inbound', ({ request }) =>
+      HttpResponse.json({
+        events:
+          new URL(request.url).searchParams.get('connection') === source.id
+            ? [
+                {
+                  ...INBOUND_FIXTURES[0],
+                  connectionId: source.id,
+                  eventType: null,
+                  providerEventId: 'slack-export:batch:hash',
+                },
+              ]
+            : [],
+      }),
+    ),
+  );
+  const { user } = mountAt('/sources/c-export');
+  const sections = within(await screen.findByRole('navigation', { name: 'Source sections' }));
+  expect(sections.getByRole('link', { name: 'Runs' })).toBeVisible();
+  await user.click(sections.getByRole('link', { name: 'Intake log' }));
+  const log = await screen.findByRole('region', { name: 'Intake log' });
+  expect(await within(log).findByText('slack-export:batch:hash')).toBeVisible();
+});
+
 it('clears the inspected delivery when navigating to another source intake', async () => {
   const first = SOURCE_FIXTURES.find((source) => source.id === 'c-generic');
   if (!first) throw new Error('generic source fixture missing');
