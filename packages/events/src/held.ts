@@ -398,7 +398,11 @@ async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<num
         -- A superseded window may have only the synthetic cutoff from the next disable.
         and e.created_at < ${hold.enabledAt ? sql`coalesce((select enabled_at from destination_holds where id = ${hold.id}), ${hold.enabledAt}::timestamptz)` : sql`greatest(${now}::timestamptz, clock_timestamp())`}
         and ${topicPredicate(hold.topics)}
-        and not exists (select 1 from destination_held_deliveries h where h.hold_id = ${hold.id} and h.event_id = e.id)
+        -- Both IDs are NOT NULL. Keep the receipt set independent of e so
+        -- Postgres can hash it once instead of rescanning the growing hold
+        -- for each candidate, even before the new receipts have statistics.
+        and e.id not in (select h.event_id from destination_held_deliveries h
+                         where h.hold_id = ${hold.id})
       order by e.created_at, e.id limit ${HELD_PAGE}
     `)
     ).rows;
