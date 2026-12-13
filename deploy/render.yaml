@@ -2,7 +2,7 @@
 #
 # A Render Blueprint (ADR 0011): Datum on Render, Frankfurt, from one file.
 #
-# This is no longer how the maintainers' hosted instance runs (that is Fly), and
+# This is no longer how the maintainers' hosted instance runs, and
 # nothing validates this file on a schedule any more: the GitHub workflows that
 # did were removed with ADR 0055. `test/render-blueprint.test.ts` still checks
 # its claims against the repository; Render's own schema is checked only when

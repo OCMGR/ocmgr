@@ -698,7 +698,10 @@ describe('checks that need no database', () => {
     });
 
     it('skips public_url with a hint naming the remap rather than the firewall', async () => {
-      const r = await publicUrlCheck({ OCMGR_PUBLIC_URL: 'http://localhost:1' }, servePort);
+      const r = await publicUrlCheck(
+        { OCMGR_PUBLIC_URL: 'http://localhost:1', OCMGR_PORT: '1' },
+        servePort,
+      );
       expect(r.status).toBe('skipped');
       expect(r.ok).toBe(true);
       expect(r.detail).toContain(`127.0.0.1:${servePort}/healthz`);
@@ -709,7 +712,11 @@ describe('checks that need no database', () => {
 
     it('checks agent_auth against the app, keeping the configured URL as the issuer', async () => {
       issuer = 'http://localhost:1';
-      const env = { OCMGR_AUTH_SECRET: 'x'.repeat(32), OCMGR_PUBLIC_URL: issuer };
+      const env = {
+        OCMGR_AUTH_SECRET: 'x'.repeat(32),
+        OCMGR_PUBLIC_URL: issuer,
+        OCMGR_PORT: '1',
+      };
       const r = await agentAuthCheck(env, servePort);
       expect(r.status).toBe('ok');
       expect(r.detail).toContain('issuer http://localhost:1, 1 signing key');
@@ -717,6 +724,15 @@ describe('checks that need no database', () => {
       // The issuer is still compared with the configured URL, not the one read.
       issuer = `http://127.0.0.1:${servePort}`;
       expect((await agentAuthCheck(env, servePort)).status).toBe('failed');
+    });
+
+    it('fails a loopback URL whose port is not the declared OCMGR_PORT', async () => {
+      // On the host, or with a mistyped port, nothing was remapped.
+      for (const env of [
+        { OCMGR_PUBLIC_URL: 'http://localhost:1' },
+        { OCMGR_PUBLIC_URL: 'http://localhost:1', OCMGR_PORT: '2' },
+      ])
+        expect((await publicUrlCheck(env, servePort)).status).toBe('failed');
     });
 
     it('still fails a non-loopback URL that does not answer', async () => {

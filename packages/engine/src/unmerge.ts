@@ -28,7 +28,7 @@ import { captureAccountCounts } from './segment-transition-details.js';
 import { randomUUID } from 'node:crypto';
 import { usesOAuthInstanceApp } from '@ocmgr/connector-oauth';
 import { type Actor, type ConnectionHealth, preciseIsoTimestamp, VerifyResult } from '@ocmgr/core';
-import { lockWorkspace, schema, splitIdentity, type TenantTx, unlink } from '@ocmgr/db';
+import { inSet, lockWorkspace, schema, splitIdentity, type TenantTx, unlink } from '@ocmgr/db';
 import { ProviderId } from '@ocmgr/enrichment-core';
 import { enrichmentMapping } from '@ocmgr/enrichment-mcp';
 import {
@@ -1606,9 +1606,33 @@ export async function reopenSeparatedReviews(
       where ra.workspace_id = ${reviewItems.workspaceId} and ra.id = ${reviewItems.aIdentityId})
     <> (select rb.member_id from ${identities} rb
       where rb.workspace_id = ${reviewItems.workspaceId} and rb.id = ${reviewItems.bIdentityId})`;
+  // `notNegated` asks about this exact pair only. A sibling A–B′ is just as
+  // closed when somebody has said A is not B and B′ is still B's: answering it
+  // "same" would put A in a member with B, which the assertion forbids. So no
+  // standing assertion between *any* account of each side's member.
+  const membersNotNegated = sql`not exists (
+      select 1 from ${identities} x
+        join ${identities} y on y.workspace_id = x.workspace_id
+          and y.member_id = (select rb.member_id from ${identities} rb
+            where rb.workspace_id = ${reviewItems.workspaceId} and rb.id = ${reviewItems.bIdentityId})
+        join negative_assertions n on n.revoked_at is null
+          and n.a_identity_id = least(x.id, y.id) and n.b_identity_id = greatest(x.id, y.id)
+      where x.workspace_id = ${reviewItems.workspaceId}
+        and x.member_id = (select ra.member_id from ${identities} ra
+          where ra.workspace_id = ${reviewItems.workspaceId} and ra.id = ${reviewItems.aIdentityId}))`;
+  // The accounts first, then an id list per side: `a in (subquery) or b in
+  // (subquery)` cannot become two index probes, so it would read every review
+  // item in the workspace under the exclusive lock. With the ids bound, each
+  // side is a probe on `review_items_pair_key` or `review_items_b_identity_idx`.
+  const accountIds: string[] = [];
   for (const slice of chunk([...new Set(members)])) {
-    const inMembers = sql`(select s.id from ${identities} s
-      where s.member_id = any(${sql.param(slice)}::uuid[]))`;
+    const found = await tx
+      .select({ id: identities.id })
+      .from(identities)
+      .where(inSet(identities.memberId, slice, 'uuid'));
+    for (const r of found) accountIds.push(r.id);
+  }
+  for (const slice of chunk(accountIds)) {
     const rows = await tx
       .update(reviewItems)
       .set({ status: 'open', skippedAtScore: null, updatedAt: now })
@@ -1616,11 +1640,11 @@ export async function reopenSeparatedReviews(
         and(
           eq(reviewItems.status, 'linked'),
           or(
-            sql`${reviewItems.aIdentityId} in ${inMembers}`,
-            sql`${reviewItems.bIdentityId} in ${inMembers}`,
+            inSet(reviewItems.aIdentityId, slice, 'uuid'),
+            inSet(reviewItems.bIdentityId, slice, 'uuid'),
           ),
           separated,
-          notNegated,
+          membersNotNegated,
         ),
       )
       .returning({

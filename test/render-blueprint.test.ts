@@ -276,6 +276,7 @@ describe('the hosted environment', () => {
    * reason stops being true.
    */
   const NOT_ON_RENDER = new Map<string, string>([
+    ['OCMGR_PORT', 'the compose host port mapping; Render routes to the service port itself'],
     [
       'OCMGR_BARMAN_CATALOG_URL',
       'Owner-supplied Fly postgres-flex catalog credential; Render uses managed backups instead',

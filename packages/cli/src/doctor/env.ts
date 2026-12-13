@@ -231,6 +231,11 @@ export const EnvSchema = z.object({
   OCMGR_DOCS_DIR: z.string().min(1).optional(),
   OCMGR_IMPORT_DIR: z.string().min(1).optional(),
   /*
+   * The compose file's host port for the app. `doctor` reads it only to tell a
+   * loopback OCMGR_PUBLIC_URL on a remapped host port from a wrong one.
+   */
+  OCMGR_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  /*
    * Operator overrides for untrusted import limits.
    * Unset, each is its default (512 columns, 64 MiB, 100,000 entries). The
    * readers apply the same bounds and refuse a bad value at read time.

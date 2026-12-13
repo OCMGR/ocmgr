@@ -569,13 +569,21 @@ export const IMAGE_SERVE_PORT = 3000;
  * container, with the host port remapped by `OCMGR_PORT`, that port is nothing,
  * and the app is on the port it serves instead. When the configured port does
  * not answer here and the serving port does, this returns the serving origin,
- * so a check can still ask the instance its questions; `null` otherwise.
+ * so a check can still ask the instance its questions; `null` otherwise. It
+ * applies only when `OCMGR_PORT` is set and names the URL's port.
  */
-async function remappedLoopbackOrigin(base: string, servePort: number): Promise<string | null> {
+async function remappedLoopbackOrigin(
+  base: string,
+  servePort: number,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
   const url = new URL(base);
   if (!isLoopbackHost(url.hostname)) return null;
   const port = url.port === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(url.port);
   if (port === servePort) return null;
+  // Only a remap the operator declared: on the host, or with a mistyped port,
+  // an unanswered loopback URL is a real failure, not a remap.
+  if (env.OCMGR_PORT === undefined || Number(env.OCMGR_PORT) !== port) return null;
   const origin = `http://127.0.0.1:${servePort}`;
   try {
     const res = await fetchWithTimeout(
@@ -640,7 +648,7 @@ export async function publicUrlCheck(
     }
     return ok('public_url', `${url} answers, database ok`, 'public-url');
   } catch (err) {
-    const local = await remappedLoopbackOrigin(base, servePort);
+    const local = await remappedLoopbackOrigin(base, servePort, env);
     if (local !== null)
       return skipped(
         'public_url',
@@ -709,7 +717,7 @@ export async function agentAuthCheck(
   } catch {
     // Inside the container, a loopback URL on a remapped host port is not
     // where the app listens. Ask the app itself; the identifiers stay `root`.
-    const local = await remappedLoopbackOrigin(base, servePort);
+    const local = await remappedLoopbackOrigin(base, servePort, env);
     if (local !== null) {
       const result = await inspectAuthorizationServer(root, local).catch(() => null);
       if (result !== null)

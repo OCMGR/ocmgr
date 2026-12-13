@@ -63,7 +63,6 @@ describe('deploy/.env.example', () => {
     ],
     ['OCMGR_IMAGE', 'substituted by compose to choose the image; the process never sees it'],
     ['OCMGR_BIND_ADDR', 'compose port mapping'],
-    ['OCMGR_PORT', 'compose port mapping'],
     ['OCMGR_PUBLIC_HOST', 'the Caddyfile’s domain, under the `tls` profile'],
     ['COMPOSE_PROFILES', 'read by Compose itself to choose profiles; the process never sees it'],
     ['OCMGR_MIGRATE_ATTEMPTS', 'read by the container entrypoint’s retry loop, not by the CLI'],

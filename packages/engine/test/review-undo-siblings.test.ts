@@ -187,6 +187,22 @@ describe.skipIf(databaseUrl() === null)('review items around an undone review me
     expect(await statuses(s)).toEqual({ decided: 'open', sibling: 'linked' });
   });
 
+  it('leaves a sibling linked when its members are held apart by another pair', async () => {
+    const s = await seed();
+    const linkId = await mergeThroughReview(s);
+    // "Undo this merge": A–B is asserted not the same, and A–B′ stays linked.
+    await t.db.tenant(s.ws, (tx) =>
+      unmergeLink(tx, linkId, { by: userActor, reason: 'two people' }),
+    );
+    expect(await statuses(s)).toEqual({ decided: 'rejected', sibling: 'linked' });
+    // A later allow-relink undo touching A's member must not reopen A–B′: answering
+    // it "same" would put A with B, which the standing assertion forbids.
+    await t.db.tenant(s.ws, async (tx) => {
+      await reopenSeparatedReviews(tx, [], userActor, [await memberOf(tx, s.a)]);
+    });
+    expect(await statuses(s)).toEqual({ decided: 'rejected', sibling: 'linked' });
+  });
+
   it('moves the item to rejected when the undo records "not the same"', async () => {
     const s = await seed();
     const linkId = await mergeThroughReview(s);
