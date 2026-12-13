@@ -708,6 +708,8 @@ previews:
 # Optional: OCMGR_METRICS_PORT
 # Optional: OCMGR_METRICS_HOST
 # Optional: OCMGR_METRICS_DB_GAUGES
+# Optional: OCMGR_WAL_REPLAY_BYTES_PER_SECOND
+# Override the estimated WAL replay rate with bytes per second from a restore drill.
 # Optional: OTEL_EXPORTER_OTLP_ENDPOINT
 # Optional: OTEL_EXPORTER_OTLP_HEADERS
 # Optional: OTEL_EXPORTER_OTLP_PROTOCOL

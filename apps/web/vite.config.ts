@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
@@ -15,7 +16,23 @@ export default defineConfig({
    * caches for a year. Omit them from the shipped bundle; anyone debugging a
    * build runs `vite build --sourcemap`.
    */
-  build: { outDir: 'dist', emptyOutDir: true, sourcemap: false },
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+    sourcemap: false,
+    // The API renders /demo without the SPA. Give it a stable stylesheet URL
+    // while keeping the same content-hashed fonts as the sign-in screen.
+    rolldownOptions: {
+      input: {
+        index: resolve(import.meta.dirname, 'index.html'),
+        demo: resolve(import.meta.dirname, 'src/screens/demo.css'),
+      },
+      output: {
+        assetFileNames: (asset) =>
+          asset.names.includes('demo.css') ? 'demo.css' : 'assets/[name]-[hash][extname]',
+      },
+    },
+  },
   server: {
     proxy: {
       '/v1': { target: process.env.OCMGR_API ?? 'http://localhost:3000', changeOrigin: true },

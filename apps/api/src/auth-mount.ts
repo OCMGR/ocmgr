@@ -47,6 +47,7 @@ import {
   isHtmlDocument,
   transportSecurity,
 } from './browser-page.js';
+import { demoPage } from './demo-page.js';
 import { ApiError, badRequest, forbidden, unauthenticated } from './errors.js';
 import { type ApiEnv, crossSiteWrite, originOf } from './principal.js';
 import {
@@ -112,6 +113,8 @@ export interface AuthMountOptions {
   limiter: RateLimiter;
   /** The instance's own address; every MCP URL and resource comes from it. */
   publicUrl: string;
+  /** Whether this instance serves the sign-in screen and its assets. */
+  webUi?: boolean;
   maxBodyBytes?: number;
   /** See `ServerDeps.cellCookieDomain`. */
   cellCookieDomain?: string;
@@ -242,13 +245,15 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
       throw Object.assign(new Error('Sign-in email rate limit exceeded'), { rateLimited: verdict });
   };
 
+  const demoHeaders = options.webUi
+    ? {
+        ...DEMO_PAGE_HEADERS,
+        'content-security-policy': `${DEMO_PAGE_HEADERS['content-security-policy']}; style-src 'self'; font-src 'self'`,
+      }
+    : DEMO_PAGE_HEADERS;
   app.get('/demo', (c) => {
     if (!auth.demoWorkspaceId) return c.notFound();
-    return c.html(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Open the live demo</title></head><body><main><h1>Open the live demo</h1><p>Explore the community with view-only access. You can also connect your agent.</p><form method="post" action="/demo"><label>Email <input name="email" type="email" autocomplete="email" required></label><button type="submit">Send sign-in link</button></form></main></body></html>`,
-      200,
-      DEMO_PAGE_HEADERS,
-    );
+    return c.html(demoPage('form', options), 200, demoHeaders);
   });
   app.post('/demo', async (c) => {
     if (!auth.demoWorkspaceId) return c.notFound();
@@ -279,11 +284,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
       ),
     );
     if (!response.ok) return response;
-    return c.html(
-      '<!doctype html><html lang="en"><title>Check your email</title><main><h1>Check your email</h1><p>Follow the sign-in link to open the demo.</p></main></html>',
-      200,
-      DEMO_PAGE_HEADERS,
-    );
+    return c.html(demoPage('sent', options), 200, demoHeaders);
   });
 
   // Session discovery and connector management do database work before the
