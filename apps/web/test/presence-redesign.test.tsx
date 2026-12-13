@@ -214,6 +214,41 @@ it('updates scope, source, range, sort and the presence export together', async 
   expect(href.searchParams.get('includeTeam')).toBe('true');
   expect(screen.getByText('People present (7d)')).toBeVisible();
 });
+// QA 2026-12-13 #8: the range, source and scope were lost on reload.
+it('keeps the range, source and scope in the URL, and reads them back on load', async () => {
+  const { user, router } = mountAt('/activity?view=presence');
+  await screen.findByText('Quiet Grace');
+  await user.click(screen.getByRole('button', { name: 'Community' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Everyone' }));
+  await user.click(screen.getByRole('button', { name: 'All sources' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'forum.example.com' }));
+  await user.click(screen.getByRole('button', { name: 'Last 30 days' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Last 7 days' }));
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      view: 'presence',
+      team: true,
+      connection: 's1',
+      days: 7,
+    }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Everyone' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Community' }));
+  await waitFor(() => expect(router.state.location.search).not.toHaveProperty('team'));
+});
+it('opens on the range, source and scope a link names', async () => {
+  mountAt('/activity?view=presence&team=true&connection=s1&from=2026-09-01&to=2026-09-12');
+  await screen.findByText('Quiet Grace');
+  await waitFor(() => {
+    const read = reads.find((r) => r.pathname === '/v1/presence')?.searchParams;
+    expect(read?.get('includeTeam')).toBe('true');
+    expect(read?.get('connectionId')).toBe('s1');
+    expect(read?.get('from')).toBe('2026-09-01');
+    expect(read?.get('to')).toBe('2026-09-12');
+  });
+  expect(screen.getByRole('button', { name: 'Everyone' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '1 Sep – 12 Sep' })).toBeVisible();
+});
 it('opens a day with the keyboard, reads only that day, and restores focus on Escape', async () => {
   const { user } = mountAt('/activity?view=presence');
   const bar = await screen.findByRole('button', { name: /31 people/ });

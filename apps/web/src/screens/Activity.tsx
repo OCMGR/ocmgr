@@ -272,6 +272,11 @@ type ActivitySearch = {
   started?: boolean | undefined;
   team?: true | 'only' | undefined;
   view?: View | undefined;
+  /** Presence's range, source connection and Everyone (`team`), when it is the view. */
+  days?: 7 | 30 | 90 | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  connection?: string | undefined;
 };
 function localDate(at: Date) {
   return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
@@ -685,6 +690,18 @@ function ActivityList({
           onSummary={setPresenceSummary}
           onExport={setPresenceExport}
           controlsContainer={presenceControls}
+          scope={{
+            days: search.days,
+            from: search.from,
+            to: search.to,
+            connection: search.connection,
+            team: search.team === true,
+          }}
+          onScopeChange={(patch) => {
+            // Presence has Community and Everyone; Everyone is the feed's `team=true`.
+            const { team, ...rest } = patch;
+            set('team' in patch ? { ...rest, team: team ? true : undefined } : rest);
+          }}
         />
       ) : view === 'threads' ? (
         <BusiestThreads filter={filter} />

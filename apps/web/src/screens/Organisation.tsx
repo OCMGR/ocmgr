@@ -73,15 +73,31 @@ function OrganisationPage() {
   const { key } = useParams({ from: '/organisations/$key' });
   const search = useSearch({ from: '/organisations/$key' });
   const navigate = useNavigate();
-  const [everyone, setEveryone] = useState(false);
+  // In the URL, so a reload or Back keeps the scope somebody chose.
+  const everyone = search.team === true;
+  const teamSearch = everyone ? { team: true as const } : {};
+  const setEveryone = (on: boolean) =>
+    void navigate({
+      to: '/organisations/$key',
+      params: { key },
+      search: {
+        ...(search.tab ? { tab: search.tab } : {}),
+        ...(on ? { team: true as const } : {}),
+      },
+    });
   const [compose, setCompose] = useState(0);
   const [details, setDetails] = useState(false);
   const [allNotes, setAllNotes] = useState(false);
   useEffect(() => {
     if (search.tab && search.tab !== 'people') {
-      void navigate({ to: '/organisations/$key', params: { key }, search: {}, replace: true });
+      void navigate({
+        to: '/organisations/$key',
+        params: { key },
+        search: search.team ? { team: true as const } : {},
+        replace: true,
+      });
     }
-  }, [key, navigate, search.tab]);
+  }, [key, navigate, search.tab, search.team]);
   const [aliasing, setAliasing] = useState(false);
   const [aliasUndo, setAliasUndo] = useState<{ key: string; remove: boolean }>();
   const [excluding, setExcluding] = useState(false);
@@ -131,7 +147,8 @@ function OrganisationPage() {
   };
   const addNote = () => {
     setCompose((v) => v + 1);
-    if (search.tab) void navigate({ to: '/organisations/$key', params: { key }, search: {} });
+    if (search.tab)
+      void navigate({ to: '/organisations/$key', params: { key }, search: teamSearch });
   };
   const cleanup = o && owner && !o.exclusion && (
     <section className="space-y-3 py-5 md:px-6">
@@ -287,7 +304,12 @@ function OrganisationPage() {
           <>
             {search.tab === 'people' && (
               <nav className="flex gap-5 border-b border-rule px-6 py-3 text-base">
-                <Link to="/organisations/$key" params={{ key }} className={actionLink}>
+                <Link
+                  to="/organisations/$key"
+                  params={{ key }}
+                  search={teamSearch}
+                  className={actionLink}
+                >
                   Overview
                 </Link>
                 <span className="font-semibold capitalize">{search.tab}</span>
@@ -801,7 +823,7 @@ function KeyPeople({
         <Link
           to="/organisations/$key"
           params={{ key: o.key ?? o.id }}
-          search={{ tab: 'people' }}
+          search={{ tab: 'people', ...(everyone ? { team: true as const } : {}) }}
           className={actionLink}
         >
           {phone ? 'See all' : <>People{peopleTotal !== undefined && ` (${peopleTotal})`} →</>}
