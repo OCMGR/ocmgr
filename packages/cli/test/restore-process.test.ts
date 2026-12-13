@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
+import { parseBackupManifest } from '../src/commands/backup-manifest.js';
 import { type DumpSource, pgRestore } from '../src/commands/restore.js';
+import { legacyManifest } from './backup-tools.js';
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn }));
@@ -98,3 +100,34 @@ it('waits for both successful subprocesses before reporting success', async () =
   await expect(work).resolves.toEqual({ warnings: [] });
   expect(age.kill).not.toHaveBeenCalled();
 });
+
+it.each([null, '17.12 (Debian build)'])(
+  'explains a rejected parameter with source version %s',
+  async (serverVersion) => {
+    const restore = child();
+    spawn.mockReturnValueOnce(restore);
+    const manifest =
+      serverVersion === null
+        ? null
+        : parseBackupManifest({
+            ...legacyManifest(Buffer.from('archive')),
+            serverVersion,
+          });
+    const work = pgRestore(
+      'postgres://localhost/scratch',
+      { ...source, encrypted: false, manifest },
+      null,
+    );
+    restore.stderr.write(
+      'pg_restore: error: could not execute query: ERROR:  unrecognized parameter "pg_attver"\n',
+    );
+    restore.stderr.write('Command was: fixture-sql\n'.repeat(10));
+    restore.stderr.write('pg_restore: warning: errors ignored on restore: 2271\n');
+    restore.emit('close', 1);
+    const version = serverVersion ? ' (17.12)' : '';
+    await expect(work).rejects.toMatchObject({
+      code: 'DATABASE',
+      hint: `The target PostgreSQL server rejected a parameter from the dump. Match the source server version${version}, including the minor release. Retry with a fresh database. pg_restore reported “errors ignored on restore: 2271”.`,
+    });
+  },
+);

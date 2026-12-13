@@ -43,6 +43,7 @@ import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { APP_ROLE, AUTH_ROLE, KEY_RESOLVER_ROLE, REDACTOR_ROLE, SWEEPER_ROLE } from '@ocmgr/db';
 import { RestoreHistoryMetadata, SAFE_BACKUP_ERROR, safeRestoreDetails } from '@ocmgr/engine';
 import type { Command } from 'commander';
@@ -294,21 +295,36 @@ async function runPgRestore(
     stderr += chunk;
   });
 
+  // A rejected parameter can cause thousands of secondary failures. The
+  // last few lines then name an unrelated object. Keep the error count,
+  // but avoid quoting SQL or archive contents in the compatibility hint.
+  function failureHint(): string {
+    if (/ERROR:\s+unrecognized (?:configuration )?parameter /i.test(stderr)) {
+      const version = source.manifest?.serverVersion.match(/^\d+\.\d+\b/)?.[0];
+      const count = stderr.match(/errors ignored on restore: \d+/)?.[0];
+      return [
+        'The target PostgreSQL server rejected a parameter from the dump.',
+        version
+          ? `Match the source server version (${version}), including the minor release.`
+          : 'Match the source server version, including the minor release.',
+        'Retry with a fresh database.',
+        count && `pg_restore reported “${count}”.`,
+      ]
+        .filter(Boolean)
+        .join(' ');
+    }
+    return stderr.trim() === ''
+      ? 'Check the target database is empty and reachable.'
+      : stderr.trim().split('\n').slice(-4).join(' ');
+  }
+
   // Listen before starting decryption: pg_restore can reject a connection or
   // archive before age exits, and close/error events cannot be replayed later.
   const restored = new Promise<void>((resolve, reject) => {
     restore.on('error', reject);
     restore.on('close', (code) => {
       if (code === 0) return resolve();
-      reject(
-        new CliError(
-          'DATABASE',
-          `pg_restore exited ${code ?? 1}`,
-          stderr.trim() === ''
-            ? 'Check the target database is empty and reachable.'
-            : stderr.trim().split('\n').slice(-4).join(' '),
-        ),
-      );
+      reject(new CliError('DATABASE', `pg_restore exited ${code ?? 1}`, failureHint()));
     });
   });
   // A child closing its input is reported by its exit status. An EPIPE on
@@ -672,24 +688,30 @@ async function testResolvedDump(
       await admin.query(statement);
       return;
     } catch {
-      // A terminated Client cannot reconnect. Try once with a fresh connection,
-      // including during signal cleanup, and report the retained database if
-      // the server is still unavailable rather than claiming a clean restore.
+      // A disconnected Client cannot reconnect. Only retry the idempotent
+      // DROP for the scratch database this run successfully created.
     }
-    const recovery = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
-    recovery.on('error', () => undefined);
-    try {
-      await recovery.connect();
-      await recovery.query(statement);
-    } catch {
-      throw new CliError(
-        'DATABASE',
-        `restore-test could not drop scratch database "${scratch}"`,
-        'The scratch database may still contain restored personal data. Reconnect to the same Postgres cluster and drop this database before considering the restore test complete.',
-      );
-    } finally {
-      await recovery.end().catch(() => undefined);
+    // An immediate reconnect can hit the same brief outage. Give the
+    // connection one more chance without repeating the restore.
+    for (const wait of [0, 2_000]) {
+      if (wait) await delay(wait);
+      const recovery = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+      recovery.on('error', () => undefined);
+      try {
+        await recovery.connect();
+        await recovery.query(statement);
+        return;
+      } catch {
+        // Every attempt needs its own connection, even after a lost reply.
+      } finally {
+        await recovery.end().catch(() => undefined);
+      }
     }
+    throw new CliError(
+      'DATABASE',
+      `restore-test could not drop scratch database "${scratch}"`,
+      'The scratch database may still contain restored personal data. Reconnect to the same Postgres cluster and drop this database before considering the restore test complete.',
+    );
   };
   // A signal can arrive while CREATE is pending. Only its successful reply
   // authorizes cleanup. A duplicate name belongs to a different run, and a
