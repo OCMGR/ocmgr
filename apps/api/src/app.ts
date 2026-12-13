@@ -576,6 +576,7 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
     mountAuth(app, {
       db: options.db,
       auth: options.auth,
+      webUi: options.webRoot !== undefined,
       ...(options.signInEmailRateLimit
         ? { signInEmailRateLimit: options.signInEmailRateLimit }
         : {}),
