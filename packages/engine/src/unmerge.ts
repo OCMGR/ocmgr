@@ -483,7 +483,23 @@ export async function unmergeLink(
       : undefined;
 
   if (separated && meta.allowRelink)
-    await reopenSeparatedReviews(tx, [{ a: row.aIdentityId, b: row.bIdentityId }], meta.by);
+    await reopenSeparatedReviews(
+      tx,
+      [{ a: row.aIdentityId, b: row.bIdentityId }],
+      meta.by,
+      members,
+    );
+  if (separated && meta.allowRelink !== true)
+    await rejectUndoneReview(
+      tx,
+      { a: row.aIdentityId, b: row.bIdentityId },
+      {
+        by: meta.by,
+        linkId,
+        ...(meta.reason === undefined ? {} : { reason: meta.reason }),
+        ...(negativeGroupId === undefined ? {} : { negativeGroupId }),
+      },
+    );
   if (separated)
     await recomputeProfiles(tx, members, {
       membershipChanged: true,
@@ -1535,34 +1551,45 @@ export async function listConnections(
 
 export { IdentityNotFoundError, LinkNotFoundError, PinnedLinkError } from './errors.js';
 
-/** Reconsider only decided pairs actually separated by an explicit allow-relink undo. */
+/**
+ * Put back in the queue what an explicit allow-relink undo separated.
+ *
+ * The decided pairs reopen, whether a person accepted them or the matcher
+ * closed them as `linked`. So does every other `linked` item that now spans
+ * two of `members`: the matcher closes an item as `linked` whenever a merge
+ * puts its two accounts in one member (`closeCoMemberedItems` in match.ts), so
+ * merging A and B also closes A–B′ when B′ was already B's. Once the undo has
+ * put those accounts in two members again, that question is open again too,
+ * and leaving it `linked` hides it from the queue until a full `match --all`.
+ * Other `accepted` items stay as they are: a person decided those. A pair with
+ * a standing "not the same" is never reopened.
+ */
 export async function reopenSeparatedReviews(
   tx: TenantTx,
   pairs: readonly { a: string; b: string }[],
   by: Actor,
+  members: Iterable<string> = [],
 ) {
+  const { reviewItems } = schema;
+  const now = new Date();
+  const notNegated = sql`not exists (select 1 from negative_assertions n where n.revoked_at is null
+    and n.a_identity_id = least(${reviewItems.aIdentityId}, ${reviewItems.bIdentityId})
+    and n.b_identity_id = greatest(${reviewItems.aIdentityId}, ${reviewItems.bIdentityId}))`;
   for (const pair of pairs) {
     const rows = await tx
-      .update(schema.reviewItems)
-      .set({ status: 'open', skippedAtScore: null, updatedAt: new Date() })
+      .update(reviewItems)
+      .set({ status: 'open', skippedAtScore: null, updatedAt: now })
       .where(
         and(
           or(
-            and(
-              eq(schema.reviewItems.aIdentityId, pair.a),
-              eq(schema.reviewItems.bIdentityId, pair.b),
-            ),
-            and(
-              eq(schema.reviewItems.aIdentityId, pair.b),
-              eq(schema.reviewItems.bIdentityId, pair.a),
-            ),
+            and(eq(reviewItems.aIdentityId, pair.a), eq(reviewItems.bIdentityId, pair.b)),
+            and(eq(reviewItems.aIdentityId, pair.b), eq(reviewItems.bIdentityId, pair.a)),
           ),
-          inArray(schema.reviewItems.status, ['accepted', 'linked']),
-          sql`not exists (select 1 from negative_assertions n where n.revoked_at is null
-          and n.a_identity_id = ${schema.reviewItems.aIdentityId} and n.b_identity_id = ${schema.reviewItems.bIdentityId})`,
+          inArray(reviewItems.status, ['accepted', 'linked']),
+          notNegated,
         ),
       )
-      .returning({ id: schema.reviewItems.id });
+      .returning({ id: reviewItems.id });
     for (const row of rows)
       await tx.insert(auditEvents).values({
         action: 'review.reopened',
@@ -1571,5 +1598,105 @@ export async function reopenSeparatedReviews(
         subjects: { reviewItemId: row.id, a: pair.a, b: pair.b },
         reason: 'Merge undone with allow-relink',
       });
+  }
+
+  // Scalar subqueries on `(workspace_id, id)`, as `closeCoMemberedItems` does,
+  // so the membership test stays two primary-key probes per candidate item.
+  const separated = sql`(select ra.member_id from ${identities} ra
+      where ra.workspace_id = ${reviewItems.workspaceId} and ra.id = ${reviewItems.aIdentityId})
+    <> (select rb.member_id from ${identities} rb
+      where rb.workspace_id = ${reviewItems.workspaceId} and rb.id = ${reviewItems.bIdentityId})`;
+  for (const slice of chunk([...new Set(members)])) {
+    const inMembers = sql`(select s.id from ${identities} s
+      where s.member_id = any(${sql.param(slice)}::uuid[]))`;
+    const rows = await tx
+      .update(reviewItems)
+      .set({ status: 'open', skippedAtScore: null, updatedAt: now })
+      .where(
+        and(
+          eq(reviewItems.status, 'linked'),
+          or(
+            sql`${reviewItems.aIdentityId} in ${inMembers}`,
+            sql`${reviewItems.bIdentityId} in ${inMembers}`,
+          ),
+          separated,
+          notNegated,
+        ),
+      )
+      .returning({
+        id: reviewItems.id,
+        a: reviewItems.aIdentityId,
+        b: reviewItems.bIdentityId,
+      });
+    for (const rowSlice of chunk(rows))
+      await tx.insert(auditEvents).values(
+        rowSlice.map((row) => ({
+          action: 'review.reopened',
+          actorType: by.type,
+          actorId: by.id ?? null,
+          subjects: { reviewItemId: row.id, a: row.a, b: row.b },
+          before: { status: 'linked' },
+          after: { status: 'open' },
+          reason: 'Merge undone with allow-relink',
+        })),
+      );
+  }
+}
+
+/**
+ * A merge undone with "not the same" answers its review item that way too.
+ *
+ * Without this the item stays `accepted` (or `linked`) under "Decided: same
+ * person" while the graph holds two people and an assertion that they are not
+ * one. Only an item whose pair actually carries a standing assertion moves:
+ * that is what `rejected` means everywhere else, and what `resolveReviewItem`
+ * reads to treat the decision as settled. The audit row says which link's
+ * removal decided it; no `match_decisions` row, because nobody weighed the
+ * pair's breakdown here.
+ */
+async function rejectUndoneReview(
+  tx: TenantTx,
+  pair: { a: string; b: string },
+  meta: { by: Actor; reason?: string; linkId: string; negativeGroupId?: string },
+): Promise<void> {
+  const { reviewItems } = schema;
+  const now = new Date();
+  const items = await tx
+    .select({ id: reviewItems.id, status: reviewItems.status, score: reviewItems.score })
+    .from(reviewItems)
+    .where(
+      and(
+        or(
+          and(eq(reviewItems.aIdentityId, pair.a), eq(reviewItems.bIdentityId, pair.b)),
+          and(eq(reviewItems.aIdentityId, pair.b), eq(reviewItems.bIdentityId, pair.a)),
+        ),
+        inArray(reviewItems.status, ['accepted', 'linked']),
+        sql`exists (select 1 from negative_assertions n where n.revoked_at is null
+          and n.a_identity_id = least(${reviewItems.aIdentityId}, ${reviewItems.bIdentityId})
+          and n.b_identity_id = greatest(${reviewItems.aIdentityId}, ${reviewItems.bIdentityId}))`,
+      ),
+    );
+  for (const item of items) {
+    await tx
+      .update(reviewItems)
+      .set({ status: 'rejected', updatedAt: now })
+      .where(eq(reviewItems.id, item.id));
+    await tx.insert(auditEvents).values({
+      action: 'review.decided',
+      actorType: meta.by.type,
+      actorId: meta.by.id ?? null,
+      subjects: {
+        reviewItemId: item.id,
+        aIdentityId: pair.a,
+        bIdentityId: pair.b,
+        decision: 'not_same',
+        undoneLinkId: meta.linkId,
+        ...(meta.negativeGroupId === undefined ? {} : { negativeGroupId: meta.negativeGroupId }),
+      },
+      before: { status: item.status, score: item.score },
+      after: { status: 'rejected' },
+      reason: meta.reason ?? null,
+      createdAt: now,
+    });
   }
 }
