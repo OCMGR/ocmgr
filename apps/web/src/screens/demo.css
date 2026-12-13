@@ -1,0 +1,20 @@
+/* Import the sign-in rules as plain CSS for the server-rendered demo pages. */
+@import "@fontsource-variable/inter-tight";
+@import "@fontsource-variable/parkinsans";
+@import "./SignIn.module.css";
+
+/* The standalone document doesn't load the app's theme or Tailwind reset. */
+body {
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  -webkit-font-smoothing: antialiased;
+  font-synthesis: none;
+  overflow-wrap: anywhere;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}

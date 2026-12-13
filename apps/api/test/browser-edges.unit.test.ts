@@ -17,7 +17,7 @@ vi.mock('@ocmgr/auth', async (original) => ({
   resolveSession: vi.fn(async () => null),
 }));
 
-function fixture(publicUrl = 'https://datum.example') {
+function fixture(publicUrl = 'https://datum.example', webUi = true) {
   const app = new Hono<ApiEnv>();
   app.use('*', noindexHtml());
   app.onError((error, c) => {
@@ -36,7 +36,7 @@ function fixture(publicUrl = 'https://datum.example') {
   const handler = vi.fn(async (_request: Request) => Response.json({ ok: true }));
   const auth = { publicUrl, handler, demoWorkspaceId: 'demo' } as unknown as OcmgrAuth;
   const db = { sweeper: vi.fn(async () => []) } as unknown as TenantDb;
-  mountAuth(app, { auth, db, publicUrl, limiter: new RateLimiter() });
+  mountAuth(app, { auth, db, publicUrl, webUi, limiter: new RateLimiter() });
   mountConsent(app, { auth, db, publicUrl });
   app.route('/', inboundWebhookRouter({ db }));
   return { app, handler, db, auth };
@@ -180,15 +180,13 @@ it('bounds waitlist work per resolved client before any database read', async ()
 
 it('serves the demo pages unframeable, sniff-proof and script-free', async () => {
   const { app } = fixture();
-  const pages = [
-    await app.request('/demo'),
-    await app.request('/demo', {
-      method: 'POST',
-      body: new URLSearchParams({ email: 'ada@example.com' }),
-      headers: { origin: 'https://datum.example' },
-    }),
-  ];
-  for (const response of pages) {
+  const form = await app.request('/demo', { headers: { host: 'other.example' } });
+  const sent = await app.request('/demo', {
+    method: 'POST',
+    body: new URLSearchParams({ email: 'ada@example.com' }),
+    headers: { origin: 'https://datum.example' },
+  });
+  for (const response of [form, sent]) {
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toMatch(/^text\/html/);
     expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow');
@@ -198,10 +196,37 @@ it('serves the demo pages unframeable, sniff-proof and script-free', async () =>
     expect(response.headers.get('referrer-policy')).toBe('same-origin');
     const csp = response.headers.get('content-security-policy') ?? '';
     expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("style-src 'self'");
+    expect(csp).toContain("font-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("form-action 'self'");
     expect(csp).toContain("base-uri 'none'");
   }
+  const formHtml = await form.text();
+  const sentHtml = await sent.text();
+  for (const page of [formHtml, sentHtml]) {
+    expect(page).toContain('<link rel="stylesheet" href="/demo.css">');
+    expect(page).toContain('data-brand="datum"');
+    expect(page).toContain('<p class="host">datum.example</p>');
+    expect(page).not.toMatch(/<script|<style|ada@example\.com/i);
+  }
+  expect(formHtml).toContain('method="post" action="/demo"');
+  expect(formHtml).toContain('<label for="demo-email">Email</label>');
+  expect(formHtml).toContain(
+    'id="demo-email" name="email" type="email" autocomplete="email" required',
+  );
+  expect(sentHtml).toContain('Check your email');
+  expect(sentHtml).toContain('href="/demo">Use a different address</a>');
+  expect(sentHtml).not.toContain('<form');
+});
+
+it('keeps the demo form usable without the web build', async () => {
+  const { app } = fixture('https://datum.example', false);
+  const page = await (await app.request('/demo')).text();
+  expect(page).toContain('method="post" action="/demo"');
+  expect(page).toContain('name="email"');
+  expect(page).not.toContain('/demo.css');
+  expect(page).not.toContain('href="/"');
 });
 
 it('labels consent refusals as plain text rather than HTML', async () => {
@@ -234,7 +259,7 @@ it.each([
   },
 );
 
-it('keeps markup in a consent library refusal inert as plain text', async () => {
+it('replaces a consent library refusal with safe plain text', async () => {
   const { app, verify, submitReviewedConsent } = consentFixture();
   verify.mockReturnValue(true);
   const response = await app.request('/consent', {
@@ -245,7 +270,46 @@ it('keeps markup in a consent library refusal inert as plain text', async () => 
   expect(response.status).toBe(400);
   expectConsentText(response);
   expect(submitReviewedConsent).toHaveBeenCalledOnce();
-  expect(await response.text()).toContain('<b>Invalid authorization request</b>');
+  const message = await response.text();
+  expect(message).toContain('Start again from the client.');
+  expect(message).not.toContain('Invalid authorization request');
+});
+
+it.each([
+  [400, 400],
+  [500, 502],
+])(
+  'withholds diagnostics and redirects on consent provider failure %i',
+  async (status, expected) => {
+    const { app, verify, submitReviewedConsent } = consentFixture();
+    verify.mockReturnValue(true);
+    submitReviewedConsent.mockResolvedValueOnce(
+      Response.json({ message: 'private diagnostic', url: 'https://other.example/' }, { status }),
+    );
+    const response = await app.request('/consent', {
+      method: 'POST',
+      body: new URLSearchParams({ decision: 'deny', oauth_query: '', csrf: 'csrf-token' }),
+      headers: { origin: 'https://datum.example' },
+    });
+    expect(response.status).toBe(expected);
+    expectConsentText(response);
+    expect(response.headers.has('location')).toBe(false);
+    expect(await response.text()).not.toContain('private diagnostic');
+  },
+);
+
+it('preserves the protocol redirect when the person declines consent', async () => {
+  const { app, verify, submitReviewedConsent } = consentFixture();
+  verify.mockReturnValue(true);
+  const url = 'http://127.0.0.1:8765/callback?error=access_denied&state=one';
+  submitReviewedConsent.mockResolvedValueOnce(Response.json({ url }));
+  const response = await app.request('/consent', {
+    method: 'POST',
+    body: new URLSearchParams({ decision: 'deny', oauth_query: '', csrf: 'csrf-token' }),
+    headers: { origin: 'https://datum.example' },
+  });
+  expect(response.status).toBe(303);
+  expect(response.headers.get('location')).toBe(url);
 });
 
 it('still serves the consent page as HTML with its document policy', async () => {

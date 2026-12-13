@@ -22,8 +22,6 @@
  *   URLs are only followed by the server's bounded image fetcher.
  */
 
-import { bindNavigation } from '../api/browser-session.js';
-
 /** Web destinations must be explicit. A provider response may also name
  * a local path such as /connect/slack/start. Never infer a host from an ID. */
 export function webHref(raw: unknown, allowLocal = false): string | undefined {
@@ -41,61 +39,6 @@ export function webHref(raw: unknown, allowLocal = false): string | undefined {
   if (!url || url.username || url.password || !['http:', 'https:'].includes(url.protocol))
     return undefined;
   return url.href;
-}
-
-/** Connector and gateway authorization always starts on the instance. The
- * server binds the attempt to the session before redirecting to the vendor. */
-export function connectionHref(raw: unknown): string | undefined {
-  const href = webHref(raw, true);
-  if (!href) return undefined;
-  const url = new URL(href);
-  if (
-    url.origin !== globalThis.location.origin ||
-    !/^\/connect\/(?:[a-z0-9-]|%3a|:)+\/start$/i.test(url.pathname)
-  )
-    return undefined;
-  bindNavigation(url);
-  return url.href;
-}
-
-const SOCIAL_ENDPOINTS = {
-  github: 'https://github.com/login/oauth/authorize',
-  slack: 'https://slack.com/openid/connect/authorize',
-};
-
-/** The caller displays a retryable error if a response names another destination. */
-export function providerHref(
-  raw: unknown,
-  purpose: 'connect' | 'sso' | 'github' | 'slack',
-): string {
-  const href = purpose === 'connect' ? connectionHref(raw) : webHref(raw, purpose === 'sso');
-  if (href) {
-    const url = new URL(href);
-    if (purpose === 'connect') return href;
-    const endpoint =
-      purpose === 'sso'
-        ? `${globalThis.location.origin}/auth/sso/start`
-        : SOCIAL_ENDPOINTS[purpose];
-    if (url.origin + url.pathname === endpoint) return href;
-  }
-  throw new Error('The provider returned an invalid authorization URL.');
-}
-
-/** Return only an absolute local path. Re-check after URL dot-segment
- * normalization, since the result will be parsed again by location.assign. */
-export function localCallback(value: string | null, fallback = '/') {
-  const safe = (candidate: string) => {
-    const href = webHref(candidate, true);
-    if (!href) return null;
-    const url = new URL(href);
-    if (
-      url.origin !== globalThis.location.origin ||
-      /^\/(?:\/|%(?:25)*(?:2f|5c)|l\/)/i.test(url.pathname)
-    )
-      return null;
-    return url.pathname + url.search + url.hash;
-  };
-  return (value && safe(value)) || safe(fallback) || '/';
 }
 
 /** Profiles can also contain mailto links and bare websites such as example.com. */

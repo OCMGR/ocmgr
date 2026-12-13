@@ -13,8 +13,8 @@ import {
 import { useEventSubscriptions } from '../../api/event-subscriptions.js';
 import { useConnections, useDestinations } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
-import { connectionHref } from '../../lib/href.js';
 import { sourceName } from '../../lib/language.js';
+import { connectionHref } from '../../lib/redirect.js';
 import { routingSourceGroups } from '../../lib/routing-sources.js';
 import { ago } from '../../lib/since.js';
 import { Confirm } from '../../ui/Confirm.js';

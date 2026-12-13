@@ -68,6 +68,10 @@ describe('HTML noindex policy', () => {
       expect(response.status).toBe(200);
       expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow');
       expect(response.headers.get('cache-control')).toBe('no-cache');
+      expect(response.headers.get('x-frame-options')).toBe('DENY');
+      expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+      expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(response.headers.get('permissions-policy')).toContain('camera=()');
       for (const [name, value] of Object.entries(SECURITY_HEADERS))
         expect(response.headers.get(name)).toBe(value);
       expect(response.headers.get('strict-transport-security')).toBe(
@@ -95,6 +99,8 @@ describe('HTML noindex policy', () => {
         const response = await app.request(path, init);
         expect(response.status).toBe(status);
         expect(response.headers.get('content-type')).toContain('text/html');
+        expect(response.headers.get('content-security-policy')).toContain("default-src 'none'");
+        expect(response.headers.get('content-security-policy')).not.toContain('unsafe-inline');
         expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow');
         expect(response.headers.get('cache-control')).toContain('no-store');
         expect(response.headers.get('strict-transport-security')).toBe(

@@ -27,12 +27,12 @@
 
 import { useState } from 'react';
 import { workspaceFetch } from '../api/browser-session.js';
-import { BASE_URL } from '../api/client.js';
+import { ApiError, BASE_URL } from '../api/client.js';
 import { useStats, useUsage, useWorkspaceSettings } from '../api/queries/workspace.js';
 import { useScreenScope } from '../api/screen-request.js';
 import { activeWorkspace, useSession, useSwitchWorkspace } from '../api/session.js';
-import { webHref } from '../lib/href.js';
 import { dayMonthYear } from '../lib/language.js';
+import { billingHref } from '../lib/redirect.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
 import { FamilyUsage } from '../ui/FamilyUsage.js';
 import { Control, Panel } from '../ui/primitives.js';
@@ -72,10 +72,14 @@ async function billingUrl(what: 'checkout' | 'portal', tier: 'starter' | 'pro'):
     error?: { message?: string };
   };
   if (!response.ok || typeof body.url !== 'string') {
-    throw new Error(body.error?.message ?? `That did not go through (${response.status}).`);
+    throw new ApiError(
+      response.status,
+      'BILLING',
+      body.error?.message ?? `That did not go through (${response.status}).`,
+    );
   }
-  const href = webHref(body.url);
-  if (!href) throw new Error('That did not go through: the payment page could not be reached.');
+  const href = billingHref(body.url);
+  if (!href) throw new Error('The payment page could not be reached. Try again.');
   return href;
 }
 

@@ -1,10 +1,12 @@
 import { BroadcastChannel as LocalChannel } from 'node:worker_threads';
+import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { expect, it, vi } from 'vitest';
 import type { AuthContext } from '../src/api/auth.js';
 import { call, signOut } from '../src/api/auth.js';
 import {
+  installBrowserSession,
   notifySessionChange,
   workspaceDownloadHref,
   workspaceFetch,
@@ -14,7 +16,7 @@ import { activityExportHref } from '../src/api/queries/activity.js';
 import { membersExportHref, selectedExportHref } from '../src/api/queries/members.js';
 import { organisationsExportHref } from '../src/api/queries/organisations.js';
 import { SESSION_KEY } from '../src/api/session.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { server, setAuth, WORKSPACES } from './server.js';
 
 it('bypasses the browser HTTP cache for session discovery and workspace reads', async () => {
@@ -26,6 +28,71 @@ it('bypasses the browser HTTP cache for session discovery and workspace reads', 
     new Request(new URL('/v1/settings', globalThis.location.href)),
   );
   expect(await response.json()).toEqual({ cache: 'no-store' });
+});
+
+it('namespaces query lookups by workspace and user while retaining prefix invalidation', async () => {
+  const client = new QueryClient();
+  const key = ['members', { page: 1 }];
+  const bind = (user: string, workspace: string) => {
+    const dispose = installBrowserSession(client, vi.fn());
+    client.setQueryData(SESSION_KEY, {
+      signedIn: true,
+      user: { id: user },
+      activeWorkspaceId: workspace,
+    });
+    return dispose;
+  };
+  try {
+    const first = bind('user-1', 'ws-1');
+    client.setQueryData(key, 'first');
+    const firstHash = client.getQueryCache().find({ queryKey: key })?.queryHash;
+    expect(firstHash).toBeDefined();
+    first();
+    const second = bind('user-1', 'ws-2');
+    expect(client.getQueryData(key)).toBeUndefined();
+    expect(client.getQueriesData({ queryKey: ['members'] })).toEqual([]);
+    client.setQueryData(key, 'second');
+    const secondHash = client.getQueryCache().find({ queryKey: key })?.queryHash;
+    expect(secondHash).toBeDefined();
+    expect(secondHash).not.toBe(firstHash);
+    await client.invalidateQueries({ queryKey: ['members'] });
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    second();
+    const third = bind('user-2', 'ws-2');
+    expect(client.getQueryData(key)).toBeUndefined();
+    client.setQueryData(key, 'third');
+    expect(client.getQueryCache().find({ queryKey: key })?.queryHash).not.toBe(secondHash);
+    third();
+  } finally {
+    client.clear();
+  }
+});
+
+it('removes the old workspace while the new session context is still loading', async () => {
+  setAuth({ workspaces: WORKSPACES });
+  const { user, queryClient, reload } = mountAt('/settings');
+  await screen.findByLabelText('Team email domains');
+  const context = queryClient.getQueryData<AuthContext>(SESSION_KEY);
+  const pending = deferredResponse();
+  const started = deferredResponse();
+  server.use(
+    http.get('/auth/context', async () => {
+      started.resolve();
+      await pending.promise;
+      return HttpResponse.json({ ...context, activeWorkspaceId: 'ws-2' });
+    }),
+  );
+  try {
+    await user.click(screen.getByRole('button', { name: /Lattice Community/ }));
+    await user.click(screen.getByRole('menuitemradio', { name: /Second Community/ }));
+    await started.promise;
+    await waitFor(() => expect(screen.queryByLabelText('Team email domains')).toBeNull());
+    expect(queryClient.getQueryData(SESSION_KEY)).toBeUndefined();
+    expect(queryClient.getQueryData(['workspace-settings'])).toBeUndefined();
+  } finally {
+    pending.resolve();
+  }
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce());
 });
 
 it('binds a stale settings draft to its original workspace and discards it on conflict refresh', async () => {

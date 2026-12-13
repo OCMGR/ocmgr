@@ -14,7 +14,6 @@
  * 3. **It does not offer an API key.** A credential pasted into a text field
  *    on a shared laptop outlives every sign-out there is.
  */
-import { providerHref } from '../lib/href.js';
 import '@fontsource-variable/inter-tight';
 import '@fontsource-variable/parkinsans';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -33,6 +32,7 @@ import {
 import { passkeysSupported, signInWithPasskey } from '../api/passkeys.js';
 import { SESSION_KEY, useSession } from '../api/session.js';
 import { localCallback } from '../api/two-factor.js';
+import { providerHref } from '../lib/redirect.js';
 import { ssoProviderInfo } from '../lib/sso.js';
 import { Control } from '../ui/primitives.js';
 import styles from './SignIn.module.css';

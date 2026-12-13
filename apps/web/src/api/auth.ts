@@ -1,3 +1,5 @@
+import type { WorkspaceRole } from '@ocmgr/core';
+
 /**
  * Signing in, from the browser's side.
  *
@@ -13,10 +15,9 @@
  * not read it if it tried.
  */
 
-import type { WorkspaceRole } from '@ocmgr/core';
-import { localCallback } from '../lib/href.js';
+import { localCallback } from '../lib/redirect.js';
 import { workspaceFetch } from './browser-session.js';
-import { BASE_URL } from './client.js';
+import { BASE_URL, hideErrorDetails, SERVER_ERROR } from './client.js';
 
 /** What `/auth/context` answers. The only endpoint that is useful unauthenticated. */
 export interface AuthContext {
@@ -69,11 +70,8 @@ export interface Invitation {
 }
 
 /**
- * An `/auth` failure, carrying the message Better Auth gave.
- *
- * Its bodies are `{message, code}` rather than our `{error: {…}}` envelope, and
- * paraphrasing them here would lose the only sentence that says which of a
- * dozen things went wrong.
+ * Keep actionable sign-in errors from either response format. Production
+ * server failures use the same generic message as the rest of the UI.
  */
 export class AuthError extends Error {
   constructor(
@@ -81,16 +79,25 @@ export class AuthError extends Error {
     message: string,
     readonly code?: string,
   ) {
-    super(message);
+    const hide = hideErrorDetails(status, code);
+    super(hide ? SERVER_ERROR : message);
+    if (hide) this.code = 'INTERNAL';
     this.name = 'AuthError';
   }
 }
 
 export async function call<T>(path: string, body?: unknown): Promise<T> {
+  // Only session creation can redirect to the local SSO-required page.
+  const challenge = [
+    '/passkey/verify-authentication',
+    '/two-factor/passkey/verify',
+    '/two-factor/verify-totp',
+    '/two-factor/verify-backup-code',
+  ].includes(path);
   const request = new Request(new URL(`auth${path}`, BASE_URL), {
-    cache: 'no-store',
     mode: 'same-origin',
-    redirect: 'error',
+    redirect: challenge ? 'follow' : 'error',
+    cache: 'no-store',
     method: body === undefined ? 'GET' : 'POST',
     ...(body === undefined
       ? {}
@@ -103,9 +110,11 @@ export async function call<T>(path: string, body?: unknown): Promise<T> {
   const response = await (publicRequest ? fetch(request) : workspaceFetch(request));
   // A policy change during a factor challenge redirects the POST to the SSO
   // sign-in page. Fetch followed it in the background; navigate the browser too.
-  if (response.redirected && (path.startsWith('/two-factor/') || path.startsWith('/passkey/'))) {
-    const target = new URL(response.url);
+  if (response.redirected) {
+    const target = URL.parse(response.url);
     if (
+      challenge &&
+      target &&
       target.origin === globalThis.location.origin &&
       target.pathname === '/' &&
       target.searchParams.get('error') === 'SSO_REQUIRED'
@@ -120,21 +129,26 @@ export async function call<T>(path: string, body?: unknown): Promise<T> {
   try {
     parsed = text === '' ? null : JSON.parse(text);
   } catch {
-    /* An HTML error page from a proxy. The status is what we have. */
+    if (response.ok) throw new AuthError(502, 'Unexpected sign-in response.');
   }
   if (!response.ok) {
     const envelope = parsed as { error?: { message?: string; code?: string } } | null;
     const problem = envelope?.error ?? (parsed as { message?: string; code?: string } | null);
     throw new AuthError(
       response.status,
-      problem?.message ?? `${response.status} ${response.statusText || 'request failed'}`,
-      problem?.code,
+      typeof problem?.message === 'string' ? problem.message : `${response.status} request failed`,
+      typeof problem?.code === 'string' ? problem.code : undefined,
     );
   }
   return parsed as T;
 }
 
-export const authContext = (): Promise<AuthContext> => call<AuthContext>('/context');
+export async function authContext(): Promise<AuthContext> {
+  const context = await call<AuthContext>('/context');
+  if (typeof context?.signedIn !== 'boolean' || !context.methods)
+    throw new AuthError(502, 'Unexpected session response.');
+  return context;
+}
 
 /** What the photo routes answer: the same two fields `/auth/context` carries. */
 export interface PhotoState {

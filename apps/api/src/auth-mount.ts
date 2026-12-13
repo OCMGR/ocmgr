@@ -39,7 +39,14 @@ import { needsWorkspaceFactor, type TenantDb } from '@ocmgr/db';
 import { GrantTargets as GrantTargetsBody, ResetTwoFactorInput } from '@ocmgr/mcp';
 import type { Context, Hono } from 'hono';
 import { DEFAULT_MAX_BODY_BYTES, readBodyBytes, readJson } from './body.js';
-import { BROWSER_PAGE_STYLE, html, transportSecurity } from './browser-page.js';
+import {
+  BROWSER_PAGE_STYLE,
+  BROWSER_PAGE_STYLE_POLICY,
+  html,
+  isHtmlDocument,
+  transportSecurity,
+} from './browser-page.js';
+import { demoPage } from './demo-page.js';
 import { ApiError, badRequest, forbidden, unauthenticated } from './errors.js';
 import {
   type ApiEnv,
@@ -85,6 +92,28 @@ export function isSignInAttempt(path: string): boolean {
   );
 }
 
+/** Validate only the landing page after sign-in. OAuth authorization and
+ * consent have their own registered client redirect URIs. */
+function localLanding(value: string, publicUrl: string) {
+  if (
+    value.length > 8192 ||
+    value.trim() !== value ||
+    value.startsWith('//') ||
+    value.includes('\\') ||
+    [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
+    !(value.startsWith('/') || /^https?:\/\/[^/]/i.test(value))
+  )
+    return false;
+  const url = URL.parse(value, publicUrl);
+  return (
+    url !== null &&
+    url.origin === new URL(publicUrl).origin &&
+    !url.username &&
+    !url.password &&
+    !/^\/(?:\/|%(?:25)*(?:2f|5c)|l\/)/i.test(url.pathname)
+  );
+}
+
 export interface AuthContextBody {
   signedIn: boolean;
   /** Which buttons the sign-in page should draw. Never a client secret. */
@@ -111,6 +140,8 @@ export interface AuthMountOptions {
   limiter: RateLimiter;
   /** The instance's own address; every MCP URL and resource comes from it. */
   publicUrl: string;
+  /** Whether this instance serves the sign-in screen and its assets. */
+  webUi?: boolean;
   maxBodyBytes?: number;
   /** See `ServerDeps.cellCookieDomain`. */
   cellCookieDomain?: string;
@@ -241,13 +272,15 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
       throw Object.assign(new Error('Sign-in email rate limit exceeded'), { rateLimited: verdict });
   };
 
+  const demoHeaders = options.webUi
+    ? {
+        ...DEMO_PAGE_HEADERS,
+        'content-security-policy': `${DEMO_PAGE_HEADERS['content-security-policy']}; style-src 'self'; font-src 'self'`,
+      }
+    : DEMO_PAGE_HEADERS;
   app.get('/demo', (c) => {
     if (!auth.demoWorkspaceId) return c.notFound();
-    return c.html(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Open the live demo</title></head><body><main><h1>Open the live demo</h1><p>Explore the community with view-only access. You can also connect your agent.</p><form method="post" action="/demo"><label>Email <input name="email" type="email" autocomplete="email" required></label><button type="submit">Send sign-in link</button></form></main></body></html>`,
-      200,
-      DEMO_PAGE_HEADERS,
-    );
+    return c.html(demoPage('form', options), 200, demoHeaders);
   });
   app.post('/demo', async (c) => {
     if (!auth.demoWorkspaceId) return c.notFound();
@@ -278,11 +311,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
       ),
     );
     if (!response.ok) return response;
-    return c.html(
-      '<!doctype html><html lang="en"><title>Check your email</title><main><h1>Check your email</h1><p>Follow the sign-in link to open the demo.</p></main></html>',
-      200,
-      DEMO_PAGE_HEADERS,
-    );
+    return c.html(demoPage('sent', options), 200, demoHeaders);
   });
 
   // Session discovery and connector management do database work before the
@@ -345,6 +374,25 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
     }
     const memberships = reconcile && session ? await listMemberships(auth, session.userId) : [];
     await next();
+    if (
+      c.res.status >= 300 &&
+      c.res.status < 400 &&
+      /^\/auth\/(?:magic-link\/verify|verify-email|(?:sso\/)?callback\/[^/]+|sso\/saml2\/sp\/acs\/[^/]+)$/.test(
+        c.req.path.replace(/\/+$/, ''),
+      )
+    ) {
+      const target = c.res.headers.get('location');
+      if (target && !localLanding(target, auth.publicUrl)) {
+        c.header('location', '/?error=invalid_callback');
+      }
+    }
+    // Library-rendered error pages need no active content. Preserve the
+    // flow-specific directives on SSO and SAML documents.
+    if (isHtmlDocument(c.res) && !c.res.headers.has('content-security-policy'))
+      c.header(
+        'Content-Security-Policy',
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      );
     if (!discovery && !c.res.headers.has('cache-control'))
       c.header('Cache-Control', 'private, no-store');
     if (c.res.ok)
@@ -600,13 +648,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
         throw badRequest('A providerId is required.');
       // Preserve invitation and OAuth consent destinations, but only local paths.
       const callbackURL = params.get('callbackURL') ?? '/';
-      if (
-        !callbackURL.startsWith('/') ||
-        callbackURL.startsWith('//') ||
-        callbackURL.includes('\\') ||
-        [...callbackURL].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
-        callbackURL.length > 8192
-      )
+      if (!callbackURL.startsWith('/') || !localLanding(callbackURL, auth.publicUrl))
         throw badRequest('The callback URL must be a local path.');
       const site = c.req.header('sec-fetch-site');
       const referer = c.req.header('referer');
@@ -626,8 +668,7 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
             'cache-control': 'private, no-store',
             'referrer-policy': 'same-origin',
             'x-content-type-options': 'nosniff',
-            'content-security-policy':
-              "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+            'content-security-policy': `default-src 'none'; ${BROWSER_PAGE_STYLE_POLICY}; base-uri 'none'; frame-ancestors 'none'`,
           },
         );
       }

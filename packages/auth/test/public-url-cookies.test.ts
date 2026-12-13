@@ -3,15 +3,20 @@ import { expect, it } from 'vitest';
 import { databaseUrl, freshDatabase } from '../../db/test/harness.js';
 import { createAuth, createAuthPool, type MagicLink } from '../src/config.js';
 
-it.skipIf(databaseUrl() === null)(
-  'keeps HTTPS session cookies secure and host-only on a self-hosted origin with a custom port',
-  async () => {
+it.skipIf(databaseUrl() === null).each([
+  ['HTTPS://ocmgr.test', true],
+  ['HTTPS://community.example.org:8443', true],
+  ['http://localhost:3000', false],
+] as const)(
+  'sets host-only session cookies for %s according to the configured public scheme',
+  async (publicUrl, secure) => {
+    const { origin } = new URL(publicUrl);
     const t = await freshDatabase();
     const pool = createAuthPool(t.url);
     const links: MagicLink[] = [];
     const auth = createAuth({
       pool,
-      publicUrl: 'HTTPS://community.example.org:8443',
+      publicUrl,
       secret: `test-secret-${randomUUID()}`,
       rateLimit: false,
       createWorkspace: async () => ({ id: randomUUID() }),
@@ -20,16 +25,10 @@ it.skipIf(databaseUrl() === null)(
     });
     try {
       const start = await auth.handler(
-        new Request('https://community.example.org:8443/auth/sign-in/magic-link', {
+        new Request(`${origin}/auth/sign-in/magic-link`, {
           method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            origin: 'https://community.example.org:8443',
-          },
-          body: JSON.stringify({
-            email: 'case@example.com',
-            callbackURL: 'https://community.example.org:8443/',
-          }),
+          headers: { 'content-type': 'application/json', origin },
+          body: JSON.stringify({ email: 'case@example.com', callbackURL: `${origin}/` }),
         }),
       );
       expect(start.status).toBe(200);
@@ -41,12 +40,16 @@ it.skipIf(databaseUrl() === null)(
       const session = followed.headers
         .getSetCookie()
         .find((cookie) => cookie.includes('ocmgr.session_token='));
-      expect(session).toBeDefined();
-      expect(session).toMatch(/; HttpOnly(?:;|$)/i);
-      expect(session).toMatch(/; SameSite=Lax(?:;|$)/i);
-      expect(session).not.toMatch(/; Domain=/i);
-      expect(session).toMatch(/; Path=\/(?:;|$)/i);
-      expect(session).toMatch(/; Secure(?:;|$)/i);
+      expect(
+        session?.startsWith(secure ? '__Secure-ocmgr.session_token=' : 'ocmgr.session_token='),
+      ).toBe(true);
+      const flags = session
+        ?.split('; ')
+        .slice(1)
+        .map((attribute) => attribute.toLowerCase());
+      expect(flags).toEqual(expect.arrayContaining(['httponly', 'samesite=lax', 'path=/']));
+      expect(flags?.includes('secure')).toBe(secure);
+      expect(flags?.some((flag) => flag.startsWith('domain='))).toBe(false);
     } finally {
       await auth.close();
       await pool.end();

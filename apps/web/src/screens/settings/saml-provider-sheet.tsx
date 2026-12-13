@@ -5,7 +5,7 @@ import {
   useSetSsoProvider,
   useTestSsoProvider,
 } from '../../api/sso.js';
-import { providerHref } from '../../lib/href.js';
+import { providerHref } from '../../lib/redirect.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Field, inputClass } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';

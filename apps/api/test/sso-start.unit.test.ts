@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { hasSamlProvider, type OcmgrAuth } from '@ocmgr/auth';
 import type { TenantDb } from '@ocmgr/db';
 import { Hono } from 'hono';
@@ -49,17 +50,22 @@ it.each(['/', '/invitations/invite-1', '/oauth/authorize?client_id=one&scope=rea
     });
   },
 );
-it.each(['https://elsewhere.test', '//elsewhere.test', '/\\elsewhere.test', '/\n/elsewhere.test'])(
-  'rejects unsafe callback %j before starting SSO',
-  async (callbackURL) => {
-    const { app, handler } = harness();
-    const response = await app.request(
-      `/auth/sso/start?providerId=provider-1&callbackURL=${encodeURIComponent(callbackURL)}`,
-    );
-    expect(response.status).toBe(400);
-    expect(handler).not.toHaveBeenCalled();
-  },
-);
+it.each([
+  '/%2felsewhere.test',
+  '/a/..//elsewhere.test',
+  '/l/public-link',
+  'https://elsewhere.test',
+  '//elsewhere.test',
+  '/\\elsewhere.test',
+  '/\n/elsewhere.test',
+])('rejects unsafe callback %j before starting SSO', async (callbackURL) => {
+  const { app, handler } = harness();
+  const response = await app.request(
+    `/auth/sso/start?providerId=provider-1&callbackURL=${encodeURIComponent(callbackURL)}`,
+  );
+  expect(response.status).toBe(400);
+  expect(handler).not.toHaveBeenCalled();
+});
 
 it('renders a POST-only SAML request with escaped fields, state cookies and a scoped CSP', async () => {
   const { app, handler } = harness();
@@ -204,7 +210,16 @@ it.each(['cross-site', 'same-site'])(
     expect(page).toContain('&quot;&amp;value=two');
     expect(page).not.toContain('<script');
     expect(page).not.toContain('.submit()');
-    expect(response.headers.get('content-security-policy')).not.toContain('form-action');
+    const policy = response.headers.get('content-security-policy');
+    const css = page.match(/<style>([\s\S]+?)<\/style>/)?.[1];
+    expect(css).toBeTruthy();
+    expect(policy).toContain(
+      `style-src 'sha256-${createHash('sha256')
+        .update(css ?? '')
+        .digest('base64')}'`,
+    );
+    expect(policy).not.toContain('unsafe-inline');
+    expect(policy).not.toContain('form-action');
     const body = new URLSearchParams({ providerId: 'provider-1', callbackURL });
     const refused = await app.request('/auth/sso/start', {
       method: 'POST',

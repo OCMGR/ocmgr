@@ -1002,14 +1002,12 @@ export function createAuth(options: CreateAuthOptions) {
        * Better Auth application the two would collide by default.
        */
       cookiePrefix: 'ocmgr',
-      /**
-       * `Secure` follows the public URL rather than `NODE_ENV`: a self-host
-       * instance on plain http behind somebody's own proxy is a real
-       * deployment, and a `Secure` cookie there is a sign-in page that loops
-       * for ever with nothing in the log.
-       */
+      // The public origin determines Secure even behind a TLS terminator.
+      // Only HTTP loopback development can omit it. Keep the session on this
+      // host, with Lax for top-level sign-in and connector callbacks.
       useSecureCookies: secure,
-      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax', secure },
+      crossSubDomainCookies: { enabled: false },
+      defaultCookieAttributes: { path: '/', httpOnly: true, sameSite: 'lax', secure },
     },
     socialProviders: {
       ...(options.github !== undefined ? { github: options.github } : {}),

@@ -3,6 +3,8 @@ import type { QueryClient } from '@tanstack/react-query';
 import { clearReviewDrafts } from '../review/pending-reason.js';
 
 export const SESSION_KEY = ['auth', 'context'] as const;
+export const isSessionKey = (key: readonly unknown[]) =>
+  key.length === SESSION_KEY.length && key.every((part, i) => part === SESSION_KEY[i]);
 
 const generations = new WeakMap<QueryClient, number>();
 
@@ -18,7 +20,6 @@ export function clearSessionData(client: QueryClient) {
   // Auth routes also return workspace/person data: connector grants, members,
   // and invitations. Only the session context survives to be refetched.
   client.removeQueries({
-    predicate: ({ queryKey }) =>
-      queryKey.length !== 2 || queryKey[0] !== 'auth' || queryKey[1] !== 'context',
+    predicate: ({ queryKey }) => !isSessionKey(queryKey),
   });
 }

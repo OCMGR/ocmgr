@@ -92,9 +92,16 @@ export const EnvSchema = z.object({
     .enum(['on', 'off'])
     .optional()
     .describe(
-      'off disables only datum.outbound.pending, datum.outbound.oldest_pending, datum.outbound.pending_workspaces, datum.sink.pending, datum.sink.oldest_pending, datum.db.recovery, datum.db.primary.start_time, datum.db.replication.standbys, datum.db.replication.lag, datum.db.size, datum.db.table.size, datum.db.table.dead_tuples, datum.db.table.vacuum.age, datum.db.wal_bytes, datum.db.max_wal_bytes, datum.db.archive_lag, datum.db.archive_pending_segments, datum.db.archive_failed, datum.db.archive_failures_delta, datum.db.base_backup.age and datum.db.base_backup.failed. Existing queue, inbound, lock, transaction and connection gauges and all histograms remain enabled. Unset/on follows metrics enablement; restart the worker after changing it.',
+      'off disables only datum.outbound.pending, datum.outbound.oldest_pending, datum.outbound.pending_workspaces, datum.sink.pending, datum.sink.oldest_pending, datum.db.recovery, datum.db.primary.start_time, datum.db.replication.standbys, datum.db.replication.lag, datum.db.size, datum.db.table.size, datum.db.table.dead_tuples, datum.db.table.vacuum.age, datum.db.wal_bytes, datum.db.max_wal_bytes, datum.db.archive_lag, datum.db.archive_pending_segments, datum.db.archive_failed, datum.db.archive_failures_delta, datum.db.archive_failures_since_success, datum.db.base_backup.age, datum.db.base_backup.failed, datum.db.restore.wal_bytes and datum.db.restore.replay_projected. Existing queue, inbound, lock, transaction and connection gauges and all histograms remain enabled. Unset/on follows metrics enablement; restart the worker after changing it.',
     ),
   OCMGR_BARMAN_CATALOG_URL: BarmanCatalogUrl.optional(),
+  OCMGR_WAL_REPLAY_BYTES_PER_SECOND: z.coerce
+    .number()
+    .positive()
+    .optional()
+    .describe(
+      'WAL replay rate in bytes per second for datum.db.restore.replay_projected. Defaults to 12700000 (12.7 MB/s). Requires OCMGR_BARMAN_CATALOG_URL. The estimate excludes backup transfer, startup and verification.',
+    ),
   OCMGR_METRICS_HOST: z.string().optional(),
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: z.url().optional(),

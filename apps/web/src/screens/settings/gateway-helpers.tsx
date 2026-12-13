@@ -1,7 +1,7 @@
 /** Small pieces both the gateways table and the gateway sheet use. */
 import type { Gateway } from '../../api/gateways.js';
 import { useConnectGateway } from '../../api/gateways.js';
-import { connectionHref } from '../../lib/href.js';
+import { connectionHref } from '../../lib/redirect.js';
 import { cx } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
 import { message } from './shared.js';

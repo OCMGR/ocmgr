@@ -342,6 +342,12 @@ export function manifestConnectRouter(
    */
   const instanceApp = deps.githubInstanceApp ?? githubInstanceApp();
   const INSTALL_COOKIE = 'ocmgr_github_install';
+  const installCookieOptions = {
+    httpOnly: true,
+    secure: new URL(publicUrl).protocol === 'https:',
+    sameSite: 'Lax' as const,
+    path: '/connect/github',
+  };
   const pendingPrefix = 'datum_oauth_pending_';
   const domain = oauthRelayCookieDomain(publicUrl, deps.oauthRelay);
   const relayCookie =
@@ -382,13 +388,7 @@ export function manifestConnectRouter(
       // GitHub may or may not hand `state` back to the setup URL; the cookie
       // carries it either way. It is the state, not a credential: spending it
       // still needs this session.
-      setCookie(c, INSTALL_COOKIE, install, {
-        httpOnly: true,
-        secure: new URL(publicUrl).protocol === 'https:',
-        sameSite: 'Lax',
-        path: '/connect/github',
-        maxAge: 600,
-      });
+      setCookie(c, INSTALL_COOKIE, install, { ...installCookieOptions, maxAge: 600 });
       const target = new URL(
         `https://github.com/apps/${encodeURIComponent(instanceApp.slug)}/installations/new`,
       );
@@ -490,7 +490,7 @@ export function manifestConnectRouter(
       returnedState ?? getCookie(c, INSTALL_COOKIE) ?? '',
       deps.oauthRelay?.slug,
     );
-    deleteCookie(c, INSTALL_COOKIE, { path: '/connect/github' });
+    deleteCookie(c, INSTALL_COOKIE, installCookieOptions);
     const attempt = await deps.db.tenant(p.workspaceId, (tx) =>
       consumeOAuthState(tx, { state, kind: 'github-install', sessionId: p.sessionId, now: now() }),
     );

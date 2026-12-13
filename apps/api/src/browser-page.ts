@@ -1,13 +1,87 @@
+import { createHash } from 'node:crypto';
 import type { MiddlewareHandler } from 'hono';
 import type { ApiEnv } from './principal.js';
+
+export const PAGE_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  // Keep passkeys and user-initiated copy available on this origin.
+  'permissions-policy': [
+    'camera=()',
+    'microphone=()',
+    'geolocation=()',
+    'display-capture=()',
+    'payment=()',
+    'usb=()',
+    'serial=()',
+    'hid=()',
+    'clipboard-read=()',
+    'clipboard-write=(self)',
+    'publickey-credentials-get=(self)',
+    'publickey-credentials-create=(self)',
+  ].join(', '),
+};
+
+export function isHtmlDocument(response: Response): boolean {
+  const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  return type === 'text/html' || type === 'application/xhtml+xml';
+}
+
+/** Cover standalone forms and library responses even when the SPA isn't installed. */
+export function browserPagePolicy(): MiddlewareHandler<ApiEnv> {
+  return async (c, next) => {
+    await next();
+    const response = c.res;
+    if (!isHtmlDocument(response)) {
+      if (
+        response.status >= 300 &&
+        response.status < 400 &&
+        response.headers.has('location') &&
+        !response.headers.has('referrer-policy')
+      )
+        c.header('referrer-policy', 'no-referrer');
+      return;
+    }
+    const authError = c.req.path === '/auth/error' || c.req.path === '/auth/error/';
+    if (response.status >= 500 || authError) {
+      // A dependency's HTML error may contain diagnostics. Keep the status and cookies.
+      void response.body?.cancel().catch(() => {});
+      const title = authError ? 'Sign-in could not be completed' : 'This page is unavailable';
+      c.res = new Response(
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head><body><main><h1>${title}</h1><p>Try again in a few minutes.</p><a href="/">Return home</a></main></body></html>`,
+        {
+          status: response.status,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        },
+      );
+      for (const name of ['content-length', 'content-encoding', 'etag', 'refresh'])
+        c.header(name, undefined);
+      c.header('cache-control', 'no-store');
+    }
+    for (const [name, value] of Object.entries(PAGE_HEADERS)) {
+      const current = c.res.headers.get(name);
+      // Same-origin POST forms rely on a non-null Origin for CSRF checks.
+      if (name === 'referrer-policy' && current === 'same-origin') continue;
+      if (current !== value) c.header(name, value);
+    }
+    // Preserve nonce, hash and form-action directives on SAML and consent pages.
+    const policy = c.res.headers.get('content-security-policy');
+    if (!policy)
+      c.header(
+        'content-security-policy',
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      );
+    else if (!/(?:^|;)\s*frame-ancestors\s+'none'\s*(?:;|$)/i.test(policy))
+      c.header('content-security-policy', "frame-ancestors 'none'", { append: true });
+  };
+}
 
 /** Mark HTML after routing, including auth/error pages, without changing API or asset policy. */
 export function noindexHtml(): MiddlewareHandler<ApiEnv> {
   return async (c, next) => {
     await next();
-    const type = c.res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
-    if (type === 'text/html' || type === 'application/xhtml+xml')
-      c.header('x-robots-tag', 'noindex, nofollow');
+    if (isHtmlDocument(c.res)) c.header('x-robots-tag', 'noindex, nofollow');
   };
 }
 
@@ -30,7 +104,7 @@ export function transportSecurity(publicUrl: string): MiddlewareHandler<ApiEnv> 
 export const html = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-export const BROWSER_PAGE_STYLE = `<style>
+const pageCss = `
   :root { color-scheme: light dark; }
   body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
          padding: 3rem 1.5rem; background: Canvas; color: CanvasText;
@@ -57,4 +131,8 @@ export const BROWSER_PAGE_STYLE = `<style>
   .primary { border: 1px solid CanvasText; background: CanvasText; color: Canvas; font-weight: 600; }
   .secondary { border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
                background: transparent; color: inherit; }
-</style>`;
+`;
+
+// The standalone sign-in and consent forms also work without a web bundle.
+export const BROWSER_PAGE_STYLE = `<style>${pageCss}</style>`;
+export const BROWSER_PAGE_STYLE_POLICY = `style-src 'sha256-${createHash('sha256').update(pageCss).digest('base64')}'`;

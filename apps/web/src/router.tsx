@@ -49,7 +49,7 @@ import { Sources } from './screens/Sources.js';
 import { Tags } from './screens/Tags.js';
 import { RequiredTwoFactor, TwoFactorChallenge } from './screens/TwoFactor.js';
 import { WorkspacePicker } from './screens/WorkspacePicker.js';
-import { Boundary } from './ui/Boundary.js';
+import { Boundary, ScreenFailure } from './ui/Boundary.js';
 import { useThemeSwitchGuard } from './ui/motion.js';
 import { Search } from './ui/Search.js';
 import { MobileBars, MobileShellProvider, Sidebar } from './ui/Shell.js';
@@ -111,6 +111,8 @@ function Frame() {
   if (browserSessionChanged(client))
     return <div role="status">Your session changed. Reloading…</div>;
   if (session.isPending) return <div className="min-h-screen bg-ground" />;
+  if (session.isError && !session.data)
+    return <ScreenFailure reset={() => void session.refetch()} />;
   /*
    * The one route that renders in every session state, and has to: an
    * invitation link is followed by somebody who is not signed in yet, and once
@@ -881,7 +883,13 @@ export const parseSearch = parseSearchWith((value) => {
   return typeof parsed === 'number' ? value : parsed;
 });
 
-export const router = createRouter({ routeTree, defaultPreload: 'intent', parseSearch });
+export const router = createRouter({
+  routeTree,
+  defaultPreload: 'intent',
+  parseSearch,
+  defaultErrorComponent: ScreenFailure,
+  disableGlobalCatchBoundary: true,
+});
 
 declare module '@tanstack/react-router' {
   interface Register {

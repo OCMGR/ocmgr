@@ -24,4 +24,4 @@ export function signInLabel(
             ? 'Social sign-in'
             : 'Unknown';
 }
-export { localCallback } from '../lib/href.js';
+export { localCallback } from '../lib/redirect.js';

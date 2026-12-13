@@ -9,17 +9,21 @@ import type { ApiEnv } from './principal.js';
 export function imageResponse(
   c: Context<ApiEnv>,
   image: { image: Buffer; digest: string } | null,
-  cacheControl = 'private, max-age=86400',
 ): Response {
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Content-Security-Policy', "default-src 'none'; sandbox");
   c.header('Cross-Origin-Resource-Policy', 'same-origin');
-  c.header('Vary', 'Cookie, Authorization');
+  // Switching workspace can leave the cookie unchanged. Recheck browser
+  // access before reusing bytes, even on a conditional request.
+  c.header('Vary', 'Cookie, Authorization, X-OCMGR-Workspace, X-OCMGR-User');
   if (!image) {
     c.header('Cache-Control', 'private, no-store');
     return c.body(null, 404);
   }
-  c.header('Cache-Control', cacheControl);
+  c.header(
+    'Cache-Control',
+    c.get('principal')?.kind === 'api_key' ? 'private, max-age=86400' : 'private, no-cache',
+  );
   const etag = `"${image.digest}"`;
   c.header('ETag', etag);
   // Check existence and erasure before a conditional response.

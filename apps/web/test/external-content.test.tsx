@@ -1,14 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { ssoSignInUrl } from '../src/api/auth.js';
-import {
-  activityHref,
-  connectionHref,
-  localCallback,
-  providerHref,
-  safeHref,
-  webHref,
-} from '../src/lib/href.js';
+import { activityHref, safeHref, webHref } from '../src/lib/href.js';
+import { connectionHref, localCallback, providerHref } from '../src/lib/redirect.js';
 import { agentSendToast } from '../src/screens/member/send-card.js';
 import { HumanSteps } from '../src/screens/SourceFacts.js';
 import { UserAvatar } from '../src/ui/UserAvatar.js';

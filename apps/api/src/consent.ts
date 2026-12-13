@@ -79,7 +79,12 @@ import { eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { parseBody } from 'hono/utils/body';
 import { readBodyBytes } from './body.js';
-import { BROWSER_PAGE_STYLE, html, transportSecurity } from './browser-page.js';
+import {
+  BROWSER_PAGE_STYLE,
+  BROWSER_PAGE_STYLE_POLICY,
+  html,
+  transportSecurity,
+} from './browser-page.js';
 import { ApiError } from './errors.js';
 import type { ApiEnv } from './principal.js';
 import { crossSiteWrite } from './principal.js';
@@ -113,7 +118,7 @@ const CONSENT_HEADERS: Record<string, string> = {
   'x-frame-options': 'DENY',
   'content-security-policy': [
     "default-src 'none'",
-    "style-src 'unsafe-inline'",
+    BROWSER_PAGE_STYLE_POLICY,
     "form-action 'self'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
@@ -122,7 +127,7 @@ const CONSENT_HEADERS: Record<string, string> = {
 
 /**
  * The same policy for the handler's plain-text refusals. Hono's `c.text` keeps
- * a caller's `content-type`, and a refusal can quote the library's message, so
+ * a caller's `content-type`, so
  * it must not be labelled as a document.
  */
 const CONSENT_TEXT_HEADERS: Record<string, string> = {
@@ -738,13 +743,22 @@ export function mountConsent(app: Hono<ApiEnv>, options: ConsentOptions): void {
         body: JSON.stringify(body),
       }),
     );
-    const answer = (await answered.json().catch(() => null)) as {
-      url?: string;
-      redirect_uri?: string;
-      message?: string;
-    } | null;
+    // Only a successful protocol response carries a browser destination.
+    // Declining consent is also a success, with access_denied for the client.
+    const answer = answered.ok
+      ? ((await answered.json().catch(() => null)) as {
+          url?: string;
+          redirect_uri?: string;
+        } | null)
+      : null;
     const target = answer?.url ?? answer?.redirect_uri;
-    if (answered.ok && allow && typeof target === 'string' && view.workspaceId !== null) {
+    if (typeof target !== 'string' || !target)
+      return c.text(
+        'That authorization request could not be completed. Start again from the client.',
+        answered.status >= 400 && answered.status < 500 ? 400 : 502,
+        CONSENT_TEXT_HEADERS,
+      );
+    if (allow && view.workspaceId !== null) {
       await keepOtherWorkspaceConsents(auth, {
         clientId: view.clientId,
         userId: session.userId,
@@ -757,13 +771,6 @@ export function mountConsent(app: Hono<ApiEnv>, options: ConsentOptions): void {
         kind: view.verified ? 'cimd' : 'registered',
         scopes,
       });
-    }
-    if (typeof target !== 'string') {
-      return c.text(
-        `That authorization request could not be completed${answer?.message === undefined ? '.' : `: ${answer.message}`} Start again from the client.`,
-        400,
-        CONSENT_TEXT_HEADERS,
-      );
     }
     return c.redirect(target, 303);
   });

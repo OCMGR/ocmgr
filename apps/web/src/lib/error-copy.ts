@@ -22,6 +22,8 @@ export function errorCopy(
   { thing = 'That item', provider = 'The provider' }: { thing?: string; provider?: string } = {},
 ): ErrorCopy {
   const code = error instanceof ApiError ? error.code : 'INTERNAL';
+  if (import.meta.env.PROD && code === 'INTERNAL')
+    return { message: 'Something went wrong in Datum. Please try again.', action: 'retry' };
   const detail = error instanceof Error ? error.message.replace(/[.!?]+$/, '') : 'Unknown error';
   const hint = error instanceof ApiError ? error.hint : undefined;
   const copy: Record<string, ErrorCopy> = {

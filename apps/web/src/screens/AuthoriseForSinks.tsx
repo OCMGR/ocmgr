@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { api, unwrap } from '../api/client.js';
-import { providerHref } from '../lib/href.js';
+import { providerHref } from '../lib/redirect.js';
 import { Control } from '../ui/primitives.js';
 import { message } from './settings/shared.js';
 

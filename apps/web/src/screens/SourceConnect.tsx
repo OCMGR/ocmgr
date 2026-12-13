@@ -10,7 +10,7 @@ import {
   useVerifyConnection,
 } from '../api/sources.js';
 import { setupGuideUrl } from '../lib/docs.js';
-import { providerHref } from '../lib/href.js';
+import { providerHref } from '../lib/redirect.js';
 import { SearchInput } from '../ui/Field.js';
 import { Control, cx } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
