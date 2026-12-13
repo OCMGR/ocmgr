@@ -257,11 +257,31 @@ describe('deploy/docker-compose.yml', () => {
     const pinned = images.filter((i) => !i.startsWith('${') && i !== 'ocmgr-outpost:local');
     expect(pinned.length).toBeGreaterThan(3);
     for (const image of pinned) expect(image, image).toMatch(/@sha256:[0-9a-f]{64}$/);
-    // Outpost adds only our startup wrapper; its upstream base remains pinned.
+    // Outpost adds our startup wrapper and binaries rebuilt from the release's
+    // own commit plus reviewed patches; every base and the source stay pinned.
     const guarded = readFileSync(
       new URL('../../../deploy/events/Dockerfile.outpost', import.meta.url),
       'utf8',
     );
     expect(guarded).toMatch(/^FROM hookdeck\/outpost:v1\.10\.0@sha256:[0-9a-f]{64}$/m);
+    // Every base image is pinned by digest; a stage built FROM an earlier
+    // stage of this file names it instead.
+    const stages = new Set<string>();
+    for (const [line, base, stage] of guarded.matchAll(/^FROM (\S+)(?: AS (\S+))?$/gm)) {
+      if (!base) continue;
+      if (!stages.has(base)) expect(base, line).toMatch(/@sha256:[0-9a-f]{64}$/);
+      if (stage) stages.add(stage);
+    }
+    // v1.10.0's commit, by full id: a tag can move, a commit id cannot.
+    expect(guarded).toMatch(/^ENV OUTPOST_COMMIT=86826f18fadafde6f9aba15b4935361f727e1a7c$/m);
+    expect(guarded).not.toMatch(/^ARG OUTPOST_COMMIT\b/m);
+    expect(guarded).toContain('git apply --verbose /patches/*.patch');
+    expect(guarded).toContain(
+      'COPY --from=outpost-build /out/outpost /out/outpost-server /usr/local/bin/',
+    );
+    // outpost-server embeds the portal UI from internal/portal/dist, which the
+    // source holds empty: the build must produce it, or the portal is blank.
+    expect(guarded).toContain('COPY --from=outpost-portal /portal/dist/ internal/portal/dist/');
+    expect(guarded).toContain('test -f internal/portal/dist/index.html');
   });
 });
