@@ -16,7 +16,12 @@ interface AdminClient extends EventEmitter {
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn(),
   clients: [] as AdminClient[],
-  recoveryFails: false,
+  failedReconnects: 0,
+  delay: vi.fn(async () => {}),
+}));
+vi.mock('node:timers/promises', async (original) => ({
+  ...(await original<typeof import('node:timers/promises')>()),
+  setTimeout: mocks.delay,
 }));
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
 vi.mock('pg', async () => {
@@ -26,7 +31,8 @@ vi.mock('pg', async () => {
       Client: class extends EventEmitter {
         broken = false;
         connect = vi.fn(async () => {
-          if (mocks.recoveryFails && mocks.clients.indexOf(this) > 0) {
+          const attempt = mocks.clients.indexOf(this);
+          if (attempt > 0 && attempt <= mocks.failedReconnects) {
             throw new Error('server remains unavailable');
           }
         });
@@ -58,7 +64,7 @@ let directory: string | undefined;
 afterEach(async () => {
   vi.clearAllMocks();
   mocks.clients.length = 0;
-  mocks.recoveryFails = false;
+  mocks.failedReconnects = 0;
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
@@ -124,10 +130,27 @@ it('drops scratch after restore failure using the existing healthy admin', async
   expect(admin.end).toHaveBeenCalledOnce();
 });
 
+it('waits out a brief outage and retries only the drop on a fresh connection', async () => {
+  const { child, outcome, admin } = await restoring();
+  admin.broken = true;
+  mocks.failedReconnects = 1;
+  child.emit('close', 1);
+  expect(await outcome).toMatchObject({ message: 'pg_restore exited 1' });
+  const scratch = /create database "([^"]+)"/.exec(admin.query.mock.calls[0]?.[0] ?? '')?.[1];
+  expect(mocks.delay).toHaveBeenCalledWith(2_000);
+  expect(mocks.spawn).toHaveBeenCalledOnce();
+  expect(mocks.clients).toHaveLength(3);
+  expect(mocks.clients[1]?.query).not.toHaveBeenCalled();
+  expect(mocks.clients[2]?.query.mock.calls).toEqual([
+    [`drop database if exists "${scratch}" with (force)`],
+  ]);
+  for (const client of mocks.clients) expect(client.end).toHaveBeenCalledOnce();
+});
+
 it('names the retained scratch database when reconnecting for cleanup also fails', async () => {
   const { child, outcome, admin } = await restoring();
   admin.broken = true;
-  mocks.recoveryFails = true;
+  mocks.failedReconnects = Infinity;
   child.emit('close', 1);
   const created = admin.query.mock.calls[0]?.[0] ?? '';
   const scratch = /create database "([^"]+)"/.exec(created)?.[1];
@@ -136,7 +159,9 @@ it('names the retained scratch database when reconnecting for cleanup also fails
     message: `restore-test could not drop scratch database "${scratch}"`,
   });
   expect(admin.end).toHaveBeenCalledOnce();
+  expect(mocks.clients).toHaveLength(3);
   expect(mocks.clients[1]?.end).toHaveBeenCalledOnce();
+  expect(mocks.clients[2]?.end).toHaveBeenCalledOnce();
 });
 
 it('preserves explicitly retained scratch databases even if the admin connection was lost', async () => {
