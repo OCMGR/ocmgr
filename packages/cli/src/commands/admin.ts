@@ -31,6 +31,7 @@ import {
   readPieceStore,
   resolveConnectionSetupCredentials,
   runDiscover,
+  servedImportPathWarning,
   setupStatus,
   teamSlackUserIds,
   updateConnection,
@@ -879,7 +880,17 @@ export function registerAdmin(program: Command): void {
             },
             { dryRun: opts.dryRun === true },
           );
-          out.guidance({ connectionId, connector: connector.name, ...result });
+          // A terminal reads any path; the worker and served calls do not.
+          const warning = result.ok
+            ? await servedImportPathWarning(connector.name, row.config, ws, connectionId)
+            : undefined;
+          if (warning !== undefined) out.note(`warning: ${warning}`);
+          out.guidance({
+            connectionId,
+            connector: connector.name,
+            ...result,
+            ...(warning === undefined ? {} : { warnings: [warning] }),
+          });
           if (!result.ok) {
             throw new CliError('CONNECTOR', result.message, 'See `connection setup <kind>`.');
           }

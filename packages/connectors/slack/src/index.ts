@@ -102,7 +102,7 @@ export const setup: ConnectorSetup = {
       kind: 'path',
       required: false,
       description:
-        'For CLI/server imports only. Local path to the Slack export ZIP (users.json, channels.json, <channel>/<day>.json).',
+        "For CLI/server imports only. Path to the Slack export ZIP (users.json, channels.json, <channel>/<day>.json) on the server, inside this workspace's import directory (`$OCMGR_IMPORT_DIR/<workspaceId>`, by default `/data/imports/<workspaceId>`), such as `/data/imports/<workspaceId>/slack-export.zip`. Queued and served imports read nothing outside it.",
     },
     {
       name: 'browserUpload',

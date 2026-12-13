@@ -117,7 +117,7 @@ export const setup: ConnectorSetup = {
       kind: 'path',
       required: false,
       description:
-        "A file, or a folder holding one export, inside the server's import directory, such as `/data/imports/members.csv`.",
+        "A file, or a folder holding one export, inside this workspace's import directory on the server (`$OCMGR_IMPORT_DIR/<workspaceId>`, by default `/data/imports/<workspaceId>`), such as `/data/imports/<workspaceId>/members.csv`. Queued and served imports read nothing outside it.",
     },
     {
       name: 'browserUpload',

@@ -6,7 +6,13 @@ import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
 import { boundPage } from './bound-cursor.js';
 import { notErasedIdentitySql, notErasureTombstoneSql } from './erasedGuard.js';
 import { ConnectionNotFoundError, InvalidCursorError } from './errors.js';
-import { MISSING_IMPORT_FILE, SAFE_IMPORT_ERROR, SAFE_IMPORT_ERRORS } from './run-error.js';
+import {
+  IMPORT_PATH_OUTSIDE_IMPORT_DIR,
+  IMPORT_PATH_OUTSIDE_STORED_PATTERN,
+  MISSING_IMPORT_FILE,
+  SAFE_IMPORT_ERROR,
+  SAFE_IMPORT_ERRORS,
+} from './run-error.js';
 import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from './team.js';
 
@@ -192,6 +198,7 @@ export async function listConnectionRuns(
               else 'succeeded' end status,
             case when bool_or(status = 'running') then null else max(finished_at) end finished_at,
             case when bool_or(error = ${MISSING_IMPORT_FILE} or error like '%(ENOENT)' or error like 'No file or folder at % on the Datum server%') then ${MISSING_IMPORT_FILE}
+              when bool_or(error = ${IMPORT_PATH_OUTSIDE_IMPORT_DIR} or error like ${IMPORT_PATH_OUTSIDE_STORED_PATTERN}) then ${IMPORT_PATH_OUTSIDE_IMPORT_DIR}
               when bool_or(error is not null) then ${SAFE_IMPORT_ERROR} end error,
             count(*) filter (where status <> 'deferred' and ${NOT_ZERO_PAGE_CLOSE})::int pages,
             jsonb_strip_nulls(jsonb_build_object(
