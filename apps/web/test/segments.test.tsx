@@ -199,6 +199,18 @@ describe('the filter builder', () => {
     });
   });
 
+  // QA 2026-12-13: a save that never reached the server read "Failed to fetch".
+  it('says a save that never reached Datum in words', async () => {
+    server.use(http.post('/v1/segments', () => HttpResponse.error()));
+    const { user } = mountAt('/segments?open=new');
+    await user.type(await screen.findByPlaceholderText('Champions'), 'Network test');
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText("Couldn't reach Datum. Check your connection and try again."),
+    ).toBeVisible();
+    expect(screen.queryByText(/fetch/i)).toBeNull();
+  });
+
   // create_segment answers a taken name, case-insensitively, with the existing
   // segment and ignores the filter. The form must prevent that loss of work.
   it('refuses a name another segment already has, before creating anything', async () => {

@@ -411,11 +411,13 @@ const organisationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/organisations/$key',
   component: Organisation,
-  validateSearch: discarding(['tab'], (search: Record<string, unknown>) => ({
+  validateSearch: discarding(['tab', 'team'], (search: Record<string, unknown>) => ({
     ...(typeof search.tab === 'string' &&
     (ORGANISATION_PAGE_TABS as readonly string[]).includes(search.tab)
       ? { tab: search.tab as (typeof ORGANISATION_PAGE_TABS)[number] }
       : {}),
+    // "Everyone", as on the Organizations list: the community is its absence.
+    ...(search.team === true || search.team === 'true' ? { team: true as const } : {}),
   })),
 });
 
@@ -575,6 +577,10 @@ const ACTIVITY_KEYS = [
   'since',
   'title',
   'view',
+  'days',
+  'from',
+  'to',
+  'connection',
 ] as const;
 const networkRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -595,6 +601,7 @@ const activityRoute = createRoute({
     const source = text(search.source);
     const type = text(search.type);
     const title = text(search.title);
+    const connection = text(search.connection);
     return {
       ...(['positive', 'neutral', 'negative', 'mixed', 'unclear'].includes(String(search.tone))
         ? { tone: search.tone as ShownTone }
@@ -633,6 +640,14 @@ const activityRoute = createRoute({
       ...(['presence', 'threads', 'reply', 'first', 'all'].includes(String(search.view))
         ? { view: search.view as 'presence' | 'threads' | 'reply' | 'first' | 'all' }
         : {}),
+      // Presence's range and source: a preset, or a custom pair of days.
+      ...(decimal(search.days) === 7 || decimal(search.days) === 90
+        ? { days: decimal(search.days) as 7 | 90 }
+        : {}),
+      ...(calendarDay(search.from) && calendarDay(search.to) && search.from <= search.to
+        ? { from: search.from, to: search.to }
+        : {}),
+      ...(connection !== undefined ? { connection } : {}),
     };
   }),
 });

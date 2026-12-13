@@ -101,6 +101,7 @@ export function VolumeStrip({
   label = 'Contributions per day',
   rangeLabel,
   formatDate,
+  outside = false,
 }: {
   days: readonly VolumeDay[];
   range: VolumeRange;
@@ -108,6 +109,8 @@ export function VolumeStrip({
   label?: string;
   rangeLabel?: string;
   formatDate?: (day: string) => string;
+  /** The range shown is entirely off the strip: select no bars until a handle moves. */
+  outside?: boolean;
 }) {
   const [draft, setDraft] = useState<VolumeRange>(range);
   const draftRef = useRef<VolumeRange>(range);
@@ -119,14 +122,18 @@ export function VolumeStrip({
     dayWidth: number;
   } | null>(null);
   const dirty = useRef(false);
+  const [moved, setMoved] = useState(false);
   const start = range[0];
   const end = range[1];
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a range moving off the strip (or back) resets the selection even when its indices stay the same.
   useEffect(() => {
     const next: VolumeRange = [start, end];
     draftRef.current = next;
     setDraft(next);
     dirty.current = false;
-  }, [start, end]);
+    setMoved(false);
+  }, [start, end, outside]);
+  const selecting = !outside || moved;
   const last = days.length - 1;
   const peak = Math.max(1, ...days.map((day) => day.count));
   const update = (handle: 0 | 1, value: number) => {
@@ -137,6 +144,7 @@ export function VolumeStrip({
     );
     const next: VolumeRange = handle === 0 ? [clamped, previous[1]] : [previous[0], clamped];
     dirty.current ||= next[handle] !== previous[handle];
+    if (next[handle] !== previous[handle]) setMoved(true);
     draftRef.current = next;
     setDraft(next);
   };
@@ -159,7 +167,7 @@ export function VolumeStrip({
       <div className="flex justify-between gap-4">
         <span className="text-fine text-muted">{label}</span>
         <span className="text-fine text-accent-text">
-          {rangeLabel ??
+          {(!moved && rangeLabel) ||
             (formatDate
               ? `Showing ${formatDate(days[draft[0]]?.date ?? '')} – ${formatDate(days[draft[1]]?.date ?? '')}`
               : `${days[draft[0]]?.date} – ${days[draft[1]]?.date}`)}
@@ -179,20 +187,22 @@ export function VolumeStrip({
               key={day.date}
               className={cx(
                 'w-[18px] min-w-0 shrink',
-                i >= draft[0] && i <= draft[1] ? 'bg-accent' : 'bg-faint',
+                selecting && i >= draft[0] && i <= draft[1] ? 'bg-accent' : 'bg-faint',
               )}
               style={{ height: day.count ? `${(day.count / peak) * 100}%` : 2 }}
             />
           ))}
         </div>
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 rounded-chip border border-accent bg-[color-mix(in_srgb,var(--color-accent)_6%,transparent)]"
-          style={{
-            left: `${(draft[0] / days.length) * 100}%`,
-            width: `${((draft[1] - draft[0] + 1) / days.length) * 100}%`,
-          }}
-        />
+        {selecting && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 rounded-chip border border-accent bg-[color-mix(in_srgb,var(--color-accent)_6%,transparent)]"
+            style={{
+              left: `${(draft[0] / days.length) * 100}%`,
+              width: `${((draft[1] - draft[0] + 1) / days.length) * 100}%`,
+            }}
+          />
+        )}
         {([0, 1] as const).map((handle) => (
           <Tooltip
             key={handle}
@@ -259,6 +269,7 @@ export function VolumeStrip({
                 dirty.current = false;
                 draftRef.current = range;
                 setDraft(range);
+                setMoved(false);
               }}
             />
           </Tooltip>

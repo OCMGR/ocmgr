@@ -39,6 +39,7 @@ import {
 } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from '../lib/error-copy.js';
 import { decodeFilter, encodeFilter } from '../lib/filter-url.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import {
@@ -1168,7 +1169,7 @@ function Detail({
                     )
                   ) : (
                     <p role="alert" className="text-base text-ink">
-                      {save.error.message}
+                      {isNetworkError(save.error) ? NETWORK_ERROR_MESSAGE : save.error.message}
                     </p>
                   ))}
               </fieldset>
