@@ -602,20 +602,24 @@ export async function getEvent(
   // it is Postgres's `22P02`, which reads as `DATABASE` ("Postgres is
   // unreachable") for `events publish --id <typo>` on every surface.
   if (!z.guid().safeParse(id).success) return undefined;
+  return (await getEventRows(tx, [id], options.lockForDelivery))[0];
+}
+
+/** Read a bounded set of ledger rows with a single ordered lock acquisition. */
+export async function getEventRows(tx: TenantTx, ids: string[], lockForDelivery = false) {
+  if (!ids.length) return [];
   // Lock first, then read in a fresh READ COMMITTED statement: the joined
   // publication marker must reflect an erasure we waited for on the body.
-  if (options.lockForDelivery)
+  // All delivery paths lock bodies in ascending ID order.
+  if (lockForDelivery)
     await tx.execute(sql`select id from outbound_events
-    where id = ${id} for share`);
-  const query = tx
+      where id = any(${sql.param(ids)}::uuid[]) order by id for share`);
+  const rows = await tx
     .select({ ...attemptEventColumns, createdAt: outboundEvents.createdAt })
     .from(outboundEvents)
     .innerJoin(outboundPublications, publicationJoin)
-    .where(eq(outboundEvents.id, id))
-    .limit(1);
-  const [row] = await query;
-  if (row === undefined) return undefined;
-  return {
+    .where(inArray(outboundEvents.id, ids));
+  return rows.map((row) => ({
     id: row.id,
     topic: row.topic,
     payload: row.payload as Record<string, unknown>,
@@ -630,7 +634,7 @@ export async function getEvent(
     actorType: row.actorType,
     actorId: row.actorId,
     actorClient: row.actorClient,
-  };
+  }));
 }
 
 /**

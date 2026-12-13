@@ -13,13 +13,15 @@ import type { DestinationView } from '../src/destinations.js';
 import {
   destinationWithHeld,
   HELD_CHUNK,
+  HELD_PAGE,
   heldAttempts,
   processHeldPage,
   setDestinationHeld,
 } from '../src/held.js';
-import { getEvent, recordEvent } from '../src/log.js';
+import { getEvent, recordEvent, recordEvents } from '../src/log.js';
 import type { EventsClient, PublishInput } from '../src/outpost.js';
 import { PUBLICATION_SLOTS, publicationSlotState } from '../src/publish.js';
+import { seedDeliveryWorkspace } from './workspace.js';
 
 // Run by the maintainer: no Postgres or Docker is started by the unit config.
 describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boundary', () => {
@@ -494,6 +496,108 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
       }),
     ).toMatchObject({ rows: [] });
   });
+  it('reaches a later erasure behind a full page of capped receipts and resumes the backlog', async () => {
+    const ws = await seedDeliveryWorkspace(t);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const since = new Date(Date.now() - 60_000);
+    await t.superuser.query(
+      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
+      [ws],
+    );
+    await run((tx) =>
+      recordEvents(
+        tx,
+        Array.from({ length: HELD_PAGE }, () => ({
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+        })),
+      ),
+    );
+    const erasure = await run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.redacted',
+        data: { member_id: randomUUID(), identity_ids: [] },
+      }),
+    );
+    const [window] = await run((tx) =>
+      tx
+        .insert(schema.destinationHolds)
+        .values({
+          destinationId: 'one',
+          disabledAt: since,
+          since,
+          topics: ['*'],
+          choice: 'deliver',
+          enabledAt: sql`clock_timestamp()`,
+        })
+        .returning(),
+    );
+    if (!window) throw new Error('Missing hold');
+    const sent: string[] = [];
+    const client = {
+      attempts: async () => ({ attempts: [] }),
+      destination: async () => ({ disabledAt: null }),
+      publish: async (input: PublishInput) => {
+        sent.push(input.id);
+        return { destinationIds: ['one'] };
+      },
+    } as unknown as EventsClient;
+    const page = () =>
+      processHeldPage(run, client, ws, window.id, () => new Date(), undefined, {
+        billingMode: 'polar',
+      });
+    expect(await page()).toBe(true);
+    expect(sent).toEqual([]);
+    expect(await page()).toBe(false);
+    expect(sent).toEqual([`held_${window.id}_${erasure.id}`]);
+    await t.superuser.query(
+      'update workspace_settings set usage_cap_events = null where workspace_id = $1',
+      [ws],
+    );
+    expect(await page()).toBe(true);
+    expect(await page()).toBe(false);
+    expect(sent).toHaveLength(HELD_PAGE + 1);
+    expect(new Set(sent).size).toBe(sent.length);
+  });
+
+  it('keeps the microseconds before enable and excludes the exact enable instant', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const since = new Date(Date.now() - 60_000);
+    const [a, b] = await run((tx) =>
+      recordEvents(
+        tx,
+        [1, 2].map(() => ({
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+        })),
+      ),
+    );
+    if (!a || !b) throw new Error('Missing events');
+    await t.superuser.query(
+      `update outbound_events set created_at = $1::timestamptz + case when id = $2 then interval '1 microsecond' else interval '2 microseconds' end where workspace_id = $3`,
+      [since, a.id, ws],
+    );
+    const [window] = await run((tx) =>
+      tx
+        .insert(schema.destinationHolds)
+        .values({
+          destinationId: 'one',
+          disabledAt: since,
+          since,
+          topics: ['member.created'],
+          choice: 'skip',
+          enabledAt: sql`${since}::timestamptz + interval '2 microseconds'`,
+        })
+        .returning(),
+    );
+    if (!window) throw new Error('Missing hold');
+    const client = { attempts: async () => ({ attempts: [] }) } as unknown as EventsClient;
+    await processHeldPage(run, client, ws, window.id, () => new Date());
+    const rows = await run((tx) => tx.select().from(schema.destinationHeldDeliveries));
+    expect(rows.map((r) => r.eventId)).toEqual([a.id]);
+  });
+
   it('delivers held pages in chunks, keeps half the publication slots free, and resumes a failed send once', async () => {
     const ws = await seedWorkspace(t.system);
     const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);

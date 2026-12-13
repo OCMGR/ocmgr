@@ -30,6 +30,8 @@ import type { TenantRunner } from '../src/publish.js';
 vi.mock('../src/log.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/log.js')>()),
   getEvent: vi.fn(),
+  getEventRows: async (tx: Parameters<typeof getEvent>[0], ids: string[]) =>
+    (await Promise.all(ids.map((id) => getEvent(tx, id)))).filter(Boolean),
 }));
 const now = new Date();
 const at = (ms: number) => new Date(now.getTime() + ms);
@@ -87,11 +89,13 @@ function store(count = 1, existing = true, backlogAt: Date | null = at(-3_600_00
         const result =
           table === schema.destinationHolds
             ? existing
-              ? [columns?.at ? { at: now.toISOString().replace('Z', '123Z') } : window]
+              ? [columns?.at ? { at: now.toISOString().replace('Z', '123Z') } : { ...window }]
               : []
-            : hasReceipt
-              ? [row]
-              : [];
+            : table === schema.outboundEvents
+              ? [{ id: eventId, createdAt: at(-100_000) }]
+              : hasReceipt
+                ? [row]
+                : [];
         const chain = {
           where: () => chain,
           for: () => chain,
@@ -558,33 +562,50 @@ describe('held destination delivery', () => {
     const state = store(),
       remote = client();
     expect(
-      await deliverHeldChunk(
-        state.run,
-        remote.client,
-        ws,
-        [state.row],
-        () => now,
-        undefined,
-        false,
-        () => true,
-      ),
+      await deliverHeldChunk(state.run, remote.client, ws, [state.row], () => now, undefined, {
+        stopped: () => true,
+      }),
     ).toBe(false);
     expect(state.row.state).toBe('held');
     expect(remote.fake.publish).not.toHaveBeenCalled();
     expect(
-      await deliverHeldChunk(
-        state.run,
-        remote.client,
-        ws,
-        [state.row],
-        () => now,
-        undefined,
-        false,
-        () => false,
-      ),
+      await deliverHeldChunk(state.run, remote.client, ws, [state.row], () => now, undefined, {
+        stopped: () => false,
+      }),
     ).toBe(true);
     expect(state.row.state).toBe('published');
   });
+  it.each(['cancel', 'supersede'] as const)(
+    'withholds the payload after %s during transport setup',
+    async (action) => {
+      event();
+      const state = store(),
+        remote = client();
+      const controller = new AbortController();
+      state.window.choice = 'deliver';
+      state.window.enabledAt = now;
+      state.tx.execute = async () => ({ rows: [] });
+      const originalId = state.window.id;
+      const clientWithSetup: EventsClient = {
+        ...remote.client,
+        async publishCurrent(_workspace, read) {
+          if (action === 'cancel') controller.abort();
+          else Object.assign(state.window, { id: randomUUID(), choice: 'skip' });
+          const input = await read();
+          return input ? remote.fake.publish(input) : null;
+        },
+      };
+      expect(
+        await processHeldPage(state.run, clientWithSetup, ws, originalId, () => now, undefined, {
+          signal: controller.signal,
+        }),
+      ).toBe(true);
+      expect(remote.fake.publish).not.toHaveBeenCalled();
+      expect(state.row.state).toBe('sending');
+      expect(state.row.firstSentAt).toBeNull();
+    },
+  );
+
   it('reports a failed transport setup as the chunk error, never as an unhandled rejection', async () => {
     event();
     const state = store(),
