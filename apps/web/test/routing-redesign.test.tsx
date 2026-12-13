@@ -105,7 +105,7 @@ it('starts OAuth with the connect API and verifies once on return', async () => 
   await user.click(await screen.findByRole('button', { name: 'Grant Slack permission' }));
   await waitFor(() =>
     expect(open).toHaveBeenCalledWith(
-      'http://ocmgr.test/connect/slack/start?connection=c1',
+      'http://ocmgr.test/connect/slack/start?connection=c1&expected_workspace=ws-1&expected_user=user-1',
       '_blank',
       'noopener,noreferrer',
     ),

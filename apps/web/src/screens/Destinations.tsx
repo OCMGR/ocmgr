@@ -38,6 +38,7 @@ import {
 import { useScreenRequest, useScreenScope } from '../api/screen-request.js';
 import { useCopyText } from '../lib/clipboard.js';
 import { docsUrl } from '../lib/docs.js';
+import { webHref } from '../lib/href.js';
 import { dayMonthYear } from '../lib/language.js';
 import { ago } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
@@ -103,9 +104,12 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
   const [adding, setAdding] = useState<Adding>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const cache = useQueryClient();
-  const portal = useScreenRequest(async () =>
-    unwrap(await api.POST('/v1/destinations/portal', { body: {} })),
-  );
+  const portal = useScreenRequest(async () => {
+    const { url } = unwrap(await api.POST('/v1/destinations/portal', { body: {} }));
+    const href = webHref(url);
+    if (!href) throw new Error('The delivery portal returned an invalid URL.');
+    return { url: href };
+  });
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: ['destinations'] });
   };
@@ -907,6 +911,7 @@ function DestinationPage({
           }
         >
           {rows.map((a) => {
+            const sessionUrl = webHref(a.sessionUrl);
             const status = a.deliveryStatus ?? a.status;
             return (
               <LogRow key={a.id} selected={open === a.id} onOpen={() => setOpen(a.id)}>
@@ -958,9 +963,9 @@ function DestinationPage({
                 </LogCell>
                 <LogCell align="right" className="overflow-visible">
                   <span className="inline-flex items-center gap-3">
-                    {a.sessionUrl && (
+                    {sessionUrl && (
                       <a
-                        href={a.sessionUrl}
+                        href={sessionUrl}
                         target="_blank"
                         rel="noreferrer"
                         onClick={(e) => e.stopPropagation()}

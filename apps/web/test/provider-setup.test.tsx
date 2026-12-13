@@ -82,7 +82,7 @@ it('normalizes a channel URL, gates verification and creates a fresh authorizati
   await screen.findByText('Waiting for authorization in the other tab…');
   expect(screen.getByRole('link', { name: /Continue authorization/ })).toHaveAttribute(
     'href',
-    'http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=1',
+    'http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=1&expected_workspace=ws-1&expected_user=user-1',
   );
   expect(screen.getByLabelText('clientSecret')).toHaveValue('');
   expect(
@@ -93,10 +93,10 @@ it('normalizes a channel URL, gates verification and creates a fresh authorizati
   await waitFor(() => expect(attempt).toBe(2));
   expect(screen.getByRole('link', { name: /Continue authorization/ })).toHaveAttribute(
     'href',
-    'http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=2',
+    'http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=2&expected_workspace=ws-1&expected_user=user-1',
   );
   expect(window.open).toHaveBeenLastCalledWith(
-    'http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=2',
+    'http://ocmgr.test/connect/piece%3Ayoutube/start?connection=created-source&attempt=2&expected_workspace=ws-1&expected_user=user-1',
     '_blank',
     'noopener,noreferrer',
   );

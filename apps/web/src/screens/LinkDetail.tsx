@@ -16,6 +16,7 @@ import {
 } from '../api/links.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useSegments } from '../api/segments.js';
+import { webHref } from '../lib/href.js';
 import { Control, CopyIcon } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
@@ -129,7 +130,7 @@ function Body({ link }: { link: TrackedLink }) {
             </button>
           </div>
           <a
-            href={link.targetUrl}
+            href={webHref(link.targetUrl)}
             target="_blank"
             rel="noopener noreferrer"
             className="hidden min-w-0 items-center gap-1.5 text-base text-muted hover:text-ink md:flex"

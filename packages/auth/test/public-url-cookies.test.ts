@@ -5,6 +5,7 @@ import { createAuth, createAuthPool, type MagicLink } from '../src/config.js';
 
 it.skipIf(databaseUrl() === null).each([
   ['HTTPS://ocmgr.test', true],
+  ['HTTPS://community.example.org:8443', true],
   ['http://localhost:3000', false],
 ] as const)(
   'sets host-only session cookies for %s according to the configured public scheme',

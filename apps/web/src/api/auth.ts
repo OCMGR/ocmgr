@@ -103,13 +103,11 @@ export async function call<T>(path: string, body?: unknown): Promise<T> {
       ? {}
       : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   });
-  const response = await (path === '/sign-out' ||
-  path === '/update-user' ||
-  path.startsWith('/oauth/connectors') ||
-  path.startsWith('/organization/') ||
-  path === '/two-factor/reset'
-    ? workspaceFetch(request)
-    : fetch(request));
+  // Only discovery and starting sign-in are independent of the displayed
+  // session. Account and factor operations inherit the same binding as /v1.
+  const publicRequest =
+    path === '/context' || path.startsWith('/sign-in/') || path.startsWith('/sso/lookup?');
+  const response = await (publicRequest ? fetch(request) : workspaceFetch(request));
   // A policy change during a factor challenge redirects the POST to the SSO
   // sign-in page. Fetch followed it in the background; navigate the browser too.
   if (response.redirected) {

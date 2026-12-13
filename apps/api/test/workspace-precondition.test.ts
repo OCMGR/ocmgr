@@ -44,6 +44,12 @@ describe.skipIf(databaseUrl() === null)('browser workspace preconditions', () =>
       ['/auth/oauth/connectors', 'GET'],
       ['/auth/oauth/connectors/revoke', 'POST'],
       ['/auth/organization/invite-member', 'POST'],
+      ['/auth/avatar', 'POST'],
+      ['/auth/two-factor/reset', 'POST'],
+      ['/auth/passkey/list-user-passkeys', 'GET'],
+      ['/auth/passkey/delete-passkey', 'POST'],
+      ['/auth/two-factor/status', 'GET'],
+      ['/auth/two-factor/generate-backup-codes', 'POST'],
       ['/auth/sign-out', 'POST'],
     ] as const) {
       const response = await h.request(path, { cookies: next, method, headers });
@@ -54,7 +60,12 @@ describe.skipIf(databaseUrl() === null)('browser workspace preconditions', () =>
     }
     const path = `/v1/export?download=1&expected_user=${prior.user.id}`;
     expect(await h.json('/auth/context', { cookies: next })).toMatchObject({ signedIn: true });
+    expect(await h.json('/auth/context', { cookies: next, headers })).toMatchObject({
+      signedIn: true,
+    });
     expect((await h.request(path, { cookies: next })).status).toBe(409);
+    const start = `/connect/slack/start?connection=one&expected_user=${prior.user.id}`;
+    expect((await h.request(start, { cookies: next })).status).toBe(409);
     expect((await h.request(path, { cookies: first })).status).toBe(200);
     const avatar = `/v1/members/11111111-1111-4111-8111-111111111111/avatar?expected_workspace=${h.workspaceId}&expected_user=${prior.user.id}`;
     expect((await h.request(avatar, { cookies: next })).status).toBe(409);

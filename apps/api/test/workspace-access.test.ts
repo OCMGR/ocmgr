@@ -72,6 +72,21 @@ describe.skipIf(databaseUrl() === null)('human-only workspace access writes', ()
     });
   });
 
+  it('checks the live owner role in the workspace that issued the invitation', async () => {
+    const invited = await change('/auth/organization/invite-member', {
+      organizationId: h.workspaceId,
+      email: 'pending@example.com',
+      role: 'member',
+    });
+    expect(invited.status).toBe(200);
+    const invitationId = ((await invited.json()) as { id: string }).id;
+    const cancel = (cookies: string[]) =>
+      change('/auth/organization/cancel-invitation', { invitationId }, cookies);
+    expect((await cancel(member)).status).toBe(403);
+    expect((await cancel(viewer)).status).toBe(403);
+    expect((await cancel(owner)).status).toBe(200);
+  });
+
   it('lets an owner change to viewer through the session route and protects the last owner', async () => {
     for (const role of ['member', 'viewer']) {
       const response = await change('/auth/organization/update-member-role', {
@@ -97,7 +112,7 @@ describe.skipIf(databaseUrl() === null)('human-only workspace access writes', ()
     expect(rows[0]?.role).toBe('owner');
   });
 
-  it('refuses viewers and admin API keys on the human membership routes', async () => {
+  it('refuses viewers, members and admin API keys on the human membership routes', async () => {
     for (const [path, body] of [
       [
         '/auth/organization/invite-member',
@@ -113,10 +128,16 @@ describe.skipIf(databaseUrl() === null)('human-only workspace access writes', ()
       ],
       ['/auth/organization/create', { name: 'No', slug: 'not-a-viewer-workspace' }],
     ] as const) {
-      // Better Auth checks owner removal before the caller's delete permission.
-      expect((await change(path, body, viewer)).status, path).toBe(
-        path === '/auth/organization/remove-member' ? 400 : 403,
-      );
+      for (const cookies of [viewer, member])
+        expect((await change(path, body, cookies)).status, path).toBe(403);
+      const mixed = await h.request(path, {
+        method: 'POST',
+        cookies: owner,
+        token: h.adminToken,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(mixed.status, path).toBe(403);
       const keyed = await h.request(path, {
         method: 'POST',
         token: h.adminToken,

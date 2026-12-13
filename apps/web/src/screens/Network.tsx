@@ -8,6 +8,7 @@ import {
 } from '../api/queries/network.js';
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { webHref } from '../lib/href.js';
 import { sourceName as sourceLabel } from '../lib/language.js';
 import { networkLabels, networkLayout } from '../lib/network-layout.js';
 import { dayKey } from '../lib/since.js';
@@ -582,35 +583,38 @@ export function Network() {
                     {evidence.isSuccess && events.length === 0 && (
                       <p className="text-base text-muted">No replies found for this selection.</p>
                     )}
-                    {events.map((event) => (
-                      <div
-                        key={event.activityId}
-                        className="space-y-2 border-b border-rule pb-4 text-base"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <p className="min-w-0 break-words font-medium">
-                            {name(event.authorMemberId)} → {name(event.targetMemberId)}
+                    {events.map((event) => {
+                      const href = webHref(event.ref);
+                      return (
+                        <div
+                          key={event.activityId}
+                          className="space-y-2 border-b border-rule pb-4 text-base"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <p className="min-w-0 break-words font-medium">
+                              {name(event.authorMemberId)} → {name(event.targetMemberId)}
+                            </p>
+                            {href && (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label="Open source activity"
+                                className={`${textAction} shrink-0`}
+                              >
+                                ↗
+                              </a>
+                            )}
+                          </div>
+                          <p className="text-fine text-muted">
+                            {replyKind(event.kind)} · {sourceLabel(event.source)}
                           </p>
-                          {event.ref && /^https?:\/\//.test(event.ref) && (
-                            <a
-                              href={event.ref}
-                              target="_blank"
-                              rel="noreferrer"
-                              aria-label="Open source activity"
-                              className={`${textAction} shrink-0`}
-                            >
-                              ↗
-                            </a>
-                          )}
+                          <p className="text-fine text-muted">
+                            <time dateTime={event.occurredAt}>{evidenceDay(event.occurredAt)}</time>
+                          </p>
                         </div>
-                        <p className="text-fine text-muted">
-                          {replyKind(event.kind)} · {sourceLabel(event.source)}
-                        </p>
-                        <p className="text-fine text-muted">
-                          <time dateTime={event.occurredAt}>{evidenceDay(event.occurredAt)}</time>
-                        </p>
-                      </div>
-                    ))}
+                      );
+                    })}
                     {evidence.hasNextPage && (
                       <button
                         type="button"

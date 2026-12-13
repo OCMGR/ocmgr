@@ -1,4 +1,5 @@
 import type { ConnectorSetup, Verification } from '../api/sources.js';
+import { webHref } from '../lib/href.js';
 import { cx } from '../ui/primitives.js';
 
 // These booleans describe a chosen configuration, not whether access worked.
@@ -81,23 +82,26 @@ export function VerifyFacts({ result }: { result: Verification }) {
 export function HumanSteps({ steps }: { steps: ConnectorSetup['humanSteps'] }) {
   return (
     <ol className="flex list-decimal flex-col gap-4 pl-5 text-base text-muted">
-      {steps.map((step) => (
-        <li key={`${step.what_to_say}-${step.human_url}`}>
-          <p className="whitespace-pre-wrap">{step.what_to_say}</p>
-          {/^(https?:\/\/)[^<>]+$/.test(step.human_url) ? (
-            <a
-              href={step.human_url}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-1 block break-all font-mono text-fine text-accent-text"
-            >
-              {step.human_url}
-            </a>
-          ) : (
-            <code className="mt-1 block break-all text-fine">{step.human_url}</code>
-          )}
-        </li>
-      ))}
+      {steps.map((step) => {
+        const href = webHref(step.human_url);
+        return (
+          <li key={`${step.what_to_say}-${step.human_url}`}>
+            <p className="whitespace-pre-wrap">{step.what_to_say}</p>
+            {href ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1 block break-all font-mono text-fine text-accent-text"
+              >
+                {step.human_url}
+              </a>
+            ) : (
+              <code className="mt-1 block break-all text-fine">{step.human_url}</code>
+            )}
+          </li>
+        );
+      })}
     </ol>
   );
 }

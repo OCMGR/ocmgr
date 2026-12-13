@@ -374,7 +374,9 @@ describe('settings', () => {
     setAuth({ role: 'member' });
     const { user } = mountAt('/settings?section=members');
     expect(
-      await screen.findByText(/Only an owner of this workspace can see who else is in it/),
+      await screen.findByText(
+        /Only workspace owners can invite people, change roles or remove members/,
+      ),
     ).toBeVisible();
     await user.click(
       within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {

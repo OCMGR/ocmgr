@@ -19,7 +19,6 @@ import {
   FOUND_PHOTO_REFRESH_MS,
   type FoundPhotoOrigin,
   type OcmgrAuth,
-  resolveSession,
   setFoundUserPhoto,
   setUserPhoto,
   signInPhotoUrl,
@@ -33,8 +32,7 @@ import type { Context, Hono } from 'hono';
 import { readBodyBytes } from './body.js';
 import { badRequest, forbidden, unauthenticated } from './errors.js';
 import { imageResponse } from './image-response.js';
-import { type ApiEnv, crossSiteWrite } from './principal.js';
-import { requireExpectedSession } from './workspace-precondition.js';
+import { type ApiEnv, browserSession } from './principal.js';
 
 /** What `/auth/context` says about the photo. */
 export interface ContextPhoto {
@@ -166,14 +164,11 @@ export async function contextPhoto(
   };
 }
 
-/** A session that may change its own photo: same-site, and the expected person. */
+/** A session that may change its own photo: the auth mount checks origin and identity first. */
 async function writer(c: Context<ApiEnv>, auth: OcmgrAuth) {
   if (c.req.header('authorization')) throw forbidden('Change your photo from a signed-in session.');
-  const session = await resolveSession(auth, c.req.raw.headers);
+  const session = await browserSession(c, auth);
   if (session === null) throw unauthenticated('this endpoint needs a session');
-  requireExpectedSession(c.req.raw.headers, session);
-  if (crossSiteWrite(c.req.raw.headers, c.req.method, auth.publicUrl))
-    throw forbidden('a session cookie cannot authorise a cross-site request');
   return session;
 }
 
@@ -189,7 +184,7 @@ export function mountUserPhotos(
    * the route cannot be used to ask whether an account exists.
    */
   app.get('/auth/avatar/:userId', async (c) => {
-    const session = await resolveSession(auth, c.req.raw.headers);
+    const session = await browserSession(c, auth);
     if (session === null) throw unauthenticated('this endpoint needs a session');
     const userId = c.req.param('userId');
     const image = (await canSeeUserPhoto(auth, db, session, userId))

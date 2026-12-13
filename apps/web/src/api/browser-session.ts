@@ -110,7 +110,9 @@ export const notifySessionChange = (client: QueryClient): void =>
 export const browserSessionChanged = (client: QueryClient): boolean =>
   bindings.get(client)?.changed ?? false;
 
-function bindNavigation(url: URL): void {
+export function bindNavigation(url: URL): void {
+  if (url.origin !== globalThis.location.origin)
+    throw new Error('Expected a local navigation URL.');
   if (active?.workspace === undefined) return;
   url.searchParams.set('expected_workspace', active.workspace);
   if (active.userId !== undefined) url.searchParams.set('expected_user', active.userId);
@@ -119,7 +121,6 @@ function bindNavigation(url: URL): void {
 /** Private image and download requests use the same document binding as fetch. */
 export function workspaceDownloadHref(href: string): string {
   const url = new URL(href);
-  if (url.origin !== globalThis.location.origin) throw new Error('Expected a local download URL.');
   bindNavigation(url);
   return url.href;
 }
@@ -134,15 +135,30 @@ export function connectionStartHref(kind: string, connectionId: string): string 
 
 /** Only known tenant clients use this; auth/context must still observe drift. */
 export async function workspaceFetch(request: Request): Promise<Response> {
-  if (new URL(request.url).origin !== globalThis.location.origin)
-    throw new Error('Expected a local workspace request.');
   const binding = active;
+  // Stop new work immediately. Already submitted writes may have committed,
+  // so let them settle under the original screen and session generation.
+  if (binding?.changed) throw new DOMException('Your session changed.', 'AbortError');
+  const url = new URL(request.url);
+  if (url.origin !== globalThis.location.origin)
+    throw new Error('Expected a local workspace request.');
   const headers = new Headers(request.headers);
   if (binding?.workspace !== undefined) headers.set('x-ocmgr-workspace', binding.workspace);
   if (binding?.userId !== undefined) headers.set('x-ocmgr-user', binding.userId);
   const response = await globalThis.fetch(
-    new Request(request, { headers, cache: 'no-store', mode: 'same-origin', redirect: 'error' }),
+    new Request(request, {
+      headers,
+      mode: 'same-origin',
+      // A policy change during a challenge can redirect to the local SSO page.
+      redirect:
+        request.redirect === 'follow' && /^\/auth\/(two-factor|passkey)\//.test(url.pathname)
+          ? 'follow'
+          : 'error',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    }),
   );
+  if (binding?.changed) return response;
   if (binding?.userId !== undefined && (response.status === 401 || response.status === 403)) {
     void binding.client.refetchQueries({ queryKey: SESSION_KEY });
   } else if (response.status === 409 && binding !== undefined) {

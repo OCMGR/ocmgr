@@ -37,6 +37,16 @@ function factors(enabled = false) {
 }
 
 describe('two-factor screens', () => {
+  it('clears the displayed account when leaving required setup', async () => {
+    factors();
+    setAuth({ twoFactorRequired: true });
+    const { user, queryClient, reload } = mountAt('/');
+    await user.click(await screen.findByRole('button', { name: 'Start again' }));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(queryClient.getQueryData(['auth', 'context'])).toMatchObject({ signedIn: false });
+    expect(queryClient.getQueryData(['auth', 'context'])).not.toHaveProperty('user');
+  });
+
   it('Account renders local QR, verifies six digits and requires saving the ten backup codes', async () => {
     const writes = factors();
     const { user } = mountAt('/account');

@@ -8,6 +8,7 @@ import { call, signOut } from '../src/api/auth.js';
 import {
   installBrowserSession,
   notifySessionChange,
+  workspaceDownloadHref,
   workspaceFetch,
 } from '../src/api/browser-session.js';
 import { api } from '../src/api/client.js';
@@ -141,9 +142,10 @@ it('binds a stale settings draft to its original workspace and discards it on co
   expect(queryClient.getQueryData(['workspace-settings'])).toBeUndefined();
   // Even a workflow surviving React unmount cannot silently adopt workspace B
   // while document navigation is delayed (mocked here).
-  await act(() => api.PATCH('/v1/settings', { body: { team_domains: ['late.example'] } }));
-  expect(requests.at(-1)?.workspace).toBe('ws-1');
-  expect(requests.at(-1)?.user).toBe('user-1');
+  await expect(
+    api.PATCH('/v1/settings', { body: { team_domains: ['late.example'] } }),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(requests).toHaveLength(1);
   expect(reload).toHaveBeenCalledOnce();
 });
 
@@ -229,4 +231,23 @@ it('rechecks the cookie on a peer session change while the current tab’s sessi
     peer.close();
     vi.unstubAllGlobals();
   }
+});
+
+it('binds passkey and factor management to the displayed account without sending it off-site', async () => {
+  mountAt('/settings');
+  await screen.findByLabelText('Team email domains');
+  for (const path of ['/passkey/update-passkey', '/two-factor/generate-backup-codes']) {
+    server.use(
+      http.post(`/auth${path}`, ({ request }) =>
+        HttpResponse.json({
+          user: request.headers.get('x-ocmgr-user'),
+          workspace: request.headers.get('x-ocmgr-workspace'),
+        }),
+      ),
+    );
+    expect(await call(path, {})).toEqual({ user: 'user-1', workspace: 'ws-1' });
+  }
+  const other = 'https://other.example/download';
+  expect(() => workspaceDownloadHref(other)).toThrow('local navigation');
+  await expect(workspaceFetch(new Request(other))).rejects.toThrow('local workspace');
 });

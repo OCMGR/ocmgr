@@ -132,6 +132,7 @@ describe('HTML noindex policy', () => {
     const app = fixture(true, webRoot());
     for (const path of ['/v1/missing', '/auth/get-session', '/openapi.json', '/missing']) {
       const response = await app.request(path);
+      expect(response.status).toBeLessThan(500);
       expect(response.headers.get('content-type')).toContain('application/json');
       expect(response.headers.get('x-robots-tag')).toBeNull();
       await response.text();

@@ -22,45 +22,32 @@
  *   URLs are only followed by the server's bounded image fetcher.
  */
 
-/** The only three schemes that may become an `href`. */
-const ALLOWED = new Set(['http:', 'https:', 'mailto:']);
-
-/**
- * The URL, if it is safe to put in an `href`; otherwise `undefined`.
- *
- * Leading control characters and whitespace are stripped before parsing,
- * because browsers strip them too — `"javascript:alert(1)"` is a live
- * `javascript:` URL to a browser and a mystery string to a naive parser, and
- * matching the browser's own leniency is the point of doing this at all. The
- * same goes for case and for embedded tabs and newlines, which browsers remove
- * from URLs entirely ("java\nscript:").
- */
-export function safeHref(raw: string | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  // Written as a codepoint filter rather than a regular expression: a character
-  // class of literal control characters is exactly what the linter's
-  // no-control-characters-in-regex rule exists to catch, and it is right to —
-  // the class is unreadable and one stray byte off being wrong. This says what
-  // it removes: everything below the space, and DEL.
-  const trimmed = Array.from(raw)
-    .filter((ch) => {
-      const code = ch.codePointAt(0) ?? 0;
-      return code > 0x1f && code !== 0x7f;
-    })
-    .join('')
-    .trim();
-  if (trimmed === '') return undefined;
-  let parsed: URL;
-  try {
-    // A bare `example.com/x` has no scheme and is not a URL; it is also what a
-    // Slack "website" field usually contains. Assume https rather than refuse,
-    // which is what every browser address bar does with the same input.
-    parsed = new URL(/^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`);
-  } catch {
+/** Web destinations must be explicit. A provider response may also name
+ * a local path such as /connect/slack/start. Never infer a host from an ID. */
+export function webHref(raw: unknown, allowLocal = false): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const value = raw.trim();
+  if (
+    !value ||
+    /[\\<>]/.test(value) ||
+    Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  )
     return undefined;
-  }
-  if (!ALLOWED.has(parsed.protocol)) return undefined;
-  return parsed.href;
+  const local = allowLocal && value.startsWith('/') && !value.startsWith('//');
+  if (!local && !/^https?:\/\/[^/]/i.test(value)) return undefined;
+  const url = URL.parse(value, local ? globalThis.location.origin : undefined);
+  if (!url || url.username || url.password || !['http:', 'https:'].includes(url.protocol))
+    return undefined;
+  return url.href;
+}
+
+/** Profiles can also contain mailto links and bare websites such as example.com. */
+export function safeHref(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const value = raw.trim();
+  if (/^mailto:/i.test(value)) return URL.parse(value)?.href;
+  if (!value || /^[/?#]/.test(value)) return undefined;
+  return webHref(/^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`);
 }
 
 /**
@@ -105,11 +92,5 @@ export function profileText(value: unknown): string {
 
 /** Activity refs may be repo names or opaque IDs, never inferred hostnames. */
 export function activityHref(event: { url?: string; ref?: string }): string | undefined {
-  for (const candidate of [event.url, event.ref]) {
-    if (candidate && /^https?:\/\//i.test(candidate.trim())) {
-      const href = safeHref(candidate);
-      if (href) return href;
-    }
-  }
-  return undefined;
+  return webHref(event.url) ?? webHref(event.ref);
 }

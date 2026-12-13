@@ -61,8 +61,8 @@ export function Members({
       <section className="flex flex-col gap-5">
         <SettingsHeading title="Members" description="Manage who can access this workspace." />
         <p className="text-base text-muted">
-          Only an owner of this workspace can see who else is in it or invite anybody. Ask one of
-          them if you need somebody added.
+          Only workspace owners can invite people, change roles or remove members. Ask an owner if
+          you need to change someone’s access.
         </p>
       </section>
     );

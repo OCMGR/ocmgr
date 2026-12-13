@@ -24,7 +24,7 @@
  * way is a bug, and `requireScope` is what stands between "authenticated" and
  * "allowed".
  */
-import type { OcmgrAuth } from '@ocmgr/auth';
+import type { OcmgrAuth, SessionPrincipal } from '@ocmgr/auth';
 import { resolveSession, scopesForRole } from '@ocmgr/auth';
 import {
   type ApiScope,
@@ -36,7 +36,7 @@ import {
   touchApiKey,
 } from '@ocmgr/db';
 import { withEventActor } from '@ocmgr/events';
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { ApiError, forbidden, unauthenticated } from './errors.js';
 import {
   anonymousBucket,
@@ -163,6 +163,8 @@ export interface ApiEnv {
      * outside a guarded route has to cope with `undefined`.
      */
     principal: Principal;
+    /** One lookup per /auth request, including its precondition and handler. */
+    browserSession?: SessionPrincipal | null;
     /** Projection for agent-key writes on the Common Room compatibility routes. */
     compatAgentPrivacy?: 'masked' | 'pseudonymous';
     rateLimit: RateLimitVerdict;
@@ -270,11 +272,8 @@ export function originOf(url: string): string | null {
  * So every unsafe method presented with a cookie must also be same-origin, by
  * one of the two headers a page cannot forge:
  *
- * - `Origin`, which a browser sends on every unsafe request, and which is the
- *   definitive answer when it *names* an origin — including the cross-site form
- *   POST with `Content-Type: text/plain` that `SameSite` alone would have to
- *   stop.
- * - `Sec-Fetch-Site`, when there is no usable `Origin`. `same-origin` and
+ * - A named `Origin` must match the configured public origin exactly.
+ * - `Sec-Fetch-Site`, even when there is a usable `Origin`. `same-origin` and
  *   `none` (the address bar, a bookmark) are ours; `same-site` is a sibling
  *   subdomain and is refused with the rest.
  *
@@ -299,14 +298,35 @@ export function originOf(url: string): string | null {
  */
 export function crossSiteWrite(headers: Headers, method: string, trusted: string | null): boolean {
   if (SAFE_METHODS.has(method.toUpperCase())) return false;
-  const origin = headers.get('origin');
-  if (origin !== null && origin !== '' && origin !== 'null') {
-    const expected = trusted === null ? null : originOf(trusted);
-    return expected === null || originOf(origin) !== expected;
-  }
   const site = headers.get('sec-fetch-site');
-  if (site !== null) return !(site === 'same-origin' || site === 'none');
-  return true;
+  if (site !== null && site !== 'same-origin' && site !== 'none') return true;
+  const origin = headers.get('origin');
+  if (origin === null || origin === 'null') return site === null;
+  // Origin is a serialized origin, not an arbitrary URL with the same host.
+  const expected = trusted === null ? null : originOf(trusted);
+  return expected === null || origin !== expected;
+}
+
+export async function browserSession(c: Context<ApiEnv>, auth: OcmgrAuth) {
+  const current = c.get('browserSession');
+  if (current !== undefined) return current;
+  const session = await resolveSession(auth, c.req.raw.headers);
+  c.set('browserSession', session);
+  return session;
+}
+
+/** The same live membership and factor policy for the graph and browser settings. */
+export async function requireWorkspaceSession(db: TenantDb, session: SessionPrincipal) {
+  const { workspaceId, role } = session;
+  if (workspaceId === null || role === null) {
+    throw forbidden(
+      `${session.email} is signed in but has no active workspace`,
+      `Choose one in the workspace picker, or ask an owner to invite you. On a fresh self-host install, \`ocmgr admin user create --email ${session.email}\` makes you the owner of a workspace.`,
+    );
+  }
+  if (await needsWorkspaceFactor(db, session, workspaceId))
+    throw new ApiError('TWO_FACTOR_REQUIRED', 'Complete two-factor sign-in to continue.');
+  return { ...session, workspaceId, role };
 }
 
 /**
@@ -401,42 +421,22 @@ export function authenticate(options: AuthOptions): MiddlewareHandler<ApiEnv> {
           ? { workspace: c.req.query('expected_workspace'), user: c.req.query('expected_user') }
           : undefined,
       );
-      /**
-       * Signed in, and in no workspace. Not a 401: the browser *is*
-       * authenticated and telling it to sign in sends it round a loop it
-       * cannot leave. Both causes are named because the person cannot tell
-       * them apart from where they are standing.
-       */
-      if (session.workspaceId === null || session.role === null) {
-        throw forbidden(
-          `${session.email} is signed in but has no active workspace`,
-          `Choose one in the workspace picker, or ask an owner to invite you. On a fresh self-host install, \`ocmgr admin user create --email ${session.email}\` makes you the owner of a workspace.`,
-        );
-      }
-      /*
-       * The cookie proved who they are; this proves they meant it. It is after
-       * the membership check rather than before so that the two failures stay
-       * distinguishable in the log — a stranded session and a cross-site POST
-       * are different incidents — and the answer is a 403 either way, because
-       * signing in again would not help.
-       */
       if (crossSite) {
         throw forbidden(
           'a session cookie cannot authorise a cross-site request',
           `Requests that change something must come from ${options.auth.publicUrl}. A script should send \`Authorization: Bearer ocmgr_live_…\` from \`ocmgr apikey create\` instead.`,
         );
       }
-      if (await needsWorkspaceFactor(options.db, session, session.workspaceId))
-        throw new ApiError('TWO_FACTOR_REQUIRED', 'Complete two-factor sign-in to continue.');
+      const { workspaceId, role } = await requireWorkspaceSession(options.db, session);
       const principal: Principal = {
         kind: 'session',
         sessionId: session.sessionId,
-        workspaceId: session.workspaceId,
-        scopes: scopesForRole(session.role),
+        workspaceId,
+        scopes: scopesForRole(role),
         userId: session.userId,
         email: session.email,
         name: session.name,
-        role: session.role,
+        role,
       };
       c.set('principal', principal);
       await withEventActor(actorFor(principal), next);

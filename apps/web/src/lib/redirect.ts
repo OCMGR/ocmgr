@@ -1,10 +1,12 @@
+import { bindNavigation } from '../api/browser-session.js';
+
 /** Parse a navigation once, without inferring a scheme or resolving a bare
  * path against the current screen. Only an explicit local path may omit its origin. */
 function destination(value: unknown): URL | null {
   if (
     typeof value !== 'string' ||
     value.trim() !== value ||
-    value.includes('\\') ||
+    /[\\<>]/.test(value) ||
     value.startsWith('//') ||
     !(value.startsWith('/') || /^https?:\/\/[^/]/i.test(value)) ||
     Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
@@ -18,10 +20,13 @@ function destination(value: unknown): URL | null {
  * binds the attempt to the session before redirecting to the provider. */
 export function connectionHref(raw: unknown): string | undefined {
   const url = destination(raw);
-  return url?.origin === globalThis.location.origin &&
-    /^\/connect\/[a-z0-9-]+(?:(?:%3a|:)[a-z0-9-]+)?\/start$/i.test(url.pathname)
-    ? url.href
-    : undefined;
+  if (
+    url?.origin !== globalThis.location.origin ||
+    !/^\/connect\/[a-z0-9-]+(?:(?:%3a|:)[a-z0-9-]+)?\/start$/i.test(url.pathname)
+  )
+    return undefined;
+  bindNavigation(url);
+  return url.href;
 }
 
 export function billingHref(raw: unknown): string | undefined {
