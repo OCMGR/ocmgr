@@ -57,7 +57,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { BoundaryProbeError, type BoundarySweep } from './boundary.js';
-import { processHeldPage } from './held.js';
+import { HELD_SLICE_MS, processHeldPage } from './held.js';
 import {
   adoptPublishOwner,
   claimAutomaticPublish,
@@ -325,17 +325,25 @@ export function eventsJobs(runtime: EventsRuntime) {
     run: async (p, ctx: JobContext) => {
       const client = runtime.client();
       if (!client) return;
-      const more = await processHeldPage(
-        (fn) => ctx.db.tenant(p.workspaceId, fn),
-        client,
-        p.workspaceId,
-        p.holdId,
-        ctx.now,
-        runtime.publicUrl?.(),
-        { signal: ctx.signal, billingMode: runtime.billingMode },
-      );
+      // Pages back to back for one slice: a re-enqueue per page costs at
+      // least a second of pg-boss latency, longer than a page takes.
+      const started = performance.now();
+      let more: boolean;
+      let pages = 0;
+      do {
+        more = await processHeldPage(
+          (fn) => ctx.db.tenant(p.workspaceId, fn),
+          client,
+          p.workspaceId,
+          p.holdId,
+          ctx.now,
+          runtime.publicUrl?.(),
+          { signal: ctx.signal, billingMode: runtime.billingMode },
+        );
+        pages++;
+      } while (more && !ctx.signal?.aborted && performance.now() - started < HELD_SLICE_MS);
       if (more && !ctx.signal?.aborted) await ctx.enqueue(held, p, { startAfter: 1 });
-      ctx.log('events: held delivery page processed', { hold_id: p.holdId, more });
+      ctx.log('events: held delivery page processed', { hold_id: p.holdId, more, pages });
     },
   });
 

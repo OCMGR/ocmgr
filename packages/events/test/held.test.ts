@@ -12,12 +12,14 @@ import { sweepHeldDeliveries } from '../../engine/src/oauth-jobs.js';
 import type { DestinationView } from '../src/destinations.js';
 import {
   destinationWithHeld,
+  HELD_CHUNK,
   heldAttempts,
   processHeldPage,
   setDestinationHeld,
 } from '../src/held.js';
 import { getEvent, recordEvent } from '../src/log.js';
 import type { EventsClient, PublishInput } from '../src/outpost.js';
+import { PUBLICATION_SLOTS, publicationSlotState } from '../src/publish.js';
 
 // Run by the maintainer: no Postgres or Docker is started by the unit config.
 describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boundary', () => {
@@ -491,5 +493,117 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
         return tx.execute(sql`delete from destination_held_deliveries returning id`);
       }),
     ).toMatchObject({ rows: [] });
+  });
+  it('delivers held pages in chunks, keeps half the publication slots free, and resumes a failed send once', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const now = new Date();
+    const views = new Map<string, DestinationView>(
+      ['a', 'b'].map((id) => [
+        id,
+        {
+          id,
+          type: 'webhook',
+          topics: ['member.created'],
+          disabledAt: null,
+          createdAt: new Date(now.getTime() - 86_400_000).toISOString(),
+          target: 'https://example.test',
+          config: {},
+          recentFailures: 0,
+          lastAttemptStatus: null,
+        },
+      ]),
+    );
+    const sent = new Map<string, number>();
+    const checks = new Map<string, number>();
+    let inFlight = 0;
+    let peak = 0;
+    let failOnce: string | undefined;
+    const client = {
+      destination: async (_ws: string, id: string) => {
+        checks.set(id, (checks.get(id) ?? 0) + 1);
+        return views.get(id);
+      },
+      setDestinationFence: async () => undefined,
+      setDestinationEnabled: async (_ws: string, id: string, enabled: boolean) => {
+        const d = { ...(views.get(id) as DestinationView) };
+        d.disabledAt = enabled ? null : new Date().toISOString();
+        views.set(id, d);
+        return d;
+      },
+      attempts: async () => ({ attempts: [] }),
+      publish: async (input: PublishInput) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        try {
+          await new Promise((r) => setTimeout(r, 5));
+          if (input.id === failOnce) {
+            failOnce = undefined;
+            throw new Error('outpost unavailable');
+          }
+          const duplicate = sent.has(input.id);
+          sent.set(input.id, (sent.get(input.id) ?? 0) + 1);
+          return { duplicate, destinationIds: [input.destinationId as string] };
+        } finally {
+          inFlight--;
+        }
+      },
+    } as unknown as EventsClient;
+    for (const id of ['a', 'b'])
+      await setDestinationHeld(run, client, ws, id, false, { type: 'system' });
+    for (let i = 0; i < 40; i++)
+      await run((tx) =>
+        recordEvent(tx, {
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+        }),
+      );
+    for (const id of ['a', 'b'])
+      await setDestinationHeld(run, client, ws, id, true, { type: 'system' }, 'deliver');
+    const holds = await run((tx) => tx.select().from(schema.destinationHolds));
+    expect(holds).toHaveLength(2);
+    const receipts = (holdId: string) =>
+      run((tx) =>
+        tx
+          .select()
+          .from(schema.destinationHeldDeliveries)
+          .where(eq(schema.destinationHeldDeliveries.holdId, holdId)),
+      );
+    const [first, second] = holds;
+    if (!first || !second) throw new Error('Missing holds');
+    checks.clear();
+    // Fail one send in the middle of the first hold's second chunk.
+    let failing: string | undefined;
+    const original = client.publish.bind(client);
+    let seen = 0;
+    client.publish = async (input) => {
+      if (input.destinationId === first.destinationId && ++seen === HELD_CHUNK + 3) {
+        failing = input.id;
+        failOnce = input.id;
+      }
+      return original(input);
+    };
+    const results = await Promise.allSettled(
+      holds.map((h) => processHeldPage(run, client, ws, h.id, () => now)),
+    );
+    expect(results[0]).toMatchObject({ status: 'rejected' });
+    expect(results[1]).toMatchObject({ status: 'fulfilled' });
+    // One held chunk publishes at a time per process: live publishing keeps the rest.
+    expect(peak).toBeLessThanOrEqual(HELD_CHUNK);
+    expect(HELD_CHUNK * 2).toBeLessThanOrEqual(PUBLICATION_SLOTS);
+    expect(publicationSlotState()).toEqual({ held: 0, waiting: 0 });
+    // One destination check per chunk, not per send.
+    expect(checks.get(second.destinationId)).toBe(Math.ceil(40 / HELD_CHUNK));
+    const afterFailure = await receipts(first.id);
+    expect(afterFailure.find((r) => r.id === failing)?.state).toBe('sending');
+    // The failed send's siblings in its chunk were recorded; later chunks waited.
+    expect(afterFailure.filter((r) => r.state === 'published')).toHaveLength(2 * HELD_CHUNK - 1);
+    expect((await receipts(second.id)).every((r) => r.state === 'published')).toBe(true);
+    while (await processHeldPage(run, client, ws, first.id, () => now));
+    const settled = await receipts(first.id);
+    expect(settled).toHaveLength(40);
+    expect(settled.every((r) => r.state === 'published')).toBe(true);
+    expect(sent.size).toBe(80);
+    expect([...sent.values()].every((n) => n === 1)).toBe(true);
   });
 });
