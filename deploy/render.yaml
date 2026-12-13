@@ -1,6 +1,13 @@
 # yaml-language-server: $schema=https://render.com/schema/render.yaml.json
 #
-# The hosted stack (ADR 0011): Render, Frankfurt, from one Blueprint.
+# A Render Blueprint (ADR 0011): Datum on Render, Frankfurt, from one file.
+#
+# This is no longer how the maintainers' hosted instance runs (that is Fly), and
+# nothing validates this file on a schedule any more: the GitHub workflows that
+# did were removed with ADR 0055. `test/render-blueprint.test.ts` still checks
+# its claims against the repository; Render's own schema is checked only when
+# asked (`test/render-schema.test.ts`, or the CLI below). Validate it before
+# deploying from it.
 #
 #   render blueprints validate deploy/render.yaml     # the CLI's own check
 #   https://render.com/deploy?repo=https://github.com/OCMGR/ocmgr
@@ -411,8 +418,8 @@ envVarGroups:
 
       # The PRIVATE half, and the one value here worth hesitating over: an
       # instance holding the key to its own backups is one compromise away from
-      # both. Leave it empty, and let the weekly restore-test workflow prove the
-      # dumps from outside (.github/workflows/restore-test.yml) — set it only if
+      # both. Leave it empty, and prove the dumps from outside, with
+      # `ocmgr restore-test` on a machine that holds the key — set it only if
       # this instance is to run `ocmgr restore-test` itself.
       # Optional: OCMGR_BACKUP_PRIVKEY
 
@@ -504,8 +511,8 @@ envVarGroups:
 
 # Off. A preview environment would be a second Postgres and a second pair of
 # instances per pull request, and this repository's acceptance test for the
-# stack is `.github/workflows/selfhost.yml` on a clean runner, which costs
-# nothing and proves more.
+# stack is `scripts/evidence/selfhost.sh` (`pnpm ci:local evidence`), which
+# costs nothing and proves more.
 previews:
   generation: "off"
 

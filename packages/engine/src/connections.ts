@@ -30,7 +30,7 @@ import { assertUrlSecret } from './url-secret.js';
  */
 
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { usesOAuthInstanceApp } from '@ocmgr/connector-oauth';
 import {
@@ -231,6 +231,35 @@ export async function resolveImportPath(
   }
 }
 
+/** The import root `serve` and `worker` hand served and queued calls. */
+export function servedImportRoot(env: NodeJS.ProcessEnv = process.env): string {
+  return env.OCMGR_IMPORT_DIR ?? join(env.OCMGR_DATA_DIR ?? '/data', 'imports');
+}
+
+/**
+ * A terminal may import any path, but a queued or served run of the same
+ * connection may not. Says so at `connection verify`, before the first queued
+ * run fails, rather than leaving a green verify beside a red run.
+ */
+export async function servedImportPathWarning(
+  connectorName: string,
+  config: Record<string, unknown>,
+  workspaceId: string,
+  connectionId: string,
+  importRoot: string = servedImportRoot(),
+): Promise<string | undefined> {
+  if (!['csv', 'slack-export'].includes(connectorName)) return undefined;
+  if (typeof config.path !== 'string' || config.path === '') return undefined;
+  try {
+    await resolveImportPath(config.path, importRoot, workspaceId);
+    return undefined;
+  } catch (err) {
+    if (!(err instanceof PathOutsideImportRootError)) throw err;
+    const directory = resolve(importRoot, workspaceId);
+    return `This path is outside ${directory}, the only directory queued and served imports read (the web app, REST, MCP, \`ocmgr ingest --enqueue\` and scheduled runs), so those runs will fail. Move the file into ${directory} and run \`ocmgr connection update ${connectionId} --config '{"path":"${directory}/<file>"}'\`, or import it only from this terminal with \`ocmgr ingest ${connectionId}\`.`;
+  }
+}
+
 // CSV mapping discovery opens every YAML entry, including links inside the directory.
 export async function resolveImportCatalogue(
   dir: string,
@@ -297,9 +326,7 @@ export async function checkConnectionPaths(
     const root =
       (pathPolicy.importRoot === undefined
         ? undefined
-        : resolve(pathPolicy.importRoot, pathPolicy.workspaceId ?? '')) ??
-      process.env.OCMGR_IMPORT_DIR ??
-      resolve(process.env.OCMGR_DATA_DIR ?? '/data', 'imports');
+        : resolve(pathPolicy.importRoot, pathPolicy.workspaceId ?? '')) ?? servedImportRoot();
     const target = await realPathWithMissingTail(resolve(checked.path));
     if (target === (await realPathWithMissingTail(resolve(root))))
       throw new PathOutsideImportRootError(root);

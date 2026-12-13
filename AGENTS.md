@@ -783,9 +783,11 @@ Nobody can invite the first owner, so the terminal does:
 ocmgr admin user create --email you@example.com --json   # prints .signInUrl
 ```
 
-The link is emailed when `SMTP_URL` is set and printed under a banner in the
-server log when it is not; it is never dropped silently, because it is the only
-way in. Everybody after the first is invited from Settings → Members.
+The link is always in the command's own output (`.signInUrl`), and emailed as
+well when `SMTP_URL` is set; the command does not write it to the server log,
+so its output is the only copy without SMTP. It is never dropped silently,
+because it is the only way in; running the command again issues a fresh one.
+Everybody after the first is invited from Settings → Members.
 
 Keys and people are related, not interchangeable: `POST /v1/api-keys` needs a
 **session** with `admin`, because a key that could mint another key is a

@@ -16,10 +16,23 @@
 # Scale-out is a second service with the same image running `worker`, at which
 # point the `command` here loses `--embedded-worker` — exactly one process
 # should reconcile the queue configuration at boot. `serve` without the flag
-# builds no queue handle at all: nothing in the API enqueues yet. What does
-# enqueue is `ocmgr ingest`, which takes an enqueue-only handle of its own
-# so that newly ingested activity reaches `route.evaluate` from whichever
-# process happened to ingest it.
+# still enqueues, through a lazy enqueue-only handle: backfills and sink
+# backfills queued from REST/MCP, webhook and push intake, and the relabels a
+# merge sends. `ocmgr ingest` takes an enqueue-only handle of its own, so newly
+# ingested activity reaches `route.evaluate` from whichever process ingested it.
+#
+# The worker service needs its own `healthcheck`. The image's probes
+# `127.0.0.1:3000/healthz`, which only `serve` answers, so a `worker` container
+# would report `unhealthy` for ever. A worker's liveness is the `system.canary`
+# heartbeat (`ocmgr jobs status`), not an HTTP port:
+#
+#   worker:
+#     image: ${OCMGR_IMAGE:-ocmgr:local}
+#     # ...the same env_file, environment and volumes as `app` below...
+#     command: ["worker"]
+#     depends_on: { app: { condition: service_healthy } }
+#     healthcheck:
+#       disable: true
 
 name: ocmgr
 
