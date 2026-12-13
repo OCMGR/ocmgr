@@ -41,6 +41,7 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
 import { decodeFilter, encodeFilter } from '../lib/filter-url.js';
 import { memberTotalLabel } from '../lib/member-total.js';
+import { GONE_QUIET_FILTER } from '../lib/member-views.js';
 import {
   type BuilderNode,
   conditionsOf,
@@ -160,15 +161,8 @@ const TEMPLATES: { name: string; filter: SegmentFilter }[] = [
     name: 'Newcomers (first seen 30d)',
     filter: { all: [{ field: 'contact.first_seen', op: 'within_last', value: { days: 30 } }] },
   },
-  {
-    name: 'Gone quiet',
-    filter: {
-      all: [
-        { field: 'activity.count', op: 'gte', value: 5, where: { within_last_days: 90 } },
-        { field: 'activity.last_at', op: 'not_within_last', value: { days: 30 } },
-      ],
-    },
-  },
+  // The Members chip's definition, so a saved "Gone quiet" counts what Home's card counts.
+  { name: 'Gone quiet', filter: GONE_QUIET_FILTER },
   {
     name: 'Lurkers',
     filter: {
