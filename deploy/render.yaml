@@ -20,14 +20,8 @@
 #   Caddy under `--profile tls`          Render's load balancer terminates TLS
 #   `deploy/.env`                        `envVarGroups`, below
 #
-# Three things are worth knowing before editing it.
-#
-# **`dockerCommand` is a CMD, not an entrypoint.** Render's own description is
-# "if omitted, uses the CMD defined in the Dockerfile", and this image's
-# ENTRYPOINT is `tini -- ocmgr`. So the commands below start at the
-# subcommand — `serve …`, not `ocmgr serve …`. If Render ever changes that,
-# the symptom is loud: the container exits immediately with commander's usage
-# error on the first boot of a deploy, and the previous version keeps serving.
+# Render runs dockerCommand as the full startup command. Include the image's
+# init process and CLI binary explicitly before each subcommand.
 #
 # **`serve` runs without `--embedded-worker`.** Core and pieces workers consume
 # separate queue partitions (ADR 0028). Do not collapse them into the API or give
@@ -39,13 +33,9 @@
 # block below is there for an install that would rather keep exports than deploy
 # without a gap.
 #
-# **The plan names here are Render's legacy spellings**, which their compute
-# plans page says remain valid across the API and Blueprints: `starter` for a
-# service, `basic-1gb` for the database (the current identifiers are
-# `0.5c-512mb` and `0.5c-1g`). They are kept because they are the names on every
-# invoice and in every older thread about this file; if Render ever stops
-# accepting them, `render blueprints validate` says so before a deploy does —
-# which is what `.github/workflows/deploy.yml` runs weekly.
+# Render accepts the legacy plan names `starter` and `basic-1gb` for
+# `0.5c-512mb` and `0.5c-1g`. Validate the Blueprint before deployment
+# with `render blueprints validate deploy/render.yaml`.
 
 services:
   # ---------------------------------------------------------------------------
@@ -59,10 +49,8 @@ services:
     plan: starter
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    # See the CMD note above. `--host 0.0.0.0` because Render routes to the
-    # container's own address, and a server bound to loopback is a server the
-    # load balancer's health check never reaches.
-    dockerCommand: serve --host 0.0.0.0 --port 3000
+    # Bind to all interfaces so Render's load balancer can reach the app.
+    dockerCommand: /usr/bin/tini -- /usr/local/bin/ocmgr serve --host 0.0.0.0 --port 3000
     # The container probe, and what makes a deploy zero-downtime: Render waits
     # for it before shifting traffic. Unauthenticated by design — a health check
     # that needs a credential stops working the day the credential is rotated.
@@ -138,7 +126,7 @@ services:
     plan: starter
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    dockerCommand: worker --queues core
+    dockerCommand: /usr/bin/tini -- /usr/local/bin/ocmgr worker --queues core
     maxShutdownDelaySeconds: 45
     autoDeployTrigger: "off"
     # pg-boss serialises its own work. This worker consumes only core queues;
@@ -178,7 +166,7 @@ services:
     plan: starter
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    dockerCommand: worker --queues pieces
+    dockerCommand: /usr/bin/tini -- /usr/local/bin/ocmgr worker --queues pieces
     maxShutdownDelaySeconds: 45
     autoDeployTrigger: "off"
     numInstances: 1
