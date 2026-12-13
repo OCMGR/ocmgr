@@ -257,11 +257,18 @@ describe('deploy/docker-compose.yml', () => {
     const pinned = images.filter((i) => !i.startsWith('${') && i !== 'ocmgr-outpost:local');
     expect(pinned.length).toBeGreaterThan(3);
     for (const image of pinned) expect(image, image).toMatch(/@sha256:[0-9a-f]{64}$/);
-    // Outpost adds only our startup wrapper; its upstream base remains pinned.
+    // Outpost adds our startup wrapper and binaries rebuilt from the release's
+    // own commit plus reviewed patches; every base and the source stay pinned.
     const guarded = readFileSync(
       new URL('../../../deploy/events/Dockerfile.outpost', import.meta.url),
       'utf8',
     );
     expect(guarded).toMatch(/^FROM hookdeck\/outpost:v1\.10\.0@sha256:[0-9a-f]{64}$/m);
+    for (const from of guarded.matchAll(/^FROM (\S+)/gm)) {
+      expect(from[1], from[0]).toMatch(/@sha256:[0-9a-f]{64}$/);
+    }
+    // v1.10.0's commit, by full id: a tag can move, a commit id cannot.
+    expect(guarded).toMatch(/^ARG OUTPOST_COMMIT=86826f18fadafde6f9aba15b4935361f727e1a7c$/m);
+    expect(guarded).toContain('git apply --verbose /patches/*.patch');
   });
 });

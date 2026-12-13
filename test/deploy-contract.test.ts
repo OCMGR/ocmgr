@@ -103,6 +103,10 @@ describe('deploy/.env.example', () => {
       'Outpost’s own delivery concurrency, and the egress proxy’s sizing input inside the events image; no OCMGR process sees it',
     ],
     [
+      'LOG_WRITE_RETRY_SECONDS',
+      'Outpost’s own delivery-log write retry window, from our patched build in the events image; no OCMGR process sees it',
+    ],
+    [
       'OCMGR_EGRESS_PROXY_MAX_CONNECTIONS',
       'read by `deploy/events/egress-proxy.mjs` inside the events image, which ignores a value that is not a positive integer; no OCMGR process sees it',
     ],
