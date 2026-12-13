@@ -1042,7 +1042,7 @@ excluded tag names match nothing. Repeat through `GET /v1/activity` and
 `ocmgr activity --needs-reply --exclude-activity-tag handled --sort oldest --json`.
 
 Call with `filters:{first_contribution:true}`, `include:["status","totals"]`:
-every row has `firstContribution:true`, with no team or passive events. Merge
+every row has `firstContribution:true`, with no team or membership events. Merge
 members and confirm only the earliest observed initiated event remains. A
 minimal read omits the marker. Repeat with `until` and confirm the exact upper
 boundary is excluded; `until <= since` and a cursor from the other sort fail
