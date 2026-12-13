@@ -282,10 +282,14 @@ it('ships the boundary for every Outpost process and denies by default', () => {
     /^FROM gcr\.io\/distroless\/nodejs22-debian13:nonroot@sha256:[0-9a-f]{64} AS node$/m,
   );
   expect(dockerfile).toContain('COPY --chmod=644 deploy/events/egress-proxy.mjs');
+  // The build stages compile Outpost (and its portal) from pinned source; the
+  // final stage, the image that ships, only copies files: no npm, no RUN.
   const instructions = dockerfile
+    .slice(dockerfile.lastIndexOf('\nFROM '))
     .split('\n')
     .filter((line) => !line.startsWith('#'))
     .join('\n');
+  expect(instructions).toMatch(/^\nFROM hookdeck\/outpost:v1\.10\.0@sha256:/);
   expect(instructions).not.toMatch(/\bnpm\b|node_modules|\bRUN\b/);
   expect(read('deploy/events/egress-proxy.mjs')).not.toMatch(/from '(?!node:)[^']+'/);
   expect(dockerfile).toContain(

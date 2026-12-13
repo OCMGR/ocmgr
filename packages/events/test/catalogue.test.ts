@@ -264,11 +264,19 @@ describe('deploy/docker-compose.yml', () => {
       'utf8',
     );
     expect(guarded).toMatch(/^FROM hookdeck\/outpost:v1\.10\.0@sha256:[0-9a-f]{64}$/m);
-    for (const from of guarded.matchAll(/^FROM (\S+)/gm)) {
-      expect(from[1], from[0]).toMatch(/@sha256:[0-9a-f]{64}$/);
+    // Every base image is pinned by digest; a stage built FROM an earlier
+    // stage of this file names it instead.
+    const stages = new Set<string>();
+    for (const from of guarded.matchAll(/^FROM (\S+)(?: AS (\S+))?$/gm)) {
+      if (!stages.has(from[1])) expect(from[1], from[0]).toMatch(/@sha256:[0-9a-f]{64}$/);
+      if (from[2]) stages.add(from[2]);
     }
     // v1.10.0's commit, by full id: a tag can move, a commit id cannot.
     expect(guarded).toMatch(/^ARG OUTPOST_COMMIT=86826f18fadafde6f9aba15b4935361f727e1a7c$/m);
     expect(guarded).toContain('git apply --verbose /patches/*.patch');
+    // outpost-server embeds the portal UI from internal/portal/dist, which the
+    // source holds empty: the build must produce it, or the portal is blank.
+    expect(guarded).toContain('COPY --from=outpost-portal /portal/dist/ internal/portal/dist/');
+    expect(guarded).toContain('test -f internal/portal/dist/index.html');
   });
 });
