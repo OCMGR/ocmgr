@@ -10,6 +10,7 @@ import {
 } from '../src/destinations.js';
 import {
   attemptedIds,
+  deliverHeldChunk,
   deliverHeldReceipt,
   destinationWithHeld,
   HELD_MS,
@@ -550,6 +551,84 @@ describe('held destination delivery', () => {
     expect(state.row.state).toBe('sending');
     await deliverHeldReceipt(state.run, remote.client, ws, state.row, () => now);
     expect(remote.published.size).toBe(1);
+    expect(state.row.state).toBe('published');
+  });
+  it('claims nothing when its job stopped while the chunk waited for the gate', async () => {
+    event();
+    const state = store(),
+      remote = client();
+    expect(
+      await deliverHeldChunk(
+        state.run,
+        remote.client,
+        ws,
+        [state.row],
+        () => now,
+        undefined,
+        false,
+        () => true,
+      ),
+    ).toBe(false);
+    expect(state.row.state).toBe('held');
+    expect(remote.fake.publish).not.toHaveBeenCalled();
+    expect(
+      await deliverHeldChunk(
+        state.run,
+        remote.client,
+        ws,
+        [state.row],
+        () => now,
+        undefined,
+        false,
+        () => false,
+      ),
+    ).toBe(true);
+    expect(state.row.state).toBe('published');
+  });
+  it('reports a failed transport setup as the chunk error, never as an unhandled rejection', async () => {
+    event();
+    const state = store(),
+      remote = client();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    // The payload read is real I/O: a macrotask gap before its transaction.
+    const run = (async (fn) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return state.run(fn);
+    }) as TenantRunner;
+    const failing = {
+      ...remote.client,
+      publishCurrent: async () => {
+        throw new Error('ensure tenant failed');
+      },
+    } as EventsClient;
+    try {
+      await expect(deliverHeldReceipt(run, failing, ws, state.row, () => now)).rejects.toThrow(
+        'ensure tenant failed',
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+  it('starts the send clock only for a send that reached its payload', async () => {
+    event();
+    const state = store(),
+      remote = client();
+    remote.fake.destination.mockResolvedValueOnce(destination(true));
+    await expect(
+      deliverHeldReceipt(state.run, remote.client, ws, state.row, () => now),
+    ).rejects.toThrow('off again');
+    expect(state.row.state).toBe('sending');
+    expect(state.row.firstSentAt).toBeNull();
+    remote.fake.publish.mockRejectedValueOnce(new Error('outpost unavailable'));
+    await expect(
+      deliverHeldReceipt(state.run, remote.client, ws, state.row, () => now),
+    ).rejects.toThrow('outpost unavailable');
+    expect(state.row.firstSentAt).toEqual(now);
+    await deliverHeldReceipt(state.run, remote.client, ws, state.row, () => now);
     expect(state.row.state).toBe('published');
   });
   it('records uncertainty after a long crash instead of resending outside the dedupe window', async () => {

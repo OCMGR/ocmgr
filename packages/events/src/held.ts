@@ -1,7 +1,7 @@
 /** Disabled-destination accounting. No payload is copied into this ledger. */
 import type { Actor } from '@ocmgr/core';
 import { readUsageLimit, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { assertEventRetryable } from './availability.js';
 import { renderCommonRoom } from './commonroom.js';
@@ -441,8 +441,19 @@ function add(outcomes: Outcomes, state: Receipt['state'], id: string) {
 }
 type HeldEvent = Awaited<ReturnType<typeof getEvent>>;
 /** One transaction for a page's events, locked in ascending id order like publication chunks. */
-function readEvents(run: TenantRunner, eventIds: string[], lockForDelivery = false) {
+function readEvents(
+  run: TenantRunner,
+  eventIds: string[],
+  lockForDelivery = false,
+  sent?: { ids: string[]; at: Date },
+) {
   return run(async (tx) => {
+    // The send clock starts in the same commit that releases the payloads.
+    if (sent?.ids.length)
+      await tx
+        .update(deliveries)
+        .set({ firstSentAt: sent.at })
+        .where(and(inArray(deliveries.id, sent.ids), isNull(deliveries.firstSentAt)));
     const rows = new Map<string, HeldEvent>();
     for (const id of [...new Set(eventIds)].sort())
       rows.set(id, await getEvent(tx, id, lockForDelivery ? { lockForDelivery } : {}));
@@ -503,14 +514,19 @@ export async function deliverHeldChunk(
   now: () => Date,
   publicUrl?: string,
   manual = false,
-): Promise<void> {
-  if (receipts.length === 0) return;
+  stopped?: () => boolean,
+): Promise<boolean> {
+  if (receipts.length === 0) return true;
   if (receipts.length > HELD_CHUNK)
     throw new Error(`Held chunks contain at most ${HELD_CHUNK} receipts`);
-  await withHeldGate(async () => {
+  return withHeldGate(async () => {
     await acquirePublicationSlots(receipts.length);
     try {
+      // The gate and the slots may have waited behind other chunks: a job
+      // cancelled or out of time meanwhile must not claim (publish.ts does the same).
+      if (stopped?.()) return false;
       await runHeldChunk(run, client, workspaceId, receipts, now, publicUrl, manual);
+      return true;
     } finally {
       releasePublicationSlots(receipts.length);
     }
@@ -546,7 +562,10 @@ async function runHeldChunk(
         .update(deliveries)
         .set({ state: 'uncertain' })
         .where(inArray(deliveries.id, uncertain));
-    if (claimed.length) {
+    // `firstSentAt` is stamped only for sends that reach their payload read
+    // (below): a chunk that fails its destination check or transport setup
+    // never left, and must not age into `uncertain` sixteen receipts at a time.
+    if (claimed.length)
       await tx
         .update(deliveries)
         .set({ state: 'sending' })
@@ -556,13 +575,6 @@ async function runHeldChunk(
             claimed.map((r) => r.id),
           ),
         );
-      const first = claimed.filter((r) => !r.firstSentAt).map((r) => r.id);
-      if (first.length)
-        await tx
-          .update(deliveries)
-          .set({ firstSentAt: now() })
-          .where(inArray(deliveries.id, first));
-    }
     return claimed;
   });
   if (!sending.length) return;
@@ -580,12 +592,14 @@ async function runHeldChunk(
   // across provider I/O (the publication chunk's barrier, publish.ts).
   const ready = sending.map(() => deferred<void>());
   const reads = deferred<Map<string, HeldEvent>>();
+  const arrived = new Set<string>();
   const sends = sending.map(async (saved, index) => {
     try {
       return await publishCurrent(
         client,
         workspaceId,
         async () => {
+          arrived.add(saved.id);
           ready[index]?.resolve();
           const row = (await reads.promise).get(saved.eventId);
           if (!row || (!manual && row.createdAt.getTime() < now().getTime() - HELD_MS)) return null;
@@ -615,19 +629,24 @@ async function runHeldChunk(
       ready[index]?.resolve();
     }
   });
+  // Observe every send now: one that fails its transport setup rejects while
+  // the others are still setting up or the read is in flight, and an
+  // unobserved rejection across that I/O ends the process.
+  const settled = Promise.allSettled(sends);
   await Promise.all(ready.map((r) => r.promise));
   try {
     reads.resolve(
       await readEvents(
         run,
-        sending.map((r) => r.eventId),
+        sending.filter((r) => arrived.has(r.id)).map((r) => r.eventId),
         true,
+        { ids: [...arrived], at: now() },
       ),
     );
   } catch (error) {
     reads.reject(error);
   }
-  const results = await Promise.allSettled(sends);
+  const results = await settled;
   const outcomes: Outcomes = {};
   let failure: unknown;
   results.forEach((result, index) => {
@@ -651,7 +670,12 @@ export async function processHeldPage(
   holdId: string,
   now: () => Date,
   publicUrl?: string,
-  options: { signal?: AbortSignal | undefined; billingMode?: 'off' | 'polar' | undefined } = {},
+  options: {
+    signal?: AbortSignal | undefined;
+    billingMode?: 'off' | 'polar' | undefined;
+    /** The calling job's own slice: pages run back to back must share one budget. */
+    sliceExpired?: (() => boolean) | undefined;
+  } = {},
 ): Promise<boolean> {
   let hold = await run(
     async (tx) => (await tx.select().from(holds).where(eq(holds.id, holdId)))[0],
@@ -798,12 +822,19 @@ export async function processHeldPage(
   }
   await setStates(run, outcomes);
   let yielded = false;
+  const stopped = () =>
+    !!options.signal?.aborted ||
+    now().getTime() - startedAt >= HELD_SLICE_MS ||
+    !!options.sliceExpired?.();
   for (let i = 0; i < send.length; i += HELD_CHUNK) {
-    if (options.signal?.aborted || now().getTime() - startedAt >= HELD_SLICE_MS) {
+    const chunk = send.slice(i, i + HELD_CHUNK);
+    if (
+      stopped() ||
+      !(await deliverHeldChunk(run, client, workspaceId, chunk, now, publicUrl, false, stopped))
+    ) {
       yielded = true;
       break;
     }
-    await deliverHeldChunk(run, client, workspaceId, send.slice(i, i + HELD_CHUNK), now, publicUrl);
   }
   const more = yielded || recorded === HELD_PAGE || (!capped && pending.length === HELD_PAGE);
   // Keep scanning for late commits for 72 hours after enable. Resolve only

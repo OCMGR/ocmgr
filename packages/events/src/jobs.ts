@@ -328,6 +328,7 @@ export function eventsJobs(runtime: EventsRuntime) {
       // Pages back to back for one slice: a re-enqueue per page costs at
       // least a second of pg-boss latency, longer than a page takes.
       const started = performance.now();
+      const sliceExpired = () => performance.now() - started >= HELD_SLICE_MS;
       let more: boolean;
       let pages = 0;
       do {
@@ -338,10 +339,10 @@ export function eventsJobs(runtime: EventsRuntime) {
           p.holdId,
           ctx.now,
           runtime.publicUrl?.(),
-          { signal: ctx.signal, billingMode: runtime.billingMode },
+          { signal: ctx.signal, billingMode: runtime.billingMode, sliceExpired },
         );
         pages++;
-      } while (more && !ctx.signal?.aborted && performance.now() - started < HELD_SLICE_MS);
+      } while (more && !ctx.signal?.aborted && !sliceExpired());
       if (more && !ctx.signal?.aborted) await ctx.enqueue(held, p, { startAfter: 1 });
       ctx.log('events: held delivery page processed', { hold_id: p.holdId, more, pages });
     },
