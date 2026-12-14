@@ -137,17 +137,28 @@ describe.skipIf(databaseUrl() === null)('Salesforce session expiry without expir
     const invoke = vi
       .fn<NonNullable<SinkRuntime['invoke']>>()
       .mockResolvedValueOnce(response(401))
+      .mockResolvedValueOnce(response(200, { FirstName: 'Test' }))
       .mockResolvedValueOnce(response(201, { id: '003000000000001AAA' }));
     const s = await fixture(invoke);
-    expect(await deliverSink(t.db, s.ws, s.delivery.id, s.runtime)).toMatchObject({
-      status: 'sent',
-    });
+    const onProperties = vi.fn();
+    expect(await deliverSink(t.db, s.ws, s.delivery.id, s.runtime, { onProperties })).toMatchObject(
+      {
+        status: 'sent',
+      },
+    );
+    // Before dispatch with the prepared name, then the final fields without it.
+    expect(onProperties).toHaveBeenCalledTimes(2);
+    expect(onProperties.mock.lastCall?.[0]).not.toHaveProperty('LastName');
+    const [receipt] = await s.run((tx) =>
+      tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, s.delivery.id)),
+    );
+    expect(receipt?.sentFields).not.toHaveProperty('LastName');
     expect(tokenRequest).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledTimes(3);
     expect(invoke.mock.calls[0]?.[1].propsValue).toEqual(invoke.mock.calls[1]?.[1].propsValue);
     expect(
       invoke.mock.calls.map(([, i]) => (i.auth as { access_token: string }).access_token),
-    ).toEqual(['expired-session', 'refreshed-session']);
+    ).toEqual(['expired-session', 'refreshed-session', 'refreshed-session']);
     expect(await s.run((tx) => readCredentials(tx, s.connection.id))).toMatchObject({
       access_token: 'refreshed-session',
       refresh_token: 'rotating-new',

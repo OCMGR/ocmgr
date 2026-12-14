@@ -513,6 +513,8 @@ describe('what each action shape sends', () => {
         tokens: { key: 'fixture-id', fields: originalFields },
         runtime: {
           invoke: async (_mapping, invocation) => {
+            if (invocation.propsValue.method === 'GET')
+              return { ok: true, result: { status: 200, body: { FirstName: null } }, store: {} };
             const body = (invocation.propsValue.body as { data: Record<string, unknown> }).data;
             expect(Object.keys(body).map((key) => key.toLowerCase())).not.toContain(
               keyField.toLowerCase(),
@@ -528,6 +530,85 @@ describe('what each action shape sends', () => {
       expect(originalFields[keyField]).toBe('fixture-id');
     },
   );
+
+  describe('Salesforce Contact names', () => {
+    const sink = catalogue.find((m) => m.id === 'salesforce') as SinkMapping;
+    const fields = { OCMGR_Member_Id__c: 'fixture', LastName: 'Ada Lovelace', Title: 'Engineer' };
+    const path = '/services/data/v59.0/sobjects/Contact';
+    const url = { url: `${path}/ocmgr_member_id__c/fixture` };
+    async function send(...responses: { status: number; body?: unknown }[]) {
+      const calls: unknown[] = [];
+      const outcome = await invokeSinkAction(ctx, {
+        sink,
+        piece: salesforcePiece(sink),
+        action: sink.sink.actions.upsert,
+        tokens: { key: 'fixture', fields: { ...fields } },
+        runtime: {
+          invoke: async (_, invocation) => {
+            calls.push(invocation.propsValue);
+            const result = responses.shift();
+            if (!result) throw new Error('unexpected Salesforce call');
+            return { ok: true, result, store: {} };
+          },
+        },
+      });
+      return { calls, outcome };
+    }
+    it.each([
+      [{ FirstName: 'Ada' }, true],
+      [{}, true],
+      [{ FirstName: null }, false],
+      [{ FirstName: '' }, false],
+    ] as const)('protects split names on lookup %j', async (body, protect) => {
+      const { calls, outcome } = await send({ status: 200, body }, { status: 204 });
+      expect(calls).toMatchObject([
+        { method: 'GET', url, queryParams: { fields: 'FirstName' }, body_type: 'none' },
+        { method: 'PATCH', url },
+      ]);
+      expect((calls[1] as { body: unknown }).body).toEqual({
+        data: { Title: fields.Title, ...(protect ? {} : { LastName: fields.LastName }) },
+      });
+      expect(outcome).toEqual({
+        status: 'ok',
+        response: { status: 204 },
+        ...(protect ? { omittedFields: ['LastName'] } : {}),
+      });
+    });
+    it('creates with the unique key and full name only after a verified miss', async () => {
+      const key = { name: 'OCMGR_Member_Id__c', unique: true, externalId: true, type: 'string' };
+      const { calls, outcome } = await send(
+        { status: 404 },
+        { status: 200, body: { fields: [key] } },
+        { status: 201, body: { id: 'new' } },
+      );
+      expect(calls).toMatchObject([
+        { method: 'GET', url },
+        { method: 'GET', url: { url: `${path}/describe` } },
+        { method: 'POST', url: { url: path }, body: { data: fields } },
+      ]);
+      expect(outcome).toMatchObject({ status: 'ok', farId: 'new' });
+    });
+    it.each([403, 429, 500])('does not write after a %s lookup', async (status) => {
+      const { calls, outcome } = await send({ status });
+      expect(calls).toHaveLength(1);
+      expect(outcome.status).toBe(status === 403 ? 'skipped' : 'retry');
+    });
+    it('retries when the create loses a race to a concurrent insert', async () => {
+      const key = { name: 'OCMGR_Member_Id__c', unique: true, externalId: true, type: 'string' };
+      const { calls, outcome } = await send(
+        { status: 404 },
+        { status: 200, body: { fields: [key] } },
+        { status: 400, body: [{ errorCode: 'DUPLICATE_VALUE' }] },
+      );
+      expect(calls).toHaveLength(3);
+      expect(outcome).toMatchObject({ status: 'retry', seconds: 5 });
+    });
+    it('does not create with a missing external ID field', async () => {
+      const { calls, outcome } = await send({ status: 404 }, { status: 200, body: { fields: [] } });
+      expect(calls).toHaveLength(2);
+      expect(outcome.status).toBe('skipped');
+    });
+  });
 
   it.each([
     ['cleared', { externalId: true, unique: true, type: 'string' }, 'ok'],
@@ -723,6 +804,10 @@ describe('what each action shape sends', () => {
           tokens: { key, fields, survivor: 'survivor' },
           runtime: {
             invoke: async (_m, invocation) => {
+              if (id === 'salesforce' && invocation.propsValue.method === 'GET') {
+                expect(action).toBe('upsert');
+                return { ok: true, result: { status: 200, body: { FirstName: null } }, store: {} };
+              }
               const body = (invocation.propsValue.body as { data: Record<string, unknown> }).data;
               const props =
                 id === 'hubspot'

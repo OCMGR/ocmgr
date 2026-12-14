@@ -102,7 +102,7 @@ const record = (v: unknown): Record<string, unknown> =>
 
 export type SinkOutcome =
   /** It worked. `farId` is the record's id over there, when the mapping asks for one. */
-  | { status: 'ok'; farId?: string; response: unknown }
+  | { status: 'ok'; farId?: string; response: unknown; omittedFields?: string[] }
   /**
    * Final: the mapping or the account is wrong and another attempt will not help.
    * `repairable` says an owed erasure or dissolution waits for the account to be
@@ -191,6 +191,24 @@ export interface SinkInvocation {
   rows?: Record<string, unknown>[];
   deliveryIds?: string[];
   batchDeliveries?: SinkDeliveryMetadata[];
+}
+
+function lookupSalesforceRecord(
+  ctx: ConnectorContext<PieceConfig>,
+  input: SinkInvocation,
+  fields: 'FirstName' | 'Id',
+): Promise<SinkOutcome> {
+  return invokeSinkAction(ctx, {
+    ...input,
+    action: {
+      ...input.action,
+      method: 'GET',
+      body: undefined,
+      query: { fields },
+      ok_status: [200],
+      far_id: undefined,
+    },
+  });
 }
 
 /**
@@ -388,6 +406,7 @@ async function runSinkAction(
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     });
   }
+  let omittedFields: string[] | undefined;
   let body =
     input.action.body === undefined ? undefined : fillSinkTokens(input.action.body, tokens);
   // Salesforce uses the external ID in the URL as the value on insert. Sending
@@ -400,29 +419,65 @@ async function runSinkAction(
           /^(\/services\/data\/v[0-9]+\.[0-9]+\/sobjects\/(Contact|Account))\/\{key_property\}\/\{key\}$/,
         )
       : undefined;
-  if (salesforcePath && body !== null && typeof body === 'object' && !Array.isArray(body)) {
+  if (salesforcePath?.[1] && body !== null && typeof body === 'object' && !Array.isArray(body)) {
     const values = body as Record<string, unknown>;
     const keyName = Object.keys(values).find(
       (name) => name.toLowerCase() === input.sink.sink.key_property.toLowerCase(),
     );
     if (keyName !== undefined) {
       if (values[keyName] === tokens.key) {
-        body = Object.fromEntries(Object.entries(values).filter(([name]) => name !== keyName));
+        const patch = { ...values };
+        delete patch[keyName];
+        body = patch;
+        // A golden name is a single string. Never append it to a Salesforce
+        // first name or guess where to split it. Erasure still owns LastName.
+        if (
+          salesforcePath[2] === 'Contact' &&
+          input.action === input.sink.sink.actions.upsert &&
+          Object.hasOwn(values, 'LastName')
+        ) {
+          const found = await lookupSalesforceRecord(ctx, input, 'FirstName');
+          if (found.status === 'skipped' && found.code === 404) {
+            // Create only. A concurrent insert must hit the unique constraint
+            // instead of letting a blind upsert overwrite a split name.
+            const problem = await salesforceKeyFieldProblem(ctx, input);
+            if (problem) return problem;
+            const created = await invokeSinkAction(ctx, {
+              ...input,
+              action: {
+                ...input.action,
+                method: 'POST',
+                path: salesforcePath[1],
+                ok_status: [201],
+              },
+            });
+            // Lost the race: the record now exists, so the next attempt's
+            // lookup finds it and PATCHes under the FirstName rule above.
+            if (
+              created.status === 'skipped' &&
+              created.code === 400 &&
+              created.reason.includes('DUPLICATE_VALUE')
+            )
+              return {
+                status: 'retry',
+                reason: `${created.reason} (created concurrently)`,
+                seconds: 5,
+              };
+            return created;
+          }
+          if (found.status !== 'ok') return found;
+          const first = record(record(found.response).body).FirstName;
+          if (first !== null && first !== '') {
+            // Missing or unreadable is not evidence that the field is empty.
+            delete patch.LastName;
+            omittedFields = ['LastName'];
+          }
+        }
       } else if (
         input.sink.subject === 'organisation' &&
         (values[keyName] === '' || values[keyName] === null)
       ) {
-        const found = await invokeSinkAction(ctx, {
-          ...input,
-          action: {
-            ...input.action,
-            method: 'GET',
-            body: undefined,
-            query: { fields: 'Id' },
-            ok_status: [200],
-            far_id: undefined,
-          },
-        });
+        const found = await lookupSalesforceRecord(ctx, input, 'Id');
         if (found.status === 'skipped' && found.code === 404) {
           // Salesforce answers an incorrect external ID field with the same
           // NOT_FOUND as a record nobody holds, so only a key field that still
@@ -595,6 +650,7 @@ async function runSinkAction(
     return {
       status: 'ok',
       ...(farId === undefined || farId === null ? {} : { farId: String(farId) }),
+      ...(omittedFields ? { omittedFields } : {}),
       /*
        * The unwrapped envelope, for the same reason the far id is read from it.
        *

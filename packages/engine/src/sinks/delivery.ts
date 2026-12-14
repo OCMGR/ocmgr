@@ -318,6 +318,10 @@ export async function deliverSink(
   runtime: SinkRuntime,
   options: {
     test?: boolean;
+    /**
+     * Called just before the vendor call, and again when the far side kept a
+     * field so the final properties differ from what was prepared.
+     */
     onProperties?: (properties: Record<string, unknown>) => void;
     /** Latest admission for this fetched job batch, before its expiry. */
     admissionDeadline?: number;
@@ -1114,6 +1118,7 @@ export async function deliverSink(
         ? {}
         : { signal: options.signal, pieceCancelGraceMs: SINK_CANCEL_GRACE_MS }),
     };
+    // Before dispatch: tests hold the vendor call at this point.
     options.onProperties?.(properties);
     outcome = await invokeSinkWithRefresh(
       ctx,
@@ -1286,6 +1291,11 @@ export async function deliverSink(
     return result.status === 'failed' ? { ...result, failureClass } : result;
   }
 
+  // Exclude fields the remote record already owns from the test result and receipt.
+  if (outcome.status === 'ok' && outcome.omittedFields?.length) {
+    for (const field of outcome.omittedFields) delete properties[field];
+    options.onProperties?.(properties);
+  }
   if (
     outcome.status !== 'ok' &&
     outcome.failureClass &&
