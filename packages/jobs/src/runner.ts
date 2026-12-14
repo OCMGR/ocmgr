@@ -828,7 +828,7 @@ export function createWorker(options: WorkerOptions): Worker {
                       });
                     } finally {
                       if (job.name === 'ingest.inbound') inboundFairShare?.release(row.id, row);
-                      backfillFairShare?.release(row.id);
+                      backfillFairShare?.release(row.id, row);
                     }
                   },
                   { root: true, links: tracingEnabled() ? jobLinks(row.data) : [] },
@@ -845,7 +845,7 @@ export function createWorker(options: WorkerOptions): Worker {
             } finally {
               if (job.name === 'ingest.inbound')
                 for (const row of rows) inboundFairShare?.release(row.id, row);
-              for (const row of rows) backfillFairShare?.release(row.id);
+              for (const row of rows) backfillFairShare?.release(row.id, row);
             }
           },
         );

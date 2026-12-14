@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { databaseUrl, freshDatabase } from '../../db/test/harness.js';
-import { backfillHeads, backfillHeadsSql } from '../src/backfill-fair-share.js';
+import {
+  backfillHeads,
+  backfillHeadsSql,
+  createBackfillFairShare,
+} from '../src/backfill-fair-share.js';
 import { defineSystemJob, type JobContext, type JobDefinition } from '../src/define.js';
 import { createWorker } from '../src/runner.js';
 
@@ -21,7 +25,7 @@ function pageJob(run: (p: Page, ctx: JobContext) => Promise<void>) {
     queue: { policy: 'singleton', retryLimit: 0 },
     work: { localConcurrency: 4, groupConcurrency: 4, backfillMaxShare: 0 },
     sendOptions: (p) => ({
-      singletonKey: `${p.workspaceId}:${p.connectionId}`,
+      singletonKey: `${p.workspaceId.toLowerCase()}:${p.connectionId.toLowerCase()}`,
       group: { id: 'backfill' },
     }),
     run: (p, ctx) => run(p, ctx),
@@ -43,9 +47,13 @@ describe.skipIf(databaseUrl() === null)('backfill fair share through the worker'
     const [busy, idle, future, blocked] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
     try {
       await worker.start();
-      await worker.enqueue(job, { workspaceId: a, connectionId: busy, page: 1 });
+      await worker.enqueue(job, { workspaceId: a.toUpperCase(), connectionId: busy, page: 1 });
       await worker.enqueue(job, { workspaceId: a, connectionId: busy, page: 2 });
-      const idleId = await worker.enqueue(job, { workspaceId: a, connectionId: idle, page: 1 });
+      const idleId = await worker.enqueue(job, {
+        workspaceId: a.toUpperCase(),
+        connectionId: idle,
+        page: 1,
+      });
       await worker.enqueue(
         job,
         { workspaceId: b, connectionId: future, page: 1 },
@@ -116,6 +124,88 @@ describe.skipIf(databaseUrl() === null)('backfill fair share through the worker'
       ]);
     } finally {
       await worker.stop();
+      await t.close();
+    }
+  });
+
+  it('claims the successor as soon as the live key clears despite a stale monitor sample', async () => {
+    const t = await freshDatabase();
+    const job = pageJob(async () => {});
+    const options = {
+      db: t.db,
+      connectionString: t.url,
+      jobs: [job] as JobDefinition<never>[],
+      work: false,
+    };
+    const sender = createWorker(options);
+    const reader = createWorker(options);
+    const page = { workspaceId: randomUUID(), connectionId: randomUUID(), page: 1 };
+    try {
+      await sender.start();
+      const first = await sender.enqueue(job, page);
+      const second = await sender.enqueue(job, { ...page, page: 2 });
+      if (!first || !second) throw new Error('missing pages');
+      expect((await sender.boss.fetch(job.name))[0]?.id).toBe(first);
+      await t.pool.query('update pgboss.queue set singletons_active=$2 where name=$1', [
+        job.name,
+        [`${page.workspaceId}:${page.connectionId}`],
+      ]);
+      await reader.start();
+      const fair = createBackfillFairShare(reader.boss, 'pgboss', job.name, {
+        slots: 4,
+        maximum: 0,
+      });
+      const take = () => fair.fetch({ groupConcurrency: 4 });
+      expect(await take()).toEqual([]);
+      await sender.boss.complete(job.name, first);
+      expect((await take())[0]?.id).toBe(second);
+    } finally {
+      await reader.stop();
+      await sender.stop();
+      await t.close();
+    }
+  });
+
+  it('serializes the slot decision across workers but releases it before handling the page', async () => {
+    const t = await freshDatabase();
+    const job = pageJob(async () => {});
+    const options = {
+      db: t.db,
+      connectionString: t.url,
+      jobs: [job] as JobDefinition<never>[],
+      work: false,
+    };
+    const a = createWorker(options);
+    const b = createWorker(options);
+    const take = (worker: typeof a) =>
+      createBackfillFairShare(worker.boss, 'pgboss', job.name, { slots: 4, maximum: 1 }).fetch({
+        groupConcurrency: 4,
+      });
+    try {
+      await a.start();
+      await b.start();
+      const big = randomUUID();
+      const first = await a.enqueue(job, { workspaceId: big, connectionId: randomUUID(), page: 1 });
+      await a.enqueue(job, { workspaceId: big, connectionId: randomUUID(), page: 1 });
+      const other = await a.enqueue(job, {
+        workspaceId: randomUUID(),
+        connectionId: randomUUID(),
+        page: 1,
+      });
+      // Another process polls between selection and the native UPDATE.
+      const fetch = a.boss.fetch.bind(a.boss);
+      let competing: unknown;
+      vi.spyOn(a.boss, 'fetch').mockImplementationOnce(async (name, options) => {
+        competing = await take(b);
+        return fetch(name, options);
+      });
+      const claimed = await take(a);
+      expect(competing).toEqual([]);
+      expect(claimed[0]?.id).toBe(first);
+      expect((await take(b))[0]?.id).toBe(other);
+    } finally {
+      await b.stop();
+      await a.stop();
       await t.close();
     }
   });

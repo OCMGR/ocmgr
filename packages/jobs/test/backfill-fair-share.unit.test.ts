@@ -15,7 +15,7 @@ function fixture(options: { slots?: number; global?: number; maximum?: number } 
   const ready: Head[] = [];
   const running: Head[] = [];
   const lost = new Set<string>();
-  const executeSql = vi.fn(async () => ({
+  const executeSql = vi.fn(async (_text: string, _values?: unknown[]) => ({
     rows: [
       {
         heads: ready.filter((head) => !running.some((r) => r.connection === head.connection)),
@@ -31,7 +31,20 @@ function fixture(options: { slots?: number; global?: number; maximum?: number } 
     running.push(head);
     return [{ id: head.id, data: { workspaceId: head.workspace } }] as Job<unknown>[];
   });
-  const boss = { getDb: () => ({ executeSql }), fetch } as unknown as PgBoss;
+  const client = {
+    query: (text: string, values?: unknown[]) => {
+      if (text.startsWith('WITH running')) return executeSql(text, values);
+      return { rows: [{ acquired: true }] };
+    },
+    release: vi.fn(),
+  };
+  const boss = {
+    getDb: () => ({
+      executeSql: async () => ({ rows: ready }),
+      pool: { connect: async () => client },
+    }),
+    fetch,
+  } as unknown as PgBoss;
   const fair = createBackfillFairShare(boss, 'custom_boss', 'ingest.backfill_page', {
     slots: options.slots ?? 4,
     ...(options.global === undefined ? {} : { global: options.global }),
@@ -55,7 +68,7 @@ function fixture(options: { slots?: number; global?: number; maximum?: number } 
     running.splice(running.indexOf(head), 1);
     fair.release(head.id);
   };
-  return { fair, ready, running, lost, executeSql, fetch, queue, take, finish };
+  return { fair, ready, running, lost, executeSql, fetch, queue, take, finish, client };
 }
 
 describe('backfill page selection before the claim', () => {
@@ -189,7 +202,7 @@ describe('backfill page selection before the claim', () => {
     await f.take();
     const blocked = f.queue('small', 'small-1');
     const spare = f.queue('big', 'big-3');
-    // pg-boss refuses the waiting workspace's page (a stale active key, or
+    // pg-boss refuses the waiting workspace's page (a concurrent cancellation, or
     // another process won it): the slot goes to the borrower, not idle.
     f.lost.add(blocked.id);
     f.fetch.mockClear();
@@ -229,6 +242,32 @@ describe('backfill page selection before the claim', () => {
     // Levelled with the other workspaces' unseen connections (zero here), the
     // newcomer would take the next ten turns from the incumbent.
     expect(order).toEqual(['old', 'new', 'old', 'new']);
+  });
+  it('ignores a late release from a previous attempt of the same job', async () => {
+    const f = fixture({ global: 1 });
+    const page = f.queue('w', 'slow');
+    f.queue('w', 'quick');
+    const [original] = await f.fair.fetch({});
+    if (!original) throw new Error('missing first attempt');
+    // The retry reuses the job ID and is claimed before the expired handler exits.
+    f.running.pop();
+    f.ready.unshift(page);
+    const retry = await f.take();
+    expect(retry).toBe(page);
+    f.fair.release(original.id, original);
+    f.finish(retry, 60);
+    f.ready.unshift(page);
+    // The retry still incurred a minute of slot time despite the stale release.
+    expect((await f.take())?.connection).toBe('quick');
+  });
+  it('discards a failed claim transaction and lets the next poll through', async () => {
+    const f = fixture();
+    const page = f.queue('w', 'c');
+    f.fetch.mockRejectedValueOnce(new Error('connection lost'));
+    await expect(f.take()).rejects.toThrow('connection lost');
+    expect(f.client.release).toHaveBeenCalledWith(true);
+    expect(await f.take()).toBe(page);
+    expect(f.client.release).toHaveBeenLastCalledWith(false);
   });
   it('asks the database to skip the backlog sort while every slot is taken', async () => {
     expect(backfillHeadsSql('custom_boss')).not.toContain('$2');

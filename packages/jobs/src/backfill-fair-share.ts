@@ -1,4 +1,5 @@
-import type { FetchOptions, Job, PgBoss } from 'pg-boss';
+import type { reconcileJobIndexes } from '@ocmgr/db';
+import type { Db, FetchOptions, Job, PgBoss } from 'pg-boss';
 import { z } from 'zod';
 
 /**
@@ -31,8 +32,8 @@ import { z } from 'zod';
  *     zero, so a newcomer cannot starve an incumbent either.
  *
  * Each connection is already its own singleton key, so at most one of its pages
- * runs at a time; heads skip a connection whose page is running, which also
- * stops a stale `singletons_active` cache from wasting a fetch on it.
+ * runs at a time. The targeted native claim bypasses the stale monitor cache;
+ * the live heads query and pg-boss's unique active-key index enforce exclusion.
  */
 
 /** Zero selects the automatic share; a positive value only lowers it under contention. */
@@ -71,8 +72,8 @@ export function backfillHeadsSql(schema: string, limit = HEAD_LIMIT, gated = fal
   checkSchema(schema);
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('unexpected head limit');
   const gate = gated ? 'AND (SELECT count(*) FROM running) < $2' : '';
-  const owner = "coalesce(data->>'workspaceId', '')";
-  const key = 'coalesce(singleton_key, id::text)';
+  const owner = "lower(coalesce(data->>'workspaceId', ''))";
+  const key = 'lower(coalesce(singleton_key, id::text))';
   return `WITH running AS MATERIALIZED (
     SELECT ${owner} AS workspace, ${key} AS connection
     FROM ${schema}.job WHERE name = $1 AND state = 'active'
@@ -105,13 +106,66 @@ export interface BackfillHead {
   connection: string;
 }
 
-export async function backfillHeads(boss: PgBoss, schema: string, queue: string, slots?: number) {
+export async function backfillHeads(
+  boss: PgBoss,
+  schema: string,
+  queue: string,
+  slots?: number,
+  db = boss.getDb(),
+) {
   const gated = slots !== undefined;
-  const { rows } = await boss
-    .getDb()
-    .executeSql(backfillHeadsSql(schema, HEAD_LIMIT, gated), gated ? [queue, slots] : [queue]);
+  const { rows } = await db.executeSql(
+    backfillHeadsSql(schema, HEAD_LIMIT, gated),
+    gated ? [queue, slots] : [queue],
+  );
   const row = (rows[0] ?? {}) as { heads?: BackfillHead[]; running?: Omit<BackfillHead, 'id'>[] };
   return { heads: row.heads ?? [], running: row.running ?? [] };
+}
+
+type Claim = { head: BackfillHead; row: Job<unknown> };
+
+/**
+ * Workers can have different local rankings. SKIP LOCKED protects one job, but
+ * two workers can select different jobs for the same last slot. Take a short
+ * per-queue lock before reading the running rows and keep the native UPDATE
+ * on that client. A competing poll steps aside without holding a connection
+ * waiting for the other process. Never hold the lock while running a page.
+ */
+async function withAdmission(
+  boss: PgBoss,
+  schema: string,
+  queue: string,
+  slots: number,
+  claim: (db: Db) => Promise<Claim | undefined>,
+) {
+  // Same pg-boss 12 adapter as runner.ts. Idle queues need just one probe.
+  const adapter = boss.getDb() as Db & { pool: Parameters<typeof reconcileJobIndexes>[0] };
+  const due = await adapter.executeSql(
+    `SELECT 1 FROM ${schema}.job WHERE name = $1 AND state < 'active'
+       AND NOT blocked AND start_after <= now()
+       AND (SELECT count(*) FROM ${schema}.job WHERE name = $1 AND state = 'active') < $2
+       LIMIT 1`,
+    [queue, slots],
+  );
+  if (!due.rows.length) return;
+  const client = await adapter.pool.connect();
+  let clean = false;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    const lock = await client.query(
+      'SELECT pg_try_advisory_xact_lock(20261214, hashtext($1)) AS acquired',
+      [`${schema}:${queue}`],
+    );
+    const result = lock.rows[0]?.acquired
+      ? await claim({ executeSql: (text, values) => client.query(text, values) })
+      : undefined;
+    await client.query('COMMIT');
+    clean = true;
+    return result;
+  } finally {
+    // A failed statement, BEGIN or COMMIT must not leak a transaction or lock.
+    client.release(!clean);
+  }
 }
 
 export interface BackfillFairShareOptions {
@@ -131,20 +185,27 @@ export function createBackfillFairShare(
   options: BackfillFairShareOptions,
 ) {
   checkSchema(schema);
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => performance.now());
   const slots = options.global ?? options.slots;
-  type Running = { workspace: string; connection: string; startedAt: number; expiresAt: number };
+  type Running = {
+    row: Job<unknown>;
+    workspace: string;
+    connection: string;
+    startedAt: number;
+    expiresAt: number;
+  };
   const running = new Map<string, Running>();
   // Completed slot milliseconds per `w:` workspace and `c:` connection key.
   const used = new Map<string, number>();
   let stopped = false;
   let admission = Promise.resolve();
 
-  const release = (id: string) => {
+  const release = (id: string, row?: Job<unknown>) => {
     const page = running.get(id);
-    if (!page) return;
+    // An expired attempt can finish after a retry has claimed the same ID.
+    if (!page || (row && page.row !== row)) return;
     running.delete(id);
-    const spent = Math.max(0, now() - page.startedAt);
+    const spent = Math.max(0, Math.min(now(), page.expiresAt) - page.startedAt);
     for (const key of [`w:${page.workspace}`, `c:${page.connection}`])
       if (used.has(key)) used.set(key, (used.get(key) ?? 0) + spent);
   };
@@ -185,6 +246,61 @@ export function createBackfillFairShare(
       }
   };
 
+  async function claim(db: Db, fetchOptions: FetchOptions): Promise<Claim | undefined> {
+    const state = await backfillHeads(boss, schema, queue, slots, db);
+    if (stopped || state.heads.length === 0) return;
+    // Every instance-wide slot is taken: pg-boss would refuse each claim.
+    if (state.running.length >= slots) return;
+    level([...state.heads, ...state.running]);
+    const holding = new Map<string, number>();
+    for (const page of state.running)
+      holding.set(page.workspace, (holding.get(page.workspace) ?? 0) + 1);
+    const workspaces = new Set([...state.heads, ...state.running].map((p) => p.workspace));
+    const share = backfillShare(slots, workspaces.size, options.maximum);
+    // Workspaces by their slot time, then each workspace's heads by its
+    // connections' slot time. Connection time is only compared inside a
+    // workspace (it is levelled per workspace); equal workspaces keep the
+    // heads query's order.
+    const byWorkspace = new Map<string, { head: BackfillHead; order: number; time: number }[]>();
+    state.heads.forEach((head, order) => {
+      const heads = byWorkspace.get(head.workspace) ?? [];
+      heads.push({ head, order, time: spent(`c:${head.connection}`) });
+      byWorkspace.set(head.workspace, heads);
+    });
+    const ranked = [...byWorkspace]
+      .map(([workspace, heads]) => ({
+        time: spent(`w:${workspace}`),
+        first: heads[0]?.order ?? 0,
+        heads: heads.sort((a, b) => a.time - b.time || a.order - b.order),
+      }))
+      .sort((a, b) => a.time - b.time || a.first - b.first)
+      .flatMap(({ heads }) => heads.map(({ head }) => head));
+    const tried = new Set<BackfillHead>();
+    for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt++) {
+      const open = ranked.filter((head) => !tried.has(head));
+      // A workspace below its share first. Borrow a spare slot when none is
+      // waiting, or when every such head has lost its claim, rather than
+      // leaving the slot idle until the next poll.
+      const head =
+        open.find((candidate) => (holding.get(candidate.workspace) ?? 0) < share) ?? open[0];
+      if (!head) break;
+      tried.add(head);
+      const rows = await boss.fetch<unknown>(queue, {
+        ...fetchOptions,
+        db,
+        batchSize: 1,
+        jobIds: [head.id],
+      });
+      const [row] = rows;
+      if (row) return { head, row };
+      if (stopped) return;
+      // An older worker or a concurrent operator may have taken this
+      // page. Conservatively count it before trying another connection.
+      holding.set(head.workspace, (holding.get(head.workspace) ?? 0) + 1);
+    }
+    return undefined;
+  }
+
   return {
     async fetch(fetchOptions: FetchOptions): Promise<Job<unknown>[]> {
       if (stopped) return [];
@@ -197,77 +313,26 @@ export function createBackfillFairShare(
       try {
         if (stopped) return [];
         const at = now();
-        for (const [id, page] of running) if (at >= page.expiresAt) running.delete(id);
-        const state = await backfillHeads(boss, schema, queue, slots);
-        if (stopped || state.heads.length === 0) return [];
-        // Every instance-wide slot is taken: pg-boss would refuse each claim.
-        if (state.running.length >= slots) return [];
-        level([...state.heads, ...state.running]);
-        const holding = new Map<string, number>();
-        for (const page of state.running)
-          holding.set(page.workspace, (holding.get(page.workspace) ?? 0) + 1);
-        const workspaces = new Set([...state.heads, ...state.running].map((p) => p.workspace));
-        const share = backfillShare(slots, workspaces.size, options.maximum);
-        // Workspaces by their slot time, then each workspace's heads by its
-        // connections' slot time. Connection time is only compared inside a
-        // workspace (it is levelled per workspace); equal workspaces keep the
-        // heads query's order.
-        const byWorkspace = new Map<
-          string,
-          { head: BackfillHead; order: number; time: number }[]
-        >();
-        state.heads.forEach((head, order) => {
-          const heads = byWorkspace.get(head.workspace) ?? [];
-          heads.push({ head, order, time: spent(`c:${head.connection}`) });
-          byWorkspace.set(head.workspace, heads);
-        });
-        const ranked = [...byWorkspace]
-          .map(([workspace, heads]) => ({
-            time: spent(`w:${workspace}`),
-            first: heads[0]?.order ?? 0,
-            heads: heads.sort((a, b) => a.time - b.time || a.order - b.order),
-          }))
-          .sort((a, b) => a.time - b.time || a.first - b.first)
-          .flatMap(({ heads }) => heads.map(({ head }) => head));
-        const tried = new Set<BackfillHead>();
-        for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt++) {
-          const open = ranked.filter((head) => !tried.has(head));
-          // A workspace below its share first. Borrow a spare slot when none is
-          // waiting, or when every such head has lost its claim, rather than
-          // leaving the slot idle until the next poll.
-          const head =
-            open.find((candidate) => (holding.get(candidate.workspace) ?? 0) < share) ?? open[0];
-          if (!head) break;
-          tried.add(head);
-          const rows = await boss.fetch<unknown>(queue, {
-            ...fetchOptions,
-            batchSize: 1,
-            jobIds: [head.id],
-          });
-          if (stopped) return rows;
-          const [row] = rows;
-          if (!row) {
-            // Lost: another process won the page (so its workspace now holds
-            // one more than this snapshot says), or pg-boss's cached active
-            // keys still hold the connection. Either way, count it, so the next
-            // attempt goes to another workspace below its share before more of
-            // the same one — processes racing on one snapshot must not all
-            // fill the same workspace past its share.
-            holding.set(head.workspace, (holding.get(head.workspace) ?? 0) + 1);
-            continue;
-          }
+        for (const [id, page] of running) if (at >= page.expiresAt) release(id);
+        const claimed = await withAdmission(boss, schema, queue, slots, (db) =>
+          claim(db, fetchOptions),
+        );
+        if (!claimed) return [];
+        const { head, row } = claimed;
+        if (!stopped) {
+          // Only charge a page once its claim has committed.
           release(row.id);
           const startedAt = now();
           running.set(row.id, {
+            row,
             workspace: head.workspace,
             connection: head.connection,
             startedAt,
             // pg-boss retries an expired page; one second covers the handoff.
             expiresAt: startedAt + (row.expireInSeconds ?? 900) * 1000 + 1000,
           });
-          return rows;
         }
-        return [];
+        return [row];
       } finally {
         unlock();
       }
