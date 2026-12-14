@@ -1306,9 +1306,10 @@ function Row({
         (name, then role and one tag), what in the middle (the title, then one
         muted line of where and what kind), when on the right. Every first
         line is 14/18 and every second line is 18px tall, so the columns line
-        up across the row and from row to row.
+        up across the row and from row to row. On a touch phone the checkbox
+        is always shown, so the row leaves room for it.
       */}
-      <article className="group relative grid min-h-row grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-rule px-4 py-3.5 hover:bg-wash focus-within:bg-wash md:grid-cols-[minmax(6rem,22%)_minmax(0,1fr)_auto] md:gap-x-4 md:gap-y-1 md:px-6 md:py-2">
+      <article className="group relative grid min-h-row grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-rule px-4 py-3.5 hover:bg-wash focus-within:bg-wash max-md:[@media(hover:none)]:pl-9 md:grid-cols-[minmax(6rem,22%)_minmax(0,1fr)_auto] md:gap-x-4 md:gap-y-1 md:px-6 md:py-2">
         <input
           type="checkbox"
           aria-label={
