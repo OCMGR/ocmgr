@@ -260,6 +260,26 @@ describe('backfill page selection before the claim', () => {
     // The retry still incurred a minute of slot time despite the stale release.
     expect((await f.take())?.connection).toBe('quick');
   });
+  it('treats a unique-key race on the claim as a lost claim and keeps the transaction', async () => {
+    const f = fixture();
+    f.queue('a', 'a-1');
+    f.queue('b', 'b-1');
+    const statements: string[] = [];
+    const query = f.client.query;
+    f.client.query = (text: string, values?: unknown[]) => {
+      statements.push(text);
+      return query(text, values);
+    };
+    f.fetch.mockRejectedValueOnce(
+      Object.assign(new Error('duplicate key value violates unique constraint "job_i2"'), {
+        code: '23505',
+      }),
+    );
+    expect((await f.take())?.connection).toBe('b-1');
+    expect(statements).toContain('ROLLBACK TO SAVEPOINT backfill_claim');
+    expect(statements).toContain('RELEASE SAVEPOINT backfill_claim');
+    expect(f.client.release).toHaveBeenLastCalledWith(false);
+  });
   it('discards a failed claim transaction and lets the next poll through', async () => {
     const f = fixture();
     const page = f.queue('w', 'c');

@@ -285,12 +285,25 @@ export function createBackfillFairShare(
         open.find((candidate) => (holding.get(candidate.workspace) ?? 0) < share) ?? open[0];
       if (!head) break;
       tried.add(head);
-      const rows = await boss.fetch<unknown>(queue, {
-        ...fetchOptions,
-        db,
-        batchSize: 1,
-        jobIds: [head.id],
-      });
+      // A process outside the admission lock (an older worker mid-deploy, an
+      // operator) can activate the same singleton key between our read and
+      // this claim; job_i2 then raises 23505. That is a lost claim, not a
+      // failed transaction: roll back to the savepoint and try the next head.
+      let rows: Job<unknown>[];
+      await db.executeSql('SAVEPOINT backfill_claim');
+      try {
+        rows = await boss.fetch<unknown>(queue, {
+          ...fetchOptions,
+          db,
+          batchSize: 1,
+          jobIds: [head.id],
+        });
+        await db.executeSql('RELEASE SAVEPOINT backfill_claim');
+      } catch (error) {
+        if ((error as { code?: unknown } | null)?.code !== '23505') throw error;
+        await db.executeSql('ROLLBACK TO SAVEPOINT backfill_claim');
+        rows = [];
+      }
       const [row] = rows;
       if (row) return { head, row };
       if (stopped) return;
