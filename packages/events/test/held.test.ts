@@ -825,4 +825,92 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
       await late;
     }
   });
+
+  it('starts the first page after the numerically last commit before the window, not the lexically last', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const event = () => ({
+      topic: 'member.created' as const,
+      data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+    });
+    // Two commits before the window whose seqs sort differently as text and
+    // as numbers: 9×10^k and 10^(k+1). The floor is the second; a text sort
+    // would pick the first and read the second commit's events.
+    const last = Number(
+      (
+        await t.superuser.query<{ v: string }>(
+          'select last_value::text as v from event_commits_seq_seq',
+        )
+      ).rows[0]?.v ?? '1',
+    );
+    const k = String(last).length;
+    await t.superuser.query(`select setval('event_commits_seq_seq', $1::bigint)`, [
+      9 * 10 ** k - 1,
+    ]);
+    const first = await run((tx) => recordEvents(tx, Array.from({ length: 3 }, event)));
+    await t.superuser.query(`select setval('event_commits_seq_seq', $1::bigint)`, [
+      10 ** (k + 1) - 1,
+    ]);
+    const second = await run((tx) => recordEvents(tx, Array.from({ length: 3 }, event)));
+    const seqs = (
+      await t.superuser.query<{ seq: string }>(
+        'select seq::text as seq from event_commits where workspace_id = $1 order by event_commits.seq',
+        [ws],
+      )
+    ).rows.map((r) => r.seq);
+    expect(seqs).toEqual([String(9 * 10 ** k), String(10 ** (k + 1))]);
+    // Stamped before the window; their events are left inside it, so a scan
+    // that started too early would record them.
+    await t.superuser.query(
+      `update event_commits set created_at = now() - interval '1 hour' where workspace_id = $1`,
+      [ws],
+    );
+    const window = await run((tx) => recordEvents(tx, Array.from({ length: 4 }, event)));
+    const now = new Date();
+    let d: DestinationView = {
+      id: 'lexical',
+      type: 'webhook',
+      topics: ['member.created'],
+      disabledAt: null,
+      createdAt: new Date(now.getTime() - 30 * 60_000).toISOString(),
+      target: 'https://example.test',
+      config: {},
+      recentFailures: 0,
+      lastAttemptStatus: null,
+    };
+    const client = {
+      destination: async () => d,
+      setDestinationFence: async () => undefined,
+      setDestinationEnabled: async (_ws: string, _id: string, enabled: boolean) => {
+        d = { ...d, disabledAt: enabled ? null : now.toISOString() };
+        return d;
+      },
+      attempts: async () => ({ attempts: [] }),
+    } as unknown as EventsClient;
+    await setDestinationHeld(
+      run,
+      client,
+      ws,
+      d.id,
+      false,
+      { type: 'system' },
+      undefined,
+      () => now,
+    );
+    const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
+    if (!hold) throw new Error('Missing test hold');
+    await processHeldPage(run, client, ws, hold.id, () => now);
+    const recorded = new Set(
+      (
+        await run((tx) =>
+          tx
+            .select({ eventId: schema.destinationHeldDeliveries.eventId })
+            .from(schema.destinationHeldDeliveries)
+            .where(eq(schema.destinationHeldDeliveries.holdId, hold.id)),
+        )
+      ).map((r) => r.eventId),
+    );
+    expect([...first, ...second].some((e) => recorded.has(e.id))).toBe(false);
+    expect(recorded).toEqual(new Set(window.map((e) => e.id)));
+  });
 });

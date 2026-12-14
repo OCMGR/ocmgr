@@ -413,12 +413,14 @@ async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<num
     let floorSeq = hold.recordedThroughSeq ?? null;
     let floorId = hold.recordedThroughId ?? null;
     if (floorSeq === null) {
+      // Order by the bigint column, not the text output: `order by seq`
+      // would name the output column and sort '99' after '100'.
       const before = (
-        await tx.execute<{ seq: string | null }>(sql`
-        select seq::text as seq from event_commits
-        where created_at < ${hold.since}::timestamptz - ${FLOOR_MARGIN}::interval
-        order by seq desc limit 1`)
-      ).rows[0]?.seq;
+        await tx.execute<{ floor: string | null }>(sql`
+        select c.seq::text as floor from event_commits c
+        where c.created_at < ${hold.since}::timestamptz - ${FLOOR_MARGIN}::interval
+        order by c.seq desc limit 1`)
+      ).rows[0]?.floor;
       floorSeq = before ? Number(before) : 0;
       floorId = null;
     }
