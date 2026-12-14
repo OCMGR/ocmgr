@@ -130,6 +130,11 @@ export async function startMigration(
       sourceWorkspace: input.sourceWorkspace,
       inspection: inspection ?? {},
       status: 'pending',
+      // The worker compares this with its own clock (`blockedStep`, the job's
+      // `ctx.now()`), as it does every lease and retry time it writes. The
+      // column default is the database's clock: a few milliseconds ahead of
+      // this process made a new run look `busy` until the clocks crossed.
+      nextAttemptAt: new Date(),
     })
     .returning();
   if (!run) throw new Error('Migration insert returned no row.');
