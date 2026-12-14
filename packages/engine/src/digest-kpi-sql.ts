@@ -80,12 +80,27 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
         and a.occurred_at < s.started_at and ${communityActivity}
       offset 0
     )
+  ), timeline as (
+    -- Starts and team posts in one ordered pass. Joining starts to team posts
+    -- on the thread keys nested-loops under RLS (both CTEs estimate one row):
+    -- 5k starts x 1k team posts was 9.7 s for a quarter on the demo. Team posts
+    -- (kind 0) sort before a start at the same instant, so "after" stays strict.
+    select connection_id, thread_ref, occurred_at, 0 as kind from recent
+    where is_team and thread_ref is not null
+    union all select connection_id, thread_ref, started_at, 1 from starts
+  ), next_team as (
+    select connection_id, thread_ref, occurred_at as started_at, kind,
+      -- Each partition has at most one start; its next row must be a later
+      -- team post. A suffix MIN rescans the frame for every team row in a
+      -- long thread, so use a single lookahead instead.
+      lead(occurred_at) over (
+        partition by connection_id, thread_ref order by occurred_at, kind
+      ) as replied_at
+    from timeline
   ), replies as (
-    select b.period, s.connection_id, s.thread_ref, s.started_at, min(a.occurred_at) as replied_at
-    from bounds b join starts s on s.started_at >= b.lo and s.started_at < b.hi
-    left join recent a on a.connection_id=s.connection_id and a.thread_ref=s.thread_ref
-      and a.is_team and a.occurred_at > s.started_at and a.occurred_at < b.hi
-    group by b.period, s.connection_id, s.thread_ref, s.started_at
+    select b.period, s.connection_id, s.thread_ref, s.started_at,
+      case when s.replied_at < b.hi then s.replied_at end as replied_at
+    from bounds b join next_team s on s.kind=1 and s.started_at >= b.lo and s.started_at < b.hi
   ), reply_stats as (
     select period, count(*)::int as known, count(replied_at)::int as answered,
       percentile_cont(0.5) within group (order by extract(epoch from replied_at-started_at)) as seconds

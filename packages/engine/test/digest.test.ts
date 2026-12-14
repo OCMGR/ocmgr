@@ -690,13 +690,146 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
           },
         ]);
       }
+      // A team post at the same instant as the start, or before it, is not a reply.
+      for (const [thread, at] of [
+        ['same-instant', start],
+        ['team-first', new Date(start.getTime() - 3_600_000)],
+      ] as const) {
+        await tx.insert(schema.activityEvents).values([
+          {
+            identityId: member.id,
+            connectionId: connection,
+            externalId: `root-${thread}`,
+            type: 'issue',
+            occurredAt: start,
+            threadRef: thread,
+          },
+          {
+            identityId: team.id,
+            connectionId: connection,
+            externalId: `team-${thread}`,
+            type: 'comment',
+            occurredAt: at,
+            threadRef: thread,
+          },
+        ]);
+      }
     });
     const result = await getDigest(runtime(ws), { sections: ['kpis'] }, now);
     expect(result.kpis?.median_first_reply).toEqual({
       seconds: 2,
       previous_seconds: null,
-      known_threads: 3,
+      known_threads: 5,
       answered_threads: 2,
+    });
+  });
+  it.each(['current', 'previous'] as const)(
+    'keeps first replies within each %s thread and its own period',
+    async (period) => {
+      const periods = digestPeriods('week', now);
+      const bounds = period === 'current' ? periods.period : periods.previous;
+      const lo = new Date(bounds.start).getTime();
+      const hi = new Date(bounds.end).getTime();
+      const cases = [
+        { name: 'no reply', posts: [], seconds: null },
+        { name: 'earlier and simultaneous only', posts: [-1, 0, 0], seconds: null },
+        { name: 'later after ties', posts: [-1, 0, 0, 2, 2, 9], seconds: 2 },
+        { name: 'at period end', posts: [(hi - lo) / 1000], seconds: null },
+        { name: 'after period end', posts: [(hi - lo) / 1000 + 1], seconds: null },
+        {
+          name: 'just before period end',
+          posts: [(hi - lo) / 1000 - 1],
+          seconds: (hi - lo) / 1000 - 1,
+        },
+        { name: 'other connection', posts: [1], otherConnection: true, seconds: null },
+        { name: 'unknown thread', posts: [1], nullThread: true, seconds: null },
+        { name: 'team only', posts: [1, 2], teamOnly: true, seconds: null },
+      ];
+      for (const c of cases) {
+        const ws = await seedWorkspace(t.system);
+        await t.db.tenant(ws, async (tx) => {
+          const connection = await seedConnection(tx);
+          const member = await seedIdentity(tx, connection);
+          const teamConnection = c.otherConnection ? await seedConnection(tx) : connection;
+          const team = await seedIdentity(tx, teamConnection);
+          await tagMember(tx, { memberId: team.memberId, tag: 'team' });
+          const threadRef = c.nullThread ? null : 'thread';
+          if (!c.teamOnly) {
+            // Repeated community activity must still produce exactly one start.
+            await tx.insert(schema.activityEvents).values(
+              [0, 0, 3].map((offset, n) => ({
+                connectionId: connection,
+                identityId: member.id,
+                externalId: `start-${n}`,
+                type: 'comment',
+                occurredAt: new Date(lo + offset * 1000),
+                threadRef,
+              })),
+            );
+          }
+          for (const [n, offset] of c.posts.entries()) {
+            await tx.insert(schema.activityEvents).values({
+              connectionId: teamConnection,
+              identityId: team.id,
+              externalId: `team-${n}`,
+              type: 'comment',
+              occurredAt: new Date(lo + offset * 1000),
+              threadRef,
+            });
+          }
+          const actual = await tx.execute(await digestKpiSql(tx, periods));
+          expect(
+            actual.rows.find((row) => row.period === period),
+            c.name,
+          ).toMatchObject({
+            known: c.nullThread || c.teamOnly ? null : 1,
+            answered: c.nullThread || c.teamOnly ? null : c.seconds === null ? 0 : 1,
+            seconds: c.seconds,
+          });
+        });
+      }
+    },
+  );
+
+  it('bounds first-reply work for a long thread under RLS', async () => {
+    const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
+    const ws = await seedWorkspace(t.system);
+    const periods = digestPeriods('week', now);
+    await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx);
+      const member = await seedIdentity(tx, connection);
+      const team = await seedIdentity(tx, connection);
+      await tagMember(tx, { memberId: team.memberId, tag: 'team' });
+      await tx.insert(schema.activityEvents).values({
+        connectionId: connection,
+        identityId: member.id,
+        externalId: 'start',
+        type: 'issue',
+        occurredAt: new Date(periods.period.start),
+        threadRef: 'long',
+      });
+      await tx.execute(sql`insert into activity_events(connection_id, identity_id, external_id, type, occurred_at, thread_ref)
+        select ${connection}::uuid, ${team.id}::uuid, 'reply-' || n, 'comment',
+          ${periods.period.start}::timestamptz + n * interval '1 second', 'long'
+        from generate_series(1, ${benchmark ? 20000 : 200}::int) n`);
+    });
+    await t.superuser.query('analyze');
+    await t.db.tenant(ws, async (tx) => {
+      const statement = await digestKpiSql(tx, periods);
+      const actual = await tx.execute(statement);
+      expect(actual.rows.find((row) => row.period === 'current')).toMatchObject({
+        known: 1,
+        answered: 1,
+        seconds: 1,
+      });
+      if (benchmark) {
+        const explained = await tx.execute<{ 'QUERY PLAN': { 'Execution Time': number }[] }>(
+          sql`explain(analyze,buffers,format json) ${statement}`,
+        );
+        expect(
+          required(required(explained.rows[0])['QUERY PLAN'][0])['Execution Time'],
+        ).toBeLessThan(5000);
+      }
     });
   });
   it.each([['needs_you'], ['kpis'], ['needs_you', 'kpis']] as const)(
