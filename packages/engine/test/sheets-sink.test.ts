@@ -473,7 +473,10 @@ describe.skipIf(databaseUrl() === null)('google-sheets sink verification', () =>
         now: () => new Date(now.getTime() + 120_000),
       } as SinkRuntime;
       expect(await deliverSink(t.db, ws, id, retried)).toMatchObject({ status: 'sent' });
-      expect(sheet.asked.filter((call) => call.method === 'POST')).toHaveLength(1);
+      expect(sheet.asked.filter((call) => call.method === 'POST').map((call) => call.url)).toEqual([
+        expect.stringMatching(/:getByDataFilter$/),
+        expect.stringMatching(/:append$/),
+      ]);
     } finally {
       clock.mockRestore();
     }
@@ -499,6 +502,73 @@ describe.skipIf(databaseUrl() === null)('google-sheets sink verification', () =>
     );
     expect(row).toMatchObject({ verifiedAt, lastError: null });
   });
+
+  it.each(['redact', 'merge'] as const)(
+    'keeps %s recoverable until the ID column is restored and then clears only its own row',
+    async (action) => {
+      const { ws, connector, members } = await setup();
+      const header = sheetHeader(sinkMappingById('google-sheets'));
+      const survivor = randomUUID();
+      const delivery = await t.db.tenant(ws, async (tx) => {
+        await tx
+          .update(schema.sinks)
+          .set({ enabled: true, verifiedAt: new Date() })
+          .where(eq(schema.sinks.id, members.id));
+        await tx.insert(schema.members).values({ id: survivor });
+        const [member] = await tx
+          .insert(schema.members)
+          .values(action === 'merge' ? { status: 'tombstone', mergedInto: survivor } : {})
+          .returning();
+        const [row] = await tx
+          .insert(schema.sinkDeliveries)
+          .values({
+            sinkId: members.id,
+            eventId: randomUUID(),
+            memberId: member?.id,
+            action,
+          })
+          .returning();
+        return row;
+      });
+      if (!delivery?.memberId) throw new Error('missing test member');
+      const row = header.map((field) => (field === 'member_id' ? delivery.memberId : 'target'));
+      const other = header.map((field) => (field === 'member_id' ? survivor : 'untouched'));
+      const sheet = fakeSheets({ ocmgr_members: [header, row, other] });
+      const grid = sheet.tabs.ocmgr_members;
+      if (!grid) throw new Error('missing tab');
+      for (const [i, r] of grid.entries()) r.unshift(i ? 'manual' : 'Notes');
+      const runtime = {
+        connectorFor: connector,
+        invoke: sheet.runtime.invoke,
+      } as unknown as SinkRuntime;
+      expect(await deliverSink(t.db, ws, delivery.id, runtime)).toMatchObject(
+        action === 'redact'
+          ? { status: 'retry_after', seconds: 3600, sweepWakes: true }
+          : { status: 'retry_after', seconds: 60 },
+      );
+      const [held] = await t.db.tenant(ws, (tx) =>
+        tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, delivery.id)),
+      );
+      expect(held).toMatchObject({
+        status: 'pending',
+        attempts: action === 'redact' ? 0 : 1,
+        leasedUntil: null,
+        lastError: expect.stringContaining('header changed'),
+      });
+      for (const r of grid) r.shift();
+      expect(grid).toEqual([header, row, other]);
+      expect(
+        await deliverSink(t.db, ws, delivery.id, {
+          ...runtime,
+          now: () => new Date(Date.now() + 3_700_000),
+        }),
+      ).toMatchObject({ status: 'sent' });
+      expect(grid[1]?.[header.indexOf('email')]).toBe('');
+      if (action === 'redact') expect(grid[1]?.[header.indexOf('redacted')]).toBe(true);
+      else expect(grid[1]?.[header.indexOf('merged_into')]).toBe(survivor);
+      expect(grid[2]).toEqual(other);
+    },
+  );
 
   it('keeps the attempts of a paced delivery, and lets an erasure past a backfill', async () => {
     const { ws, connector, members } = await setup();

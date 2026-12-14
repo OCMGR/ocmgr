@@ -71,7 +71,8 @@ export function fakeSheets(
         store: {},
       };
     }
-    expect(url === `/${SPREADSHEET}` || url.startsWith(`/${SPREADSHEET}/`)).toBe(true);
+    const snapshot = url === `/${SPREADSHEET}:getByDataFilter`;
+    expect(snapshot || url === `/${SPREADSHEET}` || url.startsWith(`/${SPREADSHEET}/`)).toBe(true);
     if (options.unreachable) return { ok: false as const, error: 'http' as const, httpStatus: 404 };
     const rest = url.slice(SPREADSHEET.length + 2);
     const ok = (b: unknown) => ({
@@ -79,12 +80,50 @@ export function fakeSheets(
       result: { status: 200, headers: {}, body: b },
       store: {},
     });
+    const properties = (title: string, grid: unknown[][], sheetId: number) => ({
+      title,
+      sheetId,
+      gridProperties: { rowCount: Math.max(1000, grid.length) },
+    });
     if (url === `/${SPREADSHEET}`)
       return ok({
-        sheets: Object.entries(tabs).map(([title, grid]) => ({
-          properties: { title, gridProperties: { rowCount: Math.max(1000, grid.length) } },
+        sheets: Object.entries(tabs).map(([title, grid], sheetId) => ({
+          properties: properties(title, grid, sheetId),
         })),
       });
+    if (snapshot) {
+      expect(p.method).toBe('POST');
+      expect(query.fields).toContain('userEnteredValue');
+      const { dataFilters } = body as {
+        dataFilters: {
+          gridRange: {
+            sheetId: number;
+            startColumnIndex: number;
+            endColumnIndex: number;
+            endRowIndex: number;
+          };
+        }[];
+      };
+      const sheetId = dataFilters[0]?.gridRange.sheetId ?? -1;
+      const entry = Object.entries(tabs)[sheetId];
+      if (!entry) throw new Error('unknown sheet');
+      const [title, grid] = entry;
+      const data = dataFilters.map(({ gridRange: r }) => {
+        expect(r.sheetId).toBe(sheetId);
+        const rowData = grid.slice(0, r.endRowIndex).map((row) => ({
+          values: row.slice(r.startColumnIndex, r.endColumnIndex).map((value) =>
+            value === undefined || value === ''
+              ? {}
+              : {
+                  userEnteredValue:
+                    typeof value === 'string' ? { stringValue: value } : { numberValue: value },
+                },
+          ),
+        }));
+        return { ...(r.startColumnIndex ? { startColumn: r.startColumnIndex } : {}), rowData };
+      });
+      return ok({ sheets: [{ properties: properties(title, grid, sheetId), data }] });
+    }
     if (rest === 'values:batchUpdate') {
       const { data, valueInputOption } = body as {
         valueInputOption: string;

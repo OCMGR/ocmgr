@@ -30,9 +30,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type PieceMapping, pieceMapping } from '../src/catalogue.js';
 import { type PieceConfig, pieceConfigSchema } from '../src/connector.js';
 import { invokePiece } from '../src/invoke.js';
+import { sheetHeader } from '../src/sheets.js';
 import { sinkPropertyProblems } from '../src/sink-grant.js';
 import { validateWarehouseSinkConfig, warehouseSinkProps } from '../src/sink-props.js';
 import { invokeSinkAction, sinkReason } from '../src/sinks.js';
+import { fakeSheets } from './sheets-fake.js';
 
 /** A sink mapping whose "CRM" is the fixture piece's `env` action. */
 const mapping = parseSinkMapping(
@@ -390,6 +392,14 @@ describe('what each action shape sends', () => {
   } as unknown as ConnectorContext<PieceConfig>;
 
   const recorded = async (sink: SinkMapping, action: SinkAction) => {
+    const sheet =
+      sinkTransport(action) === 'sheet'
+        ? fakeSheets({
+            [sink.subject === 'organisation' ? 'ocmgr_organisations' : 'ocmgr_members']: [
+              sheetHeader(sink),
+            ],
+          })
+        : undefined;
     let seen: { name?: string; auth?: unknown; propsValue?: Record<string, unknown> } = {};
     await invokeSinkAction(ctx, {
       sink,
@@ -429,29 +439,7 @@ describe('what each action shape sends', () => {
       runtime: {
         invoke: async (_m: unknown, invocation: never) => {
           seen = invocation;
-          if (
-            seen.propsValue?.queryParams &&
-            (seen.propsValue.queryParams as Record<string, unknown>).fields ===
-              'sheets(properties(title,gridProperties(rowCount)))'
-          )
-            return {
-              ok: true,
-              result: {
-                status: 200,
-                body: {
-                  sheets: [
-                    { properties: { title: 'ocmgr_members', gridProperties: { rowCount: 1000 } } },
-                    {
-                      properties: {
-                        title: 'ocmgr_organisations',
-                        gridProperties: { rowCount: 1000 },
-                      },
-                    },
-                  ],
-                },
-              },
-              store: {},
-            };
+          if (sheet) return sheet.runtime.invoke(_m, invocation);
           return { ok: true, result: { status: 200, body: {} }, store: {} };
         },
       } as never,

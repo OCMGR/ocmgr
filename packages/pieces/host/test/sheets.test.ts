@@ -259,6 +259,142 @@ describe('google-sheets sink', () => {
     expect(after[header.indexOf('name')]).toBe('old name');
   });
 
+  describe.each([
+    { mapping: members, tab: 'ocmgr_members', ops: ['upsert', 'redact', 'merge'] as const },
+    { mapping: organisations, tab: 'ocmgr_organisations', ops: ['upsert', 'dissolve'] as const },
+  ])('$tab after verification', ({ mapping, tab, ops }) => {
+    const header = sheetHeader(mapping);
+    const row = (id: string) =>
+      header.map((field) => (field === header[0] ? id : `${id}-${field}`));
+    async function verified() {
+      const sheet = fakeSheets({ [tab]: [header, row('target'), row('other')] });
+      expect(await check(sheet, 'key_property_check', mapping)).toMatchObject({ status: 'ok' });
+      const grid = sheet.tabs[tab];
+      if (!grid) throw new Error('missing tab');
+      return { sheet, grid };
+    }
+    const send = (sheet: ReturnType<typeof fakeSheets>, op: (typeof ops)[number]) =>
+      run(
+        sheet,
+        op,
+        {
+          key: 'target',
+          survivor: 'other',
+          fields:
+            op === 'dissolve'
+              ? { members: 0, dissolved: true }
+              : op === 'redact'
+                ? { name: null, email: null, redacted: true }
+                : { name: 'Updated' },
+        },
+        mapping,
+      );
+    for (const op of ops) {
+      it(`refuses ${op} after column A moves, even when the key appears absent`, async () => {
+        const { sheet, grid } = await verified();
+        for (const [i, r] of grid.entries()) r.unshift(i ? 'manual note' : 'Notes');
+        const before = structuredClone(grid);
+        expect(await send(sheet, op)).toMatchObject({
+          status: 'skipped',
+          code: 409,
+          repairable: true,
+        });
+        expect(grid).toEqual(before);
+      });
+      it(`retries ${op} after a sort and targets only the right row on retry`, async () => {
+        const { sheet, grid } = await verified();
+        const invoke = sheet.runtime.invoke;
+        sheet.runtime.invoke = async (...args) => {
+          const result = await invoke(...args);
+          if (sheet.asked.at(-1)?.query.majorDimension === 'COLUMNS') {
+            grid.splice(1, 2, row('other'), row('target'));
+            sheet.runtime.invoke = invoke;
+          }
+          return result;
+        };
+        expect(await send(sheet, op)).toMatchObject({ status: 'retry' });
+        expect(grid).toEqual([header, row('other'), row('target')]);
+        expect(await send(sheet, op)).toMatchObject({ status: 'ok', farId: '3' });
+        expect(grid[1]).toEqual(row('other'));
+        const [field, value] =
+          op === 'dissolve'
+            ? (['dissolved', true] as const)
+            : op === 'merge'
+              ? (['merged_into', 'other'] as const)
+              : op === 'redact'
+                ? (['email', ''] as const)
+                : (['name', 'Updated'] as const);
+        expect(grid[2]?.[header.indexOf(field)]).toBe(value);
+      });
+    }
+    it('protects manual notes inserted in the mapped columns', async () => {
+      const { sheet, grid } = await verified();
+      for (const [i, r] of grid.entries())
+        r.splice(header.indexOf('name'), 0, i ? 'manual note' : 'Notes');
+      const before = structuredClone(grid);
+      expect(await send(sheet, 'upsert')).toMatchObject({ status: 'skipped', code: 409 });
+      expect(grid).toEqual(before);
+    });
+    it('does not append a second copy when a key appears during lookup', async () => {
+      const { sheet, grid } = await verified();
+      grid.splice(1, 1);
+      const invoke = sheet.runtime.invoke;
+      sheet.runtime.invoke = async (...args) => {
+        const result = await invoke(...args);
+        if (sheet.asked.at(-1)?.query.majorDimension === 'COLUMNS') grid.push(row('target'));
+        return result;
+      };
+      expect(await send(sheet, 'upsert')).toMatchObject({ status: 'retry' });
+      expect(grid).toEqual([header, row('other'), row('target')]);
+    });
+  });
+
+  it('refuses a malformed response instead of creating a header over existing data', async () => {
+    const sheet = fakeSheets({ ocmgr_members: [HEADER] });
+    const invoke = sheet.runtime.invoke;
+    sheet.runtime.invoke = async (...args) => {
+      const result = await invoke(...args);
+      if (result.ok) result.result.body = {};
+      return result;
+    };
+    expect(await check(sheet, 'key_property_create')).toMatchObject({ status: 'retry' });
+    expect(sheet.asked.map((r) => r.method)).toEqual(['GET']);
+  });
+
+  it('keeps cleanup repairable when the tab disappears after the last read', async () => {
+    const sheet = fakeSheets({ ocmgr_members: [HEADER, ['target', 'Ada']] });
+    const invoke = sheet.runtime.invoke;
+    sheet.runtime.invoke = async (...args) => {
+      if (sheet.asked.at(-1)?.url.endsWith(':getByDataFilter'))
+        return { ok: false, error: 'http', httpStatus: 400 };
+      return invoke(...args);
+    };
+    expect(
+      await run(sheet, 'redact', { key: 'target', fields: { name: null, redacted: true } }),
+    ).toMatchObject({
+      status: 'skipped',
+      code: 400,
+      repairable: true,
+    });
+    expect(sheet.tabs.ocmgr_members).toEqual([HEADER, ['target', 'Ada']]);
+  });
+
+  it('checks every duplicate before erasing and refuses a new copy at the end', async () => {
+    const row = ['target', 'Ada'];
+    const sheet = fakeSheets({ ocmgr_members: [HEADER, row, [], row] });
+    const invoke = sheet.runtime.invoke;
+    sheet.runtime.invoke = async (...args) => {
+      const result = await invoke(...args);
+      if (sheet.asked.at(-1)?.query.majorDimension === 'COLUMNS')
+        sheet.tabs.ocmgr_members?.push([...row]);
+      return result;
+    };
+    expect(
+      await run(sheet, 'redact', { key: 'target', fields: { name: null, redacted: true } }),
+    ).toMatchObject({ status: 'retry' });
+    expect(sheet.tabs.ocmgr_members).toEqual([HEADER, row, [], row, row]);
+  });
+
   it('paces under the per-minute quota without calling the piece', async () => {
     let clock = 0;
     const pacer = new SheetsPacer(50, () => clock);
@@ -279,15 +415,15 @@ describe('google-sheets sink', () => {
       );
     const ok = outcomes.filter((o) => o.status === 'ok');
     const waited = outcomes.filter((o) => o.status === 'retry');
-    // Three requests per upsert fit thirteen into the forty-request allowance.
-    expect(ok).toHaveLength(13);
-    expect(waited).toHaveLength(27);
+    // Four requests per upsert fit ten into the forty-request allowance.
+    expect(ok).toHaveLength(10);
+    expect(waited).toHaveLength(30);
     expect(
       waited.every(
         (o) => o.status === 'retry' && o.paced === true && o.seconds > 0 && o.seconds <= 60,
       ),
     ).toBe(true);
-    expect(sheet.asked).toHaveLength(39);
+    expect(sheet.asked).toHaveLength(40);
     // An erasure waiting behind a backfill still goes, inside the same minute.
     const erasure = await invokeSheetAction(pacedCtx, {
       sink: members,
@@ -299,7 +435,7 @@ describe('google-sheets sink', () => {
       pacer,
     });
     expect(erasure.status).toBe('ok');
-    expect(sheet.asked).toHaveLength(42);
+    expect(sheet.asked).toHaveLength(44);
     clock = 60_000;
     expect(
       (
@@ -366,7 +502,9 @@ describe('google-sheets sink', () => {
       await run(sheet, 'redact', { key: 'target', fields: { name: '', redacted: true } }),
     ).toMatchObject({ status: 'skipped', code: 413 });
     expect(sheet.asked).toHaveLength(1);
-    expect(sheet.asked[0]?.query.fields).toBe('sheets(properties(title,gridProperties(rowCount)))');
+    expect(sheet.asked[0]?.query.fields).toBe(
+      'sheets(properties(sheetId,title,gridProperties(rowCount)))',
+    );
     expect(sheet.tabs.ocmgr_members).toEqual(rows);
   });
 
