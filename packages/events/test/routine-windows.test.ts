@@ -5,7 +5,7 @@ import { databaseUrl, freshDatabase, type TestDatabase } from '../../db/test/har
 import { recordEvent } from '../src/log.js';
 import type { TenantRunner } from '../src/publish.js';
 import { deliverRoutine, scanRoutineEvents, sweepRoutines } from '../src/routine-delivery.js';
-import { createRoutine, updateRoutine } from '../src/routine-store.js';
+import { createRoutine, routineDestination, updateRoutine } from '../src/routine-store.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 
 const actor = { type: 'user' as const };
@@ -152,6 +152,47 @@ describe.skipIf(databaseUrl() === null)('routine delivery windows', () => {
     expect(send).toHaveBeenCalledTimes(31);
     await deliverRoutine(run, id, { now: new Date(+now + hour), fetch: send });
     expect(send).toHaveBeenCalledTimes(31);
+  });
+
+  it('counts consecutive failures in attempt order and clears them after a successful retry', async () => {
+    const { run, destination } = await setup();
+    const read = () => run((tx) => routineDestination(tx, destination.id));
+    const now = Date.now();
+    const attempt = (status: 'success' | 'failed' | 'pending', second: number) => ({
+      id: `rd_${randomUUID()}`,
+      destinationId: destination.id,
+      eventId: `test_${randomUUID()}`,
+      status,
+      attempts: 1,
+      createdAt: new Date(now + second * 1000),
+      lastAttemptAt: new Date(now + second * 1000),
+      finishedAt: status === 'pending' ? null : new Date(now + second * 1000),
+      errorCode: status === 'success' ? null : 'http_503',
+    });
+    await run((tx) =>
+      tx
+        .insert(d)
+        .values([
+          attempt('failed', 1),
+          attempt('success', 2),
+          attempt('failed', 3),
+          attempt('pending', 4),
+        ]),
+    );
+    expect(await read()).toMatchObject({ recentFailures: 2, lastAttemptStatus: 'failed' });
+    await run((tx) =>
+      tx.insert(d).values([
+        { ...attempt('success', 5), attempts: 2, createdAt: new Date(now) },
+        { ...attempt('pending', 6), status: 'sending', errorCode: null },
+        { ...attempt('pending', 7), status: 'skipped', errorCode: 'filtered' },
+      ]),
+    );
+    expect(await read()).toMatchObject({
+      status: 'active',
+      recentFailures: 0,
+      lastAttemptStatus: 'success',
+      failureReason: null,
+    });
   });
 
   it('counts repeated HTTP attempts separately', async () => {

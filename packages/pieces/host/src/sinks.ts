@@ -113,6 +113,8 @@ export type SinkOutcome =
       reason: string;
       code: number;
       repairable?: true;
+      /** An explicit HubSpot HTTP 400 validation refusal, never an ambiguous batch result. */
+      hubspotValidationError?: true;
       /** Adapter proof that this atomic statement failed without a write. */
       rolledBack?: true;
       snowflake?: SnowflakeDiagnostic;
@@ -608,6 +610,11 @@ async function runSinkAction(
             ...diagnostic,
             failureClass: pieceFailureClass(err),
             code: err.status,
+            ...(input.sink.id === 'hubspot' &&
+            err.status === 400 &&
+            err.vendorCodes.includes('VALIDATION_ERROR')
+              ? { hubspotValidationError: true as const }
+              : {}),
             reason:
               diagnosticReason ??
               sinkReason(
@@ -676,7 +683,16 @@ async function runSinkAction(
         status === 429 ? readRetryAfterSeconds(record(result.headers)) : SINK_DEFAULT_RETRY_SECONDS,
     };
   }
-  return { status: 'skipped', code: status, reason: sinkReason(status, result.body) };
+  return {
+    status: 'skipped',
+    code: status,
+    reason: sinkReason(status, result.body),
+    ...(input.sink.id === 'hubspot' &&
+    status === 400 &&
+    safeVendorCodes(result.body).includes('VALIDATION_ERROR')
+      ? { hubspotValidationError: true as const }
+      : {}),
+  };
 }
 
 /**

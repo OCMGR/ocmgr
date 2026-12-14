@@ -721,7 +721,17 @@ export function RuleRow({
   const failed = counts?.failed ?? rule.deliveries.failed;
   const held = counts?.held ?? 0;
   const reasons = stats?.byReason.filter((r) => r.status === 'skipped') ?? [];
-  const reason = reasons[0]?.reason ?? rule.lastFailure?.reason;
+  // A historical not_in_channel must not offer to join again after Slack
+  // accepted a newer message. The skipped count still opens the history.
+  const recovered =
+    !!stats?.lastDeliveredAt &&
+    !!rule.lastFailure &&
+    Date.parse(stats.lastDeliveredAt) > Date.parse(rule.lastFailure.at);
+  // byReason groups the whole window by frequency. Only the latest failure
+  // can tell us which fix to offer when a different error follows a recovery.
+  const reason = recovered ? undefined : (rule.lastFailure?.reason ?? reasons[0]?.reason);
+  const reasonCode = reason?.split(':')[0];
+  const bucket = reasons.find((entry) => entry.reason === reasonCode);
   const draft =
     rule.state === 'draft' ||
     (!rule.enabled && Object.values(rule.deliveries).every((n) => n === 0));
@@ -731,7 +741,7 @@ export function RuleRow({
     <div
       className={cx(
         'routing-phone-row routing-slack-grid min-h-row items-center border-b border-rule py-2',
-        skipped > 0 && 'max-md:bg-accent-wash',
+        skipped > 0 && !recovered && 'max-md:bg-accent-wash',
       )}
     >
       <div className="w-11 shrink-0">
@@ -841,12 +851,17 @@ export function RuleRow({
             · {grouped(sent)} {stats ? `in ${stats.windowDays} days` : 'all time'}
           </p>
         )}
-        {phone && (skipped > 0 || failed > 0 || blocked) && (
+        {phone && recovered && skipped > 0 && (
+          <button type="button" onClick={onSkipped} className="pt-2 text-fine text-muted underline">
+            {grouped(skipped)} skipped
+          </button>
+        )}
+        {phone && (blocked || (!recovered && (skipped > 0 || failed > 0))) && (
           <div className="flex items-start justify-between gap-2 pt-2 text-fine">
             <span className="text-danger">
-              {skipped > 0
+              {!recovered && skipped > 0
                 ? `${grouped(skipped)} skipped`
-                : failed > 0
+                : !recovered && failed > 0
                   ? `${grouped(failed)} failed`
                   : 'Needs Slack permission'}
               {reason ? ` · ${plainFailure(reason).text}` : ''}
@@ -874,7 +889,11 @@ export function RuleRow({
               docsHref={docsUrl('routing', 'see-what-it-delivered')}
             >
               <span className="font-mono">
-                skipped: {reason.split(':')[0]} ({reasons[0]?.count ?? skipped})
+                {bucket
+                  ? `skipped: ${bucket.reason} (${bucket.count})`
+                  : !stats && skipped > 0
+                    ? `skipped: ${reasonCode} (${skipped})`
+                    : `Last failure: ${reasonCode}`}
               </span>
             </Tooltip>
             {reason.startsWith('not_in_channel') &&
@@ -885,9 +904,9 @@ export function RuleRow({
                   Let the app join {destinationLabel(rule)} →
                 </button>
               )}
-            {reasons.length > 1 && (
+            {reasons.length > (bucket ? 1 : 0) && (
               <button type="button" onClick={onSkipped} className="text-accent-text">
-                +{reasons.length - 1} more
+                +{reasons.length - (bucket ? 1 : 0)} more
               </button>
             )}
           </div>

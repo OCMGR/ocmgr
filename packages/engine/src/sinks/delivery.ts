@@ -18,6 +18,7 @@ import {
   SharedWarehouseTableError,
   SINK_CANCEL_GRACE_MS,
   SINK_TIMEOUT_MS,
+  type SinkInvocation,
   type SinkOutcome,
   type SinkSubjectKind,
   snowflakeFailureReason,
@@ -50,7 +51,11 @@ import { executeBigQueryTable } from './bigquery-jobs.js';
 import { coalesceSinkUpserts } from './coalesce.js';
 import { organisationSinkSelects, sharedTableSubjects, sinkSelects } from './configuration.js';
 import { possibleSinkCopy } from './copy-evidence.js';
-import { hubspotConflictMessage, hubspotConflictReason } from './hubspot-conflict.js';
+import {
+  hubspotConflictMessage,
+  hubspotConflictReason,
+  verifiedHubspotSurvivorId,
+} from './hubspot-conflict.js';
 import { lastSentOrganisationWasPersonal } from './organisation-history.js';
 import {
   actionFor,
@@ -59,6 +64,7 @@ import {
   loadSink,
   pieceContext,
   publicSinkFields,
+  recordSinkAudit,
   type SinkRuntime,
   sinkAuditRow,
   sinkProperties,
@@ -1079,7 +1085,9 @@ export async function deliverSink(
       ...('recoverHead' in claim && claim.recoverHead ? { recoverHead: claim.recoverHead } : {}),
       ...('sweepWakes' in claim ? { sweepWakes: true as const } : {}),
     };
-  const { row, loaded, action, properties, previous, subject, personalDissolve } = claim;
+  const { row, loaded, action, previous, subject, personalDissolve } = claim;
+  let { properties } = claim;
+  let preservedHubspotEmail = false;
   const snowflake = loaded.mapping.sink.piece === '@activepieces/piece-snowflake';
 
   let outcome: SinkOutcome;
@@ -1120,53 +1128,103 @@ export async function deliverSink(
     };
     // Before dispatch: tests hold the vendor call at this point.
     options.onProperties?.(properties);
-    outcome = await invokeSinkWithRefresh(
-      ctx,
-      {
-        sink: loaded.mapping,
-        piece: loaded.piece,
-        action,
-        delivery: {
-          id: row.id,
-          sinkId: row.sinkId,
-          sequence: row.sequence,
-          claim: { attempt: row.attempts + 1, until: row.leasedUntil.toISOString() },
-          createdAt: iso(row.createdAt),
-          requestProtocol: row.requestProtocol,
-        },
-        tokens: {
-          key: subject.id,
-          fields: properties,
-          // A merge's survivor is on the payload; the loser is the delivery's own
-          // member. `{survivor}` is undefined for every other action, and a
-          // mapping that names it there is refused at load.
-          ...(row.action === 'merge' ? { survivor: await survivorOf(db, workspaceId, row) } : {}),
-        },
-        runtime: {
-          ...runtime,
-          analyticsAttempt: claim.analyticsAttempt,
-          warehouseExecute: (table, ids, run) =>
-            executeBigQueryTable(
-              db,
-              workspaceId,
-              loaded.connection.id,
-              table,
-              ids,
-              async (id) => {
-                if (id === loaded.connection.id) return ctx.credentials;
-                return await db.tenant(workspaceId, (tx) => readCredentials(tx, id));
-              },
-              run,
-            ),
-        },
+    const invocation: SinkInvocation = {
+      sink: loaded.mapping,
+      piece: loaded.piece,
+      action,
+      delivery: {
+        id: row.id,
+        sinkId: row.sinkId,
+        sequence: row.sequence,
+        claim: { attempt: row.attempts + 1, until: row.leasedUntil.toISOString() },
+        createdAt: iso(row.createdAt),
+        requestProtocol: row.requestProtocol,
       },
-      (rejectedCredentials) =>
+      tokens: {
+        key: subject.id,
+        fields: properties,
+        // A merge's survivor is on the payload; the loser is the delivery's own
+        // member. `{survivor}` is undefined for every other action, and a
+        // mapping that names it there is refused at load.
+        ...(row.action === 'merge' ? { survivor: await survivorOf(db, workspaceId, row) } : {}),
+      },
+      runtime: {
+        ...runtime,
+        analyticsAttempt: claim.analyticsAttempt,
+        warehouseExecute: (table, ids, run) =>
+          executeBigQueryTable(
+            db,
+            workspaceId,
+            loaded.connection.id,
+            table,
+            ids,
+            async (id) => {
+              if (id === loaded.connection.id) return ctx.credentials;
+              return await db.tenant(workspaceId, (tx) => readCredentials(tx, id));
+            },
+            run,
+          ),
+      },
+    };
+    const send = (input: SinkInvocation) =>
+      invokeSinkWithRefresh(ctx, input, (rejectedCredentials) =>
         pieceContext(db, workspaceId, loaded, runtime, now, {
           requireVerified: row.action !== 'redact' && row.action !== 'dissolve',
           rejectedCredentials,
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         }),
-    );
+      );
+    outcome = await send(invocation);
+    if (
+      outcome.status === 'skipped' &&
+      outcome.hubspotValidationError &&
+      row.action === 'upsert' &&
+      loaded.mapping.id === 'hubspot' &&
+      typeof properties.email === 'string' &&
+      properties.email.trim()
+    ) {
+      // A failed probe leaves the original sanitized refusal intact. The retry
+      // uses the same custom key, claim, deadline, and settlement as the first call.
+      const survivorId = await verifiedHubspotSurvivorId(db, workspaceId, {
+        ctx,
+        loaded,
+        runtime,
+        memberId: subject.id,
+        email: properties.email,
+        properties,
+        previous,
+        test: options.test === true,
+        ownsClaim: ownsSinkAttempt(row),
+      }).catch(() => undefined);
+      if (survivorId) {
+        properties = { ...properties };
+        delete properties.email;
+        options.onProperties?.(properties);
+        // Update only. A deletion or key removal during the reads must never
+        // turn this partial write into creation of a second contact.
+        outcome = await send({
+          ...invocation,
+          action: {
+            ...action,
+            path: '/crm/v3/objects/contacts/batch/update',
+            ok_status: [200, 207],
+          },
+          tokens: { ...invocation.tokens, fields: properties },
+        });
+        if (outcome.status === 'ok') {
+          if (outcome.farId !== survivorId) {
+            outcome = {
+              status: 'skipped',
+              code: 422,
+              reason:
+                'HubSpot did not confirm the expected survivor ID. Review the contact before resending.',
+            };
+          } else {
+            preservedHubspotEmail = true;
+          }
+        }
+      }
+    }
   } catch (error) {
     if (error instanceof SinkNotVerifiedError) {
       // Credentials changed after claiming but before any vendor call. Refund
@@ -1489,6 +1547,20 @@ export async function deliverSink(
         (now().getTime() - new Date(claim.recordedAt).getTime()) / 1000,
         { sink_kind: loaded.sink.kind },
       );
+    if (preservedHubspotEmail) {
+      await recordSinkAudit(
+        db,
+        workspaceId,
+        {
+          action: 'sink.hubspot_email_preserved',
+          actor: runtime.actor ?? { type: 'system' },
+          subjects: { sinkId: row.sinkId, deliveryId },
+          after: { omitted: ['email'], reason: 'held by merged HubSpot contact' },
+          now: now(),
+        },
+        runtime.log,
+      );
+    }
     runtime.log?.('sink: delivered', {
       delivery_id: deliveryId,
       sink_id: row.sinkId,

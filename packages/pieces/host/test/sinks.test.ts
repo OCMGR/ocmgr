@@ -217,6 +217,22 @@ describe('a sink call runs in the sandbox', () => {
     },
   );
 
+  it('recognises a HubSpot validation refusal thrown by the subprocess without storing provider text', async () => {
+    const outcome = await invokeSinkAction(ctx({ apiKey: 'crm-secret' }), {
+      sink: { ...mapping, id: 'hubspot' },
+      piece,
+      action: {
+        ...mapping.sink.actions.upsert,
+        action: 'httpFailure',
+        body: { status: 400, code: 'VALIDATION_ERROR' },
+      },
+      tokens: {},
+      runtime: sandbox as never,
+    });
+    expect(outcome).toMatchObject({ status: 'skipped', code: 400, hubspotValidationError: true });
+    expect(JSON.stringify(outcome)).not.toMatch(/SECRET|crm-secret|ada@example.com/);
+  });
+
   it.each([
     { numErrors: 1, results: [], errors: [{ message: 'ada@example.com' }] },
     { results: [{ id: null }] },
