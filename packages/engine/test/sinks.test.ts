@@ -30,12 +30,15 @@ import {
   databaseUrl,
   expectDbError,
   freshDatabase,
+  seedConnection,
+  seedIdentity,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection, setCredentials, updateConnection } from '../src/connections.js';
 import { type ClassifiedError, classifyError } from '../src/errors.js';
 import { createTag, tagMember, updateTag } from '../src/labels.js';
+import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
 import { addToSegment, createSegment, updateSegment } from '../src/segments.js';
 import { assertConnectionCarriesPiece } from '../src/sinks/configuration.js';
@@ -1840,6 +1843,212 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
     expect(input.properties.ocmgr_member_id).toBe(loser);
     expect(input.properties.ocmgr_merged_into).toBe(member);
   });
+
+  async function mergedContacts(failure?: string) {
+    const { ws, sink } = await fixture({ personalData: true });
+    const { retired, survivor } = await t.db.tenant(ws, async (tx) => {
+      const source = await seedConnection(tx);
+      const retired = (await seedIdentity(tx, source, { activity: 1 })).memberId;
+      const survivor = (await seedIdentity(tx, source, { activity: 5 })).memberId;
+      for (const [memberId, farId] of [
+        [retired, '4207'],
+        [survivor, '4208'],
+      ] as const) {
+        await tx.insert(schema.sinkDeliveries).values({
+          sinkId: sink.id,
+          memberId,
+          farId,
+          eventId: crypto.randomUUID(),
+          status: 'sent',
+          action: 'upsert',
+        });
+      }
+      return { retired, survivor };
+    });
+    const merge = await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, {
+        memberId: retired,
+        otherMemberId: survivor,
+        actor: { type: 'user' },
+        reason: 'same account',
+      }),
+    );
+    expect(merge.memberId).toBe(survivor);
+    await t.db.tenant(ws, (tx) =>
+      tx
+        .update(schema.memberProfiles)
+        .set({
+          attrs: {
+            name: 'Maple',
+            title: 'Editor',
+            email: ['maple@example.test', 'larch@example.test'],
+          },
+        })
+        .where(eq(schema.memberProfiles.memberId, survivor)),
+    );
+    const contact = (id: string, member: string, email: string, marker: string | null) => ({
+      id,
+      archived: false,
+      updatedAt: '2026-12-01T12:00:00Z',
+      properties: {
+        ocmgr_member_id: member,
+        ocmgr_merged_into: marker,
+        email,
+        address: 'CRM only',
+      },
+    });
+    const maple = contact('4207', retired, 'Maple@example.test', survivor);
+    const larch = contact('4208', survivor, 'larch@example.test', null);
+    const refusal = status(400, { category: 'VALIDATION_ERROR', message: 'private@example.test' });
+    const piece = fakePiece((call) => {
+      if (call.method === 'GET') {
+        if (failure === 'read failure') return status(403);
+        const record = [maple, larch].find((c) => call.path === `/crm/v3/objects/contacts/${c.id}`);
+        return record ? status(200, structuredClone(record)) : status(404);
+      }
+      const input = lastInput<{ id: string; properties: Record<string, string> }>([call]);
+      if (failure === 'other validation' || 'email' in input.properties || input.id !== survivor)
+        return refusal;
+      if (call.path !== '/crm/v3/objects/contacts/batch/update') return status(405);
+      if (failure === 'deleted') return status(404);
+      if (failure === 'unexpected result') return ok('9999');
+      Object.assign(larch.properties, input.properties);
+      return ok(larch.id);
+    });
+    return { ws, sink, survivor, maple, larch, piece };
+  }
+
+  it.each([true, false])(
+    'updates a merged HubSpot survivor without moving the retired email (marker sent %s)',
+    async (markerSent) => {
+      const { ws, sink, survivor, maple, larch, piece } = await mergedContacts();
+      if (!markerSent) maple.properties.ocmgr_merged_into = null;
+      const before = structuredClone(maple);
+      const sent = await sendSinkTest(t.db, ws, sink.id, survivor, runtime(piece.invoke));
+      expect(sent).toMatchObject({ status: 'sent', farId: larch.id });
+      expect(piece.calls.map((c) => c.method)).toEqual(['POST', 'GET', 'GET', 'POST']);
+      expect(piece.calls[0]?.path).toBe('/crm/v3/objects/contacts/batch/upsert');
+      expect(piece.calls[3]?.path).toBe('/crm/v3/objects/contacts/batch/update');
+      const first = lastInput<{ properties: Record<string, string> }>(piece.calls.slice(0, 1));
+      expect(first.properties.email).toBe('maple@example.test');
+      const rest = { ...first.properties };
+      delete rest.email;
+      expect(lastInput(piece.calls)).toEqual({
+        id: survivor,
+        idProperty: 'ocmgr_member_id',
+        properties: rest,
+      });
+      expect(sent.properties).toEqual(rest);
+      expect(maple).toEqual(before);
+      expect(larch.properties).toMatchObject({
+        email: 'larch@example.test',
+        address: 'CRM only',
+        ocmgr_name: 'Maple',
+        jobtitle: 'Editor',
+      });
+      const { deliveries } = await t.db.tenant(ws, (tx) =>
+        listSinkDeliveries(tx, { sinkId: sink.id }),
+      );
+      expect(JSON.stringify(deliveries)).not.toContain('@example.test');
+      const audit = await t.db.tenant(ws, (tx) =>
+        tx
+          .select()
+          .from(schema.auditEvents)
+          .where(eq(schema.auditEvents.action, 'sink.hubspot_email_preserved')),
+      );
+      expect(audit).toMatchObject([
+        { subjects: { deliveryId: sent.deliveryId }, after: { omitted: ['email'] } },
+      ]);
+      expect(JSON.stringify(audit)).not.toContain('@example.test');
+    },
+  );
+
+  it.each(['deleted', 'unexpected result'])(
+    'never recreates a missing survivor or accepts an unconfirmed contact (%s)',
+    async (failure) => {
+      const { ws, sink, survivor, piece } = await mergedContacts(failure);
+      const sent = await sendSinkTest(t.db, ws, sink.id, survivor, runtime(piece.invoke));
+      expect(sent.status).toBe('skipped');
+      expect(piece.calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([
+        '/crm/v3/objects/contacts/batch/upsert',
+        '/crm/v3/objects/contacts/batch/update',
+      ]);
+      const audit = await t.db.tenant(ws, (tx) =>
+        listAudit(tx, { action: 'sink.hubspot_email_preserved' }),
+      );
+      expect(audit.events).toHaveLength(0);
+    },
+  );
+
+  it('settles one queued survivor update and never resends a completed delivery', async () => {
+    const { ws, survivor, piece, larch } = await mergedContacts();
+    const [row] = await t.db.tenant(ws, (tx) =>
+      enqueueSinkDeliveries(tx, {
+        eventId: crypto.randomUUID(),
+        topic: 'member.updated',
+        payload: { member_id: survivor, changed: ['email'] },
+      }),
+    );
+    if (!row) throw new Error('missing queued update');
+    const deliver = () => deliverSink(t.db, ws, row.deliveryId, runtime(piece.invoke));
+    expect(await deliver()).toEqual({ status: 'sent', farId: larch.id });
+    expect(await deliver()).toMatchObject({ status: 'noop' });
+    expect(piece.calls.map((c) => c.method)).toEqual(['POST', 'GET', 'GET', 'POST']);
+    expect(larch.properties).toMatchObject({ email: 'larch@example.test', jobtitle: 'Editor' });
+  });
+
+  it.each([
+    'email',
+    'retired key',
+    'missing marker',
+    'survivor key',
+    'marker',
+    'archived',
+    'no receipt',
+    'read failure',
+    'privacy',
+    'erasure',
+    'other validation',
+  ] as const)(
+    'keeps a HubSpot 400 visible without unsafe or repeated writes (%s)',
+    async (changed) => {
+      const { ws, sink, survivor, maple, larch, piece } = await mergedContacts(changed);
+      if (changed === 'email') maple.properties.email = 'different@example.test';
+      if (changed === 'retired key') maple.properties.ocmgr_member_id = crypto.randomUUID();
+      if (changed === 'survivor key') larch.properties.ocmgr_member_id = crypto.randomUUID();
+      if (changed === 'missing marker')
+        Reflect.deleteProperty(maple.properties, 'ocmgr_merged_into');
+      if (changed === 'marker') maple.properties.ocmgr_merged_into = crypto.randomUUID();
+      if (changed === 'archived') maple.archived = true;
+      if (changed === 'no receipt')
+        await t.db.tenant(ws, (tx) =>
+          tx
+            .update(schema.sinkDeliveries)
+            .set({ farId: null })
+            .where(eq(schema.sinkDeliveries.memberId, survivor)),
+        );
+      const invoke: typeof piece.invoke = async (...args) => {
+        const result = await piece.invoke(...args);
+        if (piece.calls.length === 2) {
+          if (changed === 'privacy')
+            await t.db.tenant(ws, (tx) => setEventsIncludePersonalData(tx, false));
+          if (changed === 'erasure')
+            await redactMember(t.db, ws, { memberId: survivor, reason: 'during CRM check' });
+        }
+        return result;
+      };
+      const sent = await sendSinkTest(t.db, ws, sink.id, survivor, runtime(invoke));
+      expect(sent).toMatchObject({
+        status: 'skipped',
+        reason: '400 [VALIDATION_ERROR]: invalid request or property',
+      });
+      const calls = piece.calls.map((call) => call.method);
+      expect(calls.filter((m) => m === 'POST')).toHaveLength(
+        changed === 'other validation' ? 2 : 1,
+      );
+      if (changed === 'no receipt') expect(calls).toEqual(['POST']);
+    },
+  );
 
   it('rechecks eligibility removed after a batched sweep before calling the destination', async () => {
     const { ws, sink, member } = await fixture();

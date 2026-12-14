@@ -129,6 +129,7 @@ export async function recordSinkAudit(
       | 'sink.delivery_requeued'
       | 'sink.erasure_closed'
       | 'sink.erasure_confirmed'
+      | 'sink.hubspot_email_preserved'
       | 'sink.hubspot_conflict_resolved';
     actor: Actor | undefined;
     subjects: Record<string, unknown>;
@@ -163,6 +164,7 @@ export async function sinkAuditRow(
       | 'sink.delivery_requeued'
       | 'sink.erasure_closed'
       | 'sink.erasure_confirmed'
+      | 'sink.hubspot_email_preserved'
       | 'sink.hubspot_conflict_resolved';
     actor: Actor;
     subjects: Record<string, unknown>;

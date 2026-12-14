@@ -1,10 +1,11 @@
 import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
-import { invokeSinkAction, type SinkAction } from '@ocmgr/pieces-host';
+import { invokeSinkAction } from '@ocmgr/pieces-host';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { erasedGuard } from '../erasedGuard.js';
 import { RequestRefusedError } from '../errors.js';
 import { IdempotencyResult, idempotentPost } from '../idempotency.js';
+import { HubspotContact, hubspotContactRead } from './hubspot-conflict.js';
 import {
   loadSink,
   pieceContext,
@@ -47,15 +48,6 @@ export type ResolveHubspotConflictOutput = z.infer<typeof ResolveHubspotConflict
 const refuse = (message: string): never => {
   throw new RequestRefusedError('CONFLICT', message);
 };
-const Contact = z.object({
-  body: z.object({
-    id: z.string(),
-    updatedAt: z.iso.datetime({ offset: true }).max(40),
-    archived: z.boolean(),
-    properties: z.record(z.string(), z.string().nullable()),
-  }),
-});
-
 /** No lookup by email. Both the account's graph lineage and this sink's receipt are required. */
 async function prepare(tx: TenantTx, input: ResolveHubspotConflictInput, runtime: SinkRuntime) {
   await lockWorkspace(tx, 'exclusive', 'sink.hubspot.recover');
@@ -149,19 +141,7 @@ export async function resolveHubspotConflict(
     const ctx = await pieceContext(db, workspaceId, loaded, runtime, now, {
       requireVerified: true,
     });
-    const action: SinkAction = {
-      action: 'custom_api_call',
-      method: 'GET',
-      path: '/crm/v3/objects/contacts/{key}',
-      query: {
-        properties: [
-          'email',
-          loaded.mapping.sink.key_property,
-          loaded.mapping.sink.merge_property,
-        ].join(','),
-      },
-      ok_status: [200],
-    };
+    const action = hubspotContactRead(loaded);
     const read = await invokeSinkAction(ctx, {
       sink: loaded.mapping,
       piece: loaded.piece,
@@ -175,7 +155,7 @@ export async function resolveHubspotConflict(
       return refuse(
         'Could not read the retired HubSpot contact. Retry the preview after checking access.',
       );
-    const parsed = Contact.safeParse(read.response);
+    const parsed = HubspotContact.safeParse(read.response);
     if (!parsed.success)
       return refuse('HubSpot did not return a complete contact version for safe recovery.');
     const contact = parsed.data.body;

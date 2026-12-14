@@ -90,6 +90,7 @@ export const AUDIT_ACTIONS = [
   'sink.delivery_requeued',
   'sink.erasure_closed',
   'sink.hubspot_conflict_resolved',
+  'sink.hubspot_email_preserved',
   'sink.live_checked',
   'sink.send_requested',
   'sink.test_sent',
