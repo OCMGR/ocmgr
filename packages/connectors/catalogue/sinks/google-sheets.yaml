@@ -34,12 +34,11 @@
 # read and the write.
 #
 # PACING. Google allows 60 Sheets requests a minute per user, and every
-# delivery uses up to four (grid bounds, key lookup, layout check, write).
-# The host spends at most fifty a minute per connection and holds the rest
-# back without spending a delivery attempt. Upserts can use forty requests
-# (ten rows per minute), leaving capacity for cleanup during a backfill.
-# A 429 is a retry
-# like any sink's.
+# delivery uses up to three (grid bounds, one read of the key column and
+# header, write). The host spends at most fifty a minute per connection and
+# holds the rest back without spending a delivery attempt. Upserts can use
+# forty requests (thirteen rows per minute), leaving capacity for cleanup
+# during a backfill. A 429 is a retry like any sink's.
 #
 # SCOPE. https://www.googleapis.com/auth/drive.file: the grant reaches only files this app created, not every
 # spreadsheet the person can open. So the sink creates its own spreadsheet at
