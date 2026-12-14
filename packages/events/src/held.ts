@@ -425,7 +425,9 @@ async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<num
     const after =
       floorId === null
         ? sql`c.seq > ${floorSeq}::bigint`
-        : sql`(c.seq, e.id) > (${floorSeq}::bigint, ${floorId}::uuid)`;
+        : // The bare seq bound is what the commit index range starts from;
+          // the row comparison alone filters after the join.
+          sql`c.seq >= ${floorSeq}::bigint and (c.seq, e.id) > (${floorSeq}::bigint, ${floorId}::uuid)`;
     const rows = (
       await tx.execute<{ id: string; topic: string; seq: string }>(sql`
       select e.id, e.topic, c.seq::text as seq
