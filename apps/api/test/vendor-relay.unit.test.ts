@@ -133,6 +133,8 @@ beforeEach(() => {
     OCMGR_HUBSPOT_APP_CLIENT_SECRET: 'secret',
     OCMGR_TYPEFORM_APP_CLIENT_ID: 'typeform',
     OCMGR_TYPEFORM_APP_CLIENT_SECRET: 'secret',
+    OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: 'google-sheets',
+    OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET: 'secret',
     OCMGR_CALENDLY_APP_CLIENT_ID: 'calendly',
     OCMGR_CALENDLY_APP_CLIENT_SECRET: 'secret',
     OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY: 'secret',
@@ -141,7 +143,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-const kinds = ['github', 'slack', 'discord', 'piece:hubspot', 'piece:typeform', 'piece:calendly'];
+const kinds = [
+  'github',
+  'slack',
+  'discord',
+  'piece:hubspot',
+  'piece:typeform',
+  'piece:calendly',
+  'piece:google-sheets',
+];
 describe.each([false, true])('vendor relay configured: %s', (on) => {
   it.each(kinds)('uses the same callback and bare stored state on both %s legs', async (kind) => {
     const app = harness(kind, on);

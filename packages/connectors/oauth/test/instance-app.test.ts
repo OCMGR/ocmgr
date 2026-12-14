@@ -266,3 +266,40 @@ describe('the Calendly instance app', () => {
     ).toBe(false);
   });
 });
+
+describe('the instance Google Sheets app', () => {
+  const kind = 'piece:google-sheets';
+  const env = {
+    OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: '1234-abc.apps.googleusercontent.com',
+    OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET: 'GOCSPX-instance-secret',
+    OCMGR_AUTH_SECRET: 'g'.repeat(32),
+  };
+
+  it('needs both variables and binds the grant to app and connection only', () => {
+    const app = oauthInstanceApp(kind, env);
+    if (!app) throw new Error('unconfigured');
+    expect(app).toMatchObject({
+      appId: env.OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID,
+      clientSecret: env.OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET,
+    });
+    for (const name of Object.keys(env))
+      expect(oauthInstanceApp(kind, { ...env, [name]: '' }), name).toBeUndefined();
+    const stored = { app_owner: 'instance', instance_grant: oauthInstanceGrant(app, connection) };
+    expect(oauthAppCredentials(kind, stored, connection, {}, env).clientId).toBe(
+      env.OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID,
+    );
+    expect(() => oauthAppCredentials(kind, stored, 'other-connection', {}, env)).toThrow(
+      OAuthInstanceAppError,
+    );
+    // Another kind's app never vouches for a Sheets grant.
+    expect(() =>
+      oauthAppCredentials(kind, { ...stored, instance_grant: 'x'.repeat(43) }, connection, {}, env),
+    ).toThrow(OAuthInstanceAppError);
+  });
+
+  it('leaves a connection with its own Google client on that client', () => {
+    expect(usesOAuthInstanceApp(kind, {}, {}, env)).toBe(true);
+    expect(usesOAuthInstanceApp(kind, {}, { clientId: 'own', clientSecret: 's' }, env)).toBe(false);
+    expect(usesOAuthInstanceApp(kind, {}, {}, {})).toBe(false);
+  });
+});

@@ -166,7 +166,9 @@ export function renderSetup(
               ? `Datum uses its own Typeform app with ${redirect} as its redirect URI. Press Connect and approve Datum in Typeform (${setup.auth.scopes.join(' ')}), then choose the form and its email question. No app registration or client credentials are needed.`
               : kind === 'piece:calendly'
                 ? `Datum uses its own Calendly app with ${redirect} as its redirect URI. Press Connect and approve Datum in Calendly (${setup.auth.scopes.join(' ')}), then verify the connection. No app registration or client credentials are needed.`
-                : 'Approve the Datum app, then finish setup and verify the connection.',
+                : kind === 'piece:google-sheets'
+                  ? `Datum uses its own Google app with ${redirect} as its redirect URI. Press Connect and approve Datum in Google (drive.file: only the files Datum creates), then verify the destination. Datum creates a spreadsheet named "Datum community" in your Drive. No Google Cloud project or client credentials are needed.`
+                  : 'Approve the Datum app, then finish setup and verify the connection.',
         },
       ],
     });

@@ -20,6 +20,7 @@ describe('vendor app relay', () => {
     ['piece:hubspot', 'https://login.ocmgr.com/connect/piece%3Ahubspot/callback'],
     ['piece:typeform', 'https://login.ocmgr.com/connect/piece%3Atypeform/callback'],
     ['piece:calendly', 'https://login.ocmgr.com/connect/piece%3Acalendly/callback'],
+    ['piece:google-sheets', 'https://login.ocmgr.com/connect/piece%3Agoogle-sheets/callback'],
   ])(
     'uses the exact registered spelling for %s and preserves local callbacks',
     (kind, expected) => {

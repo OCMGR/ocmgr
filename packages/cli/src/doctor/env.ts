@@ -352,6 +352,9 @@ export const EnvSchema = z.object({
   // The instance's own Typeform app: both variables, or neither.
   OCMGR_TYPEFORM_APP_CLIENT_ID: z.string().min(1).optional(),
   OCMGR_TYPEFORM_APP_CLIENT_SECRET: z.string().min(1).optional(),
+  // The instance's own Google Sheets app (drive.file only): both variables, or neither.
+  OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: z.string().min(1).optional(),
+  OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET: z.string().min(1).optional(),
   // The instance's own Calendly app: all three variables, or none.
   OCMGR_CALENDLY_APP_CLIENT_ID: z.string().min(1).optional(),
   OCMGR_CALENDLY_APP_CLIENT_SECRET: z.string().min(1).optional(),

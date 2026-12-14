@@ -10,7 +10,9 @@
  * the instance's own secret, over this app, this connection and the provider
  * tenant (HubSpot's portal ID), when the kind requires one. Calendly binds the
  * authorized user and organisation because OAuth webhooks share the app key.
- * Typeform uses its own signing key and URL per connection. An admin can write
+ * Typeform uses its own signing key and URL per connection. Google Sheets is a
+ * write-only sink with no webhooks, so its grant binds only app and connection.
+ * An admin can write
  * any credential or config value through `update_connection`, so the instance's
  * client secret is supplied to a refresh only while the grant matches.
  */
@@ -25,7 +27,11 @@ export interface OAuthInstanceApp {
   grantKey: Buffer;
 }
 
-export type OAuthInstanceKind = 'piece:hubspot' | 'piece:typeform' | 'piece:calendly';
+export type OAuthInstanceKind =
+  | 'piece:hubspot'
+  | 'piece:typeform'
+  | 'piece:calendly'
+  | 'piece:google-sheets';
 
 /** Named fields keep app identity independent of any additional required secrets. */
 const APP_DEFINITIONS = {
@@ -47,6 +53,12 @@ const APP_DEFINITIONS = {
     clientId: 'OCMGR_TYPEFORM_APP_CLIENT_ID',
     clientSecret: 'OCMGR_TYPEFORM_APP_CLIENT_SECRET',
   },
+  'piece:google-sheets': {
+    appId: 'OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID',
+    numericAppId: false,
+    clientId: 'OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID',
+    clientSecret: 'OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET',
+  },
 } as const;
 
 /** Each kind's variables, in the order `doctor` and `.env.example` list them. */
@@ -62,6 +74,10 @@ export const OAUTH_INSTANCE_APP_ENV = {
     'OCMGR_HUBSPOT_APP_CLIENT_SECRET',
   ],
   'piece:typeform': ['OCMGR_TYPEFORM_APP_CLIENT_ID', 'OCMGR_TYPEFORM_APP_CLIENT_SECRET'],
+  'piece:google-sheets': [
+    'OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID',
+    'OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET',
+  ],
 } as const satisfies Record<OAuthInstanceKind, readonly string[]>;
 
 /** The config key for tenant routing, or null for per-connection webhooks. */
@@ -69,6 +85,9 @@ export const OAUTH_INSTANCE_TENANT_KEY = {
   'piece:hubspot': 'hubspotPortalId',
   'piece:typeform': null,
   'piece:calendly': null,
+  // A drive.file grant reaches only the spreadsheets this app created for the
+  // person who consented, so there is no provider tenant to route or bind.
+  'piece:google-sheets': null,
 } as const satisfies Record<OAuthInstanceKind, string | null>;
 
 /** Thrown when an instance connection's grant does not hold. */
