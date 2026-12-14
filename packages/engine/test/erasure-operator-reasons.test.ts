@@ -179,7 +179,14 @@ describe.skipIf(databaseUrl() === null)('erasure and operator reasons', () => {
     for (const action of ['review.decided', 'members.merged', 'link.removed'])
       expect(actions).toContain(action);
     const decided = rows.filter((r) => r.action === 'review.decided');
-    expect(decided.map((r) => r.reason).sort()).toEqual(["b2 is Fox Bystander's alt", null, null]);
+    // Four: the undone join also files its review item as "not the same",
+    // carrying the undo's reason, which names the person and is cleared too.
+    expect(decided.map((r) => r.reason).sort()).toEqual([
+      "b2 is Fox Bystander's alt",
+      null,
+      null,
+      null,
+    ]);
   });
 
   /*

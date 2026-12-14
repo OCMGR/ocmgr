@@ -133,9 +133,12 @@ it.each(['issuer', 'jwks_uri'])(
     expect(result.status).toBe('failed');
     expect(JSON.stringify(result)).not.toContain('fixture-private');
     expect(fetch).toHaveBeenCalledTimes(1);
+    // 'manual', not 'error': a redirect is reported as a failure of the public
+    // URL rather than thrown, so the remapped-port fallback cannot mask it.
+    // Neither follows the redirect.
     expect(fetch).toHaveBeenCalledWith(
       `${origin}/.well-known/oauth-authorization-server`,
-      expect.objectContaining({ redirect: 'error' }),
+      expect.objectContaining({ redirect: 'manual' }),
     );
   },
 );

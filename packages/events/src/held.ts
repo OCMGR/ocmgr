@@ -1,7 +1,7 @@
 /** Disabled-destination accounting. No payload is copied into this ledger. */
 import type { Actor } from '@ocmgr/core';
 import { readUsageLimit, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { assertEventRetryable } from './availability.js';
 import { renderCommonRoom } from './commonroom.js';
@@ -11,15 +11,29 @@ import {
   DestinationConfigError,
   type DestinationView,
 } from './destinations.js';
-import { getEvent } from './log.js';
+import { getEventRows } from './log.js';
 import { type EventsClient, publishCurrent } from './outpost.js';
-import { acquirePublicationSlots, releasePublicationSlots, type TenantRunner } from './publish.js';
+import {
+  acquirePublicationSlots,
+  PUBLICATION_CHUNK,
+  releasePublicationSlots,
+  type TenantRunner,
+} from './publish.js';
 import { publicationTimestamp } from './publish-stamp.js';
 import { redactedEventPayload } from './redaction.js';
 
 export const HELD_HOURS = 72;
 export const HELD_MS = HELD_HOURS * 3_600_000;
-export const HELD_PAGE = 32;
+/** Receipts recorded and checked against delivery history per page. */
+export const HELD_PAGE = 64;
+/**
+ * Held sends per chunk. One chunk publishes at a time per process (see
+ * {@link withHeldGate}), so catch-up holds at most half the publication slots
+ * and live publishing always keeps the other half.
+ */
+export const HELD_CHUNK = PUBLICATION_CHUNK;
+/** One page's send budget, and one job's budget for pages back to back. */
+export const HELD_SLICE_MS = 10_000;
 const holds = schema.destinationHolds;
 const deliveries = schema.destinationHeldDeliveries;
 type Hold = typeof holds.$inferSelect;
@@ -373,50 +387,197 @@ export function heldOriginalId(id: string): string | undefined {
   return value && z.uuid().safeParse(value[1]).success ? `${value[1]}${value[2] ?? ''}` : undefined;
 }
 
-/** Page checkpoints are receipts committed before advancing. Late commits remain discoverable. */
+/**
+ * Where a hold's first page starts. Commits are numbered under a per-workspace
+ * lock and stamped at commit, so every commit holding a window event is
+ * numbered after the last commit stamped before the window opens. Five
+ * minutes of margin absorbs a database clock step.
+ */
+const FLOOR_MARGIN = '5 minutes';
+/**
+ * Records one page of the window as receipts, in commit order, and saves the
+ * resume point with them. Late commits remain discoverable: they are numbered
+ * after the head this page read.
+ */
 async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<number> {
   return run(async (tx) => {
+    // Every commit numbered at or below the head is visible (0161's lock), so
+    // a commit that lands later is numbered after it: the resume point never
+    // skips a late commit, and no page rescans the window from its start.
+    const head = (
+      await tx.execute<{ head: string | null }>(
+        sql`select max(seq)::text as head from event_commits`,
+      )
+    ).rows[0]?.head;
+    if (head === null || head === undefined) return 0;
+    let floorSeq = hold.recordedThroughSeq ?? null;
+    let floorId = hold.recordedThroughId ?? null;
+    if (floorSeq === null) {
+      // Order by the bigint column, not the text output: `order by seq`
+      // would name the output column and sort '99' after '100'.
+      const before = (
+        await tx.execute<{ floor: string | null }>(sql`
+        select c.seq::text as floor from event_commits c
+        where c.created_at < ${hold.since}::timestamptz - ${FLOOR_MARGIN}::interval
+        order by c.seq desc limit 1`)
+      ).rows[0]?.floor;
+      floorSeq = before ? Number(before) : 0;
+      floorId = null;
+    }
+    const after =
+      floorId === null
+        ? sql`c.seq > ${floorSeq}::bigint`
+        : // The bare seq bound is what the commit index range starts from;
+          // the row comparison alone filters after the join.
+          sql`c.seq >= ${floorSeq}::bigint and (c.seq, e.id) > (${floorSeq}::bigint, ${floorId}::uuid)`;
     const rows = (
-      await tx.execute<{ id: string; topic: string }>(sql`
-      select e.id, e.topic from outbound_events e
-      where e.created_at >= ${hold.since}
-        and e.created_at < ${hold.enabledAt ? sql`${hold.enabledAt}::timestamptz` : sql`greatest(${now}::timestamptz, clock_timestamp())`}
+      await tx.execute<{ id: string; topic: string; seq: string }>(sql`
+      select e.id, e.topic, c.seq::text as seq
+      from event_commits c
+      join outbound_events e on e.commit_id = c.id
+      where ${after} and c.seq <= ${head}::bigint
+        and e.created_at >= ${hold.since}
+        -- A JS Date truncates the last fraction of a millisecond before enable.
+        -- A superseded window may have only the synthetic cutoff from the next disable.
+        and e.created_at < ${hold.enabledAt ? sql`coalesce((select enabled_at from destination_holds where id = ${hold.id}), ${hold.enabledAt}::timestamptz)` : sql`greatest(${now}::timestamptz, clock_timestamp())`}
         and ${topicPredicate(hold.topics)}
-        and not exists (select 1 from destination_held_deliveries h where h.hold_id = ${hold.id} and h.event_id = e.id)
-      order by e.created_at, e.id limit ${HELD_PAGE}
+      order by c.seq, e.id limit ${HELD_PAGE}
     `)
     ).rows;
-    for (const row of rows) {
-      const topics = [row.topic, compat[row.topic]].filter(
-        (topic): topic is string =>
-          !!topic &&
-          (hold.topics.includes(topic) ||
-            (hold.topics.includes('*') && !topic.startsWith('commonroom.'))),
-      );
-      for (const topic of topics)
-        await tx
-          .insert(deliveries)
-          .values({
-            id: heldDeliveryId(hold.id, row.id, topic),
-            holdId: hold.id,
-            destinationId: hold.destinationId,
-            eventId: row.id,
-            topic,
-            originalId: `${row.id}${topic.startsWith('commonroom.') ? '.commonroom' : ''}`,
-          })
-          .onConflictDoNothing();
-    }
+    // A full page resumes after its last row; a short one has seen every
+    // commit up to the head. Saved with the receipts, in this transaction.
+    const last = rows.length === HELD_PAGE ? rows.at(-1) : undefined;
+    await tx
+      .update(holds)
+      .set(
+        last
+          ? { recordedThroughSeq: Number(last.seq), recordedThroughId: last.id }
+          : { recordedThroughSeq: Number(head), recordedThroughId: null },
+      )
+      .where(eq(holds.id, hold.id));
+    const values = rows.flatMap((row) =>
+      [row.topic, compat[row.topic]]
+        .filter(
+          (topic): topic is string =>
+            !!topic &&
+            (hold.topics.includes(topic) ||
+              (hold.topics.includes('*') && !topic.startsWith('commonroom.'))),
+        )
+        .map((topic) => ({
+          id: heldDeliveryId(hold.id, row.id, topic),
+          holdId: hold.id,
+          destinationId: hold.destinationId,
+          eventId: row.id,
+          topic,
+          originalId: `${row.id}${topic.startsWith('commonroom.') ? '.commonroom' : ''}`,
+        })),
+    );
+    if (values.length) await tx.insert(deliveries).values(values).onConflictDoNothing();
     return rows.length;
   });
 }
-async function setState(run: TenantRunner, receipt: Receipt, state: Receipt['state']) {
-  await run((tx) =>
-    tx
+type Outcomes = Partial<Record<Receipt['state'], string[]>>;
+/** One transaction, one statement per state. */
+async function setStates(run: TenantRunner, outcomes: Outcomes) {
+  const entries = Object.entries(outcomes).filter(([, ids]) => ids?.length) as [
+    Receipt['state'],
+    string[],
+  ][];
+  if (!entries.length) return;
+  await run(async (tx) => {
+    // A manual recovery or another worker may have settled the receipt
+    // while this page was reading history. Never rewind a terminal state.
+    for (const [state, ids] of entries)
+      await tx
+        .update(deliveries)
+        .set({ state })
+        .where(
+          and(
+            inArray(deliveries.id, ids),
+            inArray(deliveries.state, ['held', 'cancelled', 'sending']),
+          ),
+        );
+  });
+}
+function add(outcomes: Outcomes, state: Receipt['state'], id: string) {
+  const ids = outcomes[state] ?? [];
+  ids.push(id);
+  outcomes[state] = ids;
+}
+type HeldEvent = Awaited<ReturnType<typeof getEventRows>>[number];
+interface HeldChunkOptions {
+  manual?: boolean;
+  stopped?: () => boolean;
+  signal?: AbortSignal | undefined;
+  window?: Hold;
+}
+
+function latestHold(tx: TenantTx, destinationId: string) {
+  return tx
+    .select()
+    .from(holds)
+    .where(eq(holds.destinationId, destinationId))
+    .orderBy(sql`${holds.disabledAt} desc`)
+    .limit(1);
+}
+
+/** Check the decision again after transport setup, before releasing any body.
+ * A destination may now be enabled under a different hold and a new choice. */
+async function readSendingEvents(
+  run: TenantRunner,
+  ready: Receipt[],
+  now: () => Date,
+  options: HeldChunkOptions,
+) {
+  if (!ready.length) return new Map<string, HeldEvent>();
+  return run(async (tx) => {
+    const window = options.window;
+    if (window && (await latestHold(tx, window.destinationId))[0]?.id !== window.id) return null;
+    if (options.signal?.aborted) return null;
+    const rows = await getEventRows(tx, [...new Set(ready.map((r) => r.eventId))], true);
+    if (options.signal?.aborted) return null;
+    // The send clock starts in the same commit that releases the payloads.
+    await tx
       .update(deliveries)
-      .set({ state })
-      .where(eq(deliveries.id, receipt.id))
-      .then(() => undefined),
-  );
+      .set({ firstSentAt: now() })
+      .where(
+        and(
+          inArray(
+            deliveries.id,
+            ready.map((r) => r.id),
+          ),
+          isNull(deliveries.firstSentAt),
+        ),
+      );
+    return new Map(rows.map((row) => [row.id, row]));
+  });
+}
+
+let heldGate: Promise<void> = Promise.resolve();
+/** Serialize held chunks within a process; FIFO, like the publication slots. */
+async function withHeldGate<T>(fn: () => Promise<T>): Promise<T> {
+  const previous = heldGate;
+  let release!: () => void;
+  heldGate = new Promise<void>((done) => {
+    release = done;
+  });
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  // A reader may never arrive (its transport setup failed); never unhandled.
+  promise.catch(() => undefined);
+  return { promise, resolve, reject };
 }
 
 export async function deliverHeldReceipt(
@@ -428,63 +589,183 @@ export async function deliverHeldReceipt(
   publicUrl?: string,
   manual = false,
 ): Promise<void> {
-  await acquirePublicationSlots();
-  try {
-    // A previously accepted send is never republished after its progress commit.
-    const saved = await run(
-      async (tx) => (await tx.select().from(deliveries).where(eq(deliveries.id, receipt.id)))[0],
-    );
-    if (!saved || !['held', 'cancelled', 'sending'].includes(saved.state)) return;
-    if (saved.firstSentAt && now().getTime() - saved.firstSentAt.getTime() >= 55 * 60_000) {
-      await setState(run, saved, 'uncertain');
-      return;
+  await deliverHeldChunk(run, client, workspaceId, [receipt], now, publicUrl, { manual });
+}
+
+/**
+ * Up to {@link HELD_CHUNK} sends with one claim, one destination check, one
+ * locked event read and one result transaction, publishing concurrently in
+ * between. A failed send leaves its receipt `sending` (its idempotency key is
+ * stable) and is rethrown after its siblings' results are recorded.
+ */
+export async function deliverHeldChunk(
+  run: TenantRunner,
+  client: EventsClient,
+  workspaceId: string,
+  receipts: Receipt[],
+  now: () => Date,
+  publicUrl?: string,
+  options: HeldChunkOptions = {},
+): Promise<boolean> {
+  if (receipts.length === 0) return true;
+  if (receipts.length > HELD_CHUNK)
+    throw new Error(`Held chunks contain at most ${HELD_CHUNK} receipts`);
+  return withHeldGate(async () => {
+    await acquirePublicationSlots(receipts.length);
+    try {
+      // The gate and the slots may have waited behind other chunks: a job
+      // cancelled or out of time meanwhile must not claim (publish.ts does the same).
+      if (options.stopped?.() || options.signal?.aborted) return false;
+      return await runHeldChunk(run, client, workspaceId, receipts, now, publicUrl, options);
+    } finally {
+      releasePublicationSlots(receipts.length);
     }
-    await run((tx) =>
-      tx
+  });
+}
+
+async function runHeldChunk(
+  run: TenantRunner,
+  client: EventsClient,
+  workspaceId: string,
+  receipts: Receipt[],
+  now: () => Date,
+  publicUrl: string | undefined,
+  options: HeldChunkOptions,
+): Promise<boolean> {
+  const ids = receipts.map((r) => r.id);
+  // A previously accepted send is never republished after its progress commit.
+  const sending = await run(async (tx) => {
+    const saved = new Map(
+      (
+        await tx
+          .select()
+          .from(deliveries)
+          .where(inArray(deliveries.id, ids))
+          .orderBy(deliveries.id)
+          .for('update')
+      ).map((r) => [r.id, r]),
+    );
+    const claimed: Receipt[] = [];
+    const uncertain: string[] = [];
+    for (const id of ids) {
+      const row = saved.get(id);
+      if (!row || !['held', 'cancelled', 'sending'].includes(row.state)) continue;
+      if (row.firstSentAt && now().getTime() - row.firstSentAt.getTime() >= 55 * 60_000)
+        uncertain.push(row.id);
+      else claimed.push(row);
+    }
+    if (uncertain.length)
+      await tx
         .update(deliveries)
-        .set({ state: 'sending', firstSentAt: saved.firstSentAt ?? now() })
-        .where(eq(deliveries.id, saved.id))
-        .then(() => undefined),
-    );
-    const result = await publishCurrent(
-      client,
-      workspaceId,
-      async () => {
-        const destination = await client.destination(workspaceId, saved.destinationId);
-        if (destination.disabledAt || destination.archivedAt)
-          throw new DestinationConfigError(
-            'This destination is off again.',
-            'Enable it and choose what to do with held events.',
-          );
-        const row = await run((tx) => getEvent(tx, saved.eventId, { lockForDelivery: true }));
-        if (!row || (!manual && row.createdAt.getTime() < now().getTime() - HELD_MS)) return null;
-        const data = row.redactedAt
-          ? redactedEventPayload(row.payload, row.redactedAt)
-          : row.payload;
-        const rendered = saved.topic.startsWith('commonroom.')
-          ? renderCommonRoom(row.topic, data, { publicUrl })
-          : undefined;
-        if (saved.topic.startsWith('commonroom.') && !rendered) return null;
-        return {
-          id: saved.id,
-          workspaceId,
-          destinationId: saved.destinationId,
-          topic: saved.topic,
-          occurredAt: row.occurredAt,
-          createdAt: row.createdAtIso,
-          data: rendered?.body ?? data,
-        };
-      },
-      { freshDestinations: true },
-    );
-    if (result === null) await setState(run, saved, 'expired');
-    else if (!result) throw new Error('Held delivery acceptance was not confirmed');
-    else if (!result.duplicate && !result.destinationIds.includes(saved.destinationId))
-      await setState(run, saved, 'skipped');
-    else await setState(run, saved, 'published');
-  } finally {
-    releasePublicationSlots();
+        .set({ state: 'uncertain' })
+        .where(inArray(deliveries.id, uncertain));
+    // `firstSentAt` is stamped only for sends that reach their payload read
+    // (below): a chunk that fails its destination check or transport setup
+    // never left, and must not age into `uncertain` sixteen receipts at a time.
+    if (claimed.length)
+      await tx
+        .update(deliveries)
+        .set({ state: 'sending' })
+        .where(
+          inArray(
+            deliveries.id,
+            claimed.map((r) => r.id),
+          ),
+        );
+    return claimed;
+  });
+  if (!sending.length) return true;
+  // Once per chunk rather than per send: a disable during the chunk is still
+  // caught by Outpost matching no enabled destination (recorded as skipped).
+  for (const destinationId of new Set(sending.map((r) => r.destinationId))) {
+    const destination = await client.destination(workspaceId, destinationId);
+    if (destination.disabledAt || destination.archivedAt)
+      throw new DestinationConfigError(
+        'This destination is off again.',
+        'Enable it and choose what to do with held events.',
+      );
   }
+  // Transport setup first, then one locked read; never hold a transaction
+  // across provider I/O (the publication chunk's barrier, publish.ts).
+  const ready = sending.map(() => deferred<void>());
+  const reads = deferred<Map<string, HeldEvent> | null>();
+  const arrived = new Set<string>();
+  const sends = sending.map(async (saved, index) => {
+    try {
+      return await publishCurrent(
+        client,
+        workspaceId,
+        async () => {
+          arrived.add(saved.id);
+          ready[index]?.resolve();
+          const row = (await reads.promise)?.get(saved.eventId);
+          if (!row || (!options.manual && row.createdAt.getTime() < now().getTime() - HELD_MS))
+            return null;
+          const data = row.redactedAt
+            ? redactedEventPayload(row.payload, row.redactedAt)
+            : row.payload;
+          const rendered = saved.topic.startsWith('commonroom.')
+            ? renderCommonRoom(row.topic, data, { publicUrl })
+            : undefined;
+          if (saved.topic.startsWith('commonroom.') && !rendered) return null;
+          return {
+            id: saved.id,
+            workspaceId,
+            destinationId: saved.destinationId,
+            topic: saved.topic,
+            occurredAt: row.occurredAt,
+            createdAt: row.createdAtIso,
+            data: rendered?.body ?? data,
+          };
+        },
+        // The destination was just enabled: refresh the list once per chunk;
+        // the rest share it (the cache's five-second bound, as live publishing).
+        { freshDestinations: index === 0 },
+      );
+    } finally {
+      // A failed setup must not strand the other sends at the barrier.
+      ready[index]?.resolve();
+    }
+  });
+  // Observe every send now: one that fails its transport setup rejects while
+  // the others are still setting up or the read is in flight, and an
+  // unobserved rejection across that I/O ends the process.
+  const settled = Promise.allSettled(sends);
+  await Promise.all(ready.map((r) => r.promise));
+  let interrupted = false;
+  try {
+    const events = options.signal?.aborted
+      ? null
+      : await readSendingEvents(
+          run,
+          sending.filter((r) => arrived.has(r.id)),
+          now,
+          options,
+        );
+    interrupted = events === null || !!options.signal?.aborted;
+    reads.resolve(interrupted ? null : events);
+  } catch (error) {
+    reads.reject(error);
+  }
+  const results = await settled;
+  // No payload was released. Leave the receipts pending for the next page,
+  // which will honor a superseding hold. Null here does not mean expired.
+  if (interrupted) return false;
+  const outcomes: Outcomes = {};
+  let failure: unknown;
+  results.forEach((result, index) => {
+    const saved = sending[index] as Receipt;
+    if (result.status === 'rejected')
+      failure ??= result.reason ?? new Error('Held delivery failed');
+    else if (result.value === null) add(outcomes, 'expired', saved.id);
+    else if (!result.value) failure ??= new Error('Held delivery acceptance was not confirmed');
+    else if (!result.value.duplicate && !result.value.destinationIds.includes(saved.destinationId))
+      add(outcomes, 'skipped', saved.id);
+    else add(outcomes, 'published', saved.id);
+  });
+  await setStates(run, outcomes);
+  if (failure !== undefined) throw failure;
+  return true;
 }
 
 /** A short slice; the durable window is also the enqueue outbox and recovery checkpoint. */
@@ -495,7 +776,12 @@ export async function processHeldPage(
   holdId: string,
   now: () => Date,
   publicUrl?: string,
-  options: { signal?: AbortSignal | undefined; billingMode?: 'off' | 'polar' | undefined } = {},
+  options: {
+    signal?: AbortSignal | undefined;
+    billingMode?: 'off' | 'polar' | undefined;
+    /** The calling job's own slice: pages run back to back must share one budget. */
+    sliceExpired?: (() => boolean) | undefined;
+  } = {},
 ): Promise<boolean> {
   let hold = await run(
     async (tx) => (await tx.select().from(holds).where(eq(holds.id, holdId)))[0],
@@ -503,17 +789,7 @@ export async function processHeldPage(
   if (!hold || hold.resolvedAt) return false;
   const startedAt = now().getTime();
   const destinationId = hold.destinationId;
-  const latest = await run(
-    async (tx) =>
-      (
-        await tx
-          .select()
-          .from(holds)
-          .where(eq(holds.destinationId, destinationId))
-          .orderBy(sql`${holds.disabledAt} desc`)
-          .limit(1)
-      )[0],
-  );
+  const [latest] = await run((tx) => latestHold(tx, destinationId));
   // A later disable supersedes an earlier catch-up choice. It gets its own
   // prompt; an old deliver job must not override a newer skip decision.
   if (latest && latest.id !== hold.id)
@@ -529,17 +805,7 @@ export async function processHeldPage(
   if (hold.choice && !hold.enabledAt) {
     const recoveredId = hold.id;
     const recovered = await withDestinationLock(run, workspaceId, destinationId, async () => {
-      const saved = await run(
-        async (tx) =>
-          (
-            await tx
-              .select()
-              .from(holds)
-              .where(eq(holds.destinationId, destinationId))
-              .orderBy(sql`${holds.disabledAt} desc`)
-              .limit(1)
-          )[0],
-      );
+      const [saved] = await run((tx) => latestHold(tx, destinationId));
       if (!saved || saved.id !== recoveredId) return undefined;
       if (saved.enabledAt) return saved;
       const current = await client.destination(workspaceId, destinationId);
@@ -567,19 +833,62 @@ export async function processHeldPage(
   // Manual recovery may reopen a partly pruned hold. Its summary is also a
   // durable scan fence: never recreate the receipts already compacted away.
   const recorded = Object.keys(hold.prunedCounts).length ? 0 : await recordPage(run, hold, now());
-  const pending = await run((tx) =>
-    tx
-      .select()
-      .from(deliveries)
-      .where(
-        and(
-          eq(deliveries.holdId, holdId),
-          sql`(${deliveries.state} in ('held', 'sending') or (${hold.choice !== null} and ${deliveries.state} = 'cancelled'))`,
-        ),
+  const capped =
+    hold.choice === 'deliver' &&
+    options.billingMode === 'polar' &&
+    (await run((tx) => readUsageLimit(tx, 'polar', now())))?.state === 'capped';
+  // Capped rows stay pending, so oldest-first alone would hide every
+  // erasure behind the first full page until the cap lifts.
+  // One index range per state (pending_idx), merged here: an IN list or an
+  // OR across states would read and sort every pending receipt of the hold.
+  const pendingStates: Receipt['state'][] = [
+    'held',
+    'sending',
+    ...(hold.choice !== null ? (['cancelled'] as const) : []),
+  ];
+  const pending = await run(async (tx) => {
+    const queries = [
+      ...pendingStates.map((state) =>
+        tx
+          .select()
+          .from(deliveries)
+          .where(and(eq(deliveries.holdId, holdId), eq(deliveries.state, state)))
+          .orderBy(deliveries.createdAt, deliveries.id)
+          .limit(HELD_PAGE),
+      ),
+      // Capped rows stay pending, so oldest-first alone would hide every
+      // erasure behind the first full page until the cap lifts.
+      ...(capped
+        ? [
+            tx
+              .select()
+              .from(deliveries)
+              .where(
+                and(
+                  eq(deliveries.holdId, holdId),
+                  inArray(deliveries.state, pendingStates),
+                  eq(deliveries.topic, 'member.redacted'),
+                ),
+              )
+              .orderBy(deliveries.createdAt, deliveries.id)
+              .limit(HELD_PAGE),
+          ]
+        : []),
+    ];
+    // One connection: one statement at a time.
+    const ranges: Receipt[][] = [];
+    for (const query of queries) ranges.push(await query);
+    const unique = new Map(ranges.flat().map((r) => [r.id, r]));
+    const redacted = (r: Receipt) => (capped && r.topic === 'member.redacted' ? 0 : 1);
+    return [...unique.values()]
+      .sort(
+        (a, b) =>
+          redacted(a) - redacted(b) ||
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       )
-      .orderBy(deliveries.createdAt, deliveries.id)
-      .limit(HELD_PAGE),
-  );
+      .slice(0, HELD_PAGE);
+  });
   // A second disable window must also recognize attempts from earlier catch-ups.
   const aliases = pending.length
     ? await run((tx) =>
@@ -588,6 +897,15 @@ export async function processHeldPage(
           .from(deliveries)
           .where(
             and(
+              // Through this destination's holds, so the (hold, event) index
+              // answers it rather than every receipt the destination has.
+              inArray(
+                deliveries.holdId,
+                tx
+                  .select({ id: holds.id })
+                  .from(holds)
+                  .where(eq(holds.destinationId, hold.destinationId)),
+              ),
               eq(deliveries.destinationId, hold.destinationId),
               sql`${deliveries.eventId} = any(${sql.param(pending.map((r) => r.eventId))}::uuid[])`,
             ),
@@ -603,41 +921,73 @@ export async function processHeldPage(
         hold.since,
       )
     : new Set<string>();
-  const capped =
-    options.billingMode === 'polar' &&
-    (await run((tx) => readUsageLimit(tx, 'polar', now())))?.state === 'capped';
-  let yielded = false;
-  for (const receipt of pending) {
-    if (options.signal?.aborted || now().getTime() - startedAt >= 10_000) {
-      yielded = true;
-      break;
-    }
+  const outcomes: Outcomes = {};
+  const unseen = pending.filter((receipt) => {
     if (
       seen.has(receipt.originalId) ||
       aliases.some(
         (a) => a.eventId === receipt.eventId && a.topic === receipt.topic && seen.has(a.id),
       )
     ) {
-      await setState(run, receipt, 'attempted');
-      continue;
+      add(outcomes, 'attempted', receipt.id);
+      return false;
     }
-    const row = await run((tx) => getEvent(tx, receipt.eventId));
-    if (!row || row.createdAt.getTime() < now().getTime() - HELD_MS) {
-      await setState(run, receipt, 'expired');
-      continue;
+    return true;
+  });
+  // Only senders need a body. Other paths check expiry from timestamps alone.
+  const events =
+    (hold.choice === 'deliver' && !capped) || !unseen.length
+      ? null
+      : await run(async (tx) => {
+          const { outboundEvents } = schema;
+          const rows = await tx
+            .select({ id: outboundEvents.id, createdAt: outboundEvents.createdAt })
+            .from(outboundEvents)
+            .where(
+              inArray(
+                outboundEvents.id,
+                unseen.map((r) => r.eventId),
+              ),
+            );
+          return new Map(rows.map((r) => [r.id, r]));
+        });
+  const send: Receipt[] = [];
+  for (const receipt of unseen) {
+    if (events) {
+      const row = events.get(receipt.eventId);
+      if (!row || row.createdAt.getTime() < now().getTime() - HELD_MS) {
+        add(outcomes, 'expired', receipt.id);
+        continue;
+      }
     }
-    if (!hold.choice) {
-      await setState(run, receipt, 'cancelled');
-      continue;
-    }
-    if (hold.choice === 'skip') {
-      await setState(run, receipt, 'skipped');
-      continue;
-    }
-    if (capped && receipt.topic !== 'member.redacted') continue;
-    await deliverHeldReceipt(run, client, workspaceId, receipt, now, publicUrl);
+    if (!hold.choice) add(outcomes, 'cancelled', receipt.id);
+    else if (hold.choice === 'skip') add(outcomes, 'skipped', receipt.id);
+    else if (!capped || receipt.topic === 'member.redacted') send.push(receipt);
   }
-  const more = yielded || recorded === HELD_PAGE || (!capped && pending.length === HELD_PAGE);
+  await setStates(run, outcomes);
+  let yielded = false;
+  const stopped = () =>
+    !!options.signal?.aborted ||
+    now().getTime() - startedAt >= HELD_SLICE_MS ||
+    !!options.sliceExpired?.();
+  for (let i = 0; i < send.length; i += HELD_CHUNK) {
+    const chunk = send.slice(i, i + HELD_CHUNK);
+    if (
+      stopped() ||
+      !(await deliverHeldChunk(run, client, workspaceId, chunk, now, publicUrl, {
+        stopped,
+        signal: options.signal,
+        window: hold,
+      }))
+    ) {
+      yielded = true;
+      break;
+    }
+  }
+  const fullPage =
+    pending.length === HELD_PAGE &&
+    (!capped || pending.every((receipt) => receipt.topic === 'member.redacted'));
+  const more = yielded || recorded === HELD_PAGE || fullPage;
   // Keep scanning for late commits for 72 hours after enable. Resolve only
   // after every recorded receipt has left the automatic-work states; a usage
   // cap must not turn pending work into a completed hold.

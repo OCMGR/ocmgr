@@ -66,7 +66,7 @@ export const SearchMembersInput = z.strictObject({
         .union([z.boolean(), z.literal('all')])
         .optional()
         .describe(
-          'Defaults to false for community members. This excludes staff and members whose accounts are all classified as bots. true selects staff only. "all" includes everyone.',
+          'Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team; the web app’s ?team=true).',
         ),
       tags: z
         .array(z.string())
@@ -429,7 +429,7 @@ const ActivityReadInput = z.strictObject({
         .boolean()
         .optional()
         .describe(
-          'First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.',
+          'First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.',
         ),
       source: sourceKind.optional().describe('Only events from this source.'),
       type: z
@@ -604,7 +604,7 @@ export const ExportMembersInput = z.strictObject({
         .union([z.boolean(), z.literal('all')])
         .optional()
         .describe(
-          'Defaults to false (community only). true selects staff only; "all" includes everyone.',
+          'Omit or false: the community only. true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team).',
         ),
       tags: z.array(z.string()).optional().describe('Only members carrying one of these tags.'),
       organisation: z

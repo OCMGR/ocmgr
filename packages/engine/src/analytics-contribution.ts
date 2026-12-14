@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 
 /**
  * The one definition of a contribution: any activity but these
@@ -14,6 +14,12 @@ import { sql } from 'drizzle-orm';
  *   `test/contribution-types.test.ts` fails if that copy and this list differ,
  * - every shipped recipe that counts active, posted, contributor, returning or
  *   reactivated people filters on `is_contribution` rather than on a list.
+ *
+ * A *first* contribution — who is new — is narrower: the earliest row
+ * `initiatedByMemberSql` (`PASSIVE_EVENT_TYPES`, in activity-types.ts) admits,
+ * so a like, reaction, star or fork never makes somebody new. Reactions still
+ * make somebody active here, so the digest's returning members are active
+ * minus new, which keeps "new + returning = active".
  *
  * Changing the list is therefore a migration that replaces the view, in the
  * same commit as the change here.
@@ -65,3 +71,6 @@ export const NON_CONTRIBUTION_TYPES = [
 export const NON_CONTRIBUTION_SQL = sql.raw(
   `(${NON_CONTRIBUTION_TYPES.map((t) => `'${t}'`).join(',')})`,
 );
+
+/** `type` is a contribution: the one test every contribution count shares. */
+export const isContributionSql = (type: SQL): SQL => sql`${type} not in ${NON_CONTRIBUTION_SQL}`;

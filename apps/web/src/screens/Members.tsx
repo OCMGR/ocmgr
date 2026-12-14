@@ -1,6 +1,7 @@
 import { safeParseSegmentFilter } from '@ocmgr/core/segment-filter';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError } from '../api/client.js';
 import { useMemberExport } from '../api/queries/member-export.js';
 import { useMemberViewCounts, useStaffCount } from '../api/queries/member-views.js';
 import {
@@ -558,6 +559,15 @@ export function Members() {
         onRetry={() => void query.refetch()}
         onEdit={() => setBuilding(true)}
         onClear={() => applyView({})}
+        notFound={
+          search.segment !== undefined
+            ? {
+                message: "This segment isn't in this workspace. It may have been deleted.",
+                clearLabel: 'Clear segment filter',
+                onClear: () => set({ segment: undefined }),
+              }
+            : undefined
+        }
         caption="Members, with their organization, source accounts, tags, twelve-week activity and when they were last seen."
         sort={search.sort ?? 'most_active'}
         onSort={(sort) => set({ sort })}
@@ -892,7 +902,15 @@ function OrganisationPicker({
 /** The segment the table is narrowed to, by name once its status has loaded. */
 function SegmentChip({ id, onRemove }: { id: string; onRemove: () => void }) {
   const status = useSegmentStatus(id);
-  return <FilterChip label={`In segment ${status.data?.name ?? '…'}`} onRemove={onRemove} />;
+  const missing = status.error instanceof ApiError && status.error.code === 'NOT_FOUND';
+  return (
+    <FilterChip
+      label={
+        missing ? 'In a segment that no longer exists' : `In segment ${status.data?.name ?? '…'}`
+      }
+      onRemove={onRemove}
+    />
+  );
 }
 
 /** The applied tree, in words, with a way back into the builder. */

@@ -73,15 +73,31 @@ function OrganisationPage() {
   const { key } = useParams({ from: '/organisations/$key' });
   const search = useSearch({ from: '/organisations/$key' });
   const navigate = useNavigate();
-  const [everyone, setEveryone] = useState(false);
+  // In the URL, so a reload or Back keeps the scope somebody chose.
+  const everyone = search.team === true;
+  const teamSearch = everyone ? { team: true as const } : {};
+  const setEveryone = (on: boolean) =>
+    void navigate({
+      to: '/organisations/$key',
+      params: { key },
+      search: {
+        ...(search.tab ? { tab: search.tab } : {}),
+        ...(on ? { team: true as const } : {}),
+      },
+    });
   const [compose, setCompose] = useState(0);
   const [details, setDetails] = useState(false);
   const [allNotes, setAllNotes] = useState(false);
   useEffect(() => {
     if (search.tab && search.tab !== 'people') {
-      void navigate({ to: '/organisations/$key', params: { key }, search: {}, replace: true });
+      void navigate({
+        to: '/organisations/$key',
+        params: { key },
+        search: search.team ? { team: true as const } : {},
+        replace: true,
+      });
     }
-  }, [key, navigate, search.tab]);
+  }, [key, navigate, search.tab, search.team]);
   const [aliasing, setAliasing] = useState(false);
   const [aliasUndo, setAliasUndo] = useState<{ key: string; remove: boolean }>();
   const [excluding, setExcluding] = useState(false);
@@ -131,7 +147,8 @@ function OrganisationPage() {
   };
   const addNote = () => {
     setCompose((v) => v + 1);
-    if (search.tab) void navigate({ to: '/organisations/$key', params: { key }, search: {} });
+    if (search.tab)
+      void navigate({ to: '/organisations/$key', params: { key }, search: teamSearch });
   };
   const cleanup = o && owner && !o.exclusion && (
     <section className="space-y-3 py-5 md:px-6">
@@ -287,7 +304,12 @@ function OrganisationPage() {
           <>
             {search.tab === 'people' && (
               <nav className="flex gap-5 border-b border-rule px-6 py-3 text-base">
-                <Link to="/organisations/$key" params={{ key }} className={actionLink}>
+                <Link
+                  to="/organisations/$key"
+                  params={{ key }}
+                  search={teamSearch}
+                  className={actionLink}
+                >
                   Overview
                 </Link>
                 <span className="font-semibold capitalize">{search.tab}</span>
@@ -801,7 +823,7 @@ function KeyPeople({
         <Link
           to="/organisations/$key"
           params={{ key: o.key ?? o.id }}
-          search={{ tab: 'people' }}
+          search={{ tab: 'people', ...(everyone ? { team: true as const } : {}) }}
           className={actionLink}
         >
           {phone ? 'See all' : <>People{peopleTotal !== undefined && ` (${peopleTotal})`} →</>}
@@ -1281,6 +1303,7 @@ function OrganisationAliases({
     undo && !undo.remove ? undo.key : undefined,
   );
   const [removing, setRemoving] = useState<string | undefined>(undo?.remove ? undo.key : undefined);
+  const [shapeError, setShapeError] = useState(false);
   const mutation = useOrganisationAlias();
   const matches = useOrganisations({ query: alias }, !!alias.trim());
   const toast = useToast();
@@ -1333,8 +1356,12 @@ function OrganisationAliases({
         className="space-y-3"
         onSubmit={(event) => {
           event.preventDefault();
-          setConfirmedAlias(alias.trim());
           mutation.reset();
+          if (!ALIAS_KEY.test(alias.trim())) {
+            setShapeError(true);
+            return;
+          }
+          setConfirmedAlias(alias.trim());
         }}
       >
         <label className="flex flex-col gap-2 text-base">
@@ -1343,7 +1370,16 @@ function OrganisationAliases({
             aria-label="Alternate organization key"
             list="alias-organisations"
             value={alias}
-            onChange={(e) => setAlias(e.target.value)}
+            aria-invalid={shapeError || undefined}
+            aria-describedby={shapeError ? 'alias-key-shape' : undefined}
+            onChange={(e) => {
+              setAlias(e.target.value);
+              // A confirmation (or a failed save) was about the old value; an
+              // edit asks again rather than resending what was confirmed.
+              setShapeError(false);
+              if (!removing) setConfirmedAlias(undefined);
+              if (mutation.error) mutation.reset();
+            }}
             className="rounded-control border border-input-rule bg-ground p-2"
           />
         </label>
@@ -1357,6 +1393,11 @@ function OrganisationAliases({
               </option>
             ))}
         </datalist>
+        {shapeError && (
+          <p id="alias-key-shape" role="alert" className="text-base">
+            Enter a key like domain:acme.io or github:acme.
+          </p>
+        )}
         {matches.isError && (
           <p role="alert">
             Couldn't search organizations.{' '}
@@ -1400,9 +1441,31 @@ function OrganisationAliases({
         </>
       )}
       {!sinksReady && <p className="text-fine text-muted">CRM status unavailable.</p>}
-      {mutation.error && <p role="alert">{errorCopy(mutation.error).message}</p>}
+      {mutation.error && <p role="alert">{aliasErrorMessage(mutation.error, name)}</p>}
     </Overlay>
   );
+}
+
+/** What the API accepts as an organisation key (`organisationKeyOf`, then this shape). */
+const ALIAS_KEY = /^(domain|github):[^\s:]+$/i;
+
+/** The engine's alias refusals, in the dialog's words rather than the API's. */
+function aliasErrorMessage(error: unknown, name: string): string {
+  if (error instanceof ApiError && error.code === 'USAGE') {
+    const message = error.message;
+    if (/expected domain:/i.test(message)) return 'Enter a key like domain:acme.io or github:acme.';
+    if (/to itself/i.test(message)) return `That is ${name}'s own key.`;
+    if (/already an alias/i.test(message))
+      return `${name} is itself an alias of another organization, so it can't take aliases.`;
+    if (/already canonical/i.test(message))
+      return 'That organization has aliases of its own. Remove them first.';
+    if (/already linked/i.test(message))
+      return 'That key is already an alias of another organization.';
+    return `Not saved: ${message.replace(/^(alias|canonical):\s*/, '').replace(/[.!?]+$/, '')}.`;
+  }
+  if (error instanceof ApiError && error.code === 'NOT_FOUND')
+    return 'No organization in this workspace has that key.';
+  return errorCopy(error).message;
 }
 
 /** The API's twelve buckets end at the current Monday UTC. */

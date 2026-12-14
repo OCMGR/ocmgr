@@ -64,6 +64,9 @@ it('restricts fetch redirects and sends only local callbacks when starting sign-
   await expect(workspaceFetch(new Request('https://other.example/v1/stats'))).rejects.toThrow();
   const requests = fetch.mock.calls.map(([request]) => request as Request);
   expect(requests.map((r) => r.mode)).toEqual(Array(5).fill('same-origin'));
+  // A same-origin request under the page's no-referrer policy would send
+  // Origin: null, which Better Auth refuses behind a TLS-terminating proxy.
+  expect(requests.map((r) => r.referrerPolicy)).toEqual(Array(5).fill('same-origin'));
   expect(requests.map((r) => r.redirect)).toEqual(['error', 'error', 'error', 'follow', 'error']);
   for (const request of requests.slice(0, 2))
     expect(await request.json()).toMatchObject({ callbackURL: '/' });

@@ -39,8 +39,10 @@ import {
 } from '../api/segments.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from '../lib/error-copy.js';
 import { decodeFilter, encodeFilter } from '../lib/filter-url.js';
 import { memberTotalLabel } from '../lib/member-total.js';
+import { GONE_QUIET_FILTER } from '../lib/member-views.js';
 import {
   type BuilderNode,
   conditionsOf,
@@ -160,15 +162,8 @@ const TEMPLATES: { name: string; filter: SegmentFilter }[] = [
     name: 'Newcomers (first seen 30d)',
     filter: { all: [{ field: 'contact.first_seen', op: 'within_last', value: { days: 30 } }] },
   },
-  {
-    name: 'Gone quiet',
-    filter: {
-      all: [
-        { field: 'activity.count', op: 'gte', value: 5, where: { within_last_days: 90 } },
-        { field: 'activity.last_at', op: 'not_within_last', value: { days: 30 } },
-      ],
-    },
-  },
+  // The Members chip's definition, so a saved "Gone quiet" counts what Home's card counts.
+  { name: 'Gone quiet', filter: GONE_QUIET_FILTER },
   {
     name: 'Lurkers',
     filter: {
@@ -1168,7 +1163,7 @@ function Detail({
                     )
                   ) : (
                     <p role="alert" className="text-base text-ink">
-                      {save.error.message}
+                      {isNetworkError(save.error) ? NETWORK_ERROR_MESSAGE : save.error.message}
                     </p>
                   ))}
               </fieldset>
@@ -1383,14 +1378,16 @@ function Detail({
                     · {status.data.enteredLast7d} joined · {status.data.leftLast7d} left
                   </span>
                 </h3>
-                <History
-                  id={id}
-                  window="7"
-                  since={since}
-                  onWindow={setWindow}
-                  onTotals={setMovementTotal}
-                  preview
-                />
+                <div className="-mx-4">
+                  <History
+                    id={id}
+                    window="7"
+                    since={since}
+                    onWindow={setWindow}
+                    onTotals={setMovementTotal}
+                    preview
+                  />
+                </div>
               </section>
               {status.data.usedBy && (
                 <section className="space-y-2">
@@ -2426,14 +2423,14 @@ function HistoryPage({
             className="h-row border-b border-rule"
             data-testid="movement-skeleton"
           >
-            <td colSpan={5} className="px-6">
+            <td colSpan={5} className="px-4 md:px-6">
               <span className="block h-4 w-72 animate-pulse bg-wash" />
             </td>
           </tr>
         ))}
       {query.isError && (
         <tr>
-          <td colSpan={5} className="px-6 py-5">
+          <td colSpan={5} className="px-4 py-5 md:px-6">
             <span role="alert">Couldn't load movement</span>{' '}
             <Control onClick={() => void query.refetch()}>Retry</Control>
           </td>
@@ -2441,7 +2438,7 @@ function HistoryPage({
       )}
       {query.isSuccess && !transitions.length && !query.data.nextCursor && cursor === undefined && (
         <tr>
-          <td colSpan={5} className="px-6 py-5 text-base text-muted">
+          <td colSpan={5} className="px-4 py-5 md:px-6 text-base text-muted">
             {window === 'all'
               ? 'No movement yet.'
               : window === '7'
@@ -2460,7 +2457,7 @@ function HistoryPage({
       ))}
       {preview && (transitions.length > 3 || query.data?.nextCursor) && (
         <tr>
-          <td colSpan={5} className="py-3">
+          <td colSpan={5} className="max-md:px-4 py-3">
             <Link
               to="/segments"
               search={{ open: id, tab: 'history', ...teamParam(team) }}
@@ -2475,7 +2472,7 @@ function HistoryPage({
       )}
       {!preview && last && query.data?.nextCursor && (
         <tr>
-          <td colSpan={5} className="px-6 py-3">
+          <td colSpan={5} className="px-4 py-3 md:px-6">
             <Control onClick={() => onMore(query.data?.nextCursor as string)}>Load more</Control>
           </td>
         </tr>
@@ -2515,7 +2512,7 @@ function Transition({ transition: t }: { transition: SegmentTransition }) {
           {new Date(t.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
         </div>
       </td>
-      <td className="max-md:w-full max-md:max-w-0 max-md:py-3">
+      <td className="max-md:w-full max-md:max-w-0 max-md:py-3 max-md:pl-4">
         <div className="flex items-center gap-2.5">
           {phone ? (
             <span
@@ -2564,7 +2561,7 @@ function Transition({ transition: t }: { transition: SegmentTransition }) {
         <div>{change?.summary ?? transitionFallback(t)}</div>
         {detail && <div className="font-mono text-cap text-muted">{detail}</div>}
       </td>
-      <td className="w-14 whitespace-nowrap md:w-auto md:whitespace-normal md:pr-6 text-right md:font-mono text-fine text-muted">
+      <td className="w-14 whitespace-nowrap max-md:pr-4 md:w-auto md:whitespace-normal md:pr-6 text-right md:font-mono text-fine text-muted">
         {phone
           ? new Date(t.at).toLocaleDateString('en-GB', { weekday: 'short' })
           : t.sizeAfter === undefined

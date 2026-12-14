@@ -61,11 +61,14 @@ export function MembersTable({
   onRetry,
   onEdit,
   onClear,
+  notFound,
   phoneSelecting = false,
 }: MemberTableProps & {
   onRetry(): void;
   onEdit(): void;
   onClear(): void;
+  /** What a NOT_FOUND means for this list (a segment that is gone), and the way out. */
+  notFound?: { message: string; clearLabel: string; onClear(): void } | undefined;
   phoneSelecting?: boolean;
 }) {
   const body = useRowLinks();
@@ -122,7 +125,16 @@ export function MembersTable({
     );
   };
   const code = error instanceof ApiError ? error.code : undefined;
-  const failure = memberReadFailure(code);
+  const failure =
+    code === 'NOT_FOUND'
+      ? {
+          message:
+            notFound?.message ?? "Something this list is narrowed to isn't in this workspace.",
+          detail: 'It may have been deleted. Clear it to see members again.',
+          docs: docsUrl('segments'),
+          retry: false,
+        }
+      : memberReadFailure(code);
   return (
     <div className="min-h-0 grow overflow-auto" aria-busy={pending}>
       <table
@@ -187,6 +199,10 @@ export function MembersTable({
                       <Control onClick={onEdit}>Edit filter</Control>
                       <Control onClick={onClear}>Clear filter</Control>
                     </>
+                  ) : code === 'NOT_FOUND' ? (
+                    <Control onClick={notFound?.onClear ?? onClear}>
+                      {notFound?.clearLabel ?? 'Clear filters'}
+                    </Control>
                   ) : failure.retry ? (
                     <Control onClick={onRetry}>Retry</Control>
                   ) : null}

@@ -155,7 +155,17 @@ export const VOCABULARY_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
   'gradual.certificate_issued',
 ]);
 
-/** The same initiated-by-member rule for activity reads and member filters. */
+/**
+ * The same initiated-by-member rule for activity reads and member filters.
+ *
+ * It is also what a *first contribution* is: Activity's First contributions,
+ * Home's first-time contributors and New members KPI, and the
+ * `activity.first_at` segment field with `where.initiated_by_member` all take
+ * the earliest row this admits. A like, a reaction, a star or a fork never
+ * makes somebody new; their first post or reply does. Being *active* is the
+ * wider analytics test (`isContributionSql`), which admits reactions, so a
+ * member who has only reacted is active and returning, never new.
+ */
 export function initiatedByMemberSql(type: SQL = sql`a.type`): SQL {
   return sql`${type} not in (${sql.join(
     [...PASSIVE_EVENT_TYPES].sort().map((t) => sql`${t}`),

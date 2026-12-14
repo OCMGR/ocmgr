@@ -2702,7 +2702,7 @@
           },
           {
             "flags": "--team",
-            "description": "Include the workspace’s own staff (default: community only)",
+            "description": "Everyone, staff included (REST/MCP team \"all\"); default: the community only",
             "defaultValue": false
           },
           {
@@ -2711,7 +2711,7 @@
           },
           {
             "flags": "--only-team",
-            "description": "Only the workspace’s own staff"
+            "description": "Only the workspace’s own staff (REST/MCP team true)"
           },
           {
             "flags": "--tag <name...>",
@@ -3063,11 +3063,11 @@
       },
       {
         "flags": "--no-team",
-        "description": "Leave the workspace’s own staff out of the feed"
+        "description": "Leave the workspace’s own staff out of the feed (REST/MCP team false)"
       },
       {
         "flags": "--only-team",
-        "description": "Only the workspace’s own staff"
+        "description": "Only the workspace’s own staff (REST/MCP team true)"
       },
       {
         "flags": "--initiated",
@@ -4797,7 +4797,7 @@
           },
           {
             "flags": "--team",
-            "description": "Count the workspace’s own staff too; by default every count is the community alone"
+            "description": "Count the workspace’s own staff too (REST/MCP team true); by default every count is the community alone"
           },
           {
             "flags": "--sort <how>",
@@ -4826,7 +4826,7 @@
         "options": [
           {
             "flags": "--no-team",
-            "description": "Leave the workspace’s own staff out of the people list"
+            "description": "Leave the workspace’s own staff out of the people list (REST/MCP team false); by default it lists everyone"
           },
           {
             "flags": "--limit <n>",
@@ -4986,7 +4986,7 @@
           },
           {
             "flags": "--team",
-            "description": "Count the workspace’s own staff too; by default the community alone"
+            "description": "Count the workspace’s own staff too (REST/MCP team true); by default the community alone"
           },
           {
             "flags": "--sort <how>",
@@ -5084,7 +5084,7 @@
       },
       {
         "flags": "--team",
-        "description": "Include the workspace’s own staff (default: community only)",
+        "description": "Everyone, staff included (REST/MCP team \"all\"); default: the community only",
         "defaultValue": false
       },
       {
@@ -5093,7 +5093,7 @@
       },
       {
         "flags": "--only-team",
-        "description": "Only the workspace’s own staff"
+        "description": "Only the workspace’s own staff (REST/MCP team true)"
       },
       {
         "flags": "--tag <name...>",

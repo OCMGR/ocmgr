@@ -47,7 +47,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { buildWorker } from '../src/worker.js';
+import { buildWorker, createRelabelRouter } from '../src/worker.js';
 
 const hasDb = databaseUrl() !== null;
 
@@ -310,6 +310,48 @@ describe.skipIf(!hasDb)('segment.sweep → segment.refresh', () => {
       expect(row?.evaluatedAt).toBeInstanceOf(Date);
       expect(await openMembers()).toHaveLength(1);
     } finally {
+      await handles.worker.stop();
+    }
+  });
+
+  it('walks what a served save deferred as soon as it commits, with no sweep', async () => {
+    // Launch QA (2026-12-13): a save past the inline bound marked the segment
+    // and nothing sent the job, so it waited for the hourly sweep. `serve`
+    // hands its router's `segmentsDeferred` to every tool context; this is that
+    // call, through a real queue, and no `segment.sweep` is sent.
+    const handles = buildWorker({
+      db: dbx.db,
+      connectionString: dbx.url,
+      work: true,
+      env: { ...process.env, OCMGR_WORKSPACE: ws },
+      pollingIntervalSeconds: 0.5,
+    });
+    await handles.worker.start();
+    const router = createRelabelRouter({ db: dbx.db, connectionString: dbx.url });
+    try {
+      await dbx.db.tenant(ws, (tx) =>
+        evaluateSegmentsFor(
+          tx,
+          Array.from(
+            { length: INLINE_MEMBER_LIMIT + 1 },
+            (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+          ),
+        ),
+      );
+      await router.segmentsDeferred(ws);
+      expect(router.enqueued).toBe(1);
+      const [row] = await until(async () => {
+        const found = await dbx.db.tenant(ws, (tx) =>
+          tx
+            .select({ evaluatedAt: schema.segments.evaluatedAt })
+            .from(schema.segments)
+            .where(eq(schema.segments.id, segmentId)),
+        );
+        return found[0]?.evaluatedAt !== null ? found : undefined;
+      });
+      expect(row?.evaluatedAt).toBeInstanceOf(Date);
+    } finally {
+      await router.close();
       await handles.worker.stop();
     }
   });

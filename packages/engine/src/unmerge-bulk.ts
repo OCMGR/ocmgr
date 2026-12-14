@@ -394,7 +394,8 @@ export async function bulkUnmerge(
     const b = after.get(p.b);
     return a !== undefined && b !== undefined && a !== b;
   });
-  if (options.allowRelink === true) await reopenSeparatedReviews(tx, separatedPairs, options.by);
+  if (options.allowRelink === true)
+    await reopenSeparatedReviews(tx, separatedPairs, options.by, splitBefore);
   if (options.allowRelink !== true && separatedPairs.length > 0) {
     await assertPairsNotSame(tx, separatedPairs, { by: options.by, reason, groupId, now });
   }
@@ -739,7 +740,8 @@ export async function undoGroup(
       const b = after.get(p.b);
       return a !== undefined && b !== undefined && a !== b;
     });
-    if (meta.allowRelink === true) await reopenSeparatedReviews(tx, separated, meta.by);
+    if (meta.allowRelink === true)
+      await reopenSeparatedReviews(tx, separated, meta.by, splitBefore);
     if (meta.allowRelink !== true && separated.length > 0) {
       await assertPairsNotSame(tx, separated, {
         by: meta.by,

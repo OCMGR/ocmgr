@@ -254,7 +254,7 @@ docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json
   | `events.publish_drain` / `events.publish_batch` / `events.publish` / `events.sweep` | workspace discovery, two drain lanes per workspace (ready first lanes outrank second lanes, including wakeups), retry children; cron/re-arm throttled to one sweep per five-second slot | Drains claim up to 32 rows at a time and yield after about ten seconds; free drain slots poll every two seconds, including with NOTIFY; explicit-ID jobs retain cap/slice continuations. Outpost from the first database registration of a successful delivery probe (shared `ops.events_delivery_state`; `events_delivery_since`, compared with when a row was recorded; a later workspace or one already publishing starts at its creation); pending rows recorded earlier become `unpublished`, explicit admin `events publish --since` replays them (ADR 0017) |
   | `events.retention` | hourly at minute 23, core partition | prune the terminal outbound ledger after 90 days and reader clearance, at most twenty batches of 1,000 through the restricted sweeper; lagging sinks hold ordinary events until 180 days, erasure topics until every sink passes; unresolved holds and pending deliveries always retain their event |
   | `events.publications_backfill` | worker start and events sweep | Release A copy retained in B: singleton core job, 1,000-row `(created_at, id)` pages; durable ops cursor and completion, at most one third copying, ten-second slices; B verifies completion before switching publishers to narrow state |
-  | `events.held` | durable destination hold windows, discovered by `events.sweep` | record cancellations and deliver chosen held events to one destination, 32 candidates per page; per-window singleton and persistent receipts resume after a crash; 72-hour eligibility, current erasure-safe payloads |
+  | `events.held` | durable destination hold windows, discovered by `events.sweep` | record the window in commit order from a saved resume point, record cancellations and deliver chosen held events to one destination, 64 candidates per page, up to 16 concurrent sends per process, ten-second job slices; per-window singleton and persistent receipts resume after a crash; 72-hour eligibility, current erasure-safe payloads |
   | `events.mcp_publish` / `events.mcp_sweep` / `events.mcp_reconcile` | native publish receipts, events sweep | independent MCP fan-out per event/principal tenant and subscription reconciliation; native delivery never waits for MCP cleanup (ADR 0041) |
   | `routine.sweep` | cron, every minute, core partition | read outbound events for local routine destinations, recover due deliveries and prune completed history after 30 days |
   | `routine.deliver` | `routine.sweep` | one direct Claude routine POST through pinned egress; persisted backoff, terminal 4xx and session link. Not the only routine path: `send_member_to_agent` and `send_organisation_to_agent` POST synchronously from the request (ADR 0041's 2026-10-26 and 2026-10-27 amendments) |
@@ -783,9 +783,11 @@ Nobody can invite the first owner, so the terminal does:
 ocmgr admin user create --email you@example.com --json   # prints .signInUrl
 ```
 
-The link is emailed when `SMTP_URL` is set and printed under a banner in the
-server log when it is not; it is never dropped silently, because it is the only
-way in. Everybody after the first is invited from Settings → Members.
+The link is always in the command's own output (`.signInUrl`), and emailed as
+well when `SMTP_URL` is set; the command does not write it to the server log,
+so its output is the only copy without SMTP. It is never dropped silently,
+because it is the only way in; running the command again issues a fresh one.
+Everybody after the first is invited from Settings → Members.
 
 Keys and people are related, not interchangeable: `POST /v1/api-keys` needs a
 **session** with `admin`, because a key that could mint another key is a

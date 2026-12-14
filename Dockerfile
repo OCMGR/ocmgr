@@ -236,7 +236,8 @@ ENV NODE_ENV=production \
 # not land.
 COPY --from=age /usr/local/bin/age /usr/local/bin/age-keygen /usr/local/bin/
 COPY --from=age /usr/local/share/doc/age/LICENSE /usr/local/share/doc/age/LICENSE
-COPY deploy/pgdg-ACCC4CF8.asc /usr/share/keyrings/pgdg.asc
+# A ZIP extracted with umask 077 leaves the public key unreadable by _apt.
+COPY --chmod=0644 deploy/pgdg-ACCC4CF8.asc /usr/share/keyrings/pgdg.asc
 RUN set -eu; \
     echo '0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /usr/share/keyrings/pgdg.asc' \
       | sha256sum -c -; \
@@ -301,7 +302,11 @@ LABEL org.opencontainers.image.title="Datum" \
 
 # The same probe `deploy/docker-compose.yml` uses, so `docker run … serve` and
 # any orchestrator that is not compose get a liveness signal too. `/healthz` is
-# the process plus `select 1`, and needs no credential.
+# the process plus `select 1`, and needs no credential. Only `serve` answers it:
+# a container running `ocmgr worker` from this image needs its healthcheck
+# disabled (`--no-healthcheck`, or `healthcheck: {disable: true}` in compose, as
+# the scale-out comment in `deploy/docker-compose.yml` shows), and its liveness
+# is the `system.canary` heartbeat in `ocmgr jobs status`.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
   CMD node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 

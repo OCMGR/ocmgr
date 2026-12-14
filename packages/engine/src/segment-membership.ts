@@ -1228,6 +1228,40 @@ export async function materialiseSegment(
 }
 
 /**
+ * How many of a walk's arrivals and departures are the community.
+ *
+ * Membership is materialised for everybody the filter matches, staff included,
+ * because `contact.is_team` is a filter field and a routing rule may opt into
+ * the team (`not_team: false`); so the walk's own lists, and the events it
+ * records, carry them. What a person is *told* moved is a headline count, and
+ * every headline count leaves the team out (ADR 0036): the same predicate
+ * `segmentMembershipCounts` and `segmentHistory` use, asked of each member's
+ * standing now, so a refresh's "left: N" agrees with the Movement list and the
+ * chips beside it.
+ */
+export async function communityMoveCounts(
+  tx: TenantTx,
+  walked: Pick<EvaluateSegmentsResult, 'entered' | 'left'>,
+): Promise<{ entered: number; left: number }> {
+  const ids = [...new Set([...walked.entered, ...walked.left].map((t) => t.memberId))];
+  if (ids.length === 0) return { entered: 0, left: 0 };
+  const settings = await getWorkspaceSettings(tx);
+  const outside = new Set<string>();
+  for (const slice of chunk(ids, REFRESH_CHUNK)) {
+    const rows = (
+      await tx.execute<{ id: string }>(sql`
+        select v.id from unnest(${sql.param(slice)}::uuid[]) as v(id)
+        where ${isOutsideCommunitySetSql(settings, sql`v.id`)}
+      `)
+    ).rows;
+    for (const r of rows) outside.add(r.id);
+  }
+  const count = (list: readonly SegmentTransition[]) =>
+    list.reduce((n, t) => (outside.has(t.memberId) ? n : n + 1), 0);
+  return { entered: count(walked.entered), left: count(walked.left) };
+}
+
+/**
  * `evaluated_at`, and the open rows counted back for the caller.
  *
  * The count is returned, not stored: explicit adds, merges and erasures can
@@ -1275,11 +1309,20 @@ export async function staleSegments(
   options: { olderThan?: Date; limit?: number } = {},
 ): Promise<string[]> {
   const cutoff = options.olderThan ?? (await segmentStaleCutoff(tx));
-  const limit = options.limit ?? 500;
+  return dueSegments(tx, cutoff, options.limit ?? 500);
+}
+
+async function dueSegments(
+  tx: TenantTx,
+  cutoff: Date | null,
+  limit: number | null,
+  segmentId?: string,
+): Promise<string[]> {
   const rows = (
     await tx.execute<{ id: string }>(sql`
       select s.id from ${segments} s
       where s.deleted_at is null
+        ${segmentId === undefined ? sql`` : sql`and s.id = ${segmentId}::uuid`}
         and (
           ((s.definition <> '{}'::jsonb or exists (select 1 from jsonb_array_elements(s.statuses) st where st ? 'filter'))
             and (s.evaluated_at is null or s.evaluated_at < ${cutoff}::timestamptz))
@@ -1294,6 +1337,25 @@ export async function staleSegments(
     `)
   ).rows;
   return rows.map((r) => r.id);
+}
+
+/**
+ * Segments a write in this workspace has deferred and nobody has walked since:
+ * `evaluated_at` null (a save or a hook past `INLINE_MEMBER_LIMIT`, a team
+ * change) or a clearing whose departures are still owed. Not the ones that are
+ * merely due the next hourly tick.
+ *
+ * What a served write reads *after it commits*, so the process holding a queue
+ * handle can send `segment.refresh` for them at once instead of leaving them
+ * at "Refreshing…" until the sweep. Read after the commit, not inside it: a
+ * job sent from inside the transaction could start before the row it walks is
+ * visible. The mark stays the durable half; this is only what makes it prompt.
+ */
+export async function deferredSegments(tx: TenantTx, segmentId?: string): Promise<string[]> {
+  // A save only needs its own id. A team change invalidates the whole set:
+  // send all its ids (enqueueBatch chunks them), without the hourly sweep cap.
+  // A null cutoff admits no timed evaluations, only explicit deferrals.
+  return dueSegments(tx, null, segmentId === undefined ? null : 1, segmentId);
 }
 
 /**
@@ -1730,7 +1792,16 @@ export async function segmentHistory(
   const since = options.since === undefined ? undefined : parseInstantBound('since', options.since);
   const parts = [sql`t.segment_id = ${segmentId}::uuid`];
   if (since !== undefined) parts.push(sql`t.at >= ${since}::timestamptz`);
-  const community = sql`not ${isOutsideCommunitySetSql(await getWorkspaceSettings(tx), sql`sm.member_id`)}`;
+  const settings = await getWorkspaceSettings(tx);
+  const community = sql`not ${isOutsideCommunitySetSql(settings, sql`sm.member_id`)}`;
+  /*
+   * The list answers the question its totals do: the community, with the team
+   * (and classified bots) left out, as every headline count means it. Asked of
+   * the member's standing now, like the totals and `segmentMembershipCounts`,
+   * so somebody who has since joined the team leaves the list and the counts
+   * together rather than staying as a departure nobody can find in a chip.
+   */
+  parts.push(sql`not ${isOutsideCommunitySetSql(settings, sql`t.member_id`)}`);
   // Bound each endpoint independently before counting. A FILTER aggregate over
   // both timestamps reads the segment's entire retained history on every page.
   const [totals] = (

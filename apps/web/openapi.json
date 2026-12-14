@@ -15606,7 +15606,7 @@
       "get": {
         "operationId": "list_resolutions",
         "summary": "list resolutions",
-        "description": "Read per-call disclosure audit by server, member or time, newest first. Returns member IDs and field names, never values. Pass nextCursor for the next page.\n\nNeeds the `read` scope. The same capability is `list_resolutions` over MCP and `ocmgr gateway resolutions` at a terminal.",
+        "description": "Read per-call disclosure audit by server, member or time, newest first. Returns member IDs and field names, never values. Viewers see only their own. Pass nextCursor for the next page.\n\nNeeds the `read` scope. The same capability is `list_resolutions` over MCP and `ocmgr gateway resolutions` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -21330,6 +21330,10 @@
                                           "is_contribution": {
                                             "type": "boolean",
                                             "description": "Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest."
+                                          },
+                                          "initiated_by_member": {
+                                            "type": "boolean",
+                                            "description": "Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it."
                                           }
                                         },
                                         "additionalProperties": false
@@ -21550,6 +21554,10 @@
                                           "is_contribution": {
                                             "type": "boolean",
                                             "description": "Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest."
+                                          },
+                                          "initiated_by_member": {
+                                            "type": "boolean",
+                                            "description": "Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it."
                                           }
                                         },
                                         "additionalProperties": false
@@ -21770,6 +21778,10 @@
                                           "is_contribution": {
                                             "type": "boolean",
                                             "description": "Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest."
+                                          },
+                                          "initiated_by_member": {
+                                            "type": "boolean",
+                                            "description": "Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it."
                                           }
                                         },
                                         "additionalProperties": false
@@ -26400,10 +26412,10 @@
                   ]
                 }
               ],
-              "description": "Defaults to false for community members. This excludes staff and members whose accounts are all classified as bots. true selects staff only. \"all\" includes everyone."
+              "description": "Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team; the web app’s ?team=true)."
             },
             "required": false,
-            "description": "Defaults to false for community members. This excludes staff and members whose accounts are all classified as bots. true selects staff only. \"all\" includes everyone.",
+            "description": "Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team; the web app’s ?team=true).",
             "name": "team",
             "in": "query"
           },
@@ -27873,10 +27885,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else."
+              "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else."
             },
             "required": false,
-            "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+            "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.",
             "name": "first_contribution",
             "in": "query"
           },
@@ -28444,10 +28456,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else."
+              "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else."
             },
             "required": false,
-            "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+            "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.",
             "name": "first_contribution",
             "in": "query"
           },
@@ -29229,10 +29241,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else."
+              "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else."
             },
             "required": false,
-            "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+            "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.",
             "name": "first_contribution",
             "in": "query"
           },
@@ -34001,7 +34013,7 @@
                             ]
                           }
                         ],
-                        "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone."
+                        "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team)."
                       },
                       "tags": {
                         "type": "array",
@@ -35831,7 +35843,7 @@
                     "activityWhere": {
                       "type": "object",
                       "additionalProperties": {},
-                      "description": "JSON Schema for the optional where on activity conditions, including source, types, channel, within_last_days, is_contribution and needs_reply."
+                      "description": "JSON Schema for the optional where on activity conditions, including source, types, channel, within_last_days, is_contribution, initiated_by_member and needs_reply."
                     },
                     "activityTypes": {
                       "type": "array",
@@ -37689,11 +37701,11 @@
                     },
                     "entered": {
                       "type": "integer",
-                      "description": "People the walk moved in."
+                      "description": "Community members the walk moved in; the team is left out, as in memberCount."
                     },
                     "left": {
                       "type": "integer",
-                      "description": "People the walk moved out."
+                      "description": "Community members the walk moved out; the team is left out, as in memberCount."
                     }
                   },
                   "required": [
@@ -37865,7 +37877,7 @@
                             ]
                           }
                         ],
-                        "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone."
+                        "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team)."
                       },
                       "tags": {
                         "type": "array",
@@ -41662,7 +41674,8 @@
                             "type": "string",
                             "enum": [
                               "The import failed. Verify the connection and retry the import.",
-                              "The server import file or folder is missing. Run ocmgr csv import for an upload source, or correct its path with ocmgr connection update and run ocmgr connection verify."
+                              "The server import file or folder is missing. Run ocmgr csv import for an upload source, or correct its path with ocmgr connection update and run ocmgr connection verify.",
+                              "The import path is outside this workspace's import directory, which queued and browser-started imports are limited to. Move the file into $OCMGR_IMPORT_DIR/<workspaceId> on the server (by default /data/imports/<workspaceId>), point the connection at it with ocmgr connection update, and run ocmgr connection verify."
                             ]
                           },
                           "pages": {
@@ -42523,10 +42536,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else."
+              "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else."
             },
             "required": false,
-            "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+            "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.",
             "name": "first_contribution",
             "in": "query"
           },
@@ -42915,10 +42928,10 @@
                   ]
                 }
               ],
-              "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone."
+              "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team)."
             },
             "required": false,
-            "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone.",
+            "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team).",
             "name": "team",
             "in": "query"
           },
@@ -44321,10 +44334,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals."
+              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only."
             },
             "required": false,
-            "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals.",
+            "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only.",
             "name": "team",
             "in": "query"
           },
@@ -44626,10 +44639,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "false leaves the workspace’s own staff out of the people list. links always leaves them out unless true."
+              "description": "Who the people list shows; headline counts always leave staff out. Omit: everyone, staff included (the CLI default). false: the community only, with teamExcluded counting the staff left out (CLI --no-team). true: staff only. Tracked links leave staff out unless true. Unlike list_organisations, where true means everyone."
             },
             "required": false,
-            "description": "false leaves the workspace’s own staff out of the people list. links always leaves them out unless true.",
+            "description": "Who the people list shows; headline counts always leave staff out. Omit: everyone, staff included (the CLI default). false: the community only, with teamExcluded counting the staff left out (CLI --no-team). true: staff only. Tracked links leave staff out unless true. Unlike list_organisations, where true means everyone.",
             "name": "team",
             "in": "query"
           },
@@ -45448,10 +45461,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals."
+              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only."
             },
             "required": false,
-            "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals.",
+            "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only.",
             "name": "team",
             "in": "query"
           },

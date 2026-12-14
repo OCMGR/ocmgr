@@ -34,7 +34,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { connectionActivated } from '../src/connection-activation.js';
-import { ConnectionConfigChangedError } from '../src/errors.js';
+import { ConnectionConfigChangedError, classifyError } from '../src/errors.js';
 import {
   ChannelPacer,
   claimDeliveryAttempt,
@@ -55,6 +55,7 @@ import {
   RoutingDestinationNotTeamError,
   RoutingRuleNotFoundError,
   RoutingScopeError,
+  RoutingTokenMissingError,
   redactMember,
   refreshDeliveriesForMember,
   runDiscover,
@@ -675,6 +676,36 @@ describe.skipIf(!hasDb)('routing', () => {
       await expect(attempt).rejects.toThrow(/chat:write/);
       // …and the message says what to do about it, not just what is wrong.
       await expect(attempt).rejects.toThrow(/reinstall/);
+      await expect(attempt).rejects.toThrow(/--disabled/);
+    });
+
+    it('names a missing bot token as the cause, not a missing scope', async () => {
+      const attempt = dbx.db.tenant(ws, (tx) =>
+        createRoutingRule(tx, {
+          name: 'no token',
+          source: 'github',
+          destinationConnectionId: destination,
+          destinationChannelId: 'C1',
+          checkDestination: async () => ({
+            connector: 'slack',
+            scopes: [],
+            hasChatWrite: false,
+            joinChannels: false,
+            tokenMissing: true,
+            detail: 'No bot token is stored on connection x',
+          }),
+        }),
+      );
+      await expect(attempt).rejects.toBeInstanceOf(RoutingTokenMissingError);
+      await expect(attempt).rejects.toThrow(/has no Slack bot token stored/);
+      await expect(attempt).rejects.toThrow(/--disabled/);
+      await expect(attempt).rejects.toThrow(`ocmgr connection connect ${destination}`);
+      // Not the scope page: there is no token to have scopes.
+      await expect(attempt).rejects.not.toThrow(/chat:write|reinstall/);
+      await expect(attempt.catch(classifyError)).resolves.toMatchObject({
+        code: 'USAGE',
+        kind: 'routing_destination',
+      });
     });
 
     it('lets the same rule be saved disabled, and checks the scope when it is switched on', async () => {

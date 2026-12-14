@@ -339,7 +339,7 @@ describe('Organizations', () => {
         HttpResponse.json({ organisations: [], total: 0, newThisMonth: 0, limit: 25 }),
       ),
     );
-    const { user } = mountAt('/organisations');
+    const { user } = mountAt('/organisations?min=0');
     expect(await screen.findByText('No companies yet.')).toBeVisible();
     await user.hover(screen.getByRole('link', { name: 'Connect a source' }));
     expect(await screen.findByText(/Companies come from non-enrichment work emails/)).toBeVisible();

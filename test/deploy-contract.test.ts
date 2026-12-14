@@ -29,6 +29,12 @@ describe('deploy/.env.example', () => {
       .filter((k): k is string => k !== undefined),
   );
 
+  it('passes the published app port to doctor even when it comes from the shell', () => {
+    const { app } = parse(read('deploy/docker-compose.yml')).services;
+    expect(app.environment.OCMGR_PORT).toMatch(/^\$\{OCMGR_PORT:-3000\}$/);
+    expect(app.ports[0]).toContain(`:${app.environment.OCMGR_PORT}:3000`);
+  });
+
   it('documents every variable doctor validates', () => {
     const missing = ENV_KEYS.filter((k) => !documented.has(k));
     expect(missing, 'add these to deploy/.env.example').toEqual([]);
@@ -63,7 +69,6 @@ describe('deploy/.env.example', () => {
     ],
     ['OCMGR_IMAGE', 'substituted by compose to choose the image; the process never sees it'],
     ['OCMGR_BIND_ADDR', 'compose port mapping'],
-    ['OCMGR_PORT', 'compose port mapping'],
     ['OCMGR_PUBLIC_HOST', 'the Caddyfile’s domain, under the `tls` profile'],
     ['COMPOSE_PROFILES', 'read by Compose itself to choose profiles; the process never sees it'],
     ['OCMGR_MIGRATE_ATTEMPTS', 'read by the container entrypoint’s retry loop, not by the CLI'],
@@ -101,6 +106,10 @@ describe('deploy/.env.example', () => {
     [
       'DELIVERY_MAX_CONCURRENCY',
       'Outpost’s own delivery concurrency, and the egress proxy’s sizing input inside the events image; no OCMGR process sees it',
+    ],
+    [
+      'LOG_WRITE_RETRY_SECONDS',
+      'Outpost’s own delivery-log write retry window, from our patched build in the events image; no OCMGR process sees it',
     ],
     [
       'OCMGR_EGRESS_PROXY_MAX_CONNECTIONS',
@@ -279,7 +288,9 @@ describe('Dockerfile', () => {
     expect(aptPackages, 'Debian’s age (1.1) would shadow the pinned release').not.toMatch(
       /\bage\b/,
     );
-    expect(dockerfile).toContain('COPY deploy/pgdg-ACCC4CF8.asc /usr/share/keyrings/pgdg.asc');
+    expect(dockerfile).toContain(
+      'COPY --chmod=0644 deploy/pgdg-ACCC4CF8.asc /usr/share/keyrings/pgdg.asc',
+    );
     expect(dockerfile).toContain('signed-by=/usr/share/keyrings/pgdg.asc');
     // A key fetched at build time is a build that depends on a key server and
     // a change nobody reviews.

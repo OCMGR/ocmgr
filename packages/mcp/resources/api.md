@@ -1332,10 +1332,14 @@ The same filter works on busy threads and exports; CLI
 From [Activity feed](https://ocmgr.com/docs/activity/index).
 
 `first_contribution=true` selects each non-team member's first **observed
-contribution**, not their first account or profile sighting. It uses
-`initiated_by_member` event types: reactions, stars, forks and account events
-cannot qualify. For example, after a source reports `signed_up`, `signed_in`
-and then `post`, the post is the first contribution. `false` selects the complement.
+contribution**, not their first account or profile sighting. Only an event the
+member started counts (the `initiated_by_member` event types), so reactions,
+votes, stars, forks and membership and account events cannot qualify. For
+example, after a source reports `signed_up`, `reaction` and then `post`, the
+post is the first contribution. Home's first-time contributors and New members
+use the same definition, as does the `activity.first_at` segment field with
+`where: {"initiated_by_member": true}`, so all of them count the same people.
+`false` selects the complement.
 `include=status` always returns
 `firstContribution: true` or `false`; minimal reads omit it.
 
@@ -1762,15 +1766,18 @@ cards by `posted_at`, skips by `created_at`, including archived rules' history.
 The rule-list `deliveryStats` window counts by creation time instead, so a card
 created before the digest period and posted during it belongs in the digest.
 
-KPIs use `analytics.activity.is_contribution`, excluding team: active people
-contributed in the period, new people made their first recorded contribution,
-and returning people contributed before it. **New + returning = active.** The
-newcomers item uses the same definition. Both sections and first-team-reply
-classification use the canonical team rule: the reserved tag or a team-domain
-email whose verification remains effective under current connection trust and
-newer sightings. Analytics includes reactions and stars;
-B2's `list_activity.first_contribution` currently means first *initiated* activity
-and excludes them. These reads can therefore differ. The pinned New vs returning
+KPIs exclude team. Active people made an `analytics.activity.is_contribution`
+in the period, which includes reactions and stars. New people made their first
+contribution in the period. A first contribution is an event the member
+started, never a reaction, vote, star, fork or account event: the definition
+`list_activity.first_contribution` uses. Returning people are every other active
+person: they contributed before the period, or have so far only reacted.
+**New + returning = active.** The newcomers item, Activity's First contributions
+for the same period and Home's See newcomers link (`activity.first_at` with
+`where: {"initiated_by_member": true}`) count the same people. Both sections and
+first-team-reply classification use the canonical team rule: the reserved tag or
+a team-domain email whose verification remains effective under current
+connection trust and newer sightings. The pinned New vs returning
 report still uses first seen; it is not yet aligned with digest's first contribution.
 
 Digest-only aggregates: `median_first_reply` applies the responsiveness report's

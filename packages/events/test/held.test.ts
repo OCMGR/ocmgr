@@ -12,12 +12,16 @@ import { sweepHeldDeliveries } from '../../engine/src/oauth-jobs.js';
 import type { DestinationView } from '../src/destinations.js';
 import {
   destinationWithHeld,
+  HELD_CHUNK,
+  HELD_PAGE,
   heldAttempts,
   processHeldPage,
   setDestinationHeld,
 } from '../src/held.js';
-import { getEvent, recordEvent } from '../src/log.js';
+import { getEvent, recordEvent, recordEvents } from '../src/log.js';
 import type { EventsClient, PublishInput } from '../src/outpost.js';
+import { PUBLICATION_SLOTS, publicationSlotState } from '../src/publish.js';
+import { seedDeliveryWorkspace } from './workspace.js';
 
 // Run by the maintainer: no Postgres or Docker is started by the unit config.
 describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boundary', () => {
@@ -491,5 +495,422 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
         return tx.execute(sql`delete from destination_held_deliveries returning id`);
       }),
     ).toMatchObject({ rows: [] });
+  });
+  it('reaches a later erasure behind a full page of capped receipts and resumes the backlog', async () => {
+    const ws = await seedDeliveryWorkspace(t);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const since = new Date(Date.now() - 60_000);
+    await t.superuser.query(
+      'update workspace_settings set plan_included_events = 0, usage_cap_events = 0 where workspace_id = $1',
+      [ws],
+    );
+    await run((tx) =>
+      recordEvents(
+        tx,
+        Array.from({ length: HELD_PAGE }, () => ({
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+        })),
+      ),
+    );
+    const erasure = await run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.redacted',
+        data: { member_id: randomUUID(), identity_ids: [] },
+      }),
+    );
+    const [window] = await run((tx) =>
+      tx
+        .insert(schema.destinationHolds)
+        .values({
+          destinationId: 'one',
+          disabledAt: since,
+          since,
+          topics: ['*'],
+          choice: 'deliver',
+          enabledAt: sql`clock_timestamp()`,
+        })
+        .returning(),
+    );
+    if (!window) throw new Error('Missing hold');
+    const sent: string[] = [];
+    const client = {
+      attempts: async () => ({ attempts: [] }),
+      destination: async () => ({ disabledAt: null }),
+      publish: async (input: PublishInput) => {
+        sent.push(input.id);
+        return { destinationIds: ['one'] };
+      },
+    } as unknown as EventsClient;
+    const page = () =>
+      processHeldPage(run, client, ws, window.id, () => new Date(), undefined, {
+        billingMode: 'polar',
+      });
+    expect(await page()).toBe(true);
+    expect(sent).toEqual([]);
+    expect(await page()).toBe(false);
+    expect(sent).toEqual([`held_${window.id}_${erasure.id}`]);
+    await t.superuser.query(
+      'update workspace_settings set usage_cap_events = null where workspace_id = $1',
+      [ws],
+    );
+    expect(await page()).toBe(true);
+    expect(await page()).toBe(false);
+    expect(sent).toHaveLength(HELD_PAGE + 1);
+    expect(new Set(sent).size).toBe(sent.length);
+  });
+
+  it('keeps the microseconds before enable and excludes the exact enable instant', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const since = new Date(Date.now() - 60_000);
+    const [a, b] = await run((tx) =>
+      recordEvents(
+        tx,
+        [1, 2].map(() => ({
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+        })),
+      ),
+    );
+    if (!a || !b) throw new Error('Missing events');
+    await t.superuser.query(
+      `update outbound_events set created_at = $1::timestamptz + case when id = $2 then interval '1 microsecond' else interval '2 microseconds' end where workspace_id = $3`,
+      [since, a.id, ws],
+    );
+    const [window] = await run((tx) =>
+      tx
+        .insert(schema.destinationHolds)
+        .values({
+          destinationId: 'one',
+          disabledAt: since,
+          since,
+          topics: ['member.created'],
+          choice: 'skip',
+          enabledAt: sql`${since}::timestamptz + interval '2 microseconds'`,
+        })
+        .returning(),
+    );
+    if (!window) throw new Error('Missing hold');
+    const client = { attempts: async () => ({ attempts: [] }) } as unknown as EventsClient;
+    await processHeldPage(run, client, ws, window.id, () => new Date());
+    const rows = await run((tx) => tx.select().from(schema.destinationHeldDeliveries));
+    expect(rows.map((r) => r.eventId)).toEqual([a.id]);
+  });
+
+  it('delivers held pages in chunks, keeps half the publication slots free, and resumes a failed send once', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const now = new Date();
+    const views = new Map<string, DestinationView>(
+      ['a', 'b'].map((id) => [
+        id,
+        {
+          id,
+          type: 'webhook',
+          topics: ['member.created'],
+          disabledAt: null,
+          createdAt: new Date(now.getTime() - 86_400_000).toISOString(),
+          target: 'https://example.test',
+          config: {},
+          recentFailures: 0,
+          lastAttemptStatus: null,
+        },
+      ]),
+    );
+    const sent = new Map<string, number>();
+    const checks = new Map<string, number>();
+    let inFlight = 0;
+    let peak = 0;
+    let failOnce: string | undefined;
+    const client = {
+      destination: async (_ws: string, id: string) => {
+        checks.set(id, (checks.get(id) ?? 0) + 1);
+        return views.get(id);
+      },
+      setDestinationFence: async () => undefined,
+      setDestinationEnabled: async (_ws: string, id: string, enabled: boolean) => {
+        const d = { ...(views.get(id) as DestinationView) };
+        d.disabledAt = enabled ? null : new Date().toISOString();
+        views.set(id, d);
+        return d;
+      },
+      attempts: async () => ({ attempts: [] }),
+      publish: async (input: PublishInput) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        try {
+          await new Promise((r) => setTimeout(r, 5));
+          if (input.id === failOnce) {
+            failOnce = undefined;
+            throw new Error('outpost unavailable');
+          }
+          const duplicate = sent.has(input.id);
+          sent.set(input.id, (sent.get(input.id) ?? 0) + 1);
+          return { duplicate, destinationIds: [input.destinationId as string] };
+        } finally {
+          inFlight--;
+        }
+      },
+    } as unknown as EventsClient;
+    for (const id of ['a', 'b'])
+      await setDestinationHeld(run, client, ws, id, false, { type: 'system' });
+    for (let i = 0; i < 40; i++)
+      await run((tx) =>
+        recordEvent(tx, {
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+        }),
+      );
+    for (const id of ['a', 'b'])
+      await setDestinationHeld(run, client, ws, id, true, { type: 'system' }, 'deliver');
+    const holds = await run((tx) => tx.select().from(schema.destinationHolds));
+    expect(holds).toHaveLength(2);
+    const receipts = (holdId: string) =>
+      run((tx) =>
+        tx
+          .select()
+          .from(schema.destinationHeldDeliveries)
+          .where(eq(schema.destinationHeldDeliveries.holdId, holdId)),
+      );
+    const [first, second] = holds;
+    if (!first || !second) throw new Error('Missing holds');
+    checks.clear();
+    // Fail one send in the middle of the first hold's second chunk.
+    let failing: string | undefined;
+    const original = client.publish.bind(client);
+    let seen = 0;
+    client.publish = async (input) => {
+      if (input.destinationId === first.destinationId && ++seen === HELD_CHUNK + 3) {
+        failing = input.id;
+        failOnce = input.id;
+      }
+      return original(input);
+    };
+    const results = await Promise.allSettled(
+      holds.map((h) => processHeldPage(run, client, ws, h.id, () => now)),
+    );
+    expect(results[0]).toMatchObject({ status: 'rejected' });
+    expect(results[1]).toMatchObject({ status: 'fulfilled' });
+    // One held chunk publishes at a time per process: live publishing keeps the rest.
+    expect(peak).toBeLessThanOrEqual(HELD_CHUNK);
+    expect(HELD_CHUNK * 2).toBeLessThanOrEqual(PUBLICATION_SLOTS);
+    expect(publicationSlotState()).toEqual({ held: 0, waiting: 0 });
+    // One destination check per chunk, not per send.
+    expect(checks.get(second.destinationId)).toBe(Math.ceil(40 / HELD_CHUNK));
+    const afterFailure = await receipts(first.id);
+    expect(afterFailure.find((r) => r.id === failing)?.state).toBe('sending');
+    // The failed send's siblings in its chunk were recorded; later chunks waited.
+    expect(afterFailure.filter((r) => r.state === 'published')).toHaveLength(2 * HELD_CHUNK - 1);
+    expect((await receipts(second.id)).every((r) => r.state === 'published')).toBe(true);
+    while (await processHeldPage(run, client, ws, first.id, () => now));
+    const settled = await receipts(first.id);
+    expect(settled).toHaveLength(40);
+    expect(settled.every((r) => r.state === 'published')).toBe(true);
+    expect(sent.size).toBe(80);
+    expect([...sent.values()].every((n) => n === 1)).toBe(true);
+  });
+
+  it('resumes recording at its commit position, skips commits before the window and still records a late commit', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const event = () => ({
+      topic: 'member.created' as const,
+      data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+    });
+    // Commits stamped an hour ago, before the window. Their events are left
+    // inside it, which no real write produces, so a scan that read them
+    // would record them: none may be recorded.
+    const before = await run((tx) => recordEvents(tx, Array.from({ length: 50 }, event)));
+    await t.superuser.query(
+      `update event_commits set created_at = now() - interval '1 hour' where workspace_id = $1`,
+      [ws],
+    );
+    // One commit wider than a page, so the resume point must be (seq, id).
+    const window = await run((tx) =>
+      recordEvents(tx, Array.from({ length: HELD_PAGE + 6 }, event)),
+    );
+    for (let i = 0; i < 3; i++) window.push(await run((tx) => recordEvent(tx, event())));
+    let release!: () => void;
+    let inserted!: (id: string) => void;
+    const insertedId = new Promise<string>((resolve) => {
+      inserted = resolve;
+    });
+    const commit = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const late = run(async (tx) => {
+      const recorded = await recordEvent(tx, event());
+      inserted(recorded.id);
+      await commit;
+      return recorded.id;
+    });
+    try {
+      const lateId = await insertedId;
+      const now = new Date();
+      let d: DestinationView = {
+        id: 'resume',
+        type: 'webhook',
+        topics: ['member.created'],
+        disabledAt: null,
+        createdAt: new Date(now.getTime() - 30 * 60_000).toISOString(),
+        target: 'https://example.test',
+        config: {},
+        recentFailures: 0,
+        lastAttemptStatus: null,
+      };
+      const client = {
+        destination: async () => d,
+        setDestinationFence: async () => undefined,
+        setDestinationEnabled: async (_ws: string, _id: string, enabled: boolean) => {
+          d = { ...d, disabledAt: enabled ? null : now.toISOString() };
+          return d;
+        },
+        attempts: async () => ({ attempts: [] }),
+      } as unknown as EventsClient;
+      await setDestinationHeld(
+        run,
+        client,
+        ws,
+        d.id,
+        false,
+        { type: 'system' },
+        undefined,
+        () => now,
+      );
+      const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
+      if (!hold) throw new Error('Missing test hold');
+      const recorded = async () =>
+        new Set(
+          (
+            await run((tx) =>
+              tx
+                .select({ eventId: schema.destinationHeldDeliveries.eventId })
+                .from(schema.destinationHeldDeliveries)
+                .where(eq(schema.destinationHeldDeliveries.holdId, hold.id)),
+            )
+          ).map((r) => r.eventId),
+        );
+      const position = async () =>
+        (
+          await run((tx) =>
+            tx
+              .select({
+                seq: schema.destinationHolds.recordedThroughSeq,
+                id: schema.destinationHolds.recordedThroughId,
+              })
+              .from(schema.destinationHolds)
+              .where(eq(schema.destinationHolds.id, hold.id)),
+          )
+        )[0];
+      await processHeldPage(run, client, ws, hold.id, () => now);
+      // A full page: the resume point is inside the wide commit.
+      const first = await position();
+      expect(first?.id).not.toBeNull();
+      expect((await recorded()).size).toBe(HELD_PAGE);
+      await processHeldPage(run, client, ws, hold.id, () => now);
+      // A short page has seen every visible commit.
+      expect((await position())?.id).toBeNull();
+      expect((await position())?.seq).toBeGreaterThan(first?.seq ?? 0);
+      expect(await recorded()).toEqual(new Set(window.map((e) => e.id)));
+      release();
+      await late;
+      await processHeldPage(run, client, ws, hold.id, () => now);
+      const all = await recorded();
+      expect(all.has(lateId)).toBe(true);
+      expect(all.size).toBe(window.length + 1);
+      expect(before.some((e) => all.has(e.id))).toBe(false);
+    } finally {
+      release();
+      await late;
+    }
+  });
+
+  it('starts the first page after the numerically last commit before the window, not the lexically last', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const event = () => ({
+      topic: 'member.created' as const,
+      data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+    });
+    // Two commits before the window whose seqs sort differently as text and
+    // as numbers: 9×10^k and 10^(k+1). The floor is the second; a text sort
+    // would pick the first and read the second commit's events.
+    const last = Number(
+      (
+        await t.superuser.query<{ v: string }>(
+          'select last_value::text as v from event_commits_seq_seq',
+        )
+      ).rows[0]?.v ?? '1',
+    );
+    const k = String(last).length;
+    await t.superuser.query(`select setval('event_commits_seq_seq', $1::bigint)`, [
+      9 * 10 ** k - 1,
+    ]);
+    const first = await run((tx) => recordEvents(tx, Array.from({ length: 3 }, event)));
+    await t.superuser.query(`select setval('event_commits_seq_seq', $1::bigint)`, [
+      10 ** (k + 1) - 1,
+    ]);
+    const second = await run((tx) => recordEvents(tx, Array.from({ length: 3 }, event)));
+    const seqs = (
+      await t.superuser.query<{ seq: string }>(
+        'select seq::text as seq from event_commits where workspace_id = $1 order by event_commits.seq',
+        [ws],
+      )
+    ).rows.map((r) => r.seq);
+    expect(seqs).toEqual([String(9 * 10 ** k), String(10 ** (k + 1))]);
+    // Stamped before the window; their events are left inside it, so a scan
+    // that started too early would record them.
+    await t.superuser.query(
+      `update event_commits set created_at = now() - interval '1 hour' where workspace_id = $1`,
+      [ws],
+    );
+    const window = await run((tx) => recordEvents(tx, Array.from({ length: 4 }, event)));
+    const now = new Date();
+    let d: DestinationView = {
+      id: 'lexical',
+      type: 'webhook',
+      topics: ['member.created'],
+      disabledAt: null,
+      createdAt: new Date(now.getTime() - 30 * 60_000).toISOString(),
+      target: 'https://example.test',
+      config: {},
+      recentFailures: 0,
+      lastAttemptStatus: null,
+    };
+    const client = {
+      destination: async () => d,
+      setDestinationFence: async () => undefined,
+      setDestinationEnabled: async (_ws: string, _id: string, enabled: boolean) => {
+        d = { ...d, disabledAt: enabled ? null : now.toISOString() };
+        return d;
+      },
+      attempts: async () => ({ attempts: [] }),
+    } as unknown as EventsClient;
+    await setDestinationHeld(
+      run,
+      client,
+      ws,
+      d.id,
+      false,
+      { type: 'system' },
+      undefined,
+      () => now,
+    );
+    const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
+    if (!hold) throw new Error('Missing test hold');
+    await processHeldPage(run, client, ws, hold.id, () => now);
+    const recorded = new Set(
+      (
+        await run((tx) =>
+          tx
+            .select({ eventId: schema.destinationHeldDeliveries.eventId })
+            .from(schema.destinationHeldDeliveries)
+            .where(eq(schema.destinationHeldDeliveries.holdId, hold.id)),
+        )
+      ).map((r) => r.eventId),
+    );
+    expect([...first, ...second].some((e) => recorded.has(e.id))).toBe(false);
+    expect(recorded).toEqual(new Set(window.map((e) => e.id)));
   });
 });

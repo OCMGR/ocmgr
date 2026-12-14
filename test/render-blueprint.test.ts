@@ -100,10 +100,10 @@ describe('deploy/render.yaml', () => {
 /**
  * Every command the Blueprint runs, against the commands the CLI registers.
  *
- * `dockerCommand` is a CMD appended to the image's `ocmgr` entrypoint, so
- * the first word is a subcommand. A rename in `packages/cli` that nobody
- * mirrored here is a container that exits on the first boot of a deploy.
+ * Render needs the complete command. Keep the same init process and CLI
+ * binary as the image entrypoint, then pass the registered subcommand.
  */
+const launcher = '/usr/bin/tini -- /usr/local/bin/ocmgr';
 describe('the commands it runs', () => {
   const commands = (() => {
     const dir = join(ROOT, 'packages/cli/src/commands');
@@ -126,15 +126,15 @@ describe('the commands it runs', () => {
     expect(commands).toContain('migrate');
   });
 
-  it('starts each service with a subcommand the CLI has', () => {
+  it('starts each service with the image entrypoint and a registered CLI command', () => {
+    const entrypoint = /^ENTRYPOINT (.+)$/m.exec(read('Dockerfile'))?.[1];
+    expect(JSON.parse(entrypoint ?? 'null')).toEqual(launcher.split(' '));
     for (const service of services) {
-      const first = (service.dockerCommand ?? '').split(/\s+/)[0];
-      expect(commands.has(first as string), `${service.name}: \`${first}\` is not a command`).toBe(
-        true,
-      );
-      // Not `ocmgr serve …`: ENTRYPOINT already supplies the binary, and
-      // repeating it makes the argument list `ocmgr ocmgr serve`.
-      expect(first, service.name).not.toBe('ocmgr');
+      const command = service.dockerCommand ?? '';
+      expect(command.startsWith(`${launcher} `), service.name).toBe(true);
+      const subcommand = command.slice(launcher.length + 1).split(/\s+/)[0];
+      expect(commands, service.name).toContain(subcommand);
+      if (service.type === 'web') expect(subcommand).toBe('serve');
     }
   });
 
@@ -145,16 +145,18 @@ describe('the commands it runs', () => {
 
   it('separates core and pieces consumption without embedding an API worker (ADR 0028)', () => {
     expect(api?.dockerCommand).not.toContain('--embedded-worker');
-    expect(worker?.dockerCommand).toBe('worker --queues core');
+    expect(worker?.dockerCommand).toBe(`${launcher} worker --queues core`);
     const workers = services.filter((service) => service.type === 'worker');
     expect(workers.map((service) => service.dockerCommand).sort()).toEqual([
-      'worker --queues core',
-      'worker --queues pieces',
+      `${launcher} worker --queues core`,
+      `${launcher} worker --queues pieces`,
     ]);
   });
 
   it('gives the pieces worker only its required environment, not the shared secret group', () => {
-    const pieces = services.find((service) => service.dockerCommand === 'worker --queues pieces');
+    const pieces = services.find(
+      (service) => service.dockerCommand === `${launcher} worker --queues pieces`,
+    );
     expect(pieces, 'missing isolated pieces worker').toBeDefined();
     const env = pieces?.envVars ?? [];
     expect(env.some((entry) => entry.fromGroup !== undefined)).toBe(false);
@@ -274,6 +276,7 @@ describe('the hosted environment', () => {
    * reason stops being true.
    */
   const NOT_ON_RENDER = new Map<string, string>([
+    ['OCMGR_PORT', 'the compose host port mapping; Render routes to the service port itself'],
     [
       'OCMGR_BARMAN_CATALOG_URL',
       'Owner-supplied Fly postgres-flex catalog credential; Render uses managed backups instead',

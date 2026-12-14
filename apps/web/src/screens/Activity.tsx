@@ -272,6 +272,11 @@ type ActivitySearch = {
   started?: boolean | undefined;
   team?: true | 'only' | undefined;
   view?: View | undefined;
+  /** Presence's range, source connection and Everyone (`team`), when it is the view. */
+  days?: 7 | 30 | 90 | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  connection?: string | undefined;
 };
 function localDate(at: Date) {
   return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
@@ -666,18 +671,7 @@ function ActivityList({
                         month: 'short',
                       })
                     }
-                    range={[
-                      Math.max(
-                        0,
-                        days.findIndex((d) => d.date === search.since),
-                      ),
-                      search.until
-                        ? Math.max(
-                            0,
-                            days.findIndex((d) => d.date === search.until),
-                          )
-                        : days.length - 1,
-                    ]}
+                    {...stripRange(days, search.since, search.until)}
                     label={
                       days.every((d) => d.count === 0)
                         ? 'No contributions in the last 30 days'
@@ -696,6 +690,18 @@ function ActivityList({
           onSummary={setPresenceSummary}
           onExport={setPresenceExport}
           controlsContainer={presenceControls}
+          scope={{
+            days: search.days,
+            from: search.from,
+            to: search.to,
+            connection: search.connection,
+            team: search.team === true,
+          }}
+          onScopeChange={(patch) => {
+            // Presence has Community and Everyone; Everyone is the feed's `team=true`.
+            const { team, ...rest } = patch;
+            set('team' in patch ? { ...rest, team: team ? true : undefined } : rest);
+          }}
         />
       ) : view === 'threads' ? (
         <BusiestThreads filter={filter} />
@@ -1306,9 +1312,10 @@ function Row({
         (name, then role and one tag), what in the middle (the title, then one
         muted line of where and what kind), when on the right. Every first
         line is 14/18 and every second line is 18px tall, so the columns line
-        up across the row and from row to row.
+        up across the row and from row to row. On a touch phone the checkbox
+        is always shown, so the row leaves room for it.
       */}
-      <article className="group relative grid min-h-row grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-rule px-4 py-3.5 hover:bg-wash focus-within:bg-wash md:grid-cols-[minmax(6rem,22%)_minmax(0,1fr)_auto] md:gap-x-4 md:gap-y-1 md:px-6 md:py-2">
+      <article className="group relative grid min-h-row grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-rule px-4 py-3.5 hover:bg-wash focus-within:bg-wash max-md:[@media(hover:none)]:pl-11 md:grid-cols-[minmax(6rem,22%)_minmax(0,1fr)_auto] md:gap-x-4 md:gap-y-1 md:px-6 md:py-2">
         <input
           type="checkbox"
           aria-label={
@@ -1318,7 +1325,7 @@ function Row({
           }
           checked={selected}
           onChange={toggle}
-          className="absolute left-1 opacity-0 group-hover:opacity-100 focus:opacity-100 checked:opacity-100 [@media(hover:none)]:opacity-100"
+          className="absolute left-1 opacity-0 group-hover:opacity-100 focus:opacity-100 checked:opacity-100 [@media(hover:none)]:opacity-100 max-md:[@media(hover:none)]:left-4"
         />
         <div className="flex min-w-0 items-center gap-2.5">
           <Avatar name={name} size={28} className="max-md:!size-6" />
@@ -2005,4 +2012,35 @@ function ActivityTagRemove({ id, tag }: { id: string; tag: string }) {
       </Tag>
     </span>
   );
+}
+
+const stripDate = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
+/**
+ * Where `since`/`until` fall on the thirty-day strip. A range that starts or
+ * ends off the strip is still said in its own dates, and one that misses it
+ * entirely selects no bars, rather than pretending to be the strip's first day.
+ */
+export function stripRange(
+  days: readonly { date: string }[],
+  since: string | undefined,
+  until: string | undefined,
+): { range: readonly [number, number]; rangeLabel?: string; outside?: boolean } {
+  const last = days.length - 1;
+  const first = days[0]?.date ?? '';
+  const end = days[last]?.date ?? '';
+  const startIndex = since ? days.findIndex((d) => d.date >= since) : 0;
+  const after = until ? days.findIndex((d) => d.date > until) : -1;
+  const endIndex = !until ? last : after === -1 ? last : after - 1;
+  const outside = startIndex === -1 || endIndex === -1 || startIndex > endIndex;
+  const offStrip = (since !== undefined && since < first) || (until !== undefined && until > end);
+  const rangeLabel =
+    outside || offStrip
+      ? since
+        ? `Showing ${stripDate(since)} – ${until ? stripDate(until) : 'today'}`
+        : `Showing up to ${stripDate(until ?? end)}`
+      : undefined;
+  if (outside) return { range: [0, last], outside: true, ...(rangeLabel ? { rangeLabel } : {}) };
+  return { range: [startIndex, endIndex], ...(rangeLabel ? { rangeLabel } : {}) };
 }

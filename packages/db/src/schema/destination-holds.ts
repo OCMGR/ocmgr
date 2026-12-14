@@ -1,4 +1,5 @@
 import {
+  bigint,
   foreignKey,
   index,
   integer,
@@ -35,6 +36,14 @@ export const destinationHolds = pgTable(
     /** Outcome totals of pruned receipts; updated atomically by the retention trigger. */
     prunedCounts: jsonb('pruned_counts').$type<Record<string, number>>().notNull().default({}),
     nextScanAt: timestamptz('next_scan_at').notNull().defaultNow(),
+    /**
+     * Receipt recording's resume point: every candidate event in a commit
+     * ordered at or before (seq, event id) has a receipt. Null scans from the
+     * window's start. Commit order (event_commits.seq) also covers late
+     * commits, so no page rescans the window.
+     */
+    recordedThroughSeq: bigint('recorded_through_seq', { mode: 'number' }),
+    recordedThroughId: uuid('recorded_through_id'),
     createdAt: writeStamp('created_at'),
   },
   (t) => [

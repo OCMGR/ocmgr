@@ -423,6 +423,27 @@ describe('doctor --init', () => {
     expect(nextSteps.every((s) => s.what_to_say.length > 0)).toBe(true);
     expect(nextSteps.some((s) => s.human_url?.includes('api.slack.com'))).toBe(true);
     expect(nextSteps.some((s) => s.human_url === undefined)).toBe(true);
+    // `exec` without -T allocates a TTY, which an agent's shell does not have.
+    const steps = nextSteps.map((s) => s.what_to_say).join('\n');
+    expect(steps).toContain('exec -T app ocmgr doctor --json');
+    expect(steps).not.toMatch(/exec app/);
+    expect(steps).toContain('curl -s http://localhost:3000/healthz');
+    // Only the command prints an `admin user create` link; the server never logs it.
+    expect(steps).not.toMatch(/that output and in the server log/);
+  });
+
+  it('names the configured public URL in the health check step', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'cf-doctor-')), '.env');
+    writeFileSync(path, 'OCMGR_PUBLIC_URL=http://localhost:3100\n');
+    const { nextSteps } = await initEnvFile(path);
+    const steps = nextSteps.map((s) => s.what_to_say).join('\n');
+    expect(steps).toContain('curl -s http://localhost:3100/healthz');
+    expect(steps).not.toContain('localhost:3000');
+    const own = join(mkdtempSync(join(tmpdir(), 'cf-doctor-')), '.env');
+    const custom = await initEnvFile(own, { publicUrl: 'https://community.example' });
+    expect(custom.nextSteps.map((s) => s.what_to_say).join('\n')).toContain(
+      'curl -s https://community.example/healthz',
+    );
   });
 });
 
@@ -647,9 +668,101 @@ describe('checks that need no database', () => {
 
   it('fails when a configured public URL does not answer', async () => {
     // Port 1 is reserved and nothing listens on it.
-    const r = await publicUrlCheck({ OCMGR_PUBLIC_URL: 'http://127.0.0.1:1' });
+    // Serving port 1 too, so the remapped-port fallback below cannot find an
+    // app another process happens to run on 3000.
+    const r = await publicUrlCheck({ OCMGR_PUBLIC_URL: 'http://127.0.0.1:1' }, 1);
     expect(r.status).toBe('failed');
     expect(r.detail).toContain('/healthz');
+  });
+
+  describe('a loopback public URL on a host port remapped with OCMGR_PORT', () => {
+    // Inside the compose container `localhost:3100` is nothing; the app is on
+    // the port it serves. This server stands in for that app.
+    let app: Server;
+    let servePort: number;
+    let issuer = '';
+    beforeAll(async () => {
+      app = createServer((req, res) => {
+        res.setHeader('content-type', 'application/json');
+        if (req.url === '/healthz') res.end(JSON.stringify({ status: 'ok', database: 'ok' }));
+        else if (req.url === '/.well-known/oauth-authorization-server')
+          res.end(JSON.stringify({ issuer, jwks_uri: `${issuer}/auth/jwks` }));
+        else if (req.url === '/auth/jwks') res.end(JSON.stringify({ keys: [{ kid: 'k' }] }));
+        else res.writeHead(404).end('{}');
+      });
+      await new Promise<void>((resolve) => app.listen(0, '127.0.0.1', resolve));
+      servePort = (app.address() as AddressInfo).port;
+    });
+    afterAll(async () => {
+      await new Promise((resolve) => app?.close(resolve));
+    });
+
+    it('skips public_url with a hint naming the remap rather than the firewall', async () => {
+      const r = await publicUrlCheck(
+        { OCMGR_PUBLIC_URL: 'http://localhost:1', OCMGR_PORT: '1' },
+        servePort,
+      );
+      expect(r.status).toBe('skipped');
+      expect(r.ok).toBe(true);
+      expect(r.detail).toContain(`127.0.0.1:${servePort}/healthz`);
+      expect(r.hint).toContain('OCMGR_PORT');
+      expect(r.hint).toContain('curl -s http://localhost:1/healthz');
+      expect(r.hint).not.toMatch(/ufw|firewall/);
+    });
+
+    it('checks agent_auth against the app, keeping the configured URL as the issuer', async () => {
+      issuer = 'http://localhost:1';
+      const env = {
+        OCMGR_AUTH_SECRET: 'x'.repeat(32),
+        OCMGR_PUBLIC_URL: issuer,
+        OCMGR_PORT: '1',
+      };
+      const r = await agentAuthCheck(env, servePort);
+      expect(r.status).toBe('ok');
+      expect(r.detail).toContain('issuer http://localhost:1, 1 signing key');
+      expect(r.detail).toContain('OCMGR_PORT');
+      // The issuer is still compared with the configured URL, not the one read.
+      issuer = `http://127.0.0.1:${servePort}`;
+      expect((await agentAuthCheck(env, servePort)).status).toBe('failed');
+    });
+
+    it('fails a loopback URL whose port is not the declared OCMGR_PORT', async () => {
+      // On the host, or with a mistyped port, nothing was remapped.
+      for (const env of [
+        { OCMGR_PUBLIC_URL: 'http://localhost:1' },
+        { OCMGR_PUBLIC_URL: 'http://localhost:1', OCMGR_PORT: '2' },
+      ])
+        expect((await publicUrlCheck(env, servePort)).status).toBe('failed');
+    });
+
+    it.each(['metadata', 'keys', 'redirect'])(
+      'does not mask broken public %s with the healthy local app',
+      async (failure) => {
+        const proxy = createServer((req, res) => {
+          if (failure === 'redirect') return res.writeHead(302, { location: '/login' }).end();
+          if (failure === 'metadata' || req.url === '/auth/jwks')
+            return res.end('<html>error</html>');
+          res.end(JSON.stringify({ issuer, jwks_uri: `${issuer}/auth/jwks` }));
+        });
+        await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+        try {
+          issuer = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+          const env = {
+            OCMGR_AUTH_SECRET: 'x'.repeat(32),
+            OCMGR_PUBLIC_URL: issuer,
+            OCMGR_PORT: new URL(issuer).port,
+          };
+          expect((await agentAuthCheck(env, servePort)).status).toBe('failed');
+        } finally {
+          await new Promise((resolve) => proxy.close(resolve));
+        }
+      },
+    );
+
+    it('still fails a non-loopback URL that does not answer', async () => {
+      const r = await publicUrlCheck({ OCMGR_PUBLIC_URL: 'http://doctor-test.invalid' }, servePort);
+      expect(r.status).toBe('failed');
+    });
   });
 
   it('skips the agent authorization server when there is no sign-in at all', async () => {
@@ -675,10 +788,13 @@ describe('checks that need no database', () => {
   it('accepts loopback http, which is what local development is', async () => {
     // Port 1 is reserved, so this gets past the scheme rule and fails on the
     // fetch — which is the point: the scheme is not what refused it.
-    const r = await agentAuthCheck({
-      OCMGR_AUTH_SECRET: 'x'.repeat(32),
-      OCMGR_PUBLIC_URL: 'http://127.0.0.1:1',
-    });
+    const r = await agentAuthCheck(
+      {
+        OCMGR_AUTH_SECRET: 'x'.repeat(32),
+        OCMGR_PUBLIC_URL: 'http://127.0.0.1:1',
+      },
+      1,
+    );
     expect(r.status).toBe('failed');
     expect(r.detail).toContain('.well-known/oauth-authorization-server');
   });

@@ -79,6 +79,14 @@ check "allow: Outpost's own configuration error is reported, straight after" \
   starts "$(line 2)" 'config validation error'
 check "allow: Outpost's status" test "$status" -eq 1
 
+# The original and rebuilt binaries report the same version. Force the server
+# to parse the new setting before validation or network access. An unpatched
+# server ignores it and complains about missing log storage instead.
+out=$(docker run --rm --network none -e LOG_WRITE_RETRY_SECONDS=invalid "$IMAGE" serve 2>&1)
+status=$?
+check 'serve: the server parses the log write retry setting' has 'LogWriteRetrySeconds'
+check 'serve: an invalid log write retry setting stops startup' test "$status" -eq 1
+
 for policy in deny allow; do
   run "$policy" --version
   check "$policy --version: the pinned Outpost" test "$out" = "$VERSION"

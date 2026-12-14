@@ -9,6 +9,8 @@ import {
   checkConnectionPaths,
   prepareConnectionCreate,
   prepareConnectionUpdate,
+  servedImportPathWarning,
+  servedImportRoot,
 } from '../src/connections.js';
 import { classifyError, PathOutsideImportRootError } from '../src/errors.js';
 import { verifyConnection } from '../src/setup.js';
@@ -248,4 +250,48 @@ it('lets terminals read outside imports but refuses the import root and device f
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+describe('the terminal verify warning for queued import paths', () => {
+  it('uses OCMGR_IMPORT_DIR, else $OCMGR_DATA_DIR/imports, as serve and worker do', () => {
+    expect(servedImportRoot({ OCMGR_IMPORT_DIR: '/srv/in', OCMGR_DATA_DIR: '/x' })).toBe('/srv/in');
+    expect(servedImportRoot({ OCMGR_DATA_DIR: '/x' })).toBe('/x/imports');
+    expect(servedImportRoot({})).toBe('/data/imports');
+  });
+
+  it('warns about a CSV or Slack export path outside the workspace directory', async () => {
+    const outside = join(importRoot, 'members.csv');
+    await writeFile(outside, 'email\n');
+    for (const kind of ['csv', 'slack-export']) {
+      const warning = await servedImportPathWarning(
+        kind,
+        { path: outside },
+        workspaceId,
+        'conn-1',
+        importRoot,
+      );
+      expect(warning).toContain(`outside ${workspaceRoot}`);
+      expect(warning).toContain('ocmgr connection update conn-1');
+    }
+  });
+
+  it('says nothing for a path inside it, an upload source or another connector', async () => {
+    const inside = join(workspaceRoot, 'members.csv');
+    await writeFile(inside, 'email\n');
+    expect(
+      await servedImportPathWarning('csv', { path: inside }, workspaceId, 'c', importRoot),
+    ).toBeUndefined();
+    expect(
+      await servedImportPathWarning('csv', { browserUpload: true }, workspaceId, 'c', importRoot),
+    ).toBeUndefined();
+    expect(
+      await servedImportPathWarning(
+        'github',
+        { path: '/etc/passwd' },
+        workspaceId,
+        'c',
+        importRoot,
+      ),
+    ).toBeUndefined();
+  });
 });

@@ -18,6 +18,7 @@ import {
   BULK_MEMBER_LIMIT,
   BulkLimitError,
   CUSTOM_FIELD_VALUE_TYPES,
+  communityMoveCounts,
   createSegment,
   createTag,
   deleteTag,
@@ -45,8 +46,10 @@ import {
 import { SEGMENT_FIELD_GROUPS, SegmentHistoryInput, UpdateCustomFieldInput } from '@ocmgr/mcp';
 import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
-import { openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
+import { databaseUrl, openHandles, parseJsonFlag, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
+import type { Output } from '../output.js';
+import { submitSegmentRefresh } from '../worker.js';
 import { memberSelectionFlags, selectedMembers, selectionBatches } from './member-selection.js';
 import { isoDate, positiveInt } from './members.js';
 import type { ExportFilterOptions } from './read.js';
@@ -86,6 +89,43 @@ async function read<T>(
   const h = openHandles();
   try {
     return await h.db.tenant(workspaceId, fn);
+  } finally {
+    await h.close();
+  }
+}
+
+/**
+ * After a save commits, send `segment.refresh` for whatever it deferred (a
+ * filter saved on a community over `INLINE_MEMBER_LIMIT`, a team-domain
+ * change), so the segment is walked now rather than at the hourly sweep. With
+ * no worker alive nothing would walk it at all, so say so and name the command
+ * that does it here. Never fails the save: it has committed.
+ */
+export async function queueDeferredSegments(
+  out: Output,
+  workspaceId: string,
+  segmentId?: string,
+): Promise<void> {
+  const h = openHandles();
+  try {
+    const { queued, segmentIds } = await submitSegmentRefresh({
+      db: h.db,
+      connectionString: databaseUrl(),
+      ops: h.pool,
+      workspaceId,
+      segmentId,
+    });
+    if (segmentIds.length === 0) return;
+    const n = `${segmentIds.length} segment${segmentIds.length === 1 ? '' : 's'}`;
+    out.note(
+      queued
+        ? `segments: queued a full walk of ${n}; a worker is evaluating it now.`
+        : `segments: ${n} still need a full walk and no worker is running, so membership stays incomplete until one does. Run ocmgr segments refresh ${segmentIds[0]} to walk it now, or start ocmgr worker.`,
+    );
+  } catch (err) {
+    out.note(
+      `warning: could not queue a segment refresh (${err instanceof Error ? err.message : String(err)}); the hourly sweep will walk it.`,
+    );
   } finally {
     await h.close();
   }
@@ -503,23 +543,23 @@ function registerSegments(program: Command): void {
           const ws = requireWorkspace(opts.workspace);
           const definition = definitionFrom(opts);
           const statuses = statusesFlag(opts.statuses);
-          out.result(
-            await write(ws, opts.dryRun === true, (tx) =>
-              createSegment(tx, {
-                name,
-                ...(opts.description !== undefined ? { description: opts.description } : {}),
-                ...(definition !== undefined ? { definition } : {}),
-                ...(statuses !== undefined ? { statuses } : {}),
-                actor: terminalActor(),
-              }).then(async (created) => {
-                if (!created.created)
-                  out.note(
-                    `Segment "${name}" already exists; reused it. Submitted filters, description and statuses were not applied. Use ocmgr segments update "${name}" to change it.`,
-                  );
-                return { ...(await segmentStatus(tx, created.id)), created: created.created };
-              }),
-            ),
+          const saved = await write(ws, opts.dryRun === true, (tx) =>
+            createSegment(tx, {
+              name,
+              ...(opts.description !== undefined ? { description: opts.description } : {}),
+              ...(definition !== undefined ? { definition } : {}),
+              ...(statuses !== undefined ? { statuses } : {}),
+              actor: terminalActor(),
+            }).then(async (created) => {
+              if (!created.created)
+                out.note(
+                  `Segment "${name}" already exists; reused it. Submitted filters, description and statuses were not applied. Use ocmgr segments update "${name}" to change it.`,
+                );
+              return { ...(await segmentStatus(tx, created.id)), created: created.created };
+            }),
           );
+          out.result(saved);
+          if (opts.dryRun !== true) await queueDeferredSegments(out, ws);
         },
       ),
     );
@@ -568,19 +608,19 @@ function registerSegments(program: Command): void {
           const definition: SegmentDefinition | undefined =
             opts.clearFilter === true ? {} : filter !== undefined ? { filter } : undefined;
           const statuses = statusesFlag(opts.statuses);
-          out.result(
-            await write(ws, opts.dryRun === true, (tx) =>
-              updateSegment(tx, {
-                ...(opts.unpin ? { pinned: false } : opts.pin ? { pinned: true } : {}),
-                segment,
-                ...(opts.name !== undefined ? { name: opts.name } : {}),
-                ...(opts.description !== undefined ? { description: opts.description } : {}),
-                ...(definition !== undefined ? { definition } : {}),
-                ...(statuses !== undefined ? { statuses } : {}),
-                actor: terminalActor(),
-              }).then((updated) => segmentStatus(tx, updated.id)),
-            ),
+          const saved = await write(ws, opts.dryRun === true, (tx) =>
+            updateSegment(tx, {
+              ...(opts.unpin ? { pinned: false } : opts.pin ? { pinned: true } : {}),
+              segment,
+              ...(opts.name !== undefined ? { name: opts.name } : {}),
+              ...(opts.description !== undefined ? { description: opts.description } : {}),
+              ...(definition !== undefined ? { definition } : {}),
+              ...(statuses !== undefined ? { statuses } : {}),
+              actor: terminalActor(),
+            }).then((updated) => segmentStatus(tx, updated.id)),
           );
+          out.result(saved);
+          if (opts.dryRun !== true) await queueDeferredSegments(out, ws);
         },
       ),
     );
@@ -654,8 +694,7 @@ function registerSegments(program: Command): void {
               status: 'walked' as const,
               memberCount: walked.memberCount,
               evaluatedAt: walked.evaluatedAt,
-              entered: walked.entered.length,
-              left: walked.left.length,
+              ...(await communityMoveCounts(tx, walked)),
             };
           }),
         );

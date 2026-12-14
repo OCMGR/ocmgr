@@ -199,6 +199,18 @@ describe('the filter builder', () => {
     });
   });
 
+  // QA 2026-12-13: a save that never reached the server read "Failed to fetch".
+  it('says a save that never reached Datum in words', async () => {
+    server.use(http.post('/v1/segments', () => HttpResponse.error()));
+    const { user } = mountAt('/segments?open=new');
+    await user.type(await screen.findByPlaceholderText('Champions'), 'Network test');
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText("Couldn't reach Datum. Check your connection and try again."),
+    ).toBeVisible();
+    expect(screen.queryByText(/fetch/i)).toBeNull();
+  });
+
   // create_segment answers a taken name, case-insensitively, with the existing
   // segment and ignores the filter. The form must prevent that loss of work.
   it('refuses a name another segment already has, before creating anything', async () => {
@@ -624,6 +636,19 @@ describe('the filter builder', () => {
               op: 'gte',
               value: 1,
               where: { within_last_days: 30, is_contribution: true },
+            },
+          ],
+        },
+      });
+    });
+    await user.click(screen.getByRole('checkbox', { name: 'started by the member' }));
+    await waitFor(() => {
+      const last = requestsTo('/v1/segments/preview').at(-1);
+      expect(bodyOf(last as (typeof recorded)[number])).toMatchObject({
+        filter: {
+          all: [
+            {
+              where: { within_last_days: 30, is_contribution: true, initiated_by_member: true },
             },
           ],
         },

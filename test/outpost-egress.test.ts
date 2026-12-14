@@ -282,10 +282,14 @@ it('ships the boundary for every Outpost process and denies by default', () => {
     /^FROM gcr\.io\/distroless\/nodejs22-debian13:nonroot@sha256:[0-9a-f]{64} AS node$/m,
   );
   expect(dockerfile).toContain('COPY --chmod=644 deploy/events/egress-proxy.mjs');
+  // The build stages compile Outpost (and its portal) from pinned source; the
+  // final stage, the image that ships, only copies files: no npm, no RUN.
   const instructions = dockerfile
+    .slice(dockerfile.lastIndexOf('\nFROM '))
     .split('\n')
     .filter((line) => !line.startsWith('#'))
     .join('\n');
+  expect(instructions).toMatch(/^\nFROM hookdeck\/outpost:v1\.10\.0@sha256:/);
   expect(instructions).not.toMatch(/\bnpm\b|node_modules|\bRUN\b/);
   expect(read('deploy/events/egress-proxy.mjs')).not.toMatch(/from '(?!node:)[^']+'/);
   expect(dockerfile).toContain(
@@ -298,6 +302,10 @@ it('ships the boundary for every Outpost process and denies by default', () => {
     expect(service.environment.OCMGR_EGRESS_PRIVATE).toBe(`\${OCMGR_EGRESS_PRIVATE:-deny}`);
     expect(service.entrypoint).toBeUndefined();
   }
+  expect(compose.services['outpost-log'].environment).toMatchObject({
+    SERVICE: 'log',
+    LOG_WRITE_RETRY_SECONDS: `\${LOG_WRITE_RETRY_SECONDS:-300}`,
+  });
   // Compose keeps its own one-shot migrate service, and does not migrate twice.
   for (const name of ['outpost', 'outpost-delivery', 'outpost-log', 'outpost-migrate'])
     expect(compose.services[name].environment.OCMGR_OUTPOST_MIGRATE_ON_START).toBeUndefined();
@@ -342,6 +350,7 @@ it('passes the self-host smoke script against the shipped entrypoint', async () 
         // What hookdeck/outpost:v1.10.0 prints: its version, or its refusal to
         // start without log storage, as its launcher reports it.
         'if [ "$#" -eq 1 ] && [ "$1" = --version ]; then echo "outpost version 1.10.0"; exit 0; fi',
+        'if [ "$LOG_WRITE_RETRY_SECONDS" = invalid ]; then echo "env: parse error on field LogWriteRetrySeconds" >&2; exit 1; fi',
         'echo "config validation error: log storage must be provided" >&2',
         'echo "exit status 1" >&2',
         'exit 1',
@@ -410,9 +419,14 @@ it('passes the self-host smoke script against the shipped entrypoint', async () 
     );
     expect(r.stderr).not.toContain('FAILED');
     expect(r.status, r.stdout + r.stderr).toBe(0);
-    expect(r.stdout.match(/^ok: /gm)).toHaveLength(15);
+    expect(r.stdout.match(/^ok: /gm)).toHaveLength(17);
     expect(r.stdout).toContain('--- OCMGR_EGRESS_PRIVATE=unset serve (exit 1)');
     expect(r.stdout).toContain('ok: unset: the image denies, and names its mode first');
+    // Stock v1.10.0 reports the same version but ignores the retry setting.
+    writeFileSync(
+      outpost,
+      readFileSync(outpost, 'utf8').replace(/^if .*LogWriteRetrySeconds.*$/m, ''),
+    );
     // The script must reject a wrapper that omits its banner.
     writeFileSync(
       wrapper,
@@ -427,6 +441,7 @@ it('passes the self-host smoke script against the shipped entrypoint', async () 
       { encoding: 'utf8', env, timeout: 20_000 },
     );
     expect(broken.status).toBe(1);
+    expect(broken.stderr).toContain('FAILED: serve: the server parses the log write retry setting');
     expect(broken.stderr).toContain('FAILED: deny: the wrapper names its mode first');
     expect(broken.stderr).toContain('FAILED: unset: the image denies, and names its mode first');
     // An image that bakes in allow must fail the unset run; the wrapper

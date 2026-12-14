@@ -1,6 +1,7 @@
 import {
   addCsvToSegment,
   addSelectedToSegment,
+  communityMoveCounts,
   createSegment,
   GetSegmentMemberStatusInput,
   getSegment,
@@ -141,6 +142,9 @@ export const create_segment = defineTool({
         created: created.created,
       })),
     );
+    // Past the inline bound the save only marks the segment; send the walk now,
+    // after the commit, so it is not at "Refreshing…" until the hourly sweep.
+    await ctx.enqueueSegmentRefresh?.().catch(() => undefined);
     return { ...segment, definition: segmentDefinitionView(segment.definition) };
   },
 });
@@ -174,6 +178,8 @@ export const update_segment = defineTool({
         actor: ctx.actor,
       }).then((updated) => segmentStatus(tx, updated.id)),
     );
+    // As create_segment: a deferred walk is sent once the save has committed.
+    await ctx.enqueueSegmentRefresh?.().catch(() => undefined);
     return { ...segment, definition: segmentDefinitionView(segment.definition) };
   },
 });
@@ -371,8 +377,7 @@ export const refresh_segment = defineTool({
         status: 'walked' as const,
         memberCount: walked.memberCount,
         evaluatedAt: walked.evaluatedAt,
-        entered: walked.entered.length,
-        left: walked.left.length,
+        ...(await communityMoveCounts(tx, walked)),
       };
     }),
 });

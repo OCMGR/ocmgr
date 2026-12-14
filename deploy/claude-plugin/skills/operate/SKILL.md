@@ -180,6 +180,13 @@ $COMPOSE exec -T app ocmgr stats --json
 **Check**: both services `running`, `db` `healthy`; `stats` returns identity,
 member and link counts without erroring.
 
+A scaled-out `worker` service (the same image running `ocmgr worker`, with
+`serve` started without `--embedded-worker`) serves no HTTP, so the image's
+`HEALTHCHECK` against `127.0.0.1:3000/healthz` would leave it `unhealthy` for
+ever. Give that service `healthcheck: {disable: true}`, as the scale-out comment
+at the top of `deploy/docker-compose.yml` shows, and read its liveness from the
+canary instead: `$COMPOSE exec -T app ocmgr jobs status --json`.
+
 `doctor --init` writes `OCMGR_EGRESS_PRIVATE=deny` when that variable is absent,
 and preserves an existing value. Check `ocmgr doctor --json` after starting the
 stack: `egress_private` warns when private egress is allowed with more than one

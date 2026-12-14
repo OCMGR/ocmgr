@@ -64,7 +64,8 @@ import {
 import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
+import { initiatedByMemberSql } from './activity-types.js';
+import { isContributionSql, NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
 import { carrierConnectionSql } from './carriers.js';
 import { observationRetractedSql } from './crm-field-states.js';
 import { verifiedSightingSql } from './email-trust.js';
@@ -533,9 +534,15 @@ async function activityWhereSql(
   if (where.is_contribution !== undefined)
     parts.push(
       where.is_contribution
-        ? sql`a.type not in ${NON_CONTRIBUTION_SQL}`
+        ? isContributionSql(sql`a.type`)
         : sql`a.type in ${NON_CONTRIBUTION_SQL}`,
     );
+  // A first contribution's test (Activity's First contributions, Home's
+  // first-time contributors): no reactions, stars, forks or account events.
+  if (where.initiated_by_member !== undefined) {
+    const initiated = initiatedByMemberSql(sql`a.type`);
+    parts.push(where.initiated_by_member ? initiated : sql`not ${initiated}`);
+  }
   if (where.source !== undefined) parts.push(sql`ai.source_kind = ${where.source}`);
   if (where.types !== undefined && where.types.length > 0) {
     /*

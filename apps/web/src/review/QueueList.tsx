@@ -14,7 +14,7 @@ import type { QueueFilter } from '../api/queries.js';
 import { percent, reasonLine } from '../lib/language.js';
 import { SearchInput } from '../ui/Field.js';
 import { ChevronDown, Control, cx, FilterIcon, SearchIcon } from '../ui/primitives.js';
-import { pairTitle } from './presentation.js';
+import { pairCount, pairTitle, queueSummary } from './presentation.js';
 
 export const ROW_HEIGHT = 54;
 
@@ -86,8 +86,8 @@ const STATUSES: QueueFilter['status'][] = [
 ];
 
 /*
- * Status labels describe the review decision: an accepted item keeps its status
- * after its merge is undone, so it does not mean "currently merged".
+ * Status labels describe the review decision: an accepted item can keep its
+ * status after a split undoes its merge, so it does not mean "currently merged".
  */
 const STATUS_WORDS: Record<string, string> = {
   open: 'Waiting',
@@ -296,7 +296,11 @@ export function QueueList(props: QueueListProps) {
               </p>
             ) : props.query === '' ? (
               <p className="px-4 py-6 text-fine text-muted">
-                {props.total > 0 ? 'Everything left is in the lane above.' : 'Nothing waiting.'}
+                {props.filter.status !== 'open'
+                  ? queueSummary(props.filter.status, 0)
+                  : props.total > 0
+                    ? 'Everything left is in the lane above.'
+                    : 'Nothing waiting.'}
               </p>
             ) : (
               <p className="px-4 py-6 text-fine text-muted">
@@ -363,7 +367,7 @@ export function QueueList(props: QueueListProps) {
       <div className="flex items-center justify-between border-t border-rule px-4 py-2.5">
         <span className="whitespace-nowrap text-fine text-muted">
           {props.query === ''
-            ? `${props.total} left${props.decidedToday === undefined ? '' : ` · ${props.decidedToday} decided today`}`
+            ? `${props.filter.status === 'open' ? `${props.total} left` : pairCount(props.filter.status, props.total)}${props.decidedToday === undefined ? '' : ` · ${props.decidedToday} decided today`}`
             : `${items.length} of the ${props.loaded} loaded`}
         </span>
       </div>

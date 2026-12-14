@@ -171,9 +171,10 @@ ssh <target> 'cd /opt/ocmgr && sudo docker compose -f deploy/docker-compose.yml 
 
 **Check**: the JSON carries `signInUrl`. Give the user that link — it is
 single-use and it expires. With `SMTP_URL` set in `deploy/.env` it is emailed
-instead and the JSON says so; without one it is also printed to the server log
-under a banner, so `sudo docker compose -f deploy/docker-compose.yml logs app`
-recovers it if the link is lost.
+as well and the JSON says so (`emailed`); without one this output is the only
+copy, because the command does not write it to the server log. If the link is
+lost or expires, run the same command again: it reuses the account and prints a
+fresh link.
 
 Without `--domain` this step still applies. `doctor --init` writes the
 loopback default `OCMGR_PUBLIC_URL=http://localhost:3000` and a generated

@@ -116,6 +116,7 @@ export function Organisations() {
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
   const body = useRowLinks();
   const search = useSearch({ from: '/organisations' });
+  const teamSearch = search.team ? { team: true as const } : {};
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [sets, setSets] = useState(false);
@@ -152,14 +153,9 @@ export function Organisations() {
   const set = (patch: Record<string, unknown>) =>
     void navigate({ to: '/organisations', search: { ...search, ...patch } });
   const span = 2 + COLUMNS.filter((c) => columns.shown(c.key)).length;
-  const filtered = !!(
-    search.q ||
-    search.tag ||
-    tree ||
-    search.team ||
-    search.corporate === false ||
-    (search.min !== undefined && search.min !== 2)
-  );
+  const minimum = search.min ?? 2;
+  // Narrowed by something other than the member minimum, default or not.
+  const beyondMinimum = !!(search.q || search.tag || tree || search.corporate === false);
   const all =
     organisations.length > 0 && organisations.every((o) => selection.ids.has(o.key ?? o.id));
   const some = organisations.some((o) => selection.ids.has(o.key ?? o.id));
@@ -425,12 +421,20 @@ export function Organisations() {
             {!query.isPending && !query.isError && organisations.length === 0 && (
               <tr>
                 <td colSpan={span} className="px-6 py-8 text-base text-muted">
-                  {filtered ? (
+                  {beyondMinimum ? (
                     <>
                       No companies match these filters.{' '}
                       <Control onClick={() => void navigate({ to: '/organisations', search: {} })}>
                         Clear filters
                       </Control>
+                    </>
+                  ) : minimum > 1 ? (
+                    // The default "2+ members" chip is a filter too: companies
+                    // with one community member exist and are only hidden.
+                    <>
+                      No companies with {minimum} or more{' '}
+                      {search.team ? 'members' : 'community members'}.{' '}
+                      <Control onClick={() => set({ min: 0 })}>Show all companies</Control>
                     </>
                   ) : (
                     <>
@@ -477,6 +481,7 @@ export function Organisations() {
                                 void navigate({
                                   to: '/organisations/$key',
                                   params: { key: o.key ?? o.id },
+                                  search: teamSearch,
                                   hash: 'alias',
                                 }),
                             },
@@ -486,6 +491,7 @@ export function Organisations() {
                                 void navigate({
                                   to: '/organisations/$key',
                                   params: { key: o.key ?? o.id },
+                                  search: teamSearch,
                                   hash: 'exclude',
                                 }),
                             },
@@ -496,6 +502,7 @@ export function Organisations() {
                     <Link
                       to="/organisations/$key"
                       params={{ key: o.key ?? o.id }}
+                      search={teamSearch}
                       data-row-link
                       className="flex min-w-0 grow items-center gap-2.5 px-4 py-3 md:p-0"
                     >
