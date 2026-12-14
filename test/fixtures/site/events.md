@@ -230,7 +230,7 @@ unavailable or truncated, statistics are null; if only the latest-success
 lookup is unavailable, its timestamp is null and counts remain available.
 Destination mutations invalidate the tenant's cached statistics. The cheap
 20-attempt health read and its existing error behaviour are unchanged.
-See [delivery statistics](https://ocmgr.com/docs/agents/api-reference#delivery-statistics-and-readiness).
+See [delivery statistics](https://ocmgr.com/docs/agents/api-behaviour#delivery-statistics-and-readiness).
 
 Publication to the delivery service is limited to nine automatic attempts
 (one initial call and eight retries), including attempts interrupted by a worker

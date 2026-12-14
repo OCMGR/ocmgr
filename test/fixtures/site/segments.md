@@ -95,7 +95,7 @@ actor, so `contact.is_team` is the condition that says so.
 ## Using segments
 
 Every capability below is a CLI command, a REST route and an MCP tool, which is
-the parity rule. [API and permissions reference](https://ocmgr.com/docs/agents/api-reference) is the table; this is
+the parity rule. [Tool reference](https://ocmgr.com/docs/reference) is the table; this is
 the order to do them in.
 
 ### At a terminal

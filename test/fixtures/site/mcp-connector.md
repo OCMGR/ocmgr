@@ -81,7 +81,7 @@ entering the guest. Logs and checkpoints therefore see the same projected reads
 and redacted gateway results as the model. An interrupted run can return a signed
 `continuation`; resume with identical code and unchanged gateway order, replaying
 earlier journaled calls rather than skipping them. Independent new runs can
-repeat writes. See [act's API reference](https://ocmgr.com/docs/agents/api-reference#gateway-workflows-with-act) for
+repeat writes. See [act's API reference](https://ocmgr.com/docs/agents/api-behaviour#gateway-workflows-with-act) for
 bounds, 30-day journal retention, erasure and the crash window between upstream
 success and journaling.
 

@@ -218,7 +218,7 @@ kinds --json`, `GET /v1/connectors`) reports it as `scheduledWalk`:
   provider's webhook delivery to enable live routing.
 
 GitHub reconciliation is enabled by default, including a complete members walk
-to finish the [organisation upgrade](https://ocmgr.com/docs/agents/api-reference#organisations-are-derived-not-declared).
+to finish the [organisation upgrade](https://ocmgr.com/docs/agents/api-behaviour#organisations-are-derived-not-declared).
 Set its `enabled` config to `false` to disable recurring collection. GitHub checkpoints
 bind the REST `perPage` size: after changing it, restart with
 `ocmgr ingest <connectionId> --cursor null --json`. Legacy checkpoints without a
