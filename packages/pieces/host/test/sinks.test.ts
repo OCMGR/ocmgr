@@ -593,6 +593,16 @@ describe('what each action shape sends', () => {
       expect(calls).toHaveLength(1);
       expect(outcome.status).toBe(status === 403 ? 'skipped' : 'retry');
     });
+    it('retries when the create loses a race to a concurrent insert', async () => {
+      const key = { name: 'OCMGR_Member_Id__c', unique: true, externalId: true, type: 'string' };
+      const { calls, outcome } = await send(
+        { status: 404 },
+        { status: 200, body: { fields: [key] } },
+        { status: 400, body: [{ errorCode: 'DUPLICATE_VALUE' }] },
+      );
+      expect(calls).toHaveLength(3);
+      expect(outcome).toMatchObject({ status: 'retry', seconds: 5 });
+    });
     it('does not create with a missing external ID field', async () => {
       const { calls, outcome } = await send({ status: 404 }, { status: 200, body: { fields: [] } });
       expect(calls).toHaveLength(2);

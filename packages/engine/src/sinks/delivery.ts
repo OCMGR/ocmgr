@@ -1162,6 +1162,8 @@ export async function deliverSink(
         }),
     );
   } catch (error) {
+    // A test still reports what it tried to send when the piece throws.
+    options.onProperties?.(properties);
     if (error instanceof SinkNotVerifiedError) {
       // Credentials changed after claiming but before any vendor call. Refund
       // this claim, without changing a newer claimant's state, and park it as

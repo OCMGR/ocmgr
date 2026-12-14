@@ -442,7 +442,7 @@ async function runSinkAction(
             // instead of letting a blind upsert overwrite a split name.
             const problem = await salesforceKeyFieldProblem(ctx, input);
             if (problem) return problem;
-            return invokeSinkAction(ctx, {
+            const created = await invokeSinkAction(ctx, {
               ...input,
               action: {
                 ...input.action,
@@ -451,6 +451,19 @@ async function runSinkAction(
                 ok_status: [201],
               },
             });
+            // Lost the race: the record now exists, so the next attempt's
+            // lookup finds it and PATCHes under the FirstName rule above.
+            if (
+              created.status === 'skipped' &&
+              created.code === 400 &&
+              created.reason.includes('DUPLICATE_VALUE')
+            )
+              return {
+                status: 'retry',
+                reason: `${created.reason} (created concurrently)`,
+                seconds: 5,
+              };
+            return created;
           }
           if (found.status !== 'ok') return found;
           const first = record(record(found.response).body).FirstName;
