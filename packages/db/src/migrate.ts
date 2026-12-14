@@ -108,6 +108,19 @@ export async function waitForAdvisoryLock(
  */
 const DDL_LOCK_TIMEOUT_MS = 2000;
 const DDL_LOCK_RETRIES = 5;
+/**
+ * A lock wait that gave up (55P03), or one Postgres broke as a deadlock
+ * (40P01). Either way the server has already aborted the statement and, in a
+ * transactional migration, the whole transaction, so replaying it is the same
+ * atomic retry. A deadlock needs a second session taking the same locks in
+ * the other order: application traffic during a rolling deploy, or another
+ * database's migrator on the cluster-wide role catalog (a CI flake,
+ * 2026-12-14, failed a test's migration chain on one).
+ */
+const RETRYABLE_DDL_ERRORS: Record<string, string> = {
+  '55P03': 'lock timeout',
+  '40P01': 'deadlock',
+};
 
 async function retryLockTimeout(work: () => Promise<void>, label: () => string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
@@ -115,17 +128,15 @@ async function retryLockTimeout(work: () => Promise<void>, label: () => string):
       await work();
       return;
     } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !('code' in error) ||
-        error.code !== '55P03' ||
-        attempt >= DDL_LOCK_RETRIES
-      )
-        throw error;
+      const reason =
+        error instanceof Error && 'code' in error && typeof error.code === 'string'
+          ? RETRYABLE_DDL_ERRORS[error.code]
+          : undefined;
+      if (reason === undefined || attempt >= DDL_LOCK_RETRIES) throw error;
       const delay = Math.min(250 * 2 ** attempt, 2000);
       // No SQL or error details: migration statements can contain sensitive data.
       console.warn(
-        `Migration ${label()}: lock timeout; retry ${attempt + 1}/${DDL_LOCK_RETRIES} in ${delay}ms`,
+        `Migration ${label()}: ${reason}; retry ${attempt + 1}/${DDL_LOCK_RETRIES} in ${delay}ms`,
       );
       await new Promise((resolve) => setTimeout(resolve, delay));
     }

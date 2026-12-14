@@ -213,4 +213,43 @@ describe.skipIf(databaseUrl() === null)('migration DDL behind a long reader', ()
       await rm(dir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  it('replays a transactional migration Postgres chose as a deadlock victim', async () => {
+    await t.pool.query('create table ddl_dead_a (id int)');
+    await t.pool.query('create table ddl_dead_b (id int)');
+    const dir = await migrationFixture(
+      'LOCK TABLE ddl_dead_a IN ACCESS EXCLUSIVE MODE;--> statement-breakpoint\nALTER TABLE ddl_dead_b ADD COLUMN note text;',
+      9000000000004,
+    );
+    // The other session takes the same two tables in the other order. It
+    // checks for a deadlock last, so the migration is the one Postgres aborts.
+    const holder = await t.superuser.connect();
+    let migration: Promise<unknown> | undefined;
+    try {
+      await holder.query("set deadlock_timeout = '10s'");
+      await holder.query('begin');
+      await holder.query('select * from ddl_dead_b');
+      migration = runMigrations(t.pool, dir).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await waitForQueuedAlter(t.pool, 'ddl_dead_b');
+      await holder.query('select * from ddl_dead_a');
+      await holder.query('commit');
+      expect(await migration).toBeUndefined();
+      await t.pool.query('select note from ddl_dead_b');
+      expect(
+        (
+          await t.pool.query(
+            'select * from drizzle.__drizzle_migrations where created_at = 9000000000004',
+          )
+        ).rows,
+      ).toHaveLength(1);
+    } finally {
+      await holder.query('rollback');
+      holder.release();
+      await migration;
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });
