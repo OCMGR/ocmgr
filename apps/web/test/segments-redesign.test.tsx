@@ -2,6 +2,7 @@ import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeFilter, encodeFilter } from '../src/lib/filter-url.js';
+import { GONE_QUIET_FILTER, QUIET_SEARCH } from '../src/lib/member-views.js';
 import { mountAt } from './render.js';
 import { bodyOf, MEMBER, recorded, reset, SEGMENTS, server } from './server.js';
 
@@ -109,12 +110,15 @@ describe('approved segments list', () => {
     await user.click(template);
     await waitFor(() => expect(router.state.location.search.open).toBe('new'));
     const filter = decodeFilter(router.state.location.search.filter as string);
-    expect(filter).toMatchObject({
+    // One definition of "Gone quiet": the Members chip's, which Home's card counts.
+    expect(filter).toEqual(GONE_QUIET_FILTER);
+    expect(filter).toEqual({
       all: [
-        { field: 'activity.count', where: { within_last_days: 90 } },
-        { field: 'activity.last_at' },
+        { field: 'activity.last_at', op: 'not_within_last', value: { days: 90 } },
+        { field: 'activity.last_at', op: 'within_last', value: { days: 365 } },
       ],
     });
+    expect(decodeFilter(QUIET_SEARCH.filter)).toEqual(filter);
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Gone quiet');
     expect(writes('/v1/segments')).toHaveLength(0);
   });

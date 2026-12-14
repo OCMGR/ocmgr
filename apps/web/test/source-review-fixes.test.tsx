@@ -63,7 +63,7 @@ afterEach(() => vi.useRealTimers());
 
 it('explicitly opens the whole review queue until source filtering is supported by that screen', async () => {
   mountAt('/sources/c1');
-  expect(await screen.findByRole('link', { name: 'of 408 open →' })).toHaveAttribute(
+  expect(await screen.findByRole('link', { name: 'of 408 open, team excluded →' })).toHaveAttribute(
     'href',
     '/review',
   );

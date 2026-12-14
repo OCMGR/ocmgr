@@ -218,8 +218,16 @@ describe.skipIf(databaseUrl() === null)('ocmgr CLI', () => {
     expect(list.connections.map((c) => c.id).sort()).toEqual([connA, connB].sort());
     expect(list.connections[0]?.connector).toBe('slack-export');
 
-    const verify = ok<{ ok: boolean }>(['connection', 'verify', connA], env);
+    // The fixture ZIP is outside the import directory: a terminal reads it, but
+    // a queued run would not, and verify says so rather than only "ok".
+    const importDir = join(tmpdir(), `ocmgr-smoke-imports-${randomUUID()}`);
+    const verify = ok<{ ok: boolean; warnings?: string[] }>(['connection', 'verify', connA], {
+      ...env,
+      OCMGR_IMPORT_DIR: importDir,
+    });
     expect(verify.ok).toBe(true);
+    expect(verify.warnings).toEqual([expect.stringContaining(`outside ${join(importDir, ws)}`)]);
+    expect(verify.warnings?.[0]).toContain(`ocmgr connection update ${connA}`);
   });
 
   /**

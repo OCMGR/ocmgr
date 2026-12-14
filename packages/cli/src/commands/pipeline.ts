@@ -29,6 +29,7 @@ import {
 } from '../context.js';
 import { CliError } from '../errors.js';
 import { createIngestRouter, submitBackfill } from '../worker.js';
+import { queueDeferredSegments } from './labels.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 export function positiveInt(raw: string | undefined, flag: string): number | undefined {
@@ -381,6 +382,8 @@ export function registerPipeline(program: Command): void {
               );
             }
           }
+          // A whole-community recompute defers segment walks past the inline bound.
+          if (result.dryRun !== true) await queueDeferredSegments(out, ws);
           out.result(result);
         } finally {
           await h.close();

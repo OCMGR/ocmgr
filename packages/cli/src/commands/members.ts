@@ -152,9 +152,13 @@ export function registerMembers(program: Command): void {
       'Profile/activity last-seen timestamp at or after this date (excludes presence)',
     )
     .option('--contributed-since <date>', 'Member initiated an activity at or after this date')
-    .option('--team', 'Include the workspace’s own staff (default: community only)', false)
+    .option(
+      '--team',
+      'Everyone, staff included (REST/MCP team "all"); default: the community only',
+      false,
+    )
     .option('--no-team', 'Exclude staff (the default; accepted for compatibility)')
-    .option('--only-team', 'Only the workspace’s own staff')
+    .option('--only-team', 'Only the workspace’s own staff (REST/MCP team true)')
     .option('--tag <name...>', 'Only members carrying one of these tags')
     .option('--organisation <key>', 'Only members in this organisation (key or id)')
     .option('--segment <segment>', 'Only the people in this segment now (id or name)')
@@ -775,8 +779,8 @@ export function registerMembers(program: Command): void {
     .option('--source <kind>', `Only this source: ${schema.SOURCE_KINDS.join(', ')}`)
     .option('--type <type>', 'Only this event type, e.g. message, commit, post')
     .option('--since <date>', 'Only events at or after this date')
-    .option('--no-team', 'Leave the workspace’s own staff out of the feed')
-    .option('--only-team', 'Only the workspace’s own staff')
+    .option('--no-team', 'Leave the workspace’s own staff out of the feed (REST/MCP team false)')
+    .option('--only-team', 'Only the workspace’s own staff (REST/MCP team true)')
     .option(
       '--initiated',
       'Only what people started: no reactions, likes, stars or forks, and no joins, memberships or account changes',

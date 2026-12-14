@@ -8161,7 +8161,7 @@
       },
       {
         "flags": "--team",
-        "description": "Include the workspace’s own staff (default: community only)",
+        "description": "Everyone, staff included (REST/MCP team \"all\"); default: the community only",
         "default": false
       },
       {
@@ -8170,7 +8170,7 @@
       },
       {
         "flags": "--only-team",
-        "description": "Only the workspace’s own staff"
+        "description": "Only the workspace’s own staff (REST/MCP team true)"
       },
       {
         "flags": "--tag <name...>",
@@ -8277,7 +8277,7 @@
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
             },
             "team": {
-              "description": "Defaults to false for community members. This excludes staff and members whose accounts are all classified as bots. true selects staff only. \"all\" includes everyone.",
+              "description": "Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team; the web app’s ?team=true).",
               "anyOf": [
                 {
                   "type": "boolean"
@@ -8553,7 +8553,7 @@
               }
             },
             "first_contribution": {
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+              "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.",
               "type": "boolean"
             },
             "source": {
@@ -8758,11 +8758,11 @@
       },
       {
         "flags": "--no-team",
-        "description": "Leave the workspace’s own staff out of the feed"
+        "description": "Leave the workspace’s own staff out of the feed (REST/MCP team false)"
       },
       {
         "flags": "--only-team",
-        "description": "Only the workspace’s own staff"
+        "description": "Only the workspace’s own staff (REST/MCP team true)"
       },
       {
         "flags": "--initiated",
@@ -8866,7 +8866,7 @@
               }
             },
             "first_contribution": {
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+              "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.",
               "type": "boolean"
             },
             "source": {
@@ -9642,7 +9642,7 @@
               }
             },
             "first_contribution": {
-              "description": "First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else.",
+              "description": "First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else.",
               "type": "boolean"
             },
             "source": {
@@ -9777,7 +9777,7 @@
       },
       {
         "flags": "--team",
-        "description": "Include the workspace’s own staff (default: community only)",
+        "description": "Everyone, staff included (REST/MCP team \"all\"); default: the community only",
         "default": false
       },
       {
@@ -9786,7 +9786,7 @@
       },
       {
         "flags": "--only-team",
-        "description": "Only the workspace’s own staff"
+        "description": "Only the workspace’s own staff (REST/MCP team true)"
       },
       {
         "flags": "--tag <name...>",
@@ -9881,7 +9881,7 @@
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
             },
             "team": {
-              "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone.",
+              "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team).",
               "anyOf": [
                 {
                   "type": "boolean"
@@ -10344,7 +10344,7 @@
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
             },
             "team": {
-              "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone.",
+              "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team).",
               "anyOf": [
                 {
                   "type": "boolean"
@@ -11037,7 +11037,7 @@
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
             },
             "team": {
-              "description": "Defaults to false (community only). true selects staff only; \"all\" includes everyone.",
+              "description": "Omit or false: the community only. true: staff only (CLI --only-team). \"all\": everyone, staff included (CLI --team).",
               "anyOf": [
                 {
                   "type": "boolean"
@@ -12566,7 +12566,7 @@
       },
       {
         "flags": "--team",
-        "description": "Count the workspace’s own staff too; by default every count is the community alone"
+        "description": "Count the workspace’s own staff too (REST/MCP team true); by default every count is the community alone"
       },
       {
         "flags": "--sort <how>",
@@ -12619,7 +12619,7 @@
               }
             },
             "team": {
-              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals.",
+              "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only.",
               "type": "boolean"
             }
           },
@@ -12668,7 +12668,7 @@
     "cliOptions": [
       {
         "flags": "--no-team",
-        "description": "Leave the workspace’s own staff out of the people list"
+        "description": "Leave the workspace’s own staff out of the people list (REST/MCP team false); by default it lists everyone"
       },
       {
         "flags": "--limit <n>",
@@ -12689,7 +12689,7 @@
           "description": "An organisation, by key (\"domain:acme.io\", \"github:acme\") or by id."
         },
         "team": {
-          "description": "false leaves the workspace’s own staff out of the people list. links always leaves them out unless true.",
+          "description": "Who the people list shows; headline counts always leave staff out. Omit: everyone, staff included (the CLI default). false: the community only, with teamExcluded counting the staff left out (CLI --no-team). true: staff only. Tracked links leave staff out unless true. Unlike list_organisations, where true means everyone.",
           "type": "boolean"
         },
         "limit": {
@@ -12837,7 +12837,7 @@
       },
       {
         "flags": "--team",
-        "description": "Count the workspace’s own staff too; by default the community alone"
+        "description": "Count the workspace’s own staff too (REST/MCP team true); by default the community alone"
       },
       {
         "flags": "--sort <how>",
@@ -12878,7 +12878,7 @@
                   }
                 },
                 "team": {
-                  "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals.",
+                  "description": "Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by \"people\": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only.",
                   "type": "boolean"
                 }
               },

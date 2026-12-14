@@ -291,4 +291,14 @@ it('maps errors to actionable copy without retrying conflicts and retains the hi
   ).toBe('reconnect');
   expect(errorCopy(new ApiError(401, 'UNAUTHENTICATED', 'expired')).action).toBe('sign-in');
   expect(errorCopy(new Error('failed')).action).toBe('retry-and-copy');
+  // A request that never reached Datum is said in words, not the browser's.
+  for (const message of [
+    'Failed to fetch',
+    'NetworkError when attempting to fetch resource.',
+    'Load failed',
+  ])
+    expect(errorCopy(new TypeError(message))).toEqual({
+      message: "Couldn't reach Datum. Check your connection and try again.",
+      action: 'retry',
+    });
 });

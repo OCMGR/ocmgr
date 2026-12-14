@@ -70,6 +70,7 @@ import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
 import { registerImageDownload } from './entity-images.js';
 import { writeExportOutput } from './export-output.js';
+import { queueDeferredSegments } from './labels.js';
 import { positiveInt } from './members.js';
 import { nonNegativeInt } from './review.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
@@ -366,7 +367,7 @@ export function registerOrganisations(program: Command): void {
     .option('--tag <name...>', 'Only organisations carrying one of these tags')
     .option(
       '--team',
-      'Count the workspace’s own staff too; by default every count is the community alone',
+      'Count the workspace’s own staff too (REST/MCP team true); by default every count is the community alone',
     )
     .option('--sort <how>', `One of: ${SORTS.join(', ')} (default members)`)
     .option('--limit <n>', 'Page size (default 25, max 200)')
@@ -418,7 +419,10 @@ export function registerOrganisations(program: Command): void {
   orgs
     .command('show <organisation>')
     .description('One organisation by key ("domain:acme.io") or id, with its people')
-    .option('--no-team', 'Leave the workspace’s own staff out of the people list')
+    .option(
+      '--no-team',
+      'Leave the workspace’s own staff out of the people list (REST/MCP team false); by default it lists everyone',
+    )
     .option('--limit <n>', 'People per page (default 25, max 200)')
     .option('--cursor <cursor>', 'Continue from a previous page (opaque)')
     .action(
@@ -653,7 +657,10 @@ export function registerOrganisations(program: Command): void {
     .option('--query <text>', 'Substring of the name, domain or org login')
     .option('--min-members <n>', 'Minimum members (0 includes smaller organisations)', '2')
     .option('--tag <name...>', 'Only organisations carrying one of these tags')
-    .option('--team', 'Count the workspace’s own staff too; by default the community alone')
+    .option(
+      '--team',
+      'Count the workspace’s own staff too (REST/MCP team true); by default the community alone',
+    )
     .option('--sort <how>', `One of: ${SORTS.join(', ')} (default members)`)
     .action(
       withOutput(
@@ -769,7 +776,12 @@ export function registerOrganisations(program: Command): void {
     .action(
       withOutput(async (out, opts: GlobalOptions) => {
         const ws = requireWorkspace(opts.workspace);
-        out.result(await write(ws, opts.dryRun === true, (tx) => rebuildOrganisations(tx, 'all')));
+        const result = await write(ws, opts.dryRun === true, (tx) =>
+          rebuildOrganisations(tx, 'all'),
+        );
+        // A full rebuild marks every filter segment for a walk instead of doing it here.
+        if (opts.dryRun !== true) await queueDeferredSegments(out, ws);
+        out.result(result);
       }),
     );
 }
@@ -983,6 +995,9 @@ export function registerWorkspaceSettings(program: Command): void {
               billingFromEnv().mode,
             ),
           );
+          // A team-domain change marks every filter segment for a full walk.
+          if (teamDomains !== undefined && opts.dryRun !== true)
+            await queueDeferredSegments(out, ws);
           out.result({ ...result, teamTag: TEAM_TAG });
         },
       ),

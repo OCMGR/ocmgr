@@ -33,7 +33,7 @@ import { Breakdown } from './Breakdown.js';
 import { Detail } from './Detail.js';
 import { Help, ReasonPrompt } from './Dialogs.js';
 import { readPendingReason, reviewDraftKey, writePendingReason } from './pending-reason.js';
-import { pairTitle } from './presentation.js';
+import { pairTitle, queueSummary } from './presentation.js';
 import { QueueList } from './QueueList.js';
 
 type Overlay = 'none' | 'breakdown' | 'reason' | 'help';
@@ -477,9 +477,9 @@ function ReviewQueue({
         summary={
           overview.data && !overview.isError
             ? [
-                summaryLine(total),
+                queueSummary(filter.status, total),
                 laneTotal ? `${laneTotal.toLocaleString('en-GB')} are 95% likely or more` : '',
-                oldest && total > 0
+                oldest && total > 0 && filter.status === 'open'
                   ? `oldest waiting ${Math.max(0, Math.floor((Date.now() - Date.parse(oldest)) / 86400000))} days`
                   : '',
               ]
@@ -659,11 +659,6 @@ function ReviewQueue({
       {overlay === 'help' && <Help onClose={() => setOverlay('none')} />}
     </>
   );
-}
-
-function summaryLine(total: number): string {
-  if (total === 0) return 'Nothing waiting.';
-  return `${total.toLocaleString('en-GB')} pair${total === 1 ? '' : 's'} waiting`;
 }
 
 function toastFor(

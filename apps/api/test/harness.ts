@@ -76,6 +76,7 @@ export interface HarnessOptions {
   eventsClient?: ServerDeps['eventsClient'];
   enqueueInbound?: ServerDeps['enqueueInbound'];
   enqueueLinkIcons?: ServerDeps['enqueueLinkIcons'];
+  enqueueSegmentRefresh?: ServerDeps['enqueueSegmentRefresh'];
   rateLimit?: RateLimitPolicy;
   now?: () => Date;
   /** Collect the structured request log; see `security.test.ts`. */
@@ -179,6 +180,9 @@ export async function apiHarness(options: HarnessOptions = {}): Promise<ApiHarne
     ...(options.billing !== undefined ? { billing: options.billing(t) } : {}),
     ...(options.enqueueInbound ? { enqueueInbound: options.enqueueInbound } : {}),
     ...(options.enqueueLinkIcons ? { enqueueLinkIcons: options.enqueueLinkIcons } : {}),
+    ...(options.enqueueSegmentRefresh
+      ? { enqueueSegmentRefresh: options.enqueueSegmentRefresh }
+      : {}),
     ...(options.inlineExportBytes !== undefined
       ? { inlineExportBytes: options.inlineExportBytes }
       : {}),

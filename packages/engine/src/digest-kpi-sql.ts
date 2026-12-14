@@ -1,21 +1,23 @@
 import type { TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
-import { NON_CONTRIBUTION_SQL } from './analytics-contribution.js';
+import { initiatedByMemberSql } from './activity-types.js';
+import { isContributionSql } from './analytics-contribution.js';
 import type { Digest } from './digest-schema.js';
 import { notErasedActivitySetSql } from './erasedGuard.js';
 import { getWorkspaceSettings, isTeamMemberSetSql, nonPersonMemberIdsSql } from './team-state.js';
 
 /** Probe current accounts, including old accounts linked by a later merge.
- * Like firstContributionSql, but once per active member/period, and using the
- * analytics contribution vocabulary (which includes reactions). OFFSET keeps
- * the anti-join correlated; LIMIT stops each identity's history at one witness.
+ * Like firstContributionSql, but once per active member/period, with the same
+ * first-contribution test (`initiatedByMemberSql`: a reaction, star or fork
+ * before the period does not make somebody old). OFFSET keeps the anti-join
+ * correlated; LIMIT stops each identity's history at one witness.
  */
 export function digestEarlierContributionSql(tx: TenantTx, memberId: SQL, before: SQL): SQL {
   return sql`exists (
     select 1 from identities fi cross join lateral (
       select 1 from activity_events fa
       where fa.workspace_id=fi.workspace_id and fa.identity_id=fi.id
-        and fa.occurred_at < ${before} and fa.type not in ${NON_CONTRIBUTION_SQL}
+        and fa.occurred_at < ${before} and ${initiatedByMemberSql(sql`fa.type`)}
       limit 1
     ) earlier
     where fi.workspace_id=${tx.workspaceId}::uuid and fi.member_id=${memberId}
@@ -54,7 +56,8 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
       and m.id not in (${nonPersonMemberIdsSql(settings)})
   ), period_activity as materialized (
     select a.id, a.identity_id, a.connection_id, a.thread_ref, a.occurred_at,
-      a.type not in ${NON_CONTRIBUTION_SQL} as is_contribution
+      ${isContributionSql(sql`a.type`)} as is_contribution,
+      ${initiatedByMemberSql(sql`a.type`)} as is_initiated
     from activity_events a where a.occurred_at >= ${digest.previous.start}::timestamptz
       and a.occurred_at < ${digest.period.end}::timestamptz
   ), recent as materialized (
@@ -62,12 +65,13 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
     join identities i on i.id=a.identity_id join people m on m.id=i.member_id
     where ${visible}
   ), active as materialized (
-    select b.period, b.lo, a.member_id, count(*)::int as contributions
+    select b.period, b.lo, a.member_id, count(*)::int as contributions,
+      bool_or(a.is_initiated) as initiated
     from bounds b join recent a on a.occurred_at >= b.lo and a.occurred_at < b.hi
     where not a.is_team and a.is_contribution group by b.period, b.lo, a.member_id
   ), counts as (
     select b.period, count(p.member_id)::int as active,
-      count(p.member_id) filter (where not ${earlier})::int as newcomers,
+      count(p.member_id) filter (where p.initiated and not ${earlier})::int as newcomers,
       coalesce(sum(p.contributions), 0)::int as contributions
     from bounds b left join active p on p.period=b.period group by b.period
   ), candidates as (

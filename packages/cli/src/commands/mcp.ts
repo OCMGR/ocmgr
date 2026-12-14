@@ -21,6 +21,7 @@ import {
   submitBackfill,
   submitInbound,
   submitLinkIcons,
+  submitSegmentRefresh,
   submitSinkBackfill,
 } from '../worker.js';
 import { type GlobalOptions, withOutput } from './shared.js';
@@ -65,6 +66,18 @@ export function registerMcp(program: Command): void {
             ({ db, workspaceId, connectionString, pool }) =>
             () =>
               submitLinkIcons({ db, workspaceId, connectionString, ops: pool }),
+          // Segments a save or a team-domain change deferred, walked by a worker now.
+          createSegmentRefresh:
+            ({ db, workspaceId, connectionString, pool }) =>
+            async (segmentId) => {
+              await submitSegmentRefresh({
+                db,
+                workspaceId,
+                connectionString,
+                ops: pool,
+                segmentId,
+              });
+            },
           /*
            * The instance's Outpost, when it has one. An agent at a stdio MCP
            * server holds `adminEnabled: false`, so it can read the event log

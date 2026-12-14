@@ -767,6 +767,8 @@ export interface RoutingDestinationCheck {
   /** Whether a rule may be pointed at a *person*: `im:write`, not `chat:write`. */
   hasImWrite: boolean;
   joinChannels: boolean;
+  /** No bot token at all: nothing to ask Slack about scopes, so not a scope problem. */
+  tokenMissing?: boolean;
   detail?: string;
 }
 
@@ -801,6 +803,7 @@ export async function checkRoutingDestination(
       hasChatWrite: false,
       hasImWrite: false,
       joinChannels,
+      tokenMissing: true,
       detail: missingSlackToken(row.id, env),
     };
   }

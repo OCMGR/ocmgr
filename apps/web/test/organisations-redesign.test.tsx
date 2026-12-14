@@ -45,6 +45,12 @@ beforeEach(() => {
   );
 });
 
+it('carries Everyone into company details from the organisation list', async () => {
+  mountAt('/organisations?team=true');
+  const link = (await screen.findByText('Acme')).closest('a');
+  expect(link?.getAttribute('href')).toContain('team=true');
+});
+
 it('uses the singular for one company in the summary', async () => {
   server.use(
     http.get('/v1/organisations', () =>
@@ -121,12 +127,36 @@ it('offers distinct empty and filtered-empty recovery, and retry after a read fa
   await user.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('No companies match these filters.')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Clear filters' }));
-  expect(await screen.findByText('No companies yet.')).toBeVisible();
+  expect(await screen.findByText(/No companies with 2 or more community members\./)).toBeVisible();
   expect(router.state.location.search).toEqual({});
+  await user.click(screen.getByRole('button', { name: 'Show all companies' }));
+  expect(await screen.findByText('No companies yet.')).toBeVisible();
+  expect(router.state.location.search).toEqual({ min: 0 });
   expect(screen.getByRole('link', { name: 'Connect a source' })).toHaveAttribute(
     'href',
     '/sources',
   );
+});
+
+// QA 2026-12-13 #15: "No companies yet" when only the default 2+ chip hid them.
+it('treats the default member minimum as a filter when nothing reaches it', async () => {
+  server.use(
+    http.get('/v1/organisations', ({ request }) => {
+      const min = new URL(request.url).searchParams.get('min_members');
+      return HttpResponse.json(
+        min === '0'
+          ? { ...list, organisations: [{ ...companies[0], members: 1 }], total: 1 }
+          : { ...list, organisations: [], total: 0, warmingCount: 0 },
+      );
+    }),
+  );
+  const { user, router } = mountAt('/organisations');
+  expect(await screen.findByText(/No companies with 2 or more community members\./)).toBeVisible();
+  expect(screen.queryByText('No companies yet.')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Connect a source' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Show all companies' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({ min: 0 }));
+  expect(await screen.findByRole('checkbox', { name: 'Select Acme' })).toBeVisible();
 });
 
 it('shows eight loading rows and no fabricated count', async () => {

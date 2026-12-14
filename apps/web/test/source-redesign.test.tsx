@@ -327,7 +327,7 @@ it('uses community-only figures and current run counts without rendering provide
   const fed = await screen.findByRole('region', { name: 'What it fed' });
   expect(await within(fed).findByText('1,500')).toBeVisible();
   expect(within(fed).getByText('67%')).toBeVisible();
-  expect(within(fed).getByRole('link', { name: 'of 408 open →' })).toHaveAttribute(
+  expect(within(fed).getByRole('link', { name: 'of 408 open, team excluded →' })).toHaveAttribute(
     'href',
     '/review',
   );

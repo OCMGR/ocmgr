@@ -39,6 +39,7 @@ function flakyQueue() {
     ({
       jobs: { evaluate: { name: 'route.evaluate' }, relabel: { name: 'route.relabel' } },
       inbound: { process: { name: 'ingest.inbound' } },
+      segments: { refresh: { name: 'segment.refresh' } },
       worker: {
         start: async () => {
           state.starts += 1;
@@ -241,6 +242,45 @@ describe('createRelabelRouter', () => {
     await router.inboundReceived('ws-1', 'receipt-5');
     expect(asked).toBe(4);
     expect(state.sent).toHaveLength(2);
+    await router.close();
+  });
+
+  it('sends segment.refresh for what a committed save deferred, only with a live worker', async () => {
+    const { state, build } = flakyQueue();
+    state.down = false;
+    let deferred: string[] = [];
+    const segmentDb = {
+      tenant: async () => deferred,
+    } as unknown as TenantDb;
+    let age: number | null = null;
+    const ops = {
+      query: async <R>(text: string) => {
+        if (text.includes('to_regclass')) return { rows: [{ present: true }] as R[] };
+        return { rows: [{ age }] as R[] };
+      },
+    };
+    const router = createRelabelRouter({
+      db: segmentDb,
+      connectionString: 'postgres://unused',
+      buildWorker: build,
+      ops,
+    });
+    // Nothing deferred: pg-boss is never opened.
+    await router.segmentsDeferred('ws-1');
+    expect(state.starts).toBe(0);
+    // Deferred, but no worker alive: the mark stays for whichever worker starts.
+    deferred = ['segment-a', 'segment-b'];
+    await router.segmentsDeferred('ws-1');
+    expect(state.starts).toBe(0);
+    expect(state.sent).toEqual([]);
+    // A live worker: one refresh per deferred segment, in this workspace.
+    age = 30;
+    await router.segmentsDeferred('ws-1');
+    expect(state.sent).toEqual([
+      { workspaceId: 'ws-1', segmentId: 'segment-a' },
+      { workspaceId: 'ws-1', segmentId: 'segment-b' },
+    ]);
+    expect(router.enqueued).toBe(2);
     await router.close();
   });
 

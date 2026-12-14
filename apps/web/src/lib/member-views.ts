@@ -5,14 +5,18 @@ import type { SegmentFilter } from './segment-filter.js';
 const newcomers: SegmentFilter = {
   all: [{ field: 'contact.first_seen', op: 'within_last', value: { days: 30 } }],
 };
-const quiet: SegmentFilter = {
+/**
+ * "Gone quiet": active in the past year, nothing in the last 90 days. The one
+ * definition behind the Members chip, Home's card and the Segments template.
+ */
+export const GONE_QUIET_FILTER: SegmentFilter = {
   all: [
     { field: 'activity.last_at', op: 'not_within_last', value: { days: 90 } },
     { field: 'activity.last_at', op: 'within_last', value: { days: 365 } },
   ],
 };
 /** The Gone quiet view's search, for links that open it (Home's card). */
-export const QUIET_SEARCH = { filter: encodeFilter(quiet) };
+export const QUIET_SEARCH = { filter: encodeFilter(GONE_QUIET_FILTER) };
 export interface ViewSearch {
   q?: string;
   source?: string;

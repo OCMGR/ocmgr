@@ -149,6 +149,28 @@ it('builds a community pre-call brief, unions champions and scopes lists without
   expect(router.state.location.search).toMatchObject({ organisation: company.key, team: true });
 });
 
+// QA 2026-12-13 #8: Everyone was component state, lost on reload or Back.
+it('keeps Everyone in the URL across the People tab and on reload', async () => {
+  const { user, router } = mountAt('/organisations/domain:acme.com');
+  await screen.findByText('Retry the import');
+  await user.click(screen.getByRole('button', { name: 'Community' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Everyone' }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ team: true }));
+  await user.click(await screen.findByRole('link', { name: /^People \(\d+\) →$/ }));
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({ tab: 'people', team: true }),
+  );
+  await user.click(await screen.findByRole('link', { name: 'Overview' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({ team: true }));
+  await user.click(screen.getByRole('button', { name: 'Everyone' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Community' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({}));
+});
+it('opens in the Everyone scope a link names', async () => {
+  mountAt('/organisations/domain:acme.com?team=true');
+  expect(await screen.findByRole('button', { name: 'Everyone' })).toBeVisible();
+  expect(await screen.findByRole('link', { name: /Staff Leader/ })).toBeVisible();
+});
 it('shows a capped organisation roster on both the overview and the People tab', async () => {
   server.use(
     http.get('/v1/members', ({ request }) => {

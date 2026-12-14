@@ -8,6 +8,7 @@ export {
   RoutingRuleNotFoundError,
   RoutingScopeError,
   RoutingTestCooldownError,
+  RoutingTokenMissingError,
   RoutingTriggerError,
 } from '../errors.js';
 

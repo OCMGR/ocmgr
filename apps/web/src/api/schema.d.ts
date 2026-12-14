@@ -12578,6 +12578,8 @@ export interface operations {
                       needs_reply?: boolean;
                       /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
+                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      initiated_by_member?: boolean;
                     };
                   }[];
                 };
@@ -12659,6 +12661,8 @@ export interface operations {
                       needs_reply?: boolean;
                       /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
+                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      initiated_by_member?: boolean;
                     };
                   }[];
                 };
@@ -12740,6 +12744,8 @@ export interface operations {
                       needs_reply?: boolean;
                       /** @description Exclude membership and account lifecycle events when true; select only those events when false. Reactions count as contributions, matching the digest. */
                       is_contribution?: boolean;
+                      /** @description Exclude reactions, votes, stars, forks and membership and account events when true, as Activity’s “Started by the member” does; select only those events when false. activity.first_at with this flag is a member’s first contribution, as Home’s first-time contributors and Activity’s First contributions count it. */
+                      initiated_by_member?: boolean;
                     };
                   }[];
                 };
@@ -14455,7 +14461,7 @@ export interface operations {
         contributed_since?: string;
         /** @description Latest identity last_seen at or after this instant: profile observation and activity timestamps (including reactions/joins); excludes presence. Use contact.last_visited or list_presence for visits. */
         seen_since?: string;
-        /** @description Defaults to false for community members. This excludes staff and members whose accounts are all classified as bots. true selects staff only. "all" includes everyone. */
+        /** @description Omit or false: the community (staff and all-bot members left out). true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team; the web app’s ?team=true). */
         team?: boolean | 'all';
         /** @description Only members carrying at least one of these tags, by name or id. */
         tags?: string;
@@ -15028,7 +15034,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -15238,7 +15244,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -15517,7 +15523,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -17374,7 +17380,7 @@ export interface operations {
              * @description Latest identity last_seen at or after this instant: profile observation and activity timestamps (including reactions/joins); excludes presence. Use contact.last_visited or list_presence for visits.
              */
             seen_since?: string;
-            /** @description Defaults to false (community only). true selects staff only; "all" includes everyone. */
+            /** @description Omit or false: the community only. true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team). */
             team?: boolean | 'all';
             /** @description Only members carrying one of these tags. */
             tags?: string[];
@@ -18188,7 +18194,7 @@ export interface operations {
         };
         content: {
           'application/json': {
-            /** @description JSON Schema for the optional where on activity conditions, including source, types, channel, within_last_days, is_contribution and needs_reply. */
+            /** @description JSON Schema for the optional where on activity conditions, including source, types, channel, within_last_days, is_contribution, initiated_by_member and needs_reply. */
             activityWhere: {
               [key: string]: unknown;
             };
@@ -18998,9 +19004,9 @@ export interface operations {
              * @description When the walk finished.
              */
             evaluatedAt: string;
-            /** @description People the walk moved in. */
+            /** @description Community members the walk moved in; the team is left out, as in memberCount. */
             entered: number;
-            /** @description People the walk moved out. */
+            /** @description Community members the walk moved out; the team is left out, as in memberCount. */
             left: number;
           };
         };
@@ -19086,7 +19092,7 @@ export interface operations {
              * @description Latest identity last_seen at or after this instant: profile observation and activity timestamps (including reactions/joins); excludes presence. Use contact.last_visited or list_presence for visits.
              */
             seen_since?: string;
-            /** @description Defaults to false (community only). true selects staff only; "all" includes everyone. */
+            /** @description Omit or false: the community only. true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team). */
             team?: boolean | 'all';
             /** @description Only members carrying one of these tags. */
             tags?: string[];
@@ -20509,7 +20515,8 @@ export interface operations {
               /** @enum {string} */
               error?:
                 | 'The import failed. Verify the connection and retry the import.'
-                | 'The server import file or folder is missing. Run ocmgr csv import for an upload source, or correct its path with ocmgr connection update and run ocmgr connection verify.';
+                | 'The server import file or folder is missing. Run ocmgr csv import for an upload source, or correct its path with ocmgr connection update and run ocmgr connection verify.'
+                | "The import path is outside this workspace's import directory, which queued and browser-started imports are limited to. Move the file into $OCMGR_IMPORT_DIR/<workspaceId> on the server (by default /data/imports/<workspaceId>), point the connection at it with ocmgr connection update, and run ocmgr connection verify.";
               pages: number;
               counts: {
                 identitiesRead?: number;
@@ -20827,7 +20834,7 @@ export interface operations {
         tags?: string;
         /** @description Exclude threads with any active tag by name (case-insensitive) or id. Unknown tags exclude nothing. */
         exclude_activity_tags?: string;
-        /** @description First observed initiated event across the member’s current identities; team and erased history excluded. false selects everything else. */
+        /** @description First observed contribution across the member’s current identities: a post, reply or other event started by the member, never a reaction, star, fork or account event (as Home counts first-time contributors). Team and erased history excluded. false selects everything else. */
         first_contribution?: boolean;
         /** @description Only events from this source. */
         source?:
@@ -20957,7 +20964,7 @@ export interface operations {
         contributed_since?: string;
         /** @description Latest identity last_seen at or after this instant: profile observation and activity timestamps (including reactions/joins); excludes presence. Use contact.last_visited or list_presence for visits. */
         seen_since?: string;
-        /** @description Defaults to false (community only). true selects staff only; "all" includes everyone. */
+        /** @description Omit or false: the community only. true: staff only (CLI --only-team). "all": everyone, staff included (CLI --team). */
         team?: boolean | 'all';
         /** @description Only members carrying one of these tags. */
         tags?: string;
@@ -21442,7 +21449,7 @@ export interface operations {
         corporate_only?: boolean;
         /** @description Only organisations carrying one of these tags. */
         tags?: string;
-        /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals. */
+        /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only. */
         team?: boolean;
         /** @description members (default) is largest first; growth is fastest growing over twelve weeks; activity is the last ninety days; name is alphabetical; impact is weighted activity; warming ranks the change in active members between consecutive 90-day windows, then current active count, name and id. */
         sort?: 'members' | 'growth' | 'activity' | 'name' | 'impact' | 'warming';
@@ -21557,7 +21564,7 @@ export interface operations {
   get_organisation: {
     parameters: {
       query?: {
-        /** @description false leaves the workspace’s own staff out of the people list. links always leaves them out unless true. */
+        /** @description Who the people list shows; headline counts always leave staff out. Omit: everyone, staff included (the CLI default). false: the community only, with teamExcluded counting the staff left out (CLI --no-team). true: staff only. Tracked links leave staff out unless true. Unlike list_organisations, where true means everyone. */
         team?: boolean;
         limit?: number | null;
         /** @description The `nextCursor` from a previous page of this same call. Opaque — pass it back unchanged, never construct one. */
@@ -21858,7 +21865,7 @@ export interface operations {
         corporate_only?: boolean;
         /** @description Only organisations carrying one of these tags. */
         tags?: string;
-        /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals. */
+        /** @description Whether the workspace’s own staff count. **Defaults to false**, which is what every headline count means by "people": members, growth, per-source presence, ninety-day activity and first/last seen are all worked out over the community alone, and an organisation only your own staff are in (usually your own company) is left out. true counts everybody, staff included — the materialised totals (CLI --team). Unlike search_members and get_organisation, where true means staff only. */
         team?: boolean;
         /** @description Organisation filter tree: all/any/not and organisation conditions. Independent of member fields; invalid fields name their path. In a query string: the tree as JSON, or base64url-encoded JSON. */
         filter?: string;

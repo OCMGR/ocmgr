@@ -320,6 +320,20 @@ describe.skipIf(databaseUrl() === null)('ocmgr, community parity', () => {
       expect(everybody.organisations.map((o) => o.members)).toEqual([2]);
     });
 
+    it('members search --team is everyone (REST team "all") and --only-team is staff (REST team true)', () => {
+      const ids = (flags: string[]) =>
+        ok<Members>(['members', 'search', '--organisation', org.key, ...flags])
+          .members.map((m) => m.memberId)
+          .sort();
+      const community = ids([]);
+      const staff = ids(['--only-team']);
+      const everyone = ids(['--team']);
+      expect(community).toHaveLength(1);
+      expect(staff).toHaveLength(1);
+      expect(staff).not.toEqual(community);
+      expect(everyone).toEqual([...community, ...staff].sort());
+    });
+
     it('exports an organisation filter tree without treating it as the selector envelope', () => {
       const filter = JSON.stringify({
         field: 'organisation.domain',

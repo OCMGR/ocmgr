@@ -17,6 +17,7 @@ import { sourceName } from '../../lib/language.js';
 import { connectionHref } from '../../lib/redirect.js';
 import { routingSourceGroups } from '../../lib/routing-sources.js';
 import { ago } from '../../lib/since.js';
+import { uiErrorText } from '../../lib/ui-error-text.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Field, inputClass } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
@@ -452,7 +453,7 @@ export function Routing({
         toast(
           result.sent
             ? { message: `Posted to ${destinationLabel(rule)}.` }
-            : { message: 'That did not go through.', detail: result.reason ?? '' },
+            : { message: 'That did not go through.', detail: uiErrorText(result.reason ?? '') },
         ),
       )
       .catch((err: unknown) => toast({ message: message(err) }));
@@ -1611,7 +1612,7 @@ function RuleSheet({
                   }
                 : {
                     message: 'Rule saved, switched off. The test did not go through.',
-                    detail: result.reason ?? '',
+                    detail: uiErrorText(result.reason ?? ''),
                   },
             ),
           )

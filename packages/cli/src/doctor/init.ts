@@ -512,6 +512,15 @@ function render(
 /** What the compose stack answers at from the machine running it. */
 export const DEFAULT_PUBLIC_URL = 'http://localhost:3000';
 
+/** The health URL next steps name: the configured origin, not a port the stack may not use. */
+function healthUrl(publicUrl: string | undefined): string {
+  try {
+    return `${new URL(publicUrl || DEFAULT_PUBLIC_URL).origin}/healthz`;
+  } catch {
+    return `${DEFAULT_PUBLIC_URL}/healthz`;
+  }
+}
+
 export interface InitOptions {
   /** Generate the `events` profile's secrets as well (ADR 0017). */
   withEvents?: boolean;
@@ -700,8 +709,7 @@ export async function initEnvFile(path: string, options: InitOptions = {}): Prom
         what_to_say: 'Start the stack: docker compose -f deploy/docker-compose.yml up -d',
       },
       {
-        what_to_say:
-          'Check it: curl -s localhost:3000/healthz, then `ocmgr doctor --json` inside the container (docker compose -f deploy/docker-compose.yml exec app ocmgr doctor --json).',
+        what_to_say: `Check it: curl -s ${healthUrl(values.get('OCMGR_PUBLIC_URL'))}, then \`ocmgr doctor --json\` inside the container (docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json).`,
       },
       {
         what_to_say:
@@ -709,7 +717,7 @@ export async function initEnvFile(path: string, options: InitOptions = {}): Prom
       },
       {
         what_to_say:
-          'Give a human the keys: `ocmgr admin user create --email <you@example.com> --json` makes that address an owner of the workspace and prints a sign-in link. Without SMTP_URL the link is in that output and in the server log; it is a credential, so send it over something private.',
+          'Give a human the keys: `ocmgr admin user create --email <you@example.com> --json` makes that address an owner of the workspace and prints a sign-in link (.signInUrl). Without SMTP_URL that output is the only copy: it is not emailed or written to the server log. It is a credential, so send it over something private.',
       },
       {
         what_to_say:

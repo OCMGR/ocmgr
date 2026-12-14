@@ -145,3 +145,28 @@ it('replaces the legacy Members sidebar views with the screen chips', async () =
     expect(within(nav).queryByRole('link', { name })).toBeNull();
   expect(screen.getByRole('radio', { name: /Active 90d/ })).toBeVisible();
 });
+
+// QA 2026-12-13 #12: an unknown segment read as "Something went wrong" with a Retry that cannot work.
+it('says a segment named in the address is gone, and clears just that filter', async () => {
+  const missing = '00000000-0000-4000-8000-00000000dead';
+  const notFound = () =>
+    HttpResponse.json(
+      { error: { code: 'NOT_FOUND', message: `segment ${missing} not found` } },
+      { status: 404 },
+    );
+  server.use(
+    http.get('/v1/members', ({ request }) =>
+      new URL(request.url).searchParams.get('segment') === missing ? notFound() : undefined,
+    ),
+    http.get('/v1/segments/:id', ({ params }) => (params.id === missing ? notFound() : undefined)),
+  );
+  const { user, router } = mountAt(`/members?segment=${missing}&source=github`);
+  expect(
+    await screen.findByText("This segment isn't in this workspace. It may have been deleted."),
+  ).toBeVisible();
+  expect(screen.queryByText(/Something went wrong/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Clear segment filter' }));
+  await waitFor(() => expect(router.state.location.search).toEqual({ source: 'github' }));
+  expect(await screen.findByText('Priya Raghunathan')).toBeVisible();
+});

@@ -263,6 +263,14 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
         ...(deps.enqueueLinkIcons === undefined
           ? {}
           : { enqueueLinkIcons: deps.enqueueLinkIcons.bind(undefined, principal.workspaceId) }),
+        ...(deps.enqueueSegmentRefresh === undefined
+          ? {}
+          : {
+              enqueueSegmentRefresh: deps.enqueueSegmentRefresh.bind(
+                undefined,
+                principal.workspaceId,
+              ),
+            }),
         ...(deps.enqueueSinkBackfill === undefined
           ? {}
           : { enqueueSinkBackfill: deps.enqueueSinkBackfill }),

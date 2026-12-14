@@ -698,6 +698,11 @@ async function serveInternal(
       ...(deps.enqueueLinkIcons === undefined
         ? {}
         : { enqueueLinkIcons: deps.enqueueLinkIcons.bind(undefined, ctx.workspaceId) }),
+      ...(deps.enqueueSegmentRefresh === undefined
+        ? {}
+        : {
+            enqueueSegmentRefresh: deps.enqueueSegmentRefresh.bind(undefined, ctx.workspaceId),
+          }),
       ...(deps.enqueueSinkBackfill === undefined
         ? {}
         : { enqueueSinkBackfill: deps.enqueueSinkBackfill }),

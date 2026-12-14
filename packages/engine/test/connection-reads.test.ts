@@ -21,7 +21,9 @@ import {
   getConnectionStats,
   listConnectionRuns,
 } from '../src/connection-reads.js';
+import { PathOutsideImportRootError } from '../src/errors.js';
 import { redactMember } from '../src/redact.js';
+import { IMPORT_PATH_OUTSIDE_IMPORT_DIR } from '../src/run-error.js';
 
 const descriptor = (kind: string) => ({
   direction: kind === 'piece:s3' ? ('sink' as const) : ('source' as const),
@@ -52,6 +54,24 @@ describe.skipIf(databaseUrl() === null)('connection source-page reads', () => {
       expect((await listConnectionRuns(tx, { id })).runs[0]?.error).toContain(
         'server import file or folder is missing',
       );
+    });
+  });
+  it('names the import directory when a queued run read a path outside it', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const id = await seedConnection(tx);
+      // What a queued backfill stores for a path outside `importRoot/<workspaceId>`.
+      await tx.insert(schema.ingestRuns).values({
+        connectionId: id,
+        kind: 'backfill',
+        status: 'failed',
+        error: new PathOutsideImportRootError(`/srv/imports/${ws}`).message,
+      });
+      const [run] = (await listConnectionRuns(tx, { id })).runs;
+      expect(run?.error).toBe(IMPORT_PATH_OUTSIDE_IMPORT_DIR);
+      expect(run?.error).toContain('$OCMGR_IMPORT_DIR/<workspaceId>');
+      // The pattern, never this server's own directory.
+      expect(run?.error).not.toContain('/srv/imports');
     });
   });
   it('excludes erased people and erased twins on otherwise live members', async () => {

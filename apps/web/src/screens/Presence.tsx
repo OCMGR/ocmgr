@@ -510,16 +510,34 @@ function MemberPresence({
   );
 }
 
+/**
+ * The workspace view's range, source and scope, as Activity keeps them in its
+ * URL (`days` or `from`/`to`, `connection`, `team=true` for Everyone), so a
+ * reload or Back restores what somebody chose. Absent is the last 30 days, all
+ * sources and the community.
+ */
+export interface PresenceScope {
+  days?: 7 | 30 | 90 | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  connection?: string | undefined;
+  team?: boolean | undefined;
+}
+
 export function Presence({
   memberId,
   onSummary,
   onExport,
   controlsContainer,
+  scope,
+  onScopeChange,
 }: {
   memberId?: string;
   controlsContainer?: HTMLElement | null;
   onSummary?: (summary: string | undefined) => void;
   onExport?: (href: string | undefined) => void;
+  scope?: PresenceScope;
+  onScopeChange?: (patch: PresenceScope) => void;
 }) {
   return memberId ? (
     <MemberPresence memberId={memberId} />
@@ -528,6 +546,8 @@ export function Presence({
       onSummary={onSummary}
       onExport={onExport}
       controlsContainer={controlsContainer}
+      scope={scope}
+      onScopeChange={onScopeChange}
     />
   );
 }
@@ -536,15 +556,33 @@ function WorkspacePresence({
   onSummary,
   onExport,
   controlsContainer,
+  scope: givenScope,
+  onScopeChange,
 }: {
   controlsContainer?: HTMLElement | null | undefined;
   onSummary?: ((summary: string | undefined) => void) | undefined;
   onExport?: ((href: string | undefined) => void) | undefined;
+  scope?: PresenceScope | undefined;
+  onScopeChange?: ((patch: PresenceScope) => void) | undefined;
 }) {
   const [today] = useState(() => isoDay(Date.now()));
-  const [range, setRange] = useState<Range>({ days: 30 });
-  const [connectionId, setConnection] = useState('');
-  const [includeTeam, setTeam] = useState(false);
+  // Local only when no caller keeps it (Activity keeps it in the URL).
+  const [localScope, setLocalScope] = useState<PresenceScope>({});
+  const scope = givenScope ?? localScope;
+  const setScope = (patch: PresenceScope) =>
+    onScopeChange ? onScopeChange(patch) : setLocalScope((s) => ({ ...s, ...patch }));
+  const range: Range =
+    scope.from && scope.to ? { from: scope.from, to: scope.to } : { days: scope.days ?? 30 };
+  const setRange = (next: Range) =>
+    setScope(
+      'days' in next
+        ? { days: next.days === 30 ? undefined : next.days, from: undefined, to: undefined }
+        : { days: undefined, from: next.from, to: next.to },
+    );
+  const connectionId = scope.connection ?? '';
+  const setConnection = (id: string) => setScope({ connection: id || undefined });
+  const includeTeam = scope.team === true;
+  const setTeam = (on: boolean) => setScope({ team: on || undefined });
   const [sort, setSort] = useState<PresenceSort>('last_seen');
   const [day, setDay] = useState<string>();
   const from = 'days' in range ? addDays(today, 1 - range.days) : range.from;
