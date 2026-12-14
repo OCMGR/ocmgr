@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import {
   adoptMemberLabels,
   rebuildMemberCache,
+  SKEW_MS,
   schema,
   type TenantDb,
   type TenantTx,
@@ -36,7 +37,16 @@ import { addToSegment, createSegment, removeFromSegment } from '../src/segments.
 import { unmergeLink } from '../src/unmerge.js';
 
 const by = { type: 'user' as const, id: 'tester' };
-const tick = () => new Promise((r) => setTimeout(r, 150));
+/*
+ * Long enough that a row written before a tick and one written after it are on
+ * opposite sides of every attribution margin, whichever of the host's and the
+ * database's clocks is ahead and by up to the margin itself: a bound is widened
+ * by SKEW_MS, and the two clocks can disagree by as much again. At 150 ms the
+ * test tolerated 50 ms of skew; a Docker VM ahead by more than that erased
+ * bea's own pre-merge note and tag (CI flake 2026-12-14).
+ */
+const TICK_MS = 2 * SKEW_MS + 50;
+const tick = () => new Promise((r) => setTimeout(r, TICK_MS));
 
 describe.skipIf(databaseUrl() === null)('erasure windows under adversarial histories', () => {
   let t: TestDatabase;
