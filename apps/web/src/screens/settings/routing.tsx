@@ -891,7 +891,9 @@ export function RuleRow({
               <span className="font-mono">
                 {bucket
                   ? `skipped: ${bucket.reason} (${bucket.count})`
-                  : `Last failure: ${reasonCode}`}
+                  : !stats && skipped > 0
+                    ? `skipped: ${reasonCode} (${skipped})`
+                    : `Last failure: ${reasonCode}`}
               </span>
             </Tooltip>
             {reason.startsWith('not_in_channel') &&
