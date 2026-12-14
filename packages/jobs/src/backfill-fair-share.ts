@@ -43,7 +43,14 @@ export function backfillShare(slots: number, workspaces: number, maximum = 0): n
   return Math.max(1, Math.min(Math.ceil(slots / workspaces), maximum || slots));
 }
 
-/** Heads considered per admission: enough for every connection on a large instance. */
+/**
+ * Heads considered per admission: one per connection with a due page, taken
+ * round-robin across workspaces (each workspace's oldest head, then each one's
+ * second, …), so a workspace with hundreds of waiting connections cannot push
+ * another workspace's only head out of the window. Past this many waiting
+ * *workspaces* the newest are not candidates, nor counted as contenders, until
+ * older heads are claimed: fairness then degrades towards oldest-first.
+ */
 const HEAD_LIMIT = 256;
 /** Lost claims (another process won the row) tried before giving the slot back. */
 const CLAIM_ATTEMPTS = 8;
@@ -54,13 +61,16 @@ function checkSchema(schema: string) {
 
 /**
  * One JSON row: the oldest due page of every connection with nothing running
- * (pg-boss's own order within a key), and every running page of the queue with
- * its owner. Running rows are few (the group limit), and the active-row index
- * (migration 0330) finds them without touching the backlog.
+ * (pg-boss's own order within a key), workspaces interleaved, and every running
+ * page of the queue with its owner. Running rows are few (the group limit), and
+ * the active-row index (migration 0330) finds them without touching the
+ * backlog. Heads cost a sort of the queue's due rows, so with `gated` ($2, the
+ * instance-wide slot count) they are skipped while every slot is taken.
  */
-export function backfillHeadsSql(schema: string, limit = HEAD_LIMIT) {
+export function backfillHeadsSql(schema: string, limit = HEAD_LIMIT, gated = false) {
   checkSchema(schema);
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('unexpected head limit');
+  const gate = gated ? 'AND (SELECT count(*) FROM running) < $2' : '';
   const owner = "coalesce(data->>'workspaceId', '')";
   const key = 'coalesce(singleton_key, id::text)';
   return `WITH running AS MATERIALIZED (
@@ -71,15 +81,20 @@ export function backfillHeadsSql(schema: string, limit = HEAD_LIMIT) {
       priority, created_on
     FROM ${schema}.job j
     WHERE name = $1 AND state < 'active' AND NOT blocked AND start_after <= now()
-      AND ${key} NOT IN (SELECT connection FROM running)
+      AND ${key} NOT IN (SELECT connection FROM running) ${gate}
     ORDER BY ${key}, priority DESC, created_on, id
+  ), turns AS (
+    SELECT id, workspace, connection, priority, created_on, row_number() OVER (
+      PARTITION BY workspace ORDER BY priority DESC, created_on, id) AS turn
+    FROM heads
   ), oldest AS (
-    SELECT id, workspace, connection FROM heads
-    ORDER BY priority DESC, created_on, id LIMIT ${limit}
+    SELECT id, workspace, connection, turn, priority, created_on FROM turns
+    ORDER BY turn, priority DESC, created_on, id LIMIT ${limit}
   )
   SELECT
     (SELECT coalesce(json_agg(json_build_object(
-      'id', id, 'workspace', workspace, 'connection', connection)), '[]'::json) FROM oldest) AS heads,
+      'id', id, 'workspace', workspace, 'connection', connection)
+      ORDER BY turn, priority DESC, created_on, id), '[]'::json) FROM oldest) AS heads,
     (SELECT coalesce(json_agg(json_build_object(
       'workspace', workspace, 'connection', connection)), '[]'::json) FROM running) AS running`;
 }
@@ -90,8 +105,11 @@ export interface BackfillHead {
   connection: string;
 }
 
-export async function backfillHeads(boss: PgBoss, schema: string, queue: string) {
-  const { rows } = await boss.getDb().executeSql(backfillHeadsSql(schema), [queue]);
+export async function backfillHeads(boss: PgBoss, schema: string, queue: string, slots?: number) {
+  const gated = slots !== undefined;
+  const { rows } = await boss
+    .getDb()
+    .executeSql(backfillHeadsSql(schema, HEAD_LIMIT, gated), gated ? [queue, slots] : [queue]);
   const row = (rows[0] ?? {}) as { heads?: BackfillHead[]; running?: Omit<BackfillHead, 'id'>[] };
   return { heads: row.heads ?? [], running: row.running ?? [] };
 }
@@ -139,20 +157,32 @@ export function createBackfillFairShare(
         total += Math.max(0, at - page.startedAt);
     return total;
   };
-  /** Forget whoever stopped waiting; level newcomers with the least-served contender. */
-  const level = (demand: Set<string>) => {
-    for (const key of used.keys()) if (!demand.has(key)) used.delete(key);
-    for (const prefix of ['w:', 'c:']) {
-      const known = [...used.keys()].filter((key) => key.startsWith(prefix)).map(spent);
-      const floor = known.length ? Math.min(...known) : 0;
-      for (const key of demand)
-        if (key.startsWith(prefix) && !used.has(key)) {
-          // Credit time this process already has running for the key, so the
-          // newcomer's effective total starts at the floor, not above it.
-          used.set(key, 0);
-          used.set(key, Math.max(0, floor - spent(key)));
-        }
+  /**
+   * Forget whoever stopped waiting; level newcomers with the least-served
+   * contender. A workspace is levelled against every workspace, a connection
+   * only against its own workspace's connections: connection time orders pages
+   * inside a workspace, and another workspace's connections (whose pages may be
+   * running in other processes, unseen here) say nothing about that order.
+   */
+  const level = (pages: readonly Omit<BackfillHead, 'id'>[]) => {
+    const demand = new Map<string, string>();
+    for (const page of pages) {
+      demand.set(`w:${page.workspace}`, 'w:');
+      demand.set(`c:${page.connection}`, `c:${page.workspace}`);
     }
+    for (const key of used.keys()) if (!demand.has(key)) used.delete(key);
+    const floors = new Map<string, number>();
+    for (const key of used.keys()) {
+      const group = demand.get(key) as string;
+      floors.set(group, Math.min(floors.get(group) ?? Number.POSITIVE_INFINITY, spent(key)));
+    }
+    for (const [key, group] of demand)
+      if (!used.has(key)) {
+        // Credit time this process already has running for the key, so the
+        // newcomer's effective total starts at the floor, not above it.
+        used.set(key, 0);
+        used.set(key, Math.max(0, (floors.get(group) ?? 0) - spent(key)));
+      }
   };
 
   return {
@@ -168,35 +198,47 @@ export function createBackfillFairShare(
         if (stopped) return [];
         const at = now();
         for (const [id, page] of running) if (at >= page.expiresAt) running.delete(id);
-        const state = await backfillHeads(boss, schema, queue);
+        const state = await backfillHeads(boss, schema, queue, slots);
         if (stopped || state.heads.length === 0) return [];
         // Every instance-wide slot is taken: pg-boss would refuse each claim.
         if (state.running.length >= slots) return [];
-        const demand = new Set<string>();
-        for (const page of [...state.heads, ...state.running]) {
-          demand.add(`w:${page.workspace}`);
-          demand.add(`c:${page.connection}`);
-        }
-        level(demand);
+        level([...state.heads, ...state.running]);
         const holding = new Map<string, number>();
         for (const page of state.running)
           holding.set(page.workspace, (holding.get(page.workspace) ?? 0) + 1);
         const workspaces = new Set([...state.heads, ...state.running].map((p) => p.workspace));
         const share = backfillShare(slots, workspaces.size, options.maximum);
-        const underserved = state.heads.filter(
-          (head) => (holding.get(head.workspace) ?? 0) < share,
-        );
-        // Borrow a spare slot when no waiting workspace is below its share.
-        const candidates = (underserved.length ? underserved : state.heads).map((head, order) => ({
-          head,
-          order,
-          workspace: spent(`w:${head.workspace}`),
-          connection: spent(`c:${head.connection}`),
-        }));
-        candidates.sort(
-          (a, b) => a.workspace - b.workspace || a.connection - b.connection || a.order - b.order,
-        );
-        for (const { head } of candidates.slice(0, CLAIM_ATTEMPTS)) {
+        // Workspaces by their slot time, then each workspace's heads by its
+        // connections' slot time. Connection time is only compared inside a
+        // workspace (it is levelled per workspace); equal workspaces keep the
+        // heads query's order.
+        const byWorkspace = new Map<
+          string,
+          { head: BackfillHead; order: number; time: number }[]
+        >();
+        state.heads.forEach((head, order) => {
+          const heads = byWorkspace.get(head.workspace) ?? [];
+          heads.push({ head, order, time: spent(`c:${head.connection}`) });
+          byWorkspace.set(head.workspace, heads);
+        });
+        const ranked = [...byWorkspace]
+          .map(([workspace, heads]) => ({
+            time: spent(`w:${workspace}`),
+            first: heads[0]?.order ?? 0,
+            heads: heads.sort((a, b) => a.time - b.time || a.order - b.order),
+          }))
+          .sort((a, b) => a.time - b.time || a.first - b.first)
+          .flatMap(({ heads }) => heads.map(({ head }) => head));
+        const tried = new Set<BackfillHead>();
+        for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt++) {
+          const open = ranked.filter((head) => !tried.has(head));
+          // A workspace below its share first. Borrow a spare slot when none is
+          // waiting, or when every such head has lost its claim, rather than
+          // leaving the slot idle until the next poll.
+          const head =
+            open.find((candidate) => (holding.get(candidate.workspace) ?? 0) < share) ?? open[0];
+          if (!head) break;
+          tried.add(head);
           const rows = await boss.fetch<unknown>(queue, {
             ...fetchOptions,
             batchSize: 1,
@@ -204,7 +246,16 @@ export function createBackfillFairShare(
           });
           if (stopped) return rows;
           const [row] = rows;
-          if (!row) continue;
+          if (!row) {
+            // Lost: another process won the page (so its workspace now holds
+            // one more than this snapshot says), or pg-boss's cached active
+            // keys still hold the connection. Either way, count it, so the next
+            // attempt goes to another workspace below its share before more of
+            // the same one — processes racing on one snapshot must not all
+            // fill the same workspace past its share.
+            holding.set(head.workspace, (holding.get(head.workspace) ?? 0) + 1);
+            continue;
+          }
           release(row.id);
           const startedAt = now();
           running.set(row.id, {

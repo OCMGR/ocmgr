@@ -181,6 +181,65 @@ describe('backfill page selection before the claim', () => {
     expect(f.fetch.mock.calls.map(([, options]) => options.jobIds)).toEqual([[lost.id], ['b-1-2']]);
     expect(f.fetch.mock.calls.every(([, options]) => options.batchSize === 1)).toBe(true);
   });
+  it('borrows a spare slot when every head below its share loses the claim', async () => {
+    const f = fixture();
+    f.queue('big', 'big-1');
+    f.queue('big', 'big-2');
+    await f.take();
+    await f.take();
+    const blocked = f.queue('small', 'small-1');
+    const spare = f.queue('big', 'big-3');
+    // pg-boss refuses the waiting workspace's page (a stale active key, or
+    // another process won it): the slot goes to the borrower, not idle.
+    f.lost.add(blocked.id);
+    f.fetch.mockClear();
+    expect((await f.take())?.id).toBe(spare.id);
+    expect(f.fetch.mock.calls.map(([, options]) => options.jobIds)).toEqual([
+      [blocked.id],
+      [spare.id],
+    ]);
+  });
+  it('counts a page lost to another process against its workspace before trying more of it', async () => {
+    const f = fixture();
+    // Another process runs a-1 and, from the same snapshot, wins a-2 as well.
+    f.running.push({ id: 'a-1', workspace: 'a', connection: 'a-1' });
+    const won = f.queue('a', 'a-2');
+    f.queue('a', 'a-3');
+    f.queue('b', 'b-1');
+    f.lost.add(won.id);
+    // a now holds its share of two: the slot goes to b, not to a third page of a.
+    expect((await f.take())?.connection).toBe('b-1');
+  });
+  it('levels a new connection with its own workspace, not with pages running elsewhere', async () => {
+    const f = fixture();
+    // Other processes run one page each for three other workspaces, seen from the start.
+    for (const w of ['b', 'c', 'd']) f.running.push({ id: `${w}-1`, workspace: w, connection: w });
+    f.queue('a', 'old');
+    f.finish(await f.take(), 100);
+    f.queue('a', 'old');
+    f.queue('a', 'new');
+    const order: string[] = [];
+    for (let n = 0; n < 4; n++) {
+      const head = await f.take();
+      if (!head) throw new Error('no page claimed');
+      order.push(head.connection);
+      f.finish(head, 10);
+      f.queue(head.workspace, head.connection);
+    }
+    // Levelled with the other workspaces' unseen connections (zero here), the
+    // newcomer would take the next ten turns from the incumbent.
+    expect(order).toEqual(['old', 'new', 'old', 'new']);
+  });
+  it('asks the database to skip the backlog sort while every slot is taken', async () => {
+    expect(backfillHeadsSql('custom_boss')).not.toContain('$2');
+    expect(backfillHeadsSql('custom_boss', 256, true)).toContain(
+      '(SELECT count(*) FROM running) < $2',
+    );
+    const f = fixture({ global: 3 });
+    f.queue('a', 'a-1');
+    await f.take();
+    expect(f.executeSql.mock.calls[0]?.slice(1)).toEqual([['ingest.backfill_page', 3]]);
+  });
   it('passes the native fetch options through and claims nothing once stopped', async () => {
     const f = fixture();
     f.queue('a', 'a-1');

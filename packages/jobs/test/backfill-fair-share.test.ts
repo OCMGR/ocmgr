@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { databaseUrl, freshDatabase } from '../../db/test/harness.js';
-import { backfillHeads } from '../src/backfill-fair-share.js';
+import { backfillHeads, backfillHeadsSql } from '../src/backfill-fair-share.js';
 import { defineSystemJob, type JobContext, type JobDefinition } from '../src/define.js';
 import { createWorker } from '../src/runner.js';
 
@@ -66,6 +66,54 @@ describe.skipIf(databaseUrl() === null)('backfill fair share through the worker'
       // The busy connection's second page waits for its first; nothing else is due.
       expect(state.heads).toEqual([{ id: idleId, workspace: a, connection: `${a}:${idle}` }]);
       expect(state.running).toEqual([{ workspace: a, connection: `${a}:${busy}` }]);
+      // Gated on the slot count: no heads while every slot is taken, the same heads otherwise.
+      const full = await backfillHeads(worker.boss, 'pgboss', job.name, 1);
+      expect(full).toEqual({ heads: [], running: state.running });
+      expect(await backfillHeads(worker.boss, 'pgboss', job.name, 2)).toEqual(state);
+    } finally {
+      await worker.stop();
+      await t.close();
+    }
+  });
+
+  it('interleaves workspaces in the head window, so many old connections cannot hide a new one', async () => {
+    const t = await freshDatabase();
+    const job = pageJob(async () => {});
+    const worker = createWorker({
+      db: t.db,
+      connectionString: t.url,
+      jobs: [job] as unknown as JobDefinition<never>[],
+      work: false,
+    });
+    const crowded = randomUUID(),
+      lone = randomUUID();
+    try {
+      await worker.start();
+      const old: string[] = [];
+      for (let n = 0; n < 3; n++)
+        old.push(
+          (await worker.enqueue(job, {
+            workspaceId: crowded,
+            connectionId: randomUUID(),
+            page: 1,
+          })) ?? '',
+        );
+      const newest = await worker.enqueue(job, {
+        workspaceId: lone,
+        connectionId: randomUUID(),
+        page: 1,
+      });
+      const { rows } = await t.pool.query(backfillHeadsSql('pgboss', 2), [job.name]);
+      const heads = rows[0].heads as { id: string; workspace: string }[];
+      // Oldest-first, a window of two would hold only the crowded workspace.
+      expect(heads.map((head) => head.id)).toEqual([old[0], newest]);
+      const all = await t.pool.query(backfillHeadsSql('pgboss', 8), [job.name]);
+      expect((all.rows[0].heads as { id: string }[]).map((head) => head.id)).toEqual([
+        old[0],
+        newest,
+        old[1],
+        old[2],
+      ]);
     } finally {
       await worker.stop();
       await t.close();
