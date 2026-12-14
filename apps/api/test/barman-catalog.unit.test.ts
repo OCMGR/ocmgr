@@ -374,6 +374,23 @@ it('fires on hourly FAILED bases behind a young retry, and clears when a base co
   }
 });
 
+it('keeps a standing failure when a partial read loses the FAILED entry but finds the DONE one', async () => {
+  const request = catalogMock();
+  const h = harness(undefined, request);
+  try {
+    await h.sampler.tick();
+    expect(h.read('datum.db.base_backup.failed')).toEqual([{ value: 1 }]);
+    // The FAILED entry's backup.info read fails; the DONE entry below it reads fine.
+    request.mockImplementation(catalogMock(undefined, { [doneId]: done }));
+    h.advance(BASE_BACKUP_SAMPLE_INTERVAL_MS);
+    await h.sampler.tick();
+    expect(h.read('datum.telemetry.sampler.partial')).toEqual([{ value: 1 }]);
+    expect(h.read('datum.db.base_backup.failed')).toEqual([{ value: 1 }]);
+  } finally {
+    h.close();
+  }
+});
+
 it('does not fire for one young attempt above the newest DONE base', async () => {
   const h = harness(
     undefined,
