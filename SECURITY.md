@@ -11,16 +11,18 @@ Tell us the affected version or commit, the steps to reproduce, and the impact y
 
 ## Supported versions
 
-Datum is in 0.x. Only the latest release gets security fixes. A fix ships as a new patch release. We do not backport fixes to older releases while Datum is in 0.x.
+Datum is in 0.x. Only the latest release gets security fixes. A fix ships as a new release. We do not backport fixes to older releases while Datum is in 0.x.
 
 ## What to expect
 
-Datum has one maintainer, so these targets can slip during holidays:
+Datum has one maintainer. We aim to meet these targets, but they are not guarantees:
 
-- We acknowledge your report within 3 business days.
-- We triage it and tell you our assessment within 7 days.
-- We fix critical and high-severity issues within 30 days.
-- We agree a disclosure date with you, at most 90 days after your report.
+- Acknowledge your report within 3 business days.
+- Triage it and tell you our initial assessment within 7 business days.
+- Provide a fix or mitigation for confirmed critical and high-severity issues within 30 days.
+- Coordinate a disclosure date with you, aiming for disclosure within 90 days of your report.
+
+If a target slips, we aim to explain the delay and share a revised estimate. We prioritise other confirmed issues according to their impact.
 
 We credit reporters in the published advisory, unless you ask us not to. There is no bug bounty.
 
@@ -29,22 +31,26 @@ We credit reporters in the published advisory, unless you ask us not to. There i
 In scope:
 
 - The code in this repository, self-hosted or hosted.
-- The hosted service at app.ocmgr.com and customer subdomains of ocmgr.com.
+- The hosted service at app.ocmgr.com and Datum-operated customer subdomains of ocmgr.com.
 
-Out of scope:
+Please test only with accounts and data you control, on our hosted service or an installation you have permission to test. This policy does not authorise testing other people's self-hosted installations or third-party services.
+
+Do not use:
 
 - Load tests or denial-of-service attacks, including against the live demo.
 - Social engineering, phishing and physical attacks.
-- Findings that need access to a real community's member data. Stop and report when you see data that is not yours.
+
+Data-exposure vulnerabilities are in scope. If you encounter data that is not yours, stop testing and report what happened without copying or sharing that data.
 
 ## Safe harbour
 
-We will not take legal action against research done in good faith inside this policy. Give us a reasonable time to fix a problem before you disclose it. Do not access, change or keep data that is not yours.
+We will not take legal action against research done in good faith inside this policy, including accidental data exposure that you stop and report as described above. We cannot make this commitment on behalf of third parties. Give us a reasonable time to fix a problem before you disclose it. Do not deliberately access, change or keep data that is not yours.
 
 ## Handling and evidence
 
-Keep incident evidence private. Revoke exposed credentials and follow the
-[erasure procedure](https://ocmgr.com/docs/admin/erasure) for affected sinks
+Keep incident evidence private. If you administer an affected installation,
+revoke exposed credentials. When member data needs to be erased, follow the
+[erasure procedure](https://ocmgr.com/docs/admin/erasure), including affected sinks
 and destinations.
 
 Technical evidence includes [tenant isolation tests](packages/db/test/isolation.test.ts),
