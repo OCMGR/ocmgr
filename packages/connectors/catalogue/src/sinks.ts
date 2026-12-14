@@ -28,6 +28,7 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { ConnectorSetup } from '@ocmgr/core';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
@@ -608,10 +609,7 @@ function checkAction(
   }
   if (which === 'merge' && supportsWarehouseMergeMarker(mapping)) {
     // An opt-in retirement replaces the old projection at the same key.
-    if (
-      !tokens.has('fields') ||
-      JSON.stringify(action) !== JSON.stringify(mapping.sink.actions.upsert)
-    )
+    if (!tokens.has('fields') || !isDeepStrictEqual(action, mapping.sink.actions.upsert))
       fail('a warehouse merge must write {fields} through the same keyed action as an upsert');
   } else if (which === 'merge' && !tokens.has('survivor')) {
     fail('the `merge` action must name `{survivor}`, or it cannot re-point anything');

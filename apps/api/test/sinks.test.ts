@@ -339,13 +339,48 @@ describe.skipIf(databaseUrl() === null)('sink routes', () => {
       }),
     });
     expect(sink).toMatchObject({ config: { mark_merges: true } });
+    for (const create of [true, false]) {
+      const response = await h.request(create ? '/v1/sinks' : `/v1/sinks/${sink.id}`, {
+        method: create ? 'POST' : 'PATCH',
+        token: h.adminToken,
+        body: JSON.stringify({
+          ...(create
+            ? {
+                name: 'No merges',
+                mapping: 'bigquery',
+                connection_id: id,
+                config: { mark_merges: true },
+              }
+            : {}),
+          topics: ['member.created'],
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain('member.merged');
+    }
     expect(
       await h.json(`/v1/sinks/${sink.id}`, {
         method: 'PATCH',
         token: h.adminToken,
-        body: JSON.stringify({ config: { mark_merges: false } }),
+        body: JSON.stringify({ config: { mark_merges: false }, topics: ['member.created'] }),
       }),
     ).toMatchObject({ config: { mark_merges: false } });
+    // The activity schema has defaults. It must not insert include_titles
+    // into an empty replacement meant for a member sink.
+    expect(
+      await h.json(`/v1/sinks/${sink.id}`, {
+        method: 'PATCH',
+        token: h.adminToken,
+        body: JSON.stringify({ config: {} }),
+      }),
+    ).toMatchObject({ config: {} });
+    const invalid = await h.request(`/v1/sinks/${sink.id}`, {
+      method: 'PATCH',
+      token: h.adminToken,
+      body: JSON.stringify({ config: { mark_merges: true } }),
+    });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.text()).toContain('member.merged');
   });
 
   it('accepts analytics config and returns a read-only backfill preview over REST', async () => {

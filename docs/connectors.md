@@ -136,14 +136,16 @@ with no outbound npm access still has the whole write direction.
 
 The BigQuery, Snowflake, PostgreSQL and S3 member mappings support an optional
 `mark_merges` setting. It defaults to off to keep existing schemas and JSONL
-readers working. Use an isolated test sink subscribed to the default member
+readers working. Enabling it requires a subscription to `member.merged`.
+Use an isolated test sink subscribed to the default member
 topics, including `member.merged`, `member.updated` and `member.split`.
 
 For an existing SQL table, add a nullable Boolean column called `merged`
 (`MERGED` in Snowflake, type `BOOL` in BigQuery) before opting in. The sink
 does not alter existing tables. BigQuery sink verification creates a missing
 table with the configured columns. PostgreSQL and Snowflake verification
-requires SELECT access and checks column presence. S3 needs no table change.
+requires SELECT access and checks column presence. PostgreSQL also checks
+that `merged` accepts a Boolean test. S3 needs no table change.
 
 On a verified, enabled test sink, set `SINK` to its ID. Changing the setting
 pauses ordinary writes until verification succeeds. Erasure remains enabled.
@@ -164,7 +166,8 @@ Check that merging two exported members leaves the original IDs in place.
 The retired row has `merged = true`, `redacted = false` and null profile fields
 and counts. The survivor receives an ordinary update. A split can assign a new
 ID, so the flag carries no permanent link to another person. Historical activity
-keys stay unchanged. Erasure takes precedence over the flag.
+keys stay unchanged. Always exclude redacted rows first. SQL erasures leave
+`merged` untouched so they still work if that optional column disappears.
 
 For S3, first take the greatest `delivery_sequence` per member within the sink,
 including tombstones. Treat a missing flag as false. After backfill, count

@@ -28673,12 +28673,12 @@ export interface operations {
           fields?: string[];
           config?:
             | {
-                /** @default false */
-                include_titles?: boolean;
-              }
-            | {
                 /** @description Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling. */
                 mark_merges?: boolean;
+              }
+            | {
+                /** @default false */
+                include_titles?: boolean;
               }
             | {
                 /** @default verified_email */
@@ -29007,12 +29007,12 @@ export interface operations {
           /** @description Replace all analytics or warehouse settings. Changing mark_merges requires sink verification. */
           config?:
             | {
-                /** @default false */
-                include_titles?: boolean;
-              }
-            | {
                 /** @description Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling. */
                 mark_merges?: boolean;
+              }
+            | {
+                /** @default false */
+                include_titles?: boolean;
               }
             | {
                 /** @default verified_email */

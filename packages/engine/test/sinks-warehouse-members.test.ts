@@ -1,8 +1,14 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
-import { createPieceConnector, pieceMapping, sinkMappingById } from '@ocmgr/pieces-host';
+import {
+  bigquerySchema,
+  createPieceConnector,
+  pieceMapping,
+  sinkMappingById,
+} from '@ocmgr/pieces-host';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { bigqueryConnector } from '../../connectors/registry/src/bigquery.js';
 import {
   databaseUrl,
   freshDatabase,
@@ -13,6 +19,7 @@ import {
 import { createConnection } from '../src/connections.js';
 import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
+import { loadSink, pieceContext } from '../src/sinks/runtime.js';
 import {
   backfillSink,
   backfillSinkPage,
@@ -77,7 +84,8 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
           return { ok: true, result: result.rows, store: {} };
         } catch (error) {
           // The isolated piece reports a closed failure, never a SQL diagnostic.
-          if ((error as { code?: string }).code === '42703') return { ok: false, error: 'failed' };
+          if (['42703', '42804'].includes((error as { code?: string }).code ?? ''))
+            return { ok: false, error: 'failed' };
           throw error;
         }
       },
@@ -112,8 +120,118 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
     const read = async (id: string) =>
       (await t.pool.query(`select * from ${table} where member_id = $1`, [id])).rows[0];
     const preview = () => t.db.tenant(ws, (tx) => previewSinkBackfill(tx, sink.id));
-    return { ws, table, sink, verify, send, event, merge, read, preview, survivor, loser, joined };
+    return {
+      ws,
+      table,
+      sink,
+      runtime,
+      verify,
+      send,
+      event,
+      merge,
+      read,
+      preview,
+      survivor,
+      loser,
+      joined,
+    };
   }
+
+  it('sends BigQuery the old ID and blank fields, then erases without relying on the optional column', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const connector = bigqueryConnector as unknown as Connector;
+    const { sink, a, b } = await t.db.tenant(ws, async (tx) => {
+      const connection = await createConnection(
+        tx,
+        {
+          kind: 'bigquery',
+          config: { projectId: 'test-project', dataset: 'community', location: 'EU' },
+          credentials: {
+            serviceAccountJson: JSON.stringify({
+              type: 'service_account',
+              client_email: 'warehouse@example.com',
+              private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+            }),
+          },
+        },
+        connector,
+      );
+      const sink = await createSink(tx, {
+        connectionId: connection.id,
+        mapping: 'bigquery',
+        name: 'BigQuery members',
+        config: { mark_merges: true },
+      });
+      const a = await seedIdentity(tx, connection.id);
+      const b = await seedIdentity(tx, connection.id);
+      return { sink, a: a.memberId, b: b.memberId };
+    });
+    const writes: Record<string, { value: string }>[] = [];
+    let upgraded = false;
+    const runtime: SinkRuntime = {
+      connectorFor: () => connector,
+      bigqueryFetch: async (url, init) => {
+        if (String(url).includes('oauth2'))
+          return Response.json({ access_token: 'test', token_type: 'Bearer', expires_in: 3600 });
+        if (String(url).includes('/tables/'))
+          return Response.json({
+            schema: { fields: bigquerySchema(sinkMappingById('bigquery'), upgraded) },
+          });
+        const request = JSON.parse(String(init?.body));
+        writes.push(
+          request.configuration.query.queryParameters[0].parameterValue.arrayValues[0].structValues,
+        );
+        return Response.json({ status: { state: 'DONE' } });
+      },
+    };
+    expect((await verifySink(t.db, ws, sink.id, runtime)).ok).toBe(false);
+    upgraded = true;
+    expect((await verifySink(t.db, ws, sink.id, runtime)).ok).toBe(true);
+    await t.db.tenant(ws, (tx) => updateSink(tx, sink.id, { enabled: true }));
+    const send = async (topic: string, payload: Record<string, unknown>) => {
+      const rows = await t.db.tenant(ws, (tx) =>
+        enqueueSinkDeliveries(tx, {
+          topic,
+          payload,
+          eventId: randomUUID(),
+        }),
+      );
+      for (const row of rows)
+        expect((await deliverSink(t.db, ws, row.deliveryId, runtime)).status).toBe('sent');
+    };
+    for (const member_id of [a, b]) await send('member.created', { member_id });
+    const { memberId } = await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, { memberId: a, otherMemberId: b }),
+    );
+    const loser = memberId === a ? b : a;
+    await send('member.merged', { member_id: memberId, merged_member_ids: [loser] });
+    await send('member.updated', { member_id: memberId });
+    expect(writes).toMatchObject([
+      { member_id: { value: a }, merged: { value: 'false' } },
+      { member_id: { value: b }, merged: { value: 'false' } },
+      {
+        member_id: { value: loser },
+        merged: { value: 'true' },
+        redacted: { value: 'false' },
+        email_is_null: { value: 'true' },
+        activity_90d_is_null: { value: 'true' },
+      },
+      { member_id: { value: memberId }, merged: { value: 'false' } },
+    ]);
+    await redactMember(t.db, ws, { memberId, reason: 'BigQuery erasure' });
+    await send('member.redacted', { member_id: memberId });
+    expect(
+      writes
+        .slice(4)
+        .map((row) => row.member_id?.value)
+        .sort(),
+    ).toEqual([a, b].sort());
+    for (const row of writes.slice(4)) {
+      expect(row.redacted?.value).toBe('true');
+      expect(row).not.toHaveProperty('merged');
+    }
+  });
 
   it('keeps the retired key, restores two active rows on split and fences replay after erasure', async () => {
     const f = await fixture(true);
@@ -213,6 +331,59 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
       expect(await f.read(key)).toMatchObject({ redacted: true, name: null });
   });
 
+  it('refuses an old claim even when the replacement projection has already verified', async () => {
+    const f = await fixture(true);
+    const loaded = await t.db.tenant(f.ws, (tx) => loadSink(tx, f.sink.id, f.runtime));
+    await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { config: { mark_merges: false } }));
+    expect((await f.verify()).ok).toBe(true);
+    await expect(
+      pieceContext(t.db, f.ws, loaded, f.runtime, () => new Date(), { requireVerified: true }),
+    ).rejects.toThrow(/verify again/);
+  });
+
+  it('skips an imported key whose owner cannot be recovered after a split', async () => {
+    const f = await fixture(true);
+    const id = await t.db.tenant(f.ws, async (tx) => {
+      const [legacy] = await tx
+        .insert(schema.members)
+        .values({ status: 'tombstone', mergedInto: f.survivor })
+        .returning();
+      if (!legacy) throw new Error('Missing legacy member');
+      await tx.insert(schema.sinkDeliveries).values({
+        sinkId: f.sink.id,
+        eventId: randomUUID(),
+        memberId: legacy.id,
+        status: 'sent',
+      });
+      await tx.insert(schema.auditEvents).values({
+        actorType: 'user',
+        actorId: 'tester',
+        action: 'member.split',
+        subjects: { from: f.survivor },
+      });
+      return legacy.id;
+    });
+    expect(
+      await f.event('member.merged', { member_id: f.survivor, merged_member_ids: [id] }),
+    ).toMatchObject([
+      { status: 'skipped', reason: expect.stringContaining('Cannot check erasure') },
+    ]);
+    expect(await f.read(id)).toBeUndefined();
+  });
+
+  it('erases both keys if the optional column disappears after verification', async () => {
+    const f = await fixture(true);
+    expect(await f.merge()).toMatchObject([{ status: 'sent' }]);
+    await t.pool.query(`alter table ${f.table} rename column merged to retired`);
+    await redactMember(t.db, f.ws, { memberId: f.survivor, reason: 'Schema drift' });
+    expect(await f.event('member.redacted', { member_id: f.survivor })).toMatchObject([
+      { status: 'sent' },
+      { status: 'sent' },
+    ]);
+    for (const key of [f.survivor, f.loser.memberId])
+      expect(await f.read(key)).toMatchObject({ redacted: true, name: null });
+  });
+
   it('upgrades a legacy table explicitly and backfills the missed merge once', async () => {
     const f = await fixture(false);
     expect(await f.merge()).toMatchObject([{ status: 'skipped' }]);
@@ -225,7 +396,11 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
       ok: false,
       message: expect.stringContaining('merged column'),
     });
-    await t.pool.query(`alter table ${f.table} add column merged boolean`);
+    await t.pool.query(`alter table ${f.table} add column merged text`);
+    expect((await f.verify()).ok).toBe(false);
+    await t.pool.query(
+      `alter table ${f.table} alter column merged type boolean using merged::boolean`,
+    );
     expect((await f.verify()).ok).toBe(true);
     expect((await f.preview()).users).toBe(2);
     await t.db.tenant(f.ws, (tx) => backfillSink(tx, f.sink.id));
@@ -244,8 +419,12 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
     });
     await redactMember(t.db, f.ws, { memberId: f.survivor, reason: 'Merged warehouse member' });
     await f.event('member.redacted', { member_id: f.survivor });
-    for (const key of [f.survivor, f.loser.memberId])
-      expect(await f.read(key)).toMatchObject({ redacted: true, merged: false, name: null });
+    expect(await f.read(f.survivor)).toMatchObject({ redacted: true, merged: false, name: null });
+    expect(await f.read(f.loser.memberId)).toMatchObject({
+      redacted: true,
+      merged: true,
+      name: null,
+    });
     expect(await f.merge()).toMatchObject([{ status: 'skipped' }]);
     expect((await f.preview()).users).toBe(0);
   });

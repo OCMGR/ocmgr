@@ -556,14 +556,39 @@ describe('Settings → Destinations → Sinks', () => {
     const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
     const checkbox = await screen.findByLabelText('Mark merged member IDs');
     expect(checkbox).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    const verify = within(await screen.findByRole('dialog', { name: /^Verify / }));
+    expect(verify.getByText(/Existing tables stay unchanged/)).toBeVisible();
+    await user.click(verify.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Backfill' }));
+    const preview = within(await screen.findByRole('dialog', { name: /^Backfill / }));
+    expect(await preview.findByText(/12 member rows, including old IDs/)).toBeVisible();
+    await user.click(preview.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByText(/Existing tables need a nullable Boolean/)).toBeVisible();
+    await user.click(screen.getByLabelText('a merge'));
+    expect(screen.getByText(/Select “a merge” above/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await user.click(checkbox);
+    expect(screen.getByText(/Saving pauses regular writes/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(
         bodyOf(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')).config,
       ).toEqual({ mark_merges: false }),
     );
+  });
+
+  it('requires a fresh opt-in when choosing a different warehouse', async () => {
+    const { user } = await openSinks();
+    await addSink(user, 'Warehouse sync');
+    const mapping = await screen.findByLabelText('Write to');
+    await user.selectOptions(mapping, 'bigquery');
+    await user.click(screen.getByLabelText('Mark merged member IDs'));
+    await user.selectOptions(mapping, 's3');
+    expect(screen.getByLabelText('Mark merged member IDs')).not.toBeChecked();
+    expect(screen.getByText('delivery_sequence')).toBeVisible();
+    await user.selectOptions(mapping, 'bigquery-activities');
+    expect(screen.queryByLabelText('Mark merged member IDs')).not.toBeInTheDocument();
   });
 
   it('retains a chosen audience across member and activity mappings and clears it for organizations', async () => {

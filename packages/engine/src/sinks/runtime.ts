@@ -335,14 +335,16 @@ export async function sinkProperties(
      * and leave a Contact we could not find.
      */
     const blanked = redactSinkFields(loaded.mapping, subjectId);
-    // An unverified schema change must never block erasure on the legacy table.
+    // SQL erasure must work even if a previously verified table has lost
+    // its optional column. Leave that bit untouched: redacted takes priority.
+    // S3 writes a complete new line and has no schema dependency.
     return {
       properties: stampWarehouse(
         loaded.mapping,
         blanked,
         options.version,
         true,
-        markMerges && loaded.sink.verifiedAt !== null,
+        markMerges && loaded.mapping.id === 's3',
       ),
     };
   }
@@ -446,9 +448,14 @@ export async function pieceContext(
   } = {},
 ): Promise<ConnectorContext<PieceConfig>> {
   const assertVerified = async () => {
+    if (!options.requireVerified) return;
+    const current = await db.tenant(workspaceId, (tx) => sinkRow(tx, loaded.sink.id, true));
+    // An edit and a subsequent verify can both commit after the claim. A
+    // verified new projection cannot authorize the old one.
     if (
-      options.requireVerified &&
-      (await db.tenant(workspaceId, (tx) => sinkRow(tx, loaded.sink.id, true))).verifiedAt === null
+      current.verifiedAt === null ||
+      (supportsWarehouseMergeMarker(loaded.mapping) &&
+        (current.config.mark_merges === true) !== (loaded.sink.config.mark_merges === true))
     )
       throw new SinkNotVerifiedError('The sink connection changed; run sink verify again.');
   };

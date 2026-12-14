@@ -264,7 +264,7 @@ export const CreateSinkInput = z.strictObject({
   topics: sinkTopics.optional(),
   filter: sinkFilter.optional(),
   fields: sinkFields.optional(),
-  config: z.union([WarehouseActivityConfig, WarehouseMemberConfig, AnalyticsSinkConfig]).optional(),
+  config: z.union([WarehouseMemberConfig, WarehouseActivityConfig, AnalyticsSinkConfig]).optional(),
   enabled: z
     .boolean()
     .optional()
@@ -305,7 +305,7 @@ export const UpdateSinkInput = z.strictObject({
   filter: sinkFilter.optional().describe('Replace the audience whole; it is never merged.'),
   fields: sinkFields.optional().describe('Replace the allowed property list whole.'),
   config: z
-    .union([WarehouseActivityConfig, WarehouseMemberConfig, AnalyticsSinkConfig])
+    .union([WarehouseMemberConfig, WarehouseActivityConfig, AnalyticsSinkConfig])
     .optional()
     .describe(
       'Replace all analytics or warehouse settings. Changing mark_merges requires sink verification.',

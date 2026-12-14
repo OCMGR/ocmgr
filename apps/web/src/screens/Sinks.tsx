@@ -793,6 +793,7 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
   const verified = sink.verifiedAt != null;
   const subject = sink.subject === 'organisation' ? 'organisation' : 'member';
 
+  const markingMerges = sink.kind === 'warehouse' && sink.config?.mark_merges === true;
   const actions: MenuAction[] = [
     {
       label: verify.isPending ? 'Verifying…' : 'Verify',
@@ -874,7 +875,29 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
               Checks both project keys against the privacy status endpoint for today. No user is
               created and no deletion is requested.
             </>
-          ) : sink.mapping === 'snowflake' || sink.mapping === 'snowflake-organisations' ? (
+          ) : sink.mapping === 'bigquery' ? (
+            <>
+              Checks the BigQuery schema and creates the table if it is missing. Existing tables
+              stay unchanged.{' '}
+              {markingMerges && (
+                <>
+                  The table needs a nullable <code>BOOL</code> column named <code>merged</code>.
+                </>
+              )}
+            </>
+          ) : sink.mapping === 's3' ? (
+            <>
+              Checks the S3 configuration without writing a file. Send a test record to check write
+              access.
+            </>
+          ) : sink.mapping === 'postgres' && !markingMerges ? (
+            <>
+              Checks the PostgreSQL configuration. Send a test record to check the table and write
+              access.
+            </>
+          ) : sink.mapping === 'postgres' ||
+            sink.mapping === 'snowflake' ||
+            sink.mapping === 'snowflake-organisations' ? (
             <>
               Checks the target columns and read access without changing the table. Send a test
               record afterward to check writing.
@@ -934,29 +957,41 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
                 ? `This will send ${backfillPreview.data.preview.events} activity rows. `
                 : sink.subject === 'organisation'
                   ? `This will send ${backfillPreview.data.preview.groups} organizations. `
-                  : sink.kind !== 'analytics'
-                    ? `This will send ${backfillPreview.data.preview.users} people. `
-                    : `This will send ${backfillPreview.data.preview.users} users and ${backfillPreview.data.preview.events} events (${backfillPreview.data.preview.groups} groups). `
+                  : markingMerges
+                    ? `This will send ${backfillPreview.data.preview.users} member rows, including old IDs that still need a merge marker. `
+                    : sink.kind !== 'analytics'
+                      ? `This will send ${backfillPreview.data.preview.users} people. `
+                      : `This will send ${backfillPreview.data.preview.users} users and ${backfillPreview.data.preview.events} events (${backfillPreview.data.preview.groups} groups). `
               : 'Counting users, events and groups… '}
-          Every{' '}
-          {sink.subject === 'activity'
-            ? 'activity by a person'
-            : subject === 'organisation'
-              ? 'organization'
-              : 'person'}{' '}
-          {sink.filter.segmentId !== undefined
-            ? 'in this sink’s segment'
-            : sink.filter.filter !== undefined
-              ? 'this sink’s filter selects'
-              : subject === 'organisation'
-                ? 'this community works at'
-                : 'in the community'}{' '}
-          is written into {mappingLabel(sink.mapping)},{' '}
-          {sink.kind === 'warehouse' && sink.subject === 'activity'
-            ? 'one hundred'
-            : 'five hundred'}{' '}
-          at a time. If this sink has no filter, that is a record over there for every one of them.
-          It resumes where it stopped and running it twice writes nothing new.
+          {markingMerges ? (
+            <>
+              Current profiles follow the audience you selected. Old IDs previously sent by this
+              sink can receive a blank marker even outside that audience. If a backfill is in
+              progress, let it finish and run Backfill again to cover earlier IDs.
+            </>
+          ) : (
+            <>
+              Every{' '}
+              {sink.subject === 'activity'
+                ? 'activity by a person'
+                : subject === 'organisation'
+                  ? 'organization'
+                  : 'person'}{' '}
+              {sink.filter.segmentId !== undefined
+                ? 'in this sink’s segment'
+                : sink.filter.filter !== undefined
+                  ? 'this sink’s filter selects'
+                  : subject === 'organisation'
+                    ? 'this community works at'
+                    : 'in the community'}{' '}
+              is written into {mappingLabel(sink.mapping)},{' '}
+              {sink.kind === 'warehouse' && sink.subject === 'activity'
+                ? 'one hundred'
+                : 'five hundred'}{' '}
+              at a time. If this sink has no filter, that is a record over there for every one of
+              them. It resumes where it stopped and running it twice writes nothing new.
+            </>
+          )}
         </Confirm>
       )}
 
@@ -1735,6 +1770,9 @@ export function SinkForm({
   const connectionRegion = String(analyticsConnection.data?.config.region ?? 'us');
   const isAnalytics = MAPPINGS[mapping].family === 'analytics';
   const memberWarehouse = ['bigquery', 'postgres', 'snowflake', 's3'].includes(mapping);
+  const missingMergeTopic = memberWarehouse && markMerges && !topics.includes('member.merged');
+  const mergeSettingChanged =
+    memberWarehouse && markMerges !== (sink?.config?.mark_merges === true);
   const connectionReady =
     analyticsConnection.isSuccess &&
     analyticsConnection.data.id === connectionId &&
@@ -1767,6 +1805,7 @@ export function SinkForm({
             onChange={(e) => {
               const next = e.target.value as SinkMappingId;
               setMapping(next);
+              setMarkMerges(false);
               setConnectionDraft({});
               /*
                * The topics belong to the subject, so choosing a Company mapping
@@ -1831,6 +1870,7 @@ export function SinkForm({
               disabled={busy || sink !== undefined}
               onChange={(e) => {
                 setConnectionDraft({});
+                setMarkMerges(false);
                 setConnectionId(e.target.value);
               }}
               className={field}
@@ -1924,29 +1964,6 @@ export function SinkForm({
         </p>
       )}
 
-      {memberWarehouse && (
-        <div className="flex flex-col gap-1">
-          <label className="text-cell">
-            <input
-              type="checkbox"
-              checked={markMerges}
-              disabled={busy}
-              onChange={(e) => setMarkMerges(e.target.checked)}
-            />{' '}
-            Mark merged member IDs
-          </label>
-          <p className="text-fine text-muted">
-            Keep the old ID, clear its profile and set <code>merged</code> to true.{' '}
-            {mapping === 's3'
-              ? 'Read the latest line per ID first.'
-              : 'Existing tables need a nullable Boolean column named merged.'}{' '}
-            Verify after changing this setting. Backfill to mark earlier merges.
-          </p>
-          {markMerges && !topics.includes('member.merged') && (
-            <p className="text-fine text-muted">Select “a merge” below to send these changes.</p>
-          )}
-        </div>
-      )}
       {mapping.endsWith('-activities') && (
         <label className="text-cell">
           <input
@@ -2159,6 +2176,43 @@ export function SinkForm({
         </div>
       </fieldset>
 
+      {memberWarehouse && (
+        <div className="flex max-w-[600px] flex-col gap-1">
+          <label className="flex items-center gap-2 text-cell font-semibold">
+            <input
+              type="checkbox"
+              checked={markMerges}
+              disabled={busy}
+              onChange={(e) => setMarkMerges(e.target.checked)}
+            />
+            Mark merged member IDs
+          </label>
+          <p className="text-fine text-muted">
+            Keep the old ID, clear its profile and set <code>merged</code> to true.{' '}
+            {mapping === 's3' ? (
+              <>
+                Use the highest <code>delivery_sequence</code> per ID before filtering.
+              </>
+            ) : (
+              <>
+                Existing tables need a nullable Boolean column named{' '}
+                <code>{mapping === 'snowflake' ? 'MERGED' : 'merged'}</code>.
+              </>
+            )}
+          </p>
+          {missingMergeTopic ? (
+            <p role="alert" className="text-fine text-danger">
+              Select “a merge” above or turn off merge markers to save.
+            </p>
+          ) : mergeSettingChanged && sink !== undefined ? (
+            <p role="status" className="text-fine text-muted">
+              Saving pauses regular writes until you verify the sink. Erasures continue.
+              {markMerges && ' Then run Backfill to mark earlier merges.'}
+            </p>
+          ) : null}
+        </div>
+      )}
+
       {piece === 'piece:hubspot' && connectionId !== '' && (
         <div className="flex flex-col gap-2">
           <p className="text-fine text-muted">
@@ -2185,6 +2239,7 @@ export function SinkForm({
                 !filterIsReady(audienceFilter) ||
                 preview?.filter !== encodedAudience)) ||
             name === '' ||
+            missingMergeTopic ||
             topics.length === 0 ||
             (sink === undefined && connectionId === '')
           }
@@ -2208,9 +2263,7 @@ export function SinkForm({
             // PATCH replaces the whole filter. Leave an unavailable saved
             // segment or custom filter alone unless the user replaces it.
             const draft = {
-              ...(memberWarehouse && markMerges !== (sink?.config?.mark_merges === true)
-                ? { config: { mark_merges: markMerges } }
-                : {}),
+              ...(mergeSettingChanged ? { config: { mark_merges: markMerges } } : {}),
               ...(mappingSubject(mapping) === 'activity'
                 ? {
                     config:
@@ -2239,7 +2292,9 @@ export function SinkForm({
                         detail:
                           'Verify it next: that is what proves it will update records rather than make new ones.',
                       }
-                    : { message: 'Saved.' },
+                    : mergeSettingChanged
+                      ? { message: 'Saved. Verify the sink to resume regular writes.' }
+                      : { message: 'Saved.' },
                 );
               },
             };

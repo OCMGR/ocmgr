@@ -127,6 +127,13 @@ export async function sharedTableSubjects(
   return own !== 'member' ? sinkSubjectsOnConnection(tx, connectionId, own) : undefined;
 }
 
+// A marker needs the merge subscription for both live delivery and backfill.
+// Validate the resulting pair even when a patch only changes one of them.
+function checkMergeSubscription(config: Record<string, unknown>, topics: readonly string[]) {
+  if (config.mark_merges === true && !topics.includes('member.merged'))
+    throw new SinkConnectionError('Include member.merged in topics or turn off mark_merges.');
+}
+
 export async function createSink(
   tx: TenantTx,
   input: CreateSinkInput,
@@ -171,6 +178,7 @@ export async function createSink(
   for (const topic of topics) {
     if (!allowed.includes(topic)) throw new SinkTopicError(topic, subject);
   }
+  checkMergeSubscription(config, topics);
   const parsedFilter = SinkFilter.parse(input.filter ?? {});
   if (subject === 'organisation' && parsedFilter.filter !== undefined)
     parseOrganisationFilter(parsedFilter.filter);
@@ -433,6 +441,8 @@ export async function updateSink(
     }
     patch.topics = topics;
   }
+  if (input.topics !== undefined || input.config !== undefined)
+    checkMergeSubscription(patch.config ?? row.config, patch.topics ?? row.topics);
   if (input.filter !== undefined) {
     const parsedFilter = SinkFilter.parse(input.filter);
     if (subject === 'organisation' && parsedFilter.filter !== undefined)
