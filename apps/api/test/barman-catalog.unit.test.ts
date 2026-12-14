@@ -386,6 +386,24 @@ it('keeps a standing failure when a partial read loses the FAILED entry but find
     await h.sampler.tick();
     expect(h.read('datum.telemetry.sampler.partial')).toEqual([{ value: 1 }]);
     expect(h.read('datum.db.base_backup.failed')).toEqual([{ value: 1 }]);
+    // A readable young retry is no more evidence of recovery than an empty list.
+    const retry = '20261209T182000';
+    request.mockImplementation(
+      catalogMock([doneId, failedId, retry], { [doneId]: done, [retry]: 'status=STARTED' }),
+    );
+    h.advance(BASE_BACKUP_SAMPLE_INTERVAL_MS);
+    await h.sampler.tick();
+    expect(h.read('datum.telemetry.sampler.partial')).toEqual([{ value: 1 }]);
+    expect(h.read('datum.db.base_backup.failed')).toEqual([{ value: 1 }]);
+    request.mockImplementation(
+      catalogMock([doneId, failedId, retry], {
+        [retry]: 'status=DONE\nend_time=2026-12-09 18:35:00+00:00',
+      }),
+    );
+    h.advance(BASE_BACKUP_SAMPLE_INTERVAL_MS);
+    await h.sampler.tick();
+    expect(h.read('datum.telemetry.sampler.partial')).toEqual([{ value: 0 }]);
+    expect(h.read('datum.db.base_backup.failed')).toEqual([{ value: 0 }]);
   } finally {
     h.close();
   }

@@ -162,9 +162,13 @@ export function createTelemetrySampler(
               observe('datum.db.base_backup.age', () => [
                 { value: Math.max(0, (wallNow() - endTime) / 1000) },
               ]);
-            // A partial read can lose the newest FAILED entry and still find the DONE
-            // below it; an empty answer from it must not clear a standing failure.
-            if (!snapshot.partial || snapshot.sinceDone.length > 0) sinceDone = snapshot.sinceDone;
+            // A partial read may see a young retry and an old DONE but miss the
+            // FAILED entry between them. Only a complete sample can clear an alarm.
+            if (
+              !snapshot.partial ||
+              (snapshot.sinceDone.length > 0 && !baseBackupFailing(sinceDone, wallNow()))
+            )
+              sinceDone = snapshot.sinceDone;
             if (!snapshot.partial && snapshot.beginLsn !== undefined && snapshot.systemId)
               refreshed = snapshot;
             if (snapshot.partial) partial.add('baseBackup');
