@@ -55,6 +55,7 @@ import {
   type SendOptions,
 } from 'pg-boss';
 import { ZodError } from 'zod';
+import { createBackfillFairShare } from './backfill-fair-share.js';
 import { isBackfillQueue, reconcileBackfillKeys } from './backfill-keys.js';
 import { runTenantJob } from './deferral.js';
 import {
@@ -437,6 +438,25 @@ export function createWorker(options: WorkerOptions): Worker {
           inbound.work.localConcurrency ?? DEFAULT_CONCURRENCY,
           inbound.work.inboundMaxShare,
         );
+  // Backfill pages: workspace share and slot-time order before the claim.
+  const backfillFairShares = new Map(
+    options.jobs.flatMap((job) =>
+      job.work?.backfillMaxShare === undefined
+        ? []
+        : [
+            [
+              job.name,
+              createBackfillFairShare(boss, schema, job.name, {
+                slots: job.work.localConcurrency ?? DEFAULT_CONCURRENCY,
+                ...(job.work.groupConcurrency === undefined
+                  ? {}
+                  : { global: job.work.groupConcurrency }),
+                maximum: job.work.backfillMaxShare,
+              }),
+            ] as const,
+          ],
+    ),
+  );
 
   /*
    * pg-boss's own signal fires at a job's expiry, and at a stop only once its grace
@@ -695,13 +715,16 @@ export function createWorker(options: WorkerOptions): Worker {
         const w = job.work ?? {};
         const polling = w.pollingIntervalSeconds ?? options.pollingIntervalSeconds;
         const burst = burstThreshold(w);
+        const backfillFairShare = backfillFairShares.get(job.name);
         await boss.work<unknown>(
           job.name,
           {
             batchSize: w.batchSize ?? 1,
             ...(job.name === 'ingest.inbound' && inboundFairShare
               ? { fetch: inboundFairShare.fetch }
-              : {}),
+              : backfillFairShare
+                ? { fetch: backfillFairShare.fetch }
+                : {}),
             localConcurrency: w.localConcurrency ?? DEFAULT_CONCURRENCY,
             ...(w.groupConcurrency === undefined ? {} : { groupConcurrency: w.groupConcurrency }),
             ...(polling !== undefined ? { pollingIntervalSeconds: polling } : {}),
@@ -805,6 +828,7 @@ export function createWorker(options: WorkerOptions): Worker {
                       });
                     } finally {
                       if (job.name === 'ingest.inbound') inboundFairShare?.release(row.id, row);
+                      backfillFairShare?.release(row.id);
                     }
                   },
                   { root: true, links: tracingEnabled() ? jobLinks(row.data) : [] },
@@ -821,6 +845,7 @@ export function createWorker(options: WorkerOptions): Worker {
             } finally {
               if (job.name === 'ingest.inbound')
                 for (const row of rows) inboundFairShare?.release(row.id, row);
+              for (const row of rows) backfillFairShare?.release(row.id);
             }
           },
         );
@@ -862,10 +887,12 @@ export function createWorker(options: WorkerOptions): Worker {
     beginStop(): void {
       stopping.abort();
       inboundFairShare?.stop();
+      for (const fair of backfillFairShares.values()) fair.stop();
     },
     async stop(): Promise<void> {
       stopping.abort();
       inboundFairShare?.stop();
+      for (const fair of backfillFairShares.values()) fair.stop();
       // `graceful` lets a delivery in flight finish rather than being retried
       // after a Slack post it already made — which is the exactly-once window
       // in `https://ocmgr.com/docs/routing/rules`, and the one this narrows for free. Only a handler

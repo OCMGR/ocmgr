@@ -101,6 +101,20 @@ describe('the environment schema', () => {
       });
     }
   });
+  it('validates the backfill contended workspace ceiling', () => {
+    expect(ENV_KEYS).toContain('OCMGR_BACKFILL_MAX_SHARE');
+    for (const value of [undefined, '', '0', '1', '4']) {
+      expect(checkEnv({ DATABASE_URL: BASE, OCMGR_BACKFILL_MAX_SHARE: value }).ok).toBe(true);
+    }
+    for (const value of ['-1', '5', '1.5', 'auto']) {
+      expect(
+        checkEnv({ DATABASE_URL: BASE, OCMGR_BACKFILL_MAX_SHARE: value }).issues,
+      ).toContainEqual({
+        key: 'OCMGR_BACKFILL_MAX_SHARE',
+        message: expect.any(String),
+      });
+    }
+  });
   it('validates the optional instance workspace cap', () => {
     expect(ENV_KEYS).toContain('OCMGR_MAX_WORKSPACES');
     for (const value of [undefined, '', '1', '3']) {
