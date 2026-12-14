@@ -90,9 +90,11 @@ export async function digestKpiSql(tx: TenantTx, digest: Pick<Digest, 'period' |
     union all select connection_id, thread_ref, started_at, 1 from starts
   ), next_team as (
     select connection_id, thread_ref, occurred_at as started_at, kind,
-      min(occurred_at) filter (where kind=0) over (
+      -- Each partition has at most one start; its next row must be a later
+      -- team post. A suffix MIN rescans the frame for every team row in a
+      -- long thread, so use a single lookahead instead.
+      lead(occurred_at) over (
         partition by connection_id, thread_ref order by occurred_at, kind
-        rows between 1 following and unbounded following
       ) as replied_at
     from timeline
   ), replies as (
