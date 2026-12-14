@@ -2460,7 +2460,7 @@ function HistoryPage({
       ))}
       {preview && (transitions.length > 3 || query.data?.nextCursor) && (
         <tr>
-          <td colSpan={5} className="py-3">
+          <td colSpan={5} className="px-4 py-3 md:px-6">
             <Link
               to="/segments"
               search={{ open: id, tab: 'history', ...teamParam(team) }}
@@ -2515,7 +2515,7 @@ function Transition({ transition: t }: { transition: SegmentTransition }) {
           {new Date(t.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
         </div>
       </td>
-      <td className="max-md:w-full max-md:max-w-0 max-md:py-3">
+      <td className="max-md:w-full max-md:max-w-0 max-md:py-3 max-md:pl-4">
         <div className="flex items-center gap-2.5">
           {phone ? (
             <span
@@ -2564,7 +2564,7 @@ function Transition({ transition: t }: { transition: SegmentTransition }) {
         <div>{change?.summary ?? transitionFallback(t)}</div>
         {detail && <div className="font-mono text-cap text-muted">{detail}</div>}
       </td>
-      <td className="w-14 whitespace-nowrap md:w-auto md:whitespace-normal md:pr-6 text-right md:font-mono text-fine text-muted">
+      <td className="w-14 whitespace-nowrap max-md:pr-4 md:w-auto md:whitespace-normal md:pr-6 text-right md:font-mono text-fine text-muted">
         {phone
           ? new Date(t.at).toLocaleDateString('en-GB', { weekday: 'short' })
           : t.sizeAfter === undefined
