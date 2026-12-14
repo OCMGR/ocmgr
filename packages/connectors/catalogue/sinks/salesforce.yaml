@@ -24,9 +24,9 @@
 # `organisation_domain` ride along on the Contact meanwhile, which is what the
 # renderer already holds.
 #
-# A FULL NAME GOES TO `LastName`. Salesforce requires it on insert and a golden
-# record has one name, not two — so "Ada Lovelace" lands in LastName whole
-# rather than being guessed apart into FirstName. A member with no name at all
+# A FULL NAME GOES TO `LastName` on insert and on Contacts with no FirstName.
+# A named upsert checks FirstName by external ID. If it is populated, Salesforce
+# owns both parts of the name. A member with no name at all
 # cannot be inserted: Salesforce answers REQUIRED_FIELD_MISSING and the delivery
 # is skipped carrying those words, which is the honest outcome.
 id: salesforce
@@ -118,7 +118,7 @@ sink:
     OCMGR_Profile_Url__c, OCMGR_Organisation__c and OCMGR_Organisation_Domain__c as
     Text(255); OCMGR_Tags__c, OCMGR_Segments__c and OCMGR_Sources__c as Long Text Area;
     OCMGR_First_Seen__c and OCMGR_Last_Seen__c as Date/Time; OCMGR_Activity_90d__c as
-    Number(18,0). The standard fields LastName, Email, Title, MailingCity and
+    Number(18,0). Grant read access to FirstName. LastName, Email, Title, MailingCity and
     MailingCountry must also be accessible. Keep custom fields optional and grant
     the connecting user read/write field access. Datum cannot create Salesforce
     fields. Verify again after setup; https://ocmgr.com/docs/sinks/mappings lists the complete field table.
@@ -138,11 +138,8 @@ sink:
     records: /body/fields
 
   actions:
-    # PATCH /sobjects/{object}/{externalIdField}/{value} is Salesforce's
-    # single-record upsert by external id: it creates the Contact when the id is
-    # new and updates it when it is not, which is what makes a replayed event
-    # harmless. The body is the field map itself — no envelope — which is why
-    # `{fields}` is the whole body rather than a property of one.
+    # The host checks FirstName before a named PATCH. A verified missing key
+    # uses POST with the unique external ID to avoid racing a concurrent insert.
     upsert:
       action: custom_api_call
       method: PATCH
@@ -179,12 +176,12 @@ fields:
   - from: /member_id
     to: OCMGR_Member_Id__c
     when: always
-    note: The key. The host sends it in the external-ID URL, not the PATCH body.
+    note: The key goes in the PATCH URL or the POST body on creation.
   - from: /name
     to: LastName
     redact_value: Redacted
     note: >-
-      Whole, not split. See this file's header. No `default`: a placeholder
+      Sent whole unless the Contact already has a FirstName. No `default`: a placeholder
       here would be PATCHed over a real surname on any Contact an admin had
       already linked by hand.
   - from: /handle

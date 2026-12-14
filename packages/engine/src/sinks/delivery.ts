@@ -1114,7 +1114,6 @@ export async function deliverSink(
         ? {}
         : { signal: options.signal, pieceCancelGraceMs: SINK_CANCEL_GRACE_MS }),
     };
-    options.onProperties?.(properties);
     outcome = await invokeSinkWithRefresh(
       ctx,
       {
@@ -1286,6 +1285,11 @@ export async function deliverSink(
     return result.status === 'failed' ? { ...result, failureClass } : result;
   }
 
+  // Exclude fields the remote record already owns from the test result and receipt.
+  if (outcome.status === 'ok') {
+    for (const field of outcome.omittedFields ?? []) delete properties[field];
+  }
+  options.onProperties?.(properties);
   if (
     outcome.status !== 'ok' &&
     outcome.failureClass &&
