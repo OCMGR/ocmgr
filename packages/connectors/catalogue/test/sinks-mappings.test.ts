@@ -236,10 +236,9 @@ describe('test/fixtures/site/sinks.md', () => {
         `^\\| \`${mapping.id}\` \\|[^\n]*\`${mapping.sink.integrity.replace(/[+/=]/g, '\\$&')}\``,
         'm',
       );
-      expect(
-        row.test(pins),
-        `docs/connectors.md: ${mapping.id}'s digest is not the header's`,
-      ).toBe(true);
+      expect(row.test(pins), `docs/connectors.md: ${mapping.id}'s digest is not the header's`).toBe(
+        true,
+      );
     }
   });
 
