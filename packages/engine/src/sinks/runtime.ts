@@ -13,6 +13,7 @@ import {
   type PieceRuntime,
   pieceConfigSchema,
   redactSinkFields,
+  retiredWarehouseFields,
   type SinkAction,
   type SinkInvocation,
   type SinkMapping,
@@ -20,6 +21,7 @@ import {
   type SinkSubjectKind,
   sinkMappingById,
   sinkSubjectFields,
+  supportsWarehouseMergeMarker,
 } from '@ocmgr/pieces-host';
 import { eq, getTableColumns, sql } from 'drizzle-orm';
 import { storedConnectorSettings } from '../connector-config.js';
@@ -309,6 +311,19 @@ export async function sinkProperties(
       organisationHeadcount: Number(subject.members),
     };
   }
+  const markMerges =
+    supportsWarehouseMergeMarker(loaded.mapping) && loaded.sink.config.mark_merges === true;
+  if (action === 'merge' && supportsWarehouseMergeMarker(loaded.mapping)) {
+    if (!markMerges) return { properties: {} };
+    return {
+      properties: stampWarehouse(
+        loaded.mapping,
+        retiredWarehouseFields(loaded.mapping, subjectId),
+        options.version,
+        false,
+      ),
+    };
+  }
   if (action === 'redact') {
     /*
      * `redactSinkFields` rather than a loop of our own, because the recorded
@@ -320,7 +335,16 @@ export async function sinkProperties(
      * and leave a Contact we could not find.
      */
     const blanked = redactSinkFields(loaded.mapping, subjectId);
-    return { properties: stampWarehouse(loaded.mapping, blanked, options.version, true) };
+    // An unverified schema change must never block erasure on the legacy table.
+    return {
+      properties: stampWarehouse(
+        loaded.mapping,
+        blanked,
+        options.version,
+        true,
+        markMerges && loaded.sink.verifiedAt !== null,
+      ),
+    };
   }
   const includePersonalData = options.includePersonalData ?? (await eventsIncludePersonalData(tx));
   const subject = (await renderSinkSubjects(tx, [subjectId], { includePersonalData })).get(
@@ -337,6 +361,7 @@ export async function sinkProperties(
       }),
       options.version,
       false,
+      markMerges,
     ),
     subject,
   };
@@ -391,12 +416,14 @@ export function stampWarehouse(
   properties: Record<string, unknown>,
   version: string | undefined,
   redacted: boolean,
+  markMerges = false,
 ): Record<string, unknown> {
   if (mapping.sink.kind !== 'warehouse') return properties;
   return {
     ...properties,
     ...(version === undefined ? {} : { [SINK_VERSION_COLUMN]: version }),
     [SINK_REDACTED_COLUMN]: redacted,
+    ...(markMerges ? { merged: false } : {}),
   };
 }
 

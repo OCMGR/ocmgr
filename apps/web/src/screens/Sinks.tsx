@@ -1624,7 +1624,10 @@ export function SinkForm({
   const segments = useSegments();
   const settings = useWorkspaceSettings();
   const personal = settings.data?.eventsIncludePersonalData === true;
-  const [analytics, setAnalytics] = useState(() => AnalyticsSinkConfig.parse(sink?.config ?? {}));
+  const [analytics, setAnalytics] = useState(() =>
+    AnalyticsSinkConfig.parse(sink?.subject === 'activity' ? (sink.config ?? {}) : {}),
+  );
+  const [markMerges, setMarkMerges] = useState(sink?.config?.mark_merges === true);
   const [connectionDraft, setConnectionDraft] = useState<{
     region?: string;
     host?: string;
@@ -1731,6 +1734,7 @@ export function SinkForm({
   });
   const connectionRegion = String(analyticsConnection.data?.config.region ?? 'us');
   const isAnalytics = MAPPINGS[mapping].family === 'analytics';
+  const memberWarehouse = ['bigquery', 'postgres', 'snowflake', 's3'].includes(mapping);
   const connectionReady =
     analyticsConnection.isSuccess &&
     analyticsConnection.data.id === connectionId &&
@@ -1920,6 +1924,29 @@ export function SinkForm({
         </p>
       )}
 
+      {memberWarehouse && (
+        <div className="flex flex-col gap-1">
+          <label className="text-cell">
+            <input
+              type="checkbox"
+              checked={markMerges}
+              disabled={busy}
+              onChange={(e) => setMarkMerges(e.target.checked)}
+            />{' '}
+            Mark merged member IDs
+          </label>
+          <p className="text-fine text-muted">
+            Keep the old ID, clear its profile and set <code>merged</code> to true.{' '}
+            {mapping === 's3'
+              ? 'Read the latest line per ID first.'
+              : 'Existing tables need a nullable Boolean column named merged.'}{' '}
+            Verify after changing this setting. Backfill to mark earlier merges.
+          </p>
+          {markMerges && !topics.includes('member.merged') && (
+            <p className="text-fine text-muted">Select “a merge” below to send these changes.</p>
+          )}
+        </div>
+      )}
       {mapping.endsWith('-activities') && (
         <label className="text-cell">
           <input
@@ -2181,6 +2208,9 @@ export function SinkForm({
             // PATCH replaces the whole filter. Leave an unavailable saved
             // segment or custom filter alone unless the user replaces it.
             const draft = {
+              ...(memberWarehouse && markMerges !== (sink?.config?.mark_merges === true)
+                ? { config: { mark_merges: markMerges } }
+                : {}),
               ...(mappingSubject(mapping) === 'activity'
                 ? {
                     config:

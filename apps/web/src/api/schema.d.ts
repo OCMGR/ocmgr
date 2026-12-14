@@ -28677,6 +28677,10 @@ export interface operations {
                 include_titles?: boolean;
               }
             | {
+                /** @description Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling. */
+                mark_merges?: boolean;
+              }
+            | {
                 /** @default verified_email */
                 user_key?: ('verified_email' | 'member_id') | string;
                 /**
@@ -29000,11 +29004,15 @@ export interface operations {
           };
           /** @description Replace the allowed property list whole. */
           fields?: string[];
-          /** @description Analytics settings; replaces the whole configuration. Defaults include verified_email, missing_key skip, titles/groups/segment_events off. */
+          /** @description Replace all analytics or warehouse settings. Changing mark_merges requires sink verification. */
           config?:
             | {
                 /** @default false */
                 include_titles?: boolean;
+              }
+            | {
+                /** @description Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling. */
+                mark_merges?: boolean;
               }
             | {
                 /** @default verified_email */
@@ -29271,7 +29279,7 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
-          /** @description Count users, events and groups without changing the cursor or sending anything. */
+          /** @description Count planned writes without changing the cursor or sending anything. With mark_merges enabled the user count includes retired keys awaiting a marker. */
           preview?: boolean;
           /** @description Start again from the beginning rather than resuming the stored cursor. Defaults to restarting only when the last walk finished. */
           restart?: boolean;

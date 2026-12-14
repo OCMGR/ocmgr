@@ -166,6 +166,27 @@ export const WAREHOUSE_ACTIVITY_COLUMNS = [
   'organisation_ids',
   'redacted',
 ] as const;
+export const WarehouseMemberConfig = z.strictObject({
+  mark_merges: z
+    .boolean()
+    .optional()
+    .describe(
+      'Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling.',
+    ),
+});
+
+export function retiredWarehouseFields(mapping: SinkMapping, key: string) {
+  return { ...redactSinkFields(mapping, key), merged: true, redacted: false };
+}
+
+export function supportsWarehouseMergeMarker(mapping: SinkMapping): boolean {
+  return (
+    mapping.subject === 'member' &&
+    mapping.sink.kind === 'warehouse' &&
+    ['bigquery', 'snowflake', 'postgres', 's3'].includes(mapping.id)
+  );
+}
+
 export const WarehouseActivityConfig = z.strictObject({
   include_titles: z.boolean().default(false),
 });
@@ -585,7 +606,14 @@ function checkAction(
       );
     }
   }
-  if (which === 'merge' && !tokens.has('survivor')) {
+  if (which === 'merge' && supportsWarehouseMergeMarker(mapping)) {
+    // An opt-in retirement replaces the old projection at the same key.
+    if (
+      !tokens.has('fields') ||
+      JSON.stringify(action) !== JSON.stringify(mapping.sink.actions.upsert)
+    )
+      fail('a warehouse merge must write {fields} through the same keyed action as an upsert');
+  } else if (which === 'merge' && !tokens.has('survivor')) {
     fail('the `merge` action must name `{survivor}`, or it cannot re-point anything');
   }
   if (sinkTransport(action) === 'sheet') {
@@ -1173,6 +1201,7 @@ export function sampleProperties(
   if (sample.action === 'dissolve')
     return dissolveSinkFields(mapping, key, { personal: sample.personal_organisation === true });
   if (sample.action === 'merge') {
+    if (supportsWarehouseMergeMarker(mapping)) return retiredWarehouseFields(mapping, key);
     const tokens = new Set<string>();
     tokensIn(mapping.sink.actions.merge?.body, tokens);
     if (!tokens.has('fields')) return {};

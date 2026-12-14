@@ -132,6 +132,46 @@ fails if the two stop agreeing. The image's `preinstall` walks `sinks/` as well
 as `pieces/`, so all five packages are in the image and a self-host instance
 with no outbound npm access still has the whole write direction.
 
+## Check warehouse member merges
+
+The BigQuery, Snowflake, PostgreSQL and S3 member mappings support an optional
+`mark_merges` setting. It defaults to off to keep existing schemas and JSONL
+readers working. Use an isolated test sink subscribed to the default member
+topics, including `member.merged`, `member.updated` and `member.split`.
+
+For an existing SQL table, add a nullable Boolean column called `merged`
+(`MERGED` in Snowflake, type `BOOL` in BigQuery) before opting in. The sink
+does not alter existing tables. BigQuery sink verification creates a missing
+table with the configured columns. PostgreSQL and Snowflake verification
+requires SELECT access and checks column presence. S3 needs no table change.
+
+On a verified, enabled test sink, set `SINK` to its ID. Changing the setting
+pauses ordinary writes until verification succeeds. Erasure remains enabled.
+
+```sh
+ocmgr sink update "$SINK" --config '{"mark_merges":true}' --json
+ocmgr sink verify "$SINK" --json
+ocmgr sink backfill "$SINK" --preview --json
+```
+
+Check the preview before running `ocmgr sink backfill "$SINK" --restart --json`.
+The user count includes retired keys still needing a marker. Backfill uses
+this sink's delivery history, including possible writes without an acknowledgement.
+It can repair missed merges outside the current audience without exporting a
+new profile. A new sink has no evidence of copies written by a different sink.
+
+Check that merging two exported members leaves the original IDs in place.
+The retired row has `merged = true`, `redacted = false` and null profile fields
+and counts. The survivor receives an ordinary update. A split can assign a new
+ID, so the flag carries no permanent link to another person. Historical activity
+keys stay unchanged. Erasure takes precedence over the flag.
+
+For S3, first take the greatest `delivery_sequence` per member within the sink,
+including tombstones. Treat a missing flag as false. After backfill, count
+current rows with `WHERE redacted = FALSE AND COALESCE(merged, FALSE) = FALSE`.
+The regression in `packages/engine/test/sinks-warehouse-members.test.ts` runs
+this lifecycle against a disposable PostgreSQL table.
+
 ## Check the HubSpot integration
 
 ```sh

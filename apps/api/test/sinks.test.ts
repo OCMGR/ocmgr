@@ -319,6 +319,35 @@ describe.skipIf(databaseUrl() === null)('sink routes', () => {
     });
     expect(strict.status).toBe(400);
   });
+  it('accepts the optional member marker over the shared REST and MCP schemas', async () => {
+    const { id } = await h.json<{ id: string }>('/v1/connections', {
+      method: 'POST',
+      token: h.adminToken,
+      body: JSON.stringify({
+        kind: 'bigquery',
+        config: { projectId: 'project-test', dataset: 'members' },
+      }),
+    });
+    const sink = await h.json<{ id: string }>('/v1/sinks', {
+      method: 'POST',
+      token: h.adminToken,
+      body: JSON.stringify({
+        name: 'Warehouse keys',
+        mapping: 'bigquery',
+        connection_id: id,
+        config: { mark_merges: true },
+      }),
+    });
+    expect(sink).toMatchObject({ config: { mark_merges: true } });
+    expect(
+      await h.json(`/v1/sinks/${sink.id}`, {
+        method: 'PATCH',
+        token: h.adminToken,
+        body: JSON.stringify({ config: { mark_merges: false } }),
+      }),
+    ).toMatchObject({ config: { mark_merges: false } });
+  });
+
   it('accepts analytics config and returns a read-only backfill preview over REST', async () => {
     const connection = await h.json<{ id: string }>('/v1/connections', {
       method: 'POST',

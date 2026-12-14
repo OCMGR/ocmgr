@@ -542,6 +542,30 @@ describe('Settings → Destinations → Sinks', () => {
     );
   });
 
+  it('opens a marked warehouse sink and saves a change to its merge setting', async () => {
+    const sink = {
+      ...SINKS[0],
+      id: 'sink-1',
+      mapping: 'bigquery',
+      kind: 'warehouse',
+      subject: 'member',
+      topics: ['member.merged', 'member.updated'],
+      config: { mark_merges: true },
+    };
+    server.use(http.get('/v1/sinks', () => HttpResponse.json({ sinks: [sink] })));
+    const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+    const checkbox = await screen.findByLabelText('Mark merged member IDs');
+    expect(checkbox).toBeChecked();
+    expect(screen.getByText(/Existing tables need a nullable Boolean/)).toBeVisible();
+    await user.click(checkbox);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(
+        bodyOf(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')).config,
+      ).toEqual({ mark_merges: false }),
+    );
+  });
+
   it('retains a chosen audience across member and activity mappings and clears it for organizations', async () => {
     const { user } = await openSinks();
     await addSink(user, 'Warehouse sync');

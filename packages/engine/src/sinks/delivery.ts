@@ -22,6 +22,7 @@ import {
   type SinkOutcome,
   type SinkSubjectKind,
   snowflakeFailureReason,
+  supportsWarehouseMergeMarker,
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
@@ -50,7 +51,7 @@ import {
 import { executeBigQueryTable } from './bigquery-jobs.js';
 import { coalesceSinkUpserts } from './coalesce.js';
 import { organisationSinkSelects, sharedTableSubjects, sinkSelects } from './configuration.js';
-import { possibleSinkCopy } from './copy-evidence.js';
+import { needsWarehouseMerge, possibleSinkCopy } from './copy-evidence.js';
 import {
   hubspotConflictMessage,
   hubspotConflictReason,
@@ -812,6 +813,25 @@ export async function deliverSink(
         .where(eq(sinkDeliveries.id, row.id));
       return { done: 'waiting for sink verify' as const };
     }
+    if (row.action === 'merge' && supportsWarehouseMergeMarker(loaded.mapping)) {
+      // Recheck under the subject fence. Replayed events and historical
+      // backfills can race an erasure or arrive after a successful marker.
+      const enabled = loaded.sink.config.mark_merges === true;
+      const owed =
+        enabled &&
+        (
+          await tx.execute(sql`
+        select 1 from members m where m.id = ${subject.id}::uuid and ${needsWarehouseMerge(row.sinkId)}
+      `)
+        ).rows.length > 0;
+      if (!owed || (await memberWasErased(tx, await resolveMemberId(tx, subject.id)))) {
+        const reason = enabled
+          ? 'no unmarked retired warehouse copy remains'
+          : 'warehouse merge markers are off; enable mark_merges, verify and backfill to mark retired keys';
+        await skipSinkDelivery(tx, deliveryId, reason, now());
+        return { skipped: reason };
+      }
+    }
     const action = actionFor(loaded.mapping, row.action as SinkActionName);
     if (action === undefined) {
       await skipSinkDelivery(
@@ -1143,10 +1163,10 @@ export async function deliverSink(
       tokens: {
         key: subject.id,
         fields: properties,
-        // A merge's survivor is on the payload; the loser is the delivery's own
-        // member. `{survivor}` is undefined for every other action, and a
-        // mapping that names it there is refused at load.
-        ...(row.action === 'merge' ? { survivor: await survivorOf(db, workspaceId, row) } : {}),
+        // Warehouse retirements carry no link that could misdirect after a split.
+        ...(row.action === 'merge' && !supportsWarehouseMergeMarker(loaded.mapping)
+          ? { survivor: await survivorOf(db, workspaceId, row) }
+          : {}),
       },
       runtime: {
         ...runtime,

@@ -52,6 +52,7 @@ import {
   PieceCapacityError,
   type PieceConfig,
   PieceHttpError,
+  PieceInvocationError,
   type PieceRuntime,
   pieceFailureClass,
   pieceFailureDetails,
@@ -75,6 +76,7 @@ export {
   parseSinkMapping,
   redactSinkFields,
   redactWarehouseActivityFields,
+  retiredWarehouseFields,
   SINK_ORGANISATION_SUBJECT_FIELDS,
   SINK_PERSONAL_FIELDS,
   SINK_SUBJECT_FIELDS,
@@ -92,9 +94,11 @@ export {
   sinkSubjectFields,
   sinkTransport,
   sinkWrittenProperties,
+  supportsWarehouseMergeMarker,
   UnknownSinkMappingError,
   WAREHOUSE_ACTIVITY_COLUMNS,
   WarehouseActivityConfig,
+  WarehouseMemberConfig,
 } from '@ocmgr/connector-catalogue';
 
 const record = (v: unknown): Record<string, unknown> =>
@@ -187,6 +191,7 @@ export interface SinkInvocation {
   piece: PieceMapping;
   action: SinkAction;
   tokens: Partial<Record<SinkToken, unknown>>;
+  verifyMergeMarker?: boolean;
   runtime?: PieceRuntime;
   timeoutMs?: number;
   delivery?: SinkDeliveryMetadata;
@@ -309,6 +314,7 @@ async function runSinkAction(
           config: Object.fromEntries(Object.entries(ctx.config).filter(([k]) => k !== 'enabled')),
           credentials: ctx.credentials,
           fetch: input.runtime?.bigqueryFetch,
+          verifyMergeMarker: input.verifyMergeMarker,
           signal: ctx.signal,
         },
         input.sink,
@@ -578,6 +584,20 @@ async function runSinkAction(
           ? { mayHaveWritten: true }
           : {}),
       };
+    if (
+      input.verifyMergeMarker &&
+      input.sink.id === 'postgres' &&
+      record(input.action.body).ocmgr_check === true &&
+      err instanceof PieceInvocationError
+    ) {
+      return {
+        status: 'skipped',
+        code: 422,
+        repairable: true,
+        reason:
+          'Postgres could not read the member columns. Check SELECT access and the nullable Boolean merged column, then verify again.',
+      };
+    }
     const snowflake = pieceFailureDetails(err)?.snowflake;
     const diagnosticReason = snowflakeFailureReason(snowflake);
     const diagnostic = snowflake

@@ -21,13 +21,8 @@
 # different security posture entirely, which is why `Transform` next door is a
 # closed list rather than an expression language. What this file says is which
 # column holds which attribute, and nothing about how to write it.
-#
-# NO `merge`, AND ERASURE IS A TOMBSTONE — both for the reasons written out at
-# length in `snowflake.yaml`: the row is keyed by ocmgr's member id, so a merge
-# is the survivor being written; and a row that vanished could not be told from
-# a row that never arrived by the reader who has to act on it.
 id: postgres
-version: 1
+version: 2
 title: Postgres members table
 description: >-
   One row per community member in the customer's own Postgres, written with
@@ -155,6 +150,7 @@ sink:
         so there is nothing to read a page of.
 
   key_property_hint: >-
+    Set mark_merges to true to flag retired IDs and blank their profile fields. Add a nullable Boolean merged column before enabling this on an existing table.
     Create the target table with a member_id column (text, primary key or
     unique), nullable columns for every other mapped field, plus version (text)
     and redacted (boolean). Erasure writes NULL to mapped non-key columns. The ON CONFLICT target
@@ -167,6 +163,13 @@ sink:
     # header. `columns` is the mapped row; `conflict_target` is the key the
     # generated ON CONFLICT names.
     upsert:
+      action: run-query
+      path: /
+      body:
+        columns: '{fields}'
+        conflict_target: '{key_property}'
+
+    merge:
       action: run-query
       path: /
       body:
@@ -360,3 +363,32 @@ samples:
         tags: champion
         segments: ''
         sources: github,slack
+
+  - name: a retired ID with mark_merges enabled
+    action: merge
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000011
+        name: null
+        handle: null
+        company: null
+        title: null
+        location: null
+        location_city: null
+        location_country: null
+        email: null
+        profile_url: null
+        tags: null
+        segments: null
+        sources: null
+        first_seen: null
+        last_seen: null
+        activity_90d: null
+        organisation_name: null
+        organisation_domain: null
+        organisation_github: null
+        merged: true
+        redacted: false

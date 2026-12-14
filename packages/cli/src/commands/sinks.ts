@@ -205,7 +205,7 @@ export function registerSinks(program: Command): void {
     )
     .option(
       '--config <json>',
-      'Analytics sink settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events)',
+      'Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events)',
     )
     .requiredOption(
       '--mapping <id>',
@@ -271,7 +271,10 @@ export function registerSinks(program: Command): void {
   sink
     .command('update <sink>')
     .description('Rename a sink, change who it is about, or switch it on and off')
-    .option('--config <json>', 'Replace analytics sink settings')
+    .option(
+      '--config <json>',
+      'Replace analytics or warehouse settings (changing mark_merges requires verification)',
+    )
     .option('--name <name>', 'Rename it')
     .option('--topics <list>', 'Replace the topic list whole; at least one')
     .option('--segment <id>', 'Replace the audience with this segment')
@@ -399,7 +402,9 @@ export function registerSinks(program: Command): void {
   sink
     .command('backfill <sink>')
     .option('--preview', 'Count users, events and groups without starting')
-    .description('Walk every member the sink’s filter selects into the far side')
+    .description(
+      'Send the selected members and, with mark_merges enabled, mark previously exported retired IDs',
+    )
     .option('--restart', 'Start from the beginning rather than resuming the stored cursor')
     .action(
       withOutput(

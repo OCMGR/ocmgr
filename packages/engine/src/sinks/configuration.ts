@@ -11,8 +11,10 @@ import {
   type SinkSubjectKind,
   sinkMappingById,
   sinkPieceMapping,
+  supportsWarehouseMergeMarker,
   validateWarehouseSinkConfig,
   WarehouseActivityConfig,
+  WarehouseMemberConfig,
 } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
 import { and, desc, eq, isNull, type SQL, sql } from 'drizzle-orm';
@@ -400,6 +402,12 @@ export async function updateSink(
   if (input.config !== undefined) {
     patch.config = await validateAnalyticsConfig(tx, mapping, input.config);
     if (
+      supportsWarehouseMergeMarker(mapping) &&
+      (patch.config.mark_merges === true) !== (row.config.mark_merges === true)
+    ) {
+      patch.verifiedAt = null;
+    }
+    if (
       mapping.sink.kind === 'analytics' &&
       patch.config.group_type !== AnalyticsSinkConfig.parse(row.config).group_type
     ) {
@@ -441,7 +449,7 @@ export async function updateSink(
     patch.fields = [...new Set(input.fields)];
   }
   if (input.enabled !== undefined) {
-    if (input.enabled && row.verifiedAt === null) {
+    if (input.enabled && (row.verifiedAt === null || patch.verifiedAt === null)) {
       throw new SinkNotVerifiedError(
         'this sink has not been verified. Run `ocmgr sink verify` first: without the key ' +
           `property \`${mapping.sink.key_property}\` on the far side, every delivery creates a ` +
@@ -719,9 +727,10 @@ export async function validateAnalyticsConfig(
 ): Promise<Record<string, unknown>> {
   if (mapping.subject === 'activity' && mapping.sink.kind === 'warehouse')
     return WarehouseActivityConfig.parse(value);
+  if (supportsWarehouseMergeMarker(mapping)) return WarehouseMemberConfig.parse(value);
   if (mapping.sink.kind !== 'analytics') {
     if (Object.keys(value).length)
-      throw new SinkConnectionError('Sink config is available only on analytics sinks');
+      throw new SinkConnectionError('This sink mapping does not accept config settings');
     return {};
   }
   const config = AnalyticsSinkConfig.parse(value);
