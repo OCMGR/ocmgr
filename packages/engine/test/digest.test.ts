@@ -690,12 +690,36 @@ describe.skipIf(databaseUrl() === null)('community digest', () => {
           },
         ]);
       }
+      // A team post at the same instant as the start, or before it, is not a reply.
+      for (const [thread, at] of [
+        ['same-instant', start],
+        ['team-first', new Date(start.getTime() - 3_600_000)],
+      ] as const) {
+        await tx.insert(schema.activityEvents).values([
+          {
+            identityId: member.id,
+            connectionId: connection,
+            externalId: `root-${thread}`,
+            type: 'issue',
+            occurredAt: start,
+            threadRef: thread,
+          },
+          {
+            identityId: team.id,
+            connectionId: connection,
+            externalId: `team-${thread}`,
+            type: 'comment',
+            occurredAt: at,
+            threadRef: thread,
+          },
+        ]);
+      }
     });
     const result = await getDigest(runtime(ws), { sections: ['kpis'] }, now);
     expect(result.kpis?.median_first_reply).toEqual({
       seconds: 2,
       previous_seconds: null,
-      known_threads: 3,
+      known_threads: 5,
       answered_threads: 2,
     });
   });
