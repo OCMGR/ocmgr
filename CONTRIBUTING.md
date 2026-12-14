@@ -11,14 +11,16 @@ Thanks for looking. Keep it short and we will too.
 
 ## Where to help
 
-These areas need the most help:
+We'd love a hand with any of these:
 
-1. **Connectors.** Add new sources and destinations, for example Zendesk, Intercom, GitLab, or more warehouses such as Redshift and ClickHouse. Start with a catalogue mapping if a reviewed piece exists. You can also test an existing source: the [Sources page](https://ocmgr.com/docs/sources) shows which sources are not tested yet. Most of them are platforms without a public trial, so a community that already uses one can help most. Keep credentials and member data out of issues.
-2. **Self-hosting.** We test fresh deploys on Fly.io, Render and DigitalOcean. Try other hosts, report rough edges, and improve the [self-hosting guides](https://ocmgr.com/docs/self-hosting/install).
-3. **Identity matching.** Add test cases and heuristics for merges and splits from messy real-world data. Run `pnpm test:matcher` before and after your change. Never include real people's data in a fixture.
-4. **Docs and examples.** Write agent and MCP recipes, report and routing-rule templates, and translations. For a fix to a page on [ocmgr.com/docs](https://ocmgr.com/docs), open an issue that names the page and the change.
-5. **Good first issues.** Look for the [`good first issue`](https://github.com/OCMGR/ocmgr/labels/good%20first%20issue) label: flaky tests, small UI polish and low-severity fixes.
+1. **Connectors.** New sources and destinations are always welcome: think Zendesk, Intercom, GitLab, or more warehouses like Redshift and ClickHouse. If a reviewed piece already exists, a catalogue mapping is the quickest way in. Testing an existing source helps just as much. The [Sources page](https://ocmgr.com/docs/sources) shows which ones we haven't tested yet. Most are platforms without a public trial, so if your community already uses one, you're exactly who we need. Just keep credentials and member data out of issues.
+2. **Self-hosting.** We've tested fresh deploys on Fly.io, Render and DigitalOcean. If you run Datum somewhere else, tell us how it went, rough edges included, and help us improve the [self-hosting guides](https://ocmgr.com/docs/self-hosting/install).
+3. **Identity matching.** Real-world data is messy. Test cases and heuristics for tricky merges and splits make matching better for everyone. Run `pnpm test:matcher` before and after your change, and please don't put real people's data in a fixture.
+4. **Docs and examples.** Agent and MCP recipes, report and routing-rule templates, and translations all help. Spotted something wrong on [ocmgr.com/docs](https://ocmgr.com/docs)? Open an issue with the page and what should change.
+5. **Good first issues.** Have a look at the [`good first issue`](https://github.com/OCMGR/ocmgr/labels/good%20first%20issue) label: flaky tests, small UI polish and low-severity fixes.
 
-Open an issue before you change the core pipeline (ingest, matching, queues), performance-sensitive paths, tenancy and row-level security, or authentication. We will agree on the approach with you first. Report security problems through [private vulnerability reporting](https://github.com/OCMGR/ocmgr/security/advisories/new), not in a public issue.
+Thinking about a change to the core pipeline (ingest, matching, queues), a performance-sensitive path, tenancy and row-level security, or authentication? Open an issue first so we can agree on the approach together. It saves you from a rewrite later.
+
+Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) describes, rather than in a public issue.
 
 See the [development and testing guides](docs/README.md) for commands and contribution checklists.
