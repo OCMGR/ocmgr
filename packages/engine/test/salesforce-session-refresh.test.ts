@@ -146,8 +146,9 @@ describe.skipIf(databaseUrl() === null)('Salesforce session expiry without expir
         status: 'sent',
       },
     );
-    expect(onProperties).toHaveBeenCalledOnce();
-    expect(onProperties.mock.calls[0]?.[0]).not.toHaveProperty('LastName');
+    // Before dispatch with the prepared name, then the final fields without it.
+    expect(onProperties).toHaveBeenCalledTimes(2);
+    expect(onProperties.mock.lastCall?.[0]).not.toHaveProperty('LastName');
     const [receipt] = await s.run((tx) =>
       tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, s.delivery.id)),
     );
