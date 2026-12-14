@@ -67,7 +67,7 @@ optionally.
 | `channel` | where it happened: a Slack channel, a Discourse category, a repository. `#support` and `support` are one channel |
 | `within_last_days` | a trailing window, against `now()` |
 | `is_contribution` | `true` excludes membership and account lifecycle events; reactions count, as Home's active members do. `false` selects only those excluded events. |
-| `initiated_by_member` | `true` keeps only events the member started, as Activity's "Started by the member" does: no reactions, votes, stars, forks or membership and account events. `false` selects only those. Use `activity.first_at` with this flag and `after`/`before` bounds for a closed first-contribution cohort — the people Home's first-time contributors and Activity's First contributions count. |
+| `initiated_by_member` | `true` keeps only events the member started, as Activity's "Started by the member" does: no reactions, votes, stars, forks or membership and account events. `false` selects only those. Use `activity.first_at` with this flag and `after`/`before` bounds for a closed first-contribution cohort: the people Home's first-time contributors and Activity's First contributions count. |
 | `needs_reply` | a question from a place, older than the workspace's reply window, that is the root of its conversation and has no later reply contribution. Passive events (reactions, votes, joins, account changes) and Discord's opening records do not count as replies |
 
 ```json
@@ -95,9 +95,7 @@ actor, so `contact.is_team` is the condition that says so.
 
 ## Using segments
 
-Every capability below is a CLI command, a REST route and an MCP tool, which is
-the parity rule. [API and permissions reference](https://ocmgr.com/docs/agents/api-reference) is the table; this is
-the order to do them in.
+See the [tool reference](https://ocmgr.com/docs/reference) for the corresponding CLI commands, REST routes and MCP tools.
 
 ### At a terminal
 
@@ -185,10 +183,7 @@ filters that go stale on their own. Explicit refresh completes every page before
 returning `status: "walked"`, over REST and MCP as well as at a terminal, without
 requiring a worker. Large walks can take longer than a normal read.
 
-Automatic refreshes commit one page of 2,000 member rows at a time. The cursor
-is private; status, get and list expose only the committed page count and
-`queuedAt`, the time the refresh entered the durable backlog for the sweep
-(not a pg-boss acceptance receipt). It can be null on older pending segments.
+Automatic refreshes save progress every 2,000 members. Status, get and list show the number of completed pages and `queuedAt`, the time the refresh entered the queue.
 A stopped worker leaves this progress visible; restarting it or running an
 explicit refresh completes the work. Changing the filter resets the cursor.
 The web polls pending refreshes, showing “Refresh pending” before the first

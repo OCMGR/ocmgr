@@ -54,15 +54,9 @@ A **contribution** is a row of `analytics.activity` whose `is_contribution` is
 true. Membership changes and account lifecycle events such as sign-ups, sign-ins,
 onboarding and profile updates are excluded, including connector-specific names
 such as `gradual.user_signed_up` and Bevy’s `community_joined`. Reactions count.
-Every metric above that says active, contribution, contributor, returning or
-reactivated counts contributions only, so a channel join a Slack
-poll records is never activity. The list is one constant in the engine,
-`NON_CONTRIBUTION_TYPES`, which `presence list` uses too; a repository test
-fails if the view's copy differs from it. The rollups
-`analytics.daily_activity` and `analytics.member_months` count every activity
-type, joins included, so a metric read from them is "any activity", not
-"contributions". `analytics.contribution_days` counts contributions only, and is
-current rather than an hourly snapshot (see "Refresh and operation").
+Active, contribution, contributor, returning and reactivated metrics count only contributions. Joining a Slack channel does not count.
+
+`analytics.daily_activity` and `analytics.member_months` include all activity types, including joins. For current contribution counts, use `analytics.contribution_days`.
 
 First seen is first observed by the connected sources. Retention includes all
 people in each cohort, even those without activity; the current month is in
@@ -75,7 +69,6 @@ event, and measures the first later team reply before the report end. The median
 excludes unanswered threads; `known_threads` and `answered_threads` show its
 coverage. No answers means null. A title is not a thread key: the view exposes a
 connection-scoped hash of the source's thread reference, never the raw reference.
-The synthetic fixture's single-identity threads correctly produce no answers.
 
 Organisation coverage includes an unknown bucket. For multiple derived
 organisations the view selects the lowest UUID deterministically; this is not
@@ -130,16 +123,6 @@ without an alias, which is where PostgreSQL looks for it; with an alias
 (`from analytics.members m`) PostgreSQL refuses it and so does the guard, so
 use `m.member_id`. It must still name a column: `analytics.members.to_json`
 is refused for the same reason `m.to_json` is.
-
-The guard knows each view's columns from a static list,
-`ANALYTICS_VIEW_COLUMNS` in `packages/engine/src/analytics-guard.ts`. A
-migration that adds, drops, renames or reorders a column of an `analytics.*`
-view must change that list in the same commit; `packages/engine/test/analytics.test.ts`
-compares it with `select * … limit 0` from every view and fails until they agree.
-`packages/engine/test/analytics-names.test.ts` does the same for the names the
-guard derives, over a seeded grid of a few thousand projections built from the
-allowed functions, casts and expressions, so an added function or type whose
-name disagrees with PostgreSQL's fails there.
 
 A `$` inside a SQL string literal is text, not a parameter: the binder
 tokenises the query and preserves quoted strings exactly, so

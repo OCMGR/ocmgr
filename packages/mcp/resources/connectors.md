@@ -38,7 +38,7 @@ probabilistic tier and the human review queue.
 | **Enrichment** (kind `enrichment`) | verified email or LinkedIn is input only; returned addresses and phones discarded | optional LinkedIn URL | none | capped, cached PDL/Apollo lookups | customer provider API key in the vault |
 | **Generic** (kind `generic`) | unverified by default; admin trust dial | mapped profile URLs | mapped URL | push or receive JSON | HMAC or secret URL |
 | **Meetup** (kind `meetup`) | none | none | available photos | group events/RSVPs; live API unverified | OAuth or `MEETUP_ACCESS_TOKEN` |
-| **Luma** (kind `luma`) | unverified by default; opt-in self-registration trust | none | none | calendar events, registrations and attendance proxies; fake-tested | calendar API key in vault (Luma Plus) |
+| **Luma** (kind `luma`) | unverified by default; opt-in self-registration trust | none | none | calendar events, registrations and attendance proxies | calendar API key in vault (Luma Plus) |
 | **Discord** (kind `discord`) | none | none | yes | joins, text/announcement message metadata, active/archived thread messages and creation | `DISCORD_BOT_TOKEN` |
 | **Discourse** (kind `discourse`) | the whole member list, with an admin key — `verified` when the account is activated and not staged | the website slot, the bio, custom user fields, and — uniquely — every login provider the member signed in with, so a "Sign in with GitHub" member links to their GitHub identity **without an address at all** | yes | topics and posts, forum-wide | `DISCOURSE_API_KEY` + `DISCOURSE_API_USERNAME` |
 | **Higher Logic Vanilla** (kind `vanilla`) | users and confirmed emails | source profile URLs | yes | discussions, comments and reactions | `VANILLA_API_TOKEN` |
@@ -48,7 +48,7 @@ probabilistic tier and the human review queue.
 | **Bettermode** (kind `bettermode`) | members and explicit verification status | source profiles | available photos | GraphQL history and signed live events; historical reaction dates unavailable | vault app credentials |
 | **Circle** (kind `circle`) | visible unverified member emails | source profiles | available photos | published posts, comments, events and RSVPs; explicit request budget | vault Admin API token |
 | **Flarum** (kind `flarum`) | quiet members; confirmed email only when disclosed | source profiles | available photos | Flarum 1.8 discussions and complete comment pages | vault bound API key |
-| **Verint Community** (kind `verint`) | permission-scoped users | source profiles | available photos | Community 13 forums, threads and replies; see acceptance gates | vault API credentials |
+| **Verint Community** (kind `verint`) | permission-scoped users | source profiles | available photos | Community 13 forums, threads and replies | vault API credentials |
 
 ## External ID scope
 
@@ -65,7 +65,7 @@ is global for the same reason, keyed on a commenter's YouTube channel id.
 `piece:typeform` (a hidden field, an email answer or a response token) are
 instance-scoped. CSV, Common
 Room and every other catalogue piece (sink-only kinds included) are
-instance-scoped. All `fixture-*` kinds are instance-scoped. Bevy, enrichment
+instance-scoped. Bevy, enrichment
 and judgment conservatively use instance scope. Scope is connector metadata, not an
 editable connection setting. An instance tombstone holds on every connection
 of its kind that reads the same instance (the same forum URL, Circle community
@@ -94,31 +94,22 @@ new connection for another project or portal.
 Piece backfill checkpoints bind the source settings and reviewed mapping, including
 the selected form, subreddit, playlist and identity-field interpretation. After
 changing those settings or upgrading a mapping, restart with
-`ocmgr ingest <connectionId> --cursor null --json`. Positioned legacy checkpoints
-without a binding also require this explicit restart. Credential refresh and JSON
+`ocmgr ingest <connectionId> --cursor null --json`. Credential refresh and JSON
 property ordering do not change the binding. Polling uses separate durable state
 and resets its checkpoints when connection settings change.
 
 An import refreshes the profiles of the members it touches in the same
 transaction as each page. Re-importing an existing account therefore applies
 changed source names and other profile fields without waiting for matching.
-Unchanged profiles emit no additional `member.updated` event. To recover a
-profile left stale by an earlier release, repeat the import from a null cursor;
-replayed observations remain deduplicated while the profile is rebuilt.
+Unchanged profiles emit no additional `member.updated` event.
 
-This table is checked against the catalogue pins. [Pieces setup](https://ocmgr.com/docs/sources/pieces)
-covers callbacks, the HubSpot subscription step, the four hand-off 28 sources
-(what each reads and never reads, scopes, live and backfill, limits), runtime
-isolation and installation. Every imported identity field is unverified. No piece write
+[Pieces setup](https://ocmgr.com/docs/sources/pieces) covers callbacks, HubSpot subscriptions, scopes, imports, runtime isolation and installation.
+Every imported identity field is unverified. No piece write
 action is exposed as an outbound integration.
 
 ### Sink-only pieces
 
-A `piece:*` kind comes from a reviewed mapping in either direction. These five
-are named by a *sink* mapping (`packages/connectors/catalogue/sinks/`) and by no
-ingest one, so a connection of one of them holds the credential a sink writes
-with and reads nothing at all: `connection verify` says "sink-only connection"
-and `ocmgr ingest` refuses. [Sinks](https://ocmgr.com/docs/sinks/mappings) is the page.
+These connections store credentials for [sinks](https://ocmgr.com/docs/sinks/mappings). They cannot import data. `connection verify` reports "sink-only connection" and `ocmgr ingest` refuses to run.
 
 | Kind | Pinned package | Writes | Auth | ID scope |
 |---|---|---|---|---|
@@ -187,10 +178,10 @@ what each source contributes to that.
 | `stackoverflow` | optional `STACKEXCHANGE_KEY` | question/answer authors across selected tags | none | `global` |
 | `generic` | per-connection HMAC secret or secret URL; API key for push | JSON mapping, durable log and replay | unverified by default; admin trust dial | `instance` |
 | `meetup` | OAuth or `MEETUP_ACCESS_TOKEN` | group memberships, events and RSVPs; live API unverified | none | `global` |
-| `luma` | Calendar API key in vault (Luma Plus) | calendar events, guest registrations and attendance; live and simulated tests | unverified by default; opt-in trust for self-registered accounts | `global` |
+| `luma` | Calendar API key in vault (Luma Plus) | calendar events, guest registrations and attendance | unverified by default; opt-in trust for self-registered accounts | `global` |
 | `discord` | instance bot consent, or customer `DISCORD_BOT_TOKEN` | server members, joins, message metadata and active threads | none | `global` |
 
-These twelve kinds, the [four native community platforms](#native-community-platforms), and the three reviewed pieces are accepted by `--kind`; synthetic `fixture-*` kinds are also available. `generic` supports durable push and receive. `enrichment` stores BYO provider credentials and serves `ocmgr enrich`; it has no source backfill. Source kinds describe provenance and are a different list from connector kinds.
+Use `--kind` to select a connector, including the [native community platforms](#native-community-platforms) and supported pieces. `generic` supports push and receive. `enrichment` stores provider credentials for `ocmgr enrich` and has no backfill. Source kinds describe where records came from and can differ from connector kinds.
 
 Only `slack` — the Web API connector, never `slack-export` — can be a **routing
 destination**, because an export is a ZIP path with no token. `verify` reports
@@ -217,13 +208,10 @@ kinds --json`, `GET /v1/connectors`) reports it as `scheduledWalk`:
   its scheduled walks remain history. Configure the webhook secret and the
   provider's webhook delivery to enable live routing.
 
-GitHub reconciliation is enabled by default, including a complete members walk
-to finish the [organisation upgrade](https://ocmgr.com/docs/agents/api-reference#organisations-are-derived-not-declared).
+GitHub reconciliation includes a complete member list by default. See [organization membership](https://ocmgr.com/docs/members/organisations#organisations-are-derived-not-declared).
 Set its `enabled` config to `false` to disable recurring collection. GitHub checkpoints
 bind the REST `perPage` size: after changing it, restart with
-`ocmgr ingest <connectionId> --cursor null --json`. Legacy checkpoints without a
-page size restart at the first member page with a warning, retaining their
-snapshotted repository list. Each repository page checks the current organisation,
+`ocmgr ingest <connectionId> --cursor null --json`. Each repository page checks the current organisation,
 repository selection, fork and archive settings before reading activity. A repository
 that leaves scope is skipped and the walk resumes at the next one. Existing source
 IDs deduplicate the replay.
@@ -244,8 +232,6 @@ app; Datum supplies no shared source OAuth client.
 ### GitHub App
 
 GitHub backfill caches profiles within one connection, run and credential.
-Restart all workers when upgrading from a release that shared the profile cache
-by login. Previously imported profile observations remain in the graph.
 
 Create a connection for the organisation, then request the browser link:
 
@@ -268,9 +254,7 @@ the same `human_url` sends the owner to install that public app instead of
 creating one. GitHub returns them to `/connect/github/setup`, then asks them to
 sign in to GitHub so Datum can check, at `/connect/github/callback`, that they
 have an active administrator membership in the GitHub organisation that owns the
-installation and that it is the organisation this connection names. After upgrading
-from the visibility-only check, an organisation owner must reconnect each existing
-instance GitHub App connection. Complete the API and worker rollout before reconnecting.
+installation and that it is the organisation this connection names.
 GitHub reports installation visibility and the caller's role separately.
 [Installation access](https://docs.github.com/en/rest/apps/installations#list-app-installations-accessible-to-the-user-access-token).
 [Organisation membership](https://docs.github.com/en/rest/orgs/members#get-an-organization-membership-for-the-authenticated-user).
@@ -306,7 +290,7 @@ For an exclusion test, use a private repository that is not selected and ensure
 saved import filters do not already exclude it. A missing repository can reflect
 either provider access or these filters; this check does not change either.
 
-The implementation follows [GitHub's manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)
+See [GitHub's manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)
 and [App webhook delivery API](https://docs.github.com/en/rest/apps/webhooks#list-deliveries-for-an-app-webhook).
 
 ### Slack app
@@ -349,7 +333,7 @@ new scopes can take effect. If creation succeeded but enabling events failed,
 the app credentials remain encrypted; repeat the update sequence with a fresh
 configuration token. Existing pasted bot tokens remain supported indefinitely.
 
-The implementation follows Slack's [manifest creation](https://docs.slack.dev/reference/methods/apps.manifest.create/)
+See Slack's [manifest creation](https://docs.slack.dev/reference/methods/apps.manifest.create/)
 and [manifest update](https://docs.slack.dev/reference/methods/apps.manifest.update/)
 APIs. Operator tokens, OAuth codes and credential responses must never be copied
 into support logs.
@@ -358,7 +342,7 @@ Slack API imports and signed events exclude bot/app accounts, including ID-only
 memberships, reactions and replies. Slack's `users.list` metadata seeds a bounded
 classification cache; unknown actors use `users.info` in batches of at most 20.
 The cache is bound to the connection and the workspace confirmed by `auth.test`.
-Legacy graph membership alone does not prove an account is human. A pending batch
+Graph membership alone does not prove an account is human. A pending batch
 re-reads its source page without advancing history/Tightknit marks, so continuation
 can cost one additional source request per 20 new actors. Empty polls still make
 no requests; a page using cached actors validates the token's workspace once.
@@ -472,18 +456,7 @@ faster than the declared 30 minutes. A cursor stored before polling existed
 resumes as the walk it was; to force a full re-walk of an enabled connection,
 start one explicitly: `ocmgr ingest <slackConnectionId> --cursor '{"stream":"users"}' --json`.
 
-**What an idle poll costs, measured** against the in-process fakes
-(`packages/connectors/slack/test/poll.test.ts`): when history is due, the poll checks current channel metadata
-before each history page, including the scan for replies to older roots. With
-two selected channels, one feed and a one-page reply scan per channel, the
-fixture makes four history calls and four channel checks. The companion checks
-each candidate Slack channel before saving feed metadata and rechecks the live
-feed and channel before each posts page. With one selected feed on a single
-listing page and one posts page this takes three Tightknit requests and three Slack
-requests, including workspace validation for cached authors. Live Events
-delivery leaves the companion checks in place and skips the history requests.
-With neither history nor the companion, a poll is one empty page with no
-requests. Daily refresh also reads users, channels and their membership.
+**Slack request usage.** Each history page, including a scan for replies to older messages, requires a channel check. Live Events delivery skips history requests. If you use Tightknit, Datum still checks feed and channel access before it reads posts. The daily refresh also reads users, channels and membership.
 
 ### Signed native webhooks
 
@@ -504,9 +477,7 @@ The worker then resolves GitHub commit authors or Slack public-channel metadata,
 maps the payload and ingests it. GitHub's pusher is never substituted for the
 commit author. Slack still applies channel selection, archive and deletion policy.
 Provider failures are retried by the worker and remain visible in the inbound log.
-An accepted webhook can contain message text in the transport log for up to
-30 days. The graph keeps activity metadata. The legacy Slack and Discourse
-text-storage settings have no effect.
+The [intake log](https://ocmgr.com/docs/admin/data-retention) keeps webhook payloads for 14 days. The graph keeps activity metadata.
 
 Run a worker to process accepted deliveries, then verify the result:
 
@@ -536,44 +507,26 @@ email and profile references.
 Slack export checkpoints bind the canonical ZIP path, file metadata, ordered file list
 and `includeDeleted`, `includeDms` and `teamId` settings. Keep the archive unchanged
 throughout a walk. After replacing it or changing these settings, restart with
-`ocmgr ingest <connectionId> --cursor null --json`; positioned legacy checkpoints
-without this binding also require that restart. Changing `filesPerPage` is safe.
+`ocmgr ingest <connectionId> --cursor null --json`. Changing `filesPerPage` is safe.
 Metadata is checked again before each page returns; this detects ordinary edits,
 not adversarial changes that preserve filesystem metadata.
 
-An ordinary Slack export carries no email addresses — 0 of 3,518 identities
-across two real communities, and 0 of 750 in a third. A **compliance export**
+An ordinary Slack export lacks email addresses. A **compliance export**
 (Enterprise Grid and Business+ discovery exports) does carry `profile.email`,
 and it is read through the same rule as the Web API: an address is verified
 only for a signed-in member of the workspace the connection is pinned to (or,
 unpinned, the archive's majority team); a Slack Connect member of another
-workspace, an invitation nobody accepted and a role mailbox are unverified. The deterministic matching tier is
-mostly verified email, so an **export-only install has no deterministic tier**:
-every duplicate account goes to the review queue and the auto-link rate the
-fixture harness reports does not materialise. If someone reports poor matching
-on a Slack-only workspace, check which connector they used before touching a
-weight.
+workspace, an invitation nobody accepted and a role mailbox are unverified.
+Without verified email addresses, you may need to review more duplicate accounts.
 
 Run both together where you can: the export brings years of activity, the API
 brings the addresses that tie it to GitHub. They are separate connections with
 separate identities, and the matcher joins them.
 
-**Export messages are keyed on the channel id** (`msg:<channel id>:<ts>`, owner
-decision (4)), read from `channels.json`, `groups.json` and
-`mpims.json`, the way the Web API keys them; the activity still reads
-`#<name>`. A channel renamed between two exports is therefore the same channel
-and its messages are not imported twice. Exports imported before this keyed
-them on the folder name: each activity carries that old key too, and ingest
-recognises a row already stored under it and skips it rather than adding a copy,
-so re-importing the same archive after upgrading adds nothing. Ingest saves the
-recognised name-to-channel-ID evidence in the connection’s store, so later renames
-still recognise those rows. It cannot recognise an old name-based row only if
-no import after the upgrade saw that old name with its channel ID. Those
-historical rows need an explicit old-name-to-ID mapping before a renamed export
-can be safely re-imported; automatic historical remapping remains open. The old
-rows keep their name-based key (and thread reference), so a thread started before
-the upgrade and replied to in a later export is read as two threads. An archive
-with no channel lists keeps the folder name as the key.
+**Export messages use the channel ID** in `msg:<channel id>:<ts>`.
+Datum reads the ID from `channels.json`, `groups.json` or `mpims.json`. Activity shows `#<name>`.
+If a channel changes names between exports, Datum uses the ID to avoid duplicate messages.
+If the archive has no channel lists, Datum uses the folder name as the key.
 
 **Pin both to the workspace id.** Run `ocmgr connection verify <id> --json`
 on each connection. The API connector reads `details.teamId` from `auth.test`.
@@ -644,10 +597,7 @@ Imports populate the review queue
 instead. That is deliberate: spreadsheets are where wrong emails and duplicated
 people come from, and one bad auto-merge is worse than fifty review items.
 
-Which column means what is not in the connector: it is a YAML mapping in
-`packages/connectors/catalogue`, tested by sample rows it carries. So a
-migration importer is a mapping, not a connector.
-[Migration checklist](https://ocmgr.com/docs/getting-started/migration-checklist) is the worked example.
+Use a YAML mapping to match CSV columns to fields. See the [migration checklist](https://ocmgr.com/docs/getting-started/migration-checklist) for an example.
 
 ## What a fragment from `manual`, `enrichment:*` or `api:*` is
 
@@ -670,11 +620,7 @@ See [questions by ID](https://api.stackexchange.com/docs/questions-by-ids) and
 
 Checkpoints bind the API URL, tag order, starting date and page size. Changing
 one during a walk requires an explicit restart:
-`ocmgr ingest <connectionId> --cursor null --json`. Older checkpoints without
-that scope restart historical collection once, from the first configured tag,
-with a warning. Saved question IDs and offsets are discarded; existing activity
-deduplicates by source ID. A polling watermark does not shorten this upgrade
-restart.
+`ocmgr ingest <connectionId> --cursor null --json`. Datum uses source IDs to prevent duplicate activity.
 
 The population is the union of the selected tags: the connector pages each tag independently, reading questions, all answer pages and their comment pages for each question batch. Directed comments use the API’s explicit `reply_to_user`; comments without it do not create a person-to-person edge. People appear through their activity; there is no separate community roster. Public profiles contribute names, avatars, profile URLs and website links; a display name is never treated as a handle. Known GitHub/Twitter profile URLs produce the existing matcher cross-references. No email or question/answer body is stored.
 
@@ -711,7 +657,7 @@ article contract](https://developers.forem.com/api/v1).
 
 The population is a DEV organization. The connector reads organization members, articles and the article comment trees, with public profiles resolved to stable numeric user IDs. Profiles carry names, handles, avatars and personal/social links; GitHub and Twitter links produce the existing cross-reference observations. Article and comment activity stores the article title and source link, never body HTML. No email is available.
 
-Generate a key at [DEV extensions settings](https://dev.to/settings/extensions). Verification checks `/users/me` as well as the selected organization, so a reachable public organization alone cannot make an invalid key look valid. The client uses the Forem v1 accept header, paces calls at 30/minute and honours 429 retry delays. Member and article pages use `page`/`per_page`. Forem supports positional pagination of comment roots, each with its complete subtree. The connector reads the complete article tree and emits at most `pageSize` comments in numeric ID order, resuming after a stable ID so inserted replies or removed earlier comments cannot shift its position. The upstream response size is still the article's full tree. Checkpoints bind the API base URL, organization and page size; after changing one, restart with `ocmgr ingest <connectionId> --cursor null --json`. Unscoped legacy checkpoints restart at the first member page with a warning, and existing identity and activity IDs deduplicate the replay. Scoped legacy comment offsets restart the current article safely. DEV webhooks are not enabled by this connector. Manual imports and optional daily full reconciliation use the same traversal. `enabled:false` is the default; opt in with `enabled:true` or **Sync daily** in source settings. Each cycle resumes bounded pages and revisits older articles for new replies. Scheduled runs remain history imports, and stable activity IDs prevent duplicate contributions. Disabling daily sync retains history and manual imports. See [Forem API v1](https://developers.forem.com/api/v1).
+Generate a key at [DEV extensions settings](https://dev.to/settings/extensions). Verification checks `/users/me` as well as the selected organization, so a reachable public organization alone cannot make an invalid key look valid. The client uses the Forem v1 accept header, paces calls at 30/minute and honours 429 retry delays. Member and article pages use `page`/`per_page`. Forem supports positional pagination of comment roots, each with its complete subtree. The connector reads the complete article tree and emits at most `pageSize` comments in numeric ID order, resuming after a stable ID so inserted replies or removed earlier comments cannot shift its position. The upstream response size is still the article's full tree. Checkpoints bind the API base URL, organization and page size; after changing one, restart with `ocmgr ingest <connectionId> --cursor null --json`. DEV webhooks are not enabled by this connector. Manual imports and optional daily full reconciliation use the same traversal. `enabled:false` is the default; opt in with `enabled:true` or **Sync daily** in source settings. Each cycle resumes bounded pages and revisits older articles for new replies. Scheduled runs remain history imports, and stable activity IDs prevent duplicate contributions. Disabling daily sync retains history and manual imports. See [Forem API v1](https://developers.forem.com/api/v1).
 
 ```sh
 ocmgr connection setup dev --json
@@ -787,7 +733,7 @@ group change during the read also skips that event and its attendees. See the
 
 The population is one group. GraphQL reads memberships, available events with their hosts, and each event's paginated RSVPs. Member profiles contribute names and photos, never email or a fabricated handle. Activities carry event titles and links; no descriptions, answers to registration questions or message text are requested. Hosts count as `event_hosted` only once the event date has passed. An RSVP without a source timestamp contributes its member but no invented activity time.
 
-**Unverified against the live API.** Cursor and parsing behavior are validated against the in-process fake server. Meetup requires an approved OAuth client, and restricted fields require Pro access; an ordinary account may not qualify. Apply through [Meetup OAuth clients](https://www.meetup.com/graphql/oauth/list/) before connecting. `ocmgr connect meetup` uses the vault-backed OAuth flow and callback `/connect/meetup/callback`; a pasted access token in `MEETUP_ACCESS_TOKEN` remains available. Verification probes membership access as well as the current user and group. Access failures stop the run with a setup hint. Pages use GraphQL `after` cursors, with at most 50 records per call. Checkpoints bind the API base URL and group `urlname`; after changing either, restart with `ocmgr ingest <connectionId> --cursor null --json`. Unscoped legacy checkpoints restart at the first member page with a warning, and stable source IDs deduplicate the replay. Changing `pageSize` preserves the stable GraphQL position. See [Meetup's GraphQL guide](https://www.meetup.com/graphql/guide/).
+Meetup requires an approved OAuth client, and restricted fields require Pro access; an ordinary account may not qualify. Apply through [Meetup OAuth clients](https://www.meetup.com/graphql/oauth/list/) before connecting. `ocmgr connect meetup` uses the vault-backed OAuth flow and callback `/connect/meetup/callback`; a pasted access token in `MEETUP_ACCESS_TOKEN` remains available. Verification probes membership access as well as the current user and group. Access failures stop the run with a setup hint. Pages use GraphQL `after` cursors, with at most 50 records per call. Checkpoints bind the API base URL and group `urlname`; after changing either, restart with `ocmgr ingest <connectionId> --cursor null --json`. Changing `pageSize` preserves the stable GraphQL position. See [Meetup's GraphQL guide](https://www.meetup.com/graphql/guide/).
 
 ```sh
 ocmgr connection setup meetup --json
@@ -796,8 +742,6 @@ ocmgr connection verify <connectionId> --json
 ocmgr ingest <connectionId> --json
 ocmgr members search --source meetup --json
 ```
-
-The four native connectors above are covered by fake API contract tests and compiled CLI lifecycle tests. No real community import was used to validate them in this change.
 
 ## Generic push and receive
 
@@ -907,7 +851,7 @@ for inspection and explicit replay. Run `serve --embedded-worker` or `worker`
 to process accepted requests.
 
 Mappings reuse the CSV catalogue vocabulary with `format: json`, RFC 6901
-`records` pointers, relative `selectors` for fields, and tested samples.
+`records` pointers and relative `selectors` for fields.
 Use a shipped mapping ID or an inline mapping in `config.mapping`.
 A mapping, stream or column carrying a key the schema does not know is
 refused with its path (`streams.rows.columns.email: Unrecognized key "mapp"`)
@@ -915,16 +859,6 @@ rather than ignored, so a misspelling fails at `connection create` instead of
 mapping nothing. An inline mapping already stored was saved after validation
 and carries no unknown keys; a hand-written CSV mapping file with one fails to
 load until the key is corrected.
-Older inline generic mappings could attach a tag literally named `tags` instead
-of the mapped values. The mapper is corrected, but existing labels are retained:
-`tags` can also be an intentional label. Inspect it with
-`ocmgr tags list --query tags --json` and inspect affected members with
-`ocmgr members show <memberId> --json`. After confirming a membership came from
-the old mapping, remove only that membership with
-`ocmgr tags remove <memberId> tags --json`. If every use of the label is unwanted,
-`ocmgr tags delete tags --json` removes the label through the normal audited
-label operation. Correct the mapping and submit a new delivery to apply the
-intended values; an identical push body is deduplicated and will not reapply them.
 
 `config.dedupeKey` selects an event identifier by JSON pointer; otherwise a
 mapping may name `delivery_id_header`, falling back to SHA-256 of the body.
@@ -944,10 +878,9 @@ Inspection returns raw data only when the workspace enables
 Discourse personal messages and staff whispers, including likes on those posts,
 are discarded at receipt. Slack events explicitly marked private are discarded
 at receipt too. When a signed Slack event leaves channel visibility unknown
-(as reactions do), inspection withholds its body, including on older receipts.
+(as reactions do), inspection withholds its body.
 The worker clears the transport body if Slack confirms the channel is private.
-The first sweep after upgrade can expire existing deliveries older than 14 days,
-including paused or unresolvable deliveries.
+The 14-day limit also applies to paused or unresolvable deliveries.
 The log is transport storage with a database-enforced expiry, not the
 append-only observation history.
 Erasure does not wait for that expiry: `redact_member()` nulls the payload of
@@ -975,161 +908,14 @@ the inbound log and are retried by the worker. Common Room user/activity pushes
 keep their synchronous response fields and are recorded in the same log;
 replay preserves their mapping, labels and custom fields.
 
-## Upgrading past the 2026-10-04 bug sweep
-
-Four connector changes in that release. Observations and activity are
-append-only, so what was stored before stays as it was; except where a change
-says otherwise, each applies to what is read **from then on**:
-
-- **Vanilla and Slack-export addresses are no longer verified by default**
-  (Vanilla without `"trustEmailConfirmed": true`; a Slack compliance export for
-  anybody but the workspace's own signed-in members). For **Vanilla** this
-  applies to every account, including those first ingested before the upgrade:
-  observations are never rewritten, but whenever the matcher or the enrichment
-  key reader loads them it re-applies the connection's *current*
-  `trustEmailConfirmed` to every stored sighting. An old
-  `verified: true` sighting from a connection without it no longer drives the
-  deterministic email rule, so such a pair is scored on its remaining
-  evidence (usually review) the next time it is scored; links already made are
-  not undone. Setting `"trustEmailConfirmed": true` restores the flag. Every
-  reader goes by the same rule: matching, enrichment keys, who counts as team,
-  segment email-domain filters, what a sink tells a CRM, provenance. For a
-  **Slack export** the decision is made per account from fields of the
-  archive's `users.json` that an observation does not record, so it cannot be
-  re-made from configuration. Instead, on an export connection the newest
-  sighting of an address on an account decides: **re-import the archive**
-  (`ocmgr ingest <connectionId> --cursor null`) after
-  upgrading, and an address the old import verified for somebody who was not
-  the workspace's own signed-in member is unverified from then on. Until it is
-  re-imported, an export account first ingested before the upgrade keeps the
-  `verified: true` sighting it was given then.
-- **Date-times with no offset are read as UTC** in catalogue mappings (CSV
-  files, Common Room exports). Before, they were read in the importing
-  process's own time zone. A file with no activity id column has each activity's id hashed
-  from its `occurredAt`, so **re-importing such a file on a host whose zone is
-  not UTC** produces new ids and a second copy of every activity. Before
-  re-importing an old file there, add an id column, or give the times an
-  explicit offset (`2026-06-01T09:00:00+01:00`) matching how they were first
-  read.
-- **Discourse personal messages** are no longer ingested from webhooks, and their
-  text is never re-read for tone. New personal-message receipts store only metadata.
-  After an upgrade, inspection hides private bodies in older queued receipts, and
-  the worker clears those bodies when it processes them. Personal-message activity that arrived by
-  webhook before the upgrade remains: its subject as the activity title (and
-  under `analytics.activity.title`), in thread facts, and on any card already
-  posted. Such rows are Discourse `topic_created` and `post_created` activity
-  whose payload carries no `category_id` (every public topic has a category,
-  Uncategorized included). Run the query as the database owner, or another role
-  that bypasses row-level security: as `ocmgr_app` with no workspace set it
-  returns nothing.
-
-  ```sql
-  select a.id, a.type, a.occurred_at, a.thread_ref
-  from activity_events a join connections c on c.id = a.connection_id
-  where c.kind = 'discourse' and a.type in ('topic_created', 'post_created')
-    and a.payload is not null and not (a.payload ? 'category_id');
-  ```
-
-  Review those candidates against Discourse before clearing anything: missing
-  `category_id` is a legacy-shape indicator, not proof that an arbitrary old
-  row is private. Record the confirmed activity UUIDs in the incident record.
-  Stop the app and workers for the cleanup so a card cannot be sent between
-  inspection and redaction. No connector re-import is needed.
-
-  Save this as `clear-discourse-pms.sql`. Run it through a libpq service as the
-  migrating/database-owner login, which must be allowed to `SET ROLE
-  ocmgr_redactor`; **the UPDATEs run as `ocmgr_redactor`**, with the workspace
-  GUC set. Neither `ocmgr_app` nor `ocmgr_backup` can do this cleanup. The
-  script keeps activity, keys and delivery history, and clears values only.
-
-  ```sql
-  \set ON_ERROR_STOP on
-  begin;
-  select set_config('app.workspace_id', :'workspace', true);
-  create temporary table pm_cleanup on commit drop as
-    select a.id, a.connection_id, a.thread_ref
-    from activity_events a join connections c on c.id = a.connection_id
-    where a.id = any(string_to_array(:'activity_ids', ',')::uuid[])
-      and c.kind = 'discourse'
-      and a.type in ('topic_created', 'post_created')
-      and a.payload is not null and not (a.payload ? 'category_id');
-  -- Record the external copies BEFORE clearing their source values.
-  select d.id as delivery_id, d.channel_id, d.slack_ts
-    from deliveries d join pm_cleanup p on p.id = d.activity_id
-    where d.slack_ts is not null;
-  grant select on pm_cleanup to ocmgr_redactor;
-  set local role ocmgr_redactor;
-  update activity_events a set payload = null, ref = null
-    from pm_cleanup p where a.id = p.id;
-  update thread_facts f set title = null, url = null, redacted_at = clock_timestamp()
-    where exists (select 1 from pm_cleanup p
-      where p.connection_id = f.connection_id and p.thread_ref = f.thread_ref);
-  update outbound_events e set payload = '{}'::jsonb, redacted_at = clock_timestamp()
-    where e.topic = 'activity.created' and exists
-      (select 1 from pm_cleanup p where p.id::text = e.payload->>'activity_id');
-  insert into audit_events (actor_type, action, subjects)
-    select 'user', 'privacy.discourse_pm_cleanup',
-      jsonb_build_object('activityIds', coalesce(jsonb_agg(id), '[]'::jsonb)) from pm_cleanup;
-  -- Both verification counts must be zero before COMMIT.
-  select count(*) = 0 as activities_clear from activity_events a
-    join pm_cleanup p on p.id = a.id where a.payload is not null or a.ref is not null
-    \gset
-  select count(*) = 0 as threads_clear from thread_facts f
-    where (f.title is not null or f.url is not null) and exists
-      (select 1 from pm_cleanup p where p.connection_id = f.connection_id
-        and p.thread_ref = f.thread_ref)
-    \gset
-  \if :activities_clear
-  \else
-    rollback;
-    do $$ begin raise exception 'PM cleanup verification failed'; end $$;
-  \endif
-  \if :threads_clear
-  \else
-    rollback;
-    do $$ begin raise exception 'PM cleanup verification failed'; end $$;
-  \endif
-  commit;
-  ```
-
-  ```sh
-  psql service=ocmgr_maintenance -X -v workspace=WORKSPACE_UUID \
-    -v activity_ids=CONFIRMED_UUID_1,CONFIRMED_UUID_2 -f clear-discourse-pms.sql
-  ```
-
-  Check the emitted delivery handles in Slack and have a channel administrator
-  remove the old cards; database redaction cannot edit Slack's retained copy.
-  Verify each message is gone in Slack before resuming routing. If events were
-  already published, ask each subscriber to remove its copy too: clearing the
-  local event does not recall the delivery service's body. Re-run the initial
-  candidate query for the reviewed IDs: it must return no rows; the script's
-  verification also checks thread titles and URLs. Retain the audit id and
-  external cleanup evidence with the incident. Restart the app and workers
-  only after those checks. This is cleanup of confirmed pre-fix PM metadata,
-  not an erasure of every person who participated.
-- **Flarum private discussions** (FoF Byobu) are skipped from the next walk on;
-  ones a walk imported before the upgrade remain, like the Discourse rows above.
-
 ## Native community platforms
 
 See [native community connector setup and coverage](https://ocmgr.com/docs/sources/community-platforms)
-for Vanilla, Bevy, Gainsight Customer Communities and Gradual. Bevy remains disabled
-by default until its tenant endpoint contract is validated; connector registration
-alone is not a claim of Common Room parity.
+for Vanilla, Bevy, Gainsight Customer Communities and Gradual. Bevy is off by default. Confirm the endpoints for your tenant before enabling it.
 
 ## Bettermode, Circle, Flarum and Verint Community
 
-These native adapters use the same connection setup, vault, durable ingest and
-CLI/REST/MCP paths. See [coverage, setup and acceptance gates](https://ocmgr.com/docs/sources/forum-apis).
-
-**Prior Bettermode erasures.** Before the 2026-10-08 fix, erasing
-a root author could leave that post's slug in other people's reply URLs and
-their retained outbound events. The root's external activity id is a hash;
-its original `payload.postId` was already cleared, so repeating erasure cannot
-recover the attribution. Privacy operators must reconcile affected root post
-ids from the source or their request ledger and arrange reviewed cleanup of
-those replies and delivered copies. Do not treat a repeated erasure as proof
-that these historical slugs have gone.
+See [forum setup and coverage](https://ocmgr.com/docs/sources/forum-apis) for the permissions and endpoints each platform requires.
 
 ### Role-address policy
 
@@ -1249,8 +1035,7 @@ ocmgr connection verify CONNECTION_ID --json
 An in-progress CSV cursor belongs to the original files and mapping. After changing
 the path, filenames, file contents or mapping, restart with
 `ocmgr ingest CONNECTION_ID --cursor null --json`; otherwise resume refuses the
-old offset instead of skipping rows in the new input. Older cursors that predate
-this binding also require a restart. Page size may change between pages. Keep
+old offset instead of skipping rows in the new input. Page size may change between pages. Keep
 the files unchanged throughout a run; file metadata is checked before and after
 each page, without hashing the full export on every page.
 
@@ -1275,8 +1060,7 @@ by each page. Neither dry-run writes graph data. Role addresses stay as
 unverified observations and cannot identify people. A contact row whose only identifier is a role
 mailbox is keyed on a hash of the row, including the cells no column claimed,
 so changing such a row may create a new source identity; supply stable
-identifiers for recurring imports. Every other row-hash contact keeps the id it
-already had, so upgrading does not re-key identities an earlier import created.
+identifiers for recurring imports.
 An **activity** row whose only actor is a role mailbox is dropped, because its
 stream declares `fallback: drop` and a message nobody can be attributed to is
 neither one member nor a new member per message; `rowsWithNoUsableKey` counts
@@ -1322,7 +1106,7 @@ unique-ID set to 16 MiB; oversized individual records must be simplified.
 
 ## Catalogue categories
 
-`ocmgr connection kinds --json` (or `GET /v1/connectors`) lists these six registry categories. Synthetic fixture kinds are excluded from the installable picker.
+`ocmgr connection kinds --json` (or `GET /v1/connectors`) lists these six registry categories.
 
 | Category | Count | Kinds |
 |---|---:|---|
@@ -1352,7 +1136,6 @@ connection base URLs at create, update and verify. It is the default with
 Set `allow` or `deny` in the operator environment and restart API and workers;
 tenants cannot override it. `ocmgr doctor --json` reports `egress_private`.
 Discourse requires an HTTPS forum URL to send its admin key under `deny`.
-Update an older HTTP forum URL to its HTTPS address before resuming the connection.
 Enrichment MCP and piece fetch requests under `deny` pin checked DNS answers and
 reject redirects. Bettermode and Circle use fixed vendor origins; generic intake
 has no outbound base URL. Native connector validation is an admission check,
@@ -1369,8 +1152,7 @@ can retry. Client addresses follow `OCMGR_TRUST_PROXY`, as on authenticated rout
 ## Luma
 
 A native calendar connection with a vault-only `apiKey`; no environment fallback.
-API access needs Luma Plus. The [public contract](https://public-api.luma.com/openapi.json)
-was re-read on 2026-10-31; live and simulated coverage is listed below.
+The [Luma API](https://public-api.luma.com/openapi.json) requires Luma Plus.
 
 ```sh
 ocmgr connection setup luma --json
@@ -1391,9 +1173,7 @@ after it ends, plus one complete pass after that. A settled event's row is still
 upserted on every poll (a rename is seen), and moving it later makes it live
 again; `stats.settledEvents` counts the events a page skipped. A late check-in
 after that window reaches the graph through the webhook, not the poll.
-If a pass straddles the cutoff, the next poll reads the roster again. On upgrade
-from completion-time watermarks, an interrupted poll finishes its saved page walk
-and the next fresh listing rechecks all rosters in the configured window once.
+If a pass straddles the cutoff, the next poll reads the roster again.
 The connection's durable state stays bounded (it is refused past 1 MB), however
 far back `since` is fixed: each walk that completes from the top of the listing
 records the start it listed from and when it began, and every event that
@@ -1411,10 +1191,7 @@ coverage, so the walk after re-reads every settled event's guest list. A newly
 listed historical event may fall inside an older trusted band.
 A roster that returned 404 or 410 is left out of the digest. If the next
 listing still includes that event, a subsequent walk retries its roster.
-The first fresh walk after upgrading from a listing-only digest rechecks
-settled events in the configured window.
-Two limits remain
-. An event both walks miss (created mid-walk and moved again) is
+An event both walks miss (created mid-walk and moved again) is
 counted as covered. And on a calendar whose settled past changes between every
 pair of walks (an event listed twice across a page boundary each time, events
 added to or removed from past dates every half hour) no coverage is ever
@@ -1431,10 +1208,7 @@ cancelled; only the `event.canceled` webhook does. So the stored
 be cancelled, and the upsert keeps a stored `cancelled`. Widening `since`
 backwards, or re-listing years of events, cannot bring a cancelled event back
 as scheduled, and nothing about cancellations grows with the calendar's
-history. A store written before this change still holding
-`luma:cancelled-events`, `luma:cancelled-archive` or `luma:cancelled-floor`
-loses them on its next page or webhook; the rows already say which events were
-cancelled, and the listing no longer stops at the old floor.
+history.
 
 `event_registered` uses the source's registration time. `event_attended` uses
 the earliest ticket check-in (`attendance_basis: checked_in`), otherwise the
@@ -1444,10 +1218,8 @@ in polling does not supply a cancellation timestamp, so none is invented.
 Each registration is keyed by the guest and Luma's `registered_at`
 (`guest:<id>:<registered_at>:registered`), and a cancellation by the
 registration it cancels (`…:cancelled`). Different source timestamps retain
-separate occurrences. Live acceptance on 2026-10-31 found that cancellation
-followed by re-registration can preserve both guest ID and `registered_at`.
-That resumed registration currently deduplicates into the original row; do not
-interpret activity history as a current guest roster.
+separate occurrences. If a guest cancels and registers again, Luma can reuse both the guest ID and `registered_at`.
+Datum counts these registrations once. Check the Luma roster for current attendance status.
 The published guest payload has no occurrence/update timestamp. An unsigned
 `Webhook-Id`, send time, or arrival order cannot safely establish a new
 registration, and fetching current approval status cannot reconstruct its history.
@@ -1477,9 +1249,7 @@ data are omitted. This read writes no identities, activity or checkpoint and
 is not a persisted attendance roster or a substitute for erasure of provider
 records. A provider error fails the read rather than returning an empty roster.
 
-Poll and webhook timestamps normalise to UTC milliseconds. Live fixtures had
-matching precision and repeated imports added no duplicate registrations.
-Attendance remains one `guest:<id>:attended` per guest per event.
+Datum converts poll and webhook timestamps to UTC milliseconds and records one `guest:<id>:attended` per guest per event.
 
 Email fragments default to unverified. `trustEmails: true` verifies only guests
 with a Luma account ID and no invitation time; host-added guests remain
@@ -1530,13 +1300,6 @@ intake storage, the same allowlist removes descriptions, registration answers,
 phones, wallets and amounts from the authenticated transport payload; its replay
 key still hashes the original signed bytes. Calendar subscription payloads are
 ignored and their data is not retained.
-
-Live acceptance on 2026-10-31 covered vault setup/verification, empty and repeat
-backfills, two private events, physical check-in and online join-link attendance,
-metadata edits, signed guest/event cancellations, and durable replay. The cancelled
-event stayed cancelled after a completed backfill. Re-registration exposed the
-limitation above. Pagination, refunds, unknown statuses, invitation exclusion,
-signature failures and provider errors retain simulated coverage only.
 
 ### Tightknit companion on Slack
 
@@ -1621,10 +1384,7 @@ title reaches `list_activity`, the member activity tab, `list_busy_threads`
 (with `answered`) and routed cards wherever the thread's root carries none, and
 `analytics.threads` ([Analytics query reference](https://ocmgr.com/docs/reports/queries)).
 
-The [public v0 contract](https://api.tightknit.ai/doc) was re-read on 2026-09-30
-and tested with an in-process fake; a real key remains an owner validation step.
-No site replies, Tightknit events,
-webhooks or reader analytics are imported.
+The connector uses the [Tightknit v0 API](https://api.tightknit.ai/doc). It excludes site replies, Tightknit events, webhooks and reader analytics.
 
 ## Shared conversation references
 
@@ -1658,17 +1418,15 @@ source provides them.
 Discord and Bettermode ancestor lookups are bounded and stay inside the
 connection's source scope. Missing or inaccessible ancestors leave the reference
 unknown; they do not turn a reply into an invented root. Discord never follows a
-reply reference to another channel or server. Stack Overflow checkpoints written
-before the question-ID map was added may lack comment grouping until a fresh walk.
+reply reference to another channel or server.
 
-After upgrading, start a fresh backfill with
+To recover missing thread references, start a fresh backfill with
 `ocmgr ingest <connectionId> --cursor null --json` (or the connection's backfill
 action). Re-reading an existing activity fills a missing thread reference and its
 stored tone reference without changing the original payload, creating another
 activity or routing it again. Already populated references are retained. A
 webhook-only event needs its original delivery replayed; history that the source
-can no longer supply cannot be reconstructed by this repair. No production
-history is rewritten automatically at deployment.
+can no longer supply cannot be reconstructed by this repair.
 
 ### Circle observed live-event attendance
 

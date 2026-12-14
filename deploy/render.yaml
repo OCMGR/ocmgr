@@ -344,7 +344,7 @@ envVarGroups:
       # Intake deadline: 6000ms by default, at most 8000ms (Slack: 2500ms).
       # Zero disables retries while retaining the default deadline.
       # Optional: OCMGR_INTAKE_DB_RETRY_MS
-      # Webhook admission (https://ocmgr.com/docs/agents/api-reference): bodies arriving per process and per
+      # Webhook admission (https://ocmgr.com/docs/sources/webhooks#webhook-and-health-request-bounds): bodies arriving per process and per
       # client, database slots (pool size minus 2 by default), slot wait (ms,
       # within the intake deadline) and the slot queue.
       # Optional: OCMGR_WEBHOOK_RECEIVING

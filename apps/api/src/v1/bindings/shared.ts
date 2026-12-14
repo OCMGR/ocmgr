@@ -102,7 +102,7 @@ export interface RouteBinding {
    * `PATCH /v1/settings` needs admin scope: it decides who counts as the
    * community and how long a question may sit unanswered, changing every
    * headline number. The `member` role holds `write`, so that scope alone
-   * would not enforce the settings boundary in `https://ocmgr.com/docs/agents/api-reference`'s role table.
+   * would not enforce the settings boundary in the role table at `https://ocmgr.com/docs/agents/rest#who-is-calling-sessions-keys-tokens-and-how-they-relate`.
    */
   scope?: 'read' | 'write' | 'admin';
   /**

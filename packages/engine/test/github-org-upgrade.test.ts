@@ -423,8 +423,8 @@ describe.skipIf(databaseUrl() === null)('documented GitHub organisation upgrade'
       'utf8',
     );
     const repair = docs
-      .split('**Repairing older GitHub organisation counts')[1]
-      ?.split('The aggregate is materialised')[0];
+      .split('By default, Datum checks GitHub daily')[1]
+      ?.split('Datum updates organizations when a member')[0];
     expect(repair).toBeDefined();
     const commands = [
       ...(repair ?? '').matchAll(

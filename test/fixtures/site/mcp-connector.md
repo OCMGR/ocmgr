@@ -14,8 +14,7 @@ Register and connect two gateway servers using the steps above, with slugs
 `swag` and `crm`. In this example their live schemas expose
 `create_redeem_link({email, pack})` and `add_contact_note({email, note})`.
 Verify the real vendor schemas with `ocmgr.gatewaySearch` / `ocmgr.gatewayHelp`
-inside act before adapting the script. The example names are fixtures, not a
-claim about any vendor's current API.
+inside `act` before adapting the script. Replace the example names with the ones your vendors provide.
 
 An admin configures each server's policy through Settings or the CLI. Replace
 these server-id placeholders with the ids from `ocmgr gateway list --json`:
@@ -70,8 +69,8 @@ ocmgr act --file speakers.js --plan-hash "$(jq -er '.plan_hash' speakers-plan.js
 
 The equivalent MCP call is `act({code: <same contents>, plan_hash: <returned hash>})`.
 Check `value.succeeded`, `value.failed`, `stats.gatewayCalls` and
-`stats.membersResolved`; this fixture should return 80 successes and 40 resolved
-members. A missing hash above the threshold is `FORBIDDEN`; a changed dry plan
+`stats.membersResolved` to see how many calls succeeded and how many members Datum resolved.
+A missing hash above the threshold is `FORBIDDEN`. A changed dry plan
 or divergent real call is `CONFLICT`. A conflict does not roll back earlier
 vendor writes. There is no in-line elicitation; this explicit two-call flow is
 the confirmation mechanism on hosted MCP and stdio.
@@ -81,7 +80,7 @@ entering the guest. Logs and checkpoints therefore see the same projected reads
 and redacted gateway results as the model. An interrupted run can return a signed
 `continuation`; resume with identical code and unchanged gateway order, replaying
 earlier journaled calls rather than skipping them. Independent new runs can
-repeat writes. See [act's API reference](https://ocmgr.com/docs/agents/api-reference#gateway-workflows-with-act) for
+repeat writes. See [the act rules](https://ocmgr.com/docs/agents/act#gateway-workflows-with-act) for
 bounds, 30-day journal retention, erasure and the crash window between upstream
 success and journaling.
 
@@ -127,13 +126,4 @@ mismatches, host errors and oversized replies fail closed. A duplicate email
 may be refused by HubSpot; this create action has no vendor idempotency key,
 so the existing crash-between-write-and-journal caveat still applies.
 
-To add an action, add a YAML file under `packages/connectors/catalogue/actions/`
-and validate it with `ActionMapping`/`parseActionMapping`. Name an existing
-reviewed piece in `pieces/` or `sinks/`, with its exact lockfile, and an action
-present in its pinned sampled recipes. Declare a tool name, description, strict
-JSON input schema (currently bounded string properties), literal props and an
-`arguments` list mapping each argument to a JSON Pointer prop with explicit
-allowed reference fields. Mapped prop leaves must be null placeholders, and
-paths cannot overlap. Keep endpoint/method/auth controls literal. Add catalogue
-and stub-runner transport/act tests; this adds no Datum tool or connector kind.
 Sensitive custom fields are not implemented.

@@ -3,12 +3,7 @@
 
 ### The field vocabulary
 
-Everything a mapping's `from` may name, and nothing else — a pointer outside
-this list is refused at load rather than sending `undefined` to a customer's CRM
-for a fortnight. The list is `SINK_SUBJECT_FIELDS` in
-`packages/connectors/catalogue/src/sinks.ts`, which is the rendered member
-payload's own keys; a test in `test/sinks-mappings.test.ts` fails if this table
-and that list stop agreeing, in either direction.
+Use only the pointers in this table for `from`. Datum rejects a mapping that uses an unknown pointer.
 
 "Gate" says what it takes for the value to leave the instance at all. `personal
 data` means it is withheld unless the workspace has turned
@@ -58,9 +53,7 @@ an address a forum user typed is a CRM that will send mail on our word.
 After connecting, open the Snowflake source's **Settings → Destination tables**
 to change **Schema**, **Members table** or **Organisations table**. Press
 **Save table settings**. Only changed table settings are saved; the stored
-service token and account, database, warehouse and role are kept. If a legacy
-connection shares an implicit organisation-table setting, changing its members
-table keeps the organisation destination shown in the form. Verify each
+service token and account, database, warehouse and role are kept. Verify each
 destination again before sending records. Saving settings does not create a
 table or prove write permissions.
 
@@ -176,52 +169,4 @@ carry an `integrity`.
 
 ## Pinned pieces
 
-Every mapping names an exact version, and what makes a version safe to run is a
-review: the licence, the integrity digest npm must match on install, and whether
-`installPiece` will accept the package at all. The digest lives in the mapping's
-own `sink.integrity`, which is what `installPiece` and `locatePiece` check; this
-table is the same values where a person reads them, and a test keeps the two in
-step. A mapping with no digest is a mapping with no pin, and is refused rather
-than installed unpinned. HubSpot is the one row here without a `sink.integrity`
-of its own, and deliberately: it is read as well as written, and
-`pieces/hubspot.yaml` carries the pin for the single installed copy both
-directions use. Launch bundles omit their licence
-field, so each carries a reviewed MIT override pointing at the upstream
-Activepieces licence, under which `packages/pieces` are MIT and the enterprise
-exclusions cover only `packages/ee` and `server/api/src/app/ee`.
-
-| Mapping | Package | Version | Integrity | Licence |
-|---|---|---|---|---|
-| `hubspot` | `@activepieces/piece-hubspot` | `0.9.0` | `sha512-J1oU+8a2psrfbnH34c9AU6R9ZRqnHcGUaGe2HWJlxWvpVl/GJnSPmV5aaCiSf00TNad0FueR2No7KlYrp65daA==` | MIT |
-| `salesforce` | `@activepieces/piece-salesforce` | `0.7.8` | `sha512-GqBR3MH7w7v0mVEMIgYDxAYAoZNfXpTnUeZuubSIZCDuvzG0H2ZCgBQPoFcWXKM+My8u1iQuF6ysIGhrwrJHdA==` | MIT |
-| `snowflake` | `@activepieces/piece-snowflake` | `0.3.5` | `sha512-diaSpNzJB9qY5QANW8qBSdvVZHGAiIMlwQl4rgMY8i4BvS47c8a7xv80G1FGWOyaDRBrtZE6qdvWrxH36Mz/hQ==` | MIT |
-| `postgres` | `@activepieces/piece-postgres` | `0.3.1` | `sha512-7aEGFA5WP8clpBzSBmstta8qU5C5s5N0RYlw7a72pGbxmfV4ZG8siIhwY97cA3YUkCECVm5taU2ZhhenyeoNpg==` | MIT |
-| `s3` | `@activepieces/piece-amazon-s3` | `0.7.0` | `sha512-EJiPcOcAd+CkWkdJuAHuKHAGqnDxR1AZppoDzLdfDcHvCqpnkLo4MZKdPHuUlsrfHzkto48GDnqQJEs3u3kngQ==` | MIT |
-| `google-sheets` | `@activepieces/piece-google-sheets` | `0.17.0` | `sha512-E7CEFy6OeLfjcJnmcv1Cy1FWZUCv1HZ5N+Pb1nZty0MyyeJlhHY2kX9KpCkq5O6sBPa7ta6spDi5fU2fZrvU3g==` | MIT |
-
-Three of the five are the newest release of their package. Salesforce is one
-behind on purpose: 0.8.0 exists and is dependency-free, and moving onto it is a
-review of its actions and request shapes rather than an edit to a string.
-Snowflake is one behind because the sandbox refuses 0.3.6: its `open`
-dependency reads `/proc/sys/fs/binfmt_misc/WSLInterop` at load, a path outside
-the read allow-list, so `describe` fails with `ERR_ACCESS_DENIED` on Linux —
-and only on Linux, which is why a laptop run of the live pins test passed it
-and the image build did not. The image build is the gate.
-
-**Two of them carry runtime dependencies, and that is allowed.** Postgres
-brings `pg-format` (MIT), and Amazon S3 brings `openpgp`, which is LGPL-3.0-or-later and is
-therefore named in that mapping's `licence_override.dependencies` with its real
-identifier and the reason it is acceptable — a separate library that Datum's
-Apache-2.0 code may use, unmodified, used only by a `decrypt-pgp-file` action no
-mapping calls, and installed into the piece's private prefix. The licence gate walks every
-package the install puts on disk and refuses anything the allow-list does not
-cover and no mapping names; `--ignore-scripts` applies to dependencies exactly
-as it does to the piece; and the receipt's SHA-256 is over the whole installed
-tree, so the pin above (which is the piece's published archive) is not the only
-thing watching those bytes. The sandbox isolates each package.
-
-`SinkHeader.integrity` is the digest the code checks and this table is where a
-person reads it; `packages/connectors/catalogue/test/sinks-mappings.test.ts`
-fails if the two stop agreeing. The image's `preinstall` walks `sinks/` as well
-as `pieces/`, so all five packages are in the image and a self-host instance
-with no outbound npm access still has the whole write direction.
+The Datum image includes the packages for these mappings. Self-hosted instances can use them without access to npm. To check the versions installed on your instance, run `ocmgr pieces list --json`. HubSpot uses the same package for imports and exports.
