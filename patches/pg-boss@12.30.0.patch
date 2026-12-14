@@ -98,7 +98,7 @@ index fff4131..11154a4 100644
  }
  /**
   * Builds the fetch query for claiming jobs from the queue.
-@@ -1367,6 +1372,12 @@ function buildFetchParams(options) {
+@@ -1367,6 +1372,16 @@ function buildFetchParams(options) {
   */
  export function fetchNextJob(options, noSkipLocked = false) {
      const { schema, table, name, policy, limit, includeMetadata, ignoreStartAfter = false, groupConcurrency, minPriority, maxPriority } = options;
@@ -107,11 +107,15 @@ index fff4131..11154a4 100644
 +    // Read the active slot from job_i3 in this statement; its unique constraint
 +    // still arbitrates concurrent fetches.
 +    const stately = policy === QUEUE_POLICIES.stately;
-+    if (stately) options = { ...options, ignoreSingletons: undefined };
++    // A targeted single-row singleton claim already selected its live head.
++    // Do not veto the next page with a stale monitor sample. job_i2 still
++    // enforces one active row per key if a concurrent claim wins.
++    const targetedSingleton = policy === QUEUE_POLICIES.singleton && options.jobIds?.length === 1;
++    if (stately || targetedSingleton) options = { ...options, ignoreSingletons: undefined };
      const keyStrictFifo = policy === QUEUE_POLICIES.key_strict_fifo;
      const singletonFetch = limit > 1 && (policy === QUEUE_POLICIES.singleton || policy === QUEUE_POLICIES.stately);
      const hasIgnoreSingletons = options.ignoreSingletons != null && options.ignoreSingletons.length > 0;
-@@ -1467,20 +1478,29 @@ export function fetchNextJob(options, noSkipLocked = false) {
+@@ -1467,20 +1482,29 @@ export function fetchNextJob(options, noSkipLocked = false) {
                AND b.id <> j.id
            )`
              : '',
@@ -143,7 +147,7 @@ index fff4131..11154a4 100644
      // one now() and therefore ties on created_on, and those ties resolve today in random uuid order,
      // not insertion order. Without it the index satisfies the ordering outright rather than through
      // an Incremental Sort — 0.097 -> 0.031 ms and 50 -> 5 buffers at limit=1 — and ties fall back to
-@@ -1493,7 +1513,7 @@ export function fetchNextJob(options, noSkipLocked = false) {
+@@ -1493,7 +1517,7 @@ export function fetchNextJob(options, noSkipLocked = false) {
          SELECT ${selectCols}
          FROM ${schema}.${table} j
          WHERE ${whereConditions}

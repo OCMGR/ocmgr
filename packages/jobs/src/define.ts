@@ -85,6 +85,12 @@ export interface QueueConfig {
 export interface WorkConfig {
   /** ingest.inbound only: 0 = automatic share, positive = lower contended ceiling. */
   inboundMaxShare?: number;
+  /**
+   * Backfill page queues only: select the claimed page by workspace share and
+   * slot time (`backfill-fair-share.ts`). 0 = automatic share, positive = lower
+   * contended ceiling. Unset keeps pg-boss's oldest-first fetch.
+   */
+  backfillMaxShare?: number;
   /** Database-enforced concurrency across all workers for each send group. */
   groupConcurrency?: number;
   /** Workers polling this queue in this process. */

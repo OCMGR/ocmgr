@@ -337,6 +337,23 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(await deliveries()).toMatchObject([{ status: 'skipped', errorCode: 'filtered' }]);
   });
+  it('sends a connection test at once when the database clock is ahead of this one', async () => {
+    // A Docker VM or a database host a little ahead of this process (CI flake,
+    // 2026-12-14): the test must be due by the clock that decides it is due.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 200, shouldAdvanceTime: true });
+    try {
+      status = 200;
+      const row = await testDelivery();
+      const before = received.length;
+      await deliverRoutine(run, row.id, { fetch: transport });
+      expect(received).toHaveLength(before + 1);
+      expect(
+        (await run((tx) => routineAttempts(tx, { eventId: row.eventId }))).attempts[0]?.status,
+      ).toBe('success');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it.each([400, 401, 403, 404])('stops terminal %i and exposes a safe reason', async (code) => {
     status = code;
     const row = await testDelivery();

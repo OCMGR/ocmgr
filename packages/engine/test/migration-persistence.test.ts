@@ -67,8 +67,13 @@ describe.skipIf(databaseUrl() === null)('Common Room migration persistence', () 
     oldKey = process.env.OCMGR_MASTER_KEYS;
     process.env.OCMGR_MASTER_KEYS = `test:${randomBytes(32).toString('base64')}`;
     t = await freshDatabase();
+    // Run this process's clock behind the database's, as a Docker VM's or
+    // another host's can be: a new run must be steppable at once whichever
+    // clock is ahead (CI flake 2026-12-13/14, every step answered `busy`).
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 200, shouldAdvanceTime: true });
   });
   afterAll(async () => {
+    vi.useRealTimers();
     if (oldKey === undefined) delete process.env.OCMGR_MASTER_KEYS;
     else process.env.OCMGR_MASTER_KEYS = oldKey;
     await t?.close();

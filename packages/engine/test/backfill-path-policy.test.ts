@@ -238,3 +238,21 @@ it('bounds queued paths to the job workspace', async () => {
     row.config.path = original;
   }
 });
+
+it('selects backfill pages through the fair share, with an operator ceiling from the environment', () => {
+  const runtime = { connectorFor: () => connector, credentialsFor: () => ({}) };
+  vi.stubEnv('OCMGR_BACKFILL_MAX_SHARE', '');
+  try {
+    expect(backfillPageJob(runtime).work).toEqual({
+      localConcurrency: 4,
+      groupConcurrency: 4,
+      backfillMaxShare: 0,
+    });
+    vi.stubEnv('OCMGR_BACKFILL_MAX_SHARE', '2');
+    expect(backfillPageJob({ ...runtime, name: 'piece.backfill' }).work).toMatchObject({
+      backfillMaxShare: 2,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

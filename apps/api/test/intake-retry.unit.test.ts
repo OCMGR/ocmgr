@@ -21,6 +21,45 @@ function httpApp() {
   app.use('/webhooks/*', webhookIngress());
   return app;
 }
+describe('database failures outside intake', () => {
+  const lostSession = () =>
+    new Error('Failed query: rollback\nparams: ', {
+      cause: new Error('Client has encountered a connection error and is not queryable'),
+    });
+  it.each([
+    ['a lost session reported as a failed rollback', lostSession()],
+    ['an exhausted pool checkout', new Error('timeout exceeded when trying to connect')],
+    ['a reset socket', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })],
+    ['an administrator shutdown', Object.assign(new Error('terminating'), { code: '57P01' })],
+    ['a write after failover', Object.assign(new Error('read-only'), { code: '25006' })],
+    ['too many connections', Object.assign(new Error('too many'), { code: '53300' })],
+    ['a statement timeout', Object.assign(new Error('canceling'), { code: '57014' })],
+  ])('answers %s with 503 and Retry-After', async (_name, error) => {
+    const app = httpApp();
+    app.post('/v1/things', () => {
+      throw error;
+    });
+    const response = await app.request('/v1/things', { method: 'POST' });
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('5');
+    expect(await response.json()).toMatchObject({ error: { code: 'DATABASE' } });
+  });
+  it('keeps a bug a 500, and a missing migration a 503 with no retry delay', async () => {
+    const app = httpApp();
+    app.post('/v1/bug', () => {
+      throw new Error('Failed query: select 1');
+    });
+    app.post('/v1/missing', () => {
+      throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
+    });
+    const bug = await app.request('/v1/bug', { method: 'POST' });
+    expect(bug.status).toBe(500);
+    expect(bug.headers.get('retry-after')).toBeNull();
+    const missing = await app.request('/v1/missing', { method: 'POST' });
+    expect(missing.status).toBe(503);
+    expect(missing.headers.get('retry-after')).toBeNull();
+  });
+});
 describe('retrying HTTP intake', () => {
   it.each([
     ['github', '6000', 5900],

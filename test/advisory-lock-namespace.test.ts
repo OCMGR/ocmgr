@@ -158,6 +158,7 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/events/src/held.ts',
       'packages/events/src/mcp-subscriptions.ts',
       'packages/events/src/mcp-subscriptions.ts',
+      'packages/jobs/src/backfill-fair-share.ts',
       'packages/vault/src/vault.ts',
       'packages/vault/src/vault.ts',
     ]);
@@ -253,6 +254,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       '20261016',
       // Principal retirement must serialize with subscription creation.
       '20261017',
+      // Backfill slot selection and claim, per queue.
+      '20261214',
       // Shared and exclusive modes intentionally name the same vault fence.
       '20260910',
       '20260910',

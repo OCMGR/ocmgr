@@ -94,13 +94,45 @@ function idTime(id: string): number | undefined {
   return timestamp(id.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)$/, '$1-$2-$3T$4:$5:$6Z'));
 }
 
+/** Statuses barman-cloud writes while a base is still being taken. */
+const IN_PROGRESS = new Set(['EMPTY', 'STARTED', 'WAITING_FOR_WALS', 'SYNCING']);
+
+/** An attempt still in progress after this long is treated as failed. */
+export const BASE_BACKUP_STALE_MS = 2 * 60 * 60_000;
+
+export interface CatalogEntry {
+  status: string;
+  /** begin_time, or the time in the entry's ID when begin_time is absent. */
+  beginTime?: number | undefined;
+}
+
 export interface CatalogSnapshot {
   endTime?: number | undefined;
   /** The newest DONE base's start LSN; absent when that backup.info lacks one. */
   beginLsn?: bigint | undefined;
   systemId?: string | undefined;
-  newest?: { done: boolean; beginTime?: number | undefined };
+  /**
+   * Readable entries newer than the newest DONE base, newest first. When no
+   * DONE base is among the entries read, every readable entry read.
+   */
+  sinceDone: CatalogEntry[];
   partial: boolean;
+}
+
+/**
+ * Whether base backups are failing: any entry newer than the newest DONE base
+ * that ended without DONE (FAILED or another terminal status), or that has been
+ * in progress for more than two hours. postgres-flex retries a failed base
+ * within the hour, so the newest entry alone is usually a young attempt even
+ * while every base before it failed; one young attempt by itself is not a
+ * failure.
+ */
+export function baseBackupFailing(sinceDone: readonly CatalogEntry[], now: number): boolean {
+  return sinceDone.some(
+    (entry) =>
+      !IN_PROGRESS.has(entry.status) ||
+      (entry.beginTime !== undefined && now - entry.beginTime > BASE_BACKUP_STALE_MS),
+  );
 }
 
 /** The caller supplies one ten-second signal for listing, GETs and retry waits. */
@@ -118,10 +150,11 @@ export async function readBarmanCatalog(
     return path.endsWith('/') && /^\d{8}T\d{6}$/.test(id) && idTime(id) !== undefined ? [id] : [];
   });
   const result: CatalogSnapshot = {
+    sinceDone: [],
     partial: listing.partial || ids.length !== listing.prefixes.length,
   };
   const newest = [...new Set(ids)].sort().reverse().slice(0, 5);
-  for (const [index, id] of newest.entries()) {
+  for (const id of newest) {
     try {
       signal.throwIfAborted();
       const info = parseBackupInfo(
@@ -133,15 +166,15 @@ export async function readBarmanCatalog(
           request,
         ),
       );
-      if (index === 0)
-        result.newest = { done: info.status === 'DONE', beginTime: info.beginTime ?? idTime(id) };
-      if (info.status === 'DONE') {
-        result.endTime = info.endTime;
-        result.beginLsn = info.beginLsn;
-        result.systemId = info.systemId;
-        if (info.endTime === undefined) result.partial = true;
-        break;
+      if (info.status !== 'DONE') {
+        result.sinceDone.push({ status: info.status, beginTime: info.beginTime ?? idTime(id) });
+        continue;
       }
+      result.endTime = info.endTime;
+      result.beginLsn = info.beginLsn;
+      result.systemId = info.systemId;
+      if (info.endTime === undefined) result.partial = true;
+      break;
     } catch {
       result.partial = true;
       if (signal.aborted) break;

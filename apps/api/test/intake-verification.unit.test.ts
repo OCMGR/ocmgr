@@ -124,6 +124,20 @@ describe('verified intake transaction boundary', () => {
     const calls = vi.mocked(recordInbound).mock.calls;
     expect(calls[0]?.[1]).toEqual(calls[1]?.[1]);
   });
+  it('retries a commit whose lost session drizzle reports as a failed rollback', async () => {
+    // The g3 load test's 01:09 500s: COMMIT failed on a dead client, and drizzle's
+    // ROLLBACK on the same client replaced its error with this one.
+    const response = await post(
+      router(
+        new Error('Failed query: rollback\nparams: ', {
+          cause: new Error('Client has encountered a connection error and is not queryable'),
+        }),
+      ),
+    );
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ duplicate: true });
+    expect(recordInbound).toHaveBeenCalledTimes(2);
+  });
   it('does not retry a permanent commit error', async () => {
     const response = await post(
       router(Object.assign(new Error('invalid input'), { code: '22P02' })),

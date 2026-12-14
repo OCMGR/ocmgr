@@ -349,9 +349,16 @@ export async function testRoutine(tx: TenantTx, id: string, actor: Actor) {
     );
   const eventId = `test_${randomUUID()}`;
   await tx.insert(schema.routineEventReceipts).values({ destinationId: id, eventId });
-  await tx
-    .insert(deliveries)
-    .values({ id: `rd_${randomUUID()}`, destinationId: id, eventId, test: true });
+  // Due at this process's clock, which `deliverRoutine` and the sweep compare
+  // against (as `scanRoutineEvents` does for event deliveries). The column
+  // default is Postgres's clock: a few ms ahead, it left the test not yet due.
+  await tx.insert(deliveries).values({
+    id: `rd_${randomUUID()}`,
+    destinationId: id,
+    eventId,
+    test: true,
+    nextAttemptAt: new Date(),
+  });
   await audit(tx, actor, 'destination.test_sent', { destinationId: id, eventId });
   return { eventId };
 }

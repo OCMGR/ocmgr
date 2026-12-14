@@ -9,6 +9,7 @@
  * becoming a second copy of the engine's dependency graph.
  */
 
+export { BackfillMaxShare } from './backfill-fair-share.js';
 export { JobDeferredError } from './deferral.js';
 export {
   DEAD_LETTER_QUEUE,

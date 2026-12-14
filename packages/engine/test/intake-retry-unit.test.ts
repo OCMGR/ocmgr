@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { transientDatabaseError } from '../src/errors.js';
+import { classifyError, transientDatabaseError } from '../src/errors.js';
 import {
   IntakeDeadline,
   IntakeUnavailableError,
@@ -55,8 +55,54 @@ describe('intake database retries', () => {
     'Connection terminated',
     'Connection terminated unexpectedly',
     'Connection terminated due to connection timeout',
+    'Client has encountered a connection error and is not queryable',
+    'Client was closed and is not queryable',
   ])('recognises %s', (message) => {
     expect(transientDatabaseError(new Error(message))).toBe(true);
+  });
+  // drizzle answers a failed statement or COMMIT with ROLLBACK on the same dead
+  // client, and throws the ROLLBACK's failure instead (g3 load test, 01:09 and 21:19).
+  const rollbackOnDeadClient = () =>
+    new Error('Failed query: rollback\nparams: ', {
+      cause: new Error('Client has encountered a connection error and is not queryable'),
+    });
+  it('retries a commit whose lost session drizzle reports as a failed rollback', async () => {
+    const commit = vi
+      .fn()
+      .mockRejectedValueOnce(rollbackOnDeadClient())
+      .mockResolvedValue('receipt');
+    const c = clock();
+    expect(await c.retry(commit)).toBe('receipt');
+    expect(commit).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    ['a failed rollback on a dead client', rollbackOnDeadClient(), undefined],
+    ['an exhausted pool checkout', new Error('timeout exceeded when trying to connect'), undefined],
+    [
+      'a reset socket',
+      Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+      undefined,
+    ],
+    [
+      'an administrator shutdown',
+      Object.assign(new Error('terminating'), { code: '57P01' }),
+      '57P01',
+    ],
+    ['a write after failover', Object.assign(new Error('read-only'), { code: '25006' }), '25006'],
+    ['too many connections', Object.assign(new Error('too many'), { code: '53300' }), '53300'],
+    ['a statement timeout', Object.assign(new Error('canceling'), { code: '57014' }), '57014'],
+  ])('classifies %s as DATABASE with a retry delay', (_name, error, pgCode) => {
+    expect(classifyError(error)).toMatchObject({
+      kind: 'database_unreachable',
+      code: 'DATABASE',
+      details: { retryAfterSeconds: 5, ...(pgCode ? { pgCode } : {}) },
+    });
+  });
+  it('gives no retry delay to a database failure that waiting cannot fix', () => {
+    const missing = classifyError(Object.assign(new Error('relation'), { code: '42P01' }));
+    expect(missing).toMatchObject({ kind: 'migrations_missing', code: 'DATABASE' });
+    expect(missing.details).toEqual({ pgCode: '42P01' });
+    expect(classifyError(new Error('Failed query: select 1')).code).toBe('INTERNAL');
   });
   it.each(['23505', '42501', '22P02'])('does not retry permanent SQLSTATE %s', async (code) => {
     const error = Object.assign(new Error('failed'), { code });

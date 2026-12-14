@@ -502,7 +502,28 @@ describe('DDL lock retries', () => {
     },
   );
 
-  it.each(['42601', '57014', '40P01'])('does not retry SQLSTATE %s', async (code) => {
+  it.each([false, true])(
+    'retries a deadlock like a lock timeout, replaying only what Postgres aborted (online=%s)',
+    async (online) => {
+      const dir = await fixture(
+        `${online ? '-- ocmgr:no-transaction\n' : ''}SELECT 1;--> statement-breakpoint\nALTER TABLE contended ADD COLUMN note text;`,
+      );
+      const c = contendedConnection(1, '40P01');
+      try {
+        const result = await runRetries(c, dir);
+        expect(result.error).toBeUndefined();
+        expect(c.calls.filter(({ sql }) => sql.includes('ALTER TABLE contended'))).toHaveLength(2);
+        expect(c.calls.filter(({ sql }) => sql.includes('SELECT 1;'))).toHaveLength(online ? 1 : 2);
+        expect(c.calls.filter(({ sql }) => sql.startsWith('insert into drizzle.'))).toHaveLength(1);
+        expect(result.warnings).toEqual([expect.stringContaining('deadlock; retry 1/5 in 250ms')]);
+        expect(c.timeout()).toBe('17s');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['42601', '57014'])('does not retry SQLSTATE %s', async (code) => {
     const dir = await fixture('ALTER TABLE contended ADD COLUMN note text;');
     const c = contendedConnection(99, code);
     try {

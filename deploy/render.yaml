@@ -338,6 +338,9 @@ envVarGroups:
       # Core inbound: 0 = automatic workspace share; 1..8 lowers the contended cap.
       # A lone workspace retains all eight slots. Restart the core worker.
       # Optional: OCMGR_INBOUND_MAX_SHARE
+      # Backfill pages: 0 = automatic workspace share of the four per-queue
+      # slots; 1..4 lowers the contended cap. Restart the workers.
+      # Optional: OCMGR_BACKFILL_MAX_SHARE
       # Intake deadline: 6000ms by default, at most 8000ms (Slack: 2500ms).
       # Zero disables retries while retaining the default deadline.
       # Optional: OCMGR_INTAKE_DB_RETRY_MS

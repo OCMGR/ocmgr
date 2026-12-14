@@ -15,6 +15,7 @@ import {
 } from '@ocmgr/core';
 import { schema, type TenantDb } from '@ocmgr/db';
 import {
+  BackfillMaxShare,
   capDeferralsField,
   deferForUsageCap,
   defineSystemJob,
@@ -249,7 +250,19 @@ export function backfillPageJob(runtime: BackfillRuntime) {
       retryDelayMax: 300,
       expireInSeconds: 900,
     },
-    work: { localConcurrency: 4, groupConcurrency: 4 },
+    /*
+     * Four pages at once across the instance (the `backfill` send group). Which
+     * ready page takes a free slot is chosen by workspace share and slot time
+     * (`@ocmgr/jobs` backfill-fair-share), so one workspace's long pages or many
+     * connections cannot hold every slot while another's walk waits.
+     */
+    work: {
+      localConcurrency: 4,
+      groupConcurrency: 4,
+      backfillMaxShare: BackfillMaxShare.parse(
+        globalThis.process.env.OCMGR_BACKFILL_MAX_SHARE || undefined,
+      ),
+    },
     sendOptions: (p) => ({
       singletonKey: `${p.workspaceId.toLowerCase()}:${p.connectionId.toLowerCase()}`,
       group: { id: 'backfill' },

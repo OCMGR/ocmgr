@@ -13,7 +13,7 @@ import {
   TELEMETRY_TABLES,
 } from '@ocmgr/telemetry';
 import { sql } from 'drizzle-orm';
-import { type CatalogSnapshot, readBarmanCatalog } from './barman-catalog.js';
+import { baseBackupFailing, type CatalogSnapshot, readBarmanCatalog } from './barman-catalog.js';
 import type { s3Request } from './commands/backup-s3.js';
 import {
   type ArchiveSuccessBaseline,
@@ -95,7 +95,8 @@ export function createTelemetrySampler(
   const failed = new Set<string>();
   const partial = new Set<string>();
   let baseBackupSampledAt = Number.NEGATIVE_INFINITY;
-  let newestBackup: CatalogSnapshot['newest'];
+  // Entries newer than the newest DONE base, kept through failed catalog reads.
+  let sinceDone: CatalogSnapshot['sinceDone'] = [];
   const wallNow = catalog.wallNow ?? Date.now;
   const catalogUrl = env.OCMGR_BARMAN_CATALOG_URL;
   let storageSampledAt = Number.NEGATIVE_INFINITY;
@@ -161,7 +162,13 @@ export function createTelemetrySampler(
               observe('datum.db.base_backup.age', () => [
                 { value: Math.max(0, (wallNow() - endTime) / 1000) },
               ]);
-            if (snapshot.newest !== undefined) newestBackup = snapshot.newest;
+            // A partial read may see a young retry and an old DONE but miss the
+            // FAILED entry between them. Only a complete sample can clear an alarm.
+            if (
+              !snapshot.partial ||
+              (snapshot.sinceDone.length > 0 && !baseBackupFailing(sinceDone, wallNow()))
+            )
+              sinceDone = snapshot.sinceDone;
             if (!snapshot.partial && snapshot.beginLsn !== undefined && snapshot.systemId)
               refreshed = snapshot;
             if (snapshot.partial) partial.add('baseBackup');
@@ -204,15 +211,7 @@ export function createTelemetrySampler(
           bytes === undefined ? [] : [{ value: projectedReplaySeconds(bytes, replayRate) }],
         );
       }
-      gauge(
-        'datum.db.base_backup.failed',
-        newestBackup !== undefined &&
-          !newestBackup.done &&
-          newestBackup.beginTime !== undefined &&
-          wallNow() - newestBackup.beginTime > 2 * 60 * 60_000
-          ? 1
-          : 0,
-      );
+      gauge('datum.db.base_backup.failed', baseBackupFailing(sinceDone, wallNow()) ? 1 : 0);
     }
     let readable = false;
     await attempt('permission', async () => {
