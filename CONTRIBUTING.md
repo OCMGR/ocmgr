@@ -13,7 +13,7 @@ Thanks for looking. Keep it short and we will too.
 
 These areas need the most help:
 
-1. **Connectors.** Add new sources and destinations, for example Zendesk, Intercom, GitLab, or more warehouses such as Redshift and ClickHouse. Start with a catalogue mapping if a reviewed piece exists.
+1. **Connectors.** Add new sources and destinations, for example Zendesk, Intercom, GitLab, or more warehouses such as Redshift and ClickHouse. Start with a catalogue mapping if a reviewed piece exists. You can also test an existing source: the [Sources page](https://ocmgr.com/docs/sources) shows which sources are not tested yet. Most of them are platforms without a public trial, so a community that already uses one can help most. Keep credentials and member data out of issues.
 2. **Self-hosting.** We test fresh deploys on Fly.io, Render and DigitalOcean. Try other hosts, report rough edges, and improve the [self-hosting guides](https://ocmgr.com/docs/self-hosting/install).
 3. **Identity matching.** Add test cases and heuristics for merges and splits from messy real-world data. Run `pnpm test:matcher` before and after your change. Never include real people's data in a fixture.
 4. **Docs and examples.** Write agent and MCP recipes, report and routing-rule templates, and translations. For a fix to a page on [ocmgr.com/docs](https://ocmgr.com/docs), open an issue that names the page and the change.
