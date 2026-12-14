@@ -710,4 +710,119 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
     expect(sent.size).toBe(80);
     expect([...sent.values()].every((n) => n === 1)).toBe(true);
   });
+
+  it('resumes recording at its commit position, skips commits before the window and still records a late commit', async () => {
+    const ws = await seedWorkspace(t.system);
+    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+    const event = () => ({
+      topic: 'member.created' as const,
+      data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+    });
+    // Commits stamped an hour ago, before the window. Their events are left
+    // inside it, which no real write produces, so a scan that read them
+    // would record them: none may be recorded.
+    const before = await run((tx) => recordEvents(tx, Array.from({ length: 50 }, event)));
+    await t.superuser.query(
+      `update event_commits set created_at = now() - interval '1 hour' where workspace_id = $1`,
+      [ws],
+    );
+    // One commit wider than a page, so the resume point must be (seq, id).
+    const window = await run((tx) =>
+      recordEvents(tx, Array.from({ length: HELD_PAGE + 6 }, event)),
+    );
+    for (let i = 0; i < 3; i++) window.push(await run((tx) => recordEvent(tx, event())));
+    let release!: () => void;
+    let inserted!: (id: string) => void;
+    const insertedId = new Promise<string>((resolve) => {
+      inserted = resolve;
+    });
+    const commit = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const late = run(async (tx) => {
+      const recorded = await recordEvent(tx, event());
+      inserted(recorded.id);
+      await commit;
+      return recorded.id;
+    });
+    try {
+      const lateId = await insertedId;
+      const now = new Date();
+      let d: DestinationView = {
+        id: 'resume',
+        type: 'webhook',
+        topics: ['member.created'],
+        disabledAt: null,
+        createdAt: new Date(now.getTime() - 30 * 60_000).toISOString(),
+        target: 'https://example.test',
+        config: {},
+        recentFailures: 0,
+        lastAttemptStatus: null,
+      };
+      const client = {
+        destination: async () => d,
+        setDestinationFence: async () => undefined,
+        setDestinationEnabled: async (_ws: string, _id: string, enabled: boolean) => {
+          d = { ...d, disabledAt: enabled ? null : now.toISOString() };
+          return d;
+        },
+        attempts: async () => ({ attempts: [] }),
+      } as unknown as EventsClient;
+      await setDestinationHeld(
+        run,
+        client,
+        ws,
+        d.id,
+        false,
+        { type: 'system' },
+        undefined,
+        () => now,
+      );
+      const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
+      if (!hold) throw new Error('Missing test hold');
+      const recorded = async () =>
+        new Set(
+          (
+            await run((tx) =>
+              tx
+                .select({ eventId: schema.destinationHeldDeliveries.eventId })
+                .from(schema.destinationHeldDeliveries)
+                .where(eq(schema.destinationHeldDeliveries.holdId, hold.id)),
+            )
+          ).map((r) => r.eventId),
+        );
+      const position = async () =>
+        (
+          await run((tx) =>
+            tx
+              .select({
+                seq: schema.destinationHolds.recordedThroughSeq,
+                id: schema.destinationHolds.recordedThroughId,
+              })
+              .from(schema.destinationHolds)
+              .where(eq(schema.destinationHolds.id, hold.id)),
+          )
+        )[0];
+      await processHeldPage(run, client, ws, hold.id, () => now);
+      // A full page: the resume point is inside the wide commit.
+      const first = await position();
+      expect(first?.id).not.toBeNull();
+      expect((await recorded()).size).toBe(HELD_PAGE);
+      await processHeldPage(run, client, ws, hold.id, () => now);
+      // A short page has seen every visible commit.
+      expect((await position())?.id).toBeNull();
+      expect((await position())?.seq).toBeGreaterThan(first?.seq ?? 0);
+      expect(await recorded()).toEqual(new Set(window.map((e) => e.id)));
+      release();
+      await late;
+      await processHeldPage(run, client, ws, hold.id, () => now);
+      const all = await recorded();
+      expect(all.has(lateId)).toBe(true);
+      expect(all.size).toBe(window.length + 1);
+      expect(before.some((e) => all.has(e.id))).toBe(false);
+    } finally {
+      release();
+      await late;
+    }
+  });
 });

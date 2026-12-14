@@ -6,7 +6,7 @@ export default defineConfig({
   resolve: { alias: workspaceAliases() },
   test: {
     name: 'held-replay-manual',
-    include: ['packages/events/test/held-replay.bench.ts'],
+    include: ['packages/events/test/held-*.bench.ts'],
     globalSetup: ['packages/db/test/global-setup.ts'],
     maxWorkers: 1,
     testTimeout: 3_600_000,

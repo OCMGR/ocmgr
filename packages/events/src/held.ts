@@ -387,31 +387,70 @@ export function heldOriginalId(id: string): string | undefined {
   return value && z.uuid().safeParse(value[1]).success ? `${value[1]}${value[2] ?? ''}` : undefined;
 }
 
-/** Page checkpoints are receipts committed before advancing. Late commits remain discoverable. */
+/**
+ * Where a hold's first page starts. Commits are numbered under a per-workspace
+ * lock and stamped at commit, so every commit holding a window event is
+ * numbered after the last commit stamped before the window opens. Five
+ * minutes of margin absorbs a database clock step.
+ */
+const FLOOR_MARGIN = '5 minutes';
+/**
+ * Records one page of the window as receipts, in commit order, and saves the
+ * resume point with them. Late commits remain discoverable: they are numbered
+ * after the head this page read.
+ */
 async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<number> {
   return run(async (tx) => {
-    // NOT IN below is fast only as a hashed subplan, and Postgres hashes it
-    // only when the estimated receipt set fits in hash memory. At the 4 MB
-    // default that ends between 200k and 400k receipts; past it the plan
-    // rescans every receipt per candidate and a page never finishes. 64 MB
-    // keeps a multi-million-receipt hold hashed, for this transaction only.
-    await tx.execute(sql`set local work_mem = '64MB'`);
+    // Every commit numbered at or below the head is visible (0161's lock), so
+    // a commit that lands later is numbered after it: the resume point never
+    // skips a late commit, and no page rescans the window from its start.
+    const head = (
+      await tx.execute<{ head: string | null }>(
+        sql`select max(seq)::text as head from event_commits`,
+      )
+    ).rows[0]?.head;
+    if (head === null || head === undefined) return 0;
+    let floorSeq = hold.recordedThroughSeq ?? null;
+    let floorId = hold.recordedThroughId ?? null;
+    if (floorSeq === null) {
+      const before = (
+        await tx.execute<{ seq: string | null }>(sql`
+        select seq::text as seq from event_commits
+        where created_at < ${hold.since}::timestamptz - ${FLOOR_MARGIN}::interval
+        order by seq desc limit 1`)
+      ).rows[0]?.seq;
+      floorSeq = before ? Number(before) : 0;
+      floorId = null;
+    }
+    const after =
+      floorId === null
+        ? sql`c.seq > ${floorSeq}::bigint`
+        : sql`(c.seq, e.id) > (${floorSeq}::bigint, ${floorId}::uuid)`;
     const rows = (
-      await tx.execute<{ id: string; topic: string }>(sql`
-      select e.id, e.topic from outbound_events e
-      where e.created_at >= ${hold.since}
+      await tx.execute<{ id: string; topic: string; seq: string }>(sql`
+      select e.id, e.topic, c.seq::text as seq
+      from event_commits c
+      join outbound_events e on e.commit_id = c.id
+      where ${after} and c.seq <= ${head}::bigint
+        and e.created_at >= ${hold.since}
         -- A JS Date truncates the last fraction of a millisecond before enable.
         -- A superseded window may have only the synthetic cutoff from the next disable.
         and e.created_at < ${hold.enabledAt ? sql`coalesce((select enabled_at from destination_holds where id = ${hold.id}), ${hold.enabledAt}::timestamptz)` : sql`greatest(${now}::timestamptz, clock_timestamp())`}
         and ${topicPredicate(hold.topics)}
-        -- Both IDs are NOT NULL. Keep the receipt set independent of e so
-        -- Postgres can hash it once instead of rescanning the growing hold
-        -- for each candidate, even before the new receipts have statistics.
-        and e.id not in (select h.event_id from destination_held_deliveries h
-                         where h.hold_id = ${hold.id})
-      order by e.created_at, e.id limit ${HELD_PAGE}
+      order by c.seq, e.id limit ${HELD_PAGE}
     `)
     ).rows;
+    // A full page resumes after its last row; a short one has seen every
+    // commit up to the head. Saved with the receipts, in this transaction.
+    const last = rows.length === HELD_PAGE ? rows.at(-1) : undefined;
+    await tx
+      .update(holds)
+      .set(
+        last
+          ? { recordedThroughSeq: Number(last.seq), recordedThroughId: last.id }
+          : { recordedThroughSeq: Number(head), recordedThroughId: null },
+      )
+      .where(eq(holds.id, hold.id));
     const values = rows.flatMap((row) =>
       [row.topic, compat[row.topic]]
         .filter(
@@ -796,23 +835,56 @@ export async function processHeldPage(
     (await run((tx) => readUsageLimit(tx, 'polar', now())))?.state === 'capped';
   // Capped rows stay pending, so oldest-first alone would hide every
   // erasure behind the first full page until the cap lifts.
-  const pending = await run((tx) =>
-    tx
-      .select()
-      .from(deliveries)
-      .where(
-        and(
-          eq(deliveries.holdId, holdId),
-          sql`(${deliveries.state} in ('held', 'sending') or (${hold.choice !== null} and ${deliveries.state} = 'cancelled'))`,
-        ),
+  // One index range per state (pending_idx), merged here: an IN list or an
+  // OR across states would read and sort every pending receipt of the hold.
+  const pendingStates: Receipt['state'][] = [
+    'held',
+    'sending',
+    ...(hold.choice !== null ? (['cancelled'] as const) : []),
+  ];
+  const pending = await run(async (tx) => {
+    const queries = [
+      ...pendingStates.map((state) =>
+        tx
+          .select()
+          .from(deliveries)
+          .where(and(eq(deliveries.holdId, holdId), eq(deliveries.state, state)))
+          .orderBy(deliveries.createdAt, deliveries.id)
+          .limit(HELD_PAGE),
+      ),
+      // Capped rows stay pending, so oldest-first alone would hide every
+      // erasure behind the first full page until the cap lifts.
+      ...(capped
+        ? [
+            tx
+              .select()
+              .from(deliveries)
+              .where(
+                and(
+                  eq(deliveries.holdId, holdId),
+                  inArray(deliveries.state, pendingStates),
+                  eq(deliveries.topic, 'member.redacted'),
+                ),
+              )
+              .orderBy(deliveries.createdAt, deliveries.id)
+              .limit(HELD_PAGE),
+          ]
+        : []),
+    ];
+    // One connection: one statement at a time.
+    const ranges: Receipt[][] = [];
+    for (const query of queries) ranges.push(await query);
+    const unique = new Map(ranges.flat().map((r) => [r.id, r]));
+    const redacted = (r: Receipt) => (capped && r.topic === 'member.redacted' ? 0 : 1);
+    return [...unique.values()]
+      .sort(
+        (a, b) =>
+          redacted(a) - redacted(b) ||
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       )
-      .orderBy(
-        ...(capped ? [sql`(${deliveries.topic} = 'member.redacted') desc`] : []),
-        deliveries.createdAt,
-        deliveries.id,
-      )
-      .limit(HELD_PAGE),
-  );
+      .slice(0, HELD_PAGE);
+  });
   // A second disable window must also recognize attempts from earlier catch-ups.
   const aliases = pending.length
     ? await run((tx) =>
@@ -821,6 +893,15 @@ export async function processHeldPage(
           .from(deliveries)
           .where(
             and(
+              // Through this destination's holds, so the (hold, event) index
+              // answers it rather than every receipt the destination has.
+              inArray(
+                deliveries.holdId,
+                tx
+                  .select({ id: holds.id })
+                  .from(holds)
+                  .where(eq(holds.destinationId, hold.destinationId)),
+              ),
               eq(deliveries.destinationId, hold.destinationId),
               sql`${deliveries.eventId} = any(${sql.param(pending.map((r) => r.eventId))}::uuid[])`,
             ),
