@@ -15,10 +15,9 @@
  *    filtered community in. Each is behind a `Confirm` naming what lands over
  *    there, on the Merges screen's argument: a button beside the others is one
  *    somebody presses by muscle memory.
- * 3. **Skipped is not failed.** A skipped delivery is the vendor refusing in a
- *    way another attempt cannot fix, and it is the number to read when somebody
- *    says the CRM is stale — so the count and the vendor's reason are on the
- *    row, rather than behind a click.
+ * 3. **Keep skipped deliveries in history.** A later write can restore the
+ *    sink's health without repairing a particular record. Keep that record's
+ *    reason and delivery ID available for recovery.
  */
 import { AnalyticsSinkConfig } from '@ocmgr/connector-catalogue/browser';
 import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
@@ -673,11 +672,24 @@ function useSinkSummary(sink: Sink) {
   const stopped = stoppedConnection(connection);
   const deliveries = useSinkDeliveries(sink.id);
   const wrote = useSinkDeliveries(sink.id, 'sent');
-  const refused = useSinkDeliveries(sink.id, 'skipped');
+  const sent = wrote.data?.deliveries[0];
+  // The stats cover every successful write, including an older job retried
+  // after newer jobs. The individual delivery can refresh before the stats.
+  const latest = sink.deliveryStats?.lastDeliveredAt;
+  const lastSentAt =
+    latest && (!sent?.sentAt || Date.parse(latest) > Date.parse(sent.sentAt))
+      ? latest
+      : sent?.sentAt;
+  // With since, the API orders by update time so a late refusal is visible
+  // even if that delivery was queued much earlier. History stays unfiltered.
+  const refused = useSinkDeliveries(sink.id, 'skipped', 1, lastSentAt);
   const attempted = (deliveries.data?.total ?? 0) > 0;
-  const skipped = refused.data?.deliveries ?? [];
-  const skippedCount = refused.data?.total ?? 0;
-  const sent = wrote.data?.deliveries ?? [];
+  const skipped = refused.data?.deliveries[0];
+  const skippedAt = skipped?.updatedAt ?? skipped?.createdAt;
+  const skippedCount =
+    skippedAt && lastSentAt && Date.parse(skippedAt) < Date.parse(lastSentAt)
+      ? 0
+      : (refused.data?.total ?? 0);
   const verified = sink.verifiedAt != null;
   const failing = skippedCount > 0 || sink.lastError !== undefined || stopped;
 
@@ -696,10 +708,10 @@ function useSinkSummary(sink: Sink) {
    * suggesting a company called "Acme 14 Sep 2026".
    */
   const lastWrote =
-    sent[0]?.sentAt !== undefined
+    lastSentAt !== undefined
       ? `Last wrote ${
-          sent[0].organisationName === undefined ? '' : `${sent[0].organisationName} `
-        }on ${dayMonthYear(sent[0].sentAt)}`
+          sent?.sentAt === lastSentAt && sent.organisationName ? `${sent.organisationName} ` : ''
+        }on ${dayMonthYear(lastSentAt)}`
       : undefined;
   const last =
     skippedCount > 0
@@ -707,7 +719,7 @@ function useSinkSummary(sink: Sink) {
       : (lastWrote ??
         (wrote.data !== undefined && attempted ? 'Nothing written yet' : 'Never sent'));
 
-  const reason = skipped[0]?.lastError;
+  const reason = skippedCount > 0 ? skipped?.lastError : undefined;
   const failure = sink.lastError !== reason ? sink.lastError : undefined;
   /*
    * The vendor's own words, on the row: "why is the warehouse empty?" is
@@ -1061,6 +1073,8 @@ function SkippedDeliveries({ sinkId }: { sinkId: string }) {
         {skipped.deliveries.map((delivery) => (
           <li key={delivery.id} className="border-b border-rule pb-2 text-fine">
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 font-mono break-all">
+              <dt className="font-sans text-muted">Skipped</dt>
+              <dd>{dayMonthYear(delivery.updatedAt ?? delivery.createdAt)}</dd>
               <dt className="font-sans text-muted">Delivery</dt>
               <dd>{delivery.id}</dd>
               {delivery.memberId && (

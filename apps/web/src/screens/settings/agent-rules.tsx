@@ -175,6 +175,10 @@ function RoutineRule({
   });
   const instructions = d.config.instructions?.trim().split(/\r?\n/, 1)[0];
   const lastDelivered = d.deliveryStats?.lastDeliveredAt ?? d.lastDeliveredAt;
+  // The rolling count in the expanded history includes recovered failures.
+  const needsAttention =
+    d.disabledAt === null &&
+    (!!d.failureReason || d.lastAttemptStatus === 'failed' || d.recentFailures > 0);
   const filters = Object.entries(d.filters ?? {});
   return (
     <AgentRuleRow
@@ -183,14 +187,8 @@ function RoutineRule({
       agent="Claude"
       logo={claudeLogo}
       kind="Workspace routine"
-      status={
-        d.disabledAt !== null
-          ? 'Disabled'
-          : d.failureReason || (d.deliveryStats?.counts.failed ?? d.recentFailures) > 0
-            ? 'Needs attention'
-            : 'Enabled'
-      }
-      attention={!!d.failureReason || (d.deliveryStats?.counts.failed ?? d.recentFailures) > 0}
+      status={d.disabledAt !== null ? 'Disabled' : needsAttention ? 'Needs attention' : 'Enabled'}
+      attention={needsAttention}
       lastDelivered={lastDelivered}
       open={editing}
       locked={editing || toggle.isPending}

@@ -286,7 +286,7 @@ it('does not claim failed reads are an empty group', async () => {
   expect(screen.queryByText(/No agent rules yet/)).toBeNull();
 });
 
-it('keeps wildcard filters and the delivery window in expanded details', async () => {
+it('keeps historical failures in expanded details after a routine recovers', async () => {
   server.use(
     http.get('/v1/destinations', () =>
       HttpResponse.json({
@@ -295,6 +295,8 @@ it('keeps wildcard filters and the delivery window in expanded details', async (
           {
             ...routine,
             topics: ['*'],
+            recentFailures: 0,
+            lastAttemptStatus: 'success',
             deliveryStats: {
               windowDays: 7,
               lastDeliveredAt: routine.lastDeliveredAt,
@@ -312,6 +314,8 @@ it('keeps wildcard filters and the delivery window in expanded details', async (
   for (const label of screen.getAllByText('All events')) expect(label).toBeVisible();
   expect(await screen.findByText(`${trigger}: Source: GitHub · Tag: Helpful`)).toBeVisible();
   expect(screen.getByText(/3 failures in the last 7 days/)).toBeVisible();
+  expect(screen.getByText('Enabled')).toBeVisible();
+  expect(screen.queryByText('Needs attention')).toBeNull();
 });
 
 it('keeps deep links on the agent tab and Show all there too', async () => {

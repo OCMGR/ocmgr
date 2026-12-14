@@ -137,6 +137,34 @@ it('can turn a paused rule off, but cannot enable a blocked draft', async () => 
   await view.queryClient.invalidateQueries({ queryKey: ['routing-rules'] });
   await waitFor(() => expect(screen.getByRole('switch', { name: rule.name })).toBeDisabled());
 });
+it('keeps Slack skip history without offering to rejoin after a newer post', async () => {
+  serve({
+    lastFailure: {
+      at: new Date(Date.parse(checkedAt) - 60_000).toISOString(),
+      reason: 'not_in_channel',
+    },
+  });
+  mountAt('/settings?section=routing');
+  expect(await screen.findByText('2 skipped')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Let the app join/ })).toBeNull();
+  expect(screen.getByText('Paused: needs Slack permission')).toBeVisible();
+});
+it('offers help for the latest Slack failure even when the window has more old join errors', async () => {
+  serve({
+    lastFailure: {
+      at: new Date(Date.parse(checkedAt) + 60_000).toISOString(),
+      reason: 'is_archived',
+    },
+    deliveryStats: {
+      ...stats,
+      counts: { ...stats.counts, skipped: 3 },
+      byReason: [...stats.byReason, { status: 'skipped', reason: 'is_archived', count: 1 }],
+    },
+  });
+  mountAt('/settings?section=routing');
+  expect(await screen.findByText('skipped: is_archived (1)')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Let the app join/ })).toBeNull();
+});
 it('joins a public channel and tests only after confirmation', async () => {
   const { user } = mountAt('/settings?section=routing');
   await user.click(await screen.findByRole('button', { name: 'Let the app join #support →' }));

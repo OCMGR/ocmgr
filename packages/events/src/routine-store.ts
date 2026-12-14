@@ -50,13 +50,25 @@ export async function routineRow(
 }
 export async function routineDestination(tx: TenantTx, id: string): Promise<DestinationView> {
   const row = await routineRow(tx, id);
+  // A retried delivery can predate the failures it recovered from. Follow
+  // attempt order, excluding queued, filtered and still in-flight work.
   const recent = await tx
-    .select()
+    .select({ status: deliveries.status, errorCode: deliveries.errorCode })
     .from(deliveries)
-    .where(eq(deliveries.destinationId, id))
-    .orderBy(desc(deliveries.createdAt))
+    .where(
+      and(
+        eq(deliveries.destinationId, id),
+        sql`${deliveries.attempts} > 0 and (${deliveries.status} in ('success', 'failed')
+          or (${deliveries.status} = 'pending' and ${deliveries.errorCode} is not null))`,
+      ),
+    )
+    .orderBy(
+      desc(sql`coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt})`),
+      desc(deliveries.id),
+    )
     .limit(20);
-  const last = recent.find((d) => d.attempts > 0 && d.status !== 'skipped');
+  const last = recent[0];
+  const firstSuccess = recent.findIndex((d) => d.status === 'success');
   const [success] = await tx
     .select({ time: deliveries.finishedAt })
     .from(deliveries)
@@ -73,9 +85,7 @@ export async function routineDestination(tx: TenantTx, id: string): Promise<Dest
     createdAt: row.createdAt.toISOString(),
     target: row.url,
     config: { url: row.url, instructions: row.instructions },
-    recentFailures: recent.filter(
-      (d) => d.status === 'failed' || (d.status === 'pending' && d.errorCode),
-    ).length,
+    recentFailures: firstSuccess === -1 ? recent.length : firstSuccess,
     lastAttemptStatus: last ? (last.status === 'success' ? 'success' : 'failed') : null,
     lastDeliveredAt: success?.time?.toISOString() ?? null,
     failureReason:
