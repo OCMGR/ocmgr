@@ -206,14 +206,32 @@ const TRANSIENT_SQLSTATES = new Set([
   '57P03',
   '25006',
 ]);
-/** node-postgres reports these with no SQLSTATE: a pool or connection that gave out. */
+/**
+ * node-postgres reports these with no SQLSTATE: a pool or connection that gave out.
+ *
+ * The two "not queryable" ones are what most lost sessions actually surface as.
+ * When the server ends a session mid-transaction (57P01 during a failover, a
+ * reset socket under load), drizzle's `transaction()` answers the failed
+ * statement or COMMIT with a ROLLBACK on the same dead client, and that
+ * ROLLBACK's error replaces the original: `Failed query: rollback`, caused by
+ * "Client has encountered a connection error and is not queryable". Unrecognised,
+ * it skipped the intake retry and rendered as a 500 INTERNAL.
+ */
 const TRANSIENT_CONNECTION_MESSAGES = [
   'timeout exceeded when trying to connect',
   'Connection terminated due to connection timeout',
   'Connection terminated unexpectedly',
   'Connection terminated',
   'Query read timeout',
+  'Client has encountered a connection error and is not queryable',
+  'Client was closed and is not queryable',
 ];
+/**
+ * How long a caller should wait before retrying after a transient database
+ * failure (`Retry-After` over HTTP). Shared by intake's exhausted retries and
+ * every other request that met a failover, a lost session or an overloaded pool.
+ */
+export const DATABASE_RETRY_AFTER_SECONDS = 5;
 /** Whether `err`, or anything it wraps, is a database error worth retrying as it stands. */
 export function transientDatabaseError(err: unknown): boolean {
   const code = pgError(err)?.code;
@@ -355,7 +373,7 @@ export class ManualConnectionError extends Error {
 
 export class IntakeUnavailableError extends Error {
   readonly code = 'DATABASE';
-  readonly retryAfterSeconds = 5;
+  readonly retryAfterSeconds = DATABASE_RETRY_AFTER_SECONDS;
   constructor() {
     super('Intake database is temporarily unavailable. Retry this delivery.');
     this.name = 'IntakeUnavailableError';
@@ -1059,16 +1077,26 @@ export function classifyError(err: unknown): ClassifiedError {
     return { kind: 'unique_violation', code: 'CONFLICT', message: what, details: conflict };
   }
   const code = pgError(err)?.code;
+  // A failover, a lost session, a full pool or an overloaded server: retrying
+  // later can succeed, so the caller is told when (503 with Retry-After) rather
+  // than handed a 500 that reads as a bug. node-postgres reports most of these
+  // without a SQLSTATE, so they are recognised by their own words too.
+  const transient = transientDatabaseError(err);
   if (
     code !== undefined ||
+    transient ||
     /ECONNREFUSED|ENOTFOUND|password authentication|does not exist/.test(message)
   ) {
-    const missing = code === '42P01' || /does not exist/.test(message);
+    const missing = code === '42P01' || (!transient && /does not exist/.test(message));
+    const details = {
+      ...(code !== undefined ? { pgCode: code } : {}),
+      ...(transient ? { retryAfterSeconds: DATABASE_RETRY_AFTER_SECONDS } : {}),
+    };
     return {
       kind: missing ? 'migrations_missing' : 'database_unreachable',
       code: 'DATABASE',
       message,
-      ...(code !== undefined ? { details: { pgCode: code } } : {}),
+      ...(Object.keys(details).length > 0 ? { details } : {}),
     };
   }
   return { kind: 'internal', code: 'INTERNAL', message };

@@ -60,6 +60,32 @@ describe('tool failure disclosure', () => {
     expect(JSON.stringify(result)).not.toContain('hunter2');
   });
 
+  it.each([
+    [
+      'a lost session drizzle reports as a failed rollback',
+      new Error(SECRET, {
+        cause: new Error('Client has encountered a connection error and is not queryable'),
+      }),
+    ],
+    ['an administrator shutdown', Object.assign(new Error(SECRET), { code: '57P01' })],
+    ['a write after failover', Object.assign(new Error(SECRET), { code: '25006' })],
+  ])('tells a remote caller when to retry %s, and nothing else', (_name, failure) => {
+    const result = publicError(failure);
+    expect(result).toEqual({
+      kind: 'database_unreachable',
+      code: 'DATABASE',
+      message: 'The database request failed. Retry shortly or contact the instance operator.',
+      details: { retryAfterSeconds: 5 },
+    });
+    expect(JSON.stringify(result)).not.toContain('hunter2');
+  });
+
+  it('gives no retry delay to a database failure waiting cannot fix', () => {
+    expect(publicError(Object.assign(new Error(SECRET), { code: '42P01' }))).not.toHaveProperty(
+      'details',
+    );
+  });
+
   it('keeps a refusal OCMGR wrote on every surface', async () => {
     expect(publicError(new RequestRefusedError('CONFIG', 'Set OCMGR_PUBLIC_URL first.'))).toEqual({
       kind: 'invalid_input',

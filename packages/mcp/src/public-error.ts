@@ -103,12 +103,18 @@ function classifyPublicError(error: unknown): ClassifiedError {
         : {}),
     };
   }
-  if (classified.code === 'DATABASE')
+  if (classified.code === 'DATABASE') {
+    // Only the wait survives: it is ours, a number, and what tells an HTTP
+    // client how long to back off (`Retry-After`). The SQLSTATE stays local.
+    const retryAfterSeconds = (classified.details as { retryAfterSeconds?: unknown } | undefined)
+      ?.retryAfterSeconds;
     return {
       kind: classified.kind,
       code: 'DATABASE',
       message: 'The database request failed. Retry shortly or contact the instance operator.',
+      ...(typeof retryAfterSeconds === 'number' ? { details: { retryAfterSeconds } } : {}),
     };
+  }
   if (classified.code === 'INTERNAL')
     return {
       kind: 'internal',
