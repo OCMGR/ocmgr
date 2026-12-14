@@ -38,9 +38,10 @@
  * own same-origin POST as `Origin: null` (Fetch, "append a request `Origin`
  * header"); `Sec-Fetch-Site` is Fetch Metadata and not universal.
  *
- * The SPA sends `no-referrer` and is unaffected: that rule applies only to a
- * request whose mode is not `cors`, and its writes use `fetch`, whose mode is.
- * A form POST's mode is `navigate`, so this page and the "create the app" pages
+ * The SPA sends `no-referrer` too. That rule applies only to a request whose
+ * mode is not `cors`, and the SPA's fetches are `same-origin`, so each one sets
+ * `referrerPolicy: 'same-origin'` itself (`workspaceFetch`, `call` in
+ * apps/web/src/api). A form POST's mode is `navigate`, so this page and the "create the app" pages
  * under `/connect` need a policy that preserves their origin.
  *
  * Three things answer it, in order of how little they assume:

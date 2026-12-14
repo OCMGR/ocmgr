@@ -149,6 +149,13 @@ export async function workspaceFetch(request: Request): Promise<Response> {
     new Request(request, {
       headers,
       mode: 'same-origin',
+      // The SPA is served with Referrer-Policy: no-referrer, which makes a
+      // non-cors POST carry Origin: null (Fetch, "append a request `Origin`
+      // header"). Better Auth then rebuilds the origin from the request URL,
+      // which is http behind a TLS-terminating proxy, and refuses every
+      // cookie-bearing auth write. A same-origin policy sends the real Origin
+      // and still gives no other origin a referrer.
+      referrerPolicy: 'same-origin',
       // A policy change during a challenge can redirect to the local SSO page.
       redirect:
         request.redirect === 'follow' && /^\/auth\/(two-factor|passkey)\//.test(url.pathname)

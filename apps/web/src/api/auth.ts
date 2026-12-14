@@ -96,6 +96,8 @@ export async function call<T>(path: string, body?: unknown): Promise<T> {
   ].includes(path);
   const request = new Request(new URL(`auth${path}`, BASE_URL), {
     mode: 'same-origin',
+    // See workspaceFetch: without it the page's no-referrer policy sends Origin: null.
+    referrerPolicy: 'same-origin',
     redirect: challenge ? 'follow' : 'error',
     cache: 'no-store',
     method: body === undefined ? 'GET' : 'POST',
