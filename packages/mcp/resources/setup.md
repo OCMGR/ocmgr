@@ -38,8 +38,13 @@ Idempotent. If a later command reports `DATABASE` with the hint "Run
 ## 2. Create a workspace
 
 ```sh
-ocmgr workspace create --name "My community" --json   # prints {"id": "..."}
-export OCMGR_WORKSPACE=<id>
+ocmgr workspace create --name "My community" --json
+```
+
+Replace `your-workspace-id` with the returned `id`. Set the default workspace for this shell.
+
+```sh
+export OCMGR_WORKSPACE=your-workspace-id
 ```
 
 A workspace is the tenancy boundary: every table carries its id and RLS
@@ -191,8 +196,6 @@ Check it without a client:
 npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/list
 ```
 
-[The MCP smoke test](https://github.com/OCMGR/ocmgr/blob/main/docs/mcp-smoke.md) has the full per-tool checklist.
-
 ## Where things are
 
 - `AGENTS.md` — the ground rules, the CLI reference and the error contract.
@@ -212,12 +215,7 @@ See [pieces setup](https://ocmgr.com/docs/sources/pieces).
 
 ## What `doctor` checks
 
-Every check `ocmgr doctor` reports carries a `docs_url` pointing at one of
-these headings, so the hint has somewhere to send you. All of them run even
-after one fails — the report is the whole picture, not the first thing that
-broke. They are grouped below by what they are about rather than by the order
-`doctor` happens to run them in, which is an implementation detail and has
-changed twice.
+`ocmgr doctor` runs all checks even if one fails. Each result includes a `docs_url` link to the relevant section below.
 
 A check is `ok`, `failed`, or `skipped`. **A skip is not a failure**: a
 workspace that imports Slack exports and nothing else has no tokens to probe,
@@ -257,10 +255,7 @@ transitions, including failures that recur after recovery.
 
 ### environment
 
-`OCMGR_*` and the credential variables, validated against the Zod schema in
-`packages/cli/src/doctor/env.ts` — which is the only complete list of what the
-code reads. A value that is set but malformed is named with what was wrong with
-it; the values themselves are never printed.
+`ocmgr doctor` checks the `OCMGR_*` settings and credential variables. It names invalid settings and explains what to fix without printing their values.
 
 Fix: `ocmgr doctor --init --out deploy/.env` writes a file with every
 variable and a comment for each, and never overwrites one you have set.
@@ -271,15 +266,7 @@ more than one workspace allows private egress, even without `OUTPOST_URL`.
 
 ### judgment-fake
 
-`env` also fails when `OCMGR_JUDGMENT_FAKE=1` is set and `OCMGR_PUBLIC_URL`
-names a host other than `localhost`, `127.0.0.0/8` or `::1`. The flag lets
-`ocmgr judgment eval --provider fake` use a deterministic stand-in for a
-judgment provider. It is for calibrating on a development machine,
-and on an instance people can reach it lets an admin have that stand-in answer
-questions about real members.
-
-Fix: remove `OCMGR_JUDGMENT_FAKE` from the instance's `.env` and restart, then
-check that `ocmgr doctor --json` reports `env` as `ok`.
+The `env` check fails if you set `OCMGR_JUDGMENT_FAKE=1` on an instance whose public URL points outside the loopback network. Remove `OCMGR_JUDGMENT_FAKE` from `.env`. Restart the instance. Check that `ocmgr doctor --json` reports `env` as `ok`.
 
 ### postgres
 
@@ -317,10 +304,7 @@ product advisory.
 
 ### row-level-security
 
-Every tenant table in `public` forces RLS and carries a `tenant_isolation`
-policy — the same catalog lint `packages/db/test/migrations.test.ts` runs. A
-table added by hand, or a policy dropped during an incident, is invisible until
-somebody reads another workspace's rows.
+The check confirms that each tenant table in `public` enforces row-level security and has a `tenant_isolation` policy.
 
 The seven `auth_*` tables are excluded, by name, and the count in the check's
 detail line says how many. They are the tables that *decide* which workspace a
@@ -409,8 +393,7 @@ ocmgr backup --json              # writes <dir>/ocmgr-<stamp>-<run-id>.dump.age
 Each run writes a `.manifest.json` beside the dump. When the manifest is present,
 `restore` and `restore-test` verify the file's byte length and SHA-256 before
 restoring it. The manifest also records the migration count and public table row
-counts for comparison with the restored database. Both commands accept older
-archive names without a run ID.
+counts for comparison with the restored database.
 
 None of it is a command anybody has to remember to run. The worker schedules
 `system.backup` at 03:00 and `system.backup_decisions` at :17 past the hour, and
@@ -423,8 +406,7 @@ runbook, including the role a dump reads with.
 
 ### backup-role
 
-Which role reads past row-level security to take the dump (migration 0042). A backup has to read every tenant's rows; this check is about what
-else holds that power for the other twenty-three hours of the day.
+This check identifies which role can bypass row-level security to read all workspaces during a backup.
 
 - **ok** when `ocmgr_backup` is there and privileged, inherits `pg_read_all_data`, and this connection
   may `SET ROLE` to it. That role cannot log in, so there is no credential to
@@ -459,6 +441,8 @@ situation the encryption exists to prevent.
 
 ### outbound-events
 
+Datum includes Outpost for outbound delivery. The [events profile](https://ocmgr.com/docs/self-hosting/profiles#event-delivery) runs it on your server.
+
 `OUTPOST_URL` and `OUTPOST_API_KEY` — the two variables of the `events` profile
 that this process reads for itself, alongside `OUTPOST_POSTGRES_PASSWORD`, which
 `ocmgr migrate` reads to put a password on the role Outpost logs in as. **Skipped when `OUTPOST_URL` is unset**, which is most installs and
@@ -468,12 +452,9 @@ optional half.
 
 When it is set, the check asks five questions from where `doctor` is standing:
 
-- **What is Outpost connecting to the database as?** `ocmgr_outpost`,
-  whose entire privilege is USAGE and CREATE on the `outpost` schema (migration
-  0039) — not the superuser, which is what it used to be and which meant a
-  third-party container held BYPASSRLS over every tenant's rows. The check fails
-  on a role that does not exist, on one that can bypass RLS, and on one still
-  NOLOGIN because `OUTPOST_POSTGRES_PASSWORD` was never set.
+- **Which role connects Outpost to the database?** `ocmgr_outpost` needs only USAGE and CREATE on the `outpost` schema.
+  The check fails if the role is missing, can bypass RLS or cannot log in.
+  Set `OUTPOST_POSTGRES_PASSWORD` to enable login.
 
 - **Is Outpost there?** `OUTPOST_URL` is the service origin
   (`http://outpost:3333` inside the compose network) and OCMGR appends
@@ -578,22 +559,12 @@ no good at all once somebody who cannot read the logs needs to sign in. It does
 not log in to your mail server; `doctor` runs when things are broken, and a
 check that opens a connection to somebody else's SMTP is a check that hangs.
 
-**`cookie_security`** — the scheme in `OCMGR_PUBLIC_URL` against the
-cookie flag it implies. `packages/auth` derives `Secure` from that URL, so the
-two cannot disagree; what this checks is that the URL is the one people
-actually type. Both wrong answers are silent: on https with a non-`Secure`
-cookie the session travels in clear over any redirect to http, and on plain
-http with a `Secure` cookie sign-in appears to work while the browser drops the
-cookie, landing the person back on the sign-in page with nothing in any log.
-`localhost` and `127.0.0.1` over http pass, because that is what a browser
-wants there.
+**`cookie_security`** checks the scheme in `OCMGR_PUBLIC_URL`. Use the URL people enter in their browser. An HTTPS URL sets the `Secure` flag on session cookies. If people visit the site over HTTP, their browser can drop that cookie and return them to sign-in. An HTTP URL can expose the session over an unencrypted connection. Use HTTPS in production. Local HTTP addresses such as `localhost` and `127.0.0.1` pass this check.
 
 **`auth_role`** — `ocmgr_auth` exists, can reach every `auth_*` table, and
 can reach nothing else. That grant is what stands in for the row-level security
 those tables cannot have, so a grant beyond them is the finding: it would mean a
-bug in the sign-in path could read the graph. The list grew with the
-authorization server: the seven sign-in tables, plus the eight the
-OAuth provider and the JWT plugin own.
+bug in the sign-in path could read the graph.
 
 ### agent-auth
 

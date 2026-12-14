@@ -46,7 +46,7 @@ export const DOC_RESOURCES: DocResource[] = [
     description:
       'Every capability with its MCP tool, CLI command and (from Phase 2) REST route, plus the error contract and what each surface will and will not return.',
     file: 'api.md',
-    publishedUrl: 'https://ocmgr.com/docs/agents/api-behaviour',
+    publishedUrl: 'https://ocmgr.com/docs/reference',
   },
 ];
 

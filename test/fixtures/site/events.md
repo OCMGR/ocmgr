@@ -7,8 +7,8 @@ choose topics. Each topic has a description and a sample. The screen also shows
 whether this workspace permits personal data in event bodies.
 
 Only an owner or an `admin` credential can create, update, archive, enable,
-disable, retry or rotate a destination. Reads require `read`. Destination
-credentials go directly to the delivery service and are never stored by OCMGR.
+disable, retry or rotate a destination. Reads require `read`. The delivery service included with Datum stores destination credentials.
+The main app keeps no separate copy.
 
 Delivery may be unavailable under the operator’s network policy. Events remain
 recorded and can be read through the API or CLI. Operators should follow the
@@ -49,20 +49,7 @@ The pending aggregate uses `outbound_publications_pending_idx`; retained history
 `outbound_publications_unpublished_idx`. Both are tenant-filtered partial-index reads,
 with no payload projection or scan of the published log.
 
-Publication state is authoritative in `outbound_publications`; `outbound_events`
-retains the event body. An insert trigger initializes state. For one release,
-legacy publishers' state updates are forwarded into the new table; current
-publishers write only the new table. Legacy body-change triggers and columns stay
-until the later contract release. Erasure and publishers retain body-before-state
-locking. Release A’s paced background job copies historical markers in 1,000-row
-transactions without overwriting rows initialized or changed by either generation.
-A completeness check must pass before the four obsolete partial indexes are
-dropped concurrently. See [the operator cutover notes](#publication-cutover).
-
-The new table uses fillfactor 70 from its first insert. Normal claim, attempt and
-completion updates change index keys or predicates and cannot be HOT. Reserved
-page space may reduce new-page updates; error/body-marker-only updates can be HOT.
-The narrow-table WAL benefit of fillfactor still needs the benchmark.
+Datum stores publication state in `outbound_publications` and event bodies in `outbound_events`.
 
 ## Add a webhook
 
@@ -131,13 +118,7 @@ on again, or restarting, keeps that first timestamp.
 The boundary is compared with when an event was **recorded**, not with its
 `occurredAt`. An `activity.created` recorded today by a connection added today
 carries the activity's own date, which may be years old; it is still news and is
-delivered. Two cases start the boundary earlier than the probe:
-
-- A workspace created after delivery was switched on starts at its own creation,
-  so nothing it records before the next sweep is mistaken for history.
-- A workspace that had already published events before this boundary existed (an
-  install upgrading while it delivers) starts at its own creation too: what is
-  pending there is its in-flight tail and its retries, and they continue.
+delivered. For a workspace created after delivery starts, the boundary is the workspace creation time.
 
 Pending events recorded before the boundary are retained as **`unpublished`**,
 with the reason `recorded before delivery was switched on`. They do not count as
@@ -230,7 +211,7 @@ unavailable or truncated, statistics are null; if only the latest-success
 lookup is unavailable, its timestamp is null and counts remain available.
 Destination mutations invalidate the tenant's cached statistics. The cheap
 20-attempt health read and its existing error behaviour are unchanged.
-See [delivery statistics](https://ocmgr.com/docs/agents/api-behaviour#delivery-statistics-and-readiness).
+See [delivery statistics](https://ocmgr.com/docs/events/destinations#delivery-statistics-and-readiness).
 
 Publication to the delivery service is limited to nine automatic attempts
 (one initial call and eight retries), including attempts interrupted by a worker
@@ -310,7 +291,6 @@ is not supported by that API. For the same reason `events retry` (MCP
 `CONFLICT`: the service would redeliver the body it kept from before the
 erasure. This also applies when erasure changes part of a published body, including a one-person organisation’s name or a shared thread reference on someone else’s activity. The native ID and its Common Room delivery ID share the retry decision. An event cleaned before its first publication attempt can still be published and retried with its cleaned body. If erasure changes it after the attempt is recorded, OCMGR conservatively refuses a later manual retry even when the final handoff used the cleaned body. Each dialect reads the current body after delivery-service setup, immediately before publishing. Agent event deliveries check subscription access at that point, including when replay needs a separate request to retry a retained pointer. A manual retry rechecks the local event after the delivery service confirms the destination and event, immediately before Datum sends the retry request. Archiving a destination preserves its history.
 
-Publications first attempted before migration 0277 lack a record of subsequent body changes. In a workspace with an erasure, Datum refuses manual retries of those older organisation events whose identifying fields are absent and activity events whose references match the erasure writer’s surrogate or canonical URL formats. Some events originally had those forms. Read the local event log for the current snapshot and reconcile any earlier copy with the recipient.
 See the operator section for the configured retention mechanism.
 
 That refusal covers only the retries OCMGR itself sends. The delivery service
@@ -325,67 +305,299 @@ it must apply the erasure it was sent to whatever arrives later, not only to
 what it held at the time. Disable a destination (`ocmgr events destination
 disable <id>`) to stop the service's own retries to it.
 
-## Which write paths emit
+## When Datum sends events
 
-All ordinary ingest routes converge on the same transactional recorder.
-Re-reading an existing activity does not announce it again. No payload or
-personal-data gate changes are part of destination management.
-
-| Path | Event path | Silent cases |
-|---|---|---|
-| Ingest | `ingest.ts` &rarr; `recordEvents` &rarr; member, identity and activity created | Existing dedupe keys |
-| Backfill and CSV | `backfill.ts` &rarr; `ingest` | Existing dedupe keys |
-| Inbound and replay | `inbound.ts` &rarr; `ingest` | Duplicate or erased deliveries |
-| Pieces poll | `piece-jobs.ts` &rarr; `ingest` | Existing dedupe keys |
-| Profile recompute | `profiles.ts` &rarr; `recordMembersUpdated` | Unchanged attributes |
-| Merge and split | `review-decide.ts` / `unmerge.ts` &rarr; member hooks | No-op link changes |
-| Erasure | `redact.ts` &rarr; `recordMemberRedacted` | Already erased |
-| Tags, explicit segments and custom fields | `labels.ts` / `segments.ts` &rarr; shared membership event helpers | An idempotent re-tag |
-| Segment membership | `segment-membership.ts` &rarr; `recordEvents` | No membership transition |
-| Organisations | `organisations.ts` &rarr; `recordOrganisationEvents` | Unchanged rebuilds; historical refreshes |
-| Presence | `presence.ts` | Presence is not contribution activity |
-| Historical migration | `migration/apply.ts` with `historical: true` | Historical import is silent; native cutover resumes normal events |
-
-### The modules that write the rows
-
-The table above is how the paths read; the list below is what the code does,
-and `test/event-write-paths.test.ts` checks it by **discovering** every module
-that inserts a row this catalogue promises an event about — an activity, a
-member, an identity, a tag, a segment membership, an organisation — rather than
-by trusting a list somebody typed. A new module that writes one of those rows
-and announces nothing fails that test until it either records the event or is
-classified here with a reason.
-
-| Module | Announces |
+| Action | When to expect an event |
 |---|---|
-| `packages/engine/src/fragments.ts` | `identity.created` when a provenance carrier is created directly on an existing member; corrections do not create or merge people. |
-| `packages/engine/src/manual-activity.ts` | `identity.created` once when a manual actor is created on the existing member. No phantom member or merge event; ingest announces `activity.created`. |
-| `packages/engine/src/ingest.ts` | `member.created`, `identity.created`, `activity.created` |
-| `packages/engine/src/labels.ts` | `member.updated` |
-| `packages/engine/src/segments.ts` | `segment.member_entered`, `segment.member_left`, `member.updated` through `segment-membership.ts`, for actual transitions only |
-| `packages/engine/src/segment-membership.ts` | `segment.member_entered`, `segment.member_left`, `member.updated` |
-| `packages/engine/src/organisations.ts` | `organisation.created`, `organisation.updated`, `organisation.dissolved`, for organisations a non-historical rebuild or refresh actually created, changed or dissolved; changed enrichment headcounts also emit `organisation.updated`. |
-| `packages/db/src/cluster.ts` | Nothing. Below the events layer: the matcher and the review queue record the merge. |
-| `packages/db/src/cluster-persist.ts` | Nothing. Below the events layer: the matcher and the review queue record the merge. |
-| `packages/db/src/labels.ts` | Nothing. Below the events layer: a merge moves the loser's tags and segments to the survivor and returns the changes, which the merge path records. |
+| Import, backfill or replay | Datum announces new members, identities and activity. Rereading the same activity does not announce it again. |
+| Add a manual activity | Datum records the activity. The first activity for a manual account also creates an identity. |
+| Change a profile, tag or custom field | Datum sends `member.updated` when a value changes. |
+| Change segment membership | A member entering or leaving a segment triggers the corresponding event. |
+| Merge or split members | Datum reports the change when it affects a link. |
+| Erase a member | Datum sends `member.redacted` on erasure. Repeating the request sends no new event. |
+| Rebuild organizations | Datum reports organizations that it creates, changes or dissolves. |
+| Import presence | Visits do not trigger contribution events. |
+| Migrate historical data | Historical imports do not trigger events. New activity triggers events after cutover. |
 
 ## Running the events profile
+
+Datum includes Outpost for outbound delivery. The [Docker Compose events profile](https://ocmgr.com/docs/self-hosting/profiles#event-delivery) runs Outpost, Redis and RabbitMQ on your server. On Fly, you deploy these components alongside the app. Neither setup requires a separate Outpost account.
 
 Outpost delivers to the destinations subscribed at delivery time. A destination
 created later does not establish a separate publication boundary.
 
-### Workspace UUID case on upgrade
+Datum uses the lowercase workspace UUID as the Outpost tenant ID.
+It uses the outbound event UUID as the native Outpost event ID.
+Outpost uses this ID to detect duplicate publications.
+The default `PUBLISH_IDEMPOTENCY_KEY_TTL` is 3,600 seconds.
+Keep the same Redis namespace and TTL during deployment.
 
-OCMGR now uses the lowercase workspace UUID as the Outpost tenant ID. Older
-versions could create a separate tenant when a CLI or MCP caller supplied an
-uppercase or mixed-case workspace UUID. Those tenants and their destinations
-and delivery history are not moved automatically.
+### Delivery concurrency
 
-If your installation used such IDs, follow the single
-[coordinated tenant case cutover](#coordinated-tenant-case-cutover): inventory,
-receiver agreement, publisher pause and retry drain, dual-key handling,
-replacement verification, legacy disablement and checked resume or rollback.
-Datum provides no automatic tenant migration.
+Compose and Fly allow up to eight concurrent delivery attempts **per Outpost
+delivery process**. Destinations share those slots, so a slow destination can
+occupy several. Deliveries may arrive out of order at any setting.
+
+For a running Compose stack, set `DELIVERY_MAX_CONCURRENCY` to a positive
+integer in `deploy/.env` and run
+`docker compose -f deploy/docker-compose.yml --profile events up -d --no-deps outpost-delivery`.
+For Fly, set the variable in the Outpost Machine's deployment configuration
+and redeploy Outpost. Set it to `1` to restore the upstream default. Each
+process's egress proxy sizes its connection ceiling from the same value.
+
+### Delivery egress policy
+
+Delivery works under `OCMGR_EGRESS_PRIVATE=deny`, the hosted default and the
+default for the events image in Compose. Two boundaries make that true: one on
+the app's calls to the delivery service, and one on the delivery service's
+calls to destinations.
+
+**The app reaches exactly one operator origin.** Under deny, OCMGR's events
+client may reach the origin `OUTPOST_URL` names (scheme, host and port) and no
+other private address. The origin is admitted when `serve`, `worker` or a CLI
+command starts, from the environment; `OUTPOST_URL` is operator configuration
+and never tenant input. The admission belongs to the events client alone: a
+webhook URL, connector base URL or any other tenant-supplied URL equal to that
+origin is still refused. Redirects from it are refused. `ocmgr doctor --json`
+reports the admitted origin under `egress_private`, and the `outpost` check
+says the service was reached through the operator-configured origin.
+
+**Outpost's own traffic goes through a filtering proxy.** As Datum runs it, the
+pinned Outpost v1.10.0 binary has no private-destination restriction of its own:
+its webhook transport accepts a private URL. Outpost's optional guard covers only webhooks.
+A webhook redirect (3xx) counts as a failed attempt. Use the final URL for the destination.
+The Hookdeck transport follows redirects. The events image built
+from `deploy/events/Dockerfile.outpost` therefore starts
+`deploy/events/egress-proxy.mjs` on `127.0.0.1:3128` before Outpost, and points
+Outpost at it: `DESTINATIONS_PROXY_URL` for webhook delivery, which Go
+applies to every destination including loopback, and through which RabbitMQ
+(and Kafka, which is not offered under deny) open their broker connections as
+`CONNECT` tunnels, and `HTTP_PROXY`/`HTTPS_PROXY`
+(with `NO_PROXY` empty) for its other HTTP clients. The proxy:
+
+- listens on loopback only, and forwards plain HTTP and `CONNECT` tunnels for
+  HTTPS, nothing else;
+- resolves each destination itself and refuses it unless every address is
+  public: RFC 1918, CGNAT (`100.64.0.0/10`), loopback, link-local and the
+  `169.254.169.254` metadata address, ULA (`fc00::/7`, which includes Fly's 6PN
+  `fdaa::/16` and AWS's `fd00:ec2::254`), unspecified, multicast, broadcast,
+  documentation ranges, and IPv4-mapped or -embedded IPv6 spellings of any of
+  them.
+- connects to the address it checked, so the name cannot be re-resolved to a
+  different address between the check and the connection;
+- checks every request on its own, so each redirect hop, which is a new
+  request through the proxy, is checked again;
+- resolves through c-ares with a timeout, not the system resolver's small
+  thread pool, so one destination's slow name server cannot stall the others;
+- treats a destination that answers with something it cannot pass back (an
+  invalid status, an upgrade) as that destination's failed attempt, and never
+  passes a destination's own `x-envoy-*` headers through;
+- holds at most `OCMGR_EGRESS_PROXY_MAX_CONNECTIONS` upstream connections at
+  once. Unset, the ceiling sits above what Outpost's own connection pools can
+  hold for its `DELIVERY_MAX_CONCURRENCY` (592 for the eight this stack sets):
+  a CONNECT tunnel holds its slot until it closes, and Outpost keeps up to 512
+  idle tunnels warm for 90 seconds, so a smaller ceiling fills with idle tunnels
+  and delays every delivery to another host. The proxy logs a warning when an
+  explicit value is below that. A request past the ceiling waits for one to
+  close rather than being refused:
+  Outpost reads a refusal from its proxy as the proxy's fault and redelivers
+  without end, and a failed attempt would be charged to a destination that did
+  nothing wrong. A client that gives up while it waits leaves the queue.
+
+It does not restrict ports: a public destination on any port is allowed.
+
+A refused delivery is recorded as a failed attempt with code
+`network_unreachable` (a private address) or `dns_error` (a name that does not
+resolve), and appears in `ocmgr events attempts` like any other failure.
+Nothing is retried forever and nothing reaches the destination. Each Outpost
+container's first log line names its mode, before any migration it runs on
+start; under deny the proxy's listening line follows once migration is done:
+
+```sh
+docker compose -f deploy/docker-compose.yml --profile events logs outpost-delivery | grep -E -m2 'egress mode|ocmgr-egress-proxy: listening'
+# prints: ocmgr-outpost: egress mode deny: delivery goes through the egress proxy on 127.0.0.1:3128
+# prints: ocmgr-egress-proxy: listening on 127.0.0.1:3128; refusing private, loopback, ...
+```
+
+The image treats any value other than exactly `allow` as deny. Outpost is not
+started without the proxy: the supervisor exits 1 if the proxy cannot bind.
+`migrate` runs unchanged, since it touches only Postgres and Redis, and a lone
+`--version` or `--help` goes straight to Outpost and prints only its output. With
+`OCMGR_OUTPOST_MIGRATE_ON_START=1`, which Fly's `outpost.yaml` sets in place of
+a release command, a serving container first runs `migrate apply --yes`, retried
+four times with backoff, without the proxy, and starts Outpost only once that
+succeeds.
+A serving container is one started with no arguments or with `serve` among
+them (`--debug serve` migrates too); under that setting any other argument list
+is refused with exit 2 rather than started unmigrated.
+Compose keeps its one-shot `outpost-migrate` service and does not set it.
+
+**A failed worker restarts the process.** Outpost v1.10.0 reconnects RabbitMQ
+consumers and restarts failed workers. Recovery budgets bound when `/healthz`
+escalates to 503; restarts continue after exhaustion with ±20% jitter.
+The process can therefore remain up while reporting failure. Fly's health checks only report it, and Compose restart policies
+act on process exit. So under deny the same supervisor also asks
+Outpost's `/healthz` on `API_PORT` every 10 seconds. Once it has
+answered healthy, 60 seconds of unhealthy answers (a 503, a refused connection
+or no answer) stop Outpost with SIGTERM, and the supervisor exits 1. The restart
+policy then restarts it: `always` on Fly, and `unless-stopped` in Compose. A
+process still starting is not unhealthy, for up to five minutes: one that has
+not answered healthy at all by then is stopped the same way, since a worker
+that fails in its first seconds would otherwise never be watched. A stop the
+platform asks for is passed to Outpost as before. The supervisor's log says when the
+watch is armed and why it stopped Outpost:
+
+```sh
+docker compose -f deploy/docker-compose.yml --profile events logs outpost-delivery | grep 'ocmgr-egress-proxy: health:'
+# prints: ocmgr-egress-proxy: health: http://127.0.0.1:3333/healthz answered healthy; asking every 10s, ...
+```
+
+Compose uses `SUPERVISOR_RESTART_WORKERS=publishmq,deliverymq,logmq,retrymq` by default.
+An empty value disables automatic worker restarts. Run `ocmgr doctor --json` to check the worker names.
+
+Under `allow`, no external supervisor monitors worker health.
+Monitor `/healthz` for persistent 503 responses. Investigate the failure before restarting the process.
+
+**Proxy coverage.** The proxy handles HTTP(S) requests and `CONNECT` tunnels.
+It covers webhooks, fixed public Hookdeck endpoints and RabbitMQ broker connections (AMQP or AMQPS with `tls`).
+A private broker is refused exactly like a
+private webhook, the operator's own internal RabbitMQ included, and recorded
+as a failed attempt with `network_unreachable`. The other queue and cloud
+transports (Kafka, Azure Service Bus, SQS, Kinesis, Pub/Sub, S3, EventBridge,
+Cloudflare Queues) open their own connections, which an HTTP proxy cannot see;
+Kafka also tunnels through it, but franz-go's broker discovery through a proxy
+has not been reviewed, so it stays outside. Under deny the app therefore lists
+only `webhook`, `hookdeck` and `rabbitmq` in `ocmgr events destination types`,
+refuses to create, re-enable or retry any other type, refuses a webhook URL or
+RabbitMQ `server_url` that resolves to a private address when it is saved (the
+proxy checks it again on every connection), and refuses the operator portal,
+which could create any type. Each RabbitMQ destination holds one long-lived
+tunnel, which counts against the proxy's connection ceiling
+(`OCMGR_EGRESS_PROXY_MAX_CONNECTIONS`, 592 by default at eight deliveries at once,
+with 64 of headroom above Outpost's HTTP pools); raise it on an instance with
+many RabbitMQ destinations. Disabling a destination is always allowed.
+A queue destination created while delivery was allowed would keep delivering
+from inside Outpost, where nothing refuses it, so under deny the app disables
+every enabled destination of another type in a workspace before that
+workspace's first publish, and checks again every five minutes; a publish whose
+check fails is retried rather than sent. Disabling keeps the destination and its
+history, and enabling it again needs `allow`.
+
+The pre-publication check can miss retries Outpost scheduled before a policy change.
+It can also miss destinations created directly in Outpost for a workspace that sends no events.
+The first `events.sweep` each worker process runs, within
+a minute of it starting, walks every workspace (their ids only, through the
+sweeper role) and disables those too, creating no tenant for a workspace that
+has none. Each sweep enqueues its publishing first, then walks for at most 30
+seconds, and re-arms itself five seconds later to continue from the last
+workspace it asked about, so a large instance is walked in slices without
+holding up publishing. The walk
+first asks the delivery service's health check, and reads only its own JSON
+"not found" as "no tenant": an `OUTPOST_URL` with the wrong path answers 404 to
+everything, and is refused rather than taken as an instance with no tenants;
+that failure's log line carries a `hint` naming `OUTPOST_URL`. A
+slice that fails is logged and tried again by the next sweep from the same
+place, and the log line `events: delivery boundary enforced across workspaces`
+(or `… across a slice of workspaces` while it continues) names what it
+disabled. A retry that fires before the walk reaches its workspace is the
+residual. When
+`doctor` has `DATABASE_URL`, its `outpost` check asks about every workspace the
+same way, without disabling anything, and fails naming each enabled one as
+`workspace/destination (type)`; without it, it checks the `OCMGR_WORKSPACE`
+workspace alone. Disable these destinations before you change the policy.
+
+**Hookdeck destinations and loopback.** Outpost's `hookdeck` transport has no
+proxy setting of its own. It uses `HTTP_PROXY`/`HTTPS_PROXY`, which Go never
+applies to `localhost` or a literal loopback address. Its URL is fixed
+(`https://hkdk.events/<id>`), so it can reach loopback only if Hookdeck itself
+redirects there, and such a redirect would be followed without the proxy to the
+delivery container's own listeners: the proxy, which refuses a request that is
+not absolute-form, and Outpost's API on port 3333 where the container serves it
+(`SERVICE=all`, as on Fly), whose routes need the admin key such a request does
+not carry. A redirect to any other private address still goes through the proxy
+and is refused. Hookdeck is a trusted third party, so this is recorded rather
+than worked around here; closing it needs an Outpost option that sends the
+hookdeck client through the proxy or refuses cross-host redirects.
+
+The proxy is a network boundary for delivery traffic. It is not a sandbox
+for untrusted code, and it does not govern Outpost's own connections to its
+Postgres, Redis and RabbitMQ, which are not HTTP. An HTTP-based dependency
+Outpost is configured to use on a private address, such as an OpenTelemetry
+collector, is refused under deny; the shipped topologies use none.
+
+**Queue destinations are an operator's explicit exception.** An instance
+under deny that needs queue transports sets `OCMGR_QUEUE_DESTINATIONS=allow`.
+Every surface then offers, creates, enables and retries SQS, Kinesis,
+Service Bus, Pub/Sub, Kafka, S3, EventBridge and Cloudflare Queues destinations, the hosted Destinations screen shows
+the full type picker (`list_destination_types` answers `webhooksOnly: false`,
+which follows this switch rather than whether the instance is hosted), and the
+app no longer disables them before a publish. Webhooks still go through the
+proxy (and so does RabbitMQ, so a private broker is still refused) and the
+portal is still refused. Those transports have no egress boundary, so a queue destination can point at a private address; `doctor`
+reports it as a warning on `egress_private`, never a failure. Its detail ends
+`Warning: queue destinations allowed by OCMGR_QUEUE_DESTINATIONS=allow; queue
+transports have no egress boundary`. Unset, the switch follows
+`OCMGR_EGRESS_PRIVATE`: allowed under `allow`, refused under deny. `deny`
+refuses them whatever the egress policy.
+
+**`allow` is the escape hatch.** On a trusted self-host installation that
+delivers to private integrations (a webhook receiver on the same network, a
+queue destination), set `OCMGR_EGRESS_PRIVATE=allow` in `deploy/.env`. The
+events image then starts Outpost without the proxy, and the app offers every
+destination type. It also lifts the private-egress guard from every connector,
+enrichment and OAuth path in the app, so it is not a hosted setting.
+
+**Set it once, for both.** An empty `OCMGR_EGRESS_PRIVATE` means different
+things to the two images: the app resolves it to the self-host default,
+`allow`, while Compose starts the events image with `deny`. The app then offers
+queue types and accepts a private webhook URL at save time that the proxy
+refuses at every send. `doctor`'s `egress_private` check warns when
+`OUTPOST_URL` is set and the policy is not: its detail ends `Warning:
+OCMGR_EGRESS_PRIVATE is unset, so this process runs allow while the events
+image in deploy/docker-compose.yml defaults to deny`. Set `deny` or `allow` in
+`deploy/.env` and restart the app and the profile.
+
+On a hosted instance the profile is the operator's to run, and the Destinations
+screen says so instead of printing the commands below: `list_destinations`
+answers `hosted: true` beside `configured: false`, and a customer sees "Event
+delivery is not switched on for this instance yet". Everything is still
+recorded; `list_events` reads the log until delivery is on. Starting the profile
+starts automatic publishing from its first database registration of a successful delivery probe; it
+does **not** flush the recorded backlog. Preview and publish history explicitly
+with `ocmgr events publish --since <iso> --dry-run --json`, then omit `--dry-run`.
+
+To switch delivery on for the first time:
+
+```sh
+# The six secrets and OUTPOST_URL, written into deploy/.env. Re-runnable: it
+# never rewrites a value the file already has.
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/deploy:/env" \
+  --entrypoint ocmgr ${OCMGR_IMAGE:-ocmgr:local} \
+  doctor --init --with-events --out /env/.env --json
+
+# The app first, so `migrate` puts OUTPOST_POSTGRES_PASSWORD on the database
+# role Outpost logs in as. Then the profile.
+docker compose -f deploy/docker-compose.yml up -d app
+docker compose -f deploy/docker-compose.yml --profile events up -d --build
+
+docker compose -f deploy/docker-compose.yml exec -T app ocmgr events destinations --json
+# → {"configured": true, "destinations": []}
+docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json | jq '.checks[] | select(.name == "outpost")'
+```
+
+The profile adds `outpost` (three processes from one image — `api`, `delivery`
+and `log` — plus a one-shot `migrate`), `redis` and `rabbitmq`. Outpost's log
+storage is **the app's own Postgres** under `search_path=outpost`, so the
+profile adds no fourth thing to back up. Redis and RabbitMQ exist only inside
+this profile and never touch the base stack.
+
+Every secret has no default and compose refuses to start without one. That is
+the same treatment `POSTGRES_PASSWORD` gets and for a sharper reason: the admin
+key can redirect a community's events.
+
+**`OUTPOST_AES_SECRET` is the one to back up.** It encrypts the destination
+credentials Outpost holds — your customers' webhook signing secrets and queue
+keys — and losing it means every destination has to be entered again.
 
 ### What Outpost can reach in the database
 
@@ -395,18 +607,7 @@ Datum provides no automatic tenant migration.
 database is `USAGE, CREATE` on the `outpost` schema. It is `NOBYPASSRLS`,
 `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, and holds no privilege on any table
 outside that schema — not `members`, not `observations`, not `auth_user`, not
-pg-boss's queue. Migration 0039 creates it; the schema itself is migration
-0034's, and stays owned by the migrating role, so Outpost can make tables in it
-and cannot drop it. `packages/db/test/outpost-role.test.ts` logs in as the role
-and asserts every one of those.
-
-It used to be `${POSTGRES_USER}` — the postgres image's superuser — which meant
-a third-party container held BYPASSRLS over every tenant's rows in order to
-write a delivery log. If you are upgrading an install that ran the
-`events` profile before this release, the delivery-log tables in `outpost` are
-owned by that superuser; `ALTER TABLE … OWNER TO ocmgr_outpost` for each,
-before upgrading, preserving every table and its history. Do not drop the
-schema or delivery logs to resolve ownership.
+pg-boss's queue. The migrating role owns the schema. Outpost can create tables in the schema but cannot drop the schema.
 
 **The password is applied by the app, not by the profile.** A migration cannot
 know a password, and one that shipped in this repository would be a published
@@ -433,7 +634,7 @@ source role, including a custom Outpost login. PostgreSQL restores the schema
 and operator-created tables under the target restoring owner. A separate
 Outpost database needs its own backup and restore.
 
-For an older manifest, mixed source ownership or a renamed local role, pass
+For mixed source ownership or a renamed local role, pass
 `--outpost-role` with the login that the restored Outpost services will use.
 The role must already exist with `USAGE, CREATE` on `outpost` and must be a
 restricted role distinct from the schema owner. Set the login password through
@@ -511,260 +712,102 @@ Check that the report says `ok: true` and complete the
 [post-restore erasure procedure](https://ocmgr.com/docs/self-hosting/operations#reapply-erasures-before-reopening-a-restored-database)
 before reopening services.
 
-### Worker recovery recommendation
+### Operator portal (self-host only)
 
-Enable `SUPERVISOR_RESTART_WORKERS=publishmq,deliverymq,logmq,retrymq` in both
-Compose and Fly's checked-in configuration. Empty disables the opt-in; Compose
-preserves an explicitly empty setting. `doctor` validates the worker names.
-Upstream defaults escalate health after five startup restarts or a 120-second
-recovery window (with no recovery attempt-count limit). These budgets bound
-health escalation, not restarts: restarts continue after exhaustion. Backoff
-doubles from 1 second to a nominal 60-second cap with ±20% jitter; after
-exhaustion it remains 60 seconds with ±20% jitter (48–72 seconds between runs,
-plus the time each run takes). See the [upstream restart implementation](https://github.com/hookdeck/outpost/blob/v1.6.0/internal/worker/restart.go). Only workers running in that service are affected. The optional upstream
-`SUPERVISOR_STARTUP_MAX_ATTEMPTS`, `SUPERVISOR_STARTUP_MAX_DURATION_SECONDS`,
-`SUPERVISOR_RECOVERY_MAX_ATTEMPTS`, `SUPERVISOR_RECOVERY_MAX_DURATION_SECONDS`
-and per-worker overrides exist, but are not needed by the shipped configuration.
-Do not configure unlimited recovery: a permanently broken worker would remain
-HTTP 200 indefinitely.
+`ocmgr events portal --json` and `create_destinations_portal` issue admin-only
+workspace portal links, subject to the existing hosted/private-egress restriction.
+Agent subscriptions live in separate deterministic (workspace, principal) tenants;
+a workspace portal token cannot reach an agent destination. No API_JWT_SECRET
+rotation is needed. Customer `*` subscriptions mean every topic in their workspace
+tenant and are never rewritten. MCP envelopes are published only to principal
+tenants. See [MCP Events](https://ocmgr.com/docs/agents/workflows).
 
-1.5 adds RabbitMQ resubscription; 1.6 adds supervisor restarts and retrying queue
-client initialization. While recovering within budget `/healthz` is
-`degraded`/200; after exhaustion it is `failed`/503. Our proxy watches HTTP
-status, so it allows that recovery window and still exits after 60 seconds of
-503. Keep its five-minute startup deadline, Fly `always` and Compose
-`unless-stopped`, migrate-on-start retries and the unchanged-broker deploy
-check. None is removed: recovery does not cover a hung health server, proxy
-failure, migration connectivity or every permanently failed worker. Under
-`allow` there is still no outer watchdog, so monitor failures and restart a
-persistently failing process when needed; budget exhaustion does not stop retries.
+### Delivery retention
 
-### Coordinated tenant case cutover
+Outpost's pinned API supports event reads and retries, but no per-event delete
+or expiry operation. Its v1.10.0 TTL setting still only supports ClickHouse; setting
+that variable on our Postgres stack would silently leave bodies forever.
+`deploy/events/retain.sh`, in the optional `outpost-retention` container and
+Fly retention app, explicitly expires `outpost.events` and `outpost.attempts`
+after **14 days**, every minute. Attempts contain a second copy of the event.
+Expiry uses the original `event_time` and the attempt time, so a retry cannot extend retention.
+Transactions have statement and lock timeouts. Failure reports omit SQL, URLs and credentials.
 
-This is the **single authoritative procedure** for historical UUID-case tenants.
-Keep both tenant IDs and delivery history. Never delete/merge tenants or rename
-Redis keys, copy encrypted credentials, or replay previously received event IDs.
-Use bash for the commands and functions below. Run this after the server/SDK
-upgrade during a separate agreed pause, or keep
-the upgrade pause in place. The commands below use the shipped Compose topology;
-on Fly use the Machine pause/resume commands below and the same checks through
-your authorized database/Redis/broker connections. Stop on any failed check.
+Each sweep attempts to create empty daily UTC ranges from today−14 through
+today+3 as partitions named `events_pYYYYMMDD` / `attempts_pYYYYMMDD`. New leaves use
+`autovacuum_vacuum_scale_factor=0.02`, `autovacuum_vacuum_threshold=1000` and
+`autovacuum_vacuum_insert_scale_factor=0.05`, matching the separate leaf-settings
+reconciler. The runtime and retention login must be the same table owner, so
+new leaves inherit usable ownership without expanding grants. No new secret or
+core migration is needed; these vendor tables do not use `db.sweeper()` or core
+RLS policies. The owner/schema boundary and checked partition bounds enforce
+this separate transport-retention path.
 
-1. **Inventory before changing anything.** Save the read-only report and the
-   normal encrypted database/Redis backups. For a cluster, use every `--primary`
-   in one run as above. Set `LEGACY_TENANT` to the exact case from the report and
-   `LEGACY_ID` to one destination ID. Repeat per affected destination. Existing
-   `OUTPOST_URL` is the reachable private origin (for example `http://127.0.0.1:3333`). `OUTPOST_ADMIN_CURL` names an
-   existing 0600 curl config containing the admin Authorization header; keep
-   secrets out of argv and output. These raw inventory files are private:
+Up to twenty old leaves per table are atomically detached and dropped per sweep.
+Eligibility uses the attached partition's actual upper bound, strictly before
+`now() - interval '14 days'`, not its name. The default remains a catch-all for
+old timestamps and clock skew. PostgreSQL 17 [forbids concurrent detach with a
+default partition](https://www.postgresql.org/docs/17/sql-altertable.html), so
+this uses ordinary detach/drop in one transaction, without `CASCADE`. Each DDL
+operation has a five-second lock timeout, NOWAIT parent/leaf lock acquisition
+and a one-second statement budget. Busy operations roll back and retry next
+sweep. A dependent view keeps its leaf attached, and a conflicting leaf name
+or range defers that day. Both cases are logged and other leaves can proceed.
+Row expiry continues even if partition maintenance fails. A session
+advisory lock prevents overlapping retention containers from doing DDL together.
+Creation/drop notices and deferrals accompany the deleted-row counts.
 
-   ```sh
-   umask 077
-   CUTOVER_DIR=$(mktemp -d)
-   node deploy/events/check-tenant-case.mjs --redis-container "$(docker compose -f deploy/docker-compose.yml ps -q redis)" > "$CUTOVER_DIR/tenants.json"
-   jq -e '.consistentSnapshot == false and (.collisions | length > 0)' "$CUTOVER_DIR/tenants.json"
-   LOWER_TENANT=$(printf '%s' "$LEGACY_TENANT" | tr '[:upper:]' '[:lower:]')
-   outpost() { curl --fail --silent --show-error --config "$OUTPOST_ADMIN_CURL" -H 'Content-Type: application/json' "${OUTPOST_URL%/}/api/v1$1" "${@:2}"; }
-   outpost "/tenants/$LEGACY_TENANT/destinations" > "$CUTOVER_DIR/legacy.json"
-   jq '[.[] | {id, type, topics, disabled_at}]' "$CUTOVER_DIR/legacy.json"
-   # Run these two reads only if the report includes an existing lowercase tenant.
-   # If absent, create it in step 4; other read errors stop the procedure.
-   outpost "/tenants/$LOWER_TENANT/destinations" > "$CUTOVER_DIR/lower.json"
-   jq '[.[] | {id, type, topics, disabled_at}]' "$CUTOVER_DIR/lower.json"
-   ```
+**Partition creation is atomic, including future days.** Days already containing
+rows in default stay there until bounded expiry empties them. No payload is
+truncated or moved. Preparation adds a `NOT VALID` exclusion, validates it,
+creates the leaf and removes the exclusion in one transaction. The validated
+check lets PostgreSQL skip the second default scan during leaf creation. An
+error, timeout or retention crash rolls back the exclusion, so an outage
+cannot leave a future day rejecting writes. Cleanup does not depend on another
+sweep, writer startup or a deadline monitor.
 
-2. **Agree the window with every affected receiver owner.** Record the intended
-   endpoints/topics, exact old-to-new mapping, rollback owner, backup reference,
-   window and receiver approval in a private plan. Agree receiver commands for
-   installing and verifying two signing secrets, verifying a test event's
-   signature/receipt and restoring old-only acceptance. There is no universal
-   receiver CLI: `RECEIVER_CTL` below must name the receiver owner's actual
-   executable wrapper implementing those operations, not an OCMGR command.
-   Do not proceed until every receiver has approved and its checks are ready.
+Validation holds an exclusive lock, so creation runs only while default is at
+most 32 MB and stays inside the one-second statement budget. The size check
+runs before probing for rows and again after acquiring the locks. Exclusive locks
+are never queued: up to fifty NOWAIT attempts, 10 ms apart. Larger defaults
+continue using bounded row retention. Deleting expired rows does not necessarily
+shrink the heap, so large existing defaults may not convert automatically;
+this path does not promise online conversion of a multi-gigabyte default.
 
-   ```sh
-   "$EDITOR" "$CUTOVER_DIR/plan.json"
-   jq -e '.backup_reference and .window and (.receivers | length > 0) and
-     all(.receivers[]; .approved == true and .rollback_owner and .legacy_id and .topics)' "$CUTOVER_DIR/plan.json"
-   test -x "$RECEIVER_CTL"
-   "$RECEIVER_CTL" preflight --plan "$CUTOVER_DIR/plan.json"
-   ```
+It also deletes in **bounded batches** — a thousand rows at a time, at most fifty
+batches per sweep, each its own transaction, the same shape `oauth.sweep` uses. One unbounded `DELETE` would be all-or-nothing under the statement
+timeout: the first sweep of an install that has been delivering for months
+would run out of time, roll back, and be retried identically every minute
+forever, so nothing would ever expire and the 14-day bound below would quietly
+stop being true. A backlog therefore drains over as many sweeps as it takes,
+about 50,000 rows a minute per table, and a sweep that hits the cap is a
+healthy sweep. This is transport-log expiry,
+not deletion of OCMGR observations or audit history. No core migration is needed.
 
-3. **Pause publishers and drain legacy retries before changing keys.** Stop
-   every OCMGR API, worker/pieces process, terminal publisher and external
-   publish-queue producer. Leave Outpost delivery/log/retry consumers running
-   to drain existing work with the old keys. The recipe deliberately requires
-   the entire deployment to drain (stronger than just the legacy tenant).
-   Queues must be empty including delayed/invisible retries, unacknowledged
-   work and dead letters; a quiet attempt list alone is not proof. This path
-   drains rather than cancels: if draining cannot finish, keep the pause and
-   investigate/reschedule the window. Do not purge shared queues or remove
-   Redis task entries. Keep receiver deduplication enabled throughout.
+Parent queries cover populated defaults, expired rows in the oldest partial UTC
+day, any old leaf whose drop was deferred, and retries in recent partitions whose
+`event_time` has expired, so the cutoff stays a rolling fourteen days rather than
+keeping an extra boundary day. With healthy minute-by-minute sweeps, most rows
+in a daily partition expire by row deletion as that cutoff advances. Dropping
+the leaf then reclaims its heap and indexes. After downtime, dropping a fully
+expired leaf can remove its remaining rows in bulk.
 
-   Use bash for these shell functions. `RSMQ_PREFIX` is `rsmq:` without a
-   deployment ID, or `DEPLOYMENT_ID:rsmq:` with one; use the actual namespace.
-   In a different topology substitute the broker vhost and authenticated Redis
-   connection (and query the owning primary for each key). Never accept a
-   missing queue metadata key as proof of a drained deployment.
-
-   ```sh
-   docker compose -f deploy/docker-compose.yml stop app
-   docker compose -f deploy/docker-compose.yml ps --status running
-   # Also stop separately managed workers/producers and verify their process lists.
-   RSMQ_PREFIX=rsmq:
-   redis_read() { docker compose -f deploy/docker-compose.yml exec -T -e REDISCLI_AUTH redis redis-cli --raw "$@"; }
-   assert_drained() {
-     docker compose -f deploy/docker-compose.yml exec -T rabbitmq rabbitmqctl list_queues -q --formatter=json name messages_ready messages_unacknowledged > "$CUTOVER_DIR/queues.json" || return 1
-     jq -e 'length > 0 and all(.[]; .messages_ready == 0 and .messages_unacknowledged == 0)' "$CUTOVER_DIR/queues.json" || return 1
-     test "$(redis_read EXISTS "${RSMQ_PREFIX}deliverymq-retry:Q")" = 1 || return 1
-     test "$(redis_read ZCARD "${RSMQ_PREFIX}deliverymq-retry")" = 0 || return 1
-     test "$(redis_read ZCARD "${RSMQ_PREFIX}deliverymq-retry-dlq")" = 0
-   }
-   assert_drained
-   # Repeat until drained, then stop consumers and recheck to close the handoff race.
-   docker compose -f deploy/docker-compose.yml --profile events stop outpost-delivery outpost-log
-   docker compose -f deploy/docker-compose.yml --profile events ps --status running
-   assert_drained
-   ```
-
-4. **Prepare dual-key acceptance, then create missing replacements under the
-   lowercase tenant.** Confirm that the receiver retains the old secret while
-   the new one is provisioned. Use owner-held destination credentials and
-   subscriptions from the plan, not encrypted fields copied between tenants.
-   Leave legacy destinations enabled but inert while all publishers and
-   consumers are paused. Reuse an already-correct lowercase destination instead
-   of creating a duplicate. The one-shot CLI does not start an embedded worker.
-   Its create response contains a one-time secret: redirect it to a private
-   file, and pass that file to the receiver's secret-store integration.
-
-   ```sh
-   "$RECEIVER_CTL" prepare-dual-key --plan "$CUTOVER_DIR/plan.json"
-   "$RECEIVER_CTL" verify-old-key --plan "$CUTOVER_DIR/plan.json"
-   docker compose -f deploy/docker-compose.yml run --rm --no-deps -T --user "$(id -u):$(id -g)" -v "$CUTOVER_DIR:/cutover:ro" app --workspace "$LOWER_TENANT" events destination create --file /cutover/destination.json --json > "$CUTOVER_DIR/replacement.json"
-   NEW_ID=$(jq -er '.destination.id' "$CUTOVER_DIR/replacement.json")
-   docker compose -f deploy/docker-compose.yml run --rm --no-deps -T app --workspace "$LOWER_TENANT" events destination show "$NEW_ID" --json
-   "$RECEIVER_CTL" install-new-key --response-file "$CUTOVER_DIR/replacement.json"
-   "$RECEIVER_CTL" verify-dual-key --plan "$CUTOVER_DIR/plan.json"
-   ```
-
-   Prepare `destination.json` with the [creation schema](#add-a-webhook) before
-   running create. For a receiver that cannot accept two keys, do not use this
-   dual-key path: arrange a separate receiver-specific stopped cutover and its
-   rollback checks before continuing. No delivery may run while it accepts
-   neither the currently active old key nor the new test key.
-
-5. **Controlled verification, with publishers still paused.** Start only
-   delivery/log consumers. Send exactly one fresh, agreed test event per
-   replacement, targeted to its new destination with automatic retries off.
-   The example uses an owner-approved `sample.json` object for a subscribed
-   `TEST_TOPIC`. Never use a historical event ID or bulk `events publish` for
-   this test. A publish acknowledgement alone is not verification.
-
-   ```sh
-   docker compose -f deploy/docker-compose.yml --profile events up -d --no-deps outpost-delivery outpost-log
-   docker compose -f deploy/docker-compose.yml --profile events ps --status running
-   TEST_ID=$(node -e 'console.log(require("node:crypto").randomUUID())')
-   jq -n --arg id "$TEST_ID" --arg tenant "$LOWER_TENANT" --arg dest "$NEW_ID" --arg topic "$TEST_TOPIC" --slurpfile data "$CUTOVER_DIR/sample.json" '{id:$id, tenant_id:$tenant, destination_id:$dest, topic:$topic, eligible_for_retry:false, data:$data[0]}' > "$CUTOVER_DIR/test-event.json"
-   outpost /publish -X POST --data-binary "@$CUTOVER_DIR/test-event.json" > "$CUTOVER_DIR/publish.json"
-   "$RECEIVER_CTL" verify-receipt --event-id "$TEST_ID" --require-valid-signature
-   docker compose -f deploy/docker-compose.yml run --rm --no-deps -T app --workspace "$LOWER_TENANT" events attempts --event "$TEST_ID" --destination "$NEW_ID" --json > "$CUTOVER_DIR/attempts.json"
-   jq -e '.attempts | any(.[]; .status == "success")' "$CUTOVER_DIR/attempts.json"
-   ```
-
-6. **Disable legacy destinations, never delete them.** Only after the receiver
-   confirms the new signature and the matching attempt succeeds, disable every
-   legacy delivery path from the approved mapping. OCMGR canonicalises UUIDs,
-   so use the direct Outpost API with the exact legacy tenant spelling here.
-   Preserve the raw responses privately; display only ID and disabled state.
-
-   ```sh
-   outpost "/tenants/$LEGACY_TENANT/destinations/$LEGACY_ID/disable" -X PUT > "$CUTOVER_DIR/disabled.json"
-   outpost "/tenants/$LEGACY_TENANT/destinations/$LEGACY_ID" | jq -e '{id, disabled_at} | select(.disabled_at != null)'
-   assert_drained
-   ```
-
-7. **Resume only after every replacement passes, every legacy destination is
-   disabled and queues remain drained.** Keep both secrets accepted until all
-   in-flight requests are finished; then retire old-only acceptance through the
-   receiver's checked procedure. Preserve `events_delivery_since`, existing
-   event IDs and history; the normal pending stream resumes, with no manual
-   historical replay. Repeat the inventory: both tenant IDs can remain because
-   the report counts disabled destinations too. Verify active paths separately.
-
-   ```sh
-   "$RECEIVER_CTL" verify-cutover --plan "$CUTOVER_DIR/plan.json"
-   outpost "/tenants/$LEGACY_TENANT/destinations" | jq -e 'all(.[]; .disabled_at != null)'
-   assert_drained
-   docker compose -f deploy/docker-compose.yml up -d --no-deps app
-   docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json
-   # Resume separately managed publishers/workers only after these gates pass.
-   docker compose -f deploy/docker-compose.yml exec -T app ocmgr --workspace "$LOWER_TENANT" events attempts --destination "$NEW_ID" --json
-   node deploy/events/check-tenant-case.mjs --redis-container "$(docker compose -f deploy/docker-compose.yml ps -q redis)" > "$CUTOVER_DIR/tenants-after.json"
-   jq '.collisions' "$CUTOVER_DIR/tenants-after.json"
-   ```
-
-**If verification fails at any stage, keep publishers paused and roll back.**
-Stop consumers, disable the new destination, restore the receiver's old-key
-acceptance, and re-enable legacy destinations. Check each state before allowing
-legacy delivery again. Roll back the application/server pair together using the
-[rollback procedure](#rollback-and-local-reproduction) if required. Current
-Datum always publishes to lowercase: re-enabling a legacy tenant alone does
-not redirect it. Resume only a previously verified publisher configuration
-that targets the legacy tenant; otherwise remain paused and repair the new
-path. Retain the failed test attempt and both tenant histories, and do not
-replay the test or any previously received event ID.
+The process uses the existing restricted `ocmgr_outpost` role. It cannot access
+core tenant tables. `EVENT_LOG_RETENTION_DAYS: "14"` is explicit in both deployment
+configurations and the script refuses any other value. Compose health checks
+fail when no sweep succeeds for three minutes. Inspect it with:
 
 ```sh
-docker compose -f deploy/docker-compose.yml --profile events stop outpost-delivery outpost-log
-docker compose -f deploy/docker-compose.yml --profile events ps --status running
-outpost "/tenants/$LOWER_TENANT/destinations/$NEW_ID/disable" -X PUT > "$CUTOVER_DIR/new-disabled.json"
-outpost "/tenants/$LOWER_TENANT/destinations/$NEW_ID" | jq -e '{id, disabled_at} | select(.disabled_at != null)'
-"$RECEIVER_CTL" restore-old-key --plan "$CUTOVER_DIR/plan.json"
-"$RECEIVER_CTL" verify-old-key --plan "$CUTOVER_DIR/plan.json"
-outpost "/tenants/$LEGACY_TENANT/destinations/$LEGACY_ID/enable" -X PUT > "$CUTOVER_DIR/legacy-enabled.json"
-outpost "/tenants/$LEGACY_TENANT/destinations/$LEGACY_ID" | jq -e '{id, disabled_at} | select(.disabled_at == null)'
-# Remain paused until the rollback publisher target and receiver checks are verified.
+docker compose -f deploy/docker-compose.yml logs --tail 10 outpost-retention
 ```
 
-### Versions and API compatibility
+For an external `OUTPOST_POSTGRES_URL`, override the retention service's
+`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD` to the same restricted
+database in a private Compose override file. The normal profile shares the
+existing database. Backups and downstream receiver copies have their own
+retention obligations; this process only bounds the online delivery log.
 
-| Component | Before | Target | Selection |
-|---|---|---|---|
-| Outpost server | v1.2.0 | **v1.6.0** | Latest published 1.6.x on 2026-10-10; no later patch exists. |
-| `@hookdeck/outpost-sdk` | 1.5.0 | **1.7.0** | [SDK release generated for the 1.6 API](https://github.com/hookdeck/outpost/releases/tag/sdks/outpost-typescript/v1.7.0); SDK and server numbering differ. |
-| Upstream image index | old 1.2 digest | `sha256:36ed337bb1edf52b6b0130f87e9eef0b9c03187bfb85d946b4eeab5b7b602a28` | Resolved from Docker Hub using `docker buildx imagetools inspect hookdeck/outpost:v1.6.0`, covering amd64 and arm64. |
-
-The [1.6 guide](https://hookdeck.com/docs/outpost/self-hosting/changelog/upgrade-v1.6)
-and releases [1.3](https://github.com/hookdeck/outpost/releases/tag/v1.3.0),
-[1.4](https://github.com/hookdeck/outpost/releases/tag/v1.4.0),
-[1.4.1](https://github.com/hookdeck/outpost/releases/tag/v1.4.1),
-[1.5](https://github.com/hookdeck/outpost/releases/tag/v1.5.0) and
-[1.6](https://github.com/hookdeck/outpost/releases/tag/v1.6.0) were reviewed.
-
-| Change | OCMGR handling |
-|---|---|
-| Embedded attempt destinations omit credentials and have generic config maps | SDK 1.7 parses `AttemptDestination`. We still return only the explicit attempt view; no credentials, config or receiver bodies. Full destination endpoints retain their typed config; our existing sensitive-field filtering remains. |
-| Invalid event/attempt limits and cursors return 400 | Public attempt pages stay at twenty; internal sizes must be integers 1–1000. Opaque invalid cursors safely surface a delivery-service error instead of repeating page one. OCMGR's event-list pagination remains its own database API. |
-| Deleted destination-path attempts return 404 | We already use global `/attempts` endpoints with tenant/destination filters and tenant checks. OCMGR archives by disabling; it never deletes a destination's history. |
-| Retry distinguishes missing event/destination (404), disabled/nonmatching/no-prior-attempt (400) | The existing safe mapping preserves NOT_FOUND for validated service 404s and CONNECTOR for 400s. Regression tests cover each case without reflecting upstream error text. Workspace and erasure checks stay in front of retries. |
-| JSON error envelopes, including 401/403/409 | Status-based safe classification remains; a validated service 404 is still distinguished from a wrong URL or proxy response. |
-| RabbitMQ destination connection deadline | Connection establishment now shares `DELIVERY_TIMEOUT_SECONDS` (normally 5 seconds), replacing the separate 30-second connection timeout. Slow connections can fail sooner; check affected receivers during the window. |
-| Invalid publish-queue messages are rejected rather than endlessly requeued | OCMGR publishes validated object payloads with configured topics through HTTP, not the optional external publish queue. Operators using that extra queue should configure its dead-letter exchange before upgrading. No publish queue or `PUBLISH_MAX_REDELIVERIES` override is added here. |
-| Standard Webhooks provider consolidation in 1.4 | Standard headers/signatures verified live. Metadata uses only prefixed headers; we do not depend on former bare duplicates. Stock standard templates need no change; custom templates must use the reduced 1.4.1 Sprig allowlist. |
-| Optional Redis TLS verification, proxy support, NATS and new destination types | Existing topology, TLS settings and eight-type OCMGR vocabulary retained. See the proxy review. No new queue or database service is introduced. |
-
-All named REST/CLI/MCP operations keep their response shapes, scopes, audit,
-erasure and egress checks. The signing-secret description and UI text now say
-that the next delivery uses the new key; command-tree/OpenAPI/client artifacts
-are regenerated for that wording (no new route, tool or command).
-
-Treat the server and SDK as one release. An old SDK talking to 1.6 can fail
-parsing attempts with `include=destination`; existing Datum calls do not request
-that expansion, but stricter errors still change upstream behavior. A new SDK
-talking to 1.2 does not confer credential-cache invalidation or recovery on the
-old server. We do not promise either mixed pairing as a supported steady state.
-An ordinary rolling deployment can expose these windows, and simultaneous
-Outpost workers from both versions could sign with different keys after
-rotation. Use the paused cutover below; avoid rotations and credential updates
-until every old consumer has stopped. Requests already in flight may carry an
-old signature, so coordinate receiver changes even with the new cache fix.
+After rotation or an admin update of `credentials.secret`, the next delivery uses the new key.
+Update the receiver immediately. Requests already in flight can still carry the previous signature.
+OCMGR permits the supplied `secret` only on the admin update path; rotation
+controls remain internal and all ordinary reads continue to withhold it.

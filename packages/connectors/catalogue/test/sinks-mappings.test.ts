@@ -6,7 +6,7 @@
  *    version, and what makes that version safe to run is a review somebody did
  *    once: the licences of everything the install puts on disk, and the
  *    integrity digest npm must match. `SinkHeader.integrity` is what the code
- *    checks and `test/fixtures/site/sinks.md` is where a person reads it, and this file is
+ *    checks and `docs/connectors.md` is where a person reads it, and this file is
  *    what stops the two drifting.
  * 2. **A warehouse keeps its keys on merge.** Erasure is owed downstream, but
  *    a warehouse row is not re-keyed. A sheet may blank the loser's row and
@@ -45,6 +45,8 @@ const repoFile = (path: string): string =>
   readFileSync(fileURLToPath(new URL(`../../../../${path}`, import.meta.url)), 'utf8');
 
 const docs = repoFile('test/fixtures/site/sinks.md');
+/** The pin table is the contributors' review record, not public documentation. */
+const pins = repoFile('docs/connectors.md');
 
 describe('the launch sinks', () => {
   it('limits Salesforce OAuth to REST access and unattended refresh with PKCE', () => {
@@ -235,8 +237,8 @@ describe('test/fixtures/site/sinks.md', () => {
         'm',
       );
       expect(
-        row.test(docs),
-        `test/fixtures/site/sinks.md: ${mapping.id}'s digest is not the header's`,
+        row.test(pins),
+        `docs/connectors.md: ${mapping.id}'s digest is not the header's`,
       ).toBe(true);
     }
   });
@@ -265,9 +267,7 @@ describe('test/fixtures/site/sinks.md', () => {
         `^\\| \`${mapping.id}\` \\| \`${mapping.sink.piece.replace(/[/@-]/g, '\\$&')}\` \\| \`${mapping.sink.version.replace(/\./g, '\\.')}\` \\| \`sha512-[^\`]+\` \\| MIT \\|`,
         'm',
       );
-      expect(row.test(docs), `test/fixtures/site/sinks.md: no pin row for ${mapping.id}`).toBe(
-        true,
-      );
+      expect(row.test(pins), `docs/connectors.md: no pin row for ${mapping.id}`).toBe(true);
     }
   });
 });

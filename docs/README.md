@@ -26,6 +26,7 @@ run `pnpm ci:local` on the committed changes.
 - [Add a tenant table or generate a migration](tenant-table-checklist.md)
 - [Test the CLI and regenerate its command tree](cli-testing.md)
 - [Run the MCP smoke tests](mcp-smoke.md)
+- [Check which write paths announce events](event-write-paths.md)
 - [Test the Zapier integration](zapier.md)
 - [Complete the outbound publications migration](deviations/outbound-publications.md)
 

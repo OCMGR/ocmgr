@@ -115,11 +115,6 @@ previously applied GitHub and Slack lifecycle notifications after a grant is
 renewed or transferred. Both dry run and restore refuse an archive that cannot
 account for these receipts or their workspaces. Recover a full backup or PITR
 point containing the receipts, or use a following hourly archive that carries them.
-Older hourly files omitted the installation registry. An overlay of
-those files can proceed when the nightly has no live claims and the archive's
-shared snapshot confirms the same total number of historical claims, or when
-both backups predate any claims. Otherwise, use the full backup alone or an
-hourly file containing the registry. The dry run detects the same incompatibility.
 
 **The `erased` count is a partial safeguard.** It checks direct
 member/identity references and merged-away members. It does not reproduce
@@ -307,17 +302,9 @@ blocked; a connection pause alone still accepts and retains transport. Include
 all connections reading the same namespace and stale exports, retries and
 replays in this hold.
 
-Reapply requests with a reconciled restored holder through the admin erasure path
-`DELETE /community/v1/user/{email}` on the isolated restore, using the affected
-person's restored email, or have an operator invoke the engine's
-`redactMember` with the reconciled member id. Do not copy audit tombstones or
-null observation columns by hand: those shortcuts omit labels, transport,
-thread facts and downstream erasure events. This release has no member-id CLI
-erasure command. Ingest suppression currently depends on retained identities
-and `member.redacted` audit rows, not a standalone namespace/external-id table.
-A ledger replay for absent accounts needs a new scoped suppression contract,
-restore support and REST/CLI/MCP parity; that engine change is outside this
-recovery-procedure fix. The blocking verification above is mandatory meanwhile.
+For each affected person you can identify in the isolated restore, submit `DELETE /community/v1/user/{email}` as an admin. Use the person's restored email address. Do not edit audit records or clear observation columns by hand. That would leave labels, transport data, thread facts and downstream copies untouched.
+
+Datum uses retained identities and `member.redacted` audit records to prevent reimport. If an account is absent from the restore, keep ingestion blocked until you complete the verification above.
 
 Verify each reconciled holder has a new `member.redacted` audit row and inspect
 its `after` counts and attribution warnings. Check that the restored person's
@@ -458,9 +445,8 @@ the wrong one: the role in `DATABASE_URL` is what the API, the worker and every
 sake of one `pg_dump` a night.
 
 So the exemption has a role of its own, and **that role cannot log in**.
-Migration 0042 makes `ocmgr_backup`: `NOLOGIN`, `NOINHERIT`, read-only
-through Postgres's own `pg_read_all_data`. Migration 0226 explicitly enables
-inheritance on that read-all membership so schemas created later are covered.
+The `ocmgr_backup` role has `NOLOGIN` and `NOINHERIT`.
+It inherits read access through `pg_read_all_data`, including access to schemas you create later.
 The backup role is granted to the migrating role `WITH
 INHERIT FALSE, SET TRUE`. `ocmgr backup` connects with the same
 `DATABASE_URL` as everything else and then `pg_dump --role=ocmgr_backup`;
@@ -469,8 +455,7 @@ ROLE`, so the yardstick and the dump see the same database. Nothing new goes in
 `.env`, and an ordinary query on an ordinary connection is exactly as
 constrained as it was before.
 
-On the compose stack and in CI this happens on its own — `POSTGRES_USER` is the
-cluster superuser, so the migration can set the two things only a superuser can.
+On the Compose stack, `POSTGRES_USER` is the cluster superuser. The migration configures the backup role automatically.
 On a managed Postgres whose role merely owns the schema, the migration creates
 the role, skips those two, and `ocmgr doctor`'s `backup_role` check prints
 what to run once:
@@ -488,9 +473,6 @@ backup role itself `NOINHERIT`; the explicit membership option is what permits
 this one read-only grant. Without it, the default on PostgreSQL 16+ is false,
 and a later queue schema can make a full dump fail despite older table grants.
 
-An install set up the old way keeps working: `backup` uses the login role's own
-`BYPASSRLS` when there is no privileged `ocmgr_backup`, and says so.
-
 **The `auth_*` tables are in the dump**, and the instinct to exclude them —
 sessions, verification tokens, the OAuth provider's signing keys — is wrong. A
 restore without them is a database nobody can sign in to, with the
@@ -507,7 +489,7 @@ ocmgr restore-test --json
 It selects the newest full dump directly inside the configured bucket prefix,
 or directly inside the local backup directory when no bucket is configured.
 It prefers nonempty archives with a nonempty manifest beside them. If no complete
-pair exists, it picks the newest nonempty archive for legacy compatibility. An
+pair exists, it picks the newest nonempty archive. An
 explicit local path works even when the configured bucket's credentials are
 unavailable. For a bucket URL with no prefix, selection covers files at the bucket root.
 When backup history is unavailable, `doctor` dates local archives by the snapshot
@@ -545,8 +527,7 @@ Full restores also reassign the analytics views and functions to the restricted
 roles specified by their migrations. The `rls` check reports a failure if a
 manual restore left those objects or their private rollups under the wrong owner.
 When the optional events profile has created delivery tables, the same check
-verifies their restricted owner against the full manifest. Older archives
-with Outpost tables need an explicit local `--outpost-role` during recovery.
+verifies their restricted owner against the full manifest.
 See [Restoring Outpost delivery tables](https://ocmgr.com/docs/events/operations#restoring-outpost-delivery-tables).
 
 It exits non-zero on any failed check and records the result in `ops.backup_runs`,

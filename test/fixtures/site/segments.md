@@ -94,9 +94,7 @@ actor, so `contact.is_team` is the condition that says so.
 
 ## Using segments
 
-Every capability below is a CLI command, a REST route and an MCP tool, which is
-the parity rule. [Tool reference](https://ocmgr.com/docs/reference) is the table; this is
-the order to do them in.
+See the [tool reference](https://ocmgr.com/docs/reference) for the corresponding CLI commands, REST routes and MCP tools.
 
 ### At a terminal
 
@@ -184,10 +182,7 @@ filters that go stale on their own. Explicit refresh completes every page before
 returning `status: "walked"`, over REST and MCP as well as at a terminal, without
 requiring a worker. Large walks can take longer than a normal read.
 
-Automatic refreshes commit one page of 2,000 member rows at a time. The cursor
-is private; status, get and list expose only the committed page count and
-`queuedAt`, the time the refresh entered the durable backlog for the sweep
-(not a pg-boss acceptance receipt). It can be null on older pending segments.
+Automatic refreshes save progress every 2,000 members. Status, get and list show the number of completed pages and `queuedAt`, the time the refresh entered the queue.
 A stopped worker leaves this progress visible; restarting it or running an
 explicit refresh completes the work. Changing the filter resets the cursor.
 The web polls pending refreshes, showing “Refresh pending” before the first

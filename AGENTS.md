@@ -27,7 +27,7 @@ counts once `ocmgr members classify-non-persons` has run, though they are not te
 `isOutsideCommunitySql` is the count's test, `isTeamMemberSql` still means staff.
 Neither reaches the matcher.
 `packages/engine/src/{organisations,team,provenance}.ts` and the "Who counts as
-the community" section of `https://ocmgr.com/docs/agents/api-behaviour` are the long versions.
+the community" section of `https://ocmgr.com/docs/members` are the long versions.
 
 ## Ground rules
 
@@ -654,7 +654,7 @@ stats. Limit stops and partial returns carry a signed one-hour continuation toke
 pass it with identical code, read progress with `ocmgr.resume()` and use the fixed
 `ocmgr.cutoff()` in date filters. Member/activity/thread/organisation cursors bind
 filters and sort, but pagination is not a historical snapshot.
-`OCMGR_EXPLORE=off` refuses it across REST, CLI and MCP. See `https://ocmgr.com/docs/agents/api-behaviour` for
+`OCMGR_EXPLORE=off` refuses it across REST, CLI and MCP. See `https://ocmgr.com/docs/agents/mcp#read-only-code-exploration` for
 limits and `packages/mcp/src/explore/allowlist.ts` for every exclusion reason.
 
 Three rules hold across the surface and are tested, not just documented:
@@ -687,7 +687,7 @@ ChatGPT, Cursor or `claude mcp add --transport http`. The instance is its own
 OAuth 2.1 authorization server (`@better-auth/mcp` + `@better-auth/cimd` + the
 JWT plugin, all in `packages/auth`); the endpoint is the protected resource
 (`apps/api/src/mcp.ts`). `https://ocmgr.com/docs/agents/client-setup` is the page for whoever is
-connecting one; `https://ocmgr.com/docs/agents/api-behaviour` has the address table.
+connecting one; `https://ocmgr.com/docs/agents/mcp#the-agent-surface-by-address` has the address table.
 
 Hosted compact discovery lists `explore`, eleven essential reads, `submit_feedback`
 (so every connection can report a problem) and every write or admin tool allowed
@@ -794,7 +794,7 @@ create` at a terminal stays as the bootstrap — whoever runs it already has
 `DATABASE_URL`. Keys record who issued them, and a key issued by a person is
 revoked when that person leaves the workspace (every membership ending goes
 through `endWorkspaceMembership`; terminal-minted keys have no issuer and stay);
-`https://ocmgr.com/docs/agents/api-behaviour` has the whole story.
+`https://ocmgr.com/docs/agents/rest#keys-belong-to-people` has the whole story.
 
 `apikey create` prints the secret exactly once — it is stored as a SHA-256 and
 exists nowhere else — along with the `curl` that proves it works. `apikey list`
@@ -1063,7 +1063,7 @@ committed before bounded pinned upstream I/O. Responses apply injected-value and
 graph-email redaction, encrypted 24-hour same-server ephemeral references and binary withholding. `embed: true` permits embedded references with preview/plan positions. `phone` is ephemeral-only. `ephemeral_refs` is vault-encrypted with a keyed per-server deduplication hash; rotation refreshes hashes. A `kind: piece` gateway names an existing piece connection and reviewed `catalogue/actions` mapping; props need their own field allowlist as well as policy. HubSpot create_contact uses the existing pinned custom_api_call through the isolated action runner. `tools/list` needs
 read; all upstream calls need write. Admin configuration/preview and read-only
 resolution history have CLI/REST/MCP parity (252 tools).
-See `https://ocmgr.com/docs/agents/api-behaviour` and `https://ocmgr.com/docs/agents/client-setup` for the policy and setup.
+See `https://ocmgr.com/docs/agents/client-setup#gateway-servers` for the policy and setup.
 
 **Act** (ADR 0047 Phase 3): `act` / `ocmgr act --code <js>|--file <path> --json` /
 `POST /v1/act` is the write-scoped code-mode sibling of explore and an agent
