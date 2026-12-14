@@ -1309,7 +1309,7 @@ function Row({
         up across the row and from row to row. On a touch phone the checkbox
         is always shown, so the row leaves room for it.
       */}
-      <article className="group relative grid min-h-row grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-rule px-4 py-3.5 hover:bg-wash focus-within:bg-wash max-md:[@media(hover:none)]:pl-9 md:grid-cols-[minmax(6rem,22%)_minmax(0,1fr)_auto] md:gap-x-4 md:gap-y-1 md:px-6 md:py-2">
+      <article className="group relative grid min-h-row grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-rule px-4 py-3.5 hover:bg-wash focus-within:bg-wash max-md:[@media(hover:none)]:pl-11 md:grid-cols-[minmax(6rem,22%)_minmax(0,1fr)_auto] md:gap-x-4 md:gap-y-1 md:px-6 md:py-2">
         <input
           type="checkbox"
           aria-label={
@@ -1319,7 +1319,7 @@ function Row({
           }
           checked={selected}
           onChange={toggle}
-          className="absolute left-1 opacity-0 group-hover:opacity-100 focus:opacity-100 checked:opacity-100 [@media(hover:none)]:opacity-100"
+          className="absolute left-1 opacity-0 group-hover:opacity-100 focus:opacity-100 checked:opacity-100 [@media(hover:none)]:opacity-100 max-md:[@media(hover:none)]:left-4"
         />
         <div className="flex min-w-0 items-center gap-2.5">
           <Avatar name={name} size={28} className="max-md:!size-6" />
