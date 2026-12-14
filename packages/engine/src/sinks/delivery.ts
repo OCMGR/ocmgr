@@ -324,6 +324,10 @@ export async function deliverSink(
   runtime: SinkRuntime,
   options: {
     test?: boolean;
+    /**
+     * Called just before the vendor call, and again when the far side kept a
+     * field so the final properties differ from what was prepared.
+     */
     onProperties?: (properties: Record<string, unknown>) => void;
     /** Latest admission for this fetched job batch, before its expiry. */
     admissionDeadline?: number;
@@ -1122,6 +1126,8 @@ export async function deliverSink(
         ? {}
         : { signal: options.signal, pieceCancelGraceMs: SINK_CANCEL_GRACE_MS }),
     };
+    // Before dispatch: tests hold the vendor call at this point.
+    options.onProperties?.(properties);
     const invocation: SinkInvocation = {
       sink: loaded.mapping,
       piece: loaded.piece,
@@ -1193,6 +1199,7 @@ export async function deliverSink(
       if (survivorId) {
         properties = { ...properties };
         delete properties.email;
+        options.onProperties?.(properties);
         // Update only. A deletion or key removal during the reads must never
         // turn this partial write into creation of a second contact.
         outcome = await send({
@@ -1219,8 +1226,6 @@ export async function deliverSink(
       }
     }
   } catch (error) {
-    // A test still reports what it tried to send when the piece throws.
-    options.onProperties?.(properties);
     if (error instanceof SinkNotVerifiedError) {
       // Credentials changed after claiming but before any vendor call. Refund
       // this claim, without changing a newer claimant's state, and park it as
@@ -1345,10 +1350,10 @@ export async function deliverSink(
   }
 
   // Exclude fields the remote record already owns from the test result and receipt.
-  if (outcome.status === 'ok') {
-    for (const field of outcome.omittedFields ?? []) delete properties[field];
+  if (outcome.status === 'ok' && outcome.omittedFields?.length) {
+    for (const field of outcome.omittedFields) delete properties[field];
+    options.onProperties?.(properties);
   }
-  options.onProperties?.(properties);
   if (
     outcome.status !== 'ok' &&
     outcome.failureClass &&
