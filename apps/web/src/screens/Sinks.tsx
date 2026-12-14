@@ -995,7 +995,7 @@ export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
     <DeliveryCard
       name={sink.name}
       sourceKind={sinkSourceKind(sink.mapping)}
-      kind={`Sink · ${sink.subject === 'organisation' ? 'organizations' : 'members'}`}
+      kind={`Sink · ${sink.subject === 'organisation' ? 'organizations' : sink.subject === 'activity' ? 'activity' : 'members'}`}
       destination={sinkDestination(sink.id)}
       topics={sink.topics}
       stats={sink.deliveryStats}
@@ -1653,6 +1653,14 @@ export function SinkForm({
     sink?.filter.segmentId ?? (savedFilter ? SAVED_FILTER : ''),
   );
   const subject = mappingSubject(mapping);
+  // Both member and activity sinks select people by segment. A controlled
+  // select without a matching option displays its first option (everyone).
+  const audienceSegments = subject === 'organisation' ? [] : (segments.data?.segments ?? []);
+  const missingSegment =
+    subject !== 'organisation' &&
+    segmentId !== '' &&
+    segmentId !== SAVED_FILTER &&
+    !audienceSegments.some((s) => s.id === segmentId);
   const [audienceRoot, setAudienceRoot] = useState<BuilderNode>(() =>
     toBuilderRoot(
       sink?.subject === 'organisation' && sink.filter.filter
@@ -1758,7 +1766,11 @@ export function SinkForm({
               if (mappingPiece(next) !== mappingPiece(mapping)) setConnectionId('');
               // A segment is a list of people, so it cannot be an organisation
               // sink's audience.
-              if (to !== mappingSubject(mapping) && segmentId !== SAVED_FILTER) setSegmentId('');
+              if (
+                (to === 'organisation') !== (subject === 'organisation') &&
+                segmentId !== SAVED_FILTER
+              )
+                setSegmentId('');
             }}
             className={field}
           >
@@ -1831,12 +1843,16 @@ export function SinkForm({
             {subject === 'organisation' && (
               <option value={ORGANISATION_FILTER}>organizations matching a filter</option>
             )}
-            {subject === 'member' &&
-              (segments.data?.segments ?? []).map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+            {missingSegment && (
+              <option value={segmentId} disabled>
+                {segments.isPending ? 'Loading saved segment…' : 'Saved segment unavailable'}
+              </option>
+            )}
+            {audienceSegments.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
           </select>
         </label>
       </div>
@@ -1882,6 +1898,13 @@ export function SinkForm({
       >
         <span className="text-fine text-muted">{mappingLabel(mapping)}</span>
       </Tooltip>
+
+      {(mapping === 'google-sheets' || mapping === 'google-sheets-organisations') && (
+        <p className="text-fine text-muted">
+          Keep IDs in column A and leave the columns in order. Use a separate tab for sorting.
+          Moving rows during a write can update the wrong record.
+        </p>
+      )}
 
       {mapping.endsWith('-activities') && (
         <label className="text-cell">
@@ -2141,9 +2164,8 @@ export function SinkForm({
                 return;
               }
             }
-            // The audience is sent only when this form can say what it is. On
-            // `SAVED_FILTER` it is left out entirely, which is what "do not
-            // change the audience" means to a `filter` that is replaced whole.
+            // PATCH replaces the whole filter. Leave an unavailable saved
+            // segment or custom filter alone unless the user replaces it.
             const draft = {
               ...(mappingSubject(mapping) === 'activity'
                 ? {
@@ -2157,7 +2179,8 @@ export function SinkForm({
               topics,
               ...(filteredOrganisations && audienceFilter
                 ? { audienceFilter }
-                : segmentId === SAVED_FILTER
+                : segmentId === SAVED_FILTER ||
+                    (missingSegment && segmentId === sink?.filter.segmentId)
                   ? {}
                   : { segmentId }),
             };

@@ -1532,6 +1532,14 @@ export async function deliverSink(
       ).then(logOutcome);
   }
   if (outcome.status === 'skipped') {
+    // A backfill cannot recreate the losing member's merge. Use ordinary
+    // bounded retries so a prolonged layout problem remains operator-retryable.
+    if (
+      row.action === 'merge' &&
+      loaded.mapping.id === 'google-sheets' &&
+      (outcome.repairable || outcome.code === 401 || outcome.code === 403)
+    )
+      return deferSinkDelivery(db, workspaceId, row, outcome.reason, now()).then(logOutcome);
     let reason = outcome.reason;
     if (outcome.code === 409 && loaded.mapping.id === 'hubspot' && row.action === 'upsert') {
       reason = hubspotConflictMessage(outcome.reason);

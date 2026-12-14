@@ -423,6 +423,99 @@ describe('Settings → Destinations → Sinks', () => {
     },
   );
 
+  it.each([
+    'amplitude',
+    'mixpanel',
+    'posthog',
+    'segment',
+    'bigquery-activities',
+    'postgres-activities',
+    'snowflake-activities',
+    's3-activities',
+  ])('shows and retains the saved segment when renaming %s', async (mapping) => {
+    const warehouse = mapping.endsWith('-activities');
+    const service = mapping.replace(/-activities$/, '');
+    const connector =
+      warehouse && service !== 'bigquery'
+        ? `piece:${service}`
+        : service === 'posthog'
+          ? 'posthog-analytics'
+          : service;
+    const connection = {
+      ...PIECE,
+      id: 'activity-source',
+      name: service,
+      kind: connector,
+      connector,
+      config: { region: 'us' },
+    };
+    const sink = {
+      ...SINKS[0],
+      id: 'sink-1',
+      name: 'Activity test',
+      mapping,
+      subject: 'activity',
+      kind: warehouse ? 'warehouse' : 'analytics',
+      connectionId: connection.id,
+      topics: ['activity.created'],
+      config: warehouse ? { include_titles: false } : { user_key: 'member_id' },
+      filter: { segmentId: 'seg-1' },
+    };
+    server.use(
+      http.get('/v1/sinks', () => HttpResponse.json({ sinks: [sink] })),
+      http.get('/v1/connections', () => HttpResponse.json({ connections: [connection] })),
+      http.get('/v1/connections/activity-source', () => HttpResponse.json(connection)),
+    );
+    const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+    const about = await screen.findByLabelText('About');
+    await waitFor(() => expect(about).toHaveDisplayValue('Champions'));
+    await user.type(screen.getByLabelText('Call it'), ' renamed');
+    const save = screen.getByRole('button', { name: 'Save' });
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await waitFor(() =>
+      expect(
+        bodyOf(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')).filter,
+      ).toEqual({ segment_id: 'seg-1' }),
+    );
+  });
+
+  it('retains a chosen audience across member and activity mappings and clears it for organizations', async () => {
+    const { user } = await openSinks();
+    await addSink(user, 'Warehouse sync');
+    const mapping = await screen.findByLabelText('Write to');
+    const about = screen.getByLabelText('About');
+    await user.selectOptions(mapping, 'google-sheets');
+    expect(screen.getByText(/Use a separate tab for sorting/)).toBeVisible();
+    await user.selectOptions(
+      about,
+      await within(about).findByRole('option', { name: 'Champions' }),
+    );
+    await user.selectOptions(mapping, 'bigquery-activities');
+    expect(about).toHaveDisplayValue('Champions');
+    await user.selectOptions(mapping, 'bigquery-organisations');
+    expect(about).toHaveDisplayValue('every organization');
+    expect(within(about).queryByRole('option', { name: 'Champions' })).toBeNull();
+  });
+
+  it('keeps an unavailable segment visible instead of displaying the whole community', async () => {
+    server.use(http.get('/v1/segments', () => HttpResponse.json({ segments: [] })));
+    const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+    const about = await screen.findByLabelText('About');
+    await waitFor(() => expect(about).toHaveDisplayValue('Saved segment unavailable'));
+    expect(about).toHaveValue('seg-1');
+    await user.type(screen.getByLabelText('Call it'), ' renamed');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(recorded.some((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')).toBe(
+        true,
+      ),
+    );
+    expect(
+      bodyOf(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1')),
+    ).not.toHaveProperty('filter');
+  });
+
   it('keeps analytics connection edits with their selected project across late responses', async () => {
     const connections = ['first', 'slow', 'last'].map((id) => ({
       ...PIECE,

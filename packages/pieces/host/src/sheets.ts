@@ -15,10 +15,10 @@
  * - An existing row is updated cell by cell with `values:batchUpdate`, only for
  *   the columns this delivery carries, so a property the golden record has
  *   nothing to say about does not blank what is there. A new row is appended.
- *   The row is addressed by the number the read found. Sheets has no
- *   conditional write, so a person sorting the tab or inserting a row in the
- *   second between the read and the write puts the cells on another member's
- *   row. That is a documented limit (https://ocmgr.com/docs/sinks/mappings, "Do not sort the tab").
+ *   Recheck the tab, header and every matching row in a single snapshot just
+ *   before using row numbers or declaring a key absent. Sheets has no atomic
+ *   compare-and-write for values. Keep the tab unsorted during sync even with
+ *   this guard (https://ocmgr.com/docs/sinks/mappings, "Do not sort the tab").
  * - Every write is `valueInputOption=RAW`: a member called `=IMPORTXML(…)` is
  *   a string in a cell, never a formula — and is written as `'=IMPORTXML(…)`,
  *   so it stays text in a CSV downloaded from the tab and opened in Excel.
@@ -79,7 +79,7 @@ export const SHEET_MERGED_COLUMN = 'merged_into';
 
 type Outcome =
   | { status: 'ok'; farId?: string; response: unknown }
-  | { status: 'skipped'; reason: string; code: number }
+  | { status: 'skipped'; reason: string; code: number; repairable?: true }
   | { status: 'retry'; reason: string; seconds: number; paced?: true; mayHaveWritten?: true };
 
 /**
@@ -203,15 +203,97 @@ export interface SheetInvocation {
   timeoutMs?: number;
 }
 
+// A single row or column. Google can omit values for an empty range.
+// A malformed response must never authorize creating a header or appending.
+function singleRange(result: Record<string, unknown>): unknown[] | undefined {
+  const values = result.values;
+  if (values === undefined) return typeof result.range === 'string' ? [] : undefined;
+  if (!Array.isArray(values)) return undefined;
+  if (values.length === 0) return [];
+  return values.length === 1 && Array.isArray(values[0]) ? values[0] : undefined;
+}
+
+/** Both ranges come from one spreadsheet read. Compare literal cell values,
+ * never formula results or display formatting. A changed match set invalidates
+ * the entire delivery, including all duplicate copies of an erased member. */
+function validateLayout(
+  snapshot: Record<string, unknown>,
+  expected: {
+    sheetId: number;
+    tab: string;
+    rowCount: number;
+    header: string[];
+    key: string;
+    rows: number[];
+  },
+): Outcome | undefined {
+  const changed: Outcome = {
+    status: 'retry',
+    seconds: 15,
+    reason: 'Google Sheets rows changed during delivery. Retry with a fresh lookup.',
+  };
+  const sheet = record(
+    Array.isArray(snapshot.sheets) && snapshot.sheets.length === 1 ? snapshot.sheets[0] : undefined,
+  );
+  const properties = record(sheet.properties);
+  if (
+    properties.sheetId !== expected.sheetId ||
+    properties.title !== expected.tab ||
+    record(properties.gridProperties).rowCount !== expected.rowCount
+  )
+    return changed;
+  const ranges = Array.isArray(sheet.data) ? sheet.data.map(record) : [];
+  const dataAt = (column: number) =>
+    ranges.find((grid) => (grid.startRow ?? 0) === 0 && (grid.startColumn ?? 0) === column)
+      ?.rowData;
+  const ids = dataAt(0);
+  const rest = dataAt(1);
+  if (!Array.isArray(ids) || !Array.isArray(rest) || ids.length > expected.rowCount) return changed;
+  const values = (row: unknown): unknown[] => {
+    const cells = record(row).values;
+    return Array.isArray(cells) ? cells.map((cell) => record(cell).userEnteredValue) : [];
+  };
+  const header = [values(ids[0])[0], ...values(rest[0])];
+  if (
+    header.length !== expected.header.length ||
+    expected.header.some((name, i) => record(header[i]).stringValue !== name)
+  )
+    return {
+      status: 'skipped',
+      code: 409,
+      repairable: true,
+      reason:
+        '409: the Google Sheets header changed. Restore the mapped columns in order and verify the sink again.',
+    };
+  let matched = 0;
+  for (let i = 1; i < ids.length; i++) {
+    const value = values(ids[i])[0];
+    if (value === undefined) continue;
+    const id = record(value).stringValue;
+    if (typeof id !== 'string')
+      return {
+        status: 'skipped',
+        code: 409,
+        repairable: true,
+        reason:
+          '409: column A must contain literal text IDs. Restore the IDs and verify the sink again.',
+      };
+    if (id !== expected.key) continue;
+    if (expected.rows[matched] !== i + 1) return changed;
+    matched++;
+  }
+  if (matched !== expected.rows.length) return changed;
+}
+
 /** How many requests an operation will make at most: the pacer reserves them up front. */
 const COST: Record<string, number> = {
   provision: 1,
   check: 1,
   create: 2,
-  upsert: 3,
-  redact: 3,
-  merge: 3,
-  dissolve: 3,
+  upsert: 4,
+  redact: 4,
+  merge: 4,
+  dissolve: 4,
 };
 
 export async function invokeSheetAction(
@@ -245,7 +327,7 @@ export async function invokeSheetAction(
     query: Record<string, string | number> = {},
     body?: unknown,
   ): Promise<Record<string, unknown>> => {
-    writing = method !== 'GET';
+    writing = method !== 'GET' && path !== ':getByDataFilter';
     const outcome = await callPiece(
       input.piece,
       ctx,
@@ -273,28 +355,30 @@ export async function invokeSheetAction(
   const readHeader = async () => {
     const got = await call('GET', `/values/${range(tab, `A1:${last}1`)}`, {
       majorDimension: 'ROWS',
+      valueRenderOption: 'FORMULA',
     });
-    const rows = Array.isArray(got.values) ? got.values : [];
-    return (Array.isArray(rows[0]) ? rows[0] : []).map((v) => String(v));
+    return singleRange(got);
   };
   try {
-    if (input.op === 'check') {
+    if (input.op === 'check' || input.op === 'create') {
       const found = await readHeader();
-      if (found.length === 0)
-        return { status: 'skipped', code: 404, reason: '404: the tab has no header row yet' };
-      if (found.join('\u0000') !== header.join('\u0000'))
-        return {
-          status: 'skipped',
-          code: 409,
-          reason:
-            `409: the tab's header row is not this mapping's (${header.join(', ')}); ` +
-            'refusing to write over somebody else’s sheet',
-        };
-      return { status: 'ok', response: { status: 200, body: { header: 'matches' } } };
-    }
-    if (input.op === 'create') {
+      if (!found)
+        return { status: 'retry', seconds: 30, reason: 'Google returned an unreadable header row' };
+      if (input.op === 'check') {
+        if (found.length === 0)
+          return { status: 'skipped', code: 404, reason: '404: the tab has no header row yet' };
+        if (found.length !== header.length || header.some((field, i) => found[i] !== field))
+          return {
+            status: 'skipped',
+            code: 409,
+            reason:
+              `409: the tab's header row is not this mapping's (${header.join(', ')}); ` +
+              'refusing to write over somebody else’s sheet',
+          };
+        return { status: 'ok', response: { status: 200, body: { header: 'matches' } } };
+      }
       // Only an empty tab gets a header: never overwrite one that is there.
-      if ((await readHeader()).length > 0)
+      if (found.length > 0)
         return { status: 'skipped', code: 409, reason: '409: the tab already has a header row' };
       await call(
         'PUT',
@@ -310,47 +394,97 @@ export async function invokeSheetAction(
     // prove there is no duplicate beyond it. Grid metadata bounds the entire
     // allocated tab, including empty rows, before we claim a complete update.
     const metadata = await call('GET', '', {
-      fields: 'sheets(properties(title,gridProperties(rowCount)))',
+      fields: 'sheets(properties(sheetId,title,gridProperties(rowCount)))',
     });
     const sheet = (Array.isArray(metadata.sheets) ? metadata.sheets : [])
       .map((sheet) => record(record(sheet).properties))
       .find((properties) => properties.title === tab);
     if (!sheet)
-      return { status: 'skipped', code: 400, reason: '400: the target tab was not found' };
+      return {
+        status: 'skipped',
+        code: 400,
+        repairable: true,
+        reason: '400: the target tab was not found',
+      };
     const rowCount = record(sheet.gridProperties).rowCount;
     if (typeof rowCount !== 'number' || !Number.isSafeInteger(rowCount) || rowCount < 1)
       return {
         status: 'skipped',
         code: 502,
+        repairable: true,
         reason: '502: Google returned no usable tab row limit',
       };
     if (rowCount > SHEETS_MAX_ROWS)
       return {
         status: 'skipped',
         code: 413,
+        repairable: true,
         reason: `413: the tab has more than ${SHEETS_MAX_ROWS} allocated rows including its header; remove unused rows or use a smaller tab before retrying`,
+      };
+    const sheetId = sheet.sheetId;
+    if (typeof sheetId !== 'number' || !Number.isSafeInteger(sheetId) || sheetId < 0)
+      return {
+        status: 'skipped',
+        code: 502,
+        repairable: true,
+        reason: '502: Google returned no usable tab id',
       };
     const keys = await call('GET', `/values/${range(tab, `A2:A${SHEETS_MAX_ROWS + 1}`)}`, {
       majorDimension: 'COLUMNS',
+      valueRenderOption: 'FORMULA',
     });
-    const column =
-      Array.isArray(keys.values) && Array.isArray(keys.values[0]) ? keys.values[0] : [];
+    const column = singleRange(keys);
+    if (!column)
+      return { status: 'retry', seconds: 30, reason: 'Google returned an unreadable key column' };
     /*
      * Every row holding our id, not the first. One sink appends a member once,
      * but two sinks pointed at one tab, or a person copying a row, leave two;
      * an erasure that blanked the first and kept the second would leave the
      * person's details in the sheet with `redacted` set beside the other copy.
      */
-    const rows = column.flatMap((v, i) => (String(v) === input.key ? [i + 2] : []));
-    const index = rows.length > 0 ? 0 : -1;
+    const rows = column.flatMap((v, i) => (v === input.key ? [i + 2] : []));
     // Even a found key may have another copy beyond the bounded read. Never
     // report complete erasure (or update) from a potentially truncated key list.
     if (column.length >= SHEETS_MAX_ROWS)
       return {
         status: 'skipped',
         code: 413,
+        repairable: true,
         reason: `413: the tab has ${SHEETS_MAX_ROWS} or more rows, more than the sink reads to find one`,
       };
+    // Use the numeric tab id so a replacement tab with the same name cannot
+    // validate the first lookup. Read A1 with the keys so even an empty key
+    // column has a sentinel. The other range covers only the remaining header.
+    const snapshot = await call(
+      'POST',
+      ':getByDataFilter',
+      {
+        fields:
+          'sheets(properties(sheetId,title,gridProperties(rowCount)),data(startRow,startColumn,rowData(values(userEnteredValue))))',
+      },
+      {
+        dataFilters: [
+          { gridRange: { sheetId, startColumnIndex: 0, endColumnIndex: 1, endRowIndex: rowCount } },
+          {
+            gridRange: {
+              sheetId,
+              startColumnIndex: 1,
+              endColumnIndex: header.length,
+              endRowIndex: 1,
+            },
+          },
+        ],
+      },
+    );
+    const guard = validateLayout(snapshot, {
+      sheetId,
+      tab,
+      rowCount,
+      header,
+      key: input.key,
+      rows,
+    });
+    if (guard) return guard;
     const keyColumn = input.sink.sink.key_property;
     let cells: Record<string, unknown>;
     if (input.op === 'merge') {
@@ -360,7 +494,7 @@ export async function invokeSheetAction(
     } else cells = { ...input.fields };
     delete cells[keyColumn];
     const known = Object.entries(cells).filter(([name]) => header.includes(name));
-    if (index < 0) {
+    if (rows.length === 0) {
       // Nothing of ours to blank, re-point or dissolve: a row we never wrote.
       if (input.op !== 'upsert') return { status: 'ok', response: { status: 200, body: {} } };
       const row = header.map((h) => (h === keyColumn ? input.key : cell(cells[h])));
@@ -422,6 +556,8 @@ export async function invokeSheetAction(
       return {
         status: 'skipped',
         code: err.status,
+        // A tab can disappear even between the final read and batchUpdate.
+        ...(err.status === 400 && PRIORITY_OPS.has(input.op) ? { repairable: true as const } : {}),
         reason:
           err.status === 400
             ? '400: the tab was not found, or the range was refused'

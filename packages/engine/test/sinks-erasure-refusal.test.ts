@@ -290,10 +290,20 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
     expect(await f.read()).toMatchObject({ status: 'skipped' });
   });
 
-  it('reads a Google Sheets 400 for a missing tab as final', async () => {
-    const f = await fixture('google-sheets', 'sheets', 'member');
-    await expect(f.deliver(http(400))).resolves.toMatchObject({ status: 'skipped' });
-  });
+  it.each([
+    ['google-sheets', 'member'],
+    ['google-sheets-organisations', 'organisation'],
+  ] as const)(
+    'holds %s cleanup when the tab or range has disappeared during lookup',
+    async (mapping, subject) => {
+      const f = await fixture(mapping, 'sheets', subject);
+      await expect(f.deliver(http(400))).resolves.toMatchObject({
+        status: 'retry_after',
+        seconds: 3600,
+      });
+      expect(await f.read()).toMatchObject({ status: 'pending', attempts: 0 });
+    },
+  );
 
   it('spends attempts on a warehouse failure with no status, which a person can requeue', async () => {
     for (const [mapping, vendor] of [
