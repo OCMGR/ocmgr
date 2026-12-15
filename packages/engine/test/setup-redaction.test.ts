@@ -64,3 +64,16 @@ it.each([true, false])(
     });
   },
 );
+
+it('keeps structural detail keys when a credential is very short', () => {
+  expect(
+    safeResult(
+      { ok: false, message: 'Not tried', details: { retryable: true, reason: 'x', a: 'b' } },
+      { token: 'a' },
+    ),
+  ).toEqual({
+    ok: false,
+    message: 'Not tried',
+    details: { retryable: true, reason: 'x', '[redacted]': 'b' },
+  });
+});

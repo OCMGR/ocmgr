@@ -245,13 +245,21 @@ export function safeResult(
   const secrets = [...variants].sort((a, b) => b.length - a.length);
   const scrub = (value: string) =>
     secrets.reduce((s, secret) => s.split(secret).join('[redacted]'), value);
+  // A short credential (a test's 'a', a PIN) would otherwise rewrite structural
+  // keys such as `retryable`. Keys still lose any credential long enough to be
+  // a real secret, and a key that is exactly a credential is redacted whole.
+  const long = secrets.filter((secret) => secret.length >= 8);
+  const scrubKey = (key: string) =>
+    secrets.includes(key)
+      ? '[redacted]'
+      : long.reduce((s, secret) => s.split(secret).join('[redacted]'), key);
   const clean = (value: unknown): unknown => {
     if (typeof value === 'string') return scrub(value);
     if (Array.isArray(value)) return value.map(clean);
     if (value && typeof value === 'object')
       return Object.fromEntries(
         Object.entries(value).map(([key, entry]) => [
-          scrub(key),
+          scrubKey(key),
           /token|secret|password|authorization|cookie|api[_-]?key|private[_-]?key|^pem$/i.test(key)
             ? '[redacted]'
             : clean(entry),
