@@ -250,7 +250,7 @@ export async function verifySink(
       return {
         ok: true,
         message:
-          'S3 prefix checked. Write access is untested. Confirm a disposable record arrives in the bucket.',
+          'S3 bucket name, region format and prefix checked. Write access is untested. Confirm a disposable record arrives in the bucket.',
         details,
       };
     return { ok: true, message: 'This mapping declares no key property to check.', details };

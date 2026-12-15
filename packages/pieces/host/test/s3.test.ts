@@ -179,6 +179,64 @@ it('refuses a malformed prefix even for the read-only credential check', async (
   expect(s3Fetch).not.toHaveBeenCalled();
 });
 
+it('rejects unusable S3 destinations at setup and retains the default region and prefix', () => {
+  const schema = createPieceConnector(piece, {}).configSchema;
+  expect(schema.parse({ bucket: 'fixture.test' })).toMatchObject({
+    region: 'us-east-1',
+    prefix: 'ocmgr',
+  });
+  for (const invalid of [
+    { bucket: 'bad..bucket' },
+    { bucket: '127.0.0.1' },
+    { region: 'auto' },
+    { prefix: 'wrong//prefix' },
+    { prefix: 'trailing/' },
+  ]) {
+    expect(schema.safeParse({ ...config, ...invalid }).success).toBe(false);
+  }
+});
+
+it.each([
+  ['cn-north-1', 'amazonaws.com.cn'],
+  ['us-gov-west-1', 'amazonaws.com'],
+])('signs both operations in the configured AWS partition for %s', async (region, domain) => {
+  const s3Fetch = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null));
+  const context = { ...ctx, config: { ...config, region } };
+  await callPiece(piece, context, { kind: 'verify' }, { s3Fetch });
+  await callPiece(piece, context, action, { s3Fetch });
+  expect(s3Fetch.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual([
+    `sts.${region}.${domain}`,
+    `datum-fixture.s3.${region}.${domain}`,
+  ]);
+});
+
+it('leaves evidence for erasure when a dispatched PUT is cancelled', async () => {
+  const stop = new AbortController();
+  const sink = sinkMappingById('s3');
+  const s3Fetch = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+    stop.abort();
+    init?.signal?.throwIfAborted();
+    return new Response(null);
+  });
+  const send = () =>
+    invokeSinkAction(
+      { ...ctx, signal: stop.signal },
+      {
+        sink,
+        piece,
+        action: sink.sink.actions.upsert,
+        delivery,
+        tokens: { fields: { member_id: 'id' } },
+        runtime: { s3Fetch },
+      },
+    );
+  expect(await send()).toMatchObject({ status: 'retry', paced: true, mayHaveWritten: true });
+  const cancelledBeforeDispatch = await send();
+  expect(cancelledBeforeDispatch).toMatchObject({ status: 'retry', paced: true });
+  expect(cancelledBeforeDispatch).not.toHaveProperty('mayHaveWritten');
+  expect(s3Fetch).toHaveBeenCalledTimes(1);
+});
+
 it('retains a safe error and retry delay without exposing AWS responses', async () => {
   const s3Fetch = vi
     .fn<typeof fetch>()

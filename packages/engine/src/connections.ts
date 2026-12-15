@@ -43,6 +43,7 @@ import {
   sameInstanceValue,
 } from '@ocmgr/core';
 import { lockWorkspace as lockGraph, schema, type TenantTx } from '@ocmgr/db';
+import { s3Partition } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
 import { and, eq, exists, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
@@ -685,7 +686,9 @@ export async function updateConnection(
   // still owe erasure, and all their historical keys use this same address.
   if (
     connectorName === 'piece:s3' &&
-    (before.bucket !== parsed.bucket || (before.prefix ?? 'ocmgr') !== (parsed.prefix ?? 'ocmgr'))
+    (before.bucket !== parsed.bucket ||
+      (before.prefix ?? 'ocmgr') !== (parsed.prefix ?? 'ocmgr') ||
+      s3Partition(before.region) !== s3Partition(parsed.region))
   ) {
     const copies = await tx.execute(sql`select 1 from sink_deliveries d
       join sinks s on s.id = d.sink_id and s.workspace_id = d.workspace_id
@@ -693,7 +696,7 @@ export async function updateConnection(
     if (copies.rows.length)
       throw new RequestRefusedError(
         'CONFLICT',
-        'Earlier S3 exports need the original bucket and prefix for erasure. Use a new connection for a different destination.',
+        'Earlier S3 exports need the original bucket and prefix in the same AWS partition for erasure. Use a new connection for a different destination.',
       );
   }
 

@@ -165,6 +165,14 @@ describe.skipIf(databaseUrl() === null)('S3 historical erasure', () => {
     });
     await expect(update({ bucket: 'other-bucket' })).rejects.toThrow(/original bucket and prefix/);
     await expect(update({ prefix: 'other' })).rejects.toThrow(/original bucket and prefix/);
+    // The same name can refer to an unrelated bucket in another partition.
+    for (const region of ['cn-north-1', 'us-gov-west-1']) {
+      await expect(update({ region })).rejects.toThrow(/AWS partition/);
+    }
+    // An incorrect signing region is repairable within the same namespace.
+    expect(await update({ region: 'eu-north-1' })).toMatchObject({
+      config: { bucket: 'test-exports', prefix: 'corrected', region: 'eu-north-1' },
+    });
     expect(await update({}, { secretAccessKey: 'rotated-test-secret' })).toMatchObject({
       config: { bucket: 'test-exports', prefix: 'corrected' },
       changedCredentials: ['secretAccessKey'],

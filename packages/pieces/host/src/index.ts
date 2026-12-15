@@ -35,6 +35,7 @@ export {
   pieceFailureDetails,
   snowflakeFailureReason,
 } from './runtime.js';
+export { s3Partition } from './s3.js';
 export * from './sheets.js';
 export * from './sink-grant.js';
 export * from './sink-live-check.js';

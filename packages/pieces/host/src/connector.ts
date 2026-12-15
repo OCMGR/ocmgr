@@ -44,6 +44,7 @@ import {
   readRetryAfterSeconds,
   substitute,
 } from './runtime.js';
+import { s3Destination } from './s3.js';
 import {
   TypeformOverrides,
   typeformAllBackfill,
@@ -191,6 +192,12 @@ export function pieceConfigSchema(mapping: PieceMapping) {
   }
   if (mapping.id === 'typeform') shape.form_overrides = TypeformOverrides.optional();
   return z.strictObject(shape).superRefine((config, ctx) => {
+    if (mapping.id === 's3') {
+      const target = s3Destination.safeParse(config);
+      if (!target.success)
+        for (const { path, message } of target.error.issues)
+          ctx.addIssue({ code: 'custom', path, message });
+    }
     // An instance connection exists before consent supplies these IDs. Personal
     // tokens still resolve them before creation or require explicit values.
     if (mapping.id === 'calendly' && config.app !== 'instance')

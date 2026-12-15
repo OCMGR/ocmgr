@@ -10,24 +10,49 @@ import { readRetryAfterSeconds } from './retry-after.js';
 export const isS3Api = (name: string, version: string): boolean =>
   name === '@activepieces/piece-amazon-s3' && version === '0.7.0';
 
-const credentials = z.strictObject({
-  accessKeyId: z.string().regex(/^[A-Za-z0-9]{1,128}$/),
-  secretAccessKey: z.string().min(1).max(1024),
+// Bucket names are unique within a partition. Keep the namespace of legacy
+// regions distinct even if this transport cannot currently sign for them.
+export function s3Partition(region: unknown): string {
+  const name = String(region ?? 'us-east-1');
+  if (name.startsWith('cn-')) return 'aws-cn';
+  if (name.startsWith('us-gov-')) return 'aws-us-gov';
+  if (name.startsWith('eusc-')) return 'aws-eusc';
+  return name.match(/^(?:us|eu)-(iso[a-z]?)-/)?.[1] ?? 'aws';
+}
+
+const address = z.object({
   region: z
     .string()
     .max(40)
-    .regex(/^[a-z]{2}-(?:gov-)?[a-z]+-\d+$/),
+    .regex(/^(?:[a-z]{2}|us-gov)-[a-z]+-\d+$/, 'Use an AWS region such as eu-north-1.'),
   bucket: z
     .string()
     .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)
-    .refine((s) => !s.includes('..') && !/^\d+\.\d+\.\d+\.\d+$/.test(s)),
+    .refine(
+      (s) => !s.includes('..') && !/^\d+\.\d+\.\d+\.\d+$/.test(s),
+      'Use a valid S3 bucket name.',
+    ),
+});
+
+const credentials = z.strictObject({
+  ...address.shape,
+  accessKeyId: z.string().regex(/^[A-Za-z0-9]{1,128}$/),
+  secretAccessKey: z.string().min(1).max(1024),
 });
 
 const prefixSchema = z
   .string()
   .max(256)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*(?:\/[A-Za-z0-9_-]+)*$/)
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9_-]*(?:\/[A-Za-z0-9_-]+)*$/,
+    'Use a prefix without empty segments or a trailing slash.',
+  )
   .default('ocmgr');
+
+export const s3Destination = address.extend({
+  region: address.shape.region.default('us-east-1'),
+  prefix: prefixSchema,
+});
 
 export function s3Prefix(value: unknown): string {
   const prefix = prefixSchema.safeParse(value);
@@ -56,7 +81,7 @@ const hmac = (key: string | Buffer, data: string) =>
 // Hash the same bytes we send. Emit neither the secret nor the signature in results.
 function signedRequest(auth: z.infer<typeof credentials>, file?: z.infer<typeof upload>) {
   const service = file ? 's3' : 'sts';
-  const suffix = auth.region.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com';
+  const suffix = s3Partition(auth.region) === 'aws-cn' ? 'amazonaws.com.cn' : 'amazonaws.com';
   // Dotted bucket names do not match the regional wildcard TLS certificate.
   const pathStyle = auth.bucket.includes('.');
   const endpoint = `${service}.${auth.region}.${suffix}`;

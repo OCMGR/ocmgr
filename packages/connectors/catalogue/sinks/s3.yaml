@@ -123,7 +123,7 @@ sink:
         what_to_say: >-
           Grant s3:PutObject on a dedicated private prefix, including existing keys.
           Allow writes without an ACL header. Use the bucket's AWS region.
-          The bucket and prefix are fixed after an attempted write so that
+          The bucket, prefix and AWS partition are fixed after an attempted write so that
           erasure can overwrite earlier objects. Use a new connection to move.
           Configure noncurrent version expiration separately for versioned buckets.
     verify:
