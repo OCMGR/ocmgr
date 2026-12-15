@@ -455,13 +455,16 @@ describe.skipIf(databaseUrl() === null)('google-sheets sink verification', () =>
         invoke: async (...args: Parameters<typeof sheet.runtime.invoke>) => {
           const outcome = await sheet.runtime.invoke(...args);
           // The read that finds no key returns, then the slot stays busy past the lease.
-          if (late && sheet.asked.some((call) => call.query.majorDimension === 'COLUMNS'))
+          if (late && sheet.asked.some((call) => call.url.endsWith(':getByDataFilter')))
             skew = 90_000;
           return outcome;
         },
       } as unknown as SinkRuntime;
       expect(await deliverSink(t.db, ws, id, runtime)).toMatchObject({ status: 'retry_after' });
-      expect(sheet.asked.filter((call) => call.method === 'POST')).toEqual([]);
+      const posts = () =>
+        sheet.asked.filter((call) => call.method === 'POST').map((call) => call.url);
+      // Only the lookup read, which is a POST; nothing is appended.
+      expect(posts()).toEqual([expect.stringMatching(/:getByDataFilter$/)]);
       const [held] = await t.db.tenant(ws, (tx) =>
         tx.select().from(schema.sinkDeliveries).where(eq(schema.sinkDeliveries.id, id)),
       );
@@ -473,7 +476,8 @@ describe.skipIf(databaseUrl() === null)('google-sheets sink verification', () =>
         now: () => new Date(now.getTime() + 120_000),
       } as SinkRuntime;
       expect(await deliverSink(t.db, ws, id, retried)).toMatchObject({ status: 'sent' });
-      expect(sheet.asked.filter((call) => call.method === 'POST').map((call) => call.url)).toEqual([
+      expect(posts()).toEqual([
+        expect.stringMatching(/:getByDataFilter$/),
         expect.stringMatching(/:getByDataFilter$/),
         expect.stringMatching(/:append$/),
       ]);

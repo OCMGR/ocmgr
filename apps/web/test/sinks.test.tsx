@@ -234,6 +234,67 @@ describe('Settings → Destinations → Sinks', () => {
     expect(screen.getByText('property ocmgr_member_id does not exist')).toBeVisible();
   });
 
+  it.each([
+    ['hubspot', 'crm', 'member', true, 'Active'],
+    ['hubspot-companies', 'crm', 'organisation', false, 'Off'],
+    ['snowflake', 'warehouse', 'member', true, 'Active'],
+    ['amplitude', 'analytics', 'activity', true, 'Active'],
+  ] as const)(
+    'keeps an old skip in %s history without calling the sink failing',
+    async (mapping, kind, subject, enabled, status) => {
+      const sentAt = iso(1);
+      const sink = {
+        ...SINKS[0],
+        mapping,
+        kind,
+        subject,
+        enabled,
+        deliveryStats: {
+          windowDays: 7,
+          lastDeliveredAt: sentAt,
+          counts: { delivered: 1, failed: 0, skipped: 1, held: 0 },
+          days: [],
+          byReason: [],
+        },
+      };
+      const old = {
+        id: 'old-skip',
+        status: 'skipped',
+        createdAt: iso(4),
+        updatedAt: iso(3),
+        lastError: 'earlier refusal',
+      };
+      const sent = { id: 'retry', status: 'sent', createdAt: iso(5), sentAt, updatedAt: sentAt };
+      const reads: URLSearchParams[] = [];
+      server.use(
+        http.get('/v1/sinks', () => HttpResponse.json({ sinks: [sink] })),
+        http.get('/v1/sink-deliveries', ({ request }) => {
+          const query = new URL(request.url).searchParams;
+          const state = query.get('status');
+          if (state === 'skipped') reads.push(query);
+          const deliveries =
+            state === 'skipped'
+              ? query.has('since')
+                ? []
+                : [old]
+              : state === 'sent'
+                ? [sent]
+                : [];
+          return HttpResponse.json({ deliveries, total: deliveries.length });
+        }),
+      );
+      mountAt('/settings?section=destinations&destination=sink:sink-1');
+      const history = await screen.findByRole('region', { name: 'Skipped deliveries' });
+      expect(within(history).getByText('earlier refusal')).toBeVisible();
+      expect(within(history).getByText('old-skip')).toBeVisible();
+      expect(reads.some((q) => q.get('since') === sentAt)).toBe(true);
+      expect(screen.getByText(status)).toBeVisible();
+      expect(screen.getByText(`Last wrote on ${dayMonthYear(sentAt)}`)).toBeVisible();
+      expect(screen.queryByText(/Refused:/)).toBeNull();
+      expect(screen.queryByText('Failing')).toBeNull();
+    },
+  );
+
   // Query by state so queued backfill rows cannot hide successful writes or
   // cap the skipped count at the delivery page size.
   it('counts skips and finds the last write past a page of queued rows', async () => {
@@ -249,7 +310,8 @@ describe('Settings → Destinations → Sinks', () => {
           action: 'upsert',
           status: s,
           attempts: 1,
-          createdAt: iso(0),
+          createdAt: iso(5),
+          updatedAt: s === 'skipped' ? iso(0) : sentAt,
           ...(s === 'sent' ? { sentAt } : {}),
           ...(s === 'skipped' ? { lastError: 'quota exceeded' } : {}),
         });

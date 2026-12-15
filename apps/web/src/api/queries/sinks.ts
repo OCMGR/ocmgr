@@ -67,16 +67,22 @@ export function useSinkDeliveries(
   sinkId: string | undefined,
   status?: 'pending' | 'sent' | 'skipped' | 'failed',
   limit = 1,
+  since?: string,
 ) {
   return useQuery<SinkDeliveryList, Error>({
-    queryKey: ['sink-deliveries', sinkId, status ?? null, limit],
+    queryKey: ['sink-deliveries', sinkId, status ?? null, limit, since ?? null],
     enabled: sinkId !== undefined,
     staleTime: 10_000,
     queryFn: async () =>
       unwrap(
         await api.GET('/v1/sink-deliveries', {
           params: {
-            query: { sink_id: sinkId as string, limit, ...(status ? { status } : {}) },
+            query: {
+              sink_id: sinkId as string,
+              limit,
+              ...(status ? { status } : {}),
+              ...(since ? { since } : {}),
+            },
           },
         }),
       ),
@@ -262,6 +268,7 @@ export function useSendSinkTest() {
         }),
       ),
     onSettled: () => {
+      void client.invalidateQueries({ queryKey: SINKS_KEY });
       void client.invalidateQueries({ queryKey: ['sink-deliveries'] });
     },
   });
