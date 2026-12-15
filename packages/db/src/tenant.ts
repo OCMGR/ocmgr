@@ -487,15 +487,12 @@ function scopedDb(pool: Pool, leased?: PoolClient): TenantDb {
           // predicate against this committed version, so a long live write is
           // not failed when it releases the lock. now() would date the renewal
           // at BEGIN; use the database wall clock immediately before commit.
-          await tx.execute(sql`reset role`);
-          // Restore the tenant role after the UPDATE, in the same round trip,
-          // so deferred constraint triggers at COMMIT keep their original role.
-          attempt.assert(
-            (
-              await tx.execute(sql`with renewed as (${attempt.renew})
-                select id, set_config('role', ${role}, true) from renewed`)
-            ).rows,
-          );
+          // Keep the probe namespace in sync with both role changes. Omitting
+          // the timeout preserves the transaction's existing statement budget.
+          await setRole(tx, 'none');
+          attempt.assert((await tx.execute(attempt.renew)).rows);
+          // Deferred constraint triggers at COMMIT keep their tenant role.
+          await setRole(tx, role);
         }
         return result;
       }),
