@@ -361,9 +361,17 @@ describe('trusted identity providers', () => {
       await user.click(await screen.findByRole('button', { name: 'Actions for Okta' }));
       await user.click(screen.getByRole('menuitem', { name: action }));
       let dialog = within(screen.getByRole('dialog', { name: `${action} Okta?` }));
-      expect(dialog.getByText(/stops on its next request/)).toHaveTextContent(
-        'Re-enabling does not bring old tokens back.',
-      );
+      if (action === 'Disable') {
+        expect(dialog.getByText('Trusted provider')).toBeVisible();
+        expect(dialog.getByText(okta.issuer)).toBeVisible();
+        expect(dialog.getByText(/lose access on their next request/)).toHaveTextContent(
+          /won’t restore their tokens/,
+        );
+      } else {
+        expect(dialog.getByText(/stops on its next request/)).toHaveTextContent(
+          'Re-enabling does not bring old tokens back.',
+        );
+      }
       expect(patches).toHaveLength(0);
       expect(deletes).toHaveLength(0);
       await user.click(dialog.getByRole('button', { name: 'Cancel' }));
@@ -377,6 +385,32 @@ describe('trusted identity providers', () => {
       else expect(deletes).toEqual([okta.id]);
     },
   );
+
+  it('keeps the selected provider and allows a retry after a failed disable', async () => {
+    const { patches } = fixture();
+    server.use(
+      http.patch(
+        '/v1/idp/trust/:id',
+        () =>
+          HttpResponse.json(
+            { error: { code: 'CONFLICT', message: 'Provider changed.' } },
+            { status: 409 },
+          ),
+        { once: true },
+      ),
+    );
+    const { user } = mountAt('/settings?section=security');
+    await user.click(await screen.findByRole('button', { name: 'Actions for Okta' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Disable' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Disable Okta?' }));
+    const disable = dialog.getByRole('button', { name: 'Disable provider' });
+    await user.click(disable);
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Provider changed.');
+    expect(dialog.getByText(okta.issuer)).toBeVisible();
+    await user.click(disable);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(patches).toEqual([{ id: okta.id, body: { enabled: false } }]);
+  });
 
   it('enables a disabled provider', async () => {
     const { patches } = fixture();

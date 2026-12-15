@@ -16,6 +16,7 @@ import { ssoProviderInfo } from '../../lib/sso.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { inputClass } from '../../ui/Field.js';
 import { Control, cx } from '../../ui/primitives.js';
+import { connectionSubject } from './connection-confirm.js';
 import { message } from './shared.js';
 import { SsoStatus } from './sso-shared.js';
 
@@ -325,13 +326,24 @@ export function ScimSection({
         <Confirm
           title={confirm === 'disconnect' ? 'Disconnect provisioning?' : 'Revoke this token?'}
           action={confirm === 'disconnect' ? 'Disconnect' : 'Revoke token'}
+          subject={
+            confirm === 'disconnect'
+              ? connectionSubject('provisioning', label, 'SCIM 2.0')
+              : undefined
+          }
           busy={busy}
           onClose={() => setConfirm(null)}
           onConfirm={() => void disconnectOrRevoke()}
         >
-          {confirm === 'disconnect'
-            ? 'People already added stay members.'
-            : 'Your identity provider cannot use this token again. People already added stay members.'}
+          {confirm === 'disconnect' ? (
+            <>
+              {label} stops adding and removing members.
+              <br />
+              Current members keep their access.
+            </>
+          ) : (
+            'Your identity provider cannot use this token again. People already added stay members.'
+          )}
           {(revoke.error ?? remove.error) && (
             <span role="alert" className="mt-2 block text-accent">
               {message(revoke.error ?? remove.error)}

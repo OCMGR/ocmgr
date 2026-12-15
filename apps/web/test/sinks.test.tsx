@@ -114,6 +114,25 @@ describe('Settings → Destinations → Sinks', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
+  it('explains what archiving keeps and archives only the confirmed sink', async () => {
+    const { user } = await openSinks();
+    const name = 'Champions → HubSpot';
+    const archive = async () => {
+      const menu = await menuOf(user, name);
+      await user.click(menu.getByRole('menuitem', { name: 'Archive' }));
+      return screen.findByRole('dialog', { name: `Archive ${name}?` });
+    };
+    const requests = () => recorded.filter((r) => r.path.endsWith('/delete'));
+    const dialog = await archive();
+    expect(dialog).toHaveAccessibleDescription(
+      /HubSpot.*stops syncing permanently.*Records already in HubSpot.*stay there\. Erasures are still sent\./,
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(requests()).toHaveLength(0);
+    await user.click(within(await archive()).getByRole('button', { name: 'Archive' }));
+    await waitFor(() => expect(requests().map((r) => r.path)).toEqual(['/v1/sinks/sink-1/delete']));
+  });
+
   it('lists archived sinks separately and keeps their detail read-only', async () => {
     server.use(
       http.get('/v1/sinks', ({ request }) => {

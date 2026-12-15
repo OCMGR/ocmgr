@@ -6,9 +6,9 @@ import {
   useUpdateGatewayClient,
 } from '../../api/gateway-clients.js';
 import { useAgentConnections } from '../../api/trusted-issuers.js';
-import { Confirm } from '../../ui/Confirm.js';
 import { Control, cx, MoreMenu } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
+import { AgentAccessConfirm } from './connection-confirm.js';
 import { GatewayClientSheet } from './gateway-client-sheet.js';
 import { message } from './shared.js';
 
@@ -285,21 +285,16 @@ export function GatewayClients() {
         />
       )}
       {confirm && (
-        <Confirm
-          title={`${confirm.action} ${confirm.client.name}?`}
-          action={`${confirm.action} client`}
+        <AgentAccessConfirm
+          kind="client"
+          name={confirm.client.name}
+          identifier={confirm.client.clientId}
+          action={confirm.action}
+          error={update.error ?? remove.error}
           busy={busy}
           onClose={() => setConfirm(null)}
           onConfirm={() => void applyConfirmation()}
-        >
-          Every agent {confirm.client.name} signed in stops on its next request. Re-enabling does
-          not bring old tokens back.
-          {(update.error ?? remove.error) && (
-            <span role="alert" className="mt-2 block text-ink">
-              {message(update.error ?? remove.error)}
-            </span>
-          )}
-        </Confirm>
+        />
       )}
     </section>
   );

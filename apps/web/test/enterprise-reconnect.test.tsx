@@ -1,8 +1,8 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { reset, server, setAuth } from './server.js';
+import { recorded, reset, server, setAuth } from './server.js';
 
 beforeEach(reset);
 function fixture(mine = true, fail = false, revoked = false) {
@@ -70,6 +70,23 @@ it('reconnects your disconnected grant and refreshes the row', async () => {
     await screen.findByText('Agent reconnected. A new identity assertion can mint access.'),
   ).toBeVisible();
 });
+it('identifies who can reconnect the enterprise grant and dismisses without revoking', async () => {
+  fixture();
+  const { user } = mountAt('/settings?section=access');
+  await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
+  const disconnect = await screen.findByRole('button', { name: 'Disconnect' });
+  await user.click(disconnect);
+  const dialog = await screen.findByRole('dialog', { name: 'Disconnect Gateway?' });
+  expect(dialog).toHaveAccessibleDescription(
+    /ada@lattice.com.*Datum MCP.*Only Ada can reconnect Gateway/,
+  );
+  expect(within(dialog).getByRole('heading', { name: 'Disconnect Gateway?' })).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(disconnect).toHaveFocus();
+  expect(recorded.some((r) => r.path === '/auth/oauth/connectors/revoke')).toBe(false);
+});
+
 it('never offers an owner a reconnect button for someone else', async () => {
   fixture(false);
   mountAt('/settings?section=access');
@@ -101,9 +118,10 @@ it('labels the identity provider by its everyday name', async () => {
 
 it('can disconnect future mints after an issuer policy change revoked existing tokens', async () => {
   fixture(true, false, true);
-  mountAt('/settings?section=access');
+  const { user } = mountAt('/settings?section=access');
   expect(await screen.findByText('Revoked')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Disconnect' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Disconnect' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('This blocks new access to Datum MCP.');
 });
 
 it('links enterprise agents to trusted providers in Security', async () => {
