@@ -150,8 +150,12 @@ Each possible S3 write retains its delivery receipt beyond the ordinary
 `s3_cleanup` field records progress and any relevant membership windows.
 An interrupted cleanup resumes under the erasure delivery's lease.
 
-Keep the bucket and dedicated prefix stable and allow `s3:PutObject` on existing
-keys. An overwrite only replaces the current object. For versioned buckets,
+Allow `s3:PutObject` on existing keys. After a possible write, Datum keeps the
+bucket and prefix fixed so a cleanup cannot succeed against a different
+destination. Credentials can still rotate. Create a separate connection for
+another bucket or prefix and retain the old connection for erasures.
+
+An overwrite only replaces the current object. For versioned buckets,
 set [noncurrent version expiration](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html)
 according to the owner's retention policy. Review old prefixes, previously
 pruned delivery addresses and erasures completed before this change separately.

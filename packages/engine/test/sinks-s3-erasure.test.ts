@@ -13,7 +13,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { createConnection } from '../src/connections.js';
+import { createConnection, updateConnection } from '../src/connections.js';
 import { redactMember } from '../src/redact.js';
 import {
   createSink,
@@ -111,6 +111,40 @@ describe.skipIf(databaseUrl() === null)('S3 historical erasure', () => {
     };
     return { ws, person, control, sink, connection, objects, puts, run, send, erase, runtime };
   }
+
+  it('protects the address after a possible write, even when archived, while allowing key rotation', async () => {
+    const f = await fixture();
+    const update = (config: Record<string, string>, credentials?: Record<string, string>) =>
+      t.db.tenant(f.ws, (tx) =>
+        updateConnection(tx, {
+          connectionId: f.connection.id,
+          config,
+          connectorFor: () => connector,
+          ...(credentials ? { credentials } : {}),
+        }),
+      );
+    await update({ prefix: 'corrected' });
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.insert(schema.sinkDeliveries).values({
+        eventId: randomUUID(),
+        sinkId: f.sink.id,
+        memberId: f.person.memberId,
+        action: 'upsert',
+        attempts: 1,
+        status: 'failed',
+      });
+      await tx
+        .update(schema.sinks)
+        .set({ enabled: false, deletedAt: new Date() })
+        .where(eq(schema.sinks.id, f.sink.id));
+    });
+    await expect(update({ bucket: 'other-bucket' })).rejects.toThrow(/original bucket and prefix/);
+    await expect(update({ prefix: 'other' })).rejects.toThrow(/original bucket and prefix/);
+    expect(await update({}, { secretAccessKey: 'rotated-test-secret' })).toMatchObject({
+      config: { bucket: 'test-exports', prefix: 'corrected' },
+      changedCredentials: ['secretAccessKey'],
+    });
+  });
 
   it('resumes at the failed key, preserves original sequences and leaves a same-email control intact', async () => {
     const f = await fixture();

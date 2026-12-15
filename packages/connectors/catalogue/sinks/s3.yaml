@@ -123,7 +123,8 @@ sink:
       - human_url: https://console.aws.amazon.com/iam/home#/policies
         what_to_say: >-
           Grant s3:PutObject on a dedicated prefix, including existing keys.
-          Keep the bucket and prefix stable. Erasure overwrites earlier objects.
+          The bucket and prefix are fixed after an attempted write so that
+          erasure can overwrite earlier objects. Use a new connection to move.
           Configure noncurrent version expiration separately for versioned buckets.
     verify:
       description: >-
