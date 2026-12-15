@@ -23,7 +23,9 @@
  * Sorting by activity or impact needs every matching member's aggregate before
  * it can pick 25 of them. Explicit filters narrow the activity aggregate to
  * matching members. With only the usual active/community filter, one workspace
- * scan is cheaper; the page still filters before choosing any members.
+ * scan is cheaper; the page still filters before choosing any members. Most-active
+ * ranking needs only scalar counts. Its histograms and row numbers follow LIMIT,
+ * so neither twelve buckets per member nor a full window sort precedes the page.
  *
  * Nothing here returns message text or an address. The chips are source names,
  * the histogram is counts, and `title` — the only personal field on the screen
@@ -717,8 +719,8 @@ async function listMembersPage(
 
   // "Most active first" is the one sort that cannot be answered from the member
   // row, so its activity CTE runs before the page is chosen: scoped to explicit
-  // filters, or over the workspace for the default list. Other sorts scope
-  // the activity histogram to the page ids.
+  // filters, or over the workspace for the default list. Only scalar counts
+  // belong here: every sort scopes the twelve-week histogram to the page ids.
   const sortsOnActivity = sort === 'most_active';
   const activityErasure =
     sortsOnActivity || want.has('activity')
@@ -801,9 +803,9 @@ async function listMembersPage(
         ? sql`activity_candidates as ${smallSelection ? sql`materialized` : sql`not materialized`} (
           select m.id from ${members} m left join ${memberProfiles} p on p.member_id = m.id
           where ${where}
-        ), act_all as (${activityCte(sql`(select id from activity_candidates)`, activityErasure, want.has('activity'), smallSelection)}),`
+        ), act_all as (${activityCte(sql`(select id from activity_candidates)`, activityErasure, false, smallSelection)}),`
         : sortsOnActivity
-          ? sql`act_all as (${activityCte(null, activityErasure, want.has('activity'))}),`
+          ? sql`act_all as (${activityCte(null, activityErasure, false)}),`
           : sql``;
 
   // Correction and manual-activity carriers are not linked accounts.
@@ -823,7 +825,17 @@ async function listMembersPage(
         >(sql`
       with ${preCtes}
       picked as materialized (
-        select m.id, m.workspace_id, m.last_seen, ${sortKey}, row_number() over (order by ${orderBy}) as ord
+        ${
+          // A WindowAgg before LIMIT requires sorting every candidate. Rank
+          // only the chosen rows, allowing the inner sort to use top-N heapsort.
+          sortsOnActivity
+            ? sql`select ranked.*, row_number() over (
+            order by ranked.sort_count desc, ranked.last_seen desc nulls last, ranked.id
+          ) as ord from (`
+            : sql``
+        }
+        select m.id, m.workspace_id, m.last_seen, ${sortKey}
+        ${sortsOnActivity ? sql`` : sql`, row_number() over (order by ${orderBy}) as ord`}
         from ${members} m
         ${pickedProfiles}
         ${scopedActivity ? sql`join activity_candidates ac on ac.id = m.id` : sql``}
@@ -839,6 +851,7 @@ async function listMembersPage(
         where ${sort === 'impact' || scopedActivity ? sql`true` : where} and (${after})
         order by ${orderBy}
         limit ${limit + 1} offset ${offset}
+        ${sortsOnActivity ? sql`) ranked` : sql``}
       ),
       page as (
         select m.id as member_id, ${hasAvatarSql(sql`m.id`)} as has_avatar,
@@ -950,7 +963,7 @@ async function listMembersPage(
           : sql``
       }
       ${
-        want.has('activity') && !sortsOnActivity
+        want.has('activity')
           ? sql`, act as (${activityCte(pageScope, activityErasure, true, true)})`
           : sql``
       }
@@ -995,9 +1008,7 @@ async function listMembersPage(
              ${want.has('custom') ? sql`, cust.custom_values` : sql`, null::jsonb as custom_values`}
              ${
                want.has('activity')
-                 ? sortsOnActivity
-                   ? sql`, act_all.weeks, act_all.n as activity_count`
-                   : sql`, act.weeks, act.n as activity_count`
+                 ? sql`, act.weeks, act.n as activity_count`
                  : sql`, null::int[] as weeks, null::int as activity_count`
 }
       from page
@@ -1008,13 +1019,7 @@ async function listMembersPage(
       ${want.has('organisation') ? sql`left join org on org.member_id = page.member_id` : sql``}
       ${want.has('review') ? sql`left join rev on rev.member_id = page.member_id` : sql``}
       ${want.has('custom') ? sql`left join cust on cust.member_id = page.member_id` : sql``}
-      ${
-        want.has('activity')
-          ? sortsOnActivity
-            ? sql`left join act_all on act_all.member_id = page.member_id`
-            : sql`left join act on act.member_id = page.member_id`
-          : sql``
-      }
+      ${want.has('activity') ? sql`left join act on act.member_id = page.member_id` : sql``}
       order by page.ord
     `)
       ).rows,
