@@ -1126,20 +1126,24 @@ function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
         completed erasure.
       </p>
       <ul className="flex flex-col gap-2">
-        {deliveries.map(({ id, memberId, deletion }) => {
-          if (deletion?.state !== 'requested') return null;
-          const days = deletion.days?.length ? deletion.days : deletion.day ? [deletion.day] : [];
-          return (
-            <li key={id} className="break-words text-fine">
-              <span className="font-mono">{memberId}</span> · {deletion.vendorStatus}
-              {days.length > 0 && <div>Scheduled for {days.join(', ')}</div>}
-              {!!deletion.references?.length && (
-                <div>Vendor references {deletion.references.join(', ')}</div>
-              )}
-              {deletion.counts && <div>Counts {JSON.stringify(deletion.counts)}</div>}
-            </li>
-          );
-        })}
+        {deliveries.map(({ id, memberId, sentAt, vendorStatus, days, references, counts }) => (
+          <li key={id} className="break-words text-fine">
+            <span className="font-mono">{memberId}</span> · {vendorStatus.replaceAll('_', ' ')}
+            {sentAt && (
+              <div>
+                Sent <time dateTime={sentAt}>{dayMonthYear(sentAt)}</time>
+              </div>
+            )}
+            {days.length > 0 && <div>Scheduled for {days.join(', ')}</div>}
+            {!!references?.length && <div>Vendor references {references.join(', ')}</div>}
+            {counts &&
+              Object.entries(counts).map(([key, value]) => (
+                <div key={key}>
+                  {value} {key.replaceAll('_', ' ')}
+                </div>
+              ))}
+          </li>
+        ))}
       </ul>
       {(offset > 0 || total > ERASURE_PAGE_SIZE) && (
         <nav aria-label="Erasure request pages" className="flex items-center gap-2">
@@ -1147,7 +1151,9 @@ function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
             Previous
           </Control>
           <span className="text-fine">
-            {offset + 1}–{offset + deliveries.length} of {total}
+            {deliveries.length
+              ? `${offset + 1}–${offset + deliveries.length} of ${total}`
+              : 'No more requests'}
           </span>
           <Control
             disabled={offset + ERASURE_PAGE_SIZE >= total}

@@ -649,9 +649,12 @@ describe('Settings → Destinations → Sinks', () => {
       topics: ['activity.created'],
       config: { user_key: 'member_id' },
     };
+    let unfiltered = true;
     const requests = Array.from({ length: 11 }, (_, i) => ({
       id: `receipt-${i}`,
       memberId: `member-${i}`,
+      sentAt: '2026-12-14T12:00:00Z',
+      farId: 'vendor-user-id',
       status: 'sent',
       action: 'redact',
       deletion: {
@@ -659,6 +662,9 @@ describe('Settings → Destinations → Sinks', () => {
         vendorStatus: 'staging',
         days: ['2026-12-26'],
         references: [`job-${i}`],
+        userIds: ['erased@example.test'],
+        confirmation: { userIds: ['erased@example.test'] },
+        counts: { persons_queued_for_deletion: 2 },
       },
     }));
     server.use(
@@ -666,6 +672,13 @@ describe('Settings → Destinations → Sinks', () => {
       http.get('/v1/sink-deliveries', ({ request }) => {
         const params = new URL(request.url).searchParams;
         if (params.get('requested_erasures') === 'true' && params.get('sink_id') === sink.id) {
+          if (unfiltered) {
+            unfiltered = false;
+            return HttpResponse.json({
+              deliveries: [{ ...requests[0], status: 'pending' }],
+              total: 99,
+            });
+          }
           const offset = Number(params.get('offset'));
           return HttpResponse.json({
             deliveries: requests.slice(offset, offset + Number(params.get('limit'))),
@@ -687,11 +700,29 @@ describe('Settings → Destinations → Sinks', () => {
         return HttpResponse.json({ deliveries, total: deliveries.length });
       }),
     );
-    const { user } = mountAt('/settings?section=destinations&destination=sink:analytics-1');
+    const { user, queryClient } = mountAt(
+      '/settings?section=destinations&destination=sink:analytics-1',
+    );
+    const error = await screen.findByText(/Could not load erasure requests/);
+    expect(screen.queryByRole('region', { name: 'Requested erasures' })).toBeNull();
+    await user.click(within(error).getByRole('button', { name: 'Try again' }));
     const region = async () =>
       within(await screen.findByRole('region', { name: 'Requested erasures' }));
     const first = await region();
     expect(first.getAllByRole('listitem')).toHaveLength(10);
+    const cached = queryClient.getQueryData([
+      'sink-deliveries',
+      sink.id,
+      'requested-erasures',
+      0,
+      10,
+    ]);
+    expect(cached).toMatchObject({ total: 11 });
+    expect(JSON.stringify(cached)).not.toMatch(
+      /vendor-user-id|erased@example|confirmation|userIds/,
+    );
+    expect(first.getAllByText('2 persons queued for deletion')).toHaveLength(10);
+    expect(first.getAllByRole('time')[0]).toHaveAttribute('datetime', '2026-12-14T12:00:00Z');
     expect(first.getByText('member-0')).toBeVisible();
     expect(first.getByText('member-1')).toBeVisible();
     expect(first.queryByText('unrelated')).toBeNull();
