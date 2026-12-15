@@ -19,7 +19,7 @@
  *    sink's health without repairing a particular record. Keep that record's
  *    reason and delivery ID available for recovery.
  */
-import { AnalyticsSinkConfig } from '@ocmgr/connector-catalogue/browser';
+import { AnalyticsSinkConfig, isMemberWarehouse } from '@ocmgr/connector-catalogue/browser';
 import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -61,6 +61,7 @@ import {
   toFilter,
 } from '../lib/segment-filter.js';
 import { Confirm } from '../ui/Confirm.js';
+import { inputClass } from '../ui/Field.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
 import { grouped } from '../ui/Shell.js';
@@ -71,6 +72,7 @@ import { usePopover } from '../ui/usePopover.js';
 import { AuthoriseForSinks } from './AuthoriseForSinks.js';
 import { FilterBuilder, problemsOffTheRows } from './FilterBuilder.js';
 import { HubspotConflictRecovery } from './HubspotConflictRecovery.js';
+import { MemberMergeSettings, WarehouseSection } from './WarehouseMemberSettings.js';
 
 const message = (err: unknown): string =>
   err instanceof Error ? err.message : 'That did not go through.';
@@ -794,6 +796,12 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
   const verified = sink.verifiedAt != null;
   const subject = sink.subject === 'organisation' ? 'organisation' : 'member';
 
+  const markingMerges = sink.kind === 'warehouse' && sink.config?.mark_merges === true;
+  const backfillBlocked = !verified
+    ? 'Verify it first'
+    : !sink.enabled
+      ? 'Switch it on first'
+      : undefined;
   const actions: MenuAction[] = [
     {
       label: verify.isPending ? 'Verifying…' : 'Verify',
@@ -802,8 +810,8 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
     },
     {
       label: backfill.isPending ? 'Starting…' : 'Backfill',
-      disabled: !verified || backfill.isPending,
-      ...(verified ? {} : { title: 'Verify it first' }),
+      disabled: backfillBlocked !== undefined || backfill.isPending,
+      ...(backfillBlocked ? { title: backfillBlocked } : {}),
       onSelect: () => setConfirming('backfill'),
     },
     {
@@ -875,7 +883,29 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
               Checks both project keys against the privacy status endpoint for today. No user is
               created and no deletion is requested.
             </>
-          ) : sink.mapping === 'snowflake' || sink.mapping === 'snowflake-organisations' ? (
+          ) : sink.mapping === 'bigquery' ? (
+            <>
+              Checks the BigQuery schema and creates the table if it is missing. Existing tables
+              stay unchanged.{' '}
+              {markingMerges && (
+                <>
+                  The table needs a nullable <code>BOOL</code> column named <code>merged</code>.
+                </>
+              )}
+            </>
+          ) : sink.mapping === 's3' ? (
+            <>
+              Checks the S3 configuration without writing a file. Send a test record to check write
+              access.
+            </>
+          ) : sink.mapping === 'postgres' && !markingMerges ? (
+            <>
+              Checks the PostgreSQL configuration. Send a test record to check the table and write
+              access.
+            </>
+          ) : sink.mapping === 'postgres' ||
+            sink.mapping === 'snowflake' ||
+            sink.mapping === 'snowflake-organisations' ? (
             <>
               Checks the target columns and read access without changing the table. Send a test
               record afterward to check writing.
@@ -935,29 +965,41 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
                 ? `This will send ${backfillPreview.data.preview.events} activity rows. `
                 : sink.subject === 'organisation'
                   ? `This will send ${backfillPreview.data.preview.groups} organizations. `
-                  : sink.kind !== 'analytics'
-                    ? `This will send ${backfillPreview.data.preview.users} people. `
-                    : `This will send ${backfillPreview.data.preview.users} users and ${backfillPreview.data.preview.events} events (${backfillPreview.data.preview.groups} groups). `
+                  : markingMerges
+                    ? `This will send ${backfillPreview.data.preview.users} member rows, including old IDs that still need a merge marker. `
+                    : sink.kind !== 'analytics'
+                      ? `This will send ${backfillPreview.data.preview.users} people. `
+                      : `This will send ${backfillPreview.data.preview.users} users and ${backfillPreview.data.preview.events} events (${backfillPreview.data.preview.groups} groups). `
               : 'Counting users, events and groups… '}
-          Every{' '}
-          {sink.subject === 'activity'
-            ? 'activity by a person'
-            : subject === 'organisation'
-              ? 'organization'
-              : 'person'}{' '}
-          {sink.filter.segmentId !== undefined
-            ? 'in this sink’s segment'
-            : sink.filter.filter !== undefined
-              ? 'this sink’s filter selects'
-              : subject === 'organisation'
-                ? 'this community works at'
-                : 'in the community'}{' '}
-          is written into {mappingLabel(sink.mapping)},{' '}
-          {sink.kind === 'warehouse' && sink.subject === 'activity'
-            ? 'one hundred'
-            : 'five hundred'}{' '}
-          at a time. If this sink has no filter, that is a record over there for every one of them.
-          It resumes where it stopped and running it twice writes nothing new.
+          {markingMerges ? (
+            <>
+              Current profiles follow the audience you selected. Old IDs previously sent by this
+              sink can receive a blank marker even outside that audience. If a backfill is in
+              progress, let it finish and run Backfill again to cover earlier IDs.
+            </>
+          ) : (
+            <>
+              Every{' '}
+              {sink.subject === 'activity'
+                ? 'activity by a person'
+                : subject === 'organisation'
+                  ? 'organization'
+                  : 'person'}{' '}
+              {sink.filter.segmentId !== undefined
+                ? 'in this sink’s segment'
+                : sink.filter.filter !== undefined
+                  ? 'this sink’s filter selects'
+                  : subject === 'organisation'
+                    ? 'this community works at'
+                    : 'in the community'}{' '}
+              is written into {mappingLabel(sink.mapping)},{' '}
+              {sink.kind === 'warehouse' && sink.subject === 'activity'
+                ? 'one hundred'
+                : 'five hundred'}{' '}
+              at a time. If this sink has no filter, that is a record over there for every one of
+              them. It resumes where it stopped and running it twice writes nothing new.
+            </>
+          )}
         </Confirm>
       )}
 
@@ -1526,14 +1568,19 @@ export function DeliveryCard({
 export function SinkPage({ id, isOwner }: { id: string; isOwner: boolean }) {
   const sinks = useSinks(true);
   const sink = sinks.data?.sinks.find((s) => s.id === id);
+  const warehouse = sink && isMemberWarehouse(sink.mapping);
   return (
     <div className="flex flex-col gap-4">
       <Link
-        className="text-fine text-accent-text"
+        className={
+          warehouse
+            ? 'self-start text-base text-muted hover:text-ink'
+            : 'text-fine text-accent-text'
+        }
         to="/settings"
         search={{ section: 'destinations' }}
       >
-        ← All destinations
+        {warehouse ? '← Destinations' : '← All destinations'}
       </Link>
       {sinks.error ? (
         <p role="alert">{message(sinks.error)}</p>
@@ -1554,56 +1601,88 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
   const navigate = useNavigate();
   const back = () => void navigate({ to: '/settings', search: { section: 'destinations' } });
   const { actions, dialogs } = useSinkActions(sink, back);
+  const warehouse = isMemberWarehouse(sink.mapping);
+  const through = connection && (
+    <>
+      <Link
+        to={
+          connection.direction === 'sink'
+            ? '/settings/destinations/connections/$id'
+            : '/sources/$id'
+        }
+        params={{ id: connection.id }}
+        className={warehouse ? 'hover:underline' : 'text-accent-text hover:underline'}
+      >
+        {connection.name}
+      </Link>
+      {stoppedConnection(connection) && <span className="text-danger"> · needs reconnecting</span>}
+    </>
+  );
+  const actionButton = (action: MenuAction) => (
+    <Control
+      key={action.label}
+      variant={action.label === 'Archive' ? 'ghost' : 'outline'}
+      disabled={action.disabled}
+      title={action.title}
+      onClick={action.onSelect}
+    >
+      {action.label}
+    </Control>
+  );
   return (
     <>
-      <Panel className="gap-3 p-4">
-        <div className="flex items-center gap-3.5">
-          <IconTile>
-            <SourceIcon decorative kind={sinkSourceKind(sink.mapping)} name={sink.name} size={20} />
-          </IconTile>
-          <div className="flex min-w-0 grow flex-col gap-0.5">
-            <h3 className="truncate text-row leading-5 font-semibold text-ink">{sink.name}</h3>
-            <span className="truncate font-mono text-fine text-muted">{sinkSubLine(sink)}</span>
-          </div>
-          <StatusPill status={summary.status} />
-        </div>
-        <p className={cx('text-fine', toneText(summary.lastTone))}>{summary.last}</p>
-        {summary.detail}
-        {connection !== undefined && (
-          <p className="text-fine text-muted">
-            Through{' '}
-            <Link
-              to={
-                connection.direction === 'sink'
-                  ? '/settings/destinations/connections/$id'
-                  : '/sources/$id'
-              }
-              params={{ id: connection.id }}
-              className="text-accent-text hover:underline"
-            >
-              {connection.name}
-            </Link>
-            {stoppedConnection(connection) && (
-              <span className="text-danger"> · needs reconnecting</span>
+      {warehouse ? (
+        <header className="mb-5 flex min-w-0 flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex min-w-0 flex-[1_1_320px] items-center gap-3.5">
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-sheet bg-wash [&>svg]:size-6">
+                <WarehouseIcon />
+              </span>
+              <div className="flex min-w-0 flex-col gap-1">
+                <div className="flex items-center gap-3">
+                  <h2 title={sink.name} className="truncate text-hero font-semibold">
+                    {sink.name}
+                  </h2>
+                  <StatusPill status={summary.status} />
+                </div>
+                <p className="truncate text-cell text-muted">
+                  {mappingLabel(sink.mapping)}
+                  {through && <> · {through}</>}
+                  {(!isOwner || sink.archivedAt) && <> · {audienceOf(sink)}</>}
+                </p>
+              </div>
+            </div>
+            {isOwner && actions.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {actions.filter((action) => action.label !== 'Archive').map(actionButton)}
+              </div>
             )}
-          </p>
-        )}
-        {isOwner && (
-          <div className="flex flex-wrap gap-2">
-            {actions.map((action) => (
-              <Control
-                key={action.label}
-                variant={action.label === 'Archive' ? 'ghost' : 'outline'}
-                disabled={action.disabled}
-                title={action.title}
-                onClick={action.onSelect}
-              >
-                {action.label}
-              </Control>
-            ))}
           </div>
-        )}
-      </Panel>
+          {summary.detail}
+        </header>
+      ) : (
+        <Panel className="gap-3 p-4">
+          <div className="flex items-center gap-3.5">
+            <IconTile>
+              <SourceIcon
+                decorative
+                kind={sinkSourceKind(sink.mapping)}
+                name={sink.name}
+                size={20}
+              />
+            </IconTile>
+            <div className="flex min-w-0 grow flex-col gap-0.5">
+              <h3 className="truncate text-row leading-5 font-semibold text-ink">{sink.name}</h3>
+              <span className="truncate font-mono text-fine text-muted">{sinkSubLine(sink)}</span>
+            </div>
+            <StatusPill status={summary.status} />
+          </div>
+          <p className={cx('text-fine', toneText(summary.lastTone))}>{summary.last}</p>
+          {summary.detail}
+          {through && <p className="text-fine text-muted">Through {through}</p>}
+          {isOwner && <div className="flex flex-wrap gap-2">{actions.map(actionButton)}</div>}
+        </Panel>
+      )}
       {sink.archivedAt && (
         <p className="text-fine text-muted">
           Archived on {sink.archivedAt.slice(0, 10)}. Delivery history is retained and erasures are
@@ -1614,6 +1693,12 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       <HeldErasures sinkId={sink.id} isOwner={isOwner} />
       <SkippedDeliveries sinkId={sink.id} />
       {isOwner && !sink.archivedAt && <SinkForm sink={sink} onClose={back} />}
+      {warehouse && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className={cx('text-fine', toneText(summary.lastTone))}>{summary.last}</span>
+          {isOwner && actions.filter((action) => action.label === 'Archive').map(actionButton)}
+        </div>
+      )}
       {isOwner && !sink.archivedAt && sink.mapping === 'hubspot' && (
         <HubspotConflictRecovery key={sink.id} sinkId={sink.id} />
       )}
@@ -1667,7 +1752,10 @@ export function SinkForm({
   const segments = useSegments();
   const settings = useWorkspaceSettings();
   const personal = settings.data?.eventsIncludePersonalData === true;
-  const [analytics, setAnalytics] = useState(() => AnalyticsSinkConfig.parse(sink?.config ?? {}));
+  const [analytics, setAnalytics] = useState(() =>
+    AnalyticsSinkConfig.parse(sink?.subject === 'activity' ? (sink.config ?? {}) : {}),
+  );
+  const [markMerges, setMarkMerges] = useState(sink?.config?.mark_merges === true);
   const [connectionDraft, setConnectionDraft] = useState<{
     region?: string;
     host?: string;
@@ -1774,146 +1862,215 @@ export function SinkForm({
   });
   const connectionRegion = String(analyticsConnection.data?.config.region ?? 'us');
   const isAnalytics = MAPPINGS[mapping].family === 'analytics';
+  const memberWarehouse = isMemberWarehouse(mapping);
+  const missingMergeTopic = memberWarehouse && markMerges && !topics.includes('member.merged');
+  const mergeSettingChanged =
+    memberWarehouse && markMerges !== (sink?.config?.mark_merges === true);
   const connectionReady =
     analyticsConnection.isSuccess &&
     analyticsConnection.data.id === connectionId &&
     !analyticsConnection.isFetching;
 
-  return (
-    <Panel className="gap-3 px-4 py-4">
-      <h3 className="text-cell font-semibold">
-        {sink === undefined ? `New ${FAMILY_LABEL[family]}` : 'Edit sink'}
-      </h3>
-      <div className="flex flex-wrap gap-3">
-        <label className="flex flex-col gap-1">
-          <span className="text-fine text-muted">Call it</span>
-          <input
-            disabled={busy}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={`Champions → ${vendorLabel(mapping)}`}
-            aria-label="Call it"
-            className={cx(field, 'w-[240px]')}
-          />
-        </label>
+  // While creating, mapping changes must not remount the focused picker
+  // or the audience control. Only the detail page has a fixed destination.
+  const warehouseDetail = sink !== undefined && memberWarehouse;
+  const title = sink === undefined ? `New ${FAMILY_LABEL[family]}` : 'Edit sink';
+  const fieldLayout = warehouseDetail ? 'flex min-w-0 flex-col gap-1.5' : 'flex flex-col gap-1';
+  const formField = warehouseDetail ? cx(inputClass, 'min-w-0 w-full disabled:bg-panel') : field;
+  const audience = (
+    <label className={fieldLayout}>
+      <span className="text-fine text-muted">About</span>
+      <select
+        disabled={busy}
+        value={segmentId}
+        aria-label="About"
+        onChange={(e) => setSegmentId(e.target.value)}
+        className={formField}
+      >
+        {savedFilter && <option value={SAVED_FILTER}>a saved filter</option>}
+        <option value="">
+          {subject === 'organisation' ? 'every organization' : 'everybody in the community'}
+        </option>
+        {subject === 'organisation' && (
+          <option value={ORGANISATION_FILTER}>organizations matching a filter</option>
+        )}
+        {missingSegment && (
+          <option value={segmentId} disabled>
+            {segments.isPending ? 'Loading saved segment…' : 'Saved segment unavailable'}
+          </option>
+        )}
+        {audienceSegments.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const fields = (
+    <div
+      className={warehouseDetail ? 'grid gap-4 @min-[480px]:grid-cols-2' : 'flex flex-wrap gap-3'}
+    >
+      <label className={fieldLayout}>
+        <span className="text-fine text-muted">Call it</span>
+        <input
+          disabled={busy}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={`Champions → ${vendorLabel(mapping)}`}
+          aria-label="Call it"
+          className={warehouseDetail ? formField : cx(field, 'w-[240px]')}
+        />
+      </label>
 
-        <label className="flex flex-col gap-1">
-          <span className="text-fine text-muted">Write to</span>
+      {warehouseDetail && audience}
+      <label className={fieldLayout}>
+        <span className="text-fine text-muted">Write to</span>
+        <select
+          value={mapping}
+          aria-label="Write to"
+          disabled={busy || sink !== undefined}
+          onChange={(e) => {
+            const next = e.target.value as SinkMappingId;
+            setMapping(next);
+            setMarkMerges(false);
+            setConnectionDraft({});
+            /*
+             * The topics belong to the subject, so choosing a Company mapping
+             * with `member.created` still ticked would create a sink refused
+             * at the call — and a form that let somebody build a refusal is a
+             * form that made them read an error to find out.
+             */
+            const to = mappingSubject(next);
+            if (
+              to !== mappingSubject(mapping) ||
+              MAPPINGS[next].family !== MAPPINGS[mapping].family
+            )
+              setTopics(topicsFor(to, next).map((t) => t.id));
+            // A connection to another vendor cannot carry the new mapping.
+            if (mappingPiece(next) !== mappingPiece(mapping)) setConnectionId('');
+            // A segment is a list of people, so it cannot be an organisation
+            // sink's audience.
+            if (
+              (to === 'organisation') !== (subject === 'organisation') &&
+              segmentId !== SAVED_FILTER
+            )
+              setSegmentId('');
+          }}
+          className={formField}
+        >
+          {offered.map((id) => (
+            <option key={id} value={id}>
+              {MAPPINGS[id].label}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      {unavailable ? (
+        <div className={fieldLayout}>
+          <span className="text-fine text-muted">Through</span>
+          <p role="status" className="max-w-[360px] py-2 text-base text-ink">
+            {vendorLabel(mapping)} isn’t available on this instance: its network transport isn’t
+            allowed by the instance’s security policy.
+          </p>
+        </div>
+      ) : noConnection ? (
+        <div className={fieldLayout}>
+          <span className="text-fine text-muted">Through</span>
+          <p role="status" className="py-2 text-base text-ink">
+            No {vendorLabel(mapping)} connection yet.{' '}
+            <Link
+              to="/settings/destinations/connect/$kind"
+              params={{ kind: piece }}
+              className="text-accent-text hover:underline"
+            >
+              Connect {vendorLabel(mapping)} →
+            </Link>
+          </p>
+        </div>
+      ) : (
+        <label className={fieldLayout}>
+          <span className="text-fine text-muted">Through</span>
           <select
-            value={mapping}
-            aria-label="Write to"
+            value={connectionId}
+            aria-label="Through"
             disabled={busy || sink !== undefined}
             onChange={(e) => {
-              const next = e.target.value as SinkMappingId;
-              setMapping(next);
               setConnectionDraft({});
-              /*
-               * The topics belong to the subject, so choosing a Company mapping
-               * with `member.created` still ticked would create a sink refused
-               * at the call — and a form that let somebody build a refusal is a
-               * form that made them read an error to find out.
-               */
-              const to = mappingSubject(next);
-              if (
-                to !== mappingSubject(mapping) ||
-                MAPPINGS[next].family !== MAPPINGS[mapping].family
-              )
-                setTopics(topicsFor(to, next).map((t) => t.id));
-              // A connection to another vendor cannot carry the new mapping.
-              if (mappingPiece(next) !== mappingPiece(mapping)) setConnectionId('');
-              // A segment is a list of people, so it cannot be an organisation
-              // sink's audience.
-              if (
-                (to === 'organisation') !== (subject === 'organisation') &&
-                segmentId !== SAVED_FILTER
-              )
-                setSegmentId('');
+              setMarkMerges(false);
+              setConnectionId(e.target.value);
             }}
-            className={field}
+            className={formField}
           >
-            {offered.map((id) => (
-              <option key={id} value={id}>
-                {MAPPINGS[id].label}
+            <option value="">Choose a connection</option>
+            {usable.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
               </option>
             ))}
           </select>
         </label>
+      )}
 
-        {unavailable ? (
-          <div className="flex flex-col gap-1">
-            <span className="text-fine text-muted">Through</span>
-            <p role="status" className="max-w-[360px] py-2 text-base text-ink">
-              {vendorLabel(mapping)} isn’t available on this instance: its network transport isn’t
-              allowed by the instance’s security policy.
-            </p>
-          </div>
-        ) : noConnection ? (
-          <div className="flex flex-col gap-1">
-            <span className="text-fine text-muted">Through</span>
-            <p role="status" className="py-2 text-base text-ink">
-              No {vendorLabel(mapping)} connection yet.{' '}
-              <Link
-                to="/settings/destinations/connect/$kind"
-                params={{ kind: piece }}
-                className="text-accent-text hover:underline"
-              >
-                Connect {vendorLabel(mapping)} →
-              </Link>
-            </p>
-          </div>
-        ) : (
-          <label className="flex flex-col gap-1">
-            <span className="text-fine text-muted">Through</span>
-            <select
-              value={connectionId}
-              aria-label="Through"
-              disabled={busy || sink !== undefined}
-              onChange={(e) => {
-                setConnectionDraft({});
-                setConnectionId(e.target.value);
-              }}
-              className={field}
-            >
-              <option value="">Choose a connection</option>
-              {usable.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+      {!warehouseDetail && audience}
+    </div>
+  );
+  const events = (
+    <fieldset className="flex flex-col gap-1">
+      <legend className="text-fine text-muted">Write when there is</legend>
+      <div
+        className={warehouseDetail ? 'mt-2 flex flex-wrap gap-x-4 gap-y-3' : 'flex flex-wrap gap-3'}
+      >
+        {topicsFor(subject, mapping).map((topic) => (
+          <label
+            key={topic.id}
+            className={
+              warehouseDetail
+                ? 'flex items-center gap-2 text-cell'
+                : 'flex items-center gap-1 text-fine text-ink'
+            }
+          >
+            <input
+              className={warehouseDetail ? 'size-[15px] shrink-0 accent-accent' : undefined}
+              disabled={busy}
+              type="checkbox"
+              checked={topics.includes(topic.id)}
+              onChange={(e) =>
+                setTopics((current) =>
+                  e.target.checked ? [...current, topic.id] : current.filter((t) => t !== topic.id),
+                )
+              }
+            />
+            {topic.label}
           </label>
-        )}
-
-        <label className="flex flex-col gap-1">
-          <span className="text-fine text-muted">About</span>
-          <select
-            disabled={busy}
-            value={segmentId}
-            aria-label="About"
-            onChange={(e) => setSegmentId(e.target.value)}
-            className={field}
-          >
-            {savedFilter && <option value={SAVED_FILTER}>a saved filter</option>}
-            <option value="">
-              {subject === 'organisation' ? 'every organization' : 'everybody in the community'}
-            </option>
-            {subject === 'organisation' && (
-              <option value={ORGANISATION_FILTER}>organizations matching a filter</option>
-            )}
-            {missingSegment && (
-              <option value={segmentId} disabled>
-                {segments.isPending ? 'Loading saved segment…' : 'Saved segment unavailable'}
-              </option>
-            )}
-            {audienceSegments.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        ))}
       </div>
-
+    </fieldset>
+  );
+  const Form = warehouseDetail ? 'div' : Panel;
+  return (
+    <Form
+      className={warehouseDetail ? '@container flex min-w-0 flex-col gap-9' : 'gap-3 px-4 py-4'}
+    >
+      {warehouseDetail ? (
+        <WarehouseSection
+          title={title}
+          description="Choose which members to send to this destination."
+        >
+          {fields}
+          {segmentId === SAVED_FILTER && (
+            <p className="text-fine text-muted">
+              The saved filter stays in place unless you choose another audience.
+            </p>
+          )}
+        </WarehouseSection>
+      ) : (
+        <>
+          <h3 className="text-cell font-semibold">{title}</h3>
+          {fields}
+        </>
+      )}
       {filteredOrganisations && (
         <fieldset
           disabled={busy || previewAudience.isPending}
@@ -1949,12 +2106,14 @@ export function SinkForm({
         </fieldset>
       )}
 
-      <Tooltip
-        content={`Writes ${MAPPINGS[mapping].what}.${segmentId === SAVED_FILTER ? ' The saved filter is preserved when you change other settings. Choose another audience to replace it.' : ''}`}
-        docsHref={docsUrl('sinks/crm-and-warehouse')}
-      >
-        <span className="text-fine text-muted">{mappingLabel(mapping)}</span>
-      </Tooltip>
+      {!warehouseDetail && (
+        <Tooltip
+          content={`Writes ${MAPPINGS[mapping].what}.${segmentId === SAVED_FILTER ? ' The saved filter is preserved when you change other settings. Choose another audience to replace it.' : ''}`}
+          docsHref={docsUrl('sinks/crm-and-warehouse')}
+        >
+          <span className="text-fine text-muted">{mappingLabel(mapping)}</span>
+        </Tooltip>
+      )}
 
       {(mapping === 'google-sheets' || mapping === 'google-sheets-organisations') && (
         <p className="text-fine text-muted">
@@ -2152,28 +2311,27 @@ export function SinkForm({
         </fieldset>
       )}
 
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-fine text-muted">Write when there is</legend>
-        <div className="flex flex-wrap gap-3">
-          {topicsFor(subject, mapping).map((topic) => (
-            <label key={topic.id} className="flex items-center gap-1 text-fine text-ink">
-              <input
-                disabled={busy}
-                type="checkbox"
-                checked={topics.includes(topic.id)}
-                onChange={(e) =>
-                  setTopics((current) =>
-                    e.target.checked
-                      ? [...current, topic.id]
-                      : current.filter((t) => t !== topic.id),
-                  )
-                }
-              />
-              {topic.label}
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      {memberWarehouse ? (
+        <>
+          <WarehouseSection
+            title="Events"
+            description={`Choose when to update ${mappingLabel(mapping)}.`}
+          >
+            {events}
+          </WarehouseSection>
+          <MemberMergeSettings
+            mapping={mapping}
+            checked={markMerges}
+            disabled={busy}
+            missingTopic={missingMergeTopic}
+            enabled={sink?.enabled}
+            changed={mergeSettingChanged}
+            onChange={setMarkMerges}
+          />
+        </>
+      ) : (
+        events
+      )}
 
       {piece === 'piece:hubspot' && connectionId !== '' && (
         <div className="flex flex-col gap-2">
@@ -2187,9 +2345,19 @@ export function SinkForm({
 
       {topics.length === 0 && <p className="text-fine text-muted">Pick at least one.</p>}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div
+        className={cx(
+          'flex flex-wrap items-center gap-2',
+          warehouseDetail && '@min-[720px]:pl-[272px]',
+        )}
+      >
         <Control
-          variant="accent"
+          variant={warehouseDetail ? 'bare' : 'accent'}
+          className={
+            warehouseDetail
+              ? 'h-control bg-ink px-3 font-medium text-ground hover:opacity-90'
+              : undefined
+          }
           disabled={
             busy ||
             (isAnalytics && !connectionReady) ||
@@ -2201,6 +2369,7 @@ export function SinkForm({
                 !filterIsReady(audienceFilter) ||
                 preview?.filter !== encodedAudience)) ||
             name === '' ||
+            missingMergeTopic ||
             topics.length === 0 ||
             (sink === undefined && connectionId === '')
           }
@@ -2224,6 +2393,7 @@ export function SinkForm({
             // PATCH replaces the whole filter. Leave an unavailable saved
             // segment or custom filter alone unless the user replaces it.
             const draft = {
+              ...(mergeSettingChanged ? { config: { mark_merges: markMerges } } : {}),
               ...(mappingSubject(mapping) === 'activity'
                 ? {
                     config:
@@ -2244,7 +2414,9 @@ export function SinkForm({
             const done = {
               onError: (err: unknown) => toast({ message: message(err), tone: 'error' as const }),
               onSuccess: () => {
-                onClose();
+                // A changed merge projection invalidates verification. Keep the
+                // owner beside Verify and Backfill, both still explicit actions.
+                if (!warehouseDetail || !mergeSettingChanged) onClose();
                 toast(
                   sink === undefined
                     ? {
@@ -2252,7 +2424,13 @@ export function SinkForm({
                         detail:
                           'Verify it next: that is what proves it will update records rather than make new ones.',
                       }
-                    : { message: 'Saved.' },
+                    : mergeSettingChanged
+                      ? {
+                          message: sink.enabled
+                            ? 'Saved. Verify the sink to resume regular writes.'
+                            : 'Saved. Verify the sink before switching it on.',
+                        }
+                      : { message: 'Saved.' },
                 );
               },
             };
@@ -2272,7 +2450,12 @@ export function SinkForm({
       </div>
 
       {sink !== undefined && !sink.mapping.endsWith('-activities') && (
-        <div className="flex flex-col gap-2 border-t border-rule pt-3">
+        <div
+          className={cx(
+            'flex flex-col gap-2 border-t border-rule pt-3',
+            warehouseDetail && '@min-[720px]:pl-[272px]',
+          )}
+        >
           <Tooltip
             content={`This writes a real record in ${mappingLabel(sink.mapping)}. One test a minute.`}
             docsHref={docsUrl('sinks/crm-and-warehouse')}
@@ -2286,7 +2469,7 @@ export function SinkForm({
               onChange={(e) => setMember(e.target.value)}
               placeholder={testIdLabel}
               aria-label={testIdLabel}
-              className={cx(field, 'w-[280px]')}
+              className={warehouseDetail ? cx(formField, 'max-w-[280px]') : cx(field, 'w-[280px]')}
             />
             <Control
               disabled={member === '' || test.isPending}
@@ -2339,6 +2522,6 @@ export function SinkForm({
           )}
         </div>
       )}
-    </Panel>
+    </Form>
   );
 }

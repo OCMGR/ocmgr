@@ -203,7 +203,7 @@ export function warehouseSinkProps(
     return {
       query:
         props.ocmgr_check === true
-          ? `SELECT ${names.map(identifier).join(', ')} FROM ${identifier(config.schema ?? 'public')}.${identifier(tableFor(config, key, 'ocmgr_members', 'ocmgr_organisations'))} WHERE false`
+          ? `SELECT ${names.map(identifier).join(', ')} FROM ${identifier(config.schema ?? 'public')}.${identifier(tableFor(config, key, 'ocmgr_members', 'ocmgr_organisations'))} WHERE false${names.includes('merged') ? ' AND "merged" IS TRUE' : ''}`
           : `INSERT INTO ${identifier(config.schema ?? 'public')}.${identifier(tableFor(config, key, 'ocmgr_members', 'ocmgr_organisations'))} (${names.map(identifier).join(', ')}) VALUES ${batch.map((_, row) => `(${names.map((_, i) => `$${row * names.length + i + 1}`).join(', ')})`).join(', ')} ON CONFLICT (${identifier(key)}) ${updates.length ? `DO UPDATE SET ${updates.join(', ')}` : 'DO NOTHING'}`,
       args:
         props.ocmgr_check === true

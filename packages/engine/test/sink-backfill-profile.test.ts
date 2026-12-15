@@ -122,7 +122,9 @@ async function matrix(size: number, benchmark: boolean) {
                   expect(page.done).toBe(expected.length < 500);
                   expect(page.cursor).toBe(expected.length < 500 ? null : expected.at(-1));
                   if (variant === 'after') {
-                    const pageSql = statements.find((q) => q.includes('select m.id from'));
+                    const pageSql = statements.find((q) =>
+                      q.includes("select m.id, m.status = 'tombstone' as retired from"),
+                    );
                     if (!pageSql) throw new Error('missing page query');
                     expect(pageSql.includes('left join lateral')).toBe(
                       statistics === 'unseen' && scope !== 'unfiltered',

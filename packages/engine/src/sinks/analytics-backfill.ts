@@ -15,6 +15,7 @@ import {
   sinkRow,
   validateAnalyticsConfig,
 } from './configuration.js';
+import { memberBackfillPredicate } from './copy-evidence.js';
 import { insertSinkDeliveries, type PendingSinkDelivery } from './queue.js';
 import { backfillEventId, deterministicId, SinkFilter, type SinkRow } from './shared.js';
 
@@ -62,7 +63,7 @@ export async function previewSinkBackfill(tx: TenantTx, ref: string): Promise<Si
     result.users = Number(
       (
         await tx.execute<{ n: string }>(
-          sql`select count(*) as n from members m left join member_profiles p on p.member_id = m.id where m.status = 'active' and ${predicate ?? sql`true`}`,
+          sql`select count(*) as n from members m left join member_profiles p on p.member_id = m.id where ${memberBackfillPredicate(sink, predicate)}`,
         )
       ).rows[0]?.n ?? 0,
     );

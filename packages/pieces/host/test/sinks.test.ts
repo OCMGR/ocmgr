@@ -18,11 +18,14 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import {
   applySinkFields,
+  fillSinkTokens,
   loadSinkCatalogue,
   parseSinkMapping,
   redactSinkFields,
+  retiredWarehouseFields,
   type SinkAction,
   type SinkMapping,
+  sinkMappingById,
   sinkTransport,
 } from '@ocmgr/connector-catalogue';
 import { type ConnectorContext, ConnectorRateLimitError, PieceCredentialError } from '@ocmgr/core';
@@ -34,6 +37,7 @@ import { sheetHeader } from '../src/sheets.js';
 import { sinkPropertyProblems } from '../src/sink-grant.js';
 import { validateWarehouseSinkConfig, warehouseSinkProps } from '../src/sink-props.js';
 import { invokeSinkAction, sinkReason } from '../src/sinks.js';
+import { snowflakeStatement } from '../src/snowflake.js';
 import { fakeSheets } from './sheets-fake.js';
 
 /** A sink mapping whose "CRM" is the fixture piece's `env` action. */
@@ -1154,3 +1158,42 @@ describe('what each action shape sends', () => {
     expect(props.url === undefined).toBe(sinkTransport(action) === 'props');
   });
 });
+
+it.each(['snowflake', 's3'])(
+  '%s marks only the retired key and sends no profile or survivor',
+  (id) => {
+    const sink = sinkMappingById(id);
+    const fields = { ...retiredWarehouseFields(sink, 'retired'), version: 'event' };
+    const body = fillSinkTokens(sink.sink.actions.merge?.body, {
+      fields,
+      key_property: 'member_id',
+    }) as Record<string, unknown>;
+    const delivery = {
+      id: '018f0000-0000-7000-8000-000000000030',
+      sinkId: 'sink',
+      sequence: 42,
+      createdAt: '2026-12-14T12:00:00Z',
+    };
+    const props = warehouseSinkProps(sink.sink.piece, { database: 'DB' }, body, delivery);
+    if (id === 'snowflake') {
+      const query = snowflakeStatement(props);
+      expect(query.statement).toContain('ON t."MEMBER_ID" = s."MEMBER_ID"');
+      expect(query.statement).toContain('t."MERGED" = s."MERGED"');
+      expect(props.table_column_values).toMatchObject({
+        '"MEMBER_ID"': 'retired',
+        '"MERGED"': true,
+        '"REDACTED"': false,
+        '"EMAIL"': null,
+      });
+      expect(Object.values(query.bindings)).toContainEqual({ type: 'BOOLEAN', value: 'true' });
+    } else {
+      expect(props.fileName).toBe(
+        'ocmgr/sink=sink/dt=2026-12-14/018f0000-0000-7000-8000-000000000030.jsonl.gz',
+      );
+      const line = gunzipSync(
+        Buffer.from((props.file as { ocmgr_base64: string }).ocmgr_base64, 'base64'),
+      ).toString();
+      expect(JSON.parse(line)).toEqual({ ...fields, delivery_sequence: 42 });
+    }
+  },
+);

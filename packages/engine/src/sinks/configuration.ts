@@ -11,8 +11,10 @@ import {
   type SinkSubjectKind,
   sinkMappingById,
   sinkPieceMapping,
+  supportsWarehouseMergeMarker,
   validateWarehouseSinkConfig,
   WarehouseActivityConfig,
+  WarehouseMemberConfig,
 } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
 import { and, desc, eq, isNull, type SQL, sql } from 'drizzle-orm';
@@ -125,6 +127,13 @@ export async function sharedTableSubjects(
   return own !== 'member' ? sinkSubjectsOnConnection(tx, connectionId, own) : undefined;
 }
 
+// A marker needs the merge subscription for both live delivery and backfill.
+// Validate the resulting pair even when a patch only changes one of them.
+function checkMergeSubscription(config: Record<string, unknown>, topics: readonly string[]) {
+  if (config.mark_merges === true && !topics.includes('member.merged'))
+    throw new SinkConnectionError('Include member.merged in topics or turn off mark_merges.');
+}
+
 export async function createSink(
   tx: TenantTx,
   input: CreateSinkInput,
@@ -169,6 +178,7 @@ export async function createSink(
   for (const topic of topics) {
     if (!allowed.includes(topic)) throw new SinkTopicError(topic, subject);
   }
+  checkMergeSubscription(config, topics);
   const parsedFilter = SinkFilter.parse(input.filter ?? {});
   if (subject === 'organisation' && parsedFilter.filter !== undefined)
     parseOrganisationFilter(parsedFilter.filter);
@@ -400,6 +410,12 @@ export async function updateSink(
   if (input.config !== undefined) {
     patch.config = await validateAnalyticsConfig(tx, mapping, input.config);
     if (
+      supportsWarehouseMergeMarker(mapping) &&
+      (patch.config.mark_merges === true) !== (row.config.mark_merges === true)
+    ) {
+      patch.verifiedAt = null;
+    }
+    if (
       mapping.sink.kind === 'analytics' &&
       patch.config.group_type !== AnalyticsSinkConfig.parse(row.config).group_type
     ) {
@@ -425,6 +441,8 @@ export async function updateSink(
     }
     patch.topics = topics;
   }
+  if (input.topics !== undefined || input.config !== undefined)
+    checkMergeSubscription(patch.config ?? row.config, patch.topics ?? row.topics);
   if (input.filter !== undefined) {
     const parsedFilter = SinkFilter.parse(input.filter);
     if (subject === 'organisation' && parsedFilter.filter !== undefined)
@@ -441,7 +459,7 @@ export async function updateSink(
     patch.fields = [...new Set(input.fields)];
   }
   if (input.enabled !== undefined) {
-    if (input.enabled && row.verifiedAt === null) {
+    if (input.enabled && (row.verifiedAt === null || patch.verifiedAt === null)) {
       throw new SinkNotVerifiedError(
         'this sink has not been verified. Run `ocmgr sink verify` first: without the key ' +
           `property \`${mapping.sink.key_property}\` on the far side, every delivery creates a ` +
@@ -719,9 +737,10 @@ export async function validateAnalyticsConfig(
 ): Promise<Record<string, unknown>> {
   if (mapping.subject === 'activity' && mapping.sink.kind === 'warehouse')
     return WarehouseActivityConfig.parse(value);
+  if (supportsWarehouseMergeMarker(mapping)) return WarehouseMemberConfig.parse(value);
   if (mapping.sink.kind !== 'analytics') {
     if (Object.keys(value).length)
-      throw new SinkConnectionError('Sink config is available only on analytics sinks');
+      throw new SinkConnectionError('This sink mapping does not accept config settings');
     return {};
   }
   const config = AnalyticsSinkConfig.parse(value);

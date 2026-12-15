@@ -8,7 +8,7 @@ import {
   withFreshPlan,
   withPlanRecovery,
 } from '@ocmgr/db';
-import type { SinkSubjectKind } from '@ocmgr/pieces-host';
+import { isMemberWarehouse, type SinkSubjectKind } from '@ocmgr/pieces-host';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { staffOnlyOrganisationIds } from '../organisation-community.js';
 import { getWorkspaceSettings, type WorkspaceSettingsView } from '../team-state.js';
@@ -19,7 +19,7 @@ import {
   sinkPredicate,
   sinkSelects,
 } from './configuration.js';
-import { possibleSinkCopy } from './copy-evidence.js';
+import { possibleSinkCopy, warehouseMergeOwed } from './copy-evidence.js';
 import { memberWasErased, sinkHasCopy } from './delivery.js';
 import { readWithReceiptProbePlan, underestimatedHistory } from './history-plan.js';
 import { organisationCopyIsLive } from './organisation-cleanup.js';
@@ -316,7 +316,14 @@ async function enqueueEventDeliveries(
        * and did not. A dissolution is the same argument about a company whose
        * headcount has just fallen out of the filter it was selected by.
        */
-      if (rowAction !== 'upsert' && !(await sinkHasCopy(tx, row.id, subject, subjectId, scope)))
+      if (rowAction === 'merge' && isMemberWarehouse(row.mapping)) {
+        // Off, already marked or erased is an intentional no-op. Receipt the
+        // event without recording a skipped delivery that degrades sink health.
+        if (!(await warehouseMergeOwed(tx, row, subjectId))) continue;
+      } else if (
+        rowAction !== 'upsert' &&
+        !(await sinkHasCopy(tx, row.id, subject, subjectId, scope))
+      )
         continue;
       if (rowAction === 'redact') {
         await tx

@@ -22,6 +22,7 @@ import {
   type SinkOutcome,
   type SinkSubjectKind,
   snowflakeFailureReason,
+  supportsWarehouseMergeMarker,
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { metricsEnabled, recordMetric, tracingEnabled, withSpan } from '@ocmgr/telemetry';
@@ -36,6 +37,7 @@ import {
   SinkNotVerifiedError,
   safeFailureReason,
 } from '../errors.js';
+import { UnrecoverableMemberReferenceError } from '../member-anchor.js';
 import { resolveMemberId } from '../member-resolution.js';
 import { organisationReadySql } from '../organisation-community.js';
 import { ORGANISATION_NAME_PERSONAL_AT_MOST } from '../organisation-privacy-threshold.js';
@@ -50,7 +52,7 @@ import {
 import { executeBigQueryTable } from './bigquery-jobs.js';
 import { coalesceSinkUpserts } from './coalesce.js';
 import { organisationSinkSelects, sharedTableSubjects, sinkSelects } from './configuration.js';
-import { possibleSinkCopy } from './copy-evidence.js';
+import { possibleSinkCopy, warehouseMergeOwed } from './copy-evidence.js';
 import {
   hubspotConflictMessage,
   hubspotConflictReason,
@@ -144,6 +146,18 @@ export async function sinkHasCopy(
 /** The erasure audit commits before the event is published. Fence on that fact. */
 export async function memberWasErased(tx: TenantTx, memberId: string): Promise<boolean> {
   return (await erasedGuard(tx, [memberId], 'drop')).has(memberId);
+}
+
+// Older imports may have a redirect without the account history needed
+// to identify its owner after a split. Never guess which person's erasure
+// applies. Keep the delivery visible as skipped rather than retrying forever.
+async function warehouseCopyOwner(tx: TenantTx, memberId: string): Promise<string | undefined> {
+  try {
+    return await resolveMemberId(tx, memberId);
+  } catch (error) {
+    if (error instanceof UnrecoverableMemberReferenceError) return undefined;
+    throw error;
+  }
 }
 
 /** Terminal, leased or delayed rows need no work from this handler. */
@@ -813,6 +827,26 @@ export async function deliverSink(
         .where(eq(sinkDeliveries.id, row.id));
       return { done: 'waiting for sink verify' as const };
     }
+    if (row.action === 'merge' && supportsWarehouseMergeMarker(loaded.mapping)) {
+      // Recheck under the subject fence. Replayed events and historical
+      // backfills can race an erasure or arrive after a successful marker.
+      const enabled = loaded.sink.config.mark_merges === true;
+      const owed = await warehouseMergeOwed(tx, loaded.sink, subject.id);
+      const owner = owed ? await warehouseCopyOwner(tx, subject.id) : undefined;
+      if (owed && owner === undefined) {
+        const reason =
+          'Cannot check erasure for this retired ID after a split. Review the existing warehouse copy.';
+        await skipSinkDelivery(tx, deliveryId, reason, now());
+        return { skipped: reason };
+      }
+      if (owner === undefined || (await memberWasErased(tx, owner))) {
+        const reason = enabled
+          ? 'no unmarked retired warehouse copy remains'
+          : 'warehouse merge markers are off; enable mark_merges, verify and backfill to mark retired keys';
+        await skipSinkDelivery(tx, deliveryId, reason, now());
+        return { skipped: reason };
+      }
+    }
     const action = actionFor(loaded.mapping, row.action as SinkActionName);
     if (action === undefined) {
       await skipSinkDelivery(
@@ -1116,7 +1150,7 @@ export async function deliverSink(
     const ctx = {
       ...(await sharedPieceContext(
         options.contextCache,
-        `${loaded.sink.id}:${loaded.connection.id}:${loaded.connection.rowVersion}:${requireVerified}`,
+        `${loaded.sink.id}:${loaded.connection.id}:${loaded.connection.rowVersion}:${requireVerified}:${loaded.sink.config.mark_merges === true}`,
         freshContext,
       )),
       // The claim cutoff is not a dispatch cutoff: a fence may consume it
@@ -1144,10 +1178,10 @@ export async function deliverSink(
       tokens: {
         key: subject.id,
         fields: properties,
-        // A merge's survivor is on the payload; the loser is the delivery's own
-        // member. `{survivor}` is undefined for every other action, and a
-        // mapping that names it there is refused at load.
-        ...(row.action === 'merge' ? { survivor: await survivorOf(db, workspaceId, row) } : {}),
+        // Warehouse retirements carry no link that could misdirect after a split.
+        ...(row.action === 'merge' && !supportsWarehouseMergeMarker(loaded.mapping)
+          ? { survivor: await survivorOf(db, workspaceId, row) }
+          : {}),
       },
       runtime: {
         ...runtime,
@@ -1451,9 +1485,18 @@ export async function deliverSink(
           row.action === 'redact' ? 'privacy' : 'project',
           true,
         );
-      const permanentlyErased =
-        row.memberId !== null &&
-        (await memberWasErased(tx, await resolveMemberId(tx, row.memberId)));
+      // A split may have committed during the call. A blank marker or
+      // erasure can settle without retaining fields for an uncertain owner.
+      const blankWarehouseCopy =
+        (row.action === 'merge' || row.action === 'redact') &&
+        supportsWarehouseMergeMarker(loaded.mapping);
+      const owner =
+        row.memberId === null
+          ? null
+          : blankWarehouseCopy
+            ? await warehouseCopyOwner(tx, row.memberId)
+            : await resolveMemberId(tx, row.memberId);
+      const permanentlyErased = owner != null && (await memberWasErased(tx, owner));
       // A sweep clears all prior receipts when it enqueues cleanup. An old
       // in-flight write can only put back its own fields. Compare the receipts
       // visible under the claim's row lock with those visible under this lock:
@@ -1479,7 +1522,12 @@ export async function deliverSink(
             )
             .limit(1)
         ).length > 0;
-      const erased = row.action === 'redact' || permanentlyErased || staleFields || laterDissolve;
+      const erased =
+        owner === undefined ||
+        row.action === 'redact' ||
+        permanentlyErased ||
+        staleFields ||
+        laterDissolve;
       if ((row.action === 'redact' || permanentlyErased) && row.memberId !== null)
         await tx
           .update(sinkDeliveries)

@@ -7,11 +7,13 @@ import {
   invokeSinkAction,
   missingSinkScopes,
   runSinkLiveCheck,
+  type SinkAction,
   SinkLiveCheckOptions,
   type SinkMapping,
   type SinkSubjectKind,
   salesforceKeyFieldIsUsable,
   sinkPropertyProblems,
+  supportsWarehouseMergeMarker,
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
@@ -120,7 +122,26 @@ export async function verifySink(
     piece: loaded.mapping.sink.piece,
     keyProperty: loaded.mapping.sink.key_property,
   };
-  const check = loaded.mapping.sink.key_property_check;
+  const markMerges =
+    supportsWarehouseMergeMarker(loaded.mapping) && loaded.sink.config.mark_merges === true;
+  let check: SinkAction | undefined = loaded.mapping.sink.key_property_check;
+  if (markMerges && ['postgres', 'snowflake'].includes(loaded.mapping.id)) {
+    // The adapters implement ocmgr_check with a zero-row SELECT. Do not
+    // change verification permissions for existing Postgres destinations.
+    const columns = Object.fromEntries(
+      [...loaded.mapping.fields.map((f) => f.to), 'version', 'redacted', 'merged'].map((key) => [
+        key,
+        null,
+      ]),
+    );
+    check = {
+      ...loaded.mapping.sink.actions.upsert,
+      body:
+        loaded.mapping.id === 'postgres'
+          ? { ocmgr_check: true, conflict_target: 'member_id', columns }
+          : { ocmgr_check: true, match_column: 'member_id', table_column_values: columns },
+    };
+  }
   let snapshot: Record<string, string> | undefined;
   const ctx =
     check === undefined
@@ -150,10 +171,20 @@ export async function verifySink(
         throw new SinkConnectionError(
           'The connection changed during verification. Retry sink verify.',
         );
-      await tx
+      const saved = await tx
         .update(sinks)
         .set({ ...patch, updatedAt: now() })
-        .where(eq(sinks.id, sinkId));
+        .where(
+          and(
+            eq(sinks.id, sinkId),
+            supportsWarehouseMergeMarker(loaded.mapping)
+              ? eq(sinks.config, loaded.sink.config)
+              : undefined,
+          ),
+        )
+        .returning({ id: sinks.id });
+      if (!saved.length)
+        throw new SinkConnectionError('The sink changed during verification. Retry sink verify.');
       // A manually recovered file completes an uncertain provisioning attempt
       // only after the grant has actually reached and verified that file.
       if (patch.verifiedAt !== null && provision !== undefined) {
@@ -260,6 +291,7 @@ export async function verifySink(
     sink: loaded.mapping,
     piece: loaded.piece,
     tokens: {},
+    verifyMergeMarker: markMerges,
     runtime,
   };
   /*
@@ -585,7 +617,7 @@ export function keyFieldIsUsable(response: unknown, mapping: SinkMapping): boole
   if (
     mapping.sink.piece === '@activepieces/piece-snowflake' ||
     mapping.sink.adapter === 'bigquery' ||
-    (mapping.sink.piece === '@activepieces/piece-postgres' && mapping.subject === 'activity')
+    mapping.sink.piece === '@activepieces/piece-postgres'
   )
     return body.targetColumns === 'present';
   if (mapping.sink.piece === '@activepieces/piece-salesforce')
