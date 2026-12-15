@@ -1,12 +1,21 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, unwrap } from '../api/client.js';
+import { safeVerification } from '../api/verification.js';
 import { Control } from '../ui/primitives.js';
 
 export function useSetupStatus(enabled = true) {
   return useQuery({
     queryKey: ['setup-status'],
     enabled,
-    queryFn: async () => unwrap(await api.GET('/v1/setup')),
+    queryFn: async () => {
+      const setup = unwrap(await api.GET('/v1/setup'));
+      for (const row of setup.connections) {
+        const check = row.lastVerify;
+        if (check?.result)
+          check.result = safeVerification(row.kind, { ...check.result, ok: check.ok });
+      }
+      return setup;
+    },
     refetchInterval: 15000,
   });
 }
@@ -15,12 +24,14 @@ export function ConnectionReadiness({
   id,
   sink = false,
   webhook = true,
+  showVerifyError = true,
   authRepair,
   actions,
 }: {
   id: string;
   sink?: boolean;
   webhook?: boolean;
+  showVerifyError?: boolean;
   authRepair?: { action: 'reconnect' | 'replace_token'; href: string } | undefined;
   actions?:
     | {
@@ -157,7 +168,7 @@ export function ConnectionReadiness({
           )}
         </div>
       )}
-      {connection.lastVerify?.ok === false && (
+      {showVerifyError && connection.lastVerify?.ok === false && (
         <p className="mt-2 text-fine text-muted">{connection.lastVerify.result?.message}</p>
       )}
       {connection.lastDelivery?.status === 'failed' && (

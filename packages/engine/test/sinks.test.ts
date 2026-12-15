@@ -1441,6 +1441,58 @@ describe.skipIf(databaseUrl() === null)('sinks', () => {
     );
   });
 
+  it('patches only the key and changed activity fields on a previously sent contact', async () => {
+    const { ws, member } = await fixture({ personalData: true });
+    const piece = fakePiece(() => ok());
+    const [first] = await t.db.tenant(ws, (tx) =>
+      enqueueSinkDeliveries(tx, {
+        eventId: crypto.randomUUID(),
+        topic: 'member.updated',
+        payload: { member_id: member },
+      }),
+    );
+    if (!first) throw Error('missing profile write');
+    await deliverSink(t.db, ws, first.deliveryId, runtime(piece.invoke));
+    const activity = await t.db.tenant(ws, async (tx) => {
+      const source = await seedConnection(tx);
+      const { id } = await seedIdentity(tx, source, { activity: 1 });
+      await tx
+        .update(schema.identities)
+        .set({ memberId: member })
+        .where(eq(schema.identities.id, id));
+      const [row] = await tx
+        .select()
+        .from(schema.activityEvents)
+        .where(eq(schema.activityEvents.identityId, id));
+      if (!row) throw Error('missing activity');
+      return row;
+    });
+    const event = {
+      eventId: crypto.randomUUID(),
+      topic: 'activity.created',
+      payload: { member_id: crypto.randomUUID(), activity_id: activity.id },
+    };
+    const [refresh] = await t.db.tenant(ws, (tx) => enqueueSinkDeliveries(tx, event));
+    if (!refresh) throw Error('missing refresh');
+    expect(refresh.memberId).toBe(member);
+    expect((await deliverSink(t.db, ws, refresh.deliveryId, runtime(piece.invoke))).status).toBe(
+      'sent',
+    );
+    const { properties } = lastInput<{ properties: Record<string, unknown> }>(piece.calls);
+    expect(properties).toEqual({
+      ocmgr_member_id: member,
+      ocmgr_activity_90d: 1,
+      ocmgr_first_seen: activity.occurredAt.toISOString(),
+      ocmgr_last_seen: activity.occurredAt.toISOString(),
+    });
+    expect(
+      await t.db.tenant(ws, (tx) =>
+        enqueueSinkDeliveries(tx, { ...event, eventId: crypto.randomUUID() }),
+      ),
+    ).toEqual([]);
+    expect(piece.calls).toHaveLength(2);
+  });
+
   it('a split schedules every recreated member without colliding on the event ID', async () => {
     const { ws, member } = await fixture();
     const other = await t.db.tenant(

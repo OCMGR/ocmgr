@@ -1,4 +1,5 @@
 import type { Connector, ConnectorContext, ConnectorSetup, IdentityFragment } from '@ocmgr/core';
+import { verificationFailure } from '@ocmgr/core';
 import { ApiClient, ApiError, type ClientOptions } from './client.js';
 import { DevConfig, DevCursor } from './config.js';
 import { activity, fragments, profileUrls } from './parse.js';
@@ -165,7 +166,7 @@ export function createDevConnector(options: ClientOptions = {}): Connector<DevCo
       } catch (error) {
         return {
           ok: false,
-          message: error instanceof Error ? error.message : 'DEV verification failed.',
+          message: verificationFailure('dev', error),
           details: { hint: 'Check DEV_API_KEY and organization; see connection setup dev.' },
         };
       }

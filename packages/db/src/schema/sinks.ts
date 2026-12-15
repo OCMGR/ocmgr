@@ -152,6 +152,10 @@ export const sinks = pgTable(
       topics: string;
       eligibility: string;
     }>(),
+    /** Don't turn pre-upgrade activity history into unsolicited member exports. */
+    activityRefreshFrom: timestamptz('activity_refresh_from').notNull().defaultNow(),
+    /** Last activity crossing the rolling window, in PostgreSQL timestamp/UUID order. */
+    activityExpiryPosition: jsonb('activity_expiry_position').$type<{ at: string; id: string }>(),
     createdByType: actorType('created_by_type').notNull().default('user'),
     createdById: text('created_by_id'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
@@ -256,6 +260,8 @@ export const sinkDeliveries = pgTable(
     requestProtocol: integer('request_protocol').$type<0 | 1 | 2>().notNull().default(1),
     /** The vendor's own words, or ours. Never a credential. */
     lastError: text('last_error'),
+    /** Recheck mapped activity values before sending this derived member update. */
+    activityRefresh: boolean('activity_refresh').notNull().default(false),
     /**
      * The public-class properties this delivery sent, for `when: changed`.
      *

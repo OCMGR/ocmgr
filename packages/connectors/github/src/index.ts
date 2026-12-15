@@ -15,7 +15,7 @@ import type {
   IdentityFragment,
   VerifyResult,
 } from '@ocmgr/core';
-import { transientBody } from '@ocmgr/core';
+import { transientBody, verificationFailure, verificationGuidance } from '@ocmgr/core';
 import { createGitHubAppAuth } from './app.js';
 import { GitHubClient, RequestError, type Sleeper } from './client.js';
 import { advance, GitHubConfig, GitHubCursor, initialCursor, nextRepository } from './config.js';
@@ -568,12 +568,27 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
           },
         };
       } catch (err) {
-        const message =
-          err instanceof RequestError
-            ? `GitHub responded ${err.status}: ${err.message}`
-            : err instanceof Error
-              ? err.message
-              : String(err);
+        const github = verificationGuidance.github;
+        let message = verificationFailure('github', err);
+        if (
+          !ctx.credentials.token &&
+          !ctx.credentials.app_id &&
+          !ctx.credentials.pem &&
+          ctx.credentials.app_owner !== 'instance'
+        )
+          message = github.missing;
+        else if (
+          err instanceof RequestError &&
+          err.status === 403 &&
+          err.response?.headers['x-ratelimit-remaining'] === '0'
+        )
+          message = verificationFailure('github', err, 'limit');
+        else if (err instanceof Error) {
+          if (err.message === 'GitHub App private key is invalid') message = github.key;
+          if (err.message === 'GitHub App installation is suspended') message = github.suspended;
+          if (err.message === 'GitHub App request could not be completed')
+            message = verificationFailure('github', err, 'network');
+        }
         return { ok: false, message, details: {} };
       }
     },

@@ -38,3 +38,29 @@ it('still scrubs a real credential whose value happens to equal the public marke
     ),
   ).toEqual({ ok: true, message: '[redacted]', details: { app: '[redacted]' } });
 });
+
+it.each([true, false])(
+  'scrubs nested keys and URL-encoded credentials before storage (ok=%s)',
+  (ok) => {
+    const value = 'private value/+';
+    const result = safeResult(
+      {
+        ok,
+        message: 'GET /?key=private%20value%2F%2B',
+        details: {
+          nested: [{ [value]: 'private+value%2F%2B' }, { 'key-private%20value%2F%2B': 'hidden' }],
+          api_key: 'other-key',
+          privateKey: 'other-pem',
+        },
+      },
+      { token: value, password: 'message' },
+    );
+    expect(result.ok).toBe(ok);
+    expect(result.message).toBe('GET /?key=[redacted]');
+    expect(result.details).toEqual({
+      nested: [{ '[redacted]': '[redacted]' }, { 'key-[redacted]': 'hidden' }],
+      api_key: '[redacted]',
+      privateKey: '[redacted]',
+    });
+  },
+);

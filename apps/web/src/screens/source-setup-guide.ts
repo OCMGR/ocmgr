@@ -18,7 +18,7 @@ export const SETUP_GUIDES: Record<
   circle: {
     primary: ['token', 'monthlyRequestBudget'],
     introduction:
-      'Use an Admin API v2 token from Circle’s Developers → Tokens page. Datum finds your community. Choose a request budget below your remaining Circle allowance; daily sync starts off.',
+      'Use an Admin API v2 token from Circle’s Developers → Tokens page. Datum finds your community. Daily sync starts off.',
   },
   github: {
     primary: ['org'],

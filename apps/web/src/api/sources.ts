@@ -1,7 +1,8 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type Json200, unwrap } from './client.js';
+import { api, type ConnectionList, type Json200, unwrap } from './client.js';
 import { useScreenRequest } from './screen-request.js';
 import { sessionGeneration } from './session-cache.js';
+import { verifyConnection } from './verification.js';
 
 export type Connector = Json200<'list_connectors'>['connectors'][number];
 export type ConnectorSetup = Json200<'describe_connector'>;
@@ -28,12 +29,20 @@ export function useConnector(kind: string) {
  */
 export const VERIFY_CONNECTION = ['verify-connection'] as const;
 
-export function useVerifyConnection() {
+export function useVerifyConnection(kind?: string) {
   const client = useQueryClient();
   return useMutation({
     mutationKey: VERIFY_CONNECTION,
-    mutationFn: async (id: string) =>
-      unwrap(await api.POST('/v1/connections/{id}/verify', { params: { path: { id } }, body: {} })),
+    mutationFn: (id: string) => {
+      // List actions can check multiple kinds. OAuth return can also arrive
+      // before the list, so an unknown kind must still use safe guidance.
+      const row = kind
+        ? undefined
+        : client
+            .getQueryData<ConnectionList>(['connections'])
+            ?.connections.find((c) => c.id === id);
+      return verifyConnection(id, kind ?? row?.connector ?? row?.kind ?? '');
+    },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['connections'] });
       void client.invalidateQueries({ queryKey: ['digest'] });

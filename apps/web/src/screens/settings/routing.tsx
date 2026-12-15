@@ -12,6 +12,7 @@ import {
 } from '../../api/client.js';
 import { useEventSubscriptions } from '../../api/event-subscriptions.js';
 import { useConnections, useDestinations } from '../../api/queries.js';
+import { verifyConnection } from '../../api/verification.js';
 import { docsUrl } from '../../lib/docs.js';
 import { sourceName } from '../../lib/language.js';
 import { connectionHref } from '../../lib/redirect.js';
@@ -1006,13 +1007,7 @@ function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; prima
   const [url, setUrl] = useState<string>();
   const toast = useToast();
   const verify = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await api.POST('/v1/connections/{id}/verify', {
-          params: { path: { id: r.connectionId } },
-          body: {},
-        }),
-      ),
+    mutationFn: async () => verifyConnection(r.connectionId, 'slack'),
     onSuccess: (result) => {
       void cache.invalidateQueries({ queryKey: ['routing-rules'] });
       void cache.invalidateQueries({ queryKey: ['connections'] });
