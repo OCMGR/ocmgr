@@ -854,3 +854,10 @@ it('documents scoped reads, reserved staff labels and bounded sandbox admission'
   expect(api).toContain('the hosted flag or Polar billing');
   expect(read('packages/mcp/src/explore/config.ts')).toContain('WORKSPACE_PROCESS_SHARE = 4');
 });
+
+it('documents webhook cache expiry, capacity and the receipt fence', () => {
+  const example = read('deploy/.env.example');
+  expect(example).toContain('OCMGR_WEBHOOK_CONNECTION_CACHE_MS=30000');
+  expect(example).toMatch(/1,000/);
+  expect(example).toMatch(/receipt.*(?:fence|rechecks)/);
+});

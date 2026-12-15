@@ -160,6 +160,15 @@ export const EnvSchema = z.object({
     .describe(
       'How long a received webhook waits for a database slot before a 429 (default 1000 ms; the shared intake deadline can end the wait earlier with 503).',
     ),
+  OCMGR_WEBHOOK_CONNECTION_CACHE_MS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional()
+    .describe(
+      'Webhook verifier input cache TTL in ms (default 30000; 0 disables; at most 1,000 connections). Receipts recheck current credentials and config.',
+    ),
   OCMGR_WEBHOOK_QUEUE: z.coerce
     .number()
     .int()

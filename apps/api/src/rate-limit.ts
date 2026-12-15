@@ -313,6 +313,11 @@ export function verifiedWebhook(c: Context<ApiEnv>): void {
   c.get('webhookVerified')?.();
 }
 
+/** Call after the final receipt transaction commits, before queue notification. */
+export function committedWebhook(c: Context<ApiEnv>): void {
+  c.get('webhookCommitted')?.();
+}
+
 /** Retain admission for best-effort database work without delaying the response. */
 export function trackWebhookWork(c: Context<ApiEnv>, work: Promise<unknown>): void {
   c.get('webhookPending')?.push(work);
@@ -397,6 +402,12 @@ export function webhookIngress(
       c.req.path.startsWith('/webhooks/slack/') ? 2500 : 8000,
     );
     let holdsDatabase = false;
+    const doneDatabase = () => {
+      if (!holdsDatabase) return;
+      holdsDatabase = false;
+      releaseDatabase();
+    };
+    c.set('webhookCommitted', doneDatabase);
     c.set('webhookDatabase', async (retainedBytes) => {
       doneReceiving();
       if (holdsDatabase) return;
@@ -454,7 +465,7 @@ export function webhookIngress(
     } finally {
       const release = () => {
         doneReceiving();
-        if (holdsDatabase) releaseDatabase();
+        doneDatabase();
       };
       if (pending.length === 0) release();
       else void Promise.allSettled(pending).then(release);

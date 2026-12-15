@@ -30,6 +30,7 @@ import {
   INBOUND_MAX_BYTES,
   type InboundPrepare,
   inboundDiscardReason,
+  inboundJobGroups,
   instanceAppTenants,
   intakeRetry,
   readCredentials,
@@ -46,8 +47,9 @@ import { readWebhookBody } from './body.js';
 import { compatInboundPrepare } from './compat/inbound.js';
 import { ApiError, badRequest, notFound } from './errors.js';
 import type { ApiEnv } from './principal.js';
-import { verifiedWebhook } from './rate-limit.js';
+import { committedWebhook, verifiedWebhook } from './rate-limit.js';
 import type { ServerDeps } from './types.js';
+import { withCachedWebhookConnection } from './webhook-connection-cache.js';
 
 function installation(body: unknown, org: unknown) {
   const parsed = z
@@ -136,227 +138,245 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
         c,
         Math.min(deps.maxBodyBytes ?? INBOUND_MAX_BYTES, INBOUND_MAX_BYTES),
       ));
-    const [target] = await retry(() =>
-      deps.db.sweeper((tx) =>
-        tx
-          .select({ workspaceId: schema.connections.workspaceId })
-          .from(schema.connections)
-          .where(eq(schema.connections.id, id)),
-      ),
-    );
-    if (!target) throw notFound('No such webhook.');
-    // Verification runs once outside DB retries. Load its inputs here, then
-    // fence those credentials/config in the receipt-and-usage transaction below.
-    const loaded = await retry(() =>
-      deps.db.tenant(target.workspaceId, async (tx) => {
-        const stored = await readCredentials(tx, id);
-        const [row] = await tx
-          .select()
-          .from(schema.connections)
-          .where(eq(schema.connections.id, id));
-        const connector = row ? connectorForConnection(row) : undefined;
-        if (!row || !connector?.handleWebhook || connector.name !== kind)
-          throw notFound('No such webhook.');
-        return {
-          row,
-          stored,
-          connector,
-          credentials: credentialsFor(connector, deps.credentialEnv ?? {}, stored),
-        };
-      }),
-    );
-    // Connector verifiers accept text, but replay keys retain the original
-    // bytes. Refuse lossy decoding before verification so a replacement
-    // character cannot authenticate several different byte sequences.
-    if (!isUtf8(raw)) throw badRequest('Webhook JSON must be valid UTF-8.');
-    const headers = Object.fromEntries(c.req.raw.headers.entries());
-    // Gainsight identifies the subscription in the callback URL, not a delivery header.
-    delete headers['x-ocmgr-provider-event'];
-    if (kind === 'gainsight-cc') {
-      const event = new URL(c.req.url).searchParams.get('event');
-      if (!event || !/^[A-Za-z][A-Za-z0-9.]{0,100}$/.test(event))
-        throw badRequest('Missing or invalid Gainsight event subscription.');
-      headers['x-ocmgr-provider-event'] = event;
-    }
-    const now = deps.now?.() ?? new Date();
-    const request = { method: 'POST', url: c.req.url, headers, rawBody: raw.toString('utf8') };
-    try {
-      if (!loaded.connector.verifyWebhook) throw new Error('Missing verifier');
-      // A provider-authenticated Hookdeck delivery may have waited in its queue.
-      // The transport determines the verification clock; the adapter owns auth.
-      const verificationTime =
-        kind === 'slack'
-          ? gatewaySlackClock(
-              headers,
-              loaded.stored,
-              loaded.credentials.signingSecret ?? '',
-              now.getTime(),
-              id,
-            )
-          : now.getTime();
-      if (routed) {
-        // The shared endpoint already checked the HMAC. Still validate the
-        // connection's cryptographic grant and bind it to that exact app key.
-        const effective =
-          kind === 'github'
-            ? githubAppCredentials(
-                loaded.credentials,
-                id,
-                typeof loaded.row.config.installation_id === 'number'
-                  ? loaded.row.config.installation_id
-                  : undefined,
-              )
-            : slackAppCredentials(
-                loaded.credentials,
-                id,
-                typeof loaded.row.config.teamId === 'string' ? loaded.row.config.teamId : undefined,
-              );
-        if (
-          effective[kind === 'github' ? 'webhook_secret' : 'signingSecret'] !==
-          routed.verifiedSecret
-        )
-          throw new Error('Webhook app grant changed');
-      } else
-        await loaded.connector.verifyWebhook(
-          {
-            connectionId: id,
-            ingestRunId: 'pending',
-            config: loaded.connector.configSchema.parse(storedConnectorSettings(loaded.row.config)),
-            credentials: loaded.credentials,
-            now: () => new Date(verificationTime).toISOString(),
-          },
-          request,
-        );
-    } catch {
-      throw new ApiError('UNAUTHENTICATED', 'Invalid webhook signature, timestamp or source.');
-    }
-    verifiedWebhook(c);
-    let body: unknown;
-    try {
-      body = JSON.parse(request.rawBody);
-    } catch {
-      throw badRequest('Invalid webhook JSON.');
-    }
-    // A shared app signs every installation with the same key, including on
-    // direct or gateway-forwarded URLs. The signed tenant must match the
-    // current grant before this connection can retain even an unprocessed body.
-    let appTenant: string | undefined;
-    if (routed && loaded.stored.app_owner !== 'instance')
-      throw new ApiError('CONFLICT', 'The connection changed during delivery; retry.');
-    if (loaded.stored.app_owner === 'instance' && (kind === 'github' || kind === 'slack'))
-      appTenant = signedAppTenant(kind, body, loaded.row.config);
-    let intake: Pick<WebhookResult, 'providerEventId' | 'response'> = {};
-    if (loaded.connector.webhookIntake) {
-      try {
-        intake = WebhookResult.pick({ providerEventId: true, response: true }).parse(
-          await loaded.connector.webhookIntake(
-            {
-              connectionId: id,
-              ingestRunId: 'pending',
-              config: loaded.connector.configSchema.parse(
-                storedConnectorSettings(loaded.row.config),
-              ),
-              credentials: loaded.credentials,
-              now: () => now.toISOString(),
-            },
-            request,
+    return withCachedWebhookConnection(
+      deps,
+      `native:${kind}:${id}`,
+      async () => {
+        const [target] = await retry(() =>
+          deps.db.sweeper((tx) =>
+            tx
+              .select({ workspaceId: schema.connections.workspaceId })
+              .from(schema.connections)
+              .where(eq(schema.connections.id, id)),
           ),
         );
-      } catch {
-        throw badRequest('Invalid provider webhook metadata or challenge.');
-      }
-    }
-    let response: WebhookResult['response'] = intake.response;
-    let providerEventId = nativeReplayKey(kind, id, raw, intake.providerEventId);
-    if (kind === 'gainsight-cc') {
-      const eventType = headers['x-ocmgr-provider-event'];
-      if (!eventType || !/^[A-Za-z][A-Za-z0-9_.-]{0,100}$/.test(eventType))
-        throw badRequest('Missing or invalid provider event type.');
-      providerEventId = createHash('sha256')
-        .update(eventType)
-        .update('\0')
-        .update(raw)
-        .digest('hex');
-    }
-    if (kind === 'github' && headers['x-github-event'] === 'installation')
-      installation(body, loaded.row.config.org);
-    if (kind === 'slack') {
-      try {
-        const parsed = parseSlackEvent(
-          {
-            connectionId: id,
-            ingestRunId: 'pending',
-            now: () => now.toISOString(),
-          },
-          body,
-          {
-            storeMessageText: false,
-            includeDeleted: loaded.row.config.includeDeleted !== false,
-            ...(typeof loaded.row.config.teamId === 'string'
-              ? { teamId: loaded.row.config.teamId }
-              : {}),
-          },
+        if (!target) throw notFound('No such webhook.');
+        const loaded = await retry(() =>
+          deps.db.tenant(target.workspaceId, async (tx) => {
+            const stored = await readCredentials(tx, id);
+            const [row] = await tx
+              .select()
+              .from(schema.connections)
+              .where(eq(schema.connections.id, id));
+            const connector = row ? connectorForConnection(row) : undefined;
+            if (!row || !connector?.handleWebhook || connector.name !== kind)
+              throw notFound('No such webhook.');
+            const config = connector.configSchema.safeParse(storedConnectorSettings(row.config));
+            if (!config.success)
+              throw new ApiError(
+                'UNAUTHENTICATED',
+                'Invalid webhook signature, timestamp or source.',
+              );
+            return {
+              row,
+              stored,
+              connector,
+              config: config.data,
+              credentials: credentialsFor(connector, deps.credentialEnv ?? {}, stored),
+            };
+          }),
         );
-        response = parsed.response;
-        providerEventId = parsed.providerEventId ?? createHash('sha256').update(raw).digest('hex');
-      } catch (error) {
-        if (error instanceof SlackWebhookError)
-          throw new ApiError('UNAUTHENTICATED', 'Invalid webhook workspace.');
-        throw badRequest('Invalid Slack event.');
-      }
-    }
-    const persistedHeaders = { ...headers };
-    // Only the verifier may classify the signature behind a retained receipt.
-    delete persistedHeaders['x-ocmgr-github-verifier'];
-    if (kind === 'github')
-      persistedHeaders['x-ocmgr-github-verifier'] =
-        appTenant === undefined ? 'connection' : 'installation';
-    if (kind === 'bevy' && typeof loaded.row.config.webhookHeader === 'string')
-      delete persistedHeaders[loaded.row.config.webhookHeader.toLowerCase()];
-
-    const committed = await retry(() =>
-      deps.db.tenant(target.workspaceId, async (tx) => {
-        const { connection: current, credentials } = await readCredentialsForReceipt(tx, id);
-        if (
-          !current ||
-          JSON.stringify(credentials) !== JSON.stringify(loaded.stored) ||
-          JSON.stringify(current.config) !== JSON.stringify(loaded.row.config)
-        )
+        return { target, loaded };
+      },
+      async ({ target, loaded }) => {
+        // Connector verifiers accept text, but replay keys retain the original
+        // bytes. Refuse lossy decoding before verification so a replacement
+        // character cannot authenticate several different byte sequences.
+        if (!isUtf8(raw)) throw badRequest('Webhook JSON must be valid UTF-8.');
+        const headers = Object.fromEntries(c.req.raw.headers.entries());
+        // Gainsight identifies the subscription in the callback URL, not a delivery header.
+        delete headers['x-ocmgr-provider-event'];
+        if (kind === 'gainsight-cc') {
+          const event = new URL(c.req.url).searchParams.get('event');
+          if (!event || !/^[A-Za-z][A-Za-z0-9.]{0,100}$/.test(event))
+            throw badRequest('Missing or invalid Gainsight event subscription.');
+          headers['x-ocmgr-provider-event'] = event;
+        }
+        const now = deps.now?.() ?? new Date();
+        const request = { method: 'POST', url: c.req.url, headers, rawBody: raw.toString('utf8') };
+        try {
+          if (!loaded.connector.verifyWebhook) throw new Error('Missing verifier');
+          // A provider-authenticated Hookdeck delivery may have waited in its queue.
+          // The transport determines the verification clock; the adapter owns auth.
+          const verificationTime =
+            kind === 'slack'
+              ? gatewaySlackClock(
+                  headers,
+                  loaded.stored,
+                  loaded.credentials.signingSecret ?? '',
+                  now.getTime(),
+                  id,
+                )
+              : now.getTime();
+          if (routed) {
+            // The shared endpoint already checked the HMAC. Still validate the
+            // connection's cryptographic grant and bind it to that exact app key.
+            const effective =
+              kind === 'github'
+                ? githubAppCredentials(
+                    loaded.credentials,
+                    id,
+                    typeof loaded.row.config.installation_id === 'number'
+                      ? loaded.row.config.installation_id
+                      : undefined,
+                  )
+                : slackAppCredentials(
+                    loaded.credentials,
+                    id,
+                    typeof loaded.row.config.teamId === 'string'
+                      ? loaded.row.config.teamId
+                      : undefined,
+                  );
+            if (
+              effective[kind === 'github' ? 'webhook_secret' : 'signingSecret'] !==
+              routed.verifiedSecret
+            )
+              throw new Error('Webhook app grant changed');
+          } else
+            await loaded.connector.verifyWebhook(
+              {
+                connectionId: id,
+                ingestRunId: 'pending',
+                config: loaded.config,
+                credentials: loaded.credentials,
+                now: () => new Date(verificationTime).toISOString(),
+              },
+              request,
+            );
+        } catch {
+          throw new ApiError('UNAUTHENTICATED', 'Invalid webhook signature, timestamp or source.');
+        }
+        verifiedWebhook(c);
+        let body: unknown;
+        try {
+          body = JSON.parse(request.rawBody);
+        } catch {
+          throw badRequest('Invalid webhook JSON.');
+        }
+        // A shared app signs every installation with the same key, including on
+        // direct or gateway-forwarded URLs. The signed tenant must match the
+        // current grant before this connection can retain even an unprocessed body.
+        let appTenant: string | undefined;
+        if (routed && loaded.stored.app_owner !== 'instance')
           throw new ApiError('CONFLICT', 'The connection changed during delivery; retry.');
-        if (
-          appTenant !== undefined &&
-          !(await instanceAppTenants(tx, id)).some(
-            (claim) => claim.kind === kind && claim.tenantId === appTenant,
-          )
-        )
-          throw new ApiError('UNAUTHENTICATED', 'Invalid webhook installation.');
-        const receipt = await recordInbound(tx, {
-          connectionId: id,
-          providerEventId,
-          raw,
-          headers: persistedHeaders,
-          verified: true,
-          now,
-          ...(response ? { status: 'ignored' as const } : {}),
-        });
-        const capped =
-          !response &&
-          (await readUsageLimit(tx, deps.billing ? 'polar' : 'off', deps.now?.()))?.state ===
-            'capped';
-        return { receipt, response, capped };
-      }),
+        if (loaded.stored.app_owner === 'instance' && (kind === 'github' || kind === 'slack'))
+          appTenant = signedAppTenant(kind, body, loaded.row.config);
+        let intake: Pick<WebhookResult, 'providerEventId' | 'response'> = {};
+        if (loaded.connector.webhookIntake) {
+          try {
+            intake = WebhookResult.pick({ providerEventId: true, response: true }).parse(
+              await loaded.connector.webhookIntake(
+                {
+                  connectionId: id,
+                  ingestRunId: 'pending',
+                  config: loaded.config,
+                  credentials: loaded.credentials,
+                  now: () => now.toISOString(),
+                },
+                request,
+              ),
+            );
+          } catch {
+            throw badRequest('Invalid provider webhook metadata or challenge.');
+          }
+        }
+        let response: WebhookResult['response'] = intake.response;
+        let providerEventId = nativeReplayKey(kind, id, raw, intake.providerEventId);
+        if (kind === 'gainsight-cc') {
+          const eventType = headers['x-ocmgr-provider-event'];
+          if (!eventType || !/^[A-Za-z][A-Za-z0-9_.-]{0,100}$/.test(eventType))
+            throw badRequest('Missing or invalid provider event type.');
+          providerEventId = createHash('sha256')
+            .update(eventType)
+            .update('\0')
+            .update(raw)
+            .digest('hex');
+        }
+        if (kind === 'github' && headers['x-github-event'] === 'installation')
+          installation(body, loaded.row.config.org);
+        if (kind === 'slack') {
+          try {
+            const parsed = parseSlackEvent(
+              {
+                connectionId: id,
+                ingestRunId: 'pending',
+                now: () => now.toISOString(),
+              },
+              body,
+              {
+                storeMessageText: false,
+                includeDeleted: loaded.row.config.includeDeleted !== false,
+                ...(typeof loaded.row.config.teamId === 'string'
+                  ? { teamId: loaded.row.config.teamId }
+                  : {}),
+              },
+            );
+            response = parsed.response;
+            providerEventId =
+              parsed.providerEventId ?? createHash('sha256').update(raw).digest('hex');
+          } catch (error) {
+            if (error instanceof SlackWebhookError)
+              throw new ApiError('UNAUTHENTICATED', 'Invalid webhook workspace.');
+            throw badRequest('Invalid Slack event.');
+          }
+        }
+        const persistedHeaders = { ...headers };
+        // Only the verifier may classify the signature behind a retained receipt.
+        delete persistedHeaders['x-ocmgr-github-verifier'];
+        if (kind === 'github')
+          persistedHeaders['x-ocmgr-github-verifier'] =
+            appTenant === undefined ? 'connection' : 'installation';
+        if (kind === 'bevy' && typeof loaded.row.config.webhookHeader === 'string')
+          delete persistedHeaders[loaded.row.config.webhookHeader.toLowerCase()];
+
+        const committed = await retry(() =>
+          deps.db.tenant(target.workspaceId, async (tx) => {
+            const { connection: current, credentials } = await readCredentialsForReceipt(tx, id);
+            if (
+              !current ||
+              JSON.stringify(credentials) !== JSON.stringify(loaded.stored) ||
+              JSON.stringify(current.config) !== JSON.stringify(loaded.row.config)
+            )
+              throw new ApiError('CONFLICT', 'The connection changed during delivery; retry.');
+            if (
+              appTenant !== undefined &&
+              !(await instanceAppTenants(tx, id)).some(
+                (claim) => claim.kind === kind && claim.tenantId === appTenant,
+              )
+            )
+              throw new ApiError('UNAUTHENTICATED', 'Invalid webhook installation.');
+            const receipt = await recordInbound(tx, {
+              connectionId: id,
+              providerEventId,
+              raw,
+              headers: persistedHeaders,
+              verified: true,
+              now,
+              ...(response ? { status: 'ignored' as const } : {}),
+            });
+            const capped =
+              !response &&
+              (await readUsageLimit(tx, deps.billing ? 'polar' : 'off', deps.now?.()))?.state ===
+                'capped';
+            const [hint] =
+              !response && !capped ? await inboundJobGroups(tx, [receipt.inbound_event_id]) : [];
+            return { receipt, response, capped, group: hint?.groupId ?? null };
+          }),
+        );
+        committedWebhook(c);
+        const { receipt, capped, group } = committed;
+        if (response)
+          return new Response(response.body, {
+            status: response.status,
+            headers: { 'content-type': response.contentType },
+          });
+        if (capped) return c.json({ ...receipt, usage_state: 'capped' }, 202);
+        await deps
+          .enqueueInbound?.(target.workspaceId, receipt.inbound_event_id, group)
+          .catch(() => undefined);
+        return c.json({ ok: true, ...receipt }, 202);
+      },
     );
-    const { receipt, capped } = committed;
-    if (response)
-      return new Response(response.body, {
-        status: response.status,
-        headers: { 'content-type': response.contentType },
-      });
-    if (capped) return c.json({ ...receipt, usage_state: 'capped' }, 202);
-    await deps
-      .enqueueInbound?.(target.workspaceId, receipt.inbound_event_id)
-      .catch(() => undefined);
-    return c.json({ ok: true, ...receipt }, 202);
   };
   /*
    * The instance's own GitHub App delivers every customer's events here (ADR 0026
@@ -646,6 +666,7 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
       byPortal.set(portal, [...(byPortal.get(portal) ?? []), event]);
     }
     const accepted: Record<string, unknown>[] = [];
+    const notifications: { workspaceId: string; id: string; group: string | null }[] = [];
     for (const [portal, events] of byPortal) {
       const target = await retry(() =>
         deps.db.sweeper((tx) => findInstanceAppTenant(tx, 'piece:hubspot', portal)),
@@ -690,22 +711,28 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
           const capped =
             (await readUsageLimit(tx, deps.billing ? 'polar' : 'off', deps.now?.()))?.state ===
             'capped';
-          return { receipt, capped };
+          const [hint] = capped ? [] : await inboundJobGroups(tx, [receipt.inbound_event_id]);
+          return { receipt, capped, group: hint?.groupId ?? null };
         }),
       );
       if (!acceptedReceipt) {
         ignored += events.length;
         continue;
       }
-      const { receipt, capped } = acceptedReceipt;
+      const { receipt, capped, group } = acceptedReceipt;
       if (capped) accepted.push({ ...receipt, usage_state: 'capped' });
       else {
-        await deps
-          .enqueueInbound?.(target.workspaceId, receipt.inbound_event_id)
-          .catch(() => undefined);
+        notifications.push({
+          workspaceId: target.workspaceId,
+          id: receipt.inbound_event_id,
+          group,
+        });
         accepted.push(receipt);
       }
     }
+    committedWebhook(c);
+    for (const { workspaceId, id, group } of notifications)
+      await deps.enqueueInbound?.(workspaceId, id, group).catch(() => undefined);
     return c.json({ ok: true, accepted, ignored }, 202);
   });
   app.post('/webhooks/:kind/:connection', (c) => receive(c));

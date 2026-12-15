@@ -31,7 +31,8 @@ export interface ServerDeps {
   credentialEnv?: NodeJS.ProcessEnv;
   /** Persist a coalesced GitHub intake failure for the core worker. */
   enqueueGithubRecovery?(failedAt: string): Promise<void>;
-  enqueueInbound?(workspaceId: string, id: string): Promise<void>;
+  /** Receipt group: null skips lookup without grouping; omitted preserves legacy lookup. */
+  enqueueInbound?(workspaceId: string, id: string, group?: string | null): Promise<void>;
   enqueueBackfill?(workspaceId: string, input: BackfillRequest): Promise<BackfillSubmission>;
   /** Ask a worker to fetch a workspace's new link favicons (`images.link_icons`, ADR 0046). */
   enqueueLinkIcons?(workspaceId: string): Promise<void>;
