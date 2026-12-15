@@ -638,6 +638,106 @@ describe('Settings → Destinations → Sinks', () => {
     });
   });
 
+  it('pages through analytics erasures separately from the latest successful write', async () => {
+    const sink = {
+      ...SINKS[0],
+      id: 'analytics-1',
+      name: 'Analytics',
+      kind: 'analytics',
+      mapping: 'amplitude',
+      subject: 'activity',
+      topics: ['activity.created'],
+      config: { user_key: 'member_id' },
+    };
+    let unfiltered = true;
+    const requests = Array.from({ length: 11 }, (_, i) => ({
+      id: `receipt-${i}`,
+      memberId: `member-${i}`,
+      sentAt: '2026-12-14T12:00:00Z',
+      farId: 'vendor-user-id',
+      status: 'sent',
+      action: 'redact',
+      deletion: {
+        state: 'requested',
+        vendorStatus: 'staging',
+        days: ['2026-12-26'],
+        references: [`job-${i}`],
+        userIds: ['erased@example.test'],
+        confirmation: { userIds: ['erased@example.test'] },
+        counts: { persons_queued_for_deletion: 2 },
+      },
+    }));
+    server.use(
+      http.get('/v1/sinks', () => HttpResponse.json({ sinks: [sink] })),
+      http.get('/v1/sink-deliveries', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        if (params.get('requested_erasures') === 'true' && params.get('sink_id') === sink.id) {
+          if (unfiltered) {
+            unfiltered = false;
+            return HttpResponse.json({
+              deliveries: [{ ...requests[0], status: 'pending' }],
+              total: 99,
+            });
+          }
+          const offset = Number(params.get('offset'));
+          return HttpResponse.json({
+            deliveries: requests.slice(offset, offset + Number(params.get('limit'))),
+            total: requests.length,
+          });
+        }
+        const deliveries =
+          params.get('status') === 'sent'
+            ? [
+                {
+                  id: 'latest',
+                  action: 'upsert',
+                  status: 'sent',
+                  memberId: 'unrelated',
+                  updatedAt: iso(0),
+                },
+              ]
+            : [];
+        return HttpResponse.json({ deliveries, total: deliveries.length });
+      }),
+    );
+    const { user, queryClient } = mountAt(
+      '/settings?section=destinations&destination=sink:analytics-1',
+    );
+    const error = await screen.findByText(/Could not load erasure requests/);
+    expect(screen.queryByRole('region', { name: 'Requested erasures' })).toBeNull();
+    await user.click(within(error).getByRole('button', { name: 'Try again' }));
+    const region = async () =>
+      within(await screen.findByRole('region', { name: 'Requested erasures' }));
+    const first = await region();
+    expect(first.getAllByRole('listitem')).toHaveLength(10);
+    const cached = queryClient.getQueryData([
+      'sink-deliveries',
+      sink.id,
+      'requested-erasures',
+      0,
+      10,
+    ]);
+    expect(cached).toMatchObject({ total: 11 });
+    expect(JSON.stringify(cached)).not.toMatch(
+      /vendor-user-id|erased@example|confirmation|userIds/,
+    );
+    expect(first.getAllByText('2 persons queued for deletion')).toHaveLength(10);
+    expect(first.getAllByRole('time')[0]).toHaveAttribute('datetime', '2026-12-14T12:00:00Z');
+    expect(first.getByText('member-0')).toBeVisible();
+    expect(first.getByText('member-1')).toBeVisible();
+    expect(first.queryByText('unrelated')).toBeNull();
+    expect(first.getAllByText('Scheduled for 2026-12-26')).toHaveLength(10);
+    expect(first.getByText(/confirm completed erasure/)).toBeVisible();
+    await user.click(first.getByRole('button', { name: 'Next' }));
+    await screen.findByText('member-10');
+    const last = await region();
+    expect(last.getAllByRole('listitem')).toHaveLength(1);
+    expect(last.getByText(/job-10/)).toBeVisible();
+    expect(last.getByRole('button', { name: 'Next' })).toBeDisabled();
+    await user.click(last.getByRole('button', { name: 'Previous' }));
+    expect(await screen.findByText('member-0')).toBeVisible();
+  });
+
   it('shows held IDs and warning and requires a reason before confirming vendor deletion', async () => {
     const warning =
       'Confirming asks Amplitude to delete everything it holds for this user ID, including your own product data that Datum never sent. Close instead if you only want Datum to stop sending.';

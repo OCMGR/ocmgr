@@ -504,6 +504,7 @@ export function registerSinks(program: Command): void {
     .option('--member <id>', 'Everything written about one person')
     .option('--organisation <id>', 'Everything written about one derived organisation')
     .option('--status <status>', 'pending, sent, skipped or failed')
+    .option('--requested-erasures', 'Only sent analytics erasures with a vendor request receipt')
     .option(
       '--held-erasures',
       'Only erasures awaiting admin confirmation, a vendor repair or a reconnect',
@@ -524,6 +525,7 @@ export function registerSinks(program: Command): void {
             organisation?: string;
             status?: string;
             heldErasures?: boolean;
+            requestedErasures?: boolean;
             since?: string;
             offset?: string;
             limit?: string;
@@ -549,6 +551,7 @@ export function registerSinks(program: Command): void {
                 ...(opts.organisation !== undefined ? { organisationId: opts.organisation } : {}),
                 ...(status !== undefined ? { status: status as (typeof STATUSES)[number] } : {}),
                 ...(opts.heldErasures === true ? { heldErasures: true } : {}),
+                ...(opts.requestedErasures === true ? { requestedErasures: true } : {}),
                 ...(limit !== undefined ? { limit } : {}),
               });
               /*

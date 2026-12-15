@@ -613,9 +613,10 @@ backfill, within the user's authorized scope. Backfill is free and oldest-first;
 member filters/segments select the audience and staff/bots are excluded. Titles
 stay null unless the sink and workspace personal-data switches are both on.
 Message text never travels. Merges do not rewrite old activity member IDs.
-Erasure writes tombstones, also to disabled/archived holders; S3 appends a new
-object whose delivery_sequence supersedes the original row. Show redact
-status and retryable failures using sink deliveries.
+Erasure writes tombstones even for disabled or archived holders. S3 also
+overwrites earlier copies found through retained delivery records in the
+configured bucket and prefix. Noncurrent versions require separate cleanup.
+Show redact status and retryable failures using sink deliveries.
 
 For Looker Studio, select the BigQuery project/dataset/table. Chart
 ocmgr_activities excluding redacted rows; keep member and organisation tables

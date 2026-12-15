@@ -34,7 +34,7 @@ describe('warehouse activity transports', () => {
     expect(Object.keys(q.bindings)).toHaveLength(10);
     expect(snowflakeStatement({ ...props, ocmgr_check: true }).statement).toContain('WHERE 1 = 0');
   });
-  it('S3 writes new immutable per-delivery tombstones with native arrays', () => {
+  it('S3 writes separate per-delivery tombstones with native arrays', () => {
     const meta = { id: 'd1', sinkId: 's', sequence: 1, createdAt: '2026-11-09T12:00:00Z' };
     const original = warehouseSinkProps(
       '@activepieces/piece-amazon-s3',

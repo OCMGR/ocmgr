@@ -29589,6 +29589,8 @@ export interface operations {
         organisation_id?: string;
         /** @description Only deliveries in this state. `skipped` is the first thing to ask for when somebody says the CRM is stale. */
         status?: 'pending' | 'sent' | 'skipped' | 'failed';
+        /** @description Only sent analytics erasures with a vendor request receipt. A request does not confirm deletion. */
+        requested_erasures?: boolean;
         /** @description Only erasures awaiting admin confirmation, refused by the vendor, or needing a reconnect, the ones `close_sink_erasure` can close. */
         held_erasures?: boolean;
         /** @description How many to return, 1–200. Defaults to 25. */

@@ -66,7 +66,7 @@ export async function warehouseActivityProperties(
 ): Promise<{ properties: Record<string, unknown>; reason?: string }> {
   // Preserve uniqueness on (sink,activity_id): tombstones use a separate
   // redact receipt, with far_id holding that activity's stable destination key.
-  // This retains the original delivery and gives S3 a new immutable object.
+  // S3 needs the original delivery address as well as the new tombstone key.
   const id = row.activityId ?? row.farId;
   if (!id || !row.memberId) return { properties: {}, reason: 'No activity key on delivery' };
   const [a] = await tx
