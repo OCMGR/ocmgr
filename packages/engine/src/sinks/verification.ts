@@ -114,8 +114,7 @@ export async function verifySink(
     subjects,
     { provisionable: provision !== undefined },
   );
-  // Check egress before either branch: a warehouse mapping has no key property
-  // to check, but verification must still refuse a piece this process cannot run.
+  // Even a mapping with no remote check must be runnable under this egress policy.
   assertPieceEgress(loaded.piece.piece);
   const details = {
     mapping: loaded.mapping.id,
@@ -125,9 +124,7 @@ export async function verifySink(
   const markMerges =
     supportsWarehouseMergeMarker(loaded.mapping) && loaded.sink.config.mark_merges === true;
   let check: SinkAction | undefined = loaded.mapping.sink.key_property_check;
-  if (markMerges && ['postgres', 'snowflake'].includes(loaded.mapping.id)) {
-    // The adapters implement ocmgr_check with a zero-row SELECT. Do not
-    // change verification permissions for existing Postgres destinations.
+  if (markMerges && loaded.mapping.id === 'snowflake') {
     const columns = Object.fromEntries(
       [...loaded.mapping.fields.map((f) => f.to), 'version', 'redacted', 'merged'].map((key) => [
         key,
@@ -136,10 +133,7 @@ export async function verifySink(
     );
     check = {
       ...loaded.mapping.sink.actions.upsert,
-      body:
-        loaded.mapping.id === 'postgres'
-          ? { ocmgr_check: true, conflict_target: 'member_id', columns }
-          : { ocmgr_check: true, match_column: 'member_id', table_column_values: columns },
+      body: { ocmgr_check: true, match_column: 'member_id', table_column_values: columns },
     };
   }
   let snapshot: Record<string, string> | undefined;
@@ -491,7 +485,7 @@ export async function verifySink(
     const hint =
       loaded.mapping.sink.key_property_hint ??
       `Create a text property named ${loaded.mapping.sink.key_property} on the far side, then run verify again.`;
-    const reason = outcome.status === 'skipped' ? outcome.reason : outcome.reason;
+    const reason = outcome.reason;
     await save({ lastError: reason.slice(0, 2000), verifiedAt: null });
     await audit(false, { reason });
     return {
@@ -566,9 +560,11 @@ export async function verifySink(
     message:
       (loaded.mapping.sink.piece === '@activepieces/piece-snowflake'
         ? 'Snowflake target columns and read access verified without writing data. Run a live check against a scratch table to prove write access and NULL handling.'
-        : created
-          ? `Created ${loaded.mapping.sink.key_property} and confirmed it. This sink can be enabled.`
-          : `${loaded.mapping.sink.key_property} is there. This sink can be enabled.`) +
+        : loaded.mapping.sink.piece === '@activepieces/piece-postgres'
+          ? `PostgreSQL table, mapped columns and unique key on ${details.keyProperty} verified without writing data.`
+          : created
+            ? `Created ${loaded.mapping.sink.key_property} and confirmed it. This sink can be enabled.`
+            : `${loaded.mapping.sink.key_property} is there. This sink can be enabled.`) +
       made +
       legacyGrantNote(
         loaded.mapping,

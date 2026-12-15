@@ -59,6 +59,7 @@ import {
   PieceCapacityError,
   type PieceConfig,
   PieceHttpError,
+  PieceInvocationError,
   type PieceRuntime,
 } from './runtime.js';
 
@@ -550,6 +551,13 @@ export async function invokeSheetAction(
             : `${err.status}: vendor refused the request`,
       };
     }
+    if (err instanceof PieceInvocationError && (input.op === 'check' || input.op === 'create'))
+      return {
+        status: 'retry',
+        seconds: 60,
+        reason:
+          'Could not verify the Google Sheets header. Check the connection and tab, then verify again.',
+      };
     throw err;
   }
 }
