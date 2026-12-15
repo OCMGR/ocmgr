@@ -209,7 +209,8 @@ Two HubSpot answers name exactly what is missing:
   `crm.schemas.contacts.write`): the connection was not granted HubSpot's
   write scopes. Datum requests these **optional** scopes only for a connection
   with a sink or an explicit `--for sinks` authorization. Have the user add the four write/schema scopes as optional
-  scopes in their HubSpot app's Auth settings if they are not there, then
+  scopes in `config.auth.optionalScopes` in `src/app/app-hsmeta.json` if they
+  are not there, run `hs project upload`, then
   reconnect: `$CF connection connect <connectionId> --for sinks --json` prints the link the
   owner opens to approve sink access. REST/MCP uses `scopes: "sinks"`. Then verify again.
 - `details.missingProperties`: properties this mapping writes that HubSpot does
@@ -638,6 +639,10 @@ Keep redirect URI encoding intact; use the cell's own redirect, never the OAuth
 relay URL. Explain `empty` as “Leave empty” and `after_connect` as deferred; use
 `prepare_connection_webhook` after saving for an actual webhook URL. Never invent
 a connection ID or secret URL. Keep required and destination scope groups distinct.
+For HubSpot project apps, copy the returned auth JSON under config in
+`src/app/app-hsmeta.json`; keep destination scopes in `optionalScopes` and run
+`hs project upload`. The webhook JSON is a template: replace its target URL only
+after `prepare_connection_webhook` returns the connection’s secret URL.
 
 When `instanceApp` is true, lead with `ownApp.instance` permission and creation
 facts and the Datum connect action. Offer the own-app path only when

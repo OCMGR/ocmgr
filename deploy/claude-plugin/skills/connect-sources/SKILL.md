@@ -1007,6 +1007,13 @@ Keep redirect URI encoding intact; use the cell's own redirect, never the OAuth
 relay URL. Explain `empty` as “Leave empty” and `after_connect` as deferred; use
 `prepare_connection_webhook` after saving for an actual webhook URL. Never invent
 a connection ID or secret URL. Keep required and destination scope groups distinct.
+For HubSpot project apps, copy the returned auth JSON under config in
+`src/app/app-hsmeta.json`; keep destination scopes in `optionalScopes` and run
+`hs project upload`. The webhook JSON is a template: replace its target URL only
+after `prepare_connection_webhook` returns the connection’s secret URL.
+
+For a new Reddit OAuth app, relay the API-access approval step and its warning
+before app registration.
 
 When `instanceApp` is true, lead with `ownApp.instance` permission and creation
 facts and the Datum connect action. Offer the own-app path only when

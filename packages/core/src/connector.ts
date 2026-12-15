@@ -185,6 +185,26 @@ export function renderSetup(
       .replaceAll('<ocmgr>', publicUrl.replace(/\/$/, ''))
       .replaceAll('<CALLBACK_URL>', redirect)
       .replaceAll('<REDIRECT_URI>', redirect)
+      .replaceAll('<HUBSPOT_AUTH_JSON>', () =>
+        JSON.stringify(
+          {
+            auth: {
+              type: 'oauth',
+              redirectUrls: [redirect],
+              requiredScopes: setup.auth?.kind === 'oauth2' ? setup.auth.scopes : [],
+              optionalScopes:
+                setup.auth?.kind === 'oauth2'
+                  ? (setup.auth.extraAuthorizeParams?.optional_scope ?? '')
+                      .split(/\s+/)
+                      .filter(Boolean)
+                  : [],
+              conditionallyRequiredScopes: [],
+            },
+          },
+          null,
+          2,
+        ),
+      )
       .replaceAll('<SCOPES>', setup.auth?.kind === 'oauth2' ? setup.auth.scopes.join(' ') : '')
       .replaceAll(
         '<OPTIONAL_SCOPES>',

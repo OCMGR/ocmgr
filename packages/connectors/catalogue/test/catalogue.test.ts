@@ -508,11 +508,12 @@ it('declares Calendly instance OAuth alongside the personal-token fallback', () 
 it('loads typed own-app guides through the shared strict setup schema', () => {
   const mapping = mappingById('hubspot', loadCatalogue(join(builtinCatalogueDir(), 'pieces')));
   if (!mapping.piece) throw new Error('Expected piece mapping');
-  expect(mapping.piece.setup.ownApp?.steps[2]?.values[1]).toMatchObject({
-    kind: 'scopes',
-    group: 'For destinations',
+  expect(mapping.piece.setup.ownApp?.steps[1]?.values[0]).toMatchObject({
+    label: 'Auth configuration',
+    value: '<HUBSPOT_AUTH_JSON>',
+    copy: true,
   });
-  expect(mapping.piece.setup.ownApp?.steps[4]?.values[0]).toMatchObject({ kind: 'after_connect' });
+  expect(mapping.piece.setup.ownApp?.steps[3]?.values[0]).toMatchObject({ kind: 'after_connect' });
   expect(
     PieceHeader.safeParse({
       ...mapping.piece,

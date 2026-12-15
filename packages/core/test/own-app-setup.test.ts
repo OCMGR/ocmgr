@@ -175,3 +175,44 @@ it('renders the spec redirect placeholder, typed empty/deferred values and defau
   expect(result.humanSteps[0]?.what_to_say).toContain('Origins: Leave empty');
   expect(result.humanSteps[0]?.what_to_say).toContain('Prepare after saving.');
 });
+
+it.each(['write contacts.write', '  write\ncontacts.write  ', ''])(
+  'builds HubSpot project auth JSON from the descriptor (%j)',
+  (optionalScope) => {
+    if (setup.auth?.kind !== 'oauth2') throw new Error('Expected OAuth');
+    const descriptor: ConnectorSetup = {
+      ...setup,
+      auth: {
+        ...setup.auth,
+        scopes: ['new.read', 'quoted"scope'],
+        extraAuthorizeParams: { optional_scope: optionalScope },
+      },
+      ownApp: {
+        vendor: 'HubSpot',
+        steps: [
+          {
+            title: 'Configure project auth',
+            instruction: 'Merge under config.',
+            values: [
+              { label: 'Auth configuration', value: '<HUBSPOT_AUTH_JSON>', copy: true, mono: true },
+            ],
+          },
+        ],
+      },
+    };
+    const rendered = renderSetup(descriptor, 'https://cell.test/', 'piece:hubspot');
+    const value = rendered.ownApp?.steps[0]?.values[0]?.value;
+    expect(JSON.parse(String(value))).toEqual({
+      auth: {
+        type: 'oauth',
+        redirectUrls: ['https://cell.test/connect/piece%3Ahubspot/callback'],
+        requiredScopes: descriptor.auth?.kind === 'oauth2' ? descriptor.auth.scopes : [],
+        optionalScopes: optionalScope ? ['write', 'contacts.write'] : [],
+        conditionallyRequiredScopes: [],
+      },
+    });
+    expect(rendered.humanSteps).toHaveLength(1);
+    expect(rendered.humanSteps[0]?.what_to_say).toContain(value);
+    expect(descriptor.ownApp?.steps[0]?.values[0]?.value).toBe('<HUBSPOT_AUTH_JSON>');
+  },
+);

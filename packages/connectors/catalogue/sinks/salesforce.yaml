@@ -82,8 +82,8 @@ sink:
       refresh: standard
     inputs: []
     humanSteps:
-      - human_url: https://login.salesforce.com/lightning/setup/ManageExternalClientApplication/home
-        what_to_say: In Setup → External Client App Manager, create a Local app and enable OAuth. Paste Datum's callback URL exactly; select Manage user data via APIs (api) and Perform requests at any time (refresh_token, offline_access). Keep PKCE and client-secret requirements enabled. Save the consumer key and secret in Datum, then authorize the connection. Use a Salesforce user whose object permissions are limited to the records you intend to sync. This is a production org; a sandbox authorises at test.salesforce.com and is not supported by this mapping.
+      - human_url: https://login.salesforce.com/lightning/setup/AppManager/home
+        what_to_say: In Setup > App Manager > New External Client App, set Distribution State to Local and check Enable OAuth. Paste Datum's callback URL exactly; select Manage user data via APIs (api) and Perform requests at any time (refresh_token, offline_access). Keep PKCE and client-secret requirements enabled. Save the consumer key and secret in Datum, then authorize the connection. Use a Salesforce user whose object permissions are limited to the records you intend to sync. This is a production org; a sandbox authorises at test.salesforce.com and is not supported by this mapping.
       - human_url: https://login.salesforce.com/lightning/setup/CustomFields/home
         what_to_say: On the Contact object, create a text custom field OCMGR_Member_Id__c marked External ID and Unique. Also create OCMGR_Merged_Into__c as Text(80). Merges keep the original external ID and set this marker to the survivor. Create the remaining Contact fields listed at https://ocmgr.com/docs/sinks/crm-and-warehouse#salesforce. Sink verification lists any missing mapped fields.
     verify:
@@ -92,26 +92,33 @@ sink:
       vendor: Salesforce
       steps:
         - title: Create an External Client App
-          instruction: In Setup, open External Client App Manager. Create a Local app and enable OAuth. This mapping supports production organizations.
+          instruction: Go to Setup > App Manager > New External Client App. Set Distribution State to Local and check Enable OAuth. This mapping supports production organizations.
           values:
-            - label: App type
+            - label: Distribution State
               kind: choice
-              value: External Client App (Local)
-            - label: Redirect URI
+              value: Local
+            - label: Enable OAuth
+              kind: choice
+              value: On
+            - label: Callback URL
               kind: url
               value: <REDIRECT_URI>
             - label: Scopes
               kind: scopes
               value: <SCOPES>
-            - label: PKCE
+              note: Select Manage user data via APIs (api) and Perform requests at any time (refresh_token, offline_access).
+            - label: Require Proof Key for Code Exchange (PKCE) Extension for Supported Authorization Flows
               kind: choice
-              value: On (S256)
-            - label: Require client secret
+              value: On
+            - label: Require Secret for Web Server Flow
+              kind: choice
+              value: On
+            - label: Require Secret for Refresh Token Flow
               kind: choice
               value: On
           link:
-            url: https://login.salesforce.com/lightning/setup/ManageExternalClientApplication/home
-            label: Open External Client App Manager
+            url: https://login.salesforce.com/lightning/setup/AppManager/home
+            label: Open App Manager
         - title: Prepare destination fields
           instruction: On the Contact object, create a text custom field OCMGR_Member_Id__c marked External ID and Unique. Also create OCMGR_Merged_Into__c as Text(80). Merges keep the original external ID and set this marker to the survivor. Create the remaining Contact fields listed at https://ocmgr.com/docs/sinks/crm-and-warehouse#salesforce. Sink verification lists any missing mapped fields.
           values: []

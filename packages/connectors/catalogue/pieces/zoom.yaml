@@ -122,7 +122,7 @@ piece:
           - events
     humanSteps:
       - human_url: https://marketplace.zoom.us/develop/create
-        what_to_say: Create a General App (user-managed) in the Zoom App Marketplace. Under Scopes add only webinar:read:list_webinars, webinar:read:list_registrants and webinar:read:list_past_participants — no write scopes. Copy the client ID and secret into the connection. Attendance needs a Pro or higher plan with a webinar licence. For Events mode, use zoom_events:read:list_events, zoom_events:read:event_registration and zoom_events:read:event_attendance instead. Events mode needs a Zoom Events or Webinars Plus licence. To connect both products, use a separate Zoom app for each connection so authorizing one does not invalidate the other. Keep public client OAuth off; Datum uses the confidential client with PKCE. To read past recurring occurrences, select all-occurrences and add webinar:read:list_past_instances before authorizing. This adds session attendance; registrations and the calendar event remain series-level.
+        what_to_say: Create a General App (user-managed) in the Zoom App Marketplace. Under Scopes add only webinar:read:list_webinars, webinar:read:list_registrants and webinar:read:list_past_participants — no write scopes. Copy the client ID and secret into the connection. Attendance needs a Pro or higher plan with a webinar licence. For Events mode, use zoom_events:read:list_events, zoom_events:read:event_registration and zoom_events:read:event_attendance instead. Events mode needs a Zoom Events or Webinars Plus licence. To connect both products, use a separate Zoom app for each connection so authorizing one does not invalidate the other. Datum uses a confidential client with PKCE. To read past recurring occurrences, select all-occurrences and add webinar:read:list_past_instances before authorizing. This adds session attendance; registrations and the calendar event remain series-level.
     verify:
       description: Run the pinned piece in isolation and read one page of the connected user's webinars or hosted Events, according to the selected product, without importing data.
     ownApp:
@@ -134,18 +134,21 @@ piece:
             - label: App type
               kind: choice
               value: General App, user-managed
-            - label: Public client OAuth
-              kind: choice
-              value: Off
           link:
             url: https://marketplace.zoom.us/develop/create
             label: Open Zoom App Marketplace
         - title: Set the redirect URI
-          instruction: Keep the plain colon in piece:zoom. Zoom rejects an encoded colon during token exchange.
+          instruction: On the OAuth Information page, paste the same URL in both fields. Keep the plain colon in piece:zoom. Zoom rejects an encoded colon during token exchange.
           values:
-            - label: Redirect URI
+            - label: OAuth Redirect URL
               kind: url
               value: <REDIRECT_URI>
+            - label: OAuth Allow Lists
+              kind: url
+              value: <REDIRECT_URI>
+          link:
+            url: https://developers.zoom.us/docs/build-flow/basic-info/oauth-info/
+            label: Zoom OAuth Information
         - title: Add scopes for your product
           instruction: Choose the three scopes for your product, with no write scopes. Webinars need a Pro or higher plan and a webinar licence; Events need Zoom Events or Webinars Plus. For all-occurrences webinar history, also add the past-instances scope.
           values:

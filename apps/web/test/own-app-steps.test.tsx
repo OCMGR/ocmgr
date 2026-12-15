@@ -40,9 +40,9 @@ it('places Google keys in step four, copies the encoded URI, and saves before co
   expect(within(step).getByLabelText('OAuth client ID')).toBeRequired();
   expect(within(step).getByLabelText('OAuth client secret')).toBeRequired();
   expect(screen.getByText(/7 days because Google expires/)).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Copy Redirect URI' }));
+  await user.click(screen.getByRole('button', { name: 'Copy Authorized redirect URIs' }));
   expect(copy).toHaveBeenCalledWith('https://cell.test/connect/piece%3Agoogle-sheets/callback');
-  const copyButton = screen.getByRole('button', { name: 'Copy Redirect URI' });
+  const copyButton = screen.getByRole('button', { name: 'Copy Authorized redirect URIs' });
   expect(within(copyButton).getByText('✓')).toBeVisible();
   await waitFor(() => expect(within(copyButton).queryByText('✓')).toBeNull(), { timeout: 3000 });
   expect(screen.getByText('Leave empty')).toBeVisible();
@@ -96,7 +96,7 @@ it('opens the hosted own-app guide with the cell callback and enforces both keys
   vi.spyOn(window, 'open').mockReturnValue(null);
   const { user } = mountAt('/settings/destinations/connect/piece:google-sheets');
   await user.click(await screen.findByRole('button', { name: /Use your own Google app/ }));
-  expect(screen.getByLabelText('Redirect URI')).toHaveValue(
+  expect(screen.getByLabelText('Authorized redirect URIs')).toHaveValue(
     'https://cell.test/connect/piece%3Agoogle-sheets/callback',
   );
   await user.type(screen.getByLabelText('OAuth client ID'), 'own-client');
@@ -133,15 +133,35 @@ it('keeps HubSpot webhook preparation unavailable until authorization succeeds',
   );
   const { user } = mountAt('/sources/connect/piece:hubspot');
   const webhook = await screen.findByRole('region', {
-    name: '5. Add the webhook for live updates',
+    name: '4. Add the webhook for live updates',
   });
-  expect(within(webhook).getByText('contact.associationChange')).toBeVisible();
+  const webhookJson = JSON.parse(
+    (within(webhook).getByLabelText('Webhook configuration') as HTMLTextAreaElement).value,
+  );
+  expect(webhookJson.config.subscriptions.legacyCrmObjects).toContainEqual({
+    subscriptionType: 'contact.associationChange',
+    active: true,
+  });
   expect(within(webhook).getByLabelText('Target URL')).toBeDisabled();
   expect(within(webhook).queryByRole('button', { name: 'Copy Target URL' })).toBeNull();
   expect(within(webhook).getByText(/Shown after you connect/)).toBeVisible();
   expect(within(webhook).queryByRole('button', { name: 'Webhook URL' })).toBeNull();
-  expect(screen.getByLabelText('Required')).toHaveValue(
-    'crm.objects.contacts.read crm.objects.companies.read',
+  const authBox = screen.getByLabelText('Auth configuration') as HTMLTextAreaElement;
+  expect(JSON.parse(authBox.value).auth).toMatchObject({
+    redirectUrls: ['https://cell.test/connect/piece%3Ahubspot/callback'],
+    requiredScopes: ['crm.objects.contacts.read', 'crm.objects.companies.read'],
+    optionalScopes: [
+      'crm.objects.contacts.write',
+      'crm.schemas.contacts.write',
+      'crm.objects.companies.write',
+      'crm.schemas.companies.write',
+    ],
+  });
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+  await user.click(screen.getByRole('button', { name: 'Copy Auth configuration' }));
+  expect(copy).toHaveBeenCalledWith(authBox.value);
+  expect(screen.getByRole('region', { name: '3. Upload, then copy the keys' })).toContainElement(
+    screen.getByLabelText('OAuth client ID'),
   );
   await user.type(screen.getByLabelText('OAuth client ID'), 'own-client');
   await user.type(screen.getByLabelText('OAuth client secret'), 'own-secret');

@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`snapshots the Google Sheets human setup with values on separate lines 1`] = `
+exports[`snapshots the google-sheets human setup with values on separate lines 1`] = `
 "Set up your own Google app:
 
 1. Turn on the Google Sheets API
@@ -17,9 +17,9 @@ exports[`snapshots the Google Sheets human setup with values on separate lines 1
 3. Create an OAuth client
    Under Clients, press Create client. Use these values exactly.
    Application type: Web application
-   Redirect URI: https://cell.test/connect/piece%3Agoogle-sheets/callback
+   Authorized redirect URIs: https://cell.test/connect/piece%3Agoogle-sheets/callback
    Keep %3A as it is. Google matches the redirect URI character for character.
-   JavaScript origins: Leave empty
+   Authorized JavaScript origins: Leave empty
    Open Clients: https://console.cloud.google.com/auth/clients
 
 4. Paste the client keys and connect
@@ -48,4 +48,252 @@ inputs:
 instanceApp: false
 verify:
   description: Run the pinned piece in isolation and check the credentials are accepted. This is a sink-only connection: it has no backfill recipe and no trigger, so there is nothing to read a page of."
+`;
+
+exports[`snapshots the hubspot human setup with values on separate lines 1`] = `
+"Set up your own HubSpot app:
+
+1. Create a project app with the HubSpot CLI
+   Use Node 20 or later. Authenticate with a personal access key. Choose private for one HubSpot account, or replace private with marketplace to install in more than one account.
+   Install: npm install -g @hubspot/cli
+   Authenticate: hs account auth
+   Create project: hs project create --project-base=app --auth=oauth --distribution=private
+   HubSpot CLI project commands: https://developers.hubspot.com/docs/developer-tooling/local-development/hubspot-cli/project-commands
+
+2. Set the auth block in src/app/app-hsmeta.json
+   Merge this auth block under config in src/app/app-hsmeta.json. Keep the redirect URL exactly as shown, with %3A.
+   Auth configuration: {
+  "auth": {
+    "type": "oauth",
+    "redirectUrls": [
+      "https://cell.test/connect/piece%3Ahubspot/callback"
+    ],
+    "requiredScopes": [
+      "crm.objects.contacts.read",
+      "crm.objects.companies.read"
+    ],
+    "optionalScopes": [
+      "crm.objects.contacts.write",
+      "crm.schemas.contacts.write",
+      "crm.objects.companies.write",
+      "crm.schemas.companies.write"
+    ],
+    "conditionallyRequiredScopes": []
+  }
+}
+   Destination scopes belong in optionalScopes because Datum sends optional_scope when it authorises. Authorise for sinks in the connection’s Settings after connecting.
+   distribution: private
+   Set config.distribution to private for a single portal, or marketplace for more than one HubSpot account.
+   HubSpot app configuration: https://developers.hubspot.com/docs/apps/developer-platform/build-apps/app-configuration
+
+3. Upload, then copy the keys
+   Run hs project upload. In HubSpot, go to Development > Projects > your project > the app (under Project Components) > Auth tab > Client credentials. Copy the Client ID and Client secret into Datum, then connect. Datum keeps them encrypted.
+   Upload: hs project upload
+   Inputs: clientId, clientSecret
+
+4. Add the webhook for live updates (after you connect)
+   After connecting, use Webhook URL in Datum (prepare_connection_webhook) to get the target URL. Add src/app/webhooks/webhooks-hsmeta.json with the JSON below, replace its targetUrl with that URL, then run hs project upload again. Without webhooks, Datum still reads changes on a schedule.
+   Target URL: Shown after you connect
+   Shown after you connect. It carries a secret, so Datum makes it for you.
+   Webhook configuration: {
+  "uid": "webhooks",
+  "type": "webhooks",
+  "config": {
+    "settings": {
+      "targetUrl": "<the URL shown after you connect>",
+      "maxConcurrentRequests": 10
+    },
+    "subscriptions": {
+      "legacyCrmObjects": [
+        {
+          "subscriptionType": "contact.creation",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "email",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "firstname",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "lastname",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "company",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "jobtitle",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "city",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "state",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "country",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "hs_linkedin_url",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "hs_role",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "hs_seniority",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.propertyChange",
+          "propertyName": "hs_sub_role",
+          "active": true
+        },
+        {
+          "subscriptionType": "contact.associationChange",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.creation",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.propertyChange",
+          "propertyName": "name",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.propertyChange",
+          "propertyName": "domain",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.propertyChange",
+          "propertyName": "industry",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.propertyChange",
+          "propertyName": "numberofemployees",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.propertyChange",
+          "propertyName": "city",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.propertyChange",
+          "propertyName": "state",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.propertyChange",
+          "propertyName": "country",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.propertyChange",
+          "propertyName": "linkedin_company_page",
+          "active": true
+        },
+        {
+          "subscriptionType": "company.propertyChange",
+          "propertyName": "website",
+          "active": true
+        }
+      ]
+    }
+  }
+}
+   The classic contact.* and company.* subscription types go under legacyCrmObjects. HubSpot documents the new-format object.* alternative under crmObjects. The propertyChange entries use Datum’s default contact and company property names; adjust them if you configure hubspotProperties mappings.
+   Upload: hs project upload
+   HubSpot project webhooks: https://developers.hubspot.com/docs/apps/developer-platform/add-features/configure-webhooks
+
+auth:
+  kind: oauth2
+  authorizeUrl: https://app.hubspot.com/oauth/authorize
+  tokenUrl: https://api.hubapi.com/oauth/v1/token
+  scopes: crm.objects.contacts.read, crm.objects.companies.read
+  pkce: none
+  tokenAuth: body
+  refresh: standard
+  extraAuthorizeParams:
+    optional_scope: crm.objects.contacts.write crm.schemas.contacts.write crm.objects.companies.write crm.schemas.companies.write
+inputs:
+  name               kind    description                                       label                         required
+  ─────────────────  ──────  ────────────────────────────────────────────────  ────────────────────────────  ────────
+  hubspotProperties  json    Optional contact/company maps from canonical fi…  Enrichment property mappings  false
+  hubspotPortalId    string  Pin webhook receipts to this account ID.          HubSpot account ID            false
+  crmClears          string  retain (default) keeps earlier values in curren…  Explicit CRM clears           false
+  secret             secret  Generated securely when the connection is creat…  Webhook URL secret            false
+  clientId           secret  —                                                 OAuth client ID               true
+  clientSecret       secret  —                                                 OAuth client secret           true
+instanceApp: false
+verify:
+  description: Check access to contacts and companies without importing data."
+`;
+
+exports[`snapshots the reddit human setup with values on separate lines 1`] = `
+"Set up your own Reddit app:
+
+1. Request API access
+   Reddit’s Responsible Builder Policy ended self-service API keys in November 2025. Request approval before creating a new OAuth app.
+   Note: Reddit reviews each request, usually within about seven days. Apps created before November 2025 still work.
+   Request Reddit API access: https://support.reddithelp.com/hc/en-us/requests/new?ticket_form_id=14868593862164
+
+2. Create a web app
+   Register an app and use this redirect URI exactly.
+   App type: web app
+   Redirect URI: https://cell.test/connect/piece%3Areddit/callback
+   Open Reddit apps: https://www.reddit.com/prefs/apps
+
+3. Request read access
+   Datum sends duration=permanent when authorizing so it can refresh access.
+   Scopes: identity read
+   Duration: permanent
+
+4. Paste the app keys and connect
+   Copy the keys from Reddit. Datum keeps them encrypted.
+   Inputs: clientId, clientSecret
+
+auth:
+  kind: oauth2
+  authorizeUrl: https://www.reddit.com/api/v1/authorize
+  tokenUrl: https://www.reddit.com/api/v1/access_token
+  scopes: identity, read
+  pkce: none
+  tokenAuth: basic
+  refresh: standard
+  extraAuthorizeParams:
+    duration: permanent
+inputs:
+  name          kind    label                      required
+  ────────────  ──────  ─────────────────────────  ────────
+  subreddit     string  Subreddit name without r/  true
+  clientId      secret  OAuth client ID            true
+  clientSecret  secret  OAuth client secret        true
+instanceApp: false
+verify:
+  description: Run the pinned piece in isolation and make one read request without importing data."
 `;

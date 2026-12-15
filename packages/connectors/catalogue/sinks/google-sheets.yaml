@@ -147,13 +147,13 @@ sink:
             - label: Application type
               value: Web application
               kind: choice
-            - label: Redirect URI
+            - label: Authorized redirect URIs
               value: <CALLBACK_URL>
               copy: true
               mono: true
               note: Keep %3A as it is. Google matches the redirect URI character for character.
               kind: url
-            - label: JavaScript origins
+            - label: Authorized JavaScript origins
               kind: empty
           link:
             label: Open Clients

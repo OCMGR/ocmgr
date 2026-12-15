@@ -48,6 +48,16 @@
         "vendor": "Reddit",
         "steps": [
           {
+            "title": "Request API access",
+            "instruction": "Reddit\u2019s Responsible Builder Policy ended self-service API keys in November 2025. Request approval before creating a new OAuth app.",
+            "values": [],
+            "warning": "Reddit reviews each request, usually within about seven days. Apps created before November 2025 still work.",
+            "link": {
+              "label": "Request Reddit API access",
+              "url": "https://support.reddithelp.com/hc/en-us/requests/new?ticket_form_id=14868593862164"
+            }
+          },
+          {
             "title": "Create a web app",
             "instruction": "Register an app and use this redirect URI exactly.",
             "values": [

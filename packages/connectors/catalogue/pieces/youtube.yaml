@@ -100,7 +100,7 @@ piece:
             - label: Application type
               kind: choice
               value: Web application
-            - label: Redirect URI
+            - label: Authorized redirect URIs
               kind: url
               value: <REDIRECT_URI>
             - label: Authorized JavaScript origins

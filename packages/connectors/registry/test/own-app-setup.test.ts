@@ -1,4 +1,8 @@
-import { loadSinkCatalogue } from '@ocmgr/connector-catalogue';
+import {
+  COMPANY_PROPERTIES,
+  CONTACT_PROPERTIES,
+  loadSinkCatalogue,
+} from '@ocmgr/connector-catalogue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConnectorDescription, describeConnector, lookupConnector } from '../src/index.js';
 
@@ -18,11 +22,11 @@ it('serves the four Google steps from the sink descriptor with its exact scope a
     expect.arrayContaining([
       expect.objectContaining({ label: 'Application type', value: 'Web application' }),
       expect.objectContaining({
-        label: 'Redirect URI',
+        label: 'Authorized redirect URIs',
         value: 'https://cell.test/connect/piece%3Agoogle-sheets/callback',
         copy: true,
       }),
-      expect.objectContaining({ label: 'JavaScript origins', kind: 'empty' }),
+      expect.objectContaining({ label: 'Authorized JavaScript origins', kind: 'empty' }),
     ]),
   );
   expect(result?.ownApp?.steps[3]?.inputs).toEqual(['clientId', 'clientSecret']);
@@ -46,43 +50,87 @@ it('keeps the cell callback in the own-app disclosure when the Google instance a
   expect(JSON.stringify(result)).not.toContain('fixture-secret');
 });
 
-it('uses HubSpot source scopes and the reviewed destination scopes, deferring its secret webhook URL', () => {
+it('uses HubSpot project auth with descriptor scopes and defers its secret webhook URL', () => {
   vi.stubEnv('OCMGR_HUBSPOT_APP_CLIENT_ID', '');
   vi.stubEnv('OCMGR_HUBSPOT_APP_CLIENT_SECRET', '');
   const result = describeConnector('piece:hubspot', 'https://cell.test');
   const steps = result?.ownApp?.steps;
-  expect(steps).toHaveLength(5);
+  expect(steps).toHaveLength(4);
+  expect(result?.humanSteps).toHaveLength(4);
   const auth = lookupConnector('piece:hubspot')?.setup.auth;
   if (auth?.kind !== 'oauth2') throw new Error('Expected OAuth');
-  expect(steps?.[2]?.values[0]?.value).toBe(auth.scopes.join(' '));
+  const configuration = JSON.parse(String(steps?.[1]?.values[0]?.value));
+  expect(configuration).toEqual({
+    auth: {
+      type: 'oauth',
+      redirectUrls: ['https://cell.test/connect/piece%3Ahubspot/callback'],
+      requiredScopes: auth.scopes,
+      optionalScopes: auth.extraAuthorizeParams?.optional_scope?.split(/\s+/),
+      conditionallyRequiredScopes: [],
+    },
+  });
   const sinks = loadSinkCatalogue().byId;
-  expect(steps?.[2]?.values[1]?.value).toBe(
-    [
-      ...(sinks.get('hubspot')?.sink.scopes ?? []),
-      ...(sinks.get('hubspot-companies')?.sink.scopes ?? []),
-    ].join(' '),
-  );
-  expect(steps?.[4]).toMatchObject({
+  expect(configuration.auth.optionalScopes).toEqual([
+    ...(sinks.get('hubspot')?.sink.scopes ?? []),
+    ...(sinks.get('hubspot-companies')?.sink.scopes ?? []),
+  ]);
+  expect(steps?.[0]?.values.map((row) => row.value)).toEqual([
+    'npm install -g @hubspot/cli',
+    'hs account auth',
+    'hs project create --project-base=app --auth=oauth --distribution=private',
+  ]);
+  expect(steps?.[0]?.instruction).toContain('Node 20');
+  expect(steps?.[1]?.values[1]).toMatchObject({ label: 'distribution', value: 'private' });
+  expect(steps?.[1]?.values[1]?.note).toContain('marketplace');
+  expect(steps?.[2]?.inputs).toEqual(['clientId', 'clientSecret']);
+  expect(steps?.[2]?.instruction).toContain('Project Components');
+  expect(steps?.[3]).toMatchObject({
     afterConnect: true,
-    values: [
+    optional: true,
+    values: expect.arrayContaining([
       {
         label: 'Target URL',
         kind: 'after_connect',
+        copy: false,
         note: 'Shown after you connect. It carries a secret, so Datum makes it for you.',
       },
-      {
-        label: 'Subscriptions',
-        value: [
-          'contact.creation',
-          'contact.propertyChange',
-          'contact.associationChange',
-          'company.creation',
-          'company.propertyChange',
-        ],
-      },
-    ],
+    ]),
   });
+  const webhook = JSON.parse(String(steps?.[3]?.values[1]?.value));
+  expect(webhook).toMatchObject({
+    uid: 'webhooks',
+    type: 'webhooks',
+    config: {
+      settings: { targetUrl: '<the URL shown after you connect>', maxConcurrentRequests: 10 },
+    },
+  });
+  const subscriptions = webhook.config.subscriptions.legacyCrmObjects as {
+    subscriptionType: string;
+    propertyName?: string;
+    active: boolean;
+  }[];
+  expect([...new Set(subscriptions.map((row) => row.subscriptionType))]).toEqual([
+    'contact.creation',
+    'contact.propertyChange',
+    'contact.associationChange',
+    'company.creation',
+    'company.propertyChange',
+  ]);
+  expect(subscriptions.every((row) => row.active)).toBe(true);
+  for (const [object, properties] of Object.entries({
+    contact: CONTACT_PROPERTIES,
+    company: COMPANY_PROPERTIES,
+  }))
+    expect(
+      subscriptions
+        .filter((row) => row.subscriptionType === `${object}.propertyChange`)
+        .map((row) => row.propertyName),
+    ).toEqual(Object.values(properties));
+  expect(steps?.[3]?.values[1]?.note).toContain('legacyCrmObjects');
+  expect(steps?.[3]?.values[1]?.note).toContain('crmObjects');
+  expect(steps?.[3]?.values[1]?.note).toContain('hubspotProperties');
   expect(JSON.stringify(result?.ownApp)).not.toContain('<CALLBACK_URL>');
+  expect(JSON.stringify(result?.humanSteps)).not.toMatch(/legacy app creation|Webhooks tab/);
 });
 
 const guidedKinds = [
@@ -117,6 +165,10 @@ it.each(guidedKinds)(
             (!row.group || row.group === 'Required'),
         )
         .flatMap((row) => (Array.isArray(row.value) ? row.value : (row.value ?? '').split(/\s+/)));
+      if (kind === 'piece:hubspot') {
+        const authRow = values.find((row) => row.label === 'Auth configuration');
+        scopes.push(...JSON.parse(String(authRow?.value)).auth.requiredScopes);
+      }
       expect(scopes).toEqual(connector.setup.auth.scopes);
     }
     for (const name of guide?.steps.flatMap((step) => step.inputs ?? []) ?? [])
@@ -126,7 +178,7 @@ it.each(guidedKinds)(
       for (const value of Array.isArray(row.value) ? row.value : [row.value])
         expect(prose).toContain(value);
     expect(JSON.stringify(guide)).not.toMatch(
-      /<(?:PUBLIC_URL|REDIRECT_URI|CALLBACK_URL|SCOPES|OPTIONAL_SCOPES)>/,
+      /<(?:PUBLIC_URL|REDIRECT_URI|CALLBACK_URL|SCOPES|OPTIONAL_SCOPES|HUBSPOT_AUTH_JSON)>/,
     );
   },
 );
@@ -168,4 +220,92 @@ it.each([
   expect(result?.ownApp?.customerApp).toBe(true);
   expect(result?.ownApp?.instance?.values.some((row) => row.label === 'Permission')).toBe(true);
   expect(JSON.stringify(result)).not.toContain('fixture-pem');
+});
+
+it('requires Reddit approval before app registration and keeps permanent read access', () => {
+  const result = describeConnector('piece:reddit', 'https://cell.test');
+  expect(result?.ownApp?.steps[0]).toMatchObject({
+    title: 'Request API access',
+    warning:
+      'Reddit reviews each request, usually within about seven days. Apps created before November 2025 still work.',
+    link: {
+      url: 'https://support.reddithelp.com/hc/en-us/requests/new?ticket_form_id=14868593862164',
+    },
+  });
+  expect(result?.ownApp?.steps[1]?.values).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ label: 'App type', value: 'web app' }),
+      expect.objectContaining({
+        label: 'Redirect URI',
+        value: 'https://cell.test/connect/piece%3Areddit/callback',
+      }),
+    ]),
+  );
+  expect(result?.ownApp?.steps[2]?.values).toContainEqual(
+    expect.objectContaining({ label: 'Duration', value: 'permanent' }),
+  );
+  expect(result?.humanSteps[0]?.what_to_say).toContain('Request API access');
+});
+
+it('fills both Zoom OAuth Information fields with the literal-colon callback', () => {
+  const result = describeConnector('piece:zoom', 'https://cell.test');
+  expect(result?.ownApp?.steps[1]?.values).toEqual([
+    expect.objectContaining({
+      label: 'OAuth Redirect URL',
+      value: 'https://cell.test/connect/piece:zoom/callback',
+    }),
+    expect.objectContaining({
+      label: 'OAuth Allow Lists',
+      value: 'https://cell.test/connect/piece:zoom/callback',
+    }),
+  ]);
+  expect(JSON.stringify(result)).not.toMatch(/public client OAuth/i);
+});
+
+it('uses Salesforce console labels while copying only descriptor scope names', () => {
+  const step = describeConnector('piece:salesforce', 'https://cell.test')?.ownApp?.steps[0];
+  expect(step?.instruction).toContain('Setup > App Manager > New External Client App');
+  expect(step?.values).toEqual([
+    expect.objectContaining({ label: 'Distribution State', value: 'Local' }),
+    expect.objectContaining({ label: 'Enable OAuth', value: 'On' }),
+    expect.objectContaining({
+      label: 'Callback URL',
+      value: 'https://cell.test/connect/piece%3Asalesforce/callback',
+    }),
+    expect.objectContaining({
+      label: 'Scopes',
+      value: 'refresh_token api',
+      note: 'Select Manage user data via APIs (api) and Perform requests at any time (refresh_token, offline_access).',
+    }),
+    ...[
+      'Require Proof Key for Code Exchange (PKCE) Extension for Supported Authorization Flows',
+      'Require Secret for Web Server Flow',
+      'Require Secret for Refresh Token Flow',
+    ].map((label) => expect.objectContaining({ label, value: 'On' })),
+  ]);
+});
+
+it.each(['piece:google-sheets', 'piece:youtube'])('%s uses Google console field names', (kind) => {
+  const rows = describeConnector(kind, 'https://cell.test')?.ownApp?.steps[2]?.values;
+  expect(rows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ label: 'Authorized redirect URIs', kind: 'url' }),
+      expect.objectContaining({ label: 'Authorized JavaScript origins', kind: 'empty' }),
+    ]),
+  );
+});
+
+it('keeps Bettermode’s eight subscriptions separate from its TEST challenge', () => {
+  const step = describeConnector('bettermode', 'https://cell.test')?.ownApp?.steps[2];
+  expect(step?.values[1]?.value).toEqual([
+    'member.created',
+    'member.verified',
+    'member.updated',
+    'post.published',
+    'reaction.added',
+    'reaction.removed',
+    'space_membership.created',
+    'space_membership.deleted',
+  ]);
+  expect(step?.instruction).toContain('signed TEST challenge');
 });

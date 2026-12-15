@@ -36,23 +36,29 @@ it('prints numbered steps with full pasteable values, warnings, links and deferr
   expect(text).toContain('Publish the app.');
 });
 
-it('snapshots the Google Sheets human setup with values on separate lines', async () => {
-  const { readFileSync } = await import('node:fs');
-  const { parse } = await import('yaml');
-  const { ConnectorSetup, renderSetup } = await import('@ocmgr/core');
-  const mapping = parse(
-    readFileSync(
-      new URL('../../connectors/catalogue/sinks/google-sheets.yaml', import.meta.url),
-      'utf8',
-    ),
-  );
-  expect(
-    connectionSetupText(
-      renderSetup(
-        ConnectorSetup.parse(mapping.sink.setup),
-        'https://cell.test',
-        'piece:google-sheets',
+it.each(['google-sheets', 'hubspot', 'reddit'])(
+  'snapshots the %s human setup with values on separate lines',
+  async (kind) => {
+    const { readFileSync } = await import('node:fs');
+    const { parse } = await import('yaml');
+    const { ConnectorSetup, renderSetup } = await import('@ocmgr/core');
+    const mapping = parse(
+      readFileSync(
+        new URL(
+          `../../connectors/catalogue/${kind === 'google-sheets' ? 'sinks' : 'pieces'}/${kind}.yaml`,
+          import.meta.url,
+        ),
+        'utf8',
       ),
-    ),
-  ).toMatchSnapshot();
-});
+    );
+    expect(
+      connectionSetupText(
+        renderSetup(
+          ConnectorSetup.parse((mapping.sink ?? mapping.piece).setup),
+          'https://cell.test',
+          `piece:${kind}`,
+        ),
+      ),
+    ).toMatchSnapshot();
+  },
+);
