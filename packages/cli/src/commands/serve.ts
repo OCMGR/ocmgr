@@ -1,6 +1,11 @@
 import { oauthRelayFromEnv } from '@ocmgr/connector-oauth';
 import { servedCredentialEnv } from '@ocmgr/connectors';
-import { configureEgress, defaultExportDir, startExportSweeper } from '@ocmgr/engine';
+import {
+  cellAppProblem,
+  configureEgress,
+  defaultExportDir,
+  startExportSweeper,
+} from '@ocmgr/engine';
 import { redactDeliveryFields } from '@ocmgr/events';
 import { dbStatementsAccess } from '@ocmgr/mcp';
 import { startTelemetry } from '@ocmgr/telemetry';
@@ -237,6 +242,8 @@ export function registerServe(program: Command): void {
         const serving = webRoot !== undefined && existsSync(join(webRoot, 'index.html'));
         const importRoot =
           process.env.OCMGR_IMPORT_DIR ?? join(process.env.OCMGR_DATA_DIR ?? '/data', 'imports');
+        const problem = cellAppProblem(process.env);
+        if (problem) throw new Error(`${problem.key} ${problem.message}`);
         const egress = resolveEgressConfig(process.env);
         configureEgress(egress.policy, egress);
         warnEgressHosts(egress.hosts);
@@ -538,6 +545,8 @@ export function registerWorker(program: Command): void {
       withOutput(async (out, opts: GlobalOptions & { publicUrl?: string; queues?: string }) => {
         if (!['all', 'core', 'pieces'].includes(opts.queues ?? 'all'))
           throw new CliError('USAGE', 'queues must be all, core or pieces');
+        const problem = cellAppProblem(process.env);
+        if (problem) throw new Error(`${problem.key} ${problem.message}`);
         const egress = resolveEgressConfig(process.env);
         configureEgress(egress.policy, egress);
         warnEgressHosts(egress.hosts);

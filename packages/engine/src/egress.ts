@@ -5,6 +5,7 @@ import { RequestRefusedError } from './errors.js';
 export {
   admittedOrigin,
   assertPublicDestination,
+  cellAppProblem,
   configureEgress,
   type EgressOptions,
   type EgressPolicy,

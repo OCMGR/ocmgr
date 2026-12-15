@@ -15,7 +15,7 @@ const responseSchema = z.strictObject({
   tenants: z
     .array(
       z.strictObject({
-        vendor: z.enum(['github', 'slack', 'hubspot']),
+        vendor: z.enum(['github', 'discord', 'slack', 'hubspot']),
         tenantId: z.string().min(1).max(256),
       }),
     )
@@ -55,7 +55,12 @@ export function controlAppTenantsRouter(deps: {
       tx
         .select({ kind: t.kind, tenantId: t.tenantId })
         .from(t)
-        .where(and(isNull(t.releasedAt), inArray(t.kind, ['github', 'slack', 'piece:hubspot'])))
+        .where(
+          and(
+            isNull(t.releasedAt),
+            inArray(t.kind, ['github', 'discord', 'slack', 'piece:hubspot']),
+          ),
+        )
         .orderBy(t.kind, t.tenantId)
         .limit(MAX_APP_TENANTS + 1),
     );

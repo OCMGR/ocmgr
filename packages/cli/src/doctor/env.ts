@@ -2,6 +2,7 @@ import { publicUrlOriginProblem } from '@ocmgr/auth';
 import { CellSlug, OAUTH_INSTANCE_APP_ENV, OAuthRelayOrigin } from '@ocmgr/connector-oauth';
 import { ConnectorBaseUrl, LinksEnvironment, MaxWorkspaces, poolRootUrlFrom } from '@ocmgr/core';
 import {
+  cellAppProblem,
   HookdeckCellRateSetting,
   HookdeckDeliveryRateSetting,
   HookdeckDeliveryRatesSetting,
@@ -310,8 +311,8 @@ export const EnvSchema = z.object({
   GITHUB_OAUTH_CLIENT_ID: z.string().min(1).optional(),
   GITHUB_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
   /*
-   * The instance's own GitHub App (ADR 0026 amendment). All six or
-   * none: with any missing, Connect offers each customer the manifest flow.
+   * Self-hosted GitHub Apps use all six settings. Hosted cells delegate
+   * signing and the OAuth code exchange to control.
    */
   OCMGR_GITHUB_APP_ID: z
     .string()
@@ -540,6 +541,8 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): EnvReport {
     const missing = subject[key] === undefined;
     return { key, message: missing ? 'is not set' : i.message };
   });
+  const broker = cellAppProblem(subject);
+  if (broker) issues.push(broker);
   if (parsed.success && subject.OCMGR_HOOKDECK_CELL_RATE) {
     const problem = hookdeckGroupRateProblem(
       subject.OCMGR_HOOKDECK_CONNECTION_RATE,

@@ -4,9 +4,15 @@
  * binds its use to the server proved by the installation's code exchange.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import {
+  appBrokerConfigured,
+  policyFetch,
+  readJsonBounded,
+  requestAppBroker,
+  requiresAppBroker,
+} from '@ocmgr/egress';
 import { z } from 'zod';
-import { ApiClient, ApiError } from './client.js';
+import { ApiClient, ApiError, type ClientOptions } from './client.js';
 
 export class DiscordInstanceAppError extends Error {
   constructor(message = 'Add the Datum bot again using Connect in Settings → Sources.') {
@@ -26,12 +32,19 @@ export function discordInstanceApp(
     (name) => env[name]?.trim() ?? '',
   );
   const secret = env.OCMGR_AUTH_SECRET ?? '';
-  if (!appId || !/^\d+$/.test(appId) || !clientSecret || !botToken || secret.length < 32)
+  const hosted = requiresAppBroker(env);
+  if (hosted && (!appBrokerConfigured(env) || botToken)) return undefined;
+  if (
+    !appId ||
+    !/^\d+$/.test(appId) ||
+    (!hosted && (!clientSecret || !botToken)) ||
+    secret.length < 32
+  )
     return undefined;
   return {
     appId,
-    clientSecret,
-    botToken,
+    clientSecret: hosted ? undefined : clientSecret,
+    botToken: hosted ? undefined : botToken,
     grantKey: createHmac('sha256', secret).update('ocmgr instance app grant v1').digest(),
   };
 }
@@ -74,30 +87,77 @@ export function discordBotCredentials(
       : undefined;
   if (!expected || actual.length !== expected.length || !timingSafeEqual(actual, expected))
     throw new DiscordInstanceAppError();
-  return { ...credentials, token: app.botToken };
+  return app.botToken
+    ? { ...credentials, token: app.botToken }
+    : { app_owner: 'instance', app_id: app.appId };
+}
+
+export function discordClient(
+  credentials: Readonly<Record<string, string>>,
+  connectionId: string,
+  guildId: string,
+  baseUrl: string,
+  options: ClientOptions = {},
+) {
+  const effective = discordBotCredentials(credentials, connectionId, guildId);
+  if (effective.token)
+    return new ApiClient(
+      baseUrl,
+      { Authorization: `Bot ${effective.token}` },
+      options,
+      0,
+      credentials.app_owner === 'instance',
+    );
+  if (credentials.app_owner !== 'instance')
+    throw new Error('DISCORD_BOT_TOKEN missing; see connection setup discord.');
+  return new ApiClient(
+    'https://discord.com/api/v10',
+    {},
+    {
+      ...options,
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        return requestAppBroker(
+          {
+            op: 'discord.read',
+            appId: effective.app_id,
+            guildId,
+            path: url.pathname.slice('/api/v10'.length),
+            query: Object.fromEntries(url.searchParams),
+          },
+          options.fetch,
+          init?.signal ?? undefined,
+        );
+      },
+    },
+    0,
+    true,
+  );
 }
 
 /** Never expose a provider body, thrown fetch error, or returned access token. */
 export async function exchangeDiscordCode(
-  app: NonNullable<ReturnType<typeof discordInstanceApp>>,
+  app: Pick<NonNullable<ReturnType<typeof discordInstanceApp>>, 'appId' | 'clientSecret'>,
   code: string,
   redirectUri: string,
   fetcher: typeof fetch = policyFetch,
 ): Promise<string> {
   try {
-    const response = await fetcher('https://discord.com/api/oauth2/token', {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(30_000),
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code,
-        client_id: app.appId,
-        client_secret: app.clientSecret,
-        redirect_uri: redirectUri,
-      }).toString(),
-    });
+    const response = !app.clientSecret
+      ? await requestAppBroker({ op: 'discord.connect', appId: app.appId, code }, fetcher)
+      : await fetcher('https://discord.com/api/oauth2/token', {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(30_000),
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'authorization_code',
+            code,
+            client_id: app.appId,
+            client_secret: app.clientSecret,
+            redirect_uri: redirectUri,
+          }).toString(),
+        });
     if (response.ok) {
       const payload = z
         .object({ guild: z.object({ id: z.string().regex(/^\d+$/) }) })
@@ -119,15 +179,13 @@ export async function discordGuildAvailable(
   guildId: string | undefined,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const effective = discordBotCredentials(credentials, connectionId, guildId);
+  if (!guildId) throw new DiscordInstanceAppError();
   try {
-    await new ApiClient(
-      'https://discord.com/api/v10',
-      { Authorization: `Bot ${effective.token}` },
+    await discordClient(credentials, connectionId, guildId, 'https://discord.com/api/v10').request(
+      `/guilds/${guildId}`,
       {},
-      0,
-      true,
-    ).request(`/guilds/${guildId}`, {}, signal);
+      signal,
+    );
     return true;
   } catch (error) {
     if (error instanceof ApiError && [403, 404].includes(error.status)) return false;

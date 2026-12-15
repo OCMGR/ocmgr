@@ -7,6 +7,7 @@ import {
   discordBotCredentials,
   discordInstanceApp,
   discordInstanceGrant,
+  exchangeDiscordCode,
 } from '../src/index.js';
 
 const env = {
@@ -118,4 +119,61 @@ describe('per-call grant enforcement', () => {
       expect(ctx.credentials).not.toHaveProperty('token');
     },
   );
+});
+
+it('sends only the installation code and app ID to control during hosted Connect', async () => {
+  vi.stubEnv('OCMGR_OAUTH_RELAY_URL', 'https://login.ocmgr.com');
+  vi.stubEnv('OCMGR_CELL_SLUG', 'one');
+  vi.stubEnv('OCMGR_POLAR_FORWARD_SECRET', 'b'.repeat(64));
+  const broker = vi.fn<typeof fetch>(async () => Response.json({ guild: { id: '123' } }));
+  const hosted = discordInstanceApp({ ...process.env, ...env, OCMGR_DISCORD_APP_BOT_TOKEN: '' });
+  if (!hosted) throw new Error('Missing hosted app');
+  expect(await exchangeDiscordCode(hosted, 'code', 'https://cell.example/callback', broker)).toBe(
+    '123',
+  );
+  const [url, init] = broker.mock.calls[0] ?? [];
+  expect(String(url)).toBe('https://login.ocmgr.com/internal/app-broker');
+  expect(JSON.parse(String(init?.body))).toEqual({
+    cell: 'one',
+    request: { op: 'discord.connect', appId: '4242', code: 'code' },
+  });
+});
+
+it('uses signed broker requests for shared guild reads and ignores planted tokens', async () => {
+  const cell = {
+    ...env,
+    OCMGR_DISCORD_APP_BOT_TOKEN: '',
+    OCMGR_DISCORD_APP_CLIENT_SECRET: '',
+    OCMGR_OAUTH_RELAY_URL: 'https://login.ocmgr.com',
+    OCMGR_CELL_SLUG: 'one',
+    OCMGR_POLAR_FORWARD_SECRET: 'b'.repeat(64),
+  };
+  expect(discordInstanceApp({ ...cell, OCMGR_DISCORD_APP_BOT_TOKEN: 'stale' })).toBeUndefined();
+  expect(discordInstanceApp({ ...cell, OCMGR_POLAR_FORWARD_SECRET: '' })).toBeUndefined();
+  for (const [key, value] of Object.entries(cell)) vi.stubEnv(key, value);
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+    expect(String(url)).toBe('https://login.ocmgr.com/internal/app-broker');
+    const { cell: slug, request } = JSON.parse(String(init?.body));
+    expect(slug).toBe('one');
+    expect(request).toMatchObject({ op: 'discord.read', guildId: '123', appId: '4242' });
+    const headers = new Headers(init?.headers);
+    expect(headers.has('authorization')).toBe(false);
+    expect(headers.get('webhook-id')).toMatch(/^app-broker:/);
+    expect(JSON.stringify(init)).not.toContain('planted');
+    if (request.path === '/guilds/123/channels') return Response.json([]);
+    return Response.json({ id: '123', name: 'Guild', roles: [] });
+  });
+  const connector = createDiscordConnector({ fetch: fetcher, sleep: async () => {} });
+  const ctx = {
+    connectionId: 'connection',
+    ingestRunId: 'run',
+    config: DiscordConfig.parse({ app: 'instance', guildId: '123' }),
+    credentials: { ...installed, token: 'planted' },
+    now: () => new Date().toISOString(),
+  };
+  expect(await connector.verify(ctx)).toMatchObject({ ok: true });
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  ctx.credentials.instance_grant = 'invalid';
+  expect(await connector.verify(ctx)).toMatchObject({ ok: false });
+  expect(fetcher).toHaveBeenCalledTimes(4);
 });
