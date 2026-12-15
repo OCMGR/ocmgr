@@ -333,13 +333,13 @@ describe.skipIf(!hasDb)('the worker', () => {
 
   it('wakes a worker on a job an enqueue-only handle sent', async () => {
     /*
-     * The claim `runner.ts` makes beside `useListenNotify: work` — "the NOTIFY
-     * half is inlined into the producer's insert whatever this says" — and the
+     * The claim `runner.ts` makes beside `useListenNotify: work` — producers
+     * request post-commit wakes even without their own listener — and the
      * one that matters, because the process that enqueues is usually not the
      * one that works: `ocmgr ingest` and `serve` without `--embedded-worker`
      * both hold an enqueue-only handle, whose PgBoss has `useListenNotify:
-     * false` and no LISTEN connection at all. If the producer's insert did not
-     * emit the notification, the job would still run — at the next poll — and
+     * false` and no LISTEN connection at all. If the producer did not
+     * send the post-commit notification, the job would still run — at the next poll — and
      * the only symptom would be latency nobody attributes to this.
      *
      * So the poll here is made long enough that it cannot be what delivers the

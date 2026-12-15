@@ -13,13 +13,28 @@ export default defineConfig({
   },
   test: {
     name: '@ocmgr/jobs',
-    include: ['test/**/*.test.ts'],
-    environment: 'node',
-    // Reuse db's shared Postgres 17 container, or $DATABASE_URL.
-    globalSetup: ['../db/test/global-setup.ts'],
-    // A query sent to a busy pg client fails the file.
-    setupFiles: ['../db/test/pg-concurrency-guard.ts'],
-    testTimeout: 120_000,
-    hookTimeout: 180_000,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          include: ['test/**/*unit.test.ts'],
+          environment: 'node',
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'integration',
+          include: ['test/**/*.test.ts'],
+          exclude: ['test/**/*unit.test.ts'],
+          environment: 'node',
+          globalSetup: ['../db/test/global-setup.ts'],
+          setupFiles: ['../db/test/pg-concurrency-guard.ts'],
+          testTimeout: 120_000,
+          hookTimeout: 180_000,
+        },
+      },
+    ],
   },
 });

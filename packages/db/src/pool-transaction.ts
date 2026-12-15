@@ -10,6 +10,7 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import type { Pool, PoolClient } from 'pg';
+import { withCommitHooks } from './commit-hooks.js';
 import { currentDatabaseDeadline, DatabaseDeadlineError } from './deadline.js';
 import { fenceTransaction } from './fence-telemetry.js';
 import * as schema from './schema/index.js';
@@ -47,6 +48,15 @@ function onClient(client: PoolClient): NodePgDatabase<Schema> {
  * releases (a tone lease).
  */
 export async function inTransaction<T>(
+  pool: Pool,
+  leased: PoolClient | undefined,
+  fn: (tx: ClientTx) => Promise<T>,
+  config?: PgTransactionConfig,
+): Promise<T> {
+  return withCommitHooks(fn, (body) => runTransaction(pool, leased, body, config));
+}
+
+async function runTransaction<T>(
   pool: Pool,
   leased: PoolClient | undefined,
   fn: (tx: ClientTx) => Promise<T>,

@@ -263,3 +263,54 @@ it('distinguishes an unhandled post-commit failure from a rolled-back body', asy
   expect(body).toHaveBeenCalledOnce();
   expect(c.release).toHaveBeenCalledTimes(2);
 });
+
+it('runs nontransactional commit callbacks only after COMMIT and client release', async () => {
+  const { afterTransactionCommit } = await import('../src/commit-hooks.js');
+  const c = client();
+  const committedQueries: string[] = [];
+  const work = vi.fn(() => {
+    const queries = c.query.mock.calls.map(([q]) =>
+      typeof q === 'string' ? q : (q as { text: string }).text,
+    );
+    committedQueries.push(...queries);
+  });
+  await inTransaction(c.pool, undefined, async (tx) => {
+    afterTransactionCommit(tx, work);
+    expect(work).not.toHaveBeenCalled();
+  });
+  expect(work).toHaveBeenCalledOnce();
+  expect(committedQueries.at(-1)).toBe('commit');
+  expect(c.release.mock.invocationCallOrder[0]).toBeLessThan(work.mock.invocationCallOrder[0] ?? 0);
+});
+
+it.each(['body', 'commit'])('drops commit callbacks when %s fails', async (failure) => {
+  const { afterTransactionCommit } = await import('../src/commit-hooks.js');
+  const c = client();
+  if (failure === 'commit')
+    c.query.mockImplementation(async (...args) => {
+      const q = args[0] as { text: string };
+      if (q.text === 'commit') throw new Error('commit failed');
+      return { rows: [], fields: [], rowCount: 0 };
+    });
+  const work = vi.fn();
+  await expect(
+    inTransaction(c.pool, undefined, async (tx) => {
+      afterTransactionCommit(tx, work);
+      if (failure === 'body') throw new Error('rollback');
+    }),
+  ).rejects.toThrow();
+  expect(work).not.toHaveBeenCalled();
+});
+
+it('deduplicates a queue per tenant commit without opening another transaction', async () => {
+  const { afterTransactionCommit } = await import('../src/commit-hooks.js');
+  const c = client();
+  const wake = vi.fn();
+  await createDb(c.pool).tenant(workspace, async (tx) => {
+    afterTransactionCommit(tx, wake, 'pgboss:schema:queue');
+    afterTransactionCommit(tx, wake, 'pgboss:schema:queue');
+    expect(wake).not.toHaveBeenCalled();
+  });
+  expect(wake).toHaveBeenCalledOnce();
+  expect(c.pool.connect).toHaveBeenCalledOnce();
+});

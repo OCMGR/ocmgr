@@ -343,6 +343,9 @@ envVarGroups:
       # Core inbound: 0 = automatic workspace share; 1..8 lowers the contended cap.
       # A lone workspace retains all eight slots. Restart the core worker.
       # Optional: OCMGR_INBOUND_MAX_SHARE
+      # Post-commit job wakes per queue per process; milliseconds, default 100.
+      # 0 sends one wake per commit, still outside the inserting transaction.
+      # Optional: OCMGR_JOB_NOTIFY_COALESCE_MS
       # Backfill pages: 0 = automatic workspace share of the four per-queue
       # slots; 1..4 lowers the contended cap. Restart the workers.
       # Optional: OCMGR_BACKFILL_MAX_SHARE

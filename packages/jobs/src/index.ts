@@ -40,6 +40,7 @@ export {
   type WorkerPartition,
 } from './health.js';
 export { InboundMaxShare } from './inbound-fair-share.js';
+export { JobNotifyCoalesceMs } from './notify.js';
 export {
   type JobRow,
   type ListJobsOptions,

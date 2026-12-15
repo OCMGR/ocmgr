@@ -12,6 +12,7 @@ export * from './api-keys.js';
 export * from './billing.js';
 export { readBillingFamily, readBillingWorkspace, readWorkspaceFacts } from './billing-family.js';
 export * from './cluster.js';
+export { afterTransactionCommit } from './commit-hooks.js';
 export {
   DatabaseDeadlineError,
   withDatabaseDeadline,
