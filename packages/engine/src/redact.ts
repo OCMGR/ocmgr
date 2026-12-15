@@ -663,6 +663,12 @@ export async function redactMember(
     );
     const inScope = (column: Parameters<typeof inArray>[0]) =>
       sql`${column} = any(${sql.param(scope.memberIds)}::uuid[])`;
+    // A derived rank may include a historical holder or an erased twin's
+    // activity. Drop the entire affected row now; refresh rebuilds survivors.
+    await tx.execute(sql`delete from member_activity_ranks
+      where member_id = any(${sql.param([...new Set([memberId, ...scope.memberIds, ...tombstonedIds])])}::uuid[])
+        or member_id in (select member_id from identities
+          where id = any(${sql.param(identityIds)}::uuid[]))`);
     for (const id of erasedIds) await eraseEnrichment(tx, id);
     if (identityIds.length > 0)
       await tx

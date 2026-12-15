@@ -15,7 +15,12 @@ import {
 } from '../../db/test/harness.js';
 import { boundPage } from '../src/bound-cursor.js';
 import { notErasedActivitySql } from '../src/erasedGuard.js';
-import { type ListMembersOptions, listMembers, memberListFilters } from '../src/members-list.js';
+import {
+  type ListMembersOptions,
+  listMembers,
+  memberListFilters,
+  refreshMemberActivityRanks,
+} from '../src/members-list.js';
 import { encodeCursor, encodeMemberSortCursor } from '../src/query-helpers.js';
 import { getWorkspaceSettings } from '../src/team-state.js';
 
@@ -160,94 +165,133 @@ describe.skipIf(databaseUrl() === null)('most-active ranking before page histogr
   });
   afterAll(async () => t?.close());
 
-  it('matches the former histogram and ordering through every page, projection and offset', async () => {
-    await t.db.tenant(ws, async (tx) => {
-      for (const filter of [
-        { team: false },
-        { team: false, source: 'slack' },
-        { team: false, memberIds: ids.slice(0, 12) },
-        { team: true },
-        {},
-      ] as const) {
-        const options: ListMembersOptions = { sort: 'most_active', ...filter };
-        const expected = await legacy(tx, options);
-        const expectedIds = expected.map((m) => m.id);
-        for (const id of [ids[4], ids[6]]) expect(expectedIds).not.toContain(id);
-        if (options.team === false) {
-          expect(expected.some((m) => m.n === 0)).toBe(true);
-          for (const id of [ids[1], ids[2], ids[3]]) expect(expectedIds).not.toContain(id);
-          expect(expected.find((m) => m.id === ids[5])?.n).toBe(12);
-          expect(expected.find((m) => m.id === ids[7])?.n).toBe(72);
-          // Both half-open boundaries, all event types and zero-filled buckets.
-          expect(expected.find((m) => m.id === ids[5])?.weeks).toEqual(Array(12).fill(1));
-          expect(expected.find((m) => m.id === ids[9])?.weeks).toEqual(Array(12).fill(0));
-        } else if (options.team === true) {
-          expect([...expectedIds].sort()).toEqual([ids[1], ids[2]].sort());
-        } else {
-          for (const id of [ids[1], ids[2], ids[3]]) expect(expectedIds).toContain(id);
-        }
-        for (const include of [[], includes] as const) {
-          let cursor: string | undefined;
-          const seen: string[] = [];
-          for (let at = 0; at < expected.length; at += 3) {
+  it.each([false, true])(
+    'matches the former histogram and ordering through every page, projection and offset (refreshed: %s)',
+    async (refreshed) => {
+      await t.db.tenant(ws, async (tx) => {
+        if (refreshed) await refreshMemberActivityRanks(tx);
+        for (const filter of [
+          { team: false },
+          { team: false, source: 'slack' },
+          { team: false, memberIds: ids.slice(0, 12) },
+          { team: true },
+          {},
+        ] as const) {
+          const options: ListMembersOptions = { sort: 'most_active', ...filter };
+          const usesRollup =
+            refreshed &&
+            options.team !== true &&
+            options.source === undefined &&
+            options.memberIds === undefined;
+          const expected = await legacy(tx, options);
+          const expectedIds = expected.map((m) => m.id);
+          for (const id of [ids[4], ids[6]]) expect(expectedIds).not.toContain(id);
+          if (options.team === false) {
+            expect(expected.some((m) => m.n === 0)).toBe(true);
+            for (const id of [ids[1], ids[2], ids[3]]) expect(expectedIds).not.toContain(id);
+            expect(expected.find((m) => m.id === ids[5])?.n).toBe(12);
+            expect(expected.find((m) => m.id === ids[7])?.n).toBe(72);
+            // Both half-open boundaries, all event types and zero-filled buckets.
+            expect(expected.find((m) => m.id === ids[5])?.weeks).toEqual(Array(12).fill(1));
+            expect(expected.find((m) => m.id === ids[9])?.weeks).toEqual(Array(12).fill(0));
+          } else if (options.team === true) {
+            expect([...expectedIds].sort()).toEqual([ids[1], ids[2]].sort());
+          } else {
+            for (const id of [ids[1], ids[2], ids[3]]) expect(expectedIds).toContain(id);
+          }
+          for (const include of [[], includes] as const) {
+            let cursor: string | undefined;
+            const seen: string[] = [];
+            for (let at = 0; at < expected.length; at += 3) {
+              const page = await listMembers(tx, {
+                ...options,
+                include,
+                limit: 3,
+                ...(cursor ? { cursor } : {}),
+              });
+              const slice = expected.slice(at, at + 3);
+              expect(page.members.map((m) => m.memberId)).toEqual(slice.map((m) => m.id));
+              expect(page.total).toBe(expected.length);
+              for (const [n, member] of page.members.entries()) {
+                expect(member.activityCount).toEqual(include.length ? slice[n]?.n : undefined);
+                expect(member.activity12w).toEqual(include.length ? slice[n]?.weeks : undefined);
+                if (include.length && member.memberId === ids[38]) {
+                  expect(member.identityCount).toBe(2);
+                  expect(member.sources).toEqual(['slack']);
+                }
+              }
+              seen.push(...page.members.map((m) => m.memberId));
+              const last = slice.at(-1);
+              if (!last) throw Error('missing reference row');
+              // Positive-count cursors keep the live shape; omitted zeros use the
+              // unranked tag, with the same order, timestamp precision and nulls.
+              const reference = await boundPage(
+                ws,
+                'listMembers',
+                { ...options, limit: 3 },
+                async () =>
+                  at + 3 < expected.length
+                    ? {
+                        nextCursor: encodeMemberSortCursor({
+                          sort: 'most_active',
+                          count: usesRollup && last.n === 0 ? -1 : last.n,
+                          time: last.last_seen,
+                          id: last.id,
+                        }),
+                      }
+                    : {},
+              );
+              if (usesRollup && last.n === 0) {
+                const legacyZero = await boundPage(
+                  ws,
+                  'listMembers',
+                  { ...options, limit: 3 },
+                  async () => ({
+                    nextCursor: encodeMemberSortCursor({
+                      sort: 'most_active',
+                      count: 0,
+                      time: last.last_seen,
+                      id: last.id,
+                    }),
+                  }),
+                );
+                const resumed = await listMembers(tx, {
+                  ...options,
+                  include,
+                  limit: 3,
+                  cursor: legacyZero.nextCursor,
+                });
+                expect(resumed.members.map((m) => m.memberId)).toEqual(
+                  expected.slice(at + 3, at + 6).map((m) => m.id),
+                );
+              }
+              expect(page.nextCursor).toBe(reference.nextCursor);
+              cursor = page.nextCursor;
+            }
+            expect(new Set(seen).size).toBe(expected.length);
+            const offset = await boundPage(
+              ws,
+              'listMembers',
+              { ...options, limit: 3 },
+              async () => ({
+                nextCursor: encodeCursor(4),
+              }),
+            );
             const page = await listMembers(tx, {
               ...options,
               include,
               limit: 3,
-              ...(cursor ? { cursor } : {}),
+              cursor: offset.nextCursor,
             });
-            const slice = expected.slice(at, at + 3);
-            expect(page.members.map((m) => m.memberId)).toEqual(slice.map((m) => m.id));
-            expect(page.total).toBe(expected.length);
-            for (const [n, member] of page.members.entries()) {
-              expect(member.activityCount).toEqual(include.length ? slice[n]?.n : undefined);
-              expect(member.activity12w).toEqual(include.length ? slice[n]?.weeks : undefined);
-              if (include.length && member.memberId === ids[38]) {
-                expect(member.identityCount).toBe(2);
-                expect(member.sources).toEqual(['slack']);
-              }
-            }
-            seen.push(...page.members.map((m) => m.memberId));
-            const last = slice.at(-1);
-            if (!last) throw Error('missing reference row');
-            // Exact compatibility with the cursor emitted by the old ordering,
-            // including Postgres timestamp precision and null last_seen.
-            const reference = await boundPage(
-              ws,
-              'listMembers',
-              { ...options, limit: 3 },
-              async () =>
-                at + 3 < expected.length
-                  ? {
-                      nextCursor: encodeMemberSortCursor({
-                        sort: 'most_active',
-                        count: last.n,
-                        time: last.last_seen,
-                        id: last.id,
-                      }),
-                    }
-                  : {},
+            expect(page.members.map((m) => m.memberId)).toEqual(
+              expected.slice(4, 7).map((m) => m.id),
             );
-            expect(page.nextCursor).toBe(reference.nextCursor);
-            cursor = page.nextCursor;
           }
-          expect(new Set(seen).size).toBe(expected.length);
-          const offset = await boundPage(ws, 'listMembers', { ...options, limit: 3 }, async () => ({
-            nextCursor: encodeCursor(4),
-          }));
-          const page = await listMembers(tx, {
-            ...options,
-            include,
-            limit: 3,
-            cursor: offset.nextCursor,
-          });
-          expect(page.members.map((m) => m.memberId)).toEqual(
-            expected.slice(4, 7).map((m) => m.id),
-          );
         }
-      }
-    });
-  });
+        if (refreshed) await tx.execute(sql`delete from member_activity_ranks`);
+      });
+    },
+  );
 
   it('immediately ranks new activity, historical backfills and reassigned accounts like the old query', async () => {
     await t.db.tenant(ws, async (tx) => {

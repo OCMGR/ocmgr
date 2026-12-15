@@ -9,7 +9,7 @@ import { ChartStyleOutput } from './charts.js';
 import { isCurrentDefaultReport } from './default-report-sql.js';
 import { maskEmailValues } from './email-masking.js';
 import { AnalyticsQueryError } from './errors.js';
-import { refreshMemberViewSizes } from './members-list.js';
+import { refreshMemberActivityRanks, refreshMemberViewSizes } from './members-list.js';
 import { type MetricInput, metricQuery } from './metrics/query.js';
 import { getWorkspaceSettings } from './team-state.js';
 
@@ -363,7 +363,10 @@ export async function refreshAnalytics(
 ): Promise<void> {
   await tx.execute(sql.raw(`set local statement_timeout = '${ANALYTICS_REFRESH_TIMEOUT}'`));
   await tx.execute(sql`select analytics_private.refresh()`);
-  if (options.memberViews !== false) await refreshMemberViewSizes(tx);
+  if (options.memberViews !== false) {
+    await refreshMemberActivityRanks(tx);
+    await refreshMemberViewSizes(tx);
+  }
   // Back to the caller's budget: a failure rolls the transaction back anyway.
   await tx.execute(sql.raw(`set local statement_timeout = '${TENANT_STATEMENT_TIMEOUT}'`));
 }

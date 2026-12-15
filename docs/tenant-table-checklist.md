@@ -168,3 +168,36 @@ For a new concurrent index, put `DROP INDEX CONCURRENTLY IF EXISTS` before
 invalid index from an interrupted build; `CREATE ... IF NOT EXISTS` alone would
 silently keep it. Use this only for the new index, never to replace a constraint.
 Run `ocmgr migrate` again after a failure, then `ocmgr doctor --json` to verify.
+
+## Member activity ranking projection
+
+`member_activity_ranks` is tenant-owned derived state, not activity history. It
+holds a positive twelve-week count and the `last_seen` tie-break per active,
+unerased member. The existing hourly `analytics.refresh` job computes the new
+set once, upserts only new or changed counts/tie-breaks, and deletes only rows
+absent from that set, atomically per workspace. Ordinary `refreshAnalytics`
+refreshes the calling workspace too. No previous generations are retained.
+The window is the current calendar week plus the preceding eleven weeks, with
+the same half-open boundaries and erasure guards as the live Members histogram.
+
+The unfiltered `most_active` list uses the ranking index. Order can lag new
+activity by one hourly refresh interval (longer if refreshes fail); displayed
+counts, histograms, last-seen values, staff/bot exclusions and erasure checks
+remain live. Only positive counts have stored ranks. Zero-count and newly
+missing members share the tail ordered by live last-seen (nulls last), then id.
+At refresh this is the same order zero-count rows would have in live ranking,
+without storing them. An empty projection uses live ranking, including when a
+workspace has members but no activity; the activity aggregate is empty there.
+A workspace that has never refreshed therefore still has a useful first page. Explicit selections, including `team: true`, keep live ranking. Keyset
+walks are stable within a database snapshot, not across hourly refreshes.
+
+FORCE RLS and the ordinary tenant policy protect every read and write. The
+composite member foreign key includes the workspace. The app may select,
+insert, update and delete derived rows; the redactor may select and delete only.
+Erasure immediately deletes affected current and historical holders' rows,
+including live holders of erased twins. Refresh takes a shared graph fence
+against erasure/merge/split and a tenant advisory lock against another refresh.
+Surviving holders are rebuilt on the next refresh. Member exports continue to
+use live source facts; this replaceable ranking is not an exported fact or a
+new read surface. There are no credentials or secret columns, no AUTH_TABLES
+exception, and no cross-tenant refresh role.

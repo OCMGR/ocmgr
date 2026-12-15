@@ -14475,7 +14475,7 @@ export interface operations {
         show_snoozed?: boolean;
         /** @description With segment, select members having this status key in that segment. Without segment, returns USAGE. */
         segment_status?: string;
-        /** @description last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity; name: alphabetical; first_seen: newest earliest-account timestamp first. */
+        /** @description last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity (unfiltered order refreshes hourly; displayed counts and histograms are live); name: alphabetical; first_seen: newest earliest-account timestamp first. */
         sort?: 'last_seen' | 'most_active' | 'name' | 'first_seen' | 'impact';
         /** @description Optional columns: activity (12-week histogram/total), accounts (one per source account), organisation, tags, segments (current membership), review (open account proposals), title (personal job title), status (requires segment), custom (asserted custom-field values by key). Computed together; request only what you need. */
         include?: string;
