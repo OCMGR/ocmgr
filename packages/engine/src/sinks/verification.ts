@@ -246,6 +246,13 @@ export async function verifySink(
     // No audit row either: nothing reached the far side, and a trail of calls
     // that were never made is the noise that hides the ones that were.
     await save({ verifiedAt: now(), lastError: null });
+    if (loaded.mapping.sink.piece === '@activepieces/piece-amazon-s3')
+      return {
+        ok: true,
+        message:
+          'S3 prefix checked. Write access is untested. Confirm a disposable record arrives in the bucket.',
+        details,
+      };
     return { ok: true, message: 'This mapping declares no key property to check.', details };
   }
   if (ctx === undefined) throw new SinkConnectionError('Missing verification context');

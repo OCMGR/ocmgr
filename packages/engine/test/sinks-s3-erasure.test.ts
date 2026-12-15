@@ -2,8 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
+import { configureEgress } from '@ocmgr/egress';
 import { setEventsIncludePersonalData } from '@ocmgr/events';
-import { createPieceConnector, pieceMapping } from '@ocmgr/pieces-host';
+import { createPieceConnector, pieceMapping, sinkMappingById } from '@ocmgr/pieces-host';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -15,15 +16,24 @@ import {
 } from '../../db/test/harness.js';
 import { createConnection, updateConnection } from '../src/connections.js';
 import { redactMember } from '../src/redact.js';
+import { sinkConnectorName } from '../src/sinks/configuration.js';
 import {
   createSink,
   deliverSink,
   enqueueSinkDeliveries,
   type SinkRuntime,
   sweepSinkEvents,
+  verifySink,
 } from '../src/sinks.js';
 
 const connector = createPieceConnector(pieceMapping('s3'), {}) as unknown as Connector;
+it.each(['s3', 's3-organisations', 's3-activities'])(
+  'names the registered connection in %s setup guidance',
+  (id) => {
+    expect(sinkConnectorName(sinkMappingById(id))).toBe('piece:s3');
+  },
+);
+
 function decode(body?: Buffer) {
   if (!body) throw new Error('Expected an uploaded object');
   return JSON.parse(gunzipSync(body).toString());
@@ -34,8 +44,10 @@ describe.skipIf(databaseUrl() === null)('S3 historical erasure', () => {
   beforeAll(async () => {
     vi.stubEnv('OCMGR_MASTER_KEYS', `s3:${randomBytes(32).toString('base64')}`);
     t = await freshDatabase();
+    configureEgress('deny');
   });
   afterAll(async () => {
+    configureEgress('allow');
     await t?.close();
     vi.unstubAllEnvs();
   });
@@ -49,7 +61,7 @@ describe.skipIf(databaseUrl() === null)('S3 historical erasure', () => {
         {
           kind: 'piece:s3',
           config: { bucket: 'test-exports', region: 'eu-west-1', prefix: 'private/test' },
-          credentials: { accessKeyId: 'test-key', secretAccessKey: 'test-secret' },
+          credentials: { accessKeyId: 'EXAMPLEKEY', secretAccessKey: 'test-secret' },
         },
         connector,
       );
@@ -73,19 +85,21 @@ describe.skipIf(databaseUrl() === null)('S3 historical erasure', () => {
       );
       return { sink, person, control, connection };
     });
-    // Capture the actual compressed uploads after mapping, not just the renderer.
+    // Exercise the hosted adapter through signing. Intercept only the final PUT.
     const objects = new Map<string, Buffer>();
     const puts: string[] = [];
     const runtime = {
       connectorFor: () => connector,
-      invoke: async (_mapping, { propsValue: props }) => {
-        const key = String(props.fileName);
+      s3Fetch: async (input, init) => {
+        const url = new URL(String(input));
+        expect(url.origin).toBe('https://test-exports.s3.eu-west-1.amazonaws.com');
+        expect(init?.method).toBe('PUT');
+        expect(init?.redirect).toBe('error');
+        expect(new Headers(init?.headers).has('x-amz-acl')).toBe(false);
+        const key = decodeURIComponent(url.pathname.slice(1));
         puts.push(key);
-        objects.set(
-          key,
-          Buffer.from((props.file as { ocmgr_base64: string }).ocmgr_base64, 'base64'),
-        );
-        return { ok: true, result: {}, store: {} };
+        objects.set(key, Buffer.from(init?.body as Buffer));
+        return new Response(null, { status: 200 });
       },
     } satisfies SinkRuntime;
     const run = (id: string, overrides: Partial<SinkRuntime> = {}) =>
@@ -111,6 +125,17 @@ describe.skipIf(databaseUrl() === null)('S3 historical erasure', () => {
     };
     return { ws, person, control, sink, connection, objects, puts, run, send, erase, runtime };
   }
+
+  it('checks the configuration under deny without claiming write access or leaving a probe object', async () => {
+    const f = await fixture();
+    const s3Fetch = vi.fn<typeof fetch>();
+    const result = await verifySink(t.db, f.ws, f.sink.id, { ...f.runtime, s3Fetch });
+    expect(result).toMatchObject({
+      ok: true,
+      message: expect.stringContaining('Write access is untested'),
+    });
+    expect(s3Fetch).not.toHaveBeenCalled();
+  });
 
   it('protects the address after a possible write, even when archived, while allowing key rotation', async () => {
     const f = await fixture();
@@ -155,10 +180,10 @@ describe.skipIf(databaseUrl() === null)('S3 historical erasure', () => {
     expect(decode(before.get(a))).toMatchObject({ email: 'same@example.test', redacted: false });
     const id = await f.erase();
     const failed = await f.run(id, {
-      invoke: async (...args) =>
-        args[1].propsValue.fileName === b
-          ? { ok: false, error: 'http', httpStatus: 403 }
-          : f.runtime.invoke(args[0], args[1]),
+      s3Fetch: async (input, init) =>
+        decodeURIComponent(new URL(String(input)).pathname.slice(1)) === b
+          ? new Response(null, { status: 403 })
+          : f.runtime.s3Fetch(input, init),
     });
     expect(failed).toMatchObject({ status: 'retry_after' });
     expect(decode(f.objects.get(a)).redacted).toBe(true);

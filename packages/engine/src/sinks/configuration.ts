@@ -573,6 +573,8 @@ export function pieceFor(connector: string, mapping: SinkMapping): PieceMapping 
 
 /** `@activepieces/piece-salesforce` → `piece:salesforce`, the connector a connection names. */
 export function sinkConnectorName(mapping: SinkMapping): string {
+  // The published package name differs from the connection kind on all three S3 mappings.
+  if (mapping.sink.piece === '@activepieces/piece-amazon-s3') return 'piece:s3';
   return mapping.sink.adapter === 'bigquery'
     ? 'bigquery'
     : mapping.sink.adapter

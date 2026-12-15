@@ -9,7 +9,7 @@ import { callPiece } from '../src/runtime.js';
 
 afterEach(() => configureEgress('allow'));
 
-const rawPieces = allPieceMappings().filter((mapping) => ['postgres', 's3'].includes(mapping.id));
+const rawPieces = allPieceMappings().filter((mapping) => mapping.id === 'postgres');
 
 it.each(rawPieces)(
   'refuses $id verification and actions before handing credentials to a raw-network piece',
@@ -46,6 +46,8 @@ it.each(rawPieces)(
 
 it('requires transport review of new packages and releases before permitting deny mode', () => {
   expect(pieceSupportsPrivateEgressDeny('@activepieces/piece-postgres', '0.3.1')).toBe(false);
+  expect(pieceSupportsPrivateEgressDeny('@activepieces/piece-amazon-s3', '0.7.0')).toBe(true);
+  expect(pieceSupportsPrivateEgressDeny('@activepieces/piece-amazon-s3', '0.7.1')).toBe(false);
   expect(pieceSupportsPrivateEgressDeny('@activepieces/piece-hubspot', '0.9.0')).toBe(true);
   expect(pieceSupportsPrivateEgressDeny('@activepieces/piece-hubspot', '0.9.1')).toBe(false);
   expect(pieceSupportsPrivateEgressDeny('@activepieces/piece-new', '1.0.0')).toBe(false);

@@ -1178,7 +1178,9 @@ export function createPieceConnector(
                 ? 'Salesforce API access verified. '
                 : mapping.id === 'snowflake'
                   ? 'Snowflake SQL API credentials and context accepted. '
-                  : 'Pinned piece and credentials accepted. ') +
+                  : mapping.id === 's3'
+                    ? 'AWS accepted the credentials. Send a test delivery to check write access to the S3 prefix. '
+                    : 'Pinned piece and credentials accepted. ') +
             'This is a sink-only connection: nothing ' +
             'ingests from this source, so it has no backfill and no trigger. Write through it ' +
             'with `ocmgr sink create --mapping ' +
@@ -1286,6 +1288,13 @@ export function createPieceConnector(
           details: { status: error.status },
         };
       }
+      if (mapping.id === 's3')
+        return {
+          ok: false,
+          message:
+            'AWS could not verify these credentials. Check the access key, secret key and region, then retry.',
+          details: error instanceof PieceHttpError ? { status: error.status } : {},
+        };
       if (mapping.id === 'snowflake' && error instanceof PieceHttpError) {
         return {
           ok: false,
