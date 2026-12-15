@@ -1108,7 +1108,8 @@ const ERASURE_PAGE_SIZE = 10;
 function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
   const [offset, setOffset] = useState(0);
   const page = useRequestedSinkErasures(sinkId, offset, ERASURE_PAGE_SIZE);
-  if (page.isPending) return <p role="status">Loading erasure requests…</p>;
+  // Most analytics sinks have no requests: show nothing until the first page arrives.
+  if (page.isPending) return null;
   if (page.isError)
     return (
       <div role="alert">

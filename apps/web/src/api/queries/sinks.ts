@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api,
   type CreatedSink,
@@ -94,6 +94,8 @@ export function useRequestedSinkErasures(sinkId: string, offset: number, limit: 
   return useQuery({
     queryKey: ['sink-deliveries', sinkId, 'requested-erasures', offset, limit],
     gcTime: 0,
+    // Keep the current page on screen while the next one loads.
+    placeholderData: keepPreviousData,
     queryFn: async ({ signal }) => {
       const page: SinkDeliveryList = unwrap(
         await api.GET('/v1/sink-deliveries', {
