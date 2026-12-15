@@ -56,9 +56,7 @@ id: google-sheets
 version: 1
 title: Google Sheets members tab
 description: >-
-  One row per community member in a Google Sheets tab, keyed on the member id
-  in column A. Erasure blanks the row and keeps the id; a merge points the
-  losing row at the survivor.
+  One row per community member in a Google Sheets tab, keyed on the member id in column A. Erasure blanks the row and keeps the id; a merge points the losing row at the survivor.
 docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
@@ -72,10 +70,7 @@ sink:
   licence_override:
     licence: MIT
     reason: >-
-      Published bundles omit the licence field. Reviewed upstream Activepieces
-      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
-      packages/ee and server/api/src/app/ee.
-      https://github.com/activepieces/activepieces/blob/main/LICENSE
+      Published bundles omit the licence field. Reviewed upstream Activepieces LICENSE: packages/pieces are MIT; enterprise exclusions cover only packages/ee and server/api/src/app/ee. https://github.com/activepieces/activepieces/blob/main/LICENSE
   props:
     spreadsheet_id:
       pattern: '^[A-Za-z0-9_-]{20,128}$'
@@ -104,10 +99,7 @@ sink:
       - name: spreadsheet_id
         kind: string
         required: false
-        label: >-
-          Leave empty: `ocmgr sink verify` creates the spreadsheet and records
-          its id here. Set only on a connection granted the older spreadsheets
-          scope.
+        label: "Leave empty: `ocmgr sink verify` creates the spreadsheet and records its id here. Set only on a connection granted the older spreadsheets scope."
       - name: sheet
         kind: string
         required: false
@@ -141,8 +133,10 @@ sink:
               value: <SCOPES>
               copy: true
               mono: true
+              kind: scope
             - label: Audience
               value: Internal on Google Workspace. Otherwise External, then Publish app.
+              kind: choice
           warning: An External app left in Testing stops working after 7 days because Google expires its refresh tokens. Publish it, or choose Internal.
           link:
             label: Open Google Auth Platform
@@ -152,42 +146,34 @@ sink:
           values:
             - label: Application type
               value: Web application
+              kind: choice
             - label: Redirect URI
               value: <CALLBACK_URL>
               copy: true
               mono: true
               note: Keep %3A as it is. Google matches the redirect URI character for character.
+              kind: url
             - label: JavaScript origins
-              value: Leave empty
+              kind: empty
           link:
             label: Open Clients
             url: https://console.cloud.google.com/auth/clients
         - title: Paste the client keys and connect
           instruction: Google shows both keys after you create the client. Datum keeps them encrypted. After connecting, add and verify a destination to create the Datum community spreadsheet in your Drive.
           values: []
-          inputs: [clientId, clientSecret]
+          inputs:
+            - clientId
+            - clientSecret
+      customerApp: true
+      connectLabel: Save and connect with Google
     humanSteps:
       - human_url: https://console.cloud.google.com/apis/library/sheets.googleapis.com
-        what_to_say: >-
-          In a Google Cloud project, enable the Google Sheets API, configure the
-          OAuth consent screen with only the drive.file scope (it reaches only
-          files this app creates), and create an OAuth client of type Web
-          application. Copy its client ID and secret into the connection. Then
-          run `ocmgr sink verify`: it creates a spreadsheet named "Datum
-          community" with the ocmgr_members and ocmgr_organisations tabs in the
-          connecting account's Drive. Share it or move it there afterwards.
+        what_to_say: "In a Google Cloud project, enable the Google Sheets API, configure the OAuth consent screen with only the drive.file scope (it reaches only files this app creates), and create an OAuth client of type Web application. Copy its client ID and secret into the connection. Then run `ocmgr sink verify`: it creates a spreadsheet named \"Datum community\" with the ocmgr_members and ocmgr_organisations tabs in the connecting account's Drive. Share it or move it there afterwards."
     verify:
-      description: >-
-        Run the pinned piece in isolation and check the credentials are
-        accepted. This is a sink-only connection: it has no backfill recipe and
-        no trigger, so there is nothing to read a page of.
+      description: "Run the pinned piece in isolation and check the credentials are accepted. This is a sink-only connection: it has no backfill recipe and no trigger, so there is nothing to read a page of."
 
   key_property_hint: >-
-    The tab must exist and be empty, or carry exactly this mapping's header row
-    (member_id first). On a spreadsheet ocmgr created, add an empty tab with the
-    name the connection names (default ocmgr_members) and run
-    `ocmgr sink verify <sink>` again; Datum writes the header. A tab with a
-    different header is someone else's and is never written over.
+    The tab must exist and be empty, or carry exactly this mapping's header row (member_id first). On a spreadsheet ocmgr created, add an empty tab with the name the connection names (default ocmgr_members) and run `ocmgr sink verify <sink>` again; Datum writes the header. A tab with a different header is someone else's and is never written over.
 
   # `verify` on a connection with no spreadsheet_id: create one the drive.file
   # grant can reach, with both tabs, and record its id on the connection.
@@ -296,7 +282,6 @@ fields:
   - from: /organisation_github
     to: organisation_github
 
-
 samples:
   - name: a champion, with personal data allowed
     action: upsert
@@ -313,9 +298,9 @@ samples:
       primary_email: ada@acme.io
       email_verified: true
       profile_url: https://github.com/ada
-      tags: [champion, speaker]
-      segments: [Champions]
-      sources: [github, slack]
+      tags: [ champion, speaker ]
+      segments: [ Champions ]
+      sources: [ github, slack ]
       first_seen: '2025-02-01T09:00:00.000Z'
       last_seen: '2026-09-01T09:00:00.000Z'
       activity_90d: 42
@@ -354,9 +339,9 @@ samples:
       primary_email: ada@acme.io
       email_verified: true
       profile_url: https://github.com/ada
-      tags: [champion]
-      segments: [Champions]
-      sources: [github]
+      tags: [ champion ]
+      segments: [ Champions ]
+      sources: [ github ]
     expect:
       properties:
         member_id: 018f0000-0000-7000-8000-000000000010
@@ -365,7 +350,7 @@ samples:
         tags: champion
         segments: Champions
         sources: github
-      absent: [email, profile_url]
+      absent: [ email, profile_url ]
 
   - name: somebody who has just entered a segment
     action: upsert
@@ -374,8 +359,8 @@ samples:
       member_id: 018f0000-0000-7000-8000-000000000011
       name: Grace Hopper
       tags: []
-      segments: [Champions, Speakers]
-      sources: [discourse]
+      segments: [ Champions, Speakers ]
+      sources: [ discourse ]
     expect:
       properties:
         member_id: 018f0000-0000-7000-8000-000000000011
@@ -425,9 +410,9 @@ samples:
     subject:
       member_id: 018f0000-0000-7000-8000-000000000010
       name: Ada Lovelace
-      tags: [champion]
+      tags: [ champion ]
       segments: []
-      sources: [github, slack]
+      sources: [ github, slack ]
     expect:
       properties:
         member_id: 018f0000-0000-7000-8000-000000000010

@@ -103,7 +103,8 @@
                 "label": "Redirect URL",
                 "value": "<CALLBACK_URL>",
                 "copy": true,
-                "mono": true
+                "mono": true,
+                "kind": "url"
               }
             ],
             "link": {
@@ -119,14 +120,18 @@
                 "label": "Required",
                 "value": "<SCOPES>",
                 "copy": true,
-                "mono": true
+                "mono": true,
+                "kind": "scopes",
+                "group": "Required"
               },
               {
                 "label": "For destinations",
                 "value": "<OPTIONAL_SCOPES>",
                 "copy": true,
                 "mono": true,
-                "note": "Add the destination scopes only when this account also receives data from Datum. Authorise for sinks in the connection’s Settings after connecting."
+                "note": "Add the destination scopes only when this account also receives data from Datum. Authorise for sinks in the connection’s Settings after connecting.",
+                "kind": "scopes",
+                "group": "For destinations"
               }
             ]
           },
@@ -145,7 +150,8 @@
             "values": [
               {
                 "label": "Target URL",
-                "value": "Shown after you connect. It carries a secret, so Datum makes it for you."
+                "kind": "after_connect",
+                "note": "Shown after you connect. It carries a secret, so Datum makes it for you."
               },
               {
                 "label": "Subscriptions",
@@ -156,12 +162,26 @@
                   "company.creation",
                   "company.propertyChange"
                 ],
-                "mono": true
+                "mono": true,
+                "kind": "events"
               }
             ],
-            "afterConnect": true
+            "afterConnect": true,
+            "optional": true
           }
-        ]
+        ],
+        "customerApp": true,
+        "instance": {
+          "description": "Read contacts and companies from your HubSpot account.",
+          "values": [
+            {
+              "label": "Permission",
+              "kind": "text",
+              "value": "Read contacts and companies. Destination authorization adds the reviewed write scopes."
+            }
+          ],
+          "note": "No app registration needed."
+        }
       }
     },
     "backfill": [

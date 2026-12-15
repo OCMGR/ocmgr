@@ -1,0 +1,51 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`snapshots the Google Sheets human setup with values on separate lines 1`] = `
+"Set up your own Google app:
+
+1. Turn on the Google Sheets API
+   Choose or create a Google Cloud project, then press Enable.
+   Open Google Sheets API in Google Cloud: https://console.cloud.google.com/apis/library/sheets.googleapis.com
+
+2. Set up the consent screen
+   In Google Auth Platform, fill in Branding, then add one scope under Data Access.
+   Scope: https://www.googleapis.com/auth/drive.file
+   Audience: Internal on Google Workspace. Otherwise External, then Publish app.
+   Note: An External app left in Testing stops working after 7 days because Google expires its refresh tokens. Publish it, or choose Internal.
+   Open Google Auth Platform: https://console.cloud.google.com/auth/branding
+
+3. Create an OAuth client
+   Under Clients, press Create client. Use these values exactly.
+   Application type: Web application
+   Redirect URI: https://cell.test/connect/piece%3Agoogle-sheets/callback
+   Keep %3A as it is. Google matches the redirect URI character for character.
+   JavaScript origins: Leave empty
+   Open Clients: https://console.cloud.google.com/auth/clients
+
+4. Paste the client keys and connect
+   Google shows both keys after you create the client. Datum keeps them encrypted. After connecting, add and verify a destination to create the Datum community spreadsheet in your Drive.
+   Inputs: clientId, clientSecret
+
+auth:
+  kind: oauth2
+  authorizeUrl: https://accounts.google.com/o/oauth2/auth
+  tokenUrl: https://oauth2.googleapis.com/token
+  scopes: https://www.googleapis.com/auth/drive.file
+  pkce: S256
+  tokenAuth: body
+  refresh: standard
+  extraAuthorizeParams:
+    access_type: offline
+    prompt: consent
+inputs:
+  name                 kind    label                                             required
+  ───────────────────  ──────  ────────────────────────────────────────────────  ────────
+  spreadsheet_id       string  Leave empty: \`ocmgr sink verify\` creates the sp…  false
+  sheet                string  Tab for members (default ocmgr_members)           false
+  organisations_sheet  string  Tab for organisations (default ocmgr_organisati…  false
+  clientId             secret  OAuth client ID                                   true
+  clientSecret         secret  OAuth client secret                               true
+instanceApp: false
+verify:
+  description: Run the pinned piece in isolation and check the credentials are accepted. This is a sink-only connection: it has no backfill recipe and no trigger, so there is nothing to read a page of."
+`;

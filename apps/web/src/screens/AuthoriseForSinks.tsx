@@ -1,6 +1,8 @@
 import { useMutation } from '@tanstack/react-query';
 import { api, unwrap } from '../api/client.js';
+import { useConnector } from '../api/sources.js';
 import { providerHref } from '../lib/redirect.js';
+import { SetupGuide } from '../ui/OwnAppSteps.js';
 import { Control } from '../ui/primitives.js';
 import { message } from './settings/shared.js';
 
@@ -20,6 +22,7 @@ export function AuthoriseForSinks({
   connectionId: string;
   className?: string;
 }) {
+  const setup = useConnector('piece:hubspot');
   const authorise = useMutation({
     mutationFn: async () => {
       const result = unwrap(
@@ -34,6 +37,12 @@ export function AuthoriseForSinks({
   });
   return (
     <div className={className}>
+      {setup.data?.ownApp && (
+        <details className="mb-4">
+          <summary>HubSpot app setup and destination scopes</summary>
+          <SetupGuide setup={setup.data} />
+        </details>
+      )}
       <Control disabled={authorise.isPending} onClick={() => authorise.mutate()}>
         {authorise.isPending ? 'Opening HubSpot…' : 'Authorise for sinks'}
       </Control>

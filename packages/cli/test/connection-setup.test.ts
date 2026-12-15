@@ -30,8 +30,29 @@ it('prints numbered steps with full pasteable values, warnings, links and deferr
   expect(text).toContain('1. Create');
   expect(text).toContain(`Redirect: ${callback}`);
   expect(text).toContain('2. Webhook (after you connect)');
-  expect(text).toContain('Events: created, updated');
+  expect(text).toContain('Events:\n     created\n     updated');
   expect(text).toContain('Open console: https://console.test');
   expect(text).toContain('Inputs: clientId, clientSecret');
   expect(text).toContain('Publish the app.');
+});
+
+it('snapshots the Google Sheets human setup with values on separate lines', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { parse } = await import('yaml');
+  const { ConnectorSetup, renderSetup } = await import('@ocmgr/core');
+  const mapping = parse(
+    readFileSync(
+      new URL('../../connectors/catalogue/sinks/google-sheets.yaml', import.meta.url),
+      'utf8',
+    ),
+  );
+  expect(
+    connectionSetupText(
+      renderSetup(
+        ConnectorSetup.parse(mapping.sink.setup),
+        'https://cell.test',
+        'piece:google-sheets',
+      ),
+    ),
+  ).toMatchSnapshot();
 });

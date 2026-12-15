@@ -71,8 +71,7 @@ docs: https://ocmgr.com/docs/sources/pieces
 id: zoom
 title: Zoom webinars and Events
 description: >-
-  Registrations and attendance for the connected user's webinars or hosted
-  Zoom Events. Events mode also imports session attendance.
+  Registrations and attendance for the connected user's webinars or hosted Zoom Events. Events mode also imports session attendance.
 piece:
   name: '@activepieces/piece-zoom'
   version: 0.8.0
@@ -83,37 +82,27 @@ piece:
   licence_override:
     licence: MIT
     reason: >-
-      Published bundles omit the licence field. Reviewed upstream Activepieces
-      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
-      packages/ee and server/api/src/app/ee.
-      https://github.com/activepieces/activepieces/blob/main/LICENSE
+      Published bundles omit the licence field. Reviewed upstream Activepieces LICENSE: packages/pieces are MIT; enterprise exclusions cover only packages/ee and server/api/src/app/ee. https://github.com/activepieces/activepieces/blob/main/LICENSE
   auth_type: OAUTH2
   props:
     webinar_attendance:
       required: false
       default: latest
-      values: [latest, all-occurrences]
+      values: [ latest, all-occurrences ]
     product:
       required: false
       default: webinars
-      values: [webinars, events]
+      values: [ webinars, events ]
   setup:
     auth:
       kind: oauth2
       authorizeUrl: https://zoom.us/oauth/authorize
       tokenUrl: https://zoom.us/oauth/token
-      # The piece's own scope list is empty and its setup text asks for five
-      # meeting *write* scopes. Reading webinars, their registrants and their
-      # participant report needs these three granular read scopes and nothing
-      # else.
       scopes:
         - webinar:read:list_webinars
         - webinar:read:list_registrants
         - webinar:read:list_past_participants
       pkce: S256
-      # Zoom's confidential PKCE exchange requires credentials in both Basic
-      # authorization and the form body; refresh uses Basic only.
-      # https://developers.zoom.us/blog/public-pkce/
       tokenAuth: basic-pkce-body
       refresh: standard
     inputs:
@@ -121,34 +110,66 @@ piece:
         label: Webinar attendance history
         kind: string
         required: false
-        options: [latest, all-occurrences]
+        options:
+          - latest
+          - all-occurrences
       - name: product
         label: Zoom product
         kind: string
         required: false
-        options: [webinars, events]
+        options:
+          - webinars
+          - events
     humanSteps:
       - human_url: https://marketplace.zoom.us/develop/create
-        what_to_say: >-
-          Create a General App (user-managed) in the Zoom App Marketplace. Under
-          Scopes add only webinar:read:list_webinars,
-          webinar:read:list_registrants and webinar:read:list_past_participants
-          — no write scopes. Copy the client ID and secret into the connection.
-          Attendance needs a Pro or higher plan with a webinar licence.
-          For Events mode, use zoom_events:read:list_events,
-          zoom_events:read:event_registration and zoom_events:read:event_attendance
-          instead. Events mode needs a Zoom Events or Webinars Plus licence.
-          To connect both products, use a separate Zoom app for each connection
-          so authorizing one does not invalidate the other. Keep public client
-          OAuth off; Datum uses the confidential client with PKCE.
-          To read past recurring occurrences, select all-occurrences and add
-          webinar:read:list_past_instances before authorizing. This adds session
-          attendance; registrations and the calendar event remain series-level.
+        what_to_say: Create a General App (user-managed) in the Zoom App Marketplace. Under Scopes add only webinar:read:list_webinars, webinar:read:list_registrants and webinar:read:list_past_participants — no write scopes. Copy the client ID and secret into the connection. Attendance needs a Pro or higher plan with a webinar licence. For Events mode, use zoom_events:read:list_events, zoom_events:read:event_registration and zoom_events:read:event_attendance instead. Events mode needs a Zoom Events or Webinars Plus licence. To connect both products, use a separate Zoom app for each connection so authorizing one does not invalidate the other. Keep public client OAuth off; Datum uses the confidential client with PKCE. To read past recurring occurrences, select all-occurrences and add webinar:read:list_past_instances before authorizing. This adds session attendance; registrations and the calendar event remain series-level.
     verify:
-      description: >-
-        Run the pinned piece in isolation and read one page of the connected
-        user's webinars or hosted Events, according to the selected product,
-        without importing data.
+      description: Run the pinned piece in isolation and read one page of the connected user's webinars or hosted Events, according to the selected product, without importing data.
+    ownApp:
+      vendor: Zoom
+      steps:
+        - title: Create a user-managed General App
+          instruction: Create a General App for the selected product. Use a separate app for each product so one authorization does not invalidate the other.
+          values:
+            - label: App type
+              kind: choice
+              value: General App, user-managed
+            - label: Public client OAuth
+              kind: choice
+              value: Off
+          link:
+            url: https://marketplace.zoom.us/develop/create
+            label: Open Zoom App Marketplace
+        - title: Set the redirect URI
+          instruction: Keep the plain colon in piece:zoom. Zoom rejects an encoded colon during token exchange.
+          values:
+            - label: Redirect URI
+              kind: url
+              value: <REDIRECT_URI>
+        - title: Add scopes for your product
+          instruction: Choose the three scopes for your product, with no write scopes. Webinars need a Pro or higher plan and a webinar licence; Events need Zoom Events or Webinars Plus. For all-occurrences webinar history, also add the past-instances scope.
+          values:
+            - label: Scopes
+              kind: scopes
+              value: <SCOPES>
+              group: Required
+            - label: Events scopes
+              kind: scopes
+              value:
+                - zoom_events:read:list_events
+                - zoom_events:read:event_registration
+                - zoom_events:read:event_attendance
+              group: For Zoom Events instead
+            - label: Past occurrences
+              kind: scope
+              value: webinar:read:list_past_instances
+              group: For all-occurrences webinars
+        - title: Paste the app keys and connect
+          instruction: Copy the keys from Zoom. Datum keeps them encrypted.
+          values: []
+          inputs:
+            - clientId
+            - clientSecret
   events:
     webinars:
       id: /id
@@ -290,114 +311,114 @@ streams:
     records: ''
     kind: activity
     external_id:
-      from: [registrant]
+      from: [ registrant ]
       fallback: drop
-    actor_from: [registrant]
-    activity_key: [event]
+    actor_from: [ registrant ]
+    activity_key: [ event ]
     activity_type_default: event_registered
     occurred_at: time
     columns:
       registrant:
-        aliases: [id]
+        aliases: [ id ]
         pointer: /id
         skip: true
       event:
-        aliases: [webinar]
+        aliases: [ webinar ]
         pointer: /ocmgr_parent/id
         skip: true
       email:
-        aliases: [email]
+        aliases: [ email ]
         pointer: /email
         field: email
         transform: email
         note: Unverified; a registration form is not proof of ownership.
       first_name:
-        aliases: [first_name]
+        aliases: [ first_name ]
         pointer: /first_name
         skip: true
       last_name:
-        aliases: [last_name]
+        aliases: [ last_name ]
         pointer: /last_name
         skip: true
       time:
-        aliases: [create_time]
+        aliases: [ create_time ]
         pointer: /create_time
         skip: true
         transform: datetime
       title:
-        aliases: [topic]
+        aliases: [ topic ]
         pointer: /ocmgr_parent/title
         custom_key: title
       thread:
-        aliases: [thread]
+        aliases: [ thread ]
         pointer: /ocmgr_parent/id
         custom_key: thread_ref
         prefix: 'zoom:event:'
       event_id:
-        aliases: [event_id]
+        aliases: [ event_id ]
         pointer: /ocmgr_parent/id
         custom_key: event_id
     derived:
       - field: name
-        join: [first_name, last_name]
+        join: [ first_name, last_name ]
         transform: text
     unknown_columns: ignore
   attendance:
     records: ''
     kind: activity
     external_id:
-      from: [registrant, zoom_user]
+      from: [ registrant, zoom_user ]
       fallback: drop
-    actor_from: [registrant, zoom_user]
-    activity_key: [event]
+    actor_from: [ registrant, zoom_user ]
+    activity_key: [ event ]
     # The report lists a person once per join; the first join is the attendance.
-    dedupe_key: [event, registrant, zoom_user]
+    dedupe_key: [ event, registrant, zoom_user ]
     activity_type_default: event_attended
     occurred_at: time
     columns:
       registrant:
-        aliases: [registrant_id]
+        aliases: [ registrant_id ]
         pointer: /registrant_id
         skip: true
       zoom_user:
-        aliases: [id]
+        aliases: [ id ]
         pointer: /id
         skip: true
       event:
-        aliases: [webinar]
+        aliases: [ webinar ]
         pointer: /ocmgr_parent/id
         skip: true
       name:
-        aliases: [name]
+        aliases: [ name ]
         pointer: /name
         field: name
         transform: text
       email:
-        aliases: [user_email]
+        aliases: [ user_email ]
         pointer: /user_email
         field: email
         transform: email
         note: Unverified.
       time:
-        aliases: [join_time]
+        aliases: [ join_time ]
         pointer: /join_time
         skip: true
         transform: datetime
       basis:
-        aliases: [attendance_basis]
+        aliases: [ attendance_basis ]
         value: joined
         custom_key: attendance_basis
       title:
-        aliases: [topic]
+        aliases: [ topic ]
         pointer: /ocmgr_parent/title
         custom_key: title
       thread:
-        aliases: [thread]
+        aliases: [ thread ]
         pointer: /ocmgr_parent/id
         custom_key: thread_ref
         prefix: 'zoom:event:'
       event_id:
-        aliases: [event_id]
+        aliases: [ event_id ]
         pointer: /ocmgr_parent/id
         custom_key: event_id
     unknown_columns: ignore
@@ -427,7 +448,7 @@ samples:
           value: ada@example.com
         - field: name
           value: Ada Lovelace
-      absentFields: [title, company, location_city, bio]
+      absentFields: [ title, company, location_city, bio ]
       activity:
         externalId: 85746065432:registrant:9tboDiHUQAeOnbmudzWa5g:event_registered
         type: event_registered
@@ -474,7 +495,7 @@ samples:
         title: Community call
     expect:
       externalId: zoom_user:30R7kT7bTIKSNUFEuH_Qlg
-      absentFields: [email]
+      absentFields: [ email ]
       activity:
         type: event_attended
         identityExternalId: zoom_user:30R7kT7bTIKSNUFEuH_Qlg

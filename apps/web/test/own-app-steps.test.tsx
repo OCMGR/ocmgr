@@ -15,7 +15,7 @@ function guide(kind: string, instanceApp = false) {
       new URL(
         sheets
           ? '../../../packages/connectors/catalogue/sinks/google-sheets.yaml'
-          : '../../../packages/connectors/catalogue/pieces/hubspot.yaml',
+          : `../../../packages/connectors/catalogue/pieces/${kind.replace('piece:', '')}.yaml`,
         import.meta.url,
       ),
       'utf8',
@@ -42,6 +42,10 @@ it('places Google keys in step four, copies the encoded URI, and saves before co
   expect(screen.getByText(/7 days because Google expires/)).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Copy Redirect URI' }));
   expect(copy).toHaveBeenCalledWith('https://cell.test/connect/piece%3Agoogle-sheets/callback');
+  const copyButton = screen.getByRole('button', { name: 'Copy Redirect URI' });
+  expect(within(copyButton).getByText('✓')).toBeVisible();
+  await waitFor(() => expect(within(copyButton).queryByText('✓')).toBeNull(), { timeout: 3000 });
+  expect(screen.getByText('Leave empty')).toBeVisible();
   await user.type(within(step).getByLabelText('OAuth client ID'), 'own-client');
   await user.type(within(step).getByLabelText('OAuth client secret'), 'own-secret');
   await user.click(within(step).getByRole('button', { name: 'Save and connect with Google' }));
@@ -132,6 +136,8 @@ it('keeps HubSpot webhook preparation unavailable until authorization succeeds',
     name: '5. Add the webhook for live updates',
   });
   expect(within(webhook).getByText('contact.associationChange')).toBeVisible();
+  expect(within(webhook).getByLabelText('Target URL')).toBeDisabled();
+  expect(within(webhook).queryByRole('button', { name: 'Copy Target URL' })).toBeNull();
   expect(within(webhook).getByText(/Shown after you connect/)).toBeVisible();
   expect(within(webhook).queryByRole('button', { name: 'Webhook URL' })).toBeNull();
   expect(screen.getByLabelText('Required')).toHaveValue(
@@ -180,4 +186,89 @@ it('keeps the instance button independent of an unfinished own-app form', async 
   await user.click(screen.getByRole('button', { name: 'Verify' }));
   await screen.findByText('142 users on the first page');
   expect(recorded.find((row) => row.method === 'PATCH')?.body).not.toHaveProperty('credentials');
+});
+
+it('shows Calendly instance facts without an own-app disclosure or token field', async () => {
+  guide('piece:calendly', true);
+  mountAt('/sources/connect/piece:calendly');
+  expect(await screen.findByRole('button', { name: 'Connect with Calendly' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Use your own/ })).toBeNull();
+  expect(screen.queryByLabelText('Calendly personal access token')).toBeNull();
+  expect(screen.getByText('A signed webhook subscription')).toBeVisible();
+});
+
+it('saves and verifies the Calendly token without starting OAuth', async () => {
+  guide('piece:calendly');
+  const { user } = mountAt('/sources/connect/piece:calendly');
+  const token = await screen.findByLabelText('Calendly personal access token');
+  await user.type(token, 'fixture-personal-token');
+  await user.click(screen.getByRole('button', { name: 'Save and verify token' }));
+  await waitFor(() =>
+    expect(recorded.some((row) => row.path.endsWith('/verify') && row.method === 'POST')).toBe(
+      true,
+    ),
+  );
+  expect(recorded.some((row) => row.path.endsWith('/connect') && row.method === 'POST')).toBe(
+    false,
+  );
+  expect(
+    recorded.find((row) => row.path === '/v1/connections' && row.method === 'POST')?.body,
+  ).toMatchObject({ credentials: { apiKey: 'fixture-personal-token' } });
+});
+
+it('keeps the organization input on the GitHub instance path and saves the selected app', async () => {
+  const { setup } = await import('../../../packages/connectors/github/src/index.js');
+  server.use(
+    http.get('/v1/connectors/:kind', () =>
+      HttpResponse.json({
+        ...setupFixture('github'),
+        ...renderSetup(setup, 'https://cell.test', 'github', { instanceApp: true }),
+      }),
+    ),
+  );
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  const { user } = mountAt('/sources/connect/github');
+  await user.type(await screen.findByLabelText(/^GitHub organisation/), 'fixture-org');
+  await user.click(screen.getByRole('button', { name: 'Connect with GitHub' }));
+  await waitFor(() =>
+    expect(recorded.some((row) => row.path.endsWith('/connect') && row.method === 'POST')).toBe(
+      true,
+    ),
+  );
+  expect(
+    recorded.find((row) => row.path === '/v1/connections' && row.method === 'POST')?.body,
+  ).toMatchObject({ config: { org: 'fixture-org', app: 'instance' }, credentials: {} });
+});
+
+it('supports a customer Discord bot beside an instance bot without opening OAuth', async () => {
+  const { discordSetup } = await import('../../../packages/connectors/discord/src/index.js');
+  server.use(
+    http.get('/v1/connectors/:kind', () =>
+      HttpResponse.json({
+        ...setupFixture('discord'),
+        ...renderSetup(discordSetup, 'https://cell.test', 'discord', { instanceApp: true }),
+      }),
+    ),
+  );
+  const { user } = mountAt('/sources/connect/discord');
+  await user.click(await screen.findByRole('button', { name: /Use your own Discord app/ }));
+  const token = screen.getByLabelText('Bot token');
+  expect(token).toBeRequired();
+  await user.type(token, 'fixture-bot');
+  await user.type(screen.getByLabelText('Server ID'), '123456789012345678');
+  await user.click(screen.getByRole('button', { name: 'Save and verify bot' }));
+  await waitFor(() =>
+    expect(recorded.some((row) => row.path.endsWith('/verify') && row.method === 'POST')).toBe(
+      true,
+    ),
+  );
+  expect(recorded.some((row) => row.path.endsWith('/connect') && row.method === 'POST')).toBe(
+    false,
+  );
+  expect(
+    recorded.find((row) => row.path === '/v1/connections' && row.method === 'POST')?.body,
+  ).toMatchObject({
+    config: { app: 'customer', guildId: '123456789012345678' },
+    credentials: { token: 'fixture-bot' },
+  });
 });

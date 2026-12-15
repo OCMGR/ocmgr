@@ -379,6 +379,8 @@ function SetupForm({
   const [ownAppOpen, setOwnAppOpen] = useState(!setup.instanceApp);
   const savedApp = useRef<'instance' | 'own' | undefined>(undefined);
   const stepInputs = new Set(setup.ownApp?.steps.flatMap((step) => step.inputs ?? []) ?? []);
+  const instanceHiddenInput = (input: ConnectorSetup['inputs'][number]) =>
+    input.kind === 'secret' || (setup.kind === 'discord' && input.name === 'guildId');
   const primaryInputs = setup.ownApp ? [...stepInputs] : guide?.primary;
   const [advanced, setAdvanced] = useState(false);
   const [circleCourses, setCircleCourses] = useState(false);
@@ -424,7 +426,9 @@ function SetupForm({
   const verify = useVerifyConnection();
   const client = useQueryClient();
   const discordInstance =
-    setup.kind === 'discord' && !setup.inputs.some((input) => input.name === 'token');
+    setup.kind === 'discord' &&
+    (setup.instanceApp ?? !setup.inputs.some((input) => input.name === 'token')) &&
+    (!setup.ownApp || !ownAppOpen);
   const oauth = setup.auth?.kind === 'oauth2' || setup.kind === 'github' || discordInstance;
   /*
    * Authorization leaves a token from an OAuth install or, for GitHub's
@@ -452,7 +456,7 @@ function SetupForm({
   const guidedOAuth = oauth && !setup.ownApp && !!guide?.concise;
   const [manualTokenSaved, setManualTokenSaved] = useState(false);
   const canVerify =
-    manualTokenSaved || !!authorized || (setup.kind === 'meetup' && !!values.accessToken);
+    !oauth || manualTokenSaved || !!authorized || (setup.kind === 'meetup' && !!values.accessToken);
   const zoom = setup.kind === 'piece:zoom';
   const typeform = setup.kind === 'piece:typeform';
   const allForms = typeform && values.form_mode === 'all';
@@ -464,7 +468,9 @@ function SetupForm({
    */
   const tokenInputs = setup.auth?.kind === 'oauth2' ? (setup.auth.tokenInputs ?? []) : [];
   const pairInput = (name: string) =>
-    (tokenInputs.length > 0 || !!setup.ownApp) && (name === 'clientId' || name === 'clientSecret');
+    setup.auth?.kind === 'oauth2' &&
+    (tokenInputs.length > 0 || !!setup.ownApp) &&
+    (name === 'clientId' || name === 'clientSecret');
   const oauthPairRequired = (name: string) =>
     !!values[name === 'clientId' ? 'clientSecret' : 'clientId'] ||
     ((!setup.instanceApp || ownAppOpen) && !tokenInputs.some((token) => !!values[token]));
@@ -480,6 +486,11 @@ function SetupForm({
         (!typeform ||
           advanced ||
           !['form_id', 'email_field_ref', 'identity_field'].includes(input.name)),
+    )
+    .map((input) =>
+      setup.kind === 'discord' && ownAppOpen && ['guildId', 'token'].includes(input.name)
+        ? { ...input, required: true }
+        : input,
     )
     // Optional in the descriptor for all-form sources, which never reach here with it.
     .map((input) => (typeform && input.name === 'form_id' ? { ...input, required: true } : input))
@@ -511,7 +522,7 @@ function SetupForm({
             inputs.some(
               (input) =>
                 input.required &&
-                !stepInputs.has(input.name) &&
+                !instanceHiddenInput(input) &&
                 (values[input.name] === undefined || values[input.name] === ''),
             ))
         )
@@ -554,7 +565,8 @@ function SetupForm({
         if (
           setup.ownApp &&
           (instance || (setup.instanceApp && !ownAppOpen && savedApp.current !== 'own')) &&
-          stepInputs.has(input.name)
+          stepInputs.has(input.name) &&
+          instanceHiddenInput(input)
         )
           continue;
         if (setup.kind === 'circle' && !circleCourses && circleCourseFields.includes(input.name))
@@ -587,6 +599,10 @@ function SetupForm({
           place(config, input.name, parsed);
           filled.push([input.name, parsed]);
         }
+      }
+      if (setup.ownApp?.customerApp) {
+        config.app = instance ? 'instance' : 'customer';
+        filled.push(['app', config.app]);
       }
       if (setup.kind === 'circle' && !circleCourses) {
         if (sent.current.has('courseIds')) {
@@ -675,7 +691,8 @@ function SetupForm({
           ),
         ),
       );
-      if (setup.kind === 'meetup' && credentials.accessToken) setManualTokenSaved(true);
+      if (credentials.accessToken || credentials.token || credentials.apiKey)
+        setManualTokenSaved(true);
       for (const [name] of filled) sent.current.add(name);
       void Promise.all([
         client.invalidateQueries({ queryKey: ['connections'] }),
@@ -824,7 +841,7 @@ function SetupForm({
   const ownSteps = setup.ownApp && (
     <OwnAppSteps
       guide={setup.ownApp}
-      connected={!!authorized}
+      connected={!!id && (!oauth || !!authorized || manualTokenSaved)}
       renderInputs={(names) => (
         <>
           {names
@@ -833,12 +850,16 @@ function SetupForm({
             .map(renderInput)}
           <Control
             type="submit"
-            value="connect"
+            value={
+              !oauth || values.token || values.accessToken || values.apiKey ? 'verify' : 'connect'
+            }
             variant="solid"
             disabled={busy || savedApp.current === 'instance'}
             className="self-start"
           >
-            {busy ? 'Connecting…' : `Save and connect with ${setup.ownApp?.vendor}`}
+            {busy
+              ? 'Saving…'
+              : (setup.ownApp?.connectLabel ?? `Save and connect with ${setup.ownApp?.vendor}`)}
           </Control>
         </>
       )}
@@ -905,28 +926,31 @@ function SetupForm({
               </section>
             )}
             {setup.instanceApp ? (
-              <section className="rounded-panel border border-rule p-3">
-                <button
-                  type="button"
-                  aria-expanded={ownAppOpen}
-                  onClick={() => setOwnAppOpen(!ownAppOpen)}
-                  className="w-full text-left text-base"
-                >
-                  <span aria-hidden="true">{ownAppOpen ? '⌄' : '›'} </span>Use your own{' '}
-                  {setup.ownApp.vendor} app
-                  {setup.ownApp.instance?.disclosure && (
-                    <span className="ml-2 text-fine text-muted">
-                      {setup.ownApp.instance.disclosure}
-                    </span>
-                  )}
-                </button>
-                {ownAppOpen && <div className="mt-5">{ownSteps}</div>}
-              </section>
+              setup.ownApp.customerApp && (
+                <section className="rounded-panel border border-rule p-3">
+                  <button
+                    type="button"
+                    aria-expanded={ownAppOpen}
+                    onClick={() => setOwnAppOpen(!ownAppOpen)}
+                    className="w-full text-left text-base"
+                  >
+                    <span aria-hidden="true">{ownAppOpen ? '⌄' : '›'} </span>Use your own{' '}
+                    {setup.ownApp.vendor} app
+                    {setup.ownApp.instance?.disclosure && (
+                      <span className="ml-2 text-fine text-muted">
+                        {setup.ownApp.instance.disclosure}
+                      </span>
+                    )}
+                  </button>
+                  {ownAppOpen && <div className="mt-5">{ownSteps}</div>}
+                </section>
+              )
             ) : (
               <>
                 <p className="text-base text-muted">
-                  This server has no Datum {setup.ownApp.vendor} app. Create your own in{' '}
-                  {setup.ownApp.steps.length} steps, then connect.
+                  {setup.ownApp.mode === 'token'
+                    ? `Connect ${setup.ownApp.vendor} with a personal access token in ${setup.ownApp.steps.length} steps.`
+                    : `This server has no Datum ${setup.ownApp.vendor} app. Create your own in ${setup.ownApp.steps.length} steps, then connect.`}
                 </p>
                 {ownSteps}
               </>
@@ -1055,7 +1079,13 @@ function SetupForm({
             Optional Headless access (course results or chat access check)
           </label>
         )}
-        {inputs.filter((input) => !stepInputs.has(input.name)).map(renderInput)}
+        {inputs
+          .filter(
+            (input) =>
+              !stepInputs.has(input.name) ||
+              (setup.instanceApp && !ownAppOpen && !instanceHiddenInput(input)),
+          )
+          .map(renderInput)}
         {primaryInputs &&
           setup.inputs.some((input) => !input.required && !primaryInputs.includes(input.name)) && (
             <button

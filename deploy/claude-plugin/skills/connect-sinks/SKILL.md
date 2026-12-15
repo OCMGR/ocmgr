@@ -629,3 +629,18 @@ gateway using the same vaulted `piece:hubspot` connection: `ocmgr gateway create
 CRM --policy '{"fields":["email","first_name","last_name"]}' --json`. The
 connection needs `crm.objects.contacts.write`. Discover `create_contact` through
 the gateway or act; see `https://ocmgr.com/docs/agents/client-setup` for policy and ephemeral lifetime.
+
+## Relay the app setup guide
+
+Read `ownApp` from `describe_connector` or `ocmgr connection setup <kind> --json`.
+Relay each numbered step, its link, warning and every value exactly as returned.
+Keep redirect URI encoding intact; use the cell's own redirect, never the OAuth
+relay URL. Explain `empty` as “Leave empty” and `after_connect` as deferred; use
+`prepare_connection_webhook` after saving for an actual webhook URL. Never invent
+a connection ID or secret URL. Keep required and destination scope groups distinct.
+
+When `instanceApp` is true, lead with `ownApp.instance` permission and creation
+facts and the Datum connect action. Offer the own-app path only when
+`ownApp.customerApp` is true, saving `app: 'customer'` for that choice. A guide
+with `mode: 'token'` asks for a personal access token, not an OAuth app.
+`humanSteps` remains the complete prose fallback, including all copyable values.

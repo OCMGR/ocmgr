@@ -41131,6 +41131,20 @@
                           "type": "string",
                           "minLength": 1
                         },
+                        "customerApp": {
+                          "type": "boolean"
+                        },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "app",
+                            "token"
+                          ]
+                        },
+                        "connectLabel": {
+                          "type": "string",
+                          "minLength": 1
+                        },
                         "steps": {
                           "type": "array",
                           "items": {
@@ -41169,6 +41183,23 @@
                                         }
                                       ]
                                     },
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "url",
+                                        "scope",
+                                        "scopes",
+                                        "choice",
+                                        "text",
+                                        "empty",
+                                        "after_connect",
+                                        "events"
+                                      ]
+                                    },
+                                    "group": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
                                     "copy": {
                                       "type": "boolean"
                                     },
@@ -41181,8 +41212,7 @@
                                     }
                                   },
                                   "required": [
-                                    "label",
-                                    "value"
+                                    "label"
                                   ],
                                   "additionalProperties": false
                                 }
@@ -41218,6 +41248,9 @@
                                 "minItems": 1
                               },
                               "afterConnect": {
+                                "type": "boolean"
+                              },
+                              "optional": {
                                 "type": "boolean"
                               }
                             },
@@ -41262,6 +41295,23 @@
                                       }
                                     ]
                                   },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "url",
+                                      "scope",
+                                      "scopes",
+                                      "choice",
+                                      "text",
+                                      "empty",
+                                      "after_connect",
+                                      "events"
+                                    ]
+                                  },
+                                  "group": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
                                   "copy": {
                                     "type": "boolean"
                                   },
@@ -41274,8 +41324,7 @@
                                   }
                                 },
                                 "required": [
-                                  "label",
-                                  "value"
+                                  "label"
                                 ],
                                 "additionalProperties": false
                               }

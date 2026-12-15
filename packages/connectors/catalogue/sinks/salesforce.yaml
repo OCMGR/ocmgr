@@ -33,9 +33,7 @@ id: salesforce
 version: 1
 title: Salesforce contacts
 description: >-
-  Upserts community members as Salesforce Contacts through the external-id
-  endpoint, keyed on ocmgr_member_id__c. Blanks the mapped fields on erasure and
-  re-points the losing record on a merge.
+  Upserts community members as Salesforce Contacts through the external-id endpoint, keyed on ocmgr_member_id__c. Blanks the mapped fields on erasure and re-points the losing record on a merge.
 docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
@@ -61,10 +59,7 @@ sink:
   licence_override:
     licence: MIT
     reason: >-
-      Published bundles omit the licence field. Reviewed upstream Activepieces
-      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
-      packages/ee and server/api/src/app/ee.
-      https://github.com/activepieces/activepieces/blob/main/LICENSE
+      Published bundles omit the licence field. Reviewed upstream Activepieces LICENSE: packages/pieces are MIT; enterprise exclusions cover only packages/ee and server/api/src/app/ee. https://github.com/activepieces/activepieces/blob/main/LICENSE
 
   # OCMGR runs OAuth through its own client. REST describes and upserts need api;
   # refresh_token keeps unattended delivery working. The piece's broader full
@@ -88,53 +83,63 @@ sink:
     inputs: []
     humanSteps:
       - human_url: https://login.salesforce.com/lightning/setup/ManageExternalClientApplication/home
-        what_to_say: >-
-          In Setup → External Client App Manager, create a Local app and enable
-          OAuth. Paste Datum's callback URL exactly; select Manage user data via
-          APIs (api) and Perform requests at any time (refresh_token, offline_access).
-          Keep PKCE and client-secret requirements enabled. Save the consumer key
-          and secret in Datum, then authorize the connection. Use a Salesforce user
-          whose object permissions are limited to the records you intend to sync.
-          This is a production org; a sandbox authorises at
-          test.salesforce.com and is not supported by this mapping.
+        what_to_say: In Setup → External Client App Manager, create a Local app and enable OAuth. Paste Datum's callback URL exactly; select Manage user data via APIs (api) and Perform requests at any time (refresh_token, offline_access). Keep PKCE and client-secret requirements enabled. Save the consumer key and secret in Datum, then authorize the connection. Use a Salesforce user whose object permissions are limited to the records you intend to sync. This is a production org; a sandbox authorises at test.salesforce.com and is not supported by this mapping.
       - human_url: https://login.salesforce.com/lightning/setup/CustomFields/home
-        what_to_say: >-
-          On the Contact object, create a text custom field OCMGR_Member_Id__c
-          marked External ID and Unique. Also create OCMGR_Merged_Into__c as Text(80).
-          Merges keep the original external ID and set this marker to the survivor.
-          Create the remaining Contact fields listed at
-          https://ocmgr.com/docs/sinks/crm-and-warehouse#salesforce. Sink
-          verification lists any missing mapped fields.
+        what_to_say: On the Contact object, create a text custom field OCMGR_Member_Id__c marked External ID and Unique. Also create OCMGR_Merged_Into__c as Text(80). Merges keep the original external ID and set this marker to the survivor. Create the remaining Contact fields listed at https://ocmgr.com/docs/sinks/crm-and-warehouse#salesforce. Sink verification lists any missing mapped fields.
     verify:
-      description: >-
-        Read Salesforce API limits to check API access. This does not verify Contact or Account fields; verify each destination separately.
-        This is a sink-only connection: it has no backfill recipe and no trigger,
-        so there is nothing to read a page of.
+      description: "Read Salesforce API limits to check API access. This does not verify Contact or Account fields; verify each destination separately. This is a sink-only connection: it has no backfill recipe and no trigger, so there is nothing to read a page of."
+    ownApp:
+      vendor: Salesforce
+      steps:
+        - title: Create an External Client App
+          instruction: In Setup, open External Client App Manager. Create a Local app and enable OAuth. This mapping supports production organizations.
+          values:
+            - label: App type
+              kind: choice
+              value: External Client App (Local)
+            - label: Redirect URI
+              kind: url
+              value: <REDIRECT_URI>
+            - label: Scopes
+              kind: scopes
+              value: <SCOPES>
+            - label: PKCE
+              kind: choice
+              value: On (S256)
+            - label: Require client secret
+              kind: choice
+              value: On
+          link:
+            url: https://login.salesforce.com/lightning/setup/ManageExternalClientApplication/home
+            label: Open External Client App Manager
+        - title: Prepare destination fields
+          instruction: On the Contact object, create a text custom field OCMGR_Member_Id__c marked External ID and Unique. Also create OCMGR_Merged_Into__c as Text(80). Merges keep the original external ID and set this marker to the survivor. Create the remaining Contact fields listed at https://ocmgr.com/docs/sinks/crm-and-warehouse#salesforce. Sink verification lists any missing mapped fields.
+          values: []
+          link:
+            url: https://login.salesforce.com/lightning/setup/CustomFields/home
+            label: Open Contact fields
+        - title: Paste the app keys and connect
+          instruction: Copy the keys from Salesforce. Datum keeps them encrypted.
+          values: []
+          inputs:
+            - clientId
+            - clientSecret
 
   key_property_hint: >-
-    In Salesforce Setup → Object Manager → Contact → Fields & Relationships,
-    create OCMGR_Member_Id__c (ocmgr_member_id__c) as Text(80), Unique and External ID;
-    OCMGR_Merged_Into__c as Text(80); OCMGR_Handle__c, OCMGR_Company__c,
-    OCMGR_Profile_Url__c, OCMGR_Organisation__c and OCMGR_Organisation_Domain__c as
-    Text(255); OCMGR_Tags__c, OCMGR_Segments__c and OCMGR_Sources__c as Long Text Area;
-    OCMGR_First_Seen__c and OCMGR_Last_Seen__c as Date/Time; OCMGR_Activity_90d__c as
-    Number(18,0). Grant read access to FirstName. LastName, Email, Title, MailingCity and
-    MailingCountry must also be accessible. Keep custom fields optional and grant
-    the connecting user read/write field access. Datum cannot create Salesforce
-    fields. Verify again after setup; https://ocmgr.com/docs/sinks/mappings lists the complete field table.
+    In Salesforce Setup → Object Manager → Contact → Fields & Relationships, create OCMGR_Member_Id__c (ocmgr_member_id__c) as Text(80), Unique and External ID; OCMGR_Merged_Into__c as Text(80); OCMGR_Handle__c, OCMGR_Company__c, OCMGR_Profile_Url__c, OCMGR_Organisation__c and OCMGR_Organisation_Domain__c as Text(255); OCMGR_Tags__c, OCMGR_Segments__c and OCMGR_Sources__c as Long Text Area; OCMGR_First_Seen__c and OCMGR_Last_Seen__c as Date/Time; OCMGR_Activity_90d__c as Number(18,0). Grant read access to FirstName. LastName, Email, Title, MailingCity and MailingCountry must also be accessible. Keep custom fields optional and grant the connecting user read/write field access. Datum cannot create Salesforce fields. Verify again after setup; https://ocmgr.com/docs/sinks/mappings lists the complete field table.
 
   key_property_check:
     action: custom_api_call
     method: GET
     path: /services/data/v59.0/sobjects/Contact/describe
-    ok_status: [200]
+    ok_status: [ 200 ]
 
   properties_check:
     action:
       action: custom_api_call
       method: GET
       path: /services/data/v59.0/sobjects/Contact/describe
-      ok_status: [200]
+      ok_status: [ 200 ]
     records: /body/fields
 
   actions:
@@ -144,7 +149,7 @@ sink:
       action: custom_api_call
       method: PATCH
       path: /services/data/v59.0/sobjects/Contact/{key_property}/{key}
-      ok_status: [200, 201, 204]
+      ok_status: [ 200, 201, 204 ]
       far_id: /body/id
       body: '{fields}'
 
@@ -157,7 +162,7 @@ sink:
       action: custom_api_call
       method: PATCH
       path: /services/data/v59.0/sobjects/Contact/{key_property}/{key}
-      ok_status: [200, 201, 204]
+      ok_status: [ 200, 201, 204 ]
       far_id: /body/id
       body: '{fields}'
 
@@ -166,7 +171,7 @@ sink:
       action: custom_api_call
       method: PATCH
       path: /services/data/v59.0/sobjects/Contact/{key_property}/{key}
-      ok_status: [200, 201, 204]
+      ok_status: [ 200, 201, 204 ]
       far_id: /body/id
       body:
         OCMGR_Member_Id__c: '{key}'
@@ -181,9 +186,7 @@ fields:
     to: LastName
     redact_value: Redacted
     note: >-
-      Sent whole unless the Contact already has a FirstName. No `default`: a placeholder
-      here would be PATCHed over a real surname on any Contact an admin had
-      already linked by hand.
+      Sent whole unless the Contact already has a FirstName. No `default`: a placeholder here would be PATCHed over a real surname on any Contact an admin had already linked by hand.
   - from: /handle
     to: OCMGR_Handle__c
     redact_value: null
@@ -257,9 +260,9 @@ samples:
       primary_email: ada@acme.io
       email_verified: true
       profile_url: https://github.com/ada
-      tags: [champion, speaker]
-      segments: [Champions]
-      sources: [github, slack]
+      tags: [ champion, speaker ]
+      segments: [ Champions ]
+      sources: [ github, slack ]
       first_seen: '2025-02-01T09:00:00.000Z'
       last_seen: '2026-09-01T09:00:00.000Z'
       activity_90d: 42
@@ -302,8 +305,8 @@ samples:
       primary_email: ada@acme.io
       email_verified: true
       profile_url: https://github.com/ada
-      tags: [champion, speaker]
-      segments: [Champions]
+      tags: [ champion, speaker ]
+      segments: [ Champions ]
     expect:
       properties:
         OCMGR_Merged_Into__c: ''
@@ -314,7 +317,7 @@ samples:
         OCMGR_Company__c: Acme
         OCMGR_Tags__c: champion;speaker
         OCMGR_Segments__c: Champions
-      absent: [Email, OCMGR_Profile_Url__c, MailingCity, MailingCountry]
+      absent: [ Email, OCMGR_Profile_Url__c, MailingCity, MailingCountry ]
 
   # `segment.member_entered`: the delivery a segment transition causes. The
   # subject is the member as they are now, so the segment list is what travels —
@@ -325,9 +328,9 @@ samples:
     subject:
       member_id: 018f0000-0000-7000-8000-000000000011
       name: Grace Hopper
-      segments: [Champions, Speakers]
+      segments: [ Champions, Speakers ]
       tags: []
-      sources: [discourse]
+      sources: [ discourse ]
     expect:
       properties:
         OCMGR_Merged_Into__c: ''
@@ -349,7 +352,7 @@ samples:
     subject:
       member_id: 018f0000-0000-7000-8000-000000000012
       handle: nemo
-      sources: [github]
+      sources: [ github ]
     expect:
       properties:
         OCMGR_Merged_Into__c: ''
@@ -358,7 +361,7 @@ samples:
         OCMGR_Sources__c: github
         OCMGR_Tags__c: ''
         OCMGR_Segments__c: ''
-      absent: [LastName]
+      absent: [ LastName ]
 
   # `member.redacted`: the subject an erasure renders is ids and nothing else,
   # so every field with something to say has nothing, and the two that are
@@ -400,8 +403,8 @@ samples:
       member_id: 018f0000-0000-7000-8000-000000000011
       name: Ada Lovelace
       handle: ada
-      tags: [champion]
-      segments: [Champions]
+      tags: [ champion ]
+      segments: [ Champions ]
     expect:
       properties: {}
       absent:

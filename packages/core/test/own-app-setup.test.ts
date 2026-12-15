@@ -16,6 +16,7 @@ const setup = ConnectorSetup.parse({
   humanSteps: [{ human_url: 'https://old.test', what_to_say: 'Old prose' }],
   ownApp: {
     vendor: 'Example',
+    customerApp: true,
     steps: [
       {
         title: 'Create the app',
@@ -85,8 +86,8 @@ describe('structured own-app setup', () => {
       instanceApp: true,
     });
     expect(result.instanceApp).toBe(true);
-    expect(result.humanSteps).toHaveLength(1);
-    expect(result.humanSteps[0]?.what_to_say).toContain('Datum uses its own Google app');
+    expect(result.humanSteps).toHaveLength(2);
+    expect(result.humanSteps.at(-1)?.what_to_say).toContain('Datum uses its own Google app');
     expect(result.ownApp?.steps[0]?.values[0]?.value).toBe(
       'https://cell.test/connect/piece%3Agoogle-sheets/callback',
     );
@@ -138,4 +139,37 @@ describe('structured own-app setup', () => {
       expect(OwnAppGuide.safeParse(candidate).success).toBe(false);
     expect(ConnectorSetup.safeParse({ ...setup, unexpected: true }).success).toBe(false);
   });
+});
+
+it('renders the spec redirect placeholder, typed empty/deferred values and default copy behavior', () => {
+  const result = renderSetup(
+    {
+      ...setup,
+      ownApp: {
+        vendor: 'Example',
+        steps: [
+          {
+            title: 'Configure',
+            instruction: 'Use these values.',
+            values: [
+              { label: 'Redirect', kind: 'url', value: '<REDIRECT_URI>' },
+              { label: 'Scope', kind: 'scope', value: '<SCOPES>' },
+              { label: 'Events', kind: 'events', value: ['created', 'updated'] },
+              { label: 'Origins', kind: 'empty' },
+              { label: 'Webhook', kind: 'after_connect', note: 'Prepare after saving.' },
+            ],
+          },
+        ],
+      },
+    },
+    'https://cell.test/',
+    'piece:zoom',
+  );
+  expect(result.humanSteps).toHaveLength(1);
+  expect(result.ownApp?.steps[0]?.values.slice(0, 3).every((row) => row.copy)).toBe(true);
+  expect(result.humanSteps[0]?.what_to_say).toContain(
+    'https://cell.test/connect/piece:zoom/callback',
+  );
+  expect(result.humanSteps[0]?.what_to_say).toContain('Origins: Leave empty');
+  expect(result.humanSteps[0]?.what_to_say).toContain('Prepare after saving.');
 });

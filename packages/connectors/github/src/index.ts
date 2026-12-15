@@ -135,6 +135,53 @@ export type GitHubConnector = Connector<GitHubConfig, GitHubCursor, GitHubDiscov
 };
 
 export const setup: ConnectorSetup = {
+  ownApp: {
+    vendor: 'GitHub',
+    customerApp: true,
+    instance: {
+      description: 'Install Datum’s GitHub App in your organization.',
+      values: [
+        {
+          label: 'Permission',
+          kind: 'text',
+          value:
+            'Read the organization and selected repositories; approve the permissions shown by GitHub.',
+        },
+      ],
+      note: 'No app registration needed.',
+    },
+    steps: [
+      {
+        title: 'Create and install the generated app',
+        instruction:
+          'Enter your organization and press Connect. Datum generates the app manifest, then GitHub asks an organization owner to create and install it. Datum stores the returned credentials in the vault.',
+        values: [],
+        inputs: ['org'],
+      },
+      {
+        title: 'Or use a personal access token',
+        instruction:
+          'A classic token is an alternative to the app. Add repo only for private repositories you want included; enter the token in Advanced settings.',
+        values: [
+          {
+            label: 'Token scopes',
+            kind: 'scopes',
+            value: ['read:org', 'read:user', 'user:email', 'public_repo'],
+          },
+          {
+            label: 'Private repositories',
+            kind: 'scope',
+            value: 'repo',
+          },
+        ],
+        optional: true,
+        link: {
+          url: 'https://github.com/settings/tokens/new?scopes=read:org,read:user,user:email,public_repo&description=ocmgr',
+          label: 'Open GitHub tokens',
+        },
+      },
+    ],
+  },
   inputs: [
     ...['app_id', 'client_id', 'client_secret', 'webhook_secret', 'pem'].map((name) => ({
       name,

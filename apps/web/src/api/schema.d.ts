@@ -20326,12 +20326,27 @@ export interface operations {
             }[];
             ownApp?: {
               vendor: string;
+              customerApp?: boolean;
+              /** @enum {string} */
+              mode?: 'app' | 'token';
+              connectLabel?: string;
               steps: {
                 title: string;
                 instruction: string;
                 values: {
                   label: string;
-                  value: string | string[];
+                  value?: string | string[];
+                  /** @enum {string} */
+                  kind?:
+                    | 'url'
+                    | 'scope'
+                    | 'scopes'
+                    | 'choice'
+                    | 'text'
+                    | 'empty'
+                    | 'after_connect'
+                    | 'events';
+                  group?: string;
                   copy?: boolean;
                   mono?: boolean;
                   note?: string;
@@ -20343,12 +20358,24 @@ export interface operations {
                 };
                 inputs?: string[];
                 afterConnect?: boolean;
+                optional?: boolean;
               }[];
               instance?: {
                 description: string;
                 values: {
                   label: string;
-                  value: string | string[];
+                  value?: string | string[];
+                  /** @enum {string} */
+                  kind?:
+                    | 'url'
+                    | 'scope'
+                    | 'scopes'
+                    | 'choice'
+                    | 'text'
+                    | 'empty'
+                    | 'after_connect'
+                    | 'events';
+                  group?: string;
                   copy?: boolean;
                   mono?: boolean;
                   note?: string;

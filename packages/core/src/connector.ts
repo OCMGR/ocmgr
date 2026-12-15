@@ -103,13 +103,22 @@ export type OAuth2Auth = z.infer<typeof OAuth2Auth>;
 /** Values belong to the console step that uses them. Arrays render as event/permission chips. */
 export const OwnAppValue = z.strictObject({
   label: z.string().min(1),
-  value: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
+  value: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
+  kind: z
+    .enum(['url', 'scope', 'scopes', 'choice', 'text', 'empty', 'after_connect', 'events'])
+    .optional(),
+  group: z.string().min(1).optional(),
   copy: z.boolean().optional(),
   mono: z.boolean().optional(),
   note: z.string().min(1).optional(),
 });
 export const OwnAppGuide = z.strictObject({
   vendor: z.string().min(1),
+  /** Customer apps are supported even when this server offers an instance app. */
+  customerApp: z.boolean().optional(),
+  /** Token guides share the layout without asking the owner to register an app. */
+  mode: z.enum(['app', 'token']).optional(),
+  connectLabel: z.string().min(1).optional(),
   steps: z
     .array(
       z.strictObject({
@@ -121,6 +130,7 @@ export const OwnAppGuide = z.strictObject({
         /** Names in setup.inputs, including the client pair added by renderSetup. */
         inputs: z.array(z.string().min(1)).min(1).optional(),
         afterConnect: z.boolean().optional(),
+        optional: z.boolean().optional(),
       }),
     )
     .min(1),
@@ -174,6 +184,7 @@ export function renderSetup(
       .replaceAll('<PUBLIC_URL>', publicUrl.replace(/\/$/, ''))
       .replaceAll('<ocmgr>', publicUrl.replace(/\/$/, ''))
       .replaceAll('<CALLBACK_URL>', redirect)
+      .replaceAll('<REDIRECT_URI>', redirect)
       .replaceAll('<SCOPES>', setup.auth?.kind === 'oauth2' ? setup.auth.scopes.join(' ') : '')
       .replaceAll(
         '<OPTIONAL_SCOPES>',
@@ -184,7 +195,10 @@ export function renderSetup(
   const renderValue = (row: z.infer<typeof OwnAppValue>) => ({
     ...row,
     label: render(row.label),
-    value: Array.isArray(row.value) ? row.value.map(render) : render(row.value),
+    ...(row.value !== undefined
+      ? { value: Array.isArray(row.value) ? row.value.map(render) : render(row.value) }
+      : {}),
+    copy: row.copy ?? ['url', 'scope', 'scopes', 'events'].includes(row.kind ?? ''),
     ...(row.note ? { note: render(row.note) } : {}),
   });
   const ownApp = setup.ownApp
@@ -226,11 +240,11 @@ export function renderSetup(
             `${index + 1}. ${step.title}${step.afterConnect ? ' (after you connect)' : ''}. ${step.instruction}`,
             ...step.values.map(
               (row) =>
-                `${row.label}: ${Array.isArray(row.value) ? row.value.join(', ') : row.value}${row.note ? `. ${row.note}` : ''}`,
+                `${row.group ?? row.label}: ${row.kind === 'empty' ? 'Leave empty' : Array.isArray(row.value) ? row.value.join(', ') : (row.value ?? 'Shown after you connect')}${row.note ? `. ${row.note}` : ''}`,
             ),
             step.warning,
             step.inputs?.length
-              ? `Enter ${step.inputs.map((name) => setup.inputs.find((input) => input.name === name)?.label ?? (name === 'clientId' ? 'OAuth client ID' : name === 'clientSecret' ? 'OAuth client secret' : name)).join(' and ')}, then save and connect with ${ownApp.vendor}.`
+              ? `Enter ${step.inputs.map((name) => setup.inputs.find((input) => input.name === name)?.label ?? (name === 'clientId' ? 'OAuth client ID' : name === 'clientSecret' ? 'OAuth client secret' : name)).join(' and ')}, then ${ownApp.connectLabel ?? `save and connect with ${ownApp.vendor}`}.`
               : undefined,
           ]
             .filter(Boolean)
@@ -241,11 +255,31 @@ export function renderSetup(
           what_to_say: render(step.what_to_say),
         })),
   };
+  if (options.instanceApp && ownApp?.instance) {
+    const facts = ownApp.instance;
+    setup.humanSteps = [
+      {
+        human_url: publicUrl,
+        what_to_say: [
+          facts.description,
+          ...facts.values.map(
+            (row) =>
+              `${row.label}: ${Array.isArray(row.value) ? row.value.join(', ') : (row.value ?? '')}`,
+          ),
+          facts.note,
+        ].join(' '),
+      },
+      ...setup.humanSteps,
+    ];
+  }
   if (kind === 'discord' && options.instanceApp)
     return ConnectorSetup.parse({
       ...setup,
-      inputs: setup.inputs.filter((input) => !['guildId', 'token'].includes(input.name)),
+      inputs: setup.inputs.map((input) =>
+        ['guildId', 'token'].includes(input.name) ? { ...input, required: false } : input,
+      ),
       humanSteps: [
+        ...setup.humanSteps,
         {
           human_url: new URL(connectorCallbackPath(kind), publicUrl).toString(),
           what_to_say:
@@ -259,7 +293,7 @@ export function renderSetup(
       ...setup,
       inputs: [
         ...setup.inputs.filter((input) => !['clientId', 'clientSecret'].includes(input.name)),
-        ...(ownApp
+        ...(ownApp?.customerApp
           ? [
               { name: 'clientId', label: 'OAuth client ID', kind: 'secret', required: false },
               {
@@ -272,6 +306,7 @@ export function renderSetup(
           : []),
       ],
       humanSteps: [
+        ...setup.humanSteps,
         {
           human_url: redirect,
           what_to_say:
@@ -351,7 +386,13 @@ export function renderSetup(
         ...pair('OAuth client ID'),
       },
     ],
-    humanSteps: ownApp
+    humanSteps: ownApp?.steps.some((step) =>
+      step.values.some((row) =>
+        Array.isArray(row.value)
+          ? row.value.some((value) => value.includes(redirect))
+          : row.value?.includes(redirect),
+      ),
+    )
       ? setup.humanSteps
       : [
           ...setup.humanSteps,
