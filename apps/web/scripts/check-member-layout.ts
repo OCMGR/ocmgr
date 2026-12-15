@@ -2,17 +2,33 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { preview } from 'vite';
-import { MEMBER, MEMBER_REVIEW, SEGMENTS, SETTINGS, STATS } from '../test/server.js';
+import { MEMBER, MEMBER_REVIEW, SETTINGS, STATS } from '../test/server.js';
 
+const enteredAt = '2026-11-10T12:00:00Z';
+// The longest allowed status label must leave room for the menu chevron.
+const statusLabel = 'W'.repeat(40);
+const candidate = { id: 'new', name: 'Candidate'.repeat(20), definition: {} };
+const filter = {
+  id: 'filter',
+  name: 'Filter'.repeat(20),
+  definition: {},
+  statuses: [{ key: 'contacted', label: statusLabel, tone: 'accent' }],
+};
 const segments = [
-  { ...MEMBER.segments[1], name: 'Activity sink test — Cedar only — 2026-11-10' },
-  { ...MEMBER.segments[0], name: 'Filter'.repeat(20) },
-  { id: 'both', name: 'Long'.repeat(25), kind: 'both', enteredAt: MEMBER.segments[0]?.enteredAt },
-  { id: 'short', name: 'Champions', kind: 'filter', enteredAt: MEMBER.segments[0]?.enteredAt },
+  {
+    id: 'manual',
+    kind: 'explicit',
+    name: 'Activity sink test — Cedar only — 2026-11-10',
+    enteredAt,
+  },
+  { id: filter.id, kind: 'filter', name: filter.name, status: 'contacted', enteredAt },
+  { id: 'both', kind: 'both', name: 'Long'.repeat(25), enteredAt },
+  { id: 'short', kind: 'filter', name: 'Champions', enteredAt },
 ];
 const records = [
   {
     sinkId: 'crm',
+    sentAt: enteredAt,
     sink: 'Synthetic Cedar — analytics — Nov 10',
     farId: '12345678-1234-1234-1234-123456789012',
   },
@@ -30,7 +46,7 @@ const responses: Record<string, unknown> = {
   '/v1/members/mem-1': { ...MEMBER, segments },
   '/v1/members/mem-1/review': MEMBER_REVIEW,
   '/v1/members/mem-1/explain': { links: [], identities: MEMBER.identities },
-  '/v1/segments': { segments: [...SEGMENTS, { id: 'new', name: 'Candidate'.repeat(20) }] },
+  '/v1/segments': { segments: [filter, candidate] },
   '/v1/sink-deliveries': { records, deliveries: [], total: 0 },
   '/v1/connections': { connections: [] },
   '/v1/reports': { reports: [] },
@@ -47,10 +63,12 @@ const responses: Record<string, unknown> = {
   '/v1/activity': { events: [], total: 0 },
 };
 const server = await preview({
-  build: { outDir: process.argv[2] ?? 'dist' },
+  root: `${import.meta.dirname}/..`,
   preview: { host: '127.0.0.1', port: 0, open: false },
 });
-const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL ?? 'chromium' });
+const browser = await chromium.launch(
+  process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {},
+);
 try {
   const page = await browser.newPage();
   await page.route(/\/(auth|v1)\//, (route) => {
@@ -61,8 +79,16 @@ try {
   const memberships = page.getByTestId('member-segments');
   const destinations = page.getByTestId('member-sinks');
   await destinations.waitFor();
-  await memberships.getByText('Contacted').waitFor();
+  for (const { sink, sentAt, farId } of records) {
+    const button = destinations.getByRole('button', { name: `In ${sink} as ${farId}` });
+    const title = (await button.getAttribute('title')) ?? '';
+    assert(title.includes(sink));
+    if (sentAt) assert.match(title, /last written/i);
+  }
+  const status = memberships.getByRole('button', { name: statusLabel });
+  await status.waitFor();
   await page.evaluate(() => document.fonts.ready);
+  assert.equal(await memberships.getByRole('button', { name: /^Remove from segment/ }).count(), 2);
 
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -79,8 +105,11 @@ try {
       segments.map(() => 1),
       `Entry dates at ${width}px must stay on one line`,
     );
+    await status.click();
+    await page.getByRole('menuitemradio', { name: statusLabel }).waitFor();
+    await page.keyboard.press('Escape');
     await memberships.getByRole('button', { name: '+ segment', exact: true }).click();
-    await memberships.getByRole('combobox').waitFor();
+    await memberships.getByRole('option', { name: candidate.name }).waitFor({ state: 'attached' });
     for (const panel of [memberships, destinations]) {
       const bounds = await panel.evaluate((el) => ({
         name: el.dataset.testid,

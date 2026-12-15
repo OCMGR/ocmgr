@@ -36,13 +36,11 @@ export function MemberSinks({ memberId }: { memberId: string }) {
           onClick={() => void navigate({ to: '/settings', search: { section: 'destinations' } })}
           title={
             row.sentAt === undefined
-              ? 'Written to this sink — open it in Settings'
-              : `Last written ${dayMonthYear(row.sentAt)} — open this sink in Settings`
+              ? `${row.sink} — open in Settings`
+              : `${row.sink} — last written ${dayMonthYear(row.sentAt)} — open in Settings`
           }
         >
-          <span className="truncate" title={row.sink}>
-            In {row.sink} as
-          </span>
+          <span className="truncate">In {row.sink} as</span>
           <span className="wrap-anywhere text-muted">{row.farId}</span>
         </SourceChip>
       ))}

@@ -65,7 +65,12 @@ export function MemberSegments({ memberId, value }: { memberId: string; value: u
           segment.status === undefined ? (
             <span className="text-badge text-muted">Status</span>
           ) : (
-            <StatusChip status={segment.status} vocabulary={vocabulary} />
+            <span
+              className="flex min-w-0 max-w-28"
+              title={vocabulary.find((v) => v.key === segment.status)?.label ?? segment.status}
+            >
+              <StatusChip status={segment.status} vocabulary={vocabulary} />
+            </span>
           )
         }
         align="left"
