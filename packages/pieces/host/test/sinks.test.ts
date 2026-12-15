@@ -1133,7 +1133,7 @@ describe('what each action shape sends', () => {
         expect(props.table_column_values).toEqual({ '"MEMBER_ID"': 'm1', '"NAME"': 'Ada' });
       } else if (sink.id === 's3') {
         expect(props.fileName).toBe('ocmgr/sink=sink-1/dt=2026-09-14/delivery-1.jsonl.gz');
-        expect(props.acl).toBe('private');
+        expect(props).not.toHaveProperty('acl');
         const decoded = gunzipSync(
           Buffer.from((props.file as { ocmgr_base64: string }).ocmgr_base64, 'base64'),
         ).toString();

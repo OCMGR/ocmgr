@@ -116,7 +116,7 @@ These connections store credentials for [sinks](https://ocmgr.com/docs/sinks/map
 | `piece:salesforce` | `@activepieces/piece-salesforce@0.7.8` | Contacts, upserted by external id | customer connected app (production orgs) | `instance` |
 | `piece:snowflake` | `@activepieces/piece-snowflake@0.3.5` | one row per member, `MERGE INTO` | service user and password | `instance` |
 | `piece:postgres` | `@activepieces/piece-postgres@0.3.1` | one row per member, `INSERT … ON CONFLICT` | role and password, TLS always on | `instance` |
-| `piece:s3` | `@activepieces/piece-amazon-s3@0.7.0` | gzipped JSONL, one object per day | AWS access key, `GetObject` **and** `PutObject` | `instance` |
+| `piece:s3` | `@activepieces/piece-amazon-s3@0.7.0` | gzipped JSONL, one object per delivery, grouped by sink and day | AWS access key with `s3:PutObject` on a dedicated private prefix, including overwrites | `instance` |
 | `piece:google-sheets` | `@activepieces/piece-google-sheets@0.17.0` | one row per member and per organisation in named tabs, found by our id in column A | customer OAuth app, `spreadsheets` scope | `instance` |
 
 HubSpot is in both tables as one kind: `piece:hubspot` reads contacts and the

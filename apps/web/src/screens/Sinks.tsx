@@ -483,7 +483,7 @@ const MAPPINGS: Record<
   },
   s3: {
     label: 'S3',
-    what: 'JSONL, one file a day, appended with a version',
+    what: 'one gzipped JSONL object per delivery, grouped by day',
     subject: 'member',
     family: 'warehouse',
   },
@@ -519,7 +519,7 @@ const MAPPINGS: Record<
   },
   's3-organisations': {
     label: 'S3 organizations',
-    what: 'JSONL, one line per organization, with a version',
+    what: 'one gzipped JSONL object per organization update',
     subject: 'organisation',
     family: 'warehouse',
   },
@@ -1849,8 +1849,7 @@ export function SinkForm({
     (c) => (c.connector ?? '') === piece || (sink !== undefined && c.id === sink.connectionId),
   );
   const noConnection = sink === undefined && usable.length === 0 && !connections.isPending;
-  // Postgres and S3 cannot run under a hosted instance's network policy:
-  // say so here rather than only on the connect form.
+  // Show any network policy restriction here as well as on the connect form.
   const vendor = useConnector(sink === undefined ? piece : '');
   const unavailable = vendor.data?.availability?.available === false;
   const busy = create.isPending || update.isPending || regionWrite.isPending;

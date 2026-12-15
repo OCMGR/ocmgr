@@ -14,9 +14,8 @@
 # `createRequire(import.meta.url)` where there is no `import.meta` — so the
 # refusal bought a piece that cannot be described at all. openpgp is LGPL-3.0,
 # outside the allow-list and therefore named in `licence_override.dependencies`
-# below with its real identifier. The action is `upload-file`, props `file`,
-# `fileName`, `acl` and `type`; the bucket comes from the connection's own auth.
-# Read out of the bundle.
+# below with its real identifier. The host implements the pinned upload-file
+# action through policyFetch. The bundled SDK cannot enforce private egress.
 #
 # One object per delivery under a sink/day prefix. S3 has no atomic
 # append; rewriting a shared daily object loses concurrent member deliveries.
@@ -114,7 +113,7 @@ sink:
       - name: bucket
         kind: string
         required: true
-        label: Bucket the day's object is written to
+        label: Bucket name
       - name: region
         kind: string
         required: false
@@ -122,15 +121,15 @@ sink:
     humanSteps:
       - human_url: https://console.aws.amazon.com/iam/home#/policies
         what_to_say: >-
-          Grant s3:PutObject on a dedicated prefix, including existing keys.
-          The bucket and prefix are fixed after an attempted write so that
+          Grant s3:PutObject on a dedicated private prefix, including existing keys.
+          Allow writes without an ACL header. Use the bucket's AWS region.
+          The bucket, prefix and AWS partition are fixed after an attempted write so that
           erasure can overwrite earlier objects. Use a new connection to move.
           Configure noncurrent version expiration separately for versioned buckets.
     verify:
       description: >-
-        Run the pinned piece in isolation and check the credentials are accepted.
-        This is a sink-only connection: it has no backfill recipe and no trigger,
-        so there is nothing to read a page of.
+        Check the access key with AWS STS without writing an object. Send a
+        test delivery after setup to confirm write access to the prefix.
 
   key_property_hint: >-
     Set mark_merges to true to flag retired IDs and blank their profile fields.
@@ -142,7 +141,7 @@ sink:
   actions:
     # `path` is not an HTTP path — this piece has no HTTP surface. See the
     # header. `line` is the mapped record; the adapter writes one gzipped JSON
-    # line per durable delivery object and fixes private ACL and gzip type.
+    # line per durable delivery object and leaves access control to the bucket.
     upsert:
       action: upload-file
       path: /

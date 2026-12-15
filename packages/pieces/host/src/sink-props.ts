@@ -1,5 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { PieceCredentialError } from '@ocmgr/core';
+import { s3Destination, s3Prefix } from './s3.js';
 import { snowflakeRequestId } from './snowflake.js';
 
 export interface SinkDeliveryMetadata {
@@ -34,6 +35,16 @@ export function validateWarehouseSinkConfig(
   subjects?: readonly WarehouseSinkSubject[],
   options: { provisionable?: boolean } = {},
 ): void {
+  // Stored connections can predate setup validation. The renderer alone
+  // needs only the prefix, but verification and claims need the whole target.
+  if (
+    piece === '@activepieces/piece-amazon-s3' &&
+    connectionId !== undefined &&
+    !s3Destination.safeParse(config).success
+  )
+    throw new PieceCredentialError(
+      'Check the S3 bucket name, AWS region and object prefix before sending.',
+    );
   if (
     piece === '@activepieces/piece-snowflake' &&
     (typeof config.database !== 'string' || !config.database.trim())
@@ -264,13 +275,7 @@ export function warehouseSinkProps(
   }
   if (piece === '@activepieces/piece-amazon-s3') {
     if (!delivery) throw new Error('An S3 sink write requires a durable delivery id');
-    const prefix = String(config.prefix ?? 'ocmgr');
-    if (
-      !/^[A-Za-z0-9][A-Za-z0-9_/-]*$/.test(prefix) ||
-      prefix.includes('//') ||
-      prefix.endsWith('/')
-    )
-      throw new Error('Invalid S3 sink prefix');
+    const prefix = s3Prefix(config.prefix);
     const row = {
       ...(props.line as Record<string, unknown>),
       delivery_sequence: delivery.sequence,
@@ -278,7 +283,6 @@ export function warehouseSinkProps(
     return {
       file: { ocmgr_base64: gzipSync(`${JSON.stringify(row)}\n`).toString('base64') },
       fileName: `${prefix}/sink=${delivery.sinkId}/dt=${delivery.createdAt.slice(0, 10)}/${delivery.id}.jsonl.gz`,
-      acl: 'private',
       type: 'application/gzip',
     };
   }

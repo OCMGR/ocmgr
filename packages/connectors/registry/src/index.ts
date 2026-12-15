@@ -150,7 +150,7 @@ function registerPiece(mapping: ReturnType<typeof allPieceMappings>[number]): Re
         idScope: 'instance',
         name: 'S3',
         category: 'crm-warehouse',
-        description: 'Writes member records as objects.',
+        description: 'Exports members, organizations and activities as gzipped JSONL objects.',
         credential: 'key ID',
         direction: 'sink',
       });
