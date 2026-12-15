@@ -1,4 +1,4 @@
-import { ConnectorSetupError } from '@ocmgr/core';
+import { accountLookupFailure, ConnectorSetupError } from '@ocmgr/core';
 import { policyFetch, readJsonBounded } from '@ocmgr/egress';
 import { z } from 'zod';
 import { CircleConfig } from './config.js';
@@ -16,24 +16,32 @@ export async function resolveCircleSetup(
   // Validate every other setting before spending a provider request; the real
   // community ID below replaces this placeholder before the connection saves.
   CircleConfig.parse({ ...config, communityId: '1' });
-  if (!credentials.token) throw new ConnectorSetupError('Add your Circle Admin API v2 token.');
+  if (!credentials.token) throw new ConnectorSetupError(accountLookupFailure('circle', 'missing'));
+  let response: Response;
   try {
-    const response = await fetch('https://app.circle.so/api/admin/v2/community', {
+    response = await fetch('https://app.circle.so/api/admin/v2/community', {
       headers: { Authorization: `Token ${credentials.token}`, Accept: 'application/json' },
       redirect: 'error',
       signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('Community lookup failed');
-    }
+  } catch (error) {
+    throw new ConnectorSetupError(
+      accountLookupFailure(
+        'circle',
+        error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network',
+      ),
+    );
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new ConnectorSetupError(accountLookupFailure('circle', response.status));
+  }
+  try {
     const community = Community.parse(
       await readJsonBounded(response, { maxBytes: 256 * 1024, timeoutMs: 15000 }),
     );
     return { ...config, communityId: String(community.id) };
   } catch {
-    throw new ConnectorSetupError(
-      'Could not find your Circle community. Check the Admin API v2 token and plan access, then retry. You can also enter the Community ID in advanced settings.',
-    );
+    throw new ConnectorSetupError(accountLookupFailure('circle', 'response'));
   }
 }

@@ -1,4 +1,5 @@
 import type { Connector, ConnectorContext, ConnectorSetup, IdentityFragment } from '@ocmgr/core';
+import { verificationFailure } from '@ocmgr/core';
 import { z } from 'zod';
 import { ApiClient, type ClientOptions } from './client.js';
 import { StackoverflowConfig, StackoverflowCursor, StackoverflowPollState } from './config.js';
@@ -298,7 +299,7 @@ export function createStackoverflowConnector(
       } catch (error) {
         return {
           ok: false,
-          message: error instanceof Error ? error.message : 'Stack Overflow verification failed.',
+          message: verificationFailure('stackoverflow', error),
           details: {
             hint: 'Check tags and STACKEXCHANGE_KEY; see connection setup stackoverflow.',
           },

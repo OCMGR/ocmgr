@@ -1,4 +1,4 @@
-import { flarumSetupMessage } from '@ocmgr/core';
+import { sourceSaveGuidance } from '@ocmgr/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from '@tanstack/react-router';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -637,8 +637,8 @@ function SetupForm({
       const writeFailure = (err: unknown): never => {
         // The save can fail during token discovery, before verification runs.
         // Never display the response, hint or details of a credential-bearing write.
-        if (setup.kind === 'flarum' && err instanceof ApiError && err.code === 'USAGE') {
-          const message = flarumSetupMessage(err.message);
+        if (err instanceof ApiError && err.code === 'USAGE') {
+          const message = sourceSaveGuidance(setup.kind, err.message);
           if (message) throw new Error(message);
         }
         if (Object.keys(credentials).length)

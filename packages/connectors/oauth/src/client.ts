@@ -1,5 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { connectorCallbackPath, type OAuth2Auth, SalesforceInstanceUrl } from '@ocmgr/core';
+import {
+  connectorCallbackPath,
+  OAUTH_FAILURES,
+  type OAuth2Auth,
+  SalesforceInstanceUrl,
+} from '@ocmgr/core';
 import { policyFetch, readJsonBounded } from '@ocmgr/egress';
 import { z } from 'zod';
 import { ZOOM_OAUTH_HINTS, type ZoomOAuthHint, zoomOAuthHint } from './zoom-errors.js';
@@ -10,19 +15,7 @@ export class OAuthClientError extends Error {
     readonly reason: 'invalid_grant' | 'provider' | 'config' | 'refresh_required' | 'busy',
     readonly zoomHint?: ZoomOAuthHint,
   ) {
-    super(
-      zoomHint
-        ? ZOOM_OAUTH_HINTS[zoomHint]
-        : reason === 'busy'
-          ? 'This connection could not refresh its token yet: another refresh is running or this process is at its limit. Nothing was sent to the provider; retry shortly.'
-          : reason === 'refresh_required'
-            ? 'The OAuth token needs a refresh. Run connection verify without --dry-run, or reconnect from Settings → Sources, then retry the dry run.'
-            : reason === 'invalid_grant'
-              ? 'Reconnect from Settings → Sources.'
-              : reason === 'config'
-                ? 'OAuth app credentials or endpoint configuration are missing or invalid.'
-                : 'The OAuth provider could not complete the request; retry or reconnect from Settings → Sources.',
-    );
+    super(zoomHint ? ZOOM_OAUTH_HINTS[zoomHint] : OAUTH_FAILURES[reason]);
     this.name = 'OAuthClientError';
     if (reason === 'busy') this.retryAfterSeconds = 30 + Math.floor(Math.random() * 31);
   }

@@ -557,6 +557,30 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
     expect(row?.auth.configured).toBe(true);
     expect(row?.missing).toEqual([]);
   });
+  it.each([
+    [403, 'denied access'],
+    [429, 'limiting requests'],
+    [503, 'unavailable'],
+  ] as const)('persists only safe guidance after a thrown HTTP %i', async (status, expected) => {
+    const id = await run((tx) => seedConnection(tx));
+    check.mockRejectedValueOnce(
+      Object.assign(new Error('Authorization: fixture-secret-value?signature=private-echo'), {
+        status,
+        body: 'private-echo',
+      }),
+    );
+    const result = await verifyConnection(run, id, runtime);
+    expect(result).toMatchObject({
+      ok: false,
+      message: expect.stringContaining(expected),
+      details: {},
+    });
+    const [row] = await run((tx) =>
+      tx.select().from(schema.connections).where(eq(schema.connections.id, id)),
+    );
+    expect(row?.lastVerifyDetail).toEqual(result);
+    expect(JSON.stringify(result)).not.toMatch(/private-echo|fixture-secret-value/);
+  });
   it('records failure without persisting a thrown request or its secrets', async () => {
     const id = await run((tx) => seedConnection(tx));
     check.mockRejectedValue(new Error('Authorization: fixture-secret-value'));

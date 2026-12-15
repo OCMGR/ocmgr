@@ -8,11 +8,13 @@ import {
   type Connector,
   type ConnectorContext,
   ConnectorRateLimitError,
+  ConnectorRequestError,
   gainsightWebhookReferences,
   gainsightContentHidden as hidden,
   type IdentityFragment,
   ssoReference,
   stripTrailingCharacters,
+  verificationFailure,
   type WebhookRequest,
 } from '@ocmgr/core';
 import { policyFetch, ResponseBodyLimitError, readTextBounded } from '@ocmgr/egress';
@@ -303,7 +305,8 @@ function topicActivity(ctx: Ctx, topic: z.infer<typeof Topic>, kind: Kind): Acti
 
 // Bound provider payloads even when Content-Length is absent or misleading.
 async function readJson(response: Response): Promise<unknown> {
-  if (!response.body) throw new Error('Gainsight CC returned invalid JSON');
+  if (!response.body)
+    throw new ConnectorRequestError('response', 'Gainsight CC returned invalid JSON');
   let text: string;
   try {
     text = await readTextBounded(response, { maxBytes: 8 * 1024 * 1024 });
@@ -317,7 +320,7 @@ async function readJson(response: Response): Promise<unknown> {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error('Gainsight CC returned invalid JSON');
+    throw new ConnectorRequestError('response', 'Gainsight CC returned invalid JSON');
   }
 }
 function parseWebhook(body: string): unknown {
@@ -622,10 +625,7 @@ export function createGainsightCcConnector(
         if (err instanceof ConnectorRateLimitError) throw err;
         return {
           ok: false,
-          message:
-            err instanceof GainsightCcApiError
-              ? err.message
-              : 'Gainsight CC verification failed; check credentials, permissions and response shape.',
+          message: verificationFailure('gainsight-cc', err),
           details: {},
         };
       }

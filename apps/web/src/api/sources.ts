@@ -1,4 +1,4 @@
-import { FLARUM_SETUP_MESSAGES, flarumSetupMessage } from '@ocmgr/core';
+import { setupVerificationMessage } from '@ocmgr/core';
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Json200, unwrap } from './client.js';
 import { useScreenRequest } from './screen-request.js';
@@ -38,16 +38,16 @@ export function useVerifyConnection(kind?: string) {
         const result = unwrap(
           await api.POST('/v1/connections/{id}/verify', { params: { path: { id } }, body: {} }),
         );
-        if (kind !== 'flarum' || result.ok) return result;
+        if (!kind || result.ok || ['csv', 'slack-export'].includes(kind)) return result;
         // Discard unrecognised diagnostics before they reach the mutation cache.
         return {
           ok: false,
-          message: flarumSetupMessage(result.message) ?? FLARUM_SETUP_MESSAGES.unknown,
+          message: setupVerificationMessage(kind, result.message, result.details),
           details: {},
         };
       } catch (error) {
-        if (kind !== 'flarum') throw error;
-        throw new Error(FLARUM_SETUP_MESSAGES.unknown);
+        if (!kind) throw error;
+        throw new Error(setupVerificationMessage(kind, undefined, {}));
       }
     },
     onSuccess: () => {

@@ -6,6 +6,7 @@ import {
   type ConnectorContext,
   type ConnectorSetup,
   DiscoveryOptions,
+  verificationFailure,
 } from '@ocmgr/core';
 import { z } from 'zod';
 import { type ClientOptions, LumaApiError, LumaClient } from './client.js';
@@ -428,10 +429,7 @@ export function createLumaConnector(
       } catch (error) {
         return {
           ok: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : 'Luma verification failed; check the calendar key and Luma Plus.',
+          message: verificationFailure('luma', error),
           details: {},
         };
       }
