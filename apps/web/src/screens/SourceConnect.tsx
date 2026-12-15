@@ -1,7 +1,8 @@
+import { flarumSetupMessage } from '@ocmgr/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from '@tanstack/react-router';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { api, unwrap } from '../api/client.js';
+import { ApiError, api, unwrap } from '../api/client.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import {
   type ConnectorSetup,
@@ -439,7 +440,7 @@ function SetupForm({
     what_to_say: string;
     attempt: number;
   }>();
-  const verify = useVerifyConnection();
+  const verify = useVerifyConnection(setup.kind);
   const client = useQueryClient();
   const discordInstance =
     setup.kind === 'discord' &&
@@ -523,6 +524,7 @@ function SetupForm({
     const connect = action === 'connect-instance' || action === 'connect';
     setBusy(true);
     setError('');
+    verify.reset();
     try {
       if (setup.ownApp) {
         if (savedApp.current && connect && savedApp.current !== (instance ? 'instance' : 'own'))
@@ -633,6 +635,12 @@ function SetupForm({
         }
       }
       const writeFailure = (err: unknown): never => {
+        // The save can fail during token discovery, before verification runs.
+        // Never display the response, hint or details of a credential-bearing write.
+        if (setup.kind === 'flarum' && err instanceof ApiError && err.code === 'USAGE') {
+          const message = flarumSetupMessage(err.message);
+          if (message) throw new Error(message);
+        }
         if (Object.keys(credentials).length)
           throw new Error(
             'Could not save the source. Check the settings and credentials and retry.',
@@ -1213,7 +1221,15 @@ function SetupForm({
           </p>
         )}
         {verify.data && <VerifyFacts result={verify.data} />}
-        {id && <ConnectionReadiness id={id} sink={sink} webhook={webhook} />}
+        {/* The current attempt above supersedes the saved check, even during a retry. */}
+        {id && (
+          <ConnectionReadiness
+            id={id}
+            sink={sink}
+            webhook={webhook}
+            showVerifyError={!busy && !error && !verify.data}
+          />
+        )}
         {id && area === 'destinations' && (
           <Link
             to="/settings"

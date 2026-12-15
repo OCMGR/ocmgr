@@ -15,12 +15,14 @@ export function ConnectionReadiness({
   id,
   sink = false,
   webhook = true,
+  showVerifyError = true,
   authRepair,
   actions,
 }: {
   id: string;
   sink?: boolean;
   webhook?: boolean;
+  showVerifyError?: boolean;
   authRepair?: { action: 'reconnect' | 'replace_token'; href: string } | undefined;
   actions?:
     | {
@@ -157,7 +159,7 @@ export function ConnectionReadiness({
           )}
         </div>
       )}
-      {connection.lastVerify?.ok === false && (
+      {showVerifyError && connection.lastVerify?.ok === false && (
         <p className="mt-2 text-fine text-muted">{connection.lastVerify.result?.message}</p>
       )}
       {connection.lastDelivery?.status === 'failed' && (

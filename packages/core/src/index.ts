@@ -43,6 +43,7 @@ export * from './email-trust.js';
 export * from './enterprise-client.js';
 export * from './event-filter.js';
 export * from './filter-instant.js';
+export * from './flarum-setup.js';
 export * from './gainsight-webhook.js';
 export * from './gamification.js';
 export { IMPACT_SOURCE_WEIGHTS, IMPACT_WEIGHTS, impactWeightOf } from './impact.js';

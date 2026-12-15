@@ -1,3 +1,4 @@
+import { FLARUM_SETUP_MESSAGES, flarumSetupMessage } from '@ocmgr/core';
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Json200, unwrap } from './client.js';
 import { useScreenRequest } from './screen-request.js';
@@ -28,12 +29,27 @@ export function useConnector(kind: string) {
  */
 export const VERIFY_CONNECTION = ['verify-connection'] as const;
 
-export function useVerifyConnection() {
+export function useVerifyConnection(kind?: string) {
   const client = useQueryClient();
   return useMutation({
     mutationKey: VERIFY_CONNECTION,
-    mutationFn: async (id: string) =>
-      unwrap(await api.POST('/v1/connections/{id}/verify', { params: { path: { id } }, body: {} })),
+    mutationFn: async (id: string): Promise<Verification> => {
+      try {
+        const result = unwrap(
+          await api.POST('/v1/connections/{id}/verify', { params: { path: { id } }, body: {} }),
+        );
+        if (kind !== 'flarum' || result.ok) return result;
+        // Discard unrecognised diagnostics before they reach the mutation cache.
+        return {
+          ok: false,
+          message: flarumSetupMessage(result.message) ?? FLARUM_SETUP_MESSAGES.unknown,
+          details: {},
+        };
+      } catch (error) {
+        if (kind !== 'flarum') throw error;
+        throw new Error(FLARUM_SETUP_MESSAGES.unknown);
+      }
+    },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['connections'] });
       void client.invalidateQueries({ queryKey: ['digest'] });

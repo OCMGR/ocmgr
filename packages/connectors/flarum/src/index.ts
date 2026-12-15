@@ -14,8 +14,11 @@ import {
   type ConnectorContext,
   ConnectorRateLimitError,
   ConnectorSetupError,
+  flarumSetupMessage,
+  FLARUM_SETUP_MESSAGES as guidance,
   type IdentityFragment,
   stripTrailingCharacters,
+  FLARUM_SUPPORTED_BETA as supportedBeta,
   transientBody,
 } from '@ocmgr/core';
 import { policyFetch } from '@ocmgr/egress';
@@ -23,7 +26,6 @@ import { z } from 'zod';
 
 const id = z.string().regex(/^[1-9]\d*$/);
 const FlarumVersion = z.enum(['1.8', '2.0', '2.1']);
-const supportedBeta = '2.1.0-beta.4';
 export const FlarumConfig = z
   .object({
     connector: z.literal('flarum').optional(),
@@ -31,6 +33,7 @@ export const FlarumConfig = z
       .string()
       .url()
       .refine((value) => {
+        if (!URL.canParse(value)) return false;
         const url = new URL(value);
         return (
           url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
@@ -148,10 +151,24 @@ function excludedDiscussion(row: Resource): boolean {
 }
 
 class FlarumHttpError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly path: string,
+  ) {
     super(`Flarum API returned HTTP ${status}; verify account permissions`);
   }
 }
+function setupFailure(error: unknown): string {
+  if (error instanceof ConnectorRateLimitError) return guidance.unavailable;
+  if (error instanceof FlarumHttpError) {
+    if (error.status === 401) return guidance.unauthorized;
+    if (error.status === 403) return error.path === 'users' ? guidance.users : guidance.forbidden;
+    if (error.status === 404) return guidance.notFound;
+    if (error.status >= 500) return guidance.unavailable;
+  }
+  return (error instanceof Error && flarumSetupMessage(error.message)) || guidance.unknown;
+}
+
 /**
  * A URL the source supplied, or `undefined`. HTTPS only, to match the rule
  * `baseUrl` is held to, even though these URLs are stored rather than fetched.
@@ -245,10 +262,11 @@ const coverage = {
 };
 /** What a `fetch` rejection actually was, without echoing anything the vendor sent. */
 export function transportCause(error: unknown): string {
-  if (!(error instanceof Error)) return 'the request failed';
-  if (error.name === 'TimeoutError') return 'timed out after 30s';
-  if (/redirect/i.test(error.message)) return 'the source answered with a redirect';
-  return 'could not reach the host';
+  if (error instanceof Error) {
+    if (error.name === 'TimeoutError') return guidance.timeout;
+    if (/redirect/i.test(error.message)) return guidance.redirect;
+  }
+  return guidance.unreachable;
 }
 
 export function createFlarumConnector(
@@ -265,8 +283,7 @@ export function createFlarumConnector(
     counter?: { requests: number },
   ): Promise<Doc> => {
     const token = ctx.credentials.token;
-    if (!token || !/^[A-Za-z0-9._-]+$/.test(token))
-      throw new Error('Store a valid Flarum token in the connection vault');
+    if (!token || !/^[A-Za-z0-9._-]+$/.test(token)) throw new Error(guidance.token);
     const url = new URL(`${ctx.config.baseUrl}/api${path ? `/${path}` : ''}`);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     for (let attempt = 0; ; attempt++) {
@@ -286,9 +303,7 @@ export function createFlarumConnector(
         // DNS failure and a blocked redirect are different things to an
         // operator, so the cause is named and the vendor's body still is not.
         if (error instanceof Error && error.name === 'AbortError') throw error;
-        throw new Error(
-          `Flarum request failed (${transportCause(error)}); check the source URL and connectivity`,
-        );
+        throw new Error(transportCause(error));
       }
       if (response.status === 429 || response.status === 503) {
         const delay = retryAfter(response.headers.get('retry-after'), {
@@ -319,15 +334,14 @@ export function createFlarumConnector(
       }
       if (!response.ok) {
         void response.body?.cancel().catch(() => undefined);
-        throw new FlarumHttpError(response.status);
+        throw new FlarumHttpError(response.status, path);
       }
       return await readBounded(
         response,
         {
           maxBytes: 4 * 1024 * 1024,
-          emptyMessage: 'Flarum returned an empty response',
-          invalidMessage:
-            'Flarum returned invalid or oversized JSON:API data; reduce pageSize if needed',
+          emptyMessage: guidance.response,
+          invalidMessage: guidance.response,
         },
         (body) => Document.parse(JSON.parse(body)),
       );
@@ -338,12 +352,9 @@ export function createFlarumConnector(
     forum: Doc,
   ) {
     if (Array.isArray(forum.data) || forum.data.type !== 'forums')
-      throw new Error('Flarum forum metadata missing');
+      throw new Error(guidance.response);
     const actor = related(forum.data, 'actor', 'users');
-    if (!id.safeParse(actor).success)
-      throw new Error(
-        'Flarum did not identify an authenticated user. Check the token type and API user ID.',
-      );
+    if (!id.safeParse(actor).success) throw new Error(guidance.anonymous);
     const reported = text(forum.data.attributes.version);
     let version: FlarumConfig['version'] | undefined;
     if (reported) {
@@ -352,24 +363,20 @@ export function createFlarumConnector(
           ? '2.1'
           : /^(\d+\.\d+)\.\d+(?:\+[0-9A-Za-z.-]+)?$/.exec(reported)?.[1],
       );
-      if (!release.success)
-        throw new Error(
-          `This connector supports stable Flarum 1.8.x, 2.0.x, 2.1.x and ${supportedBeta}`,
-        );
+      if (!release.success) throw new Error(guidance.unsupported);
       version = release.data;
       // 2.1 keeps the 2.0 API. Preserve a declared 2.0 scope for existing connections and cursors.
       const configured = config.version;
       if (configured && configured !== version && !(configured === '2.0' && version === '2.1'))
-        throw new Error('Flarum reported a different version than the configured release line');
+        throw new Error(guidance.mismatch);
     }
     if (stripTrailingCharacters(text(forum.data.attributes.baseUrl) ?? '', '/') !== config.baseUrl)
-      throw new Error('Flarum reported a different forum root');
+      throw new Error(guidance.root);
     return { actor: actor as string, reported, version };
   }
   function validateForum(ctx: Ctx, forum: Doc) {
     const { actor, reported } = forumMetadata(ctx.config, forum);
-    if (actor !== ctx.config.userId)
-      throw new Error('Flarum token does not act as the configured user');
+    if (actor !== ctx.config.userId) throw new Error(guidance.actor);
     return reported;
   }
   const scope = (ctx: Ctx) =>
@@ -417,8 +424,15 @@ export function createFlarumConnector(
     async resolveSetup(config, credentials) {
       // Preserve explicit declarations and token-type defaults. Verification
       // checks them. Discovery never changes a saved connection's scope.
+      const parsed = FlarumConfig.partial({ version: true, userId: true }).safeParse(config);
+      if (!parsed.success) {
+        const field = parsed.error.issues[0]?.path[0];
+        if (field === 'baseUrl') throw new ConnectorSetupError(guidance.url);
+        if (field === 'userId') throw new ConnectorSetupError(guidance.userId);
+        throw parsed.error;
+      }
       if (config.version !== undefined && config.userId !== undefined) return config;
-      const input = FlarumConfig.partial({ version: true, userId: true }).parse(config);
+      const input = parsed.data;
       const authMode =
         config.authMode === undefined && input.userId === undefined
           ? 'access-token'
@@ -435,21 +449,12 @@ export function createFlarumConnector(
           { include: 'actor' },
         );
         const metadata = forumMetadata(input, forum);
-        if (input.userId && input.userId !== metadata.actor)
-          throw new Error('Flarum token does not act as the configured user');
+        if (input.userId && input.userId !== metadata.actor) throw new Error(guidance.actor);
         const version = input.version ?? metadata.version;
-        if (!version)
-          throw new Error(
-            'This forum hides its version. Choose Flarum version in advanced settings.',
-          );
+        if (!version) throw new Error(guidance.hidden);
         return FlarumConfig.parse({ ...input, authMode, userId: metadata.actor, version });
       } catch (error) {
-        if (error instanceof ConnectorRateLimitError) throw error;
-        throw new ConnectorSetupError(
-          error instanceof Error
-            ? error.message
-            : 'Could not discover the Flarum version and user. Check the token or enter the details in advanced settings.',
-        );
+        throw new ConnectorSetupError(setupFailure(error));
       }
     },
     setup: {
@@ -515,7 +520,7 @@ export function createFlarumConnector(
           'page[limit]': '10',
           sort: 'joinedAt,username',
         });
-        if (!Array.isArray(users.data)) throw new Error('Flarum user list missing');
+        if (!Array.isArray(users.data)) throw new Error(guidance.response);
         const others = users.data.filter(
           (row) => row.type === 'users' && row.id !== ctx.config.userId,
         );
@@ -536,7 +541,7 @@ export function createFlarumConnector(
       } catch (error) {
         return {
           ok: false,
-          message: error instanceof Error ? error.message : 'Flarum verification failed',
+          message: setupFailure(error),
           details: {},
         };
       }

@@ -3,6 +3,7 @@ import {
   type ConnectorContext,
   ConnectorRateLimitError,
   connectorPollingEnabled,
+  FLARUM_SETUP_MESSAGES as guidance,
 } from '@ocmgr/core';
 import { describe, expect, it, vi } from 'vitest';
 import { assertTransientPrivacy } from '../../../core/test/transient-activity.js';
@@ -225,6 +226,40 @@ describe('Flarum native connector', () => {
     ).rejects.toThrow('HTTP 401');
   });
 
+  it.each([
+    [401, guidance.unauthorized],
+    [403, guidance.forbidden],
+    [404, guidance.notFound],
+    [429, guidance.unavailable],
+    [503, guidance.unavailable],
+    [200, guidance.response],
+  ] as const)('gives safe setup and verification guidance for HTTP %i', async (status, message) => {
+    const response = () => new Response('Authorization: Token test-key', { status });
+    const { connector } = client([response(), response()]);
+    await expect(
+      connector.resolveSetup?.({ baseUrl: ctx().config.baseUrl }, ctx().credentials),
+    ).rejects.toMatchObject({ name: 'ConnectorSetupError', message });
+    expect(await connector.verify(ctx())).toEqual({ ok: false, message, details: {} });
+  });
+
+  it('does not echo an unsupported version or unexpected exception in either check', async () => {
+    const connector = createFlarumConnector({
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ data: forum('2.2.0-test-key') }))
+        .mockResolvedValueOnce(Response.json({ data: forum('2.2.0-test-key') }))
+        .mockRejectedValue(
+          Object.assign(new Error('Authorization: Token test-key'), { name: 'AbortError' }),
+        ),
+    });
+    for (const message of [guidance.unsupported, guidance.unknown]) {
+      await expect(
+        connector.resolveSetup?.({ baseUrl: ctx().config.baseUrl }, ctx().credentials),
+      ).rejects.toMatchObject({ name: 'ConnectorSetupError', message });
+      expect(await connector.verify(ctx())).toEqual({ ok: false, message, details: {} });
+    }
+  });
+
   it('verifies Flarum 2.0 and finishes an empty forum with its links array response', async () => {
     const empty = {
       data: [],
@@ -411,9 +446,7 @@ describe('Flarum native connector', () => {
     'rejects exposed unsupported version %s before ingesting',
     async (version) => {
       const { connector, fetcher } = client([{ data: forum(version) }]);
-      await expect(connector.backfill(ctx(), null)).rejects.toThrow(
-        'This connector supports stable Flarum 1.8.x, 2.0.x, 2.1.x and 2.1.0-beta.4',
-      );
+      await expect(connector.backfill(ctx(), null)).rejects.toThrow('unsupported Flarum version');
       expect(fetcher).toHaveBeenCalledTimes(1);
     },
   );
@@ -426,7 +459,7 @@ describe('Flarum native connector', () => {
     const denied = client([{ data: forum() }, new Response('private details', { status: 403 })]);
     expect(await denied.connector.verify(ctx())).toMatchObject({
       ok: false,
-      message: expect.stringContaining('403'),
+      message: expect.stringContaining('permission to search users'),
     });
     const permitted = client([{ data: forum() }, { data: [user('1')] }]);
     expect(await permitted.connector.verify(ctx())).toMatchObject({
