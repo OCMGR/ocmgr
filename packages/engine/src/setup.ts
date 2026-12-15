@@ -4,7 +4,7 @@ import { releaseHeldRoutes } from './routing/reconnect-hold.js';
 
 /** Workspace setup state and verification, shared by CLI, REST and MCP. */
 
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, toUSVString } from 'node:util';
 import { type Connector, VerifyResult } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, getTableColumns, sql } from 'drizzle-orm';
@@ -233,27 +233,38 @@ export function safeResult(
   result: VerifyResult,
   credentials: Record<string, string>,
 ): VerifyResult {
-  // app_owner is a public auth-mode marker, not a credential secret. All other
-  // values (including instance_grant) remain subject to exact-value scrubbing.
-  const secrets = Object.entries(credentials)
-    .filter(([key]) => key !== 'app_owner')
-    .map(([, value]) => value)
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
+  // app_owner is public. A provider may reflect a credential in a URL or
+  // a diagnostic's property name, as well as in its value.
+  const variants = new Set<string>();
+  for (const [name, value] of Object.entries(credentials)) {
+    if (name === 'app_owner' || !value) continue;
+    variants.add(value);
+    variants.add(encodeURIComponent(toUSVString(value)));
+    variants.add(new URLSearchParams({ v: value }).toString().slice(2));
+  }
+  const secrets = [...variants].sort((a, b) => b.length - a.length);
+  const scrub = (value: string) =>
+    secrets.reduce((s, secret) => s.split(secret).join('[redacted]'), value);
   const clean = (value: unknown): unknown => {
-    if (typeof value === 'string')
-      return secrets.reduce((s, secret) => s.split(secret).join('[redacted]'), value);
+    if (typeof value === 'string') return scrub(value);
     if (Array.isArray(value)) return value.map(clean);
     if (value && typeof value === 'object')
       return Object.fromEntries(
         Object.entries(value).map(([key, entry]) => [
-          key,
-          /token|secret|password|authorization|cookie/i.test(key) ? '[redacted]' : clean(entry),
+          scrub(key),
+          /token|secret|password|authorization|cookie|api[_-]?key|private[_-]?key|^pem$/i.test(key)
+            ? '[redacted]'
+            : clean(entry),
         ]),
       );
     return value;
   };
-  return VerifyResult.parse(clean(result));
+  // Preserve the envelope even when a credential happens to match a schema key.
+  return VerifyResult.parse({
+    ok: result.ok,
+    message: scrub(result.message),
+    details: clean(result.details),
+  });
 }
 export async function verifyConnection(
   run: TenantRun,

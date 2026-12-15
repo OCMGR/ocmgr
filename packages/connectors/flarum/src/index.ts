@@ -372,7 +372,8 @@ export function createFlarumConnector(
     }
     if (stripTrailingCharacters(text(forum.data.attributes.baseUrl) ?? '', '/') !== config.baseUrl)
       throw new Error(guidance.root);
-    return { actor: actor as string, reported, version };
+    // Build metadata is free text from the provider and is not needed for compatibility.
+    return { actor: actor as string, reported: reported?.split('+', 1)[0], version };
   }
   function validateForum(ctx: Ctx, forum: Doc) {
     const { actor, reported } = forumMetadata(ctx.config, forum);
@@ -465,7 +466,8 @@ export function createFlarumConnector(
           label: 'HTTPS forum root',
           kind: 'url',
           required: true,
-          description: `Supports Flarum 1.8, 2.0 and 2.1, including ${supportedBeta}. If the forum hides its version, select it in advanced settings.`,
+          description:
+            'Supports Flarum 1.8, 2.0 and 2.1. If the forum hides its version, select it in advanced settings.',
         },
         {
           name: 'version',

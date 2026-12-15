@@ -311,6 +311,27 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
     expect(result.stats.members.bySource).toEqual({ generic: 3 });
     expect(result.stats.members.bySource).toEqual(result.listed);
   });
+  it('keeps reflected keys and encoded credentials out of the stored verification result', async () => {
+    const id = await run((tx) => seedConnection(tx));
+    const token = 'private-value/+';
+    check.mockResolvedValueOnce({
+      ok: false,
+      message: 'GET /?key=private-value%2F%2B',
+      details: { nested: { [token]: token } },
+    });
+    const result = await verifyConnection(run, id, {
+      ...runtime,
+      credentialsFor: () => ({ token }),
+    });
+    const [stored] = await run((tx) =>
+      tx
+        .select({ check: schema.connections.lastVerifyDetail })
+        .from(schema.connections)
+        .where(eq(schema.connections.id, id)),
+    );
+    expect(stored?.check).toEqual(result);
+    expect(JSON.stringify(result)).not.toContain('private-value');
+  });
   it('records successful verification and exposes setup state without secrets', async () => {
     const id = await run((tx) => seedConnection(tx));
     check.mockResolvedValue({

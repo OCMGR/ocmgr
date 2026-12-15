@@ -133,7 +133,7 @@ export const circleSetup: ConnectorSetup = {
       kind: 'json',
       required: true,
       description:
-        'Positive integer below your remaining Circle allowance. Sync reserves 10% headroom; this is not a hard billing cap. UTC calendar months; other apps, crashes and multiple processes can consume additional calls.',
+        'Enter a whole number below your remaining allowance. Sync reserves 10%. This budget doesn’t cap charges.',
     },
     {
       name: 'enabled',

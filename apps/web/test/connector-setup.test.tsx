@@ -448,7 +448,10 @@ it.each(['reconnect', 'replace_token', 'verify'] as const)(
   async (action) => {
     const detail = {
       ok: false,
-      message: action === 'verify' ? 'Form access denied.' : 'Typeform rejected the access token.',
+      message:
+        action === 'verify'
+          ? verificationFailure('piece:typeform', { status: 403 })
+          : 'Typeform rejected the access token. Reconnect Typeform or replace the token, then verify again.',
       details: { status: action === 'verify' ? 403 : 401 },
     };
     server.use(
@@ -478,6 +481,7 @@ it.each(['reconnect', 'replace_token', 'verify'] as const)(
           connections: [
             {
               id: 'c-typeform',
+              kind: 'piece:typeform',
               status: 'active',
               auth: { kind: 'oauth2', configured: true },
               missing: [],
@@ -791,3 +795,74 @@ it.each([200, 400])(
     }
   },
 );
+
+it('keeps malformed JSON out of the error text', async () => {
+  setup('circle', [
+    input('token', 'secret', true),
+    { ...input('monthlyRequestBudget', 'string', true), kind: 'json' },
+  ]);
+  const { user } = mountAt('/sources/connect/circle');
+  await user.type(await screen.findByLabelText('token'), 'test-token');
+  await user.type(screen.getByLabelText('monthlyRequestBudget'), 'private-value');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  const notice = await screen.findByRole('alert');
+  expect(notice).toHaveTextContent('Invalid JSON');
+  expect(notice).not.toHaveTextContent('private-value');
+  expect(recorded.some((r) => r.method === 'POST' && r.path === '/v1/connections')).toBe(false);
+});
+
+it('filters a reflected failure on Verify now and on both saved result reads', async () => {
+  const detail = {
+    ok: false,
+    message: 'Authorization: private-value',
+    details: { signedUrl: 'https://example.test/?key=private-value' },
+  };
+  const row = {
+    ...SOURCE_FIXTURES[0],
+    id: 'c1',
+    kind: 'flarum',
+    connector: 'flarum',
+    name: 'Flarum',
+    lastVerify: { ...detail, checkedAt: '2026-01-01T00:00:00Z' },
+  };
+  server.use(
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [row] })),
+    http.get('/v1/setup', () =>
+      HttpResponse.json({
+        connections: [
+          {
+            id: 'c1',
+            kind: 'flarum',
+            auth: { configured: true },
+            missing: [],
+            lastVerify: { ok: false, result: detail },
+          },
+        ],
+      }),
+    ),
+    http.post('/v1/connections/c1/verify', () => HttpResponse.json(detail)),
+  );
+  const { user, queryClient } = mountAt('/sources/c1');
+  const checks = await screen.findByRole('list', { name: 'Checks' });
+  await user.click(within(checks).getByRole('button', { name: 'Verify now' }));
+  await waitFor(() =>
+    expect(queryClient.getMutationCache().getAll().at(-1)?.state.data).toEqual({
+      ok: false,
+      message: guidance.unknown,
+      details: {},
+    }),
+  );
+  await user.click(
+    within(screen.getByRole('navigation', { name: 'Source sections' })).getByRole('link', {
+      name: 'Settings',
+    }),
+  );
+  const progress = await screen.findByRole('region', { name: 'Setup progress' });
+  expect(within(progress).getByText(guidance.unknown)).toBeVisible();
+  for (const key of ['connections', 'setup-status']) {
+    const saved = JSON.stringify(queryClient.getQueryData([key]));
+    expect(saved).toContain(guidance.unknown);
+    expect(saved).not.toContain('private-value');
+  }
+  expect(document.body).not.toHaveTextContent('private-value');
+});

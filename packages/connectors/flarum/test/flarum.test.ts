@@ -61,6 +61,13 @@ const cursor = (stream: string, extra = {}) =>
   });
 
 describe('Flarum native connector', () => {
+  it('keeps provider-defined build metadata out of successful verification details', async () => {
+    const { connector } = client([{ data: forum('2.1.0+test-key') }, { data: [user('9')] }]);
+    const result = await connector.verify(ctx('2.1'));
+    expect(result).toMatchObject({ ok: true, details: { version: '2.1.0' } });
+    expect(JSON.stringify(result)).not.toContain('test-key');
+  });
+
   it('discovers the actor and stable release line from an account-settings token', async () => {
     const { connector, fetcher } = client([{ data: forum('2.0.2') }]);
     const config = await connector.resolveSetup?.(

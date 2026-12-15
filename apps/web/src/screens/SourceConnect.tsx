@@ -6,12 +6,12 @@ import { ApiError, api, unwrap } from '../api/client.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import {
   type ConnectorSetup,
-  hasFileDiagnostics,
   useConnector,
   useConnectors,
   usePrepareConnectionWebhook,
   useVerifyConnection,
 } from '../api/sources.js';
+import { hasFileDiagnostics } from '../api/verification.js';
 import { setupGuideUrl } from '../lib/docs.js';
 import { providerHref } from '../lib/redirect.js';
 import { Field, inputClass, SearchInput } from '../ui/Field.js';
@@ -30,6 +30,17 @@ import { TypeformFields } from './TypeformFields.js';
 import { VerificationNotice } from './VerificationNotice.js';
 
 class SetupSaveError extends Error {}
+
+function parseSetting(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    // SyntaxError may quote the pasted input.
+    throw new SetupSaveError(
+      'Invalid JSON. Check the format of the connection settings and retry.',
+    );
+  }
+}
 
 /*
  * Only kinds something is read from. A write-only kind (`direction: 'sink'`:
@@ -477,9 +488,12 @@ function SetupForm({
     queryKey: ['connection-authorization', id, authorization?.attempt],
     enabled: !!id && !!authorization,
     queryFn: async () => {
-      const { status, credentials } = unwrap(
-        await api.GET('/v1/connections/{id}', { params: { path: { id: id as string } } }),
-      );
+      const { status, credentials } = await api
+        .GET('/v1/connections/{id}', { params: { path: { id: id as string } } })
+        .then(unwrap)
+        .catch(() => {
+          throw new Error('Could not check authorization. Try again.');
+        });
       // Revocation leaves the vault record in place. Reconnect can restore a paused source.
       return (
         status !== 'needs_reauth' &&
@@ -632,7 +646,7 @@ function SetupForm({
                     : setup.kind === 'stackoverflow' && input.name === 'fromdate'
                       ? Math.floor(Date.parse(`${value}Z`) / 1000)
                       : input.kind === 'json'
-                        ? JSON.parse(String(value))
+                        ? parseSetting(String(value))
                         : value;
           place(config, input.name, parsed);
           filled.push([input.name, parsed]);
@@ -661,10 +675,7 @@ function SetupForm({
           const message = sourceSaveGuidance(setup.kind, err.message);
           if (message) throw new SetupSaveError(message);
         }
-        if (
-          Object.keys(credentials).length ||
-          ['flarum', 'circle', 'piece:calendly'].includes(setup.kind)
-        )
+        if (Object.keys(credentials).length || !hasFileDiagnostics(setup.kind))
           throw new SetupSaveError(
             'Could not save the source. Check the settings and credentials and retry.',
           );
@@ -697,9 +708,12 @@ function SetupForm({
          * config, including authorization's keys, remove what the form cleared,
          * and replace each submitted value whole; nested inputs replace one leaf.
          */
-        const stored = unwrap(
-          await api.GET('/v1/connections/{id}', { params: { path: { id: connectionId } } }),
-        ).config;
+        const { config: stored } = await api
+          .GET('/v1/connections/{id}', { params: { path: { id: connectionId } } })
+          .then(unwrap)
+          .catch(() => {
+            throw new SetupSaveError('Could not load the saved settings. Try again.');
+          });
         const next: Record<string, unknown> = { ...stored };
         // Both belong to the engine. Compare them in expectedConfig, but only
         // reconnect may consume the status recorded when authorization was lost.
@@ -747,12 +761,15 @@ function SetupForm({
         client.invalidateQueries({ queryKey: ['setup-status'] }),
       ]);
       if (connect) {
-        const next = unwrap(
-          await api.POST('/v1/connections/{id}/connect', {
+        const next = await api
+          .POST('/v1/connections/{id}/connect', {
             params: { path: { id: connectionId } },
             body: {},
-          }),
-        );
+          })
+          .then(unwrap)
+          .catch(() => {
+            throw new Error('Could not start authorization. Check the app settings and try again.');
+          });
         const href = providerHref(next.human_url, 'connect');
         setAuthorization((previous) => ({
           ...next,

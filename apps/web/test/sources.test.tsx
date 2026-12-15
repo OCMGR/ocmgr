@@ -454,9 +454,11 @@ describe('Sources webhook menu', () => {
     const { router, user } = mountAt('/sources');
     await user.click(await screen.findByRole('button', { name: 'Actions for Discourse' }));
     await user.click(await screen.findByRole('button', { name: 'Verify' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Discourse refused the API key');
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent('Check the Discourse forum URL');
+    expect(notice).not.toHaveTextContent('Discourse refused the API key');
     await act(() => router.navigate({ to: '/sources/$id', params: { id: 'c2' } }));
     await screen.findByRole('heading', { name: 'GitHub', level: 1 });
-    expect(screen.queryByText('Discourse refused the API key')).toBeNull();
+    expect(screen.queryByText(/Check the Discourse forum URL/)).toBeNull();
   });
 });

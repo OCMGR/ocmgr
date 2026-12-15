@@ -108,6 +108,9 @@ export const verificationGuidance = {
       'The token belongs to a different Circle community. Check the community ID and Admin API v2 token.',
     courses:
       'A selected Circle course is missing or unreadable. Check the course selection and access.',
+    unsupported: 'Circle chat access is unsupported. No chat is imported.',
+    mismatchChat:
+      'The room does not match the selected community chat space. Check the space and room IDs.',
     chat: 'Circle could not verify the selected chat space. Check the room, community and space bindings.',
   },
   'piece:youtube': {
@@ -309,7 +312,14 @@ export function setupVerificationMessage(
   if (kind === 'slack' && details.teamIdMatches === false) return verificationGuidance.slack.team;
   if (kind === 'circle' && Array.isArray(details.unusableCourses) && details.unusableCourses.length)
     return verificationGuidance.circle.courses;
-  if (kind === 'circle' && details.chatAccess) return verificationGuidance.circle.chat;
+  if (kind === 'circle' && details.chatAccess) {
+    const chat = details.chatAccess;
+    if (typeof chat === 'object' && 'status' in chat) {
+      if (chat.status === 'unsupported') return verificationGuidance.circle.unsupported;
+      if (chat.status === 'mismatch') return verificationGuidance.circle.mismatchChat;
+    }
+    return verificationGuidance.circle.chat;
+  }
   if (details.retryable === true) return reasons.busy;
   if (Array.isArray(details.missing) && details.missing.length)
     return 'Required inputs are missing. Complete the connection settings and authorization, then verify again.';

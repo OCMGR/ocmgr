@@ -222,7 +222,9 @@ it('verifies every filtered source even if an earlier check fails', async () => 
   await user.selectOptions(screen.getByRole('combobox', { name: 'Source kind' }), 'slack');
   await user.click(screen.getByRole('button', { name: 'Verify all' }));
   await waitFor(() => expect(ids).toEqual(['c2', 'c1']));
-  expect(await screen.findByRole('alert')).toHaveTextContent('First failed');
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Check the Slack bot token');
+  expect(alert).not.toHaveTextContent('First failed');
 });
 
 it('has one connect action when empty and clears filters when filtered empty', async () => {
