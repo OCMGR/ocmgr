@@ -85,8 +85,8 @@ export const OAUTH_INSTANCE_TENANT_KEY = {
   'piece:hubspot': 'hubspotPortalId',
   'piece:typeform': null,
   'piece:calendly': null,
-  // A drive.file grant reaches only the spreadsheets this app created for the
-  // person who consented, so there is no provider tenant to route or bind.
+  // drive.file is per-file access for the consenting user; there is no
+  // provider tenant to route or bind.
   'piece:google-sheets': null,
 } as const satisfies Record<OAuthInstanceKind, string | null>;
 
@@ -276,6 +276,8 @@ export function oauthAppCredentials(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Readonly<Record<string, string>> {
   if (credentials.app_owner !== 'instance') return credentials;
+  if (config.app === 'customer')
+    throw new OAuthInstanceAppError('Reconnect this connection with the selected customer app.');
   const app = oauthInstanceApp(kind, env);
   if (!app)
     throw new OAuthInstanceAppError(

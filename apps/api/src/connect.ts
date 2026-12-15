@@ -374,6 +374,11 @@ export function connectRouter(deps: ServerDeps): Hono<ApiEnv> {
           );
         }
         config = { ...config, app: 'instance' };
+      } else if (isOAuthInstanceKind(kind)) {
+        // A customer consent replaces any old instance grant on this connection.
+        // Otherwise refresh would inject the instance client into customer tokens.
+        delete current.app_owner;
+        delete current.instance_grant;
       }
       if (
         kind === 'piece:salesforce' &&

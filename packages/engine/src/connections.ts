@@ -713,9 +713,10 @@ export async function updateConnection(
   // Keep returning the current names, without encryption or verification invalidation.
   let credentials: string[] | undefined;
   let changedCredentials: string[] = [];
-  let replacedZoomApp = false;
-  if (input.credentials !== undefined) {
-    const patch = CredentialPatch.parse(input.credentials);
+  let replacedOAuthApp = false;
+  const sheetsModeChanged = connectorName === 'piece:google-sheets' && before.app !== parsed.app;
+  if (input.credentials !== undefined || sheetsModeChanged) {
+    const patch = CredentialPatch.parse(input.credentials ?? {});
     const current = await readCredentials(tx, row.id);
     const next = { ...current };
     for (const [key, value] of Object.entries(patch)) {
@@ -737,26 +738,39 @@ export async function updateConnection(
       'token',
     ];
     const zoomAppChanged = connectorName === 'piece:zoom' && current.clientId !== next.clientId;
-    replacedZoomApp = zoomAppChanged && grantKeys.some((key) => current[key] !== undefined);
+    const sheetsAppChanged =
+      connectorName === 'piece:google-sheets' &&
+      (sheetsModeChanged ||
+        current.clientId !== next.clientId ||
+        current.app_owner !== next.app_owner);
+    replacedOAuthApp =
+      (zoomAppChanged || sheetsAppChanged) && grantKeys.some((key) => current[key] !== undefined);
     // A client secret belongs to its app too, granted or not.
     if (
-      zoomAppChanged &&
+      (zoomAppChanged || (sheetsAppChanged && current.clientId !== next.clientId)) &&
       next.clientId &&
       !patch.clientSecret &&
-      (current.clientId || replacedZoomApp)
+      (current.clientId || replacedOAuthApp)
     )
       throw new RequestRefusedError(
         'CONFIG',
-        'Replacing the Zoom OAuth app requires its client ID and client secret together.',
+        `Replacing the ${connectorName === 'piece:zoom' ? 'Zoom' : 'Google Sheets'} OAuth app requires its client ID and client secret together.`,
       );
-    if (replacedZoomApp) for (const key of grantKeys) delete next[key];
+    if (replacedOAuthApp) for (const key of grantKeys) delete next[key];
+    if (sheetsAppChanged) {
+      // Consent must establish the new owner. Keep the spreadsheet ID: changing
+      // apps must not silently provision a replacement for an existing destination.
+      delete next.app_owner;
+      delete next.instance_grant;
+    }
     // Removing the ID takes its secret, or a later call could pair it with a new ID.
-    if (zoomAppChanged && !next.clientId && !patch.clientSecret) delete next.clientSecret;
+    if ((zoomAppChanged || sheetsAppChanged) && !next.clientId && !patch.clientSecret)
+      delete next.clientSecret;
     credentials = Object.keys(next).sort();
     changedCredentials = changedKeys(current, next);
     if (changedCredentials.length)
       await setCredentials(tx, row.id, credentials.length ? next : null);
-    if (replacedZoomApp) await connectionNeedsReauth(tx, row.id);
+    if (replacedOAuthApp) await connectionNeedsReauth(tx, row.id);
   }
 
   // A settings or credential fix is worth trying now rather than after the
@@ -783,7 +797,7 @@ export async function updateConnection(
     },
     input.actor !== undefined ? { actor: input.actor } : {},
   );
-  const [persisted] = replacedZoomApp
+  const [persisted] = replacedOAuthApp
     ? await tx
         .select({ status: connections.status, config: connections.config })
         .from(connections)

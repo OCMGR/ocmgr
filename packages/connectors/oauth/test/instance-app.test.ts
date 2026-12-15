@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createTokenClient } from '../src/client.js';
 import {
   calendlyAccountGrant,
   hubSpotSignedUri,
@@ -301,5 +302,84 @@ describe('the instance Google Sheets app', () => {
     expect(usesOAuthInstanceApp(kind, {}, {}, env)).toBe(true);
     expect(usesOAuthInstanceApp(kind, {}, { clientId: 'own', clientSecret: 's' }, env)).toBe(false);
     expect(usesOAuthInstanceApp(kind, {}, {}, {})).toBe(false);
+    expect(usesOAuthInstanceApp(kind, { app: 'customer' }, {}, env)).toBe(false);
   });
+
+  it.each(['valid', 'forged', 'copied', 'rotated', 'customer-mode', 'customer'])(
+    'refreshes Google tokens with the correct client for %s credentials',
+    async (variant) => {
+      const app = oauthInstanceApp(kind, env);
+      if (!app) throw new Error('unconfigured');
+      let stored: Record<string, string> = {
+        access_token: 'expired',
+        expires_at: new Date(0).toISOString(),
+        refresh_token: 'consent-refresh',
+        app_owner: 'instance',
+        instance_grant: oauthInstanceGrant(app, connection),
+        // Writable client fields cannot override the validated instance app.
+        clientId: 'customer-client',
+        clientSecret: 'customer-secret',
+      };
+      if (variant === 'forged') stored.instance_grant = 'x'.repeat(43);
+      if (variant === 'customer') {
+        delete stored.app_owner;
+        delete stored.instance_grant;
+      }
+      const grant = stored.instance_grant;
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        const body = new URLSearchParams(String(init?.body));
+        expect(body.get('grant_type')).toBe('refresh_token');
+        expect(body.get('refresh_token')).toBe('consent-refresh');
+        expect(body.get('client_id')).toBe(
+          variant === 'customer' ? 'customer-client' : app.clientId,
+        );
+        expect(body.get('client_secret')).toBe(
+          variant === 'customer' ? 'customer-secret' : app.clientSecret,
+        );
+        return Response.json({ access_token: 'fresh', expires_in: 3600 });
+      });
+      const write = vi.fn(async (_tx: object, _id: string, minted: Record<string, string>) => {
+        stored = withoutOAuthAppCredentials(minted);
+      });
+      const token = createTokenClient({
+        lock: async () => {},
+        read: async () =>
+          oauthAppCredentials(
+            kind,
+            stored,
+            variant === 'copied' ? 'other-connection' : connection,
+            variant === 'customer-mode' ? { app: 'customer' } : {},
+            variant === 'rotated' ? { ...env, OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: 'new' } : env,
+          ),
+        write,
+        needsReauth: async () => {},
+      }).tokenFor(
+        {},
+        connection,
+        {
+          kind: 'oauth2',
+          authorizeUrl: 'https://accounts.google.com/o/oauth2/auth',
+          tokenUrl: 'https://oauth2.googleapis.com/token',
+          scopes: ['https://www.googleapis.com/auth/drive.file'],
+          pkce: 'S256',
+          tokenAuth: 'body',
+          refresh: 'standard',
+        },
+        { fetch },
+      );
+      if (variant !== 'valid' && variant !== 'customer') {
+        await expect(token).rejects.toThrow(OAuthInstanceAppError);
+        expect(fetch).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
+        return;
+      }
+      await expect(token).resolves.toBe('fresh');
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(stored.refresh_token).toBe('consent-refresh');
+      expect(stored.instance_grant).toBe(grant);
+      expect(stored.app_owner).toBe(variant === 'customer' ? undefined : 'instance');
+      expect(JSON.stringify(stored)).not.toContain(app.clientSecret);
+      expect(stored.clientSecret).toBe(variant === 'customer' ? 'customer-secret' : undefined);
+    },
+  );
 });

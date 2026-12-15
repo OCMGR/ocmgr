@@ -8,6 +8,7 @@ import {
   readCredentials,
   resolveConnectionCredentials,
   setCredentials,
+  updateConnection,
 } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -96,6 +97,8 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
     );
     expect(consent.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/drive.file');
     expect(consent.searchParams.get('access_type')).toBe('offline');
+    expect(consent.searchParams.get('prompt')).toBe('consent');
+    expect(consent.searchParams.has('include_granted_scopes')).toBe(false);
     expect(consent.searchParams.get('code_challenge_method')).toBe('S256');
     return consent.searchParams.get('state') ?? '';
   }
@@ -124,6 +127,7 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
     const state = await authorize(id);
     provider.mockImplementation(google());
     expect((await callback(state)).status).toBe(302);
+    const grant = (await run((tx) => readCredentials(tx, id))).instance_grant;
     await run(async (tx) =>
       setCredentials(tx, id, {
         ...(await readCredentials(tx, id)),
@@ -140,6 +144,7 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
     expect(provider).toHaveBeenCalledTimes(1);
     const saved = await run((tx) => readCredentials(tx, id));
     expect(saved).toMatchObject({ refresh_token: 'refresh-consent', app_owner: 'instance' });
+    expect(saved.instance_grant).toBe(grant);
     expect(JSON.stringify(saved)).not.toContain(CLIENT_SECRET);
   });
 
@@ -151,6 +156,85 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
     const stored = await run((tx) => readCredentials(tx, id));
     expect(stored).toMatchObject({ clientId: 'own-client', clientSecret: 'own-secret' });
     expect(stored.app_owner).toBeUndefined();
+  });
+
+  it.each(['instance', 'customer'] as const)(
+    'requires new consent when switching from the %s app and retains the spreadsheet',
+    async (from) => {
+      const id = await create(
+        from === 'customer' ? { clientId: 'own-client', clientSecret: 'own-secret' } : {},
+      );
+      const state = await authorize(id, from === 'customer' ? 'own-client' : CLIENT_ID);
+      provider.mockImplementation(
+        from === 'customer' ? google('own-client', 'own-secret') : google(),
+      );
+      expect((await callback(state)).status).toBe(302);
+      const spreadsheet = 'existing-spreadsheet-id-12345';
+      await run((tx) =>
+        updateConnection(tx, {
+          connectionId: id,
+          config: { spreadsheet_id: spreadsheet },
+          connectorFor: connectorForConnection,
+        }),
+      );
+      const to = from === 'instance' ? 'customer' : 'instance';
+      const updated = await run((tx) =>
+        updateConnection(tx, {
+          connectionId: id,
+          config: { app: to },
+          ...(to === 'customer'
+            ? { credentials: { clientId: 'own-client', clientSecret: 'own-secret' } }
+            : {}),
+          connectorFor: connectorForConnection,
+        }),
+      );
+      expect(updated.status).toBe('needs_reauth');
+      expect(updated.config).toMatchObject({ app: to, spreadsheet_id: spreadsheet });
+      const cleared = await run((tx) => readCredentials(tx, id));
+      for (const key of ['access_token', 'refresh_token', 'app_owner', 'instance_grant'])
+        expect(cleared[key]).toBeUndefined();
+      provider.mockReset();
+      await expect(
+        resolveConnectionCredentials(run, await connection(id), connectorForConnection),
+      ).rejects.toThrow();
+      expect(provider).not.toHaveBeenCalled();
+      const next = await authorize(id, to === 'customer' ? 'own-client' : CLIENT_ID);
+      provider.mockImplementation(
+        to === 'customer' ? google('own-client', 'own-secret') : google(),
+      );
+      expect((await callback(next)).status).toBe(302);
+      const saved = await run((tx) => readCredentials(tx, id));
+      expect(saved.app_owner).toBe(to === 'instance' ? 'instance' : undefined);
+      expect(JSON.stringify(saved)).not.toContain(CLIENT_SECRET);
+    },
+  );
+
+  it('keeps customer tokens on secret rotation, but clears them on client replacement', async () => {
+    const id = await create({ clientId: 'own-client', clientSecret: 'own-secret' });
+    const state = await authorize(id, 'own-client');
+    provider.mockImplementation(google('own-client', 'own-secret'));
+    expect((await callback(state)).status).toBe(302);
+    const update = (credentials: Record<string, string | null>) =>
+      run((tx) =>
+        updateConnection(tx, {
+          connectionId: id,
+          config: {},
+          credentials,
+          connectorFor: connectorForConnection,
+        }),
+      );
+    await update({ clientSecret: 'rotated-secret' });
+    expect((await run((tx) => readCredentials(tx, id))).refresh_token).toBe('refresh-consent');
+    await expect(update({ clientId: 'replacement' })).rejects.toThrow(
+      'client ID and client secret',
+    );
+    expect(
+      (await update({ clientId: 'replacement', clientSecret: 'replacement-secret' })).status,
+    ).toBe('needs_reauth');
+    const saved = await run((tx) => readCredentials(tx, id));
+    expect(saved).toMatchObject({ clientId: 'replacement', clientSecret: 'replacement-secret' });
+    expect(saved.refresh_token).toBeUndefined();
+    expect(saved.access_token).toBeUndefined();
   });
 
   it('asks only for approval when the instance app is configured', () => {
