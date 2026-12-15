@@ -1,10 +1,6 @@
 import { type ReactNode, useId } from 'react';
 import { cx } from '../ui/primitives.js';
 
-export function isMemberWarehouse(mapping: string) {
-  return ['bigquery', 'postgres', 'snowflake', 's3'].includes(mapping);
-}
-
 /** Stack the lanes when the settings navigation leaves too little room. */
 export function WarehouseSection({
   title,
@@ -36,7 +32,7 @@ export function WarehouseSection({
 function MergeExample({ snowflake }: { snowflake: boolean }) {
   return (
     <div className="@container overflow-hidden rounded-sheet border border-rule">
-      <table className="w-full table-fixed text-left text-fine">
+      <table className="w-full table-fixed text-left text-fine [overflow-wrap:anywhere]">
         <caption className="sr-only">Example member rows after a merge</caption>
         <thead className="bg-panel text-muted">
           <tr className="h-[34px]">
@@ -85,7 +81,7 @@ export function MemberMergeSettings({
   disabled,
   missingTopic,
   changed,
-  editing,
+  enabled,
   onChange,
 }: {
   mapping: string;
@@ -93,7 +89,7 @@ export function MemberMergeSettings({
   disabled: boolean;
   missingTopic: boolean;
   changed: boolean;
-  editing: boolean;
+  enabled: boolean | undefined;
   onChange: (checked: boolean) => void;
 }) {
   const hint = useId();
@@ -128,7 +124,7 @@ export function MemberMergeSettings({
         )}
       </div>
       {checked && <MergeExample snowflake={mapping === 'snowflake'} />}
-      {(checked || mapping === 's3' || (changed && editing)) && (
+      {(checked || mapping === 's3' || (changed && enabled !== undefined)) && (
         <div className="flex flex-col gap-1.5">
           {checked && mapping !== 's3' && (
             <>
@@ -152,9 +148,11 @@ export function MemberMergeSettings({
               sink before filtering. Earlier files stay unchanged.
             </p>
           )}
-          {changed && editing && (
+          {changed && enabled !== undefined && (
             <p role="status" className="text-fine leading-[17px] text-muted">
-              Saving pauses regular writes until you verify the sink. Erasures continue.
+              {enabled
+                ? 'Saving pauses regular writes until you verify the sink. Erasures continue.'
+                : 'After saving, verify the sink and switch it on.'}
               {checked && (
                 <>
                   <br />

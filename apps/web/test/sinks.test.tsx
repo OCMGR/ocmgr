@@ -110,6 +110,7 @@ describe('Settings → Destinations → Sinks', () => {
     setAuth({ role: 'member' });
     mountAt(`/settings?section=destinations&destination=sink:${SINKS[1]?.id}`);
     await screen.findByRole('heading', { name: 'Everybody → Snowflake' });
+    expect(screen.getByText(/the whole community/)).toBeVisible();
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
@@ -596,6 +597,45 @@ describe('Settings → Destinations → Sinks', () => {
       );
     },
   );
+
+  it('keeps Verify in reach after saving and waits for an enabled, verified sink to backfill', async () => {
+    let saved = false;
+    const sink = {
+      ...SINKS[0],
+      id: 'sink-1',
+      name: 'BigQuery members',
+      mapping: 'bigquery',
+      kind: 'warehouse',
+      subject: 'member',
+      enabled: false,
+    };
+    server.use(
+      http.get('/v1/sinks', () =>
+        HttpResponse.json({
+          sinks: [{ ...sink, config: { mark_merges: saved }, verifiedAt: saved ? null : iso(1) }],
+        }),
+      ),
+      http.patch('/v1/sinks/sink-1', async ({ request }) => {
+        const body = (await request.json()) as { config: { mark_merges: boolean } };
+        saved = body.config.mark_merges;
+        return HttpResponse.json({ ...sink, config: body.config, verifiedAt: null });
+      }),
+    );
+    const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+    const marker = await screen.findByLabelText('Mark merged member IDs');
+    expect(screen.getByRole('button', { name: 'Backfill' })).toBeDisabled();
+    await user.click(marker);
+    expect(screen.getByText(/verify the sink and switch it on/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Not verified')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Verify' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Switch on' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Backfill' })).toBeDisabled();
+    expect(screen.queryByText('Before you save')).toBeNull();
+    expect(recorded.some((r) => r.path.endsWith('/verify') || r.path.endsWith('/backfill'))).toBe(
+      false,
+    );
+  });
 
   it('opens a marked warehouse sink and saves a change to its merge setting', async () => {
     const sink = {

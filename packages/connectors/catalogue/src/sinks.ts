@@ -40,6 +40,7 @@ import {
   PieceLockfile,
   PieceProps,
 } from './schema.js';
+import { isMemberWarehouse } from './warehouse-members.js';
 
 /**
  * Every attribute a sink mapping may name, and whether it is personal data.
@@ -167,14 +168,7 @@ export const WAREHOUSE_ACTIVITY_COLUMNS = [
   'organisation_ids',
   'redacted',
 ] as const;
-export const WarehouseMemberConfig = z.strictObject({
-  mark_merges: z
-    .boolean()
-    .optional()
-    .describe(
-      'Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling.',
-    ),
-});
+export { isMemberWarehouse, WarehouseMemberConfig } from './warehouse-members.js';
 
 export function retiredWarehouseFields(mapping: SinkMapping, key: string) {
   return { ...redactSinkFields(mapping, key), merged: true, redacted: false };
@@ -184,7 +178,7 @@ export function supportsWarehouseMergeMarker(mapping: SinkMapping): boolean {
   return (
     mapping.subject === 'member' &&
     mapping.sink.kind === 'warehouse' &&
-    ['bigquery', 'snowflake', 'postgres', 's3'].includes(mapping.id)
+    isMemberWarehouse(mapping.id)
   );
 }
 

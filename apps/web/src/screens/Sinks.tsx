@@ -19,7 +19,7 @@
  *    sink's health without repairing a particular record. Keep that record's
  *    reason and delivery ID available for recovery.
  */
-import { AnalyticsSinkConfig } from '@ocmgr/connector-catalogue/browser';
+import { AnalyticsSinkConfig, isMemberWarehouse } from '@ocmgr/connector-catalogue/browser';
 import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -71,11 +71,7 @@ import { usePopover } from '../ui/usePopover.js';
 import { AuthoriseForSinks } from './AuthoriseForSinks.js';
 import { FilterBuilder, problemsOffTheRows } from './FilterBuilder.js';
 import { HubspotConflictRecovery } from './HubspotConflictRecovery.js';
-import {
-  isMemberWarehouse,
-  MemberMergeSettings,
-  WarehouseSection,
-} from './WarehouseMemberSettings.js';
+import { MemberMergeSettings, WarehouseSection } from './WarehouseMemberSettings.js';
 
 const message = (err: unknown): string =>
   err instanceof Error ? err.message : 'That did not go through.';
@@ -800,6 +796,11 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
   const subject = sink.subject === 'organisation' ? 'organisation' : 'member';
 
   const markingMerges = sink.kind === 'warehouse' && sink.config?.mark_merges === true;
+  const backfillBlocked = !verified
+    ? 'Verify it first'
+    : !sink.enabled
+      ? 'Switch it on first'
+      : undefined;
   const actions: MenuAction[] = [
     {
       label: verify.isPending ? 'Verifying…' : 'Verify',
@@ -808,8 +809,8 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
     },
     {
       label: backfill.isPending ? 'Starting…' : 'Backfill',
-      disabled: !verified || backfill.isPending,
-      ...(verified ? {} : { title: 'Verify it first' }),
+      disabled: backfillBlocked !== undefined || backfill.isPending,
+      ...(backfillBlocked ? { title: backfillBlocked } : {}),
       onSelect: () => setConfirming('backfill'),
     },
     {
@@ -1604,6 +1605,7 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
                 <p className="truncate text-cell text-muted">
                   {mappingLabel(sink.mapping)}
                   {through && <> · {through}</>}
+                  {(!isOwner || sink.archivedAt) && <> · {audienceOf(sink)}</>}
                 </p>
               </div>
             </div>
@@ -2279,7 +2281,7 @@ export function SinkForm({
             checked={markMerges}
             disabled={busy}
             missingTopic={missingMergeTopic}
-            editing={sink !== undefined}
+            enabled={sink?.enabled}
             changed={mergeSettingChanged}
             onChange={setMarkMerges}
           />
@@ -2369,7 +2371,9 @@ export function SinkForm({
             const done = {
               onError: (err: unknown) => toast({ message: message(err), tone: 'error' as const }),
               onSuccess: () => {
-                onClose();
+                // A changed merge projection invalidates verification. Keep the
+                // owner beside Verify and Backfill, both still explicit actions.
+                if (!warehouseDetail || !mergeSettingChanged) onClose();
                 toast(
                   sink === undefined
                     ? {
@@ -2378,7 +2382,11 @@ export function SinkForm({
                           'Verify it next: that is what proves it will update records rather than make new ones.',
                       }
                     : mergeSettingChanged
-                      ? { message: 'Saved. Verify the sink to resume regular writes.' }
+                      ? {
+                          message: sink.enabled
+                            ? 'Saved. Verify the sink to resume regular writes.'
+                            : 'Saved. Verify the sink before switching it on.',
+                        }
                       : { message: 'Saved.' },
                 );
               },

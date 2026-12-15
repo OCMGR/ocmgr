@@ -52,7 +52,7 @@ import {
 import { executeBigQueryTable } from './bigquery-jobs.js';
 import { coalesceSinkUpserts } from './coalesce.js';
 import { organisationSinkSelects, sharedTableSubjects, sinkSelects } from './configuration.js';
-import { needsWarehouseMerge, possibleSinkCopy } from './copy-evidence.js';
+import { possibleSinkCopy, warehouseMergeOwed } from './copy-evidence.js';
 import {
   hubspotConflictMessage,
   hubspotConflictReason,
@@ -830,13 +830,7 @@ export async function deliverSink(
       // Recheck under the subject fence. Replayed events and historical
       // backfills can race an erasure or arrive after a successful marker.
       const enabled = loaded.sink.config.mark_merges === true;
-      const owed =
-        enabled &&
-        (
-          await tx.execute(sql`
-        select 1 from members m where m.id = ${subject.id}::uuid and ${needsWarehouseMerge(row.sinkId)}
-      `)
-        ).rows.length > 0;
+      const owed = await warehouseMergeOwed(tx, loaded.sink, subject.id);
       const owner = owed ? await warehouseCopyOwner(tx, subject.id) : undefined;
       if (owed && owner === undefined) {
         const reason =

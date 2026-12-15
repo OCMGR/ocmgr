@@ -238,6 +238,9 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
     const id = randomUUID();
     expect(await f.merge(id)).toMatchObject([{ status: 'sent' }]);
     expect(await f.merge(id)).toEqual([]);
+    // A second event ID for the same retired key must not create a
+    // spurious skipped delivery or spoil the sink's health.
+    expect(await f.merge()).toEqual([]);
     expect(await f.event('member.updated', { member_id: f.survivor })).toMatchObject([
       { status: 'sent' },
     ]);
@@ -285,7 +288,7 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
     });
     expect(cleanups.every((result) => result.status === 'sent')).toBe(true);
     expect(await f.read(split.memberId)).toMatchObject({ redacted: true, merged: false });
-    expect(await f.merge()).toMatchObject([{ status: 'skipped' }]);
+    expect(await f.merge()).toEqual([]);
     expect(await f.read(f.survivor)).toMatchObject({ redacted: false, merged: false });
   });
 
@@ -371,6 +374,22 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
     expect(await f.read(id)).toBeUndefined();
   });
 
+  it('still rechecks a marker queued before the setting was switched off', async () => {
+    const f = await fixture(true);
+    const [pending] = await t.db.tenant(f.ws, (tx) =>
+      enqueueSinkDeliveries(tx, {
+        eventId: randomUUID(),
+        topic: 'member.merged',
+        payload: { member_id: f.survivor, merged_member_ids: [f.loser.memberId] },
+      }),
+    );
+    if (!pending) throw new Error('Expected a queued marker');
+    await t.db.tenant(f.ws, (tx) => updateSink(tx, f.sink.id, { config: { mark_merges: false } }));
+    expect((await f.verify()).ok).toBe(true);
+    expect(await f.send(pending.deliveryId)).toMatchObject({ status: 'skipped' });
+    expect(await f.read(f.loser.memberId)).toMatchObject({ name: 'Member', merged: false });
+  });
+
   it('erases both keys if the optional column disappears after verification', async () => {
     const f = await fixture(true);
     expect(await f.merge()).toMatchObject([{ status: 'sent' }]);
@@ -386,7 +405,7 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
 
   it('upgrades a legacy table explicitly and backfills the missed merge once', async () => {
     const f = await fixture(false);
-    expect(await f.merge()).toMatchObject([{ status: 'skipped' }]);
+    expect(await f.merge()).toEqual([]);
     expect(await f.read(f.loser.memberId)).not.toHaveProperty('merged');
     const updated = await t.db.tenant(f.ws, (tx) =>
       updateSink(tx, f.sink.id, { config: { mark_merges: true } }),
@@ -425,7 +444,7 @@ describe.skipIf(databaseUrl() === null)('warehouse member retirement', () => {
       merged: true,
       name: null,
     });
-    expect(await f.merge()).toMatchObject([{ status: 'skipped' }]);
+    expect(await f.merge()).toEqual([]);
     expect((await f.preview()).users).toBe(0);
   });
 });

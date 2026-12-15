@@ -9,6 +9,8 @@
  *
  * Credentials live only in the current form or a one-time result.
  */
+
+import { isMemberWarehouse } from '@ocmgr/connector-catalogue/browser';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -70,7 +72,6 @@ import {
   toneText,
   WebhookIcon,
 } from './Sinks.js';
-import { isMemberWarehouse } from './WarehouseMemberSettings.js';
 import './plumbing-mobile.css';
 import { EventSubscriptions } from './settings/event-subscriptions.js';
 

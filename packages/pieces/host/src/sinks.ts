@@ -69,6 +69,7 @@ export {
   builtinSinkDir,
   dissolveSinkFields,
   fillSinkTokens,
+  isMemberWarehouse,
   loadSinkCatalogue,
   loadSinkMappingFile,
   ORGANISATION_PERSONAL_SINK_FIELDS,
