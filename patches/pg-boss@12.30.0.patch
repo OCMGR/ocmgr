@@ -1,16 +1,20 @@
 diff --git a/dist/attorney.js b/dist/attorney.js
-index 6539677..5ffda72 100644
 --- a/dist/attorney.js
 +++ b/dist/attorney.js
-@@ -349,6 +349,7 @@ function checkWorkArgs(name, args) {
+@@ -349,6 +349,12 @@
      }
      assert(typeof callback === 'function', 'expected callback to be a function');
      assert(typeof options === 'object', 'expected config to be an object');
 +    assert(!('fetch' in options) || typeof options.fetch === 'function', 'fetch must be a function');
++    if (options.runWithJob !== undefined) {
++        assert(typeof options.runWithJob === 'function', 'runWithJob must be a function');
++        assert((options.batchSize ?? 1) === 1 && options.includeMetadata === true && options.localGroupConcurrency == null,
++            'runWithJob requires single-job metadata fetches without local group overflow');
++    }
      options = { ...options };
      applyPollingInterval(options);
      assert(!('batchSize' in options) || (Number.isInteger(options.batchSize) && options.batchSize >= 1), 'batchSize must be an integer > 0');
-@@ -362,6 +363,7 @@ function checkWorkArgs(name, args) {
+@@ -362,6 +368,7 @@
      return { options, callback };
  }
  function checkFetchArgs(name, options) {
@@ -19,10 +23,22 @@ index 6539677..5ffda72 100644
      assert(!('batchSize' in options) || (Number.isInteger(options.batchSize) && options.batchSize >= 1), 'batchSize must be an integer > 0');
      assert(!('includeMetadata' in options) || typeof options.includeMetadata === 'boolean', 'includeMetadata must be a boolean');
 diff --git a/dist/manager.js b/dist/manager.js
-index 5fe94e9..b4ad681 100644
 --- a/dist/manager.js
 +++ b/dist/manager.js
-@@ -575,11 +575,15 @@ class Manager extends EventEmitter {
+@@ -533,7 +533,11 @@
+         for (const worker of this.workers.values()) {
+             const jobIds = worker.jobs.map(j => j.id);
+             if (jobIds.length) {
+-                await this.fail(worker.name, jobIds, 'pg-boss shut down while active');
++                const fail = () => this.fail(worker.name, jobIds, 'pg-boss shut down while active');
++                if (worker.options.runWithJob)
++                    await worker.options.runWithJob(worker.jobs[0], fail);
++                else
++                    await fail();
+             }
+             worker.abort();
+         }
+@@ -575,11 +579,15 @@
                  const ignoreGroups = localGroupConcurrency != null
                      ? this.#getGroupsAtLocalCapacity(name)
                      : undefined;
@@ -39,7 +55,22 @@ index 5fe94e9..b4ad681 100644
                  if (this.config.__test__throw_worker)
                      throw new Error('__test__throw_worker');
                  this.emitWip(name);
-@@ -688,13 +692,27 @@ class Manager extends EventEmitter {
+@@ -588,7 +596,13 @@
+                 const worker = this.workers.get(workerId);
+                 // Skip all in-memory group tracking when localGroupConcurrency is not enabled
+                 if (localGroupConcurrency == null) {
+-                    await this.#processJobs(name, jobs, callback, worker, heartbeatRefreshSeconds, perJobResults);
++                    const process = () => this.#processJobs(name, jobs, callback, worker, heartbeatRefreshSeconds, perJobResults);
++                    if (options.runWithJob) {
++                        if (jobs.length !== 1) throw new Error('runWithJob fetch must return one job');
++                        await options.runWithJob(jobs[0], process);
++                    }
++                    else
++                        await process();
+                 }
+                 else {
+                     const { allowed, excess, groupedJobs } = this.#trackLocalGroupStart(name, jobs);
+@@ -688,13 +702,27 @@
      #notifyEnabled(queueNotify) {
          return !!queueNotify && !this.config.noListenNotify;
      }
@@ -74,10 +105,17 @@ index 5fe94e9..b4ad681 100644
      }
      // Gap recovery: after the listener (re)connects, notifications emitted during the
 diff --git a/dist/plans.js b/dist/plans.js
-index fff4131..11154a4 100644
 --- a/dist/plans.js
 +++ b/dist/plans.js
-@@ -1312,6 +1312,11 @@ function buildFetchParams(options) {
+@@ -399,6 +399,7 @@
+   retry_delay_max as "retryDelayMax",
+   start_after as "startAfter",
+   started_on as "startedOn",
++  started_on::text as "attemptStartedOn",
+   singleton_key as "singletonKey",
+   singleton_on as "singletonOn",
+   deletion_seconds as "deleteAfterSeconds",
+@@ -1312,6 +1313,11 @@
      let tiersParam = '';
      let minPriorityParam = '';
      let maxPriorityParam = '';
@@ -89,7 +127,7 @@ index fff4131..11154a4 100644
      if (hasIgnoreSingletons) {
          paramIndex++;
          ignoreSingletonsParam = `$${paramIndex}::text[]`;
-@@ -1347,7 +1352,7 @@ function buildFetchParams(options) {
+@@ -1347,7 +1353,7 @@
          maxPriorityParam = `$${paramIndex}::int`;
          values.push(maxPriority);
      }
@@ -98,7 +136,7 @@ index fff4131..11154a4 100644
  }
  /**
   * Builds the fetch query for claiming jobs from the queue.
-@@ -1367,6 +1372,16 @@ function buildFetchParams(options) {
+@@ -1367,6 +1373,16 @@
   */
  export function fetchNextJob(options, noSkipLocked = false) {
      const { schema, table, name, policy, limit, includeMetadata, ignoreStartAfter = false, groupConcurrency, minPriority, maxPriority } = options;
@@ -115,7 +153,7 @@ index fff4131..11154a4 100644
      const keyStrictFifo = policy === QUEUE_POLICIES.key_strict_fifo;
      const singletonFetch = limit > 1 && (policy === QUEUE_POLICIES.singleton || policy === QUEUE_POLICIES.stately);
      const hasIgnoreSingletons = options.ignoreSingletons != null && options.ignoreSingletons.length > 0;
-@@ -1467,20 +1482,29 @@ export function fetchNextJob(options, noSkipLocked = false) {
+@@ -1467,20 +1483,29 @@
                AND b.id <> j.id
            )`
              : '',
@@ -147,7 +185,7 @@ index fff4131..11154a4 100644
      // one now() and therefore ties on created_on, and those ties resolve today in random uuid order,
      // not insertion order. Without it the index satisfies the ordering outright rather than through
      // an Incremental Sort — 0.097 -> 0.031 ms and 50 -> 5 buffers at limit=1 — and ties fall back to
-@@ -1493,7 +1517,7 @@ export function fetchNextJob(options, noSkipLocked = false) {
+@@ -1493,7 +1518,7 @@
          SELECT ${selectCols}
          FROM ${schema}.${table} j
          WHERE ${whereConditions}
@@ -156,20 +194,30 @@ index fff4131..11154a4 100644
          LIMIT ${limit}
          ${lockClause}
        )`;
+@@ -1856,7 +1881,7 @@
+     return `
+     WITH results AS (
+       UPDATE ${schema}.${table}
+-      SET heartbeat_on = now()
++      SET heartbeat_on = clock_timestamp()
+       WHERE name = $1
+         AND id = ANY($2::uuid[])
+         AND state = '${JOB_STATES.active}'
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index 675d74d..e2e7af5 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
-@@ -673,6 +673,8 @@ export interface WorkConcurrencyOptions {
+@@ -673,6 +673,10 @@
      groupConcurrency?: number | GroupConcurrencyConfig;
  }
  export type WorkOptions = JobFetchOptions & JobPollingOptions & WorkConcurrencyOptions & {
++    /** Single-job attempt scope, including heartbeat, settlement, timeout and forced shutdown. */
++    runWithJob?: (job: Job<unknown>, run: () => Promise<unknown>) => Promise<unknown>;
 +    /** Optional fetch selection; native work still owns expiry, signals and settlement. */
 +    fetch?: (options: FetchOptions) => Promise<Job<unknown>[]>;
      /**
       * Custom heartbeat refresh interval in seconds. Defaults to `heartbeatSeconds / 2`.
       * Must be strictly less than `heartbeatSeconds`.
-@@ -691,7 +693,10 @@ export interface FetchGroupConcurrencyOptions {
+@@ -691,7 +695,10 @@
      groupConcurrency?: number | GroupConcurrencyConfig;
      ignoreGroups?: string[] | null;
  }
@@ -181,3 +229,12 @@ index 675d74d..e2e7af5 100644
  export interface ResolvedWorkOptions extends WorkOptions {
      pollingInterval: number;
      notifyPollingInterval: number;
+@@ -772,6 +779,8 @@
+     retryDelayMax?: number;
+     startAfter: Date;
+     startedOn: Date;
++    /** Exact database timestamp for attempt fencing (no millisecond rounding). */
++    attemptStartedOn: string;
+     singletonKey: string | null;
+     singletonOn: Date | null;
+     expireInSeconds: number;

@@ -249,9 +249,13 @@ export function backfillPageJob(runtime: BackfillRuntime) {
       retryBackoff: true,
       retryDelayMax: 300,
       expireInSeconds: 900,
+      // Fenced by the runner across tenant writes, queue dispatch and native
+      // settlement. Refresh every 15s; a dead attempt releases at the monitor.
+      heartbeatSeconds: 30,
     },
     /*
-     * Four pages at once across the instance (the `backfill` send group). Which
+     * Four pages at once per queue across workers (the `backfill` send group):
+     * ingest.backfill_page and piece.backfill each have four slots. Which
      * ready page takes a free slot is chosen by workspace share and slot time
      * (`@ocmgr/jobs` backfill-fair-share), so one workspace's long pages or many
      * connections cannot hold every slot while another's walk waits.
