@@ -125,7 +125,7 @@ describe('Settings → Destinations → Sinks', () => {
     const requests = () => recorded.filter((r) => r.path.endsWith('/delete'));
     const dialog = await archive();
     expect(dialog).toHaveAccessibleDescription(
-      /HubSpot.*stops syncing permanently.*Delivery history and existing records are kept/,
+      /HubSpot.*stops syncing permanently.*Records already in HubSpot.*stay there\. Erasures are still sent\./,
     );
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(requests()).toHaveLength(0);

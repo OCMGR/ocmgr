@@ -581,7 +581,7 @@ const mappingSubject = (id: string): 'member' | 'organisation' | 'activity' =>
   MAPPINGS[id as SinkMappingId]?.subject ?? 'member';
 /** "Snowflake" for `snowflake-organisations`: the subject has its own slot. */
 const vendorOf = (id: string): string =>
-  mappingLabel(id).replace(/ (organisations|companies|accounts)$/, '');
+  mappingLabel(id).replace(/ (organizations|organisations|companies|accounts|activities)$/, '');
 const mappingsIn = (family: SinkFamily) =>
   (Object.keys(MAPPINGS) as SinkMappingId[]).filter((id) => MAPPINGS[id].family === family);
 
@@ -987,7 +987,7 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
         >
           This sink stops syncing permanently.
           <br />
-          Delivery history and existing records are kept.
+          Records already in {vendorOf(sink.mapping)} stay there. Erasures are still sent.
         </Confirm>
       )}
     </>
