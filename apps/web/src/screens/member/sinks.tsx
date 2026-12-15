@@ -32,6 +32,7 @@ export function MemberSinks({ memberId }: { memberId: string }) {
         <SourceChip
           key={row.sinkId}
           as="button"
+          className="max-w-full flex-wrap gap-y-0 text-left"
           onClick={() => void navigate({ to: '/settings', search: { section: 'destinations' } })}
           title={
             row.sentAt === undefined
@@ -39,7 +40,10 @@ export function MemberSinks({ memberId }: { memberId: string }) {
               : `Last written ${dayMonthYear(row.sentAt)} — open this sink in Settings`
           }
         >
-          In {row.sink} as <span className="ml-1 text-muted">{row.farId}</span>
+          <span className="truncate" title={row.sink}>
+            In {row.sink} as
+          </span>
+          <span className="wrap-anywhere text-muted">{row.farId}</span>
         </SourceChip>
       ))}
     </div>
