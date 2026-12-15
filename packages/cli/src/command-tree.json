@@ -5779,6 +5779,10 @@
             "description": "pending, sent, skipped or failed"
           },
           {
+            "flags": "--requested-erasures",
+            "description": "Only sent analytics erasures with a vendor request receipt"
+          },
+          {
             "flags": "--held-erasures",
             "description": "Only erasures awaiting admin confirmation, a vendor repair or a reconnect"
           },

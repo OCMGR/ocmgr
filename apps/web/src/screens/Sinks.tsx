@@ -40,6 +40,7 @@ import {
   useCreateSink,
   useDeleteSink,
   useHeldSinkErasures,
+  useRequestedSinkErasures,
   useSendSinkTest,
   useSinkDeliveries,
   useSinks,
@@ -1101,30 +1102,61 @@ function SkippedDeliveries({ sinkId }: { sinkId: string }) {
   );
 }
 
+const ERASURE_PAGE_SIZE = 10;
+
 /** A delivered privacy request is not a completed erasure. */
 function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
-  const sent = useSinkDeliveries(sinkId, 'sent').data;
-  const requests = sent?.deliveries.filter((d) => d.deletion);
-  if (!requests?.length) return null;
+  const [offset, setOffset] = useState(0);
+  const page = useRequestedSinkErasures(sinkId, offset, ERASURE_PAGE_SIZE);
+  if (page.isPending) return <p role="status">Loading erasure requests…</p>;
+  if (page.isError)
+    return (
+      <div role="alert">
+        Could not load erasure requests.{' '}
+        <Control onClick={() => void page.refetch()}>Try again</Control>
+      </div>
+    );
+  const { deliveries, total } = page.data;
+  if (total === 0) return null;
   return (
     <section aria-label="Requested erasures" className="flex flex-col gap-2 text-base">
       <h3 className="text-section font-semibold">Erasure requested</h3>
       <p className="text-fine text-muted">
-        Analytics vendors process deletion asynchronously. Status is a snapshot from the request and
-        is not refreshed here. These receipts do not confirm completed erasure.
+        Status reflects the vendor’s response at request time. Check with the vendor to confirm
+        completed erasure.
       </p>
-      <ul>
-        {requests.map((d) => (
-          <li key={d.id} className="text-fine">
-            {d.memberId}: requested; scheduled days:{' '}
-            {(d.deletion?.days ?? (d.deletion?.day ? [d.deletion.day] : [])).join(', ') ||
-              'not supplied'}
-            ; vendor references: {d.deletion?.references?.join(', ') || 'not supplied'}; counts:{' '}
-            {d.deletion?.counts ? JSON.stringify(d.deletion.counts) : 'not supplied'}; vendor status
-            at request time: {d.deletion?.vendorStatus}.
-          </li>
-        ))}
+      <ul className="flex flex-col gap-2">
+        {deliveries.map(({ id, memberId, deletion }) => {
+          if (deletion?.state !== 'requested') return null;
+          const days = deletion.days?.length ? deletion.days : deletion.day ? [deletion.day] : [];
+          return (
+            <li key={id} className="break-words text-fine">
+              <span className="font-mono">{memberId}</span> · {deletion.vendorStatus}
+              {days.length > 0 && <div>Scheduled for {days.join(', ')}</div>}
+              {!!deletion.references?.length && (
+                <div>Vendor references {deletion.references.join(', ')}</div>
+              )}
+              {deletion.counts && <div>Counts {JSON.stringify(deletion.counts)}</div>}
+            </li>
+          );
+        })}
       </ul>
+      {(offset > 0 || total > ERASURE_PAGE_SIZE) && (
+        <nav aria-label="Erasure request pages" className="flex items-center gap-2">
+          <Control disabled={offset === 0} onClick={() => setOffset(offset - ERASURE_PAGE_SIZE)}>
+            Previous
+          </Control>
+          <span className="text-fine">
+            {offset + 1}–{offset + deliveries.length} of {total}
+          </span>
+          <Control
+            disabled={offset + ERASURE_PAGE_SIZE >= total}
+            onClick={() => setOffset(offset + ERASURE_PAGE_SIZE)}
+          >
+            Next
+          </Control>
+        </nav>
+      )}
     </section>
   );
 }
@@ -1567,7 +1599,7 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
           still owed.
         </p>
       )}
-      {sink.kind === 'analytics' && <RequestedAnalyticsErasures sinkId={sink.id} />}
+      {sink.kind === 'analytics' && <RequestedAnalyticsErasures key={sink.id} sinkId={sink.id} />}
       <HeldErasures sinkId={sink.id} isOwner={isOwner} />
       <SkippedDeliveries sinkId={sink.id} />
       {isOwner && !sink.archivedAt && <SinkForm sink={sink} onClose={back} />}

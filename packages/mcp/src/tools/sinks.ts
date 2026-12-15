@@ -264,6 +264,7 @@ export const list_sink_deliveries = defineTool({
         ...(input.organisation_id !== undefined ? { organisationId: input.organisation_id } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
         ...(input.held_erasures === true ? { heldErasures: true } : {}),
+        ...(input.requested_erasures === true ? { requestedErasures: true } : {}),
         ...(input.limit !== undefined ? { limit: input.limit } : {}),
       });
       /*

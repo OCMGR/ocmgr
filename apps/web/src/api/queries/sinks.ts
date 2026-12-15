@@ -89,6 +89,21 @@ export function useSinkDeliveries(
   });
 }
 
+/** Page receipts independently of the latest write shown in the delivery summary. */
+export function useRequestedSinkErasures(sinkId: string, offset: number, limit: number) {
+  return useQuery<SinkDeliveryList, Error>({
+    queryKey: ['sink-deliveries', sinkId, 'requested-erasures', offset, limit],
+    staleTime: 10_000,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET('/v1/sink-deliveries', {
+          params: { query: { sink_id: sinkId, requested_erasures: true, offset, limit } },
+          signal,
+        }),
+      ),
+  });
+}
+
 /** Erasures a vendor refused or a reconnect holds, until repaired or an owner closes them. */
 export function useHeldSinkErasures(sinkId: string) {
   return useQuery<SinkDeliveryList, Error>({

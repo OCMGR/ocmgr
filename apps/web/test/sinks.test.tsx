@@ -638,6 +638,75 @@ describe('Settings → Destinations → Sinks', () => {
     });
   });
 
+  it('pages through analytics erasures separately from the latest successful write', async () => {
+    const sink = {
+      ...SINKS[0],
+      id: 'analytics-1',
+      name: 'Analytics',
+      kind: 'analytics',
+      mapping: 'amplitude',
+      subject: 'activity',
+      topics: ['activity.created'],
+      config: { user_key: 'member_id' },
+    };
+    const requests = Array.from({ length: 11 }, (_, i) => ({
+      id: `receipt-${i}`,
+      memberId: `member-${i}`,
+      status: 'sent',
+      action: 'redact',
+      deletion: {
+        state: 'requested',
+        vendorStatus: 'staging',
+        days: ['2026-12-26'],
+        references: [`job-${i}`],
+      },
+    }));
+    server.use(
+      http.get('/v1/sinks', () => HttpResponse.json({ sinks: [sink] })),
+      http.get('/v1/sink-deliveries', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        if (params.get('requested_erasures') === 'true' && params.get('sink_id') === sink.id) {
+          const offset = Number(params.get('offset'));
+          return HttpResponse.json({
+            deliveries: requests.slice(offset, offset + Number(params.get('limit'))),
+            total: requests.length,
+          });
+        }
+        const deliveries =
+          params.get('status') === 'sent'
+            ? [
+                {
+                  id: 'latest',
+                  action: 'upsert',
+                  status: 'sent',
+                  memberId: 'unrelated',
+                  updatedAt: iso(0),
+                },
+              ]
+            : [];
+        return HttpResponse.json({ deliveries, total: deliveries.length });
+      }),
+    );
+    const { user } = mountAt('/settings?section=destinations&destination=sink:analytics-1');
+    const region = async () =>
+      within(await screen.findByRole('region', { name: 'Requested erasures' }));
+    const first = await region();
+    expect(first.getAllByRole('listitem')).toHaveLength(10);
+    expect(first.getByText('member-0')).toBeVisible();
+    expect(first.getByText('member-1')).toBeVisible();
+    expect(first.queryByText('unrelated')).toBeNull();
+    expect(first.getAllByText('Scheduled for 2026-12-26')).toHaveLength(10);
+    expect(first.getByText(/confirm completed erasure/)).toBeVisible();
+    await user.click(first.getByRole('button', { name: 'Next' }));
+    await screen.findByText('member-10');
+    const last = await region();
+    expect(last.getAllByRole('listitem')).toHaveLength(1);
+    expect(last.getByText(/job-10/)).toBeVisible();
+    expect(last.getByRole('button', { name: 'Next' })).toBeDisabled();
+    await user.click(last.getByRole('button', { name: 'Previous' }));
+    expect(await screen.findByText('member-0')).toBeVisible();
+  });
+
   it('shows held IDs and warning and requires a reason before confirming vendor deletion', async () => {
     const warning =
       'Confirming asks Amplitude to delete everything it holds for this user ID, including your own product data that Datum never sent. Close instead if you only want Datum to stop sending.';

@@ -126,6 +126,7 @@ export const binding128 = bindTool(TOOL_DEFINITIONS.list_sink_deliveries, {
       status: str(c, 'status'),
     }),
     ...(c.req.query('held_erasures') === 'true' ? { held_erasures: true } : {}),
+    ...(c.req.query('requested_erasures') === 'true' ? { requested_erasures: true } : {}),
     ...(int(c, 'limit') !== undefined ? { limit: int(c, 'limit') } : {}),
     ...(int(c, 'offset') !== undefined ? { offset: int(c, 'offset') } : {}),
   }),
