@@ -22,6 +22,8 @@ const stack: { panel: HTMLElement | null }[] = [];
 
 export function Overlay({
   title,
+  heading,
+  describedBy,
   onClose,
   children,
   width = 'max-w-[680px]',
@@ -33,6 +35,9 @@ export function Overlay({
   hideMobileHeading = false,
 }: {
   title: string;
+  /** Custom heading beside Close. The title still names the dialog. */
+  heading?: ReactNode;
+  describedBy?: string | undefined;
   /** Phone dialogs share a bottom sheet; Search uses the full viewport. */
   mobile?: 'sheet' | 'fullscreen';
   hideMobileHeading?: boolean;
@@ -173,6 +178,7 @@ export function Overlay({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-describedby={describedBy}
         tabIndex={-1}
         className={cx(
           'mobile-overlay-panel floating flex w-full flex-col bg-ground outline-none',
@@ -197,9 +203,11 @@ export function Overlay({
           )}
         >
           <div className={cx('flex min-w-0 flex-col gap-1', form && 'pt-1')}>
-            <h2 className={cx('font-semibold text-ink', form ? 'text-section' : 'text-head')}>
-              {title}
-            </h2>
+            {heading ?? (
+              <h2 className={cx('font-semibold text-ink', form ? 'text-section' : 'text-head')}>
+                {title}
+              </h2>
+            )}
             {description && <p className="text-cell text-muted">{description}</p>}
           </div>
           <button

@@ -4,12 +4,13 @@
  * be pressed by muscle memory, so name the subject and the consequence,
  * with Cancel first and the action second, as in `BulkConfirm`.
  */
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { Overlay } from './Overlay.js';
-import { Control } from './primitives.js';
+import { Control, cx } from './primitives.js';
 
 export function Confirm({
   title,
+  subject,
   action,
   busy = false,
   onClose,
@@ -18,6 +19,8 @@ export function Confirm({
 }: {
   /** The question, naming what is about to happen to which thing. */
   title: string;
+  /** Identify a particular account, grant or connection above the question. */
+  subject?: { icon: ReactNode; label: string; detail: string } | undefined;
   /** The verb on the button that does it. */
   action: string;
   busy?: boolean;
@@ -25,14 +28,61 @@ export function Confirm({
   onConfirm: () => void;
   children: ReactNode;
 }) {
+  const subjectId = useId();
+  const messageId = useId();
+  const button =
+    subject && 'min-h-11 flex-1 justify-center max-md:text-row-m md:min-h-8 md:flex-none';
   return (
-    <Overlay title={title} onClose={onClose} width="max-w-[480px]">
-      <p className="text-base leading-5 text-muted">{children}</p>
-      <div className="flex justify-end gap-2">
-        <Control variant="ghost" onClick={onClose}>
+    <Overlay
+      title={title}
+      onClose={onClose}
+      width={subject ? 'max-w-[448px]' : 'max-w-[480px]'}
+      describedBy={subject ? `${subjectId} ${messageId}` : undefined}
+      heading={
+        subject && (
+          <div
+            id={subjectId}
+            className="flex items-start gap-2 text-base leading-5 text-ink wrap-anywhere"
+          >
+            <span className="mt-px flex shrink-0">{subject.icon}</span>
+            <div className="min-w-0">
+              <span className="font-medium">{subject.label}</span>
+              <span aria-hidden="true" className="mx-2 text-muted">
+                /
+              </span>
+              <bdi className="inline-block max-w-full align-top text-muted">{subject.detail}</bdi>
+            </div>
+          </div>
+        )
+      }
+    >
+      <div className={subject && 'wrap-anywhere'}>
+        {subject && (
+          <h2 className="mb-1.5 font-semibold text-section-m tracking-[-0.015em] text-ink">
+            {title}
+          </h2>
+        )}
+        <p
+          id={messageId}
+          className={cx(subject ? 'text-row' : 'text-base', 'leading-5 text-muted')}
+        >
+          {children}
+        </p>
+      </div>
+      <div className={cx('flex justify-end gap-2', subject && 'mt-1.5')}>
+        <Control
+          variant="ghost"
+          className={cx(button, subject && 'font-medium max-md:bg-wash max-md:text-ink md:px-3')}
+          onClick={onClose}
+        >
           Cancel
         </Control>
-        <Control variant="solid" disabled={busy} onClick={onConfirm}>
+        <Control
+          variant="solid"
+          className={cx(button, subject && 'md:px-3.5')}
+          disabled={busy}
+          onClick={onConfirm}
+        >
           {busy ? `${action}…` : action}
         </Control>
       </div>

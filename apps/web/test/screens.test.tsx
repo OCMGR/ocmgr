@@ -687,7 +687,8 @@ describe('Settings', () => {
     await user.click(buttons[1] as HTMLElement);
     const confirm = await screen.findByRole('dialog', { name: 'Disconnect Some Agent?' });
     // Whose agent it is, because an owner is disconnecting somebody else's.
-    expect(confirm).toHaveTextContent('grace@lattice.com');
+    expect(confirm).toHaveAccessibleDescription(/grace@lattice.com.*Gateway: notion only/);
+    expect(confirm).toHaveTextContent('Reconnecting requires approval.');
     // Only this row's endpoints: the same client may hold another grant here.
     expect(confirm).toHaveTextContent('Gateway: notion only');
     expect(requestsTo('/auth/oauth/connectors/revoke')).toHaveLength(0);

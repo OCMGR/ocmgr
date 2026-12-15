@@ -361,9 +361,17 @@ describe('trusted identity providers', () => {
       await user.click(await screen.findByRole('button', { name: 'Actions for Okta' }));
       await user.click(screen.getByRole('menuitem', { name: action }));
       let dialog = within(screen.getByRole('dialog', { name: `${action} Okta?` }));
-      expect(dialog.getByText(/stops on its next request/)).toHaveTextContent(
-        'Re-enabling does not bring old tokens back.',
-      );
+      if (action === 'Disable') {
+        expect(dialog.getByText('Trusted provider')).toBeVisible();
+        expect(dialog.getByText(okta.issuer)).toBeVisible();
+        expect(dialog.getByText(/lose access on their next request/)).toHaveTextContent(
+          /won’t restore their tokens/,
+        );
+      } else {
+        expect(dialog.getByText(/stops on its next request/)).toHaveTextContent(
+          'Re-enabling does not bring old tokens back.',
+        );
+      }
       expect(patches).toHaveLength(0);
       expect(deletes).toHaveLength(0);
       await user.click(dialog.getByRole('button', { name: 'Cancel' }));

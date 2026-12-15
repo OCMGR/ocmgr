@@ -964,6 +964,11 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
         <Confirm
           title={`Archive ${sink.name}?`}
           action="Archive"
+          subject={{
+            icon: <SourceIcon decorative kind={sinkSourceKind(sink.mapping)} size={18} />,
+            label: 'Sink',
+            detail: mappingLabel(sink.mapping),
+          }}
           busy={remove.isPending}
           onClose={() => setConfirming(null)}
           onConfirm={() => {
@@ -980,10 +985,9 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
             });
           }}
         >
-          Nothing more is written to {mappingLabel(sink.mapping)}. Archiving is not deleting at
-          either end: the sink keeps its id so the record of where these records went stays legible,
-          and the records already over there are untouched — remove those in{' '}
-          {mappingLabel(sink.mapping)} itself. Switching it off instead keeps it in this list.
+          This sink stops syncing permanently.
+          <br />
+          Delivery history and existing records are kept.
         </Confirm>
       )}
     </>
