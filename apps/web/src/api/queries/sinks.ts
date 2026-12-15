@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api,
   type CreatedSink,
@@ -86,6 +86,45 @@ export function useSinkDeliveries(
           },
         }),
       ),
+  });
+}
+
+/** Page receipts independently of the latest write shown in the delivery summary. */
+export function useRequestedSinkErasures(sinkId: string, offset: number, limit: number) {
+  return useQuery({
+    queryKey: ['sink-deliveries', sinkId, 'requested-erasures', offset, limit],
+    gcTime: 0,
+    // Keep the current page on screen while the next one loads.
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => {
+      const page: SinkDeliveryList = unwrap(
+        await api.GET('/v1/sink-deliveries', {
+          params: { query: { sink_id: sinkId, requested_erasures: true, offset, limit } },
+          signal,
+        }),
+      );
+      // Project before caching. A receipt can include email addresses, custom
+      // vendor IDs and an owner's confirmation even after a member is erased.
+      const deliveries = page.deliveries.map(
+        ({ id, memberId, sentAt, status, action, deletion }) => {
+          // An older server may ignore the filter. Never label an unfiltered
+          // page's total (or a partially accepted retry) as sent requests.
+          if (status !== 'sent' || action !== 'redact' || deletion?.state !== 'requested')
+            throw new Error('Expected sent erasure receipts');
+          const { vendorStatus, days, day, references, counts } = deletion;
+          return {
+            id,
+            memberId,
+            sentAt,
+            vendorStatus,
+            days: days?.length ? days : day ? [day] : [],
+            references,
+            counts,
+          };
+        },
+      );
+      return { deliveries, total: page.total };
+    },
   });
 }
 
