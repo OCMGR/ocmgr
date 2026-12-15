@@ -19,6 +19,13 @@ export class StaleJobAttemptError extends Error {
   }
 }
 
+export class JobAttemptTransactionError extends Error {
+  constructor() {
+    super('Backfill queue writes must run after db.tenant() commits, not inside its callback');
+    this.name = 'JobAttemptTransactionError';
+  }
+}
+
 function scope(attempt: JobAttempt, refused: () => void) {
   if (!/^[a-z_][a-z0-9_]*$/.test(attempt.schema)) throw new Error('Invalid job schema');
   if (!['ingest.backfill_page', 'piece.backfill'].includes(attempt.name))
@@ -31,10 +38,16 @@ function scope(attempt: JobAttempt, refused: () => void) {
       and retry_count = ${token.retryCount} and started_on = ${token.startedOn}::timestamptz
     for update`;
   const query = new PgDialect().sqlToQuery(statement);
+  const renew = sql`update ${sql.identifier(token.schema)}.job
+    set heartbeat_on = clock_timestamp()
+    where name = ${token.name} and id = ${token.id}::uuid and state = 'active'
+      and retry_count = ${token.retryCount} and started_on = ${token.startedOn}::timestamptz
+    returning id`;
   return {
     token,
     statement,
     query,
+    renew,
     assert(rows: readonly unknown[]) {
       if (rows.length === 1) return;
       refused();
@@ -43,6 +56,35 @@ function scope(attempt: JobAttempt, refused: () => void) {
   };
 }
 const attempts = new AsyncLocalStorage<ReturnType<typeof scope>>();
+const tenantTransactions = new AsyncLocalStorage<{
+  attempt: ReturnType<typeof scope>;
+  open: boolean;
+}>();
+
+/** Track the callback AND commit, but not post-commit work. Heartbeat timers
+ * are siblings of the transaction: waiting for its lock cannot self-block. */
+export async function withJobAttemptTenantTransaction<T>(run: () => Promise<T>): Promise<T> {
+  const attempt = currentJobAttempt();
+  if (!attempt) return run();
+  const transaction = { attempt, open: true };
+  try {
+    return await tenantTransactions.run(transaction, run);
+  } finally {
+    transaction.open = false;
+  }
+}
+
+export function assertJobAttemptQueueAllowed(): void {
+  const transaction = tenantTransactions.getStore();
+  if (transaction?.open && transaction.attempt === currentJobAttempt())
+    throw new JobAttemptTransactionError();
+}
+
+/** Only shared service startup belongs here. Never detach page work or expire
+ * its store: a late page callback must still refuse writes after settlement. */
+export function withoutJobAttempt<T>(run: () => T): T {
+  return attempts.exit(() => tenantTransactions.exit(run));
+}
 
 /** Also inherited by late callbacks after their handler has timed out. */
 export function withJobAttempt<T>(attempt: JobAttempt, refused: () => void, run: () => T): T {

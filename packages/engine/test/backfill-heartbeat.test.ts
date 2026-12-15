@@ -90,7 +90,7 @@ describe.skipIf(databaseUrl() === null)('backfill page heartbeat takeover', () =
       const adapter = a.boss.getDb(),
         execute = adapter.executeSql.bind(adapter);
       vi.spyOn(adapter, 'executeSql').mockImplementation((text, values) =>
-        text.includes('SET heartbeat_on = now()')
+        text.includes('SET heartbeat_on = clock_timestamp()')
           ? Promise.resolve({ rows: [{ count: '1' }] })
           : execute(text, values),
       );

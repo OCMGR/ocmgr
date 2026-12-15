@@ -37,6 +37,7 @@ import {
   reconcileJobIndexes,
   StaleJobAttemptError,
   type TenantDb,
+  withoutJobAttempt,
 } from '@ocmgr/db';
 import {
   activeTraceId,
@@ -381,26 +382,29 @@ export function createWorker(options: WorkerOptions): Worker {
   const schema = options.schema ?? 'pgboss';
   let removePoolMetrics = () => {};
   let stopHeartbeatMonitor = async () => {};
-  const boss = new PgBoss({
-    connectionString: options.connectionString,
-    ...(options.schema !== undefined ? { schema: options.schema } : {}),
-    application_name: 'ocmgr-jobs',
-    // Maintenance and cron belong to whoever is actually working the queues.
-    // An enqueue-only handle that also supervised would mean the API process
-    // archiving jobs it never runs.
-    supervise: work,
-    schedule: work,
-    // The LISTEN half of a queue's `notify`. Only a process that works the
-    // queues has anything to wake, and the listener is a connection held open
-    // for the life of the process — one an ingest or an API process holding an
-    // enqueue-only handle should not pay for. The NOTIFY half is inlined into
-    // the producer's insert whatever this says.
-    useListenNotify: work,
-    // `burstWhenReadyExceeds` reads the ready count from this cache, so a
-    // backlog starts bursting at most this long after it forms. A shorter
-    // interval reduces that delay; the refresh is one read of the queue table.
-    queueCacheIntervalSeconds: 10,
-  });
+  const boss = withoutJobAttempt(
+    () =>
+      new PgBoss({
+        connectionString: options.connectionString,
+        ...(options.schema !== undefined ? { schema: options.schema } : {}),
+        application_name: 'ocmgr-jobs',
+        // Maintenance and cron belong to whoever is actually working the queues.
+        // An enqueue-only handle that also supervised would mean the API process
+        // archiving jobs it never runs.
+        supervise: work,
+        schedule: work,
+        // The LISTEN half of a queue's `notify`. Only a process that works the
+        // queues has anything to wake, and the listener is a connection held open
+        // for the life of the process — one an ingest or an API process holding an
+        // enqueue-only handle should not pay for. The NOTIFY half is inlined into
+        // the producer's insert whatever this says.
+        useListenNotify: work,
+        // `burstWhenReadyExceeds` reads the ready count from this cache, so a
+        // backlog starts bursting at most this long after it forms. A shorter
+        // interval reduces that delay; the refresh is one read of the queue table.
+        queueCacheIntervalSeconds: 10,
+      }),
+  );
   fenceBackfillQueueWrites(boss);
   // A pg-boss `error` with no listener is an unhandled 'error' event, which
   // takes the process down. Ours is a log line: the failure is a job's, the
@@ -638,7 +642,7 @@ export function createWorker(options: WorkerOptions): Worker {
     }
   };
 
-  return {
+  const worker: Worker = {
     boss,
     stopSignal: stopping.signal,
     enqueue,
@@ -932,6 +936,12 @@ export function createWorker(options: WorkerOptions): Worker {
       }
     },
   };
+  // Enqueue-only handles can be opened lazily by a page. Their queue cache,
+  // pool/listener and maintenance callbacks belong to the service, not that
+  // first page. Calls made through the handle still inherit their caller.
+  const start = worker.start;
+  worker.start = () => withoutJobAttempt(start);
+  return worker;
 }
 
 /** The receipt keeps the classification and codes; frames stay in the log. */

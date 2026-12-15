@@ -1,5 +1,13 @@
 import { expect, it, vi } from 'vitest';
-import { currentJobAttempt, StaleJobAttemptError, withJobAttempt } from '../src/job-attempt.js';
+import {
+  assertJobAttemptQueueAllowed,
+  currentJobAttempt,
+  JobAttemptTransactionError,
+  StaleJobAttemptError,
+  withJobAttempt,
+  withJobAttemptTenantTransaction,
+  withoutJobAttempt,
+} from '../src/job-attempt.js';
 
 const token = {
   schema: 'pgboss',
@@ -8,6 +16,48 @@ const token = {
   retryCount: 3,
   startedOn: '2026-12-15 12:34:56.123456+00',
 };
+
+it("detaches a lazy service timer without releasing the page's late callbacks", async () => {
+  const seen: unknown[] = [];
+  let shared!: ReturnType<typeof setInterval>;
+  try {
+    await withJobAttempt(
+      token,
+      () => {},
+      async () => {
+        // Service creation may be lazy, but all its future ticks are independent
+        // of the page that happened to initialize it.
+        shared = withoutJobAttempt(() => setInterval(() => seen.push(currentJobAttempt()), 10));
+        setTimeout(() => {
+          expect(() => currentJobAttempt()?.assert([])).toThrow(StaleJobAttemptError);
+          seen.push('late page refused');
+        }, 15);
+      },
+    );
+    // The handler has settled. Do not turn its inherited scope into no scope.
+    await vi.waitFor(() =>
+      expect(seen.filter((value) => value === undefined).length).toBeGreaterThanOrEqual(2),
+    );
+    expect(seen).toContain('late page refused');
+  } finally {
+    clearInterval(shared);
+  }
+});
+
+it('rejects queue work in a tenant callback but allows sibling heartbeat and post-commit work', async () => {
+  await withJobAttempt(
+    token,
+    () => {},
+    async () => {
+      const heartbeat = Promise.resolve().then(() => assertJobAttemptQueueAllowed());
+      await withJobAttemptTenantTransaction(async () => {
+        expect(() => assertJobAttemptQueueAllowed()).toThrow(JobAttemptTransactionError);
+        await heartbeat;
+      });
+      expect(() => assertJobAttemptQueueAllowed()).not.toThrow();
+    },
+  );
+});
 
 it('retains the exact immutable claim in late work and isolates concurrent attempts', async () => {
   let late!: () => Promise<string | undefined>;

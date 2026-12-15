@@ -194,6 +194,15 @@ diff --git a/dist/plans.js b/dist/plans.js
          LIMIT ${limit}
          ${lockClause}
        )`;
+@@ -1856,7 +1881,7 @@
+     return `
+     WITH results AS (
+       UPDATE ${schema}.${table}
+-      SET heartbeat_on = now()
++      SET heartbeat_on = clock_timestamp()
+       WHERE name = $1
+         AND id = ANY($2::uuid[])
+         AND state = '${JOB_STATES.active}'
 diff --git a/dist/types.d.ts b/dist/types.d.ts
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts

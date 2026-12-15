@@ -20,7 +20,7 @@ import type { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
 import type { PgTransaction } from 'drizzle-orm/pg-core';
 import type { Pool, PoolClient } from 'pg';
 import { databaseStatementTimeout } from './deadline.js';
-import { currentJobAttempt } from './job-attempt.js';
+import { currentJobAttempt, withJobAttemptTenantTransaction } from './job-attempt.js';
 import { setRole } from './plan-recovery.js';
 import { installPoolFailoverRecovery } from './pool-failover.js';
 import { inTransaction } from './pool-transaction.js';
@@ -441,47 +441,58 @@ function scopedDb(pool: Pool, leased?: PoolClient): TenantDb {
     // Match Postgres uuid::text so downstream string keys agree with DB/vault locks.
     workspaceId = workspaceId.toLowerCase();
     const pending: TenantCommitWork[] = [];
-    const result = await root.transaction(async (tx) => {
-      // Lock before dropping to the tenant role, on this SAME connection. A
-      // reclaimed page cannot write through any helper, including catch paths
-      // and post-commit work. The lock ends with this transaction, never I/O.
-      const attempt = currentJobAttempt();
-      if (attempt) attempt.assert((await tx.execute(attempt.statement)).rows);
-      // Role, statement timeout and workspace are transaction-local and share
-      // one parameterised round trip; the role is set first, before any tenant
-      // work (one fewer round trip per tenant transaction, ADR 0053).
-      // setRole also folds in the metrics-only job application_name. Sweeper
-      // and key-resolution system jobs use that same setup, with SET LOCAL scope.
-      const attribution = auditAttribution.getStore();
-      await setRole(
-        tx,
-        role,
-        databaseStatementTimeout(
-          statementBudget.getStore() === undefined ? timeout : `${statementBudget.getStore()}ms`,
-        ),
-        {
-          'app.workspace_id': workspaceId,
-          'app.actor_via': JSON.stringify(attribution?.via ?? null),
-          'app.actor_client': attribution?.client ? JSON.stringify(attribution.client) : '',
-        },
-      );
-      // A lease, guard or companion on this pool already counts its checkout.
-      const companion = gatewayCompanion.getStore();
-      const counted =
-        leased ||
-        gatewayGuard ||
-        (companion?.pool === pool &&
-          companion.client &&
-          companion.client === companionTransaction.getStore());
-      return tenantCommitWork.run(pending, () =>
-        fn(
-          Object.assign(tx, {
-            workspaceId,
-            tryReserveCredentialRefresh: counted ? countedRefresh : tryRefresh,
-          }) as TenantTx,
-        ),
-      );
-    });
+    const result = await withJobAttemptTenantTransaction(() =>
+      root.transaction(async (tx) => {
+        // Lock before dropping to the tenant role, on this SAME connection. A
+        // reclaimed page cannot write through any helper, including catch paths
+        // and post-commit work. The lock ends with this transaction.
+        const attempt = currentJobAttempt();
+        if (attempt) attempt.assert((await tx.execute(attempt.statement)).rows);
+        // Role, statement timeout and workspace are transaction-local and share
+        // one parameterised round trip; the role is set first, before any tenant
+        // work (one fewer round trip per tenant transaction, ADR 0053).
+        // setRole also folds in the metrics-only job application_name. Sweeper
+        // and key-resolution system jobs use that same setup, with SET LOCAL scope.
+        const attribution = auditAttribution.getStore();
+        await setRole(
+          tx,
+          role,
+          databaseStatementTimeout(
+            statementBudget.getStore() === undefined ? timeout : `${statementBudget.getStore()}ms`,
+          ),
+          {
+            'app.workspace_id': workspaceId,
+            'app.actor_via': JSON.stringify(attribution?.via ?? null),
+            'app.actor_client': attribution?.client ? JSON.stringify(attribution.client) : '',
+          },
+        );
+        // A lease, guard or companion on this pool already counts its checkout.
+        const companion = gatewayCompanion.getStore();
+        const counted =
+          leased ||
+          gatewayGuard ||
+          (companion?.pool === pool &&
+            companion.client &&
+            companion.client === companionTransaction.getStore());
+        const result = await tenantCommitWork.run(pending, () =>
+          fn(
+            Object.assign(tx, {
+              workspaceId,
+              tryReserveCredentialRefresh: counted ? countedRefresh : tryRefresh,
+            }) as TenantTx,
+          ),
+        );
+        if (attempt) {
+          // The row lock is still ours. A waiting heartbeat DELETE rechecks its
+          // predicate against this committed version, so a long live write is
+          // not failed when it releases the lock. now() would date the renewal
+          // at BEGIN; use the database wall clock immediately before commit.
+          await tx.execute(sql`reset role`);
+          attempt.assert((await tx.execute(attempt.renew)).rows);
+        }
+        return result;
+      }),
+    );
     for (const work of pending) {
       try {
         await scoped(role, timeout, workspaceId, work.run, gatewayGuard);

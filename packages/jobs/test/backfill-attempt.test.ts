@@ -1,8 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { currentJobAttempt, StaleJobAttemptError, schema, withJobAttempt } from '@ocmgr/db';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  currentJobAttempt,
+  JobAttemptTransactionError,
+  StaleJobAttemptError,
+  schema,
+  withJobAttempt,
+  withoutJobAttempt,
+} from '@ocmgr/db';
 import type { JobResult } from 'pg-boss';
 import { getConfig } from 'pg-boss/dist/attorney.js';
 import Manager from 'pg-boss/dist/manager.js';
+import { failJobsByHeartbeat } from 'pg-boss/dist/plans.js';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { databaseUrl, freshDatabase, seedWorkspace } from '../../db/test/harness.js';
@@ -22,6 +31,219 @@ const Payload = z.object({ workspaceId: z.uuid(), connectionId: z.uuid() });
 // Real native work/fetch/monitor/settlement, with only renewal suppressed to
 // model a dead process. No fail/complete call is used to make the retry ready.
 describe.skipIf(databaseUrl() === null)('fenced backfill attempts', () => {
+  it('lets a lazy service timer outlive its initializer while refusing late page writes', async () => {
+    const t = await freshDatabase();
+    const workspaceId = await seedWorkspace(t.system);
+    const job = defineSystemJob({
+      name: 'ingest.backfill_page',
+      schema: Payload,
+      run: async () => {},
+    });
+    const worker = createWorker({
+      db: t.db,
+      connectionString: t.url,
+      jobs: [job] as JobDefinition<never>[],
+      work: false,
+    });
+    const settled = gate();
+    const pending: Promise<void>[] = [];
+    try {
+      await worker.start();
+      await worker.enqueue(job, { workspaceId, connectionId: randomUUID() });
+      const [row] = await worker.boss.fetch(job.name, { includeMetadata: true });
+      if (!row) throw new Error('missing claim');
+      await runBackfillAttempt('pgboss', job.name, () => {})(row, async () => {
+        const timer = (run: () => Promise<void>) =>
+          new Promise<void>((resolve, reject) => {
+            setTimeout(() => {
+              void settled.wait.then(run).then(resolve, reject);
+            }, 0);
+          });
+        pending.push(
+          withoutJobAttempt(() =>
+            timer(async () => {
+              await t.db.tenant(workspaceId, (tx) =>
+                tx.insert(schema.tags).values({ name: 'service tick' }),
+              );
+            }),
+          ),
+        );
+        pending.push(
+          timer(async () => {
+            await expect(
+              t.db.tenant(workspaceId, (tx) =>
+                tx.insert(schema.tags).values({ name: 'late page' }),
+              ),
+            ).rejects.toBeInstanceOf(StaleJobAttemptError);
+          }),
+        );
+        await worker.boss.complete(job.name, row.id);
+      });
+      settled.release();
+      await Promise.all(pending);
+      expect(
+        await t.db.tenant(workspaceId, (tx) =>
+          tx.select({ name: schema.tags.name }).from(schema.tags),
+        ),
+      ).toEqual([{ name: 'service tick' }]);
+    } finally {
+      settled.release();
+      await Promise.allSettled(pending);
+      await worker.stop();
+      await t.close();
+    }
+  });
+
+  it('refuses a nested send before borrowing a queue client and allows it after commit', async () => {
+    const t = await freshDatabase();
+    const workspaceId = await seedWorkspace(t.system);
+    const job = defineSystemJob({
+      name: 'ingest.backfill_page',
+      schema: Payload,
+      run: async () => {},
+    });
+    const worker = createWorker({
+      db: t.db,
+      connectionString: t.url,
+      jobs: [job] as JobDefinition<never>[],
+      work: false,
+    });
+    try {
+      await worker.start();
+      const payload = { workspaceId, connectionId: randomUUID() };
+      await worker.enqueue(job, payload);
+      const [row] = await worker.boss.fetch(job.name, { includeMetadata: true });
+      if (!row) throw new Error('missing claim');
+      const adapter = worker.boss.getDb() as ReturnType<typeof worker.boss.getDb> & {
+        pool: typeof t.pool;
+      };
+      const connect = vi.spyOn(adapter.pool, 'connect');
+      await runBackfillAttempt('pgboss', job.name, () => {})(row, async () => {
+        await t.db.tenant(workspaceId, async (tx) => {
+          const checkouts = connect.mock.calls.length;
+          await expect(worker.enqueue(job, payload)).rejects.toBeInstanceOf(
+            JobAttemptTransactionError,
+          );
+          expect(connect.mock.calls).toHaveLength(checkouts);
+          // Refusal does not poison the tenant transaction.
+          await tx.insert(schema.tags).values({ name: 'still usable' });
+        });
+        expect(await worker.enqueue(job, payload)).toEqual(expect.any(String));
+        await worker.boss.complete(job.name, row.id);
+      });
+      expect(await worker.boss.findJobs(job.name, { queued: true })).toHaveLength(1);
+    } finally {
+      await worker.stop();
+      await t.close();
+    }
+  });
+
+  it.each(['monitor-first', 'touch-first'] as const)(
+    'renews a long tenant commit before waiting expiry/touch proceeds (%s)',
+    async (order) => {
+      const t = await freshDatabase();
+      const workspaceId = await seedWorkspace(t.system);
+      const job = defineSystemJob({
+        name: 'ingest.backfill_page',
+        schema: Payload,
+        queue: { heartbeatSeconds: 10, retryLimit: 2, retryDelay: 0 },
+        run: async () => {},
+      });
+      const worker = createWorker({
+        db: t.db,
+        connectionString: t.url,
+        jobs: [job] as JobDefinition<never>[],
+        work: false,
+      });
+      const entered = gate(),
+        finish = gate();
+      let writing: Promise<unknown> | undefined;
+      const waits: Promise<unknown>[] = [];
+      try {
+        await worker.start();
+        await worker.enqueue(job, { workspaceId, connectionId: randomUUID() });
+        const [row] = await worker.boss.fetch(job.name, { includeMetadata: true });
+        if (!row) throw new Error('missing claim');
+        // Accelerate the persisted timeout below the public queue minimum.
+        await t.pool.query(
+          "update pgboss.job set heartbeat_seconds = 1, heartbeat_on = clock_timestamp() - interval '2 seconds' where id = $1",
+          [row.id],
+        );
+        const run = runBackfillAttempt('pgboss', job.name, () => {});
+        writing = run(row, () =>
+          t.db.tenant(workspaceId, async (tx) => {
+            entered.release();
+            await delay(1_200);
+            await finish.wait;
+            await tx.insert(schema.tags).values({ name: 'long live commit' });
+          }),
+        );
+        await entered.wait;
+        const queue = await worker.boss.getQueue(job.name);
+        if (!queue) throw new Error('missing queue');
+        const eligibility = await t.superuser.query(
+          `select tableoid::regclass::text as "table",
+             state = 'active' and heartbeat_seconds is not null
+               and heartbeat_on + heartbeat_seconds * interval '1 second' < now() as eligible
+           from pgboss.job where name = $1 and id = $2`,
+          [job.name, row.id],
+        );
+        expect(eligibility.rows).toEqual([{ table: `pgboss.${queue.table}`, eligible: true }]);
+        let monitorError: Error | undefined;
+        // The native SQL's "job heartbeat timeout" is beyond byte 2,300:
+        // pg_stat_activity truncates query text at 1,024 bytes by default.
+        const monitorPattern = '%backfill-renewal-monitor%';
+        const monitor = () =>
+          worker.boss
+            .getDb()
+            .executeSql(
+              `/* backfill-renewal-monitor */\n${failJobsByHeartbeat('pgboss', queue.table, [job.name])}`,
+            )
+            .catch((cause: unknown) => {
+              // Observe fast SQL failures immediately, before awaiting waits.
+              monitorError = new Error('Heartbeat monitor SQL failed', { cause });
+            });
+        const touch = () => run(row, () => worker.boss.touch(job.name, row.id));
+        const blocked = async (pattern: string) =>
+          expect
+            .poll(async () => {
+              if (monitorError) throw monitorError;
+              return Number(
+                (
+                  await t.superuser.query(
+                    "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like $1",
+                    [pattern],
+                  )
+                ).rows[0].count,
+              );
+            })
+            .toBeGreaterThan(0);
+        waits.push(order === 'monitor-first' ? monitor() : touch());
+        await blocked(order === 'monitor-first' ? monitorPattern : '%for update%');
+        waits.push(order === 'monitor-first' ? touch() : monitor());
+        await blocked(order === 'monitor-first' ? '%for update%' : monitorPattern);
+        const beforeCommit = (await t.superuser.query('select clock_timestamp() as at')).rows[0]
+          .at as Date;
+        finish.release();
+        await writing;
+        await Promise.all(waits);
+        if (monitorError) throw monitorError;
+        const [current] = await worker.boss.findJobs(job.name, { id: row.id });
+        expect(current).toMatchObject({ state: 'active', retryCount: row.retryCount });
+        // A touch transaction that began before the wait must not overwrite
+        // the commit renewal with its stale transaction_timestamp()/now().
+        expect(current?.heartbeatOn?.getTime()).toBeGreaterThanOrEqual(beforeCommit.getTime());
+        await run(row, () => worker.boss.complete(job.name, row.id));
+      } finally {
+        finish.release();
+        await writing;
+        await Promise.allSettled(waits);
+        await worker.stop();
+        await t.close();
+      }
+    },
+  );
+
   it.each(['completed', 'failed', 'deadletter', 'timeout', 'shutdown', 'heartbeat'] as const)(
     'refuses stale native %s without changing the replacement attempt',
     async (outcome) => {
@@ -200,7 +422,7 @@ describe.skipIf(databaseUrl() === null)('fenced backfill attempts', () => {
       const execute = adapter.executeSql.bind(adapter);
       let suppress = true;
       vi.spyOn(adapter, 'executeSql').mockImplementation((text, values) =>
-        suppress && text.includes('SET heartbeat_on = now()')
+        suppress && text.includes('SET heartbeat_on = clock_timestamp()')
           ? Promise.resolve({ rows: [{ count: '1' }] })
           : execute(text, values),
       );

@@ -1,4 +1,5 @@
 import {
+  assertJobAttemptQueueAllowed,
   currentJobAttempt,
   type JobAttempt,
   StaleJobAttemptError,
@@ -55,6 +56,7 @@ export function fenceBackfillQueueWrites(boss: PgBoss) {
   adapter.executeSql = async (text, values) => {
     const attempt = currentJobAttempt();
     if (!attempt) return execute(text, values);
+    assertJobAttemptQueueAllowed();
     const client = await adapter.pool.connect();
     let clean = false;
     try {
