@@ -50,6 +50,28 @@ import { ensureBackupToolsOnPath, hasPostQuantumAge, pqRecipient } from './backu
 const BASE = 'postgres://u:p@localhost:5432/db';
 
 describe('the environment schema', () => {
+  it('reports incomplete Google Sheets app settings without disclosing their values', () => {
+    const settings = {
+      OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: 'sheets-client',
+      OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET: 'sheets-secret',
+      OCMGR_AUTH_SECRET: 'a'.repeat(32),
+    };
+    expect(checkEnv({ DATABASE_URL: BASE, ...settings }).ok).toBe(true);
+    const worker = {
+      ...settings,
+      DATABASE_URL: BASE,
+      OCMGR_AUTH_SECRET: undefined,
+      OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY: 'f'.repeat(64),
+    };
+    expect(checkEnv(worker).ok).toBe(true);
+    expect(checkEnv({ ...worker, OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY: 'bad' }).ok).toBe(false);
+    for (const key of Object.keys(settings)) {
+      const report = checkEnv({ DATABASE_URL: BASE, ...settings, [key]: '' });
+      expect(report.issues.map((issue) => issue.key)).toEqual([key]);
+      expect(JSON.stringify(report)).not.toContain('sheets-secret');
+    }
+  });
+
   it('requires both vendor relay settings and validates their values', () => {
     const relay = { OCMGR_OAUTH_RELAY_URL: 'https://login.ocmgr.com', OCMGR_CELL_SLUG: 'acme' };
     expect(checkEnv({ DATABASE_URL: BASE }).ok).toBe(true);

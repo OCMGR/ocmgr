@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { oauthInstanceApp } from '@ocmgr/connector-oauth';
 import { CONNECTORS, connectorForConnection, describeConnector } from '@ocmgr/connectors';
 import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
@@ -103,7 +104,9 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
     return consent.searchParams.get('state') ?? '';
   }
   const callback = (state: string) =>
-    h.request(`/connect/${KIND}/callback?code=consent-code&state=${state}`, { cookies: owner });
+    h.request(`/connect/${encodeURIComponent(KIND)}/callback?code=consent-code&state=${state}`, {
+      cookies: owner,
+    });
 
   it('connects through the instance app and stores a grant, never the client secret', async () => {
     const id = await create();
@@ -122,7 +125,7 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
     expect(JSON.stringify(stored)).not.toContain(CLIENT_SECRET);
   });
 
-  it('refreshes with the instance secret and keeps the consent refresh token', async () => {
+  it('refreshes on the separate pieces host without the session secret or a new refresh token', async () => {
     const id = await create();
     const state = await authorize(id);
     provider.mockImplementation(google());
@@ -135,12 +138,24 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
       }),
     );
     provider.mockReset().mockImplementation(google());
-    const refreshed = await resolveConnectionCredentials(
-      run,
-      await connection(id),
-      connectorForConnection,
-    );
-    expect(refreshed.accessToken).toBe('access-refresh_token');
+    const app = oauthInstanceApp(KIND);
+    if (!app) throw new Error('Missing Sheets app');
+    const auth = process.env.OCMGR_AUTH_SECRET;
+    const key = process.env.OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY;
+    vi.stubEnv('OCMGR_AUTH_SECRET', undefined);
+    vi.stubEnv('OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY', app.grantKey.toString('hex'));
+    try {
+      const refreshed = await resolveConnectionCredentials(
+        run,
+        await connection(id),
+        connectorForConnection,
+      );
+      expect(refreshed.accessToken).toBe('access-refresh_token');
+      expect(refreshed.clientSecret).toBeUndefined();
+    } finally {
+      vi.stubEnv('OCMGR_AUTH_SECRET', auth);
+      vi.stubEnv('OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY', key);
+    }
     expect(provider).toHaveBeenCalledTimes(1);
     const saved = await run((tx) => readCredentials(tx, id));
     expect(saved).toMatchObject({ refresh_token: 'refresh-consent', app_owner: 'instance' });
@@ -205,11 +220,20 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
       expect((await callback(next)).status).toBe(302);
       const saved = await run((tx) => readCredentials(tx, id));
       expect(saved.app_owner).toBe(to === 'instance' ? 'instance' : undefined);
+      await run((tx) =>
+        setCredentials(tx, id, { ...saved, expires_at: new Date(0).toISOString() }),
+      );
+      const refreshed = await resolveConnectionCredentials(
+        run,
+        await connection(id),
+        connectorForConnection,
+      );
+      expect(refreshed.accessToken).toBe('access-refresh_token');
       expect(JSON.stringify(saved)).not.toContain(CLIENT_SECRET);
     },
   );
 
-  it('keeps customer tokens on secret rotation, but clears them on client replacement', async () => {
+  it('keeps tokens when pinning the same customer app or rotating its secret, but clears them on client replacement', async () => {
     const id = await create({ clientId: 'own-client', clientSecret: 'own-secret' });
     const state = await authorize(id, 'own-client');
     provider.mockImplementation(google('own-client', 'own-secret'));
@@ -223,6 +247,13 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
           connectorFor: connectorForConnection,
         }),
       );
+    await run((tx) =>
+      updateConnection(tx, {
+        connectionId: id,
+        connectorFor: connectorForConnection,
+        config: { app: 'customer' },
+      }),
+    );
     await update({ clientSecret: 'rotated-secret' });
     expect((await run((tx) => readCredentials(tx, id))).refresh_token).toBe('refresh-consent');
     await expect(update({ clientId: 'replacement' })).rejects.toThrow(
@@ -237,12 +268,32 @@ describe.skipIf(databaseUrl() === null)('the instance Google Sheets app', () => 
     expect(saved.access_token).toBeUndefined();
   });
 
+  it.each([
+    { scope: 'https://www.googleapis.com/auth/drive.file' },
+    { refresh_token: 'replacement-refresh', scope: 'openid' },
+  ])(
+    'preserves the working grant if Google omits offline access or drive.file (%#)',
+    async (partial) => {
+      const id = await create();
+      provider.mockImplementation(google());
+      expect((await callback(await authorize(id))).status).toBe(302);
+      const prior = await run((tx) => readCredentials(tx, id));
+      provider.mockImplementation(async () =>
+        Response.json({ access_token: 'replacement', expires_in: 3600, ...partial }),
+      );
+      const failed = await callback(await authorize(id));
+      expect(failed.status).toBe(502);
+      expect(await run((tx) => readCredentials(tx, id))).toEqual(prior);
+    },
+  );
+
   it('asks only for approval when the instance app is configured', () => {
     const setup = describeConnector(KIND, 'https://ocmgr.test');
     expect(setup?.inputs.some((input) => ['clientId', 'clientSecret'].includes(input.name))).toBe(
       false,
     );
     expect(setup?.humanSteps[0]?.what_to_say).toContain('approve Datum in Google');
+    expect(setup?.humanSteps[0]?.human_url).not.toContain('/callback');
     const connector = CONNECTORS[KIND] as Connector;
     const row = { kind: KIND, name: 'Google Sheets', status: 'active', config: {} };
     expect(missingSetupInputs(row, connector, {})).toEqual(['authorization']);

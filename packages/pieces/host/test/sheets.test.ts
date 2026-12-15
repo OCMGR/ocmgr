@@ -554,7 +554,7 @@ describe('google-sheets sink', () => {
   });
 
   /*
-   * A drive.file grant answers 404 for a spreadsheet it did not create. That is
+   * Google can answer 404 for a spreadsheet outside the drive.file grant. That is
    * not the 404 `verify` reads as "no header yet" (which would try to write
    * one): it is a 403 naming the repair.
    */
@@ -563,6 +563,7 @@ describe('google-sheets sink', () => {
     const out = await check(sheet, 'key_property_check');
     expect(out).toMatchObject({ status: 'skipped', code: 403 });
     expect(out.status === 'skipped' && out.reason).toMatch(/drive\.file/);
+    expect(out.status === 'skipped' && out.reason).toContain('original Google account and app');
     expect(out.status === 'skipped' && out.reason).toContain('"spreadsheet_id":null');
     expect(
       await invokeSheetAction(ctx(), {
