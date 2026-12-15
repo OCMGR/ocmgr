@@ -1,4 +1,5 @@
 import type { Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
+import { verificationFailure } from '@ocmgr/core';
 import { ApiClient, type ClientOptions } from './client.js';
 import { MeetupConfig, MeetupCursor } from './config.js';
 import { activity, fragments } from './parse.js';
@@ -222,7 +223,7 @@ export function createMeetupConnector(
       } catch (error) {
         return {
           ok: false,
-          message: error instanceof Error ? error.message : 'Meetup verification failed.',
+          message: verificationFailure('meetup', error),
           details: {
             hint: 'Check token expiry, approved OAuth client and Pro access; see connection setup meetup.',
           },

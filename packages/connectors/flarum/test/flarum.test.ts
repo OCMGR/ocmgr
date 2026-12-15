@@ -3,12 +3,13 @@ import {
   type ConnectorContext,
   ConnectorRateLimitError,
   connectorPollingEnabled,
+  FLARUM_SETUP_MESSAGES as guidance,
 } from '@ocmgr/core';
 import { describe, expect, it, vi } from 'vitest';
 import { assertTransientPrivacy } from '../../../core/test/transient-activity.js';
 import { createFlarumConnector, FlarumConfig, FlarumCursor } from '../src/index.js';
 
-const ctx = (version: '1.8' | '2.0' = '1.8'): ConnectorContext<FlarumConfig> => ({
+const ctx = (version: FlarumConfig['version'] = '1.8'): ConnectorContext<FlarumConfig> => ({
   connectionId: 'connection',
   ingestRunId: 'run',
   credentials: { token: 'test-key' },
@@ -80,6 +81,37 @@ describe('Flarum native connector', () => {
     });
   });
 
+  it.each([
+    [undefined, '2.1'],
+    ['2.0', '2.0'],
+    ['2.1', '2.1'],
+  ] as const)(
+    'connects an account token to 2.1.0-beta.4 with version %s',
+    async (version, expected) => {
+      const metadata = { data: forum('2.1.0-beta.4'), included: [user('9')] };
+      const users = { data: [user('9')], links: [] };
+      const { connector, fetcher } = client([metadata, metadata, users, metadata, users]);
+      const { baseUrl } = ctx().config;
+      const credentials = { token: 'test-key' };
+      const config = FlarumConfig.parse(
+        await connector.resolveSetup?.({ baseUrl, authMode: 'access-token', version }, credentials),
+      );
+      expect(config).toMatchObject({ version: expected, userId: '9', authMode: 'access-token' });
+      const context = { ...ctx(), config, credentials };
+      expect(await connector.verify(context)).toMatchObject({
+        ok: true,
+        details: { version: '2.1.0-beta.4' },
+      });
+      const page = await connector.backfill(context, null);
+      expect(page.stats?.records).toBe(1);
+      expect(page.nextCursor?.scope).toBe(
+        JSON.stringify([baseUrl, expected, '9', config.pageSize]),
+      );
+      for (const [, init] of fetcher.mock.calls)
+        expect(init?.headers).toMatchObject({ authorization: 'Token test-key' });
+    },
+  );
+
   it('discovers a key-bound actor without guessing an impersonation ID', async () => {
     const { connector, fetcher } = client([{ data: forum('1.8.10') }]);
     const config = await connector.resolveSetup?.(
@@ -104,22 +136,41 @@ describe('Flarum native connector', () => {
     });
   });
 
-  it('requires a manual release declaration when the server hides it, while still discovering the user', async () => {
-    const hidden = forum('');
-    const { connector } = client([{ data: hidden }, { data: hidden }]);
-    await expect(
-      connector.resolveSetup?.({ baseUrl: ctx().config.baseUrl }, { token: 'test-key' }),
-    ).rejects.toThrow('hides its version');
-    await expect(
-      connector.resolveSetup?.(
-        { baseUrl: ctx().config.baseUrl, version: '2.0' },
-        { token: 'test-key' },
-      ),
-    ).resolves.toMatchObject({ version: '2.0', userId: '9' });
-  });
+  it.each(['2.0', '2.1'])(
+    'discovers the user when a hidden version is declared as %s',
+    async (version) => {
+      const hidden = forum('');
+      const { connector } = client([{ data: hidden }, { data: hidden }]);
+      await expect(
+        connector.resolveSetup?.({ baseUrl: ctx().config.baseUrl }, { token: 'test-key' }),
+      ).rejects.toThrow('hides its version');
+      await expect(
+        connector.resolveSetup?.({ baseUrl: ctx().config.baseUrl, version }, { token: 'test-key' }),
+      ).resolves.toMatchObject({ version, userId: '9' });
+    },
+  );
 
   it.each([
-    ['unsupported version', forum('2.1.0')],
+    [forum('2.1.0-beta.4', '7'), 'configured user'],
+    [
+      { ...forum(), attributes: { version: '2.1.0-beta.4', baseUrl: 'https://other.example' } },
+      'different forum root',
+    ],
+  ] as const)(
+    'refuses changed account or forum metadata after a 2.1 upgrade (%#)',
+    async (metadata, error) => {
+      const { connector, fetcher } = client([{ data: metadata }, { data: metadata }]);
+      expect(await connector.verify(ctx('2.0'))).toMatchObject({
+        ok: false,
+        message: expect.stringContaining(error),
+      });
+      await expect(connector.backfill(ctx('2.0'), null)).rejects.toThrow(error);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ['unsupported version', forum('2.2.0')],
     ['prerelease', forum('2.0.0-beta.1')],
     ['anonymous actor', forum('2.0.2', '0')],
     [
@@ -175,6 +226,40 @@ describe('Flarum native connector', () => {
     ).rejects.toThrow('HTTP 401');
   });
 
+  it.each([
+    [401, guidance.unauthorized],
+    [403, guidance.forbidden],
+    [404, guidance.notFound],
+    [429, guidance.unavailable],
+    [503, guidance.unavailable],
+    [200, guidance.response],
+  ] as const)('gives safe setup and verification guidance for HTTP %i', async (status, message) => {
+    const response = () => new Response('Authorization: Token test-key', { status });
+    const { connector } = client([response(), response()]);
+    await expect(
+      connector.resolveSetup?.({ baseUrl: ctx().config.baseUrl }, ctx().credentials),
+    ).rejects.toMatchObject({ name: 'ConnectorSetupError', message });
+    expect(await connector.verify(ctx())).toEqual({ ok: false, message, details: {} });
+  });
+
+  it('does not echo an unsupported version or unexpected exception in either check', async () => {
+    const connector = createFlarumConnector({
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ data: forum('2.2.0-test-key') }))
+        .mockResolvedValueOnce(Response.json({ data: forum('2.2.0-test-key') }))
+        .mockRejectedValue(
+          Object.assign(new Error('Authorization: Token test-key'), { name: 'AbortError' }),
+        ),
+    });
+    for (const message of [guidance.unsupported, guidance.unknown]) {
+      await expect(
+        connector.resolveSetup?.({ baseUrl: ctx().config.baseUrl }, ctx().credentials),
+      ).rejects.toMatchObject({ name: 'ConnectorSetupError', message });
+      expect(await connector.verify(ctx())).toEqual({ ok: false, message, details: {} });
+    }
+  });
+
   it('verifies Flarum 2.0 and finishes an empty forum with its links array response', async () => {
     const empty = {
       data: [],
@@ -205,6 +290,8 @@ describe('Flarum native connector', () => {
   it.each([
     ['1.8', '2.0.2'],
     ['2.0', '1.8.10'],
+    ['1.8', '2.1.0-beta.4'],
+    ['2.1', '2.0.2'],
   ] as const)(
     'rejects a configured %s forum that reports %s before ingesting',
     async (configured, reported) => {
@@ -248,7 +335,7 @@ describe('Flarum native connector', () => {
     );
   });
 
-  it.each(['1.8', '2.0'] as const)(
+  it.each(['1.8', '2.0', '2.1'] as const)(
     'walks Flarum %s members and discussion/comment pages, preserving resume state and privacy',
     async (version) => {
       const { connector, fetcher } = client([
@@ -355,13 +442,11 @@ describe('Flarum native connector', () => {
         expect(url.searchParams.has('filter[created]')).toBe(false);
     },
   );
-  it.each(['2.1.0', '3.0.0', '1.7.3', '2.0.0-rc.1'])(
+  it.each(['2.2.0', '3.0.0', '1.7.3', '2.0.0-rc.1', '2.1.0-rc.1', '2.1.0-beta.5', '2.1.0-beta.40'])(
     'rejects exposed unsupported version %s before ingesting',
     async (version) => {
       const { connector, fetcher } = client([{ data: forum(version) }]);
-      await expect(connector.backfill(ctx(), null)).rejects.toThrow(
-        'stable Flarum 1.8.x and 2.0.x only',
-      );
+      await expect(connector.backfill(ctx(), null)).rejects.toThrow('unsupported Flarum version');
       expect(fetcher).toHaveBeenCalledTimes(1);
     },
   );
@@ -374,7 +459,7 @@ describe('Flarum native connector', () => {
     const denied = client([{ data: forum() }, new Response('private details', { status: 403 })]);
     expect(await denied.connector.verify(ctx())).toMatchObject({
       ok: false,
-      message: expect.stringContaining('403'),
+      message: expect.stringContaining('permission to search users'),
     });
     const permitted = client([{ data: forum() }, { data: [user('1')] }]);
     expect(await permitted.connector.verify(ctx())).toMatchObject({
@@ -481,7 +566,7 @@ describe('Flarum native connector', () => {
     await expect(malformed.connector.discover(ctx())).rejects.toThrow('invalid or oversized');
   });
   it('rejects unsupported config and leaves automatic polling disabled', () => {
-    expect(() => FlarumConfig.parse({ ...ctx().config, version: '2.1' })).toThrow();
+    expect(() => FlarumConfig.parse({ ...ctx().config, version: '2.2' })).toThrow();
     expect(() =>
       FlarumConfig.parse({ ...ctx().config, baseUrl: 'http://forum.example' }),
     ).toThrow();
@@ -620,7 +705,7 @@ it('does not create historical joins from non-ISO or timezone-less dates', async
   }
 });
 it.each(
-  (['1.8', '2.0'] as const).flatMap((version) => [
+  (['1.8', '2.0', '2.1'] as const).flatMap((version) => [
     { version, hidden: { isHidden: true } },
     { version, hidden: { isHidden: null, hiddenAt: at } },
     { version, hidden: { isHidden: false, hiddenAt: at } },

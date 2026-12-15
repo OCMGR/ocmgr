@@ -567,7 +567,7 @@ it('sanitizes credential-bearing transport errors before returning verify failur
   const verified = await h.connector.verify(h.ctx);
   expect(verified).toMatchObject({
     ok: false,
-    message: 'Circle request failed; check credentials and connectivity.',
+    message: expect.stringContaining('network access'),
   });
   expect(JSON.stringify(verified)).not.toContain('sensitive-token');
 });

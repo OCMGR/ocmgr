@@ -5,7 +5,7 @@ export * from './primitives.js';
 export * from './transient-html-body.js';
 
 import { setTimeout } from 'node:timers/promises';
-import { ConnectorRateLimitError } from '@ocmgr/core';
+import { ConnectorRateLimitError, ConnectorRequestError } from '@ocmgr/core';
 
 export interface ClientOptions {
   kind?: string;
@@ -80,13 +80,17 @@ export class ApiClient {
         });
       } catch {
         signal?.throwIfAborted();
-        throw new Error('Source API could not be reached. Check baseUrl and retry.');
+        throw new ConnectorRequestError(
+          'network',
+          'Source API could not be reached. Check baseUrl and retry.',
+        );
       }
       let data: unknown;
       try {
         data = await readJsonBounded(response);
       } catch {
-        if (response.ok) throw new Error('Source API returned unreadable JSON.');
+        if (response.ok)
+          throw new ConnectorRequestError('response', 'Source API returned unreadable JSON.');
         // Proxies commonly return HTML; retain HTTP status and retry headers.
         data = null;
       }

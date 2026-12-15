@@ -336,7 +336,7 @@ export const REGISTRATIONS: Record<string, Registration> = {
     name: 'Flarum',
     category: 'community',
     description: 'Users, discussions and posts.',
-    credential: 'API key',
+    credential: 'Account access token or API key',
     direction: 'source',
   }),
 

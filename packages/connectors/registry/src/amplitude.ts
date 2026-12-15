@@ -5,6 +5,7 @@ import {
   sinkMappingById,
 } from '@ocmgr/pieces-host';
 import { z } from 'zod';
+import { analyticsVerificationFailure } from './analytics-verification.js';
 
 const setup = sinkMappingById('amplitude').sink.setup;
 if (!setup) throw new Error('The reviewed Amplitude mapping requires setup');
@@ -32,7 +33,7 @@ export const amplitudeConnector: Connector<z.infer<typeof AmplitudeConnectionCon
       message:
         outcome.status === 'ok'
           ? 'Amplitude project credentials accepted; no user created.'
-          : 'Amplitude credentials could not be verified. Check the region and both project keys.',
+          : analyticsVerificationFailure('amplitude', outcome),
       details: {},
     };
   },

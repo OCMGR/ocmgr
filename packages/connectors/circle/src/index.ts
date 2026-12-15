@@ -1,4 +1,5 @@
 import type { BackfillPage, Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
+import { verificationFailure, verificationGuidance } from '@ocmgr/core';
 import {
   attendanceIntake,
   handleAttendanceWebhook,
@@ -10,6 +11,8 @@ import {
   type BudgetLedger,
   budgetSnapshot,
   CircleClient,
+  CircleHttpError,
+  CircleScopeRefusal,
   type ClientOptions,
   circleOptionalFailure,
   circleRecordGone,
@@ -43,6 +46,7 @@ import {
   row,
   rsvp,
   str,
+  WRONG_COMMUNITY,
 } from './parse.js';
 import { resolveCircleSetup } from './setup.js';
 
@@ -279,11 +283,21 @@ export function createCircleConnector(
           },
         };
       } catch (error) {
-        return {
-          ok: false,
-          message: error instanceof Error ? error.message : 'Circle verification failed',
-          details: {},
-        };
+        const circle = verificationGuidance.circle;
+        let message = verificationFailure('circle', error);
+        if (error instanceof CircleScopeRefusal)
+          message = ctx.credentials.headlessAuthToken ? circle.headless : circle.missing;
+        else if (
+          error instanceof CircleHttpError &&
+          error.service === 'Headless API' &&
+          [401, 403].includes(error.status)
+        )
+          message = circle.headless;
+        else if (error instanceof Error && error.message === WRONG_COMMUNITY)
+          message = circle.mismatch;
+        else if (error instanceof Error && error.message === circle.transport)
+          message = circle.transport;
+        return { ok: false, message, details: {} };
       }
     },
     async discover(ctx, options) {

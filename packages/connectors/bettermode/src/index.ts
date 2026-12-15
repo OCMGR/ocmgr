@@ -1,4 +1,5 @@
 import type { BackfillPage, Connector, ConnectorSetup } from '@ocmgr/core';
+import { verificationFailure } from '@ocmgr/core';
 import { z } from 'zod';
 import { BettermodeClient, type Fetch } from './client.js';
 import { BettermodeConfig, BettermodeCursor, scope, type Task } from './config.js';
@@ -247,11 +248,10 @@ export function createBettermodeConnector(
             'Bettermode network and read queries verified; tenant coverage acceptance remains pending.',
           details: { networkId: network.id, coverageVerified: false, warnings: [warning] },
         };
-      } catch {
+      } catch (error) {
         return {
           ok: false,
-          message:
-            'Bettermode verification failed; check credentials, installed app, region, network and API permissions.',
+          message: verificationFailure('bettermode', error),
           details: {},
         };
       }

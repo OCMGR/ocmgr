@@ -1,3 +1,4 @@
+import { verificationFailure } from '@ocmgr/core';
 import { scopeLosses } from './routing/readiness.js';
 import { releaseHeldRoutes } from './routing/reconnect-hold.js';
 
@@ -335,17 +336,24 @@ export async function verifyConnection(
       const pieceStore = connector.name.startsWith('piece:')
         ? await run(async (tx) => (await readPieceStore(tx, id)).store)
         : undefined;
-      const check = async () =>
-        VerifyResult.parse(
-          await connector.verify({
-            connectionId: id,
-            ingestRunId: 'verify',
-            ...(pieceStore ? { pieceStore } : {}),
-            config: connector.configSchema.parse(config),
-            credentials,
-            now: () => new Date().toISOString(),
-          }),
-        );
+      const parsedConfig = connector.configSchema.safeParse(config);
+      const check = async (): Promise<VerifyResult> =>
+        !parsedConfig.success
+          ? {
+              ok: false,
+              message: verificationFailure(connector.name, undefined, 'config'),
+              details: {},
+            }
+          : VerifyResult.parse(
+              await connector.verify({
+                connectionId: id,
+                ingestRunId: 'verify',
+                ...(pieceStore ? { pieceStore } : {}),
+                config: parsedConfig.data,
+                credentials,
+                now: () => new Date().toISOString(),
+              }),
+            );
       result = await check();
       if (
         connector.name === 'piece:salesforce' &&
@@ -373,14 +381,9 @@ export async function verifyConnection(
               }
             : await check();
       }
-    } catch {
-      // Unexpected errors can contain request headers or signed URLs.
-      result = {
-        ok: false,
-        message:
-          'Verification failed. Check the connection configuration and credentials, then retry.',
-        details: {},
-      };
+    } catch (error) {
+      // A thrown HTTP or rate-limit failure may carry request headers or signed URLs.
+      result = { ok: false, message: verificationFailure(connector.name, error), details: {} };
     }
   }
   result = safeResult(result, credentials);

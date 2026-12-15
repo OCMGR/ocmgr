@@ -18,6 +18,12 @@ type Log = (message: string, fields?: Record<string, unknown>) => void;
 const behindSink = sql`(s.swept_through_seq is null or c.seq > s.swept_through_seq
   or (not coalesce(e.topic = any(s.swept_topics), false) and (
     (s.deleted_at is null and e.created_at >= s.created_at and e.topic = any(s.topics))
+    -- Cleanup-only scans of disabled member sinks leave their derived
+    -- activity backlog unread. An active scan with member.updated but without
+    -- activity.created has opted out of all activity fields.
+    or (s.deleted_at is null and e.created_at >= s.created_at and e.topic='activity.created'
+        and s.subject='member' and s.kind <> 'analytics' and 'member.updated' = any(s.topics)
+        and not coalesce('member.updated' = any(s.swept_topics),false))
     or (e.topic = 'member.redacted' and (s.kind = 'analytics' or s.subject <> 'organisation'))
     or (e.topic = 'organisation.dissolved' and (s.kind = 'analytics' or s.subject = 'organisation'))
   )))`;
