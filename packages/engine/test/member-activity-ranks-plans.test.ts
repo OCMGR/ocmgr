@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -51,18 +52,18 @@ describe.skipIf(databaseUrl() === null)('hourly member activity ranks', () => {
     const ws = await seedWorkspace(t.system);
     const ids = await t.db.tenant(ws, async (tx) => {
       const c = await seedConnection(tx, 'slack');
-      await tx.execute(sql`insert into members(id, last_seen)
-        select md5(${ws} || n)::uuid, case when n = 3 then null else now() - n * interval '1 second' end
-        from generate_series(1, 3) n`);
-      await tx.execute(sql`insert into identities(connection_id, source_kind, external_id, member_id)
-        select ${c}::uuid, 'slack', n::text, md5(${ws} || n)::uuid from generate_series(1, 3) n`);
+      const ids = Array.from({ length: 3 }, () => randomUUID());
+      for (const [index, id] of ids.entries()) {
+        await tx.execute(sql`insert into members(id) values (${id}::uuid)`);
+        // The identity trigger derives members.last_seen; seed its input so it
+        // cannot overwrite a member-only timestamp with NULL during setup.
+        await tx.execute(sql`insert into identities(connection_id, source_kind, external_id, member_id, last_seen)
+          values (${c}::uuid, 'slack', ${String(index + 1)}, ${id}::uuid,
+            case when ${index} = 2 then null else now() - ${index + 1} * interval '1 second' end)`);
+      }
       await addEvents(tx, '1', 3, 'first');
       await addEvents(tx, '2', 2, 'second');
-      return (
-        await tx.execute<{ id: string }>(
-          sql`select member_id as id from identities order by external_id`,
-        )
-      ).rows.map((r) => r.id);
+      return ids;
     });
     return { ws, ids };
   }
@@ -112,14 +113,27 @@ describe.skipIf(databaseUrl() === null)('hourly member activity ranks', () => {
     );
     expect(changed.find((r) => r.member_id === ids[2])?.n).toBe(1);
 
+    expect(changed.find((r) => r.member_id === ids[0])?.last_seen).toEqual(expect.any(String));
     await t.db.tenant(ws, async (tx) => {
-      await tx.execute(sql`update members set last_seen = null where id = ${ids[0]}::uuid`);
-      await refreshMemberActivityRanks(tx);
+      await tx.execute(
+        sql`update identities set last_seen = null where member_id = ${ids[0]}::uuid`,
+      );
+      expect(
+        (await tx.execute(sql`select last_seen from members where id = ${ids[0]}::uuid`)).rows,
+      ).toEqual([{ last_seen: null }]);
     });
+    // The trigger changes only the live timestamp; the stored rank changes on
+    // refresh in a separate transaction, so its new xmin must differ.
+    expect(await readRanks()).toEqual(changed);
+    await t.db.tenant(ws, refreshMemberActivityRanks);
     const retied = await readRanks();
     expect(retied.find((r) => r.member_id === ids[0])?.last_seen).toBeNull();
+    expect(retied.find((r) => r.member_id === ids[0])?.n).toBe(4);
     expect(retied.find((r) => r.member_id === ids[0])?.version).not.toBe(
       changed.find((r) => r.member_id === ids[0])?.version,
+    );
+    expect(retied.find((r) => r.member_id === ids[0])?.tuple).not.toBe(
+      changed.find((r) => r.member_id === ids[0])?.tuple,
     );
     expect(retied.filter((r) => r.member_id !== ids[0])).toEqual(
       changed.filter((r) => r.member_id !== ids[0]),
