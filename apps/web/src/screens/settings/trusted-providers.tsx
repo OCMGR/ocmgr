@@ -7,8 +7,8 @@ import {
   useTrustedIssuers,
   useUpdateTrustedIssuer,
 } from '../../api/trusted-issuers.js';
-import { Confirm } from '../../ui/Confirm.js';
 import { Control, cx, MoreMenu } from '../../ui/primitives.js';
+import { AgentAccessConfirm } from './connection-confirm.js';
 import { idpLabel } from './idp-label.js';
 import { message } from './shared.js';
 import { TrustedProviderSheet } from './trusted-provider-sheet.js';
@@ -266,21 +266,16 @@ function OwnerTrustedProviders({
         />
       )}
       {isOwner && confirm && (
-        <Confirm
-          title={`${confirm.action} ${idpLabel(confirm.provider.issuer)}?`}
-          action={`${confirm.action} provider`}
+        <AgentAccessConfirm
+          kind="provider"
+          name={idpLabel(confirm.provider.issuer)}
+          identifier={confirm.provider.issuer}
+          action={confirm.action}
+          error={update.error ?? remove.error}
           busy={busy}
           onClose={() => setConfirm(null)}
           onConfirm={() => void applyConfirmation()}
-        >
-          Every agent {idpLabel(confirm.provider.issuer)} signed in stops on its next request.
-          Re-enabling does not bring old tokens back.
-          {(update.error ?? remove.error) && (
-            <span role="alert" className="mt-2 block text-ink">
-              {message(update.error ?? remove.error)}
-            </span>
-          )}
-        </Confirm>
+        />
       )}
     </section>
   );

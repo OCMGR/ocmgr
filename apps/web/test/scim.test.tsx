@@ -232,7 +232,9 @@ describe('Provisioning (SCIM)', () => {
     expect(screen.queryByRole('button', { name: 'Provisioning actions' })).toBeNull();
     await user.click(disconnect);
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect provisioning?' });
-    expect(within(dialog).getByText('People already added stay members.')).toBeVisible();
+    expect(dialog).toHaveAccessibleDescription(
+      /Okta.*SCIM 2.0.*stops adding and removing members.*Current members keep their access/,
+    );
     expect(calls).toEqual([]);
     await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
     expect(await screen.findByRole('button', { name: 'Connect SCIM' })).toBeVisible();

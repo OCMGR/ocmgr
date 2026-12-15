@@ -359,9 +359,17 @@ describe('gateway clients', () => {
       const { patches, deletes } = fixture();
       const { user } = mountAt('/settings?section=security');
       let dialog = await menu(user, action);
-      expect(dialog.getByText(/stops on its next request/)).toHaveTextContent(
-        'Re-enabling does not bring old tokens back.',
-      );
+      if (action === 'Disable') {
+        expect(dialog.getByText('Gateway client')).toBeVisible();
+        expect(dialog.getByText(kong.clientId)).toBeVisible();
+        expect(dialog.getByText(/lose access on their next request/)).toHaveTextContent(
+          /won’t restore their tokens/,
+        );
+      } else {
+        expect(dialog.getByText(/lose access on their next request/)).toHaveTextContent(
+          /Adding it again won’t restore their tokens/,
+        );
+      }
       expect(patches).toEqual([]);
       expect(deletes).toEqual([]);
       await user.click(dialog.getByRole('button', { name: 'Cancel' }));

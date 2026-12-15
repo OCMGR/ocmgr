@@ -582,7 +582,7 @@ const mappingSubject = (id: string): 'member' | 'organisation' | 'activity' =>
   MAPPINGS[id as SinkMappingId]?.subject ?? 'member';
 /** "Snowflake" for `snowflake-organisations`: the subject has its own slot. */
 const vendorOf = (id: string): string =>
-  mappingLabel(id).replace(/ (organisations|companies|accounts)$/, '');
+  mappingLabel(id).replace(/ (organizations|organisations|companies|accounts|activities)$/, '');
 const mappingsIn = (family: SinkFamily) =>
   (Object.keys(MAPPINGS) as SinkMappingId[]).filter((id) => MAPPINGS[id].family === family);
 
@@ -965,6 +965,11 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
         <Confirm
           title={`Archive ${sink.name}?`}
           action="Archive"
+          subject={{
+            icon: <SourceIcon decorative kind={sinkSourceKind(sink.mapping)} size={18} />,
+            label: 'Sink',
+            detail: mappingLabel(sink.mapping),
+          }}
           busy={remove.isPending}
           onClose={() => setConfirming(null)}
           onConfirm={() => {
@@ -981,10 +986,9 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
             });
           }}
         >
-          Nothing more is written to {mappingLabel(sink.mapping)}. Archiving is not deleting at
-          either end: the sink keeps its id so the record of where these records went stays legible,
-          and the records already over there are untouched — remove those in{' '}
-          {mappingLabel(sink.mapping)} itself. Switching it off instead keeps it in this list.
+          This sink stops syncing permanently.
+          <br />
+          Existing {vendorOf(sink.mapping)} records stay. Erasure requests are still sent.
         </Confirm>
       )}
     </>
