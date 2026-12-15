@@ -16,6 +16,10 @@ export const ATTRIBUTE_VALUES = {
   sink_kind: SINK_KINDS,
   level: ['nowait', 'wait', 'exclusive'],
   reason: [
+    'members_busy',
+    'membership_changed',
+    'segment_definition',
+    'deadlock',
     'client_inflight',
     'global_inflight',
     'database_busy',

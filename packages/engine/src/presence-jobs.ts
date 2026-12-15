@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isOAuthBusyError } from '@ocmgr/connector-oauth';
 import type { Connector } from '@ocmgr/core';
 import {
-  lockWorkspace as lockGraph,
+  type GraphFenceMode,
   readUsageLimit,
   schema,
   type TenantDb,
@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { storedConnectorSettings } from './connector-config.js';
 import { PresenceError } from './errors.js';
 import { lockIdentityMembers } from './ingest-member-locks.js';
-import { ingestTransaction } from './ingest-transaction.js';
+import { IngestFenceBusyError, ingestTransaction, lockIngestGraph } from './ingest-transaction.js';
 import { resolveConnectionCredentials } from './oauth.js';
 import { PushPresenceOutput, presenceIdentityIds, recordPresence } from './presence.js';
 
@@ -25,6 +25,8 @@ export const SyncPresenceOutput = z.strictObject({
   counts: PushPresenceOutput,
 });
 export interface PresenceRuntime {
+  signal?: AbortSignal | undefined;
+  log?: ((message: string, fields?: Record<string, unknown>) => void) | undefined;
   billingMode?: 'off' | 'polar';
   connectorFor(row: { kind: string; config: Record<string, unknown> }): Connector | undefined;
   now?: () => Date;
@@ -151,12 +153,12 @@ export async function syncPresence(
       throw new Error('Presence snapshot unavailable');
     if (page.nextCursor !== null && JSON.stringify(page.nextCursor) === JSON.stringify(cursor))
       throw new Error('Repeated presence cursor');
-    return await ingestTransaction(db, workspaceId, async (tx, mode) => {
+    const commit = async (tx: TenantTx, mode: GraphFenceMode) => {
       // Match pushPresence: vault fence before either row lock.
       // Vault fence shared: only excludes erasure and rotation (ADR 0053).
       await lockWorkspace(tx, 'shared');
       // Graph fence shared: presence upserts commute; member locks serialize segment evaluation (ADR 0053).
-      await lockGraph(tx, mode, 'presence.sync');
+      await lockIngestGraph(tx, mode, 'presence.sync');
       await lockIdentityMembers(
         tx,
         await presenceIdentityIds(tx, connectionId, page.presence ?? []),
@@ -207,9 +209,15 @@ export async function syncPresence(
       const result = { complete: page.nextCursor === null, counts };
       if (dryRun) throw new PresenceDryRun(result);
       return result;
+    };
+    return await ingestTransaction(db, workspaceId, commit, {
+      connectionKind: connector.name,
+      signal: runtime.signal,
+      log: runtime.log,
     });
   } catch (error) {
     if (error instanceof PresenceDryRun) return error.result;
+    if (error instanceof IngestFenceBusyError) throw error;
     if (dryRun) throw error;
     // The commit's own refusal: another poll or an edit got there first. Not
     // a source failure, so it does not mark the source failed or say "verify
@@ -319,7 +327,7 @@ export function presenceJobs(runtime: PresenceRuntime) {
         ctx.db,
         p.workspaceId,
         p.connectionId,
-        { ...runtime, now: ctx.now },
+        { ...runtime, now: ctx.now, signal: ctx.signal, log: ctx.log },
         false,
         true,
       );

@@ -1,5 +1,5 @@
 import type { BackfillPage, Connector, ConnectorContext } from '@ocmgr/core';
-import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { lockWorkspace, schema, type TenantDb, type TenantTx, tryLockWorkspace } from '@ocmgr/db';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -23,6 +23,7 @@ vi.mock('../src/backfill-batches.js', async (actual) => ({
 vi.mock('@ocmgr/db', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/db')>()),
   lockWorkspace: vi.fn(),
+  tryLockWorkspace: vi.fn(async () => true),
 }));
 vi.mock('@ocmgr/vault', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/vault')>()),
@@ -201,6 +202,7 @@ function fixture() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(tryLockWorkspace).mockResolvedValue(true);
   vi.mocked(ingest)
     .mockReset()
     .mockImplementation(async (_tx, input) => {
@@ -306,11 +308,12 @@ it('does not leak retry counts, tone events or final bookkeeping from a failed s
   });
   const report = await f.run({ queuedPageId: 'page' });
   expect(report.identitiesCreated).toBe(2);
-  expect(vi.mocked(lockWorkspace).mock.calls.map(([, mode]) => mode)).toEqual([
-    'shared',
-    'shared',
+  expect(vi.mocked(lockWorkspace).mock.calls.map(([, mode]) => mode)).toEqual(['shared', 'shared']);
+  expect(tryLockWorkspace).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
     'exclusive',
-  ]);
+    'backfill.page',
+  );
   expect(f.onIdentities).toHaveBeenCalledTimes(2);
   expect(vi.mocked(runTonePass).mock.calls.map(([, , events]) => events)).toEqual([[], []]);
   expect(writePieceStore).toHaveBeenCalledTimes(1);

@@ -756,6 +756,52 @@ describe.skipIf(databaseUrl() === null)('shared ingest derived work and source r
     });
   });
 
+  it('commits 25-member chunks and recovers a rolled-back chunk without losing dirty work', async () => {
+    const p = await setup();
+    await h.db.tenant(p.ws, (tx) =>
+      tx
+        .insert(schema.members)
+        .values(Array.from({ length: 51 }, () => ({ derivedDirtyAt: new Date() }))),
+    );
+    const dirtyCount = () =>
+      h.db.tenant(
+        p.ws,
+        async (tx) =>
+          (
+            await tx
+              .select({ id: schema.members.id })
+              .from(schema.members)
+              .where(isNotNull(schema.members.derivedDirtyAt))
+          ).length,
+      );
+    expect(await h.db.tenant(p.ws, refreshDerivedProfiles)).toEqual({
+      processed: 25,
+      remaining: true,
+    });
+    expect(await dirtyCount()).toBe(26);
+    // The prior chunk is durable, while this chunk's flags and writes roll back together.
+    await expect(
+      h.db.tenant(p.ws, async (tx) => {
+        expect(await refreshDerivedProfiles(tx)).toEqual({ processed: 25, remaining: true });
+        throw new Error('lost attempt');
+      }),
+    ).rejects.toThrow('lost attempt');
+    expect(await dirtyCount()).toBe(26);
+    // An exclusive writer can acquire between chunks: the prior transaction released its fence.
+    await h.db.tenant(p.ws, async (tx) => {
+      await tx.execute(sql`set local lock_timeout = '1s'`);
+      await lockWorkspace(tx, 'exclusive');
+    });
+    expect(await h.db.tenant(p.ws, refreshDerivedProfiles)).toEqual({
+      processed: 25,
+      remaining: true,
+    });
+    expect(await h.db.tenant(p.ws, refreshDerivedProfiles)).toEqual({
+      processed: 1,
+      remaining: false,
+    });
+  });
+
   it('overdue catch-up keeps the same batch bound across transactions', async () => {
     const p = await setup();
     // Older than the staleness bound whenever the test runs (no wall-clock read).

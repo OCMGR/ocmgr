@@ -297,7 +297,7 @@ export async function importSlackExportBatch(
       tx,
       (nested, mode, { lastBusyAttempt }) =>
         importSlackExportBatchIn(nested, input, actor, mode, lastBusyAttempt),
-      { memberBusyRetries: 3 },
+      { memberBusyRetries: 3, connectionKind: 'slack-export' },
     );
   } catch (error) {
     if (!(error instanceof MembersBusyError)) throw error;

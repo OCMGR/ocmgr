@@ -1,17 +1,40 @@
+import { debuglog } from 'node:util';
 import {
+  type FenceSite,
   fenceSavepoint,
   type GraphFenceMode,
   heldGraphFence,
+  lockWorkspace,
   MembersBusyError,
   type TenantDb,
   TenantPostCommitError,
   type TenantTx,
+  tryLockWorkspace,
 } from '@ocmgr/db';
+import { recordMetric } from '@ocmgr/telemetry';
 import { pgError } from './errors.js';
 import { IdentityMembershipChanged } from './ingest-member-locks.js';
 
 /** A shared-fence writer reached a label/filter definition write; redo it exclusive. */
 export class SegmentDefinitionWrite extends Error {}
+
+/** Retryable queue failure: no receipt or graph writes committed. */
+export class IngestFenceBusyError extends Error {
+  constructor() {
+    super('The graph fence is busy; retry the prepared ingest later');
+    this.name = 'IngestFenceBusyError';
+  }
+}
+
+/** Keep the caller's vault -> graph -> member lock order. Never queue exclusive. */
+export async function lockIngestGraph(tx: TenantTx, mode: GraphFenceMode, site: FenceSite) {
+  if (mode === 'shared') return lockWorkspace(tx, mode, site);
+  if (!(await tryLockWorkspace(tx, 'exclusive', site))) throw new IngestFenceBusyError();
+}
+
+type EscalationReason = 'members_busy' | 'membership_changed' | 'segment_definition' | 'deadlock';
+const EXCLUSIVE_FENCE_BUDGET_MS = 10_000;
+const debug = debuglog('ocmgr:ingest');
 
 export interface IngestAttempt {
   lastBusyAttempt: boolean;
@@ -20,9 +43,12 @@ export interface IngestTransactionOptions {
   /** Merged receipts must roll back to independent jobs, never escalate locks. */
   singleAttempt?: boolean;
   memberBusyRetries?: number;
-  /** Keep the prepared page in memory and drain shared writers after local retries. */
+  /** Keep the prepared page in memory and attempt exclusive after local retries. */
   exclusiveOnBusy?: boolean;
   graphMode?: GraphFenceMode;
+  connectionKind?: string;
+  signal?: AbortSignal | undefined;
+  log?: ((message: string, fields?: Record<string, unknown>) => void) | undefined;
 }
 
 /** Bounded shared evaluations may change memberships, but never the definition
@@ -39,19 +65,62 @@ export async function ingestTransaction<T>(
   let mode: GraphFenceMode = options.graphMode ?? 'shared';
   let busy = 0;
   let ownershipRetries = 0;
+  let exclusiveStarted: number | undefined;
+  let fenceMisses = 0;
+  const escalate = (reason: EscalationReason) => {
+    mode = 'exclusive';
+    exclusiveStarted = performance.now();
+    recordMetric('datum.inbound.fence_escalations', 1, {
+      reason,
+      ...(options.connectionKind ? { 'connector.kind': options.connectionKind } : {}),
+    });
+    (options.log ?? debug)('inbound: graph fence escalated', {
+      level: 'debug',
+      reason,
+      connection_kind: options.connectionKind ?? 'unknown',
+    });
+  };
+  // The inbound job escalates after repeated member-busy deferrals too.
+  if (mode === 'exclusive') escalate('members_busy');
+  const assertAttempt = () => {
+    if (options.signal?.aborted) throw new IngestFenceBusyError();
+  };
   for (;;) {
+    assertAttempt();
+    if (
+      exclusiveStarted !== undefined &&
+      performance.now() - exclusiveStarted >= EXCLUSIVE_FENCE_BUDGET_MS
+    )
+      throw new IngestFenceBusyError();
     try {
-      return await db.tenant(workspaceId, (tx) =>
-        commit(tx, mode, { lastBusyAttempt: busy >= (options.memberBusyRetries ?? 0) }),
-      );
+      return await db.tenant(workspaceId, async (tx) => {
+        assertAttempt();
+        const result = await commit(tx, mode, {
+          lastBusyAttempt: busy >= (options.memberBusyRetries ?? 0),
+        });
+        // A job observed stopped must roll back this attempt before returning to COMMIT.
+        assertAttempt();
+        return result;
+      });
     } catch (error) {
       if (error instanceof TenantPostCommitError) throw error;
+      assertAttempt();
       if (options.singleAttempt) throw error;
+      if (error instanceof IngestFenceBusyError) {
+        exclusiveStarted ??= performance.now();
+        const remaining = EXCLUSIVE_FENCE_BUDGET_MS - (performance.now() - exclusiveStarted);
+        if (remaining <= 0) throw error;
+        // The failed tenant transaction has ended, releasing vault, graph,
+        // upload and row locks. Each retry must use the caller's tenant handle.
+        const delay = Math.min(2000, 50 * 2 ** Math.min(fenceMisses++, 6) * (0.5 + Math.random()));
+        await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
+        continue;
+      }
       if (error instanceof MembersBusyError) {
         if (busy >= (options.memberBusyRetries ?? 0)) {
           if (!options.exclusiveOnBusy || mode === 'exclusive') throw error;
           // The shared attempt has rolled back. Never upgrade a held fence.
-          mode = 'exclusive';
+          escalate('members_busy');
           continue;
         }
         // db.tenant (or the upload savepoint) has rolled back: no attempt fence
@@ -69,7 +138,13 @@ export async function ingestTransaction<T>(
         pgError(error)?.code !== '40P01'
       )
         throw error;
-      mode = 'exclusive';
+      escalate(
+        error instanceof IdentityMembershipChanged
+          ? 'membership_changed'
+          : error instanceof SegmentDefinitionWrite
+            ? 'segment_definition'
+            : 'deadlock',
+      );
     }
   }
 }

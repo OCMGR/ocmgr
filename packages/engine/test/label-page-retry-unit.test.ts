@@ -7,6 +7,7 @@ import {
   type TenantDb,
   TenantPostCommitError,
   type TenantTx,
+  tryLockWorkspace,
 } from '@ocmgr/db';
 import { pieceConfigSchema, pieceMapping, runRecipe } from '@ocmgr/pieces-host';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -22,6 +23,7 @@ import { runTonePass } from '../src/tone.js';
 vi.mock('@ocmgr/db', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/db')>()),
   lockWorkspace: vi.fn(),
+  tryLockWorkspace: vi.fn(),
   readUsageLimit: vi.fn(),
 }));
 vi.mock('@ocmgr/pieces-host', async (actual) => ({
@@ -175,6 +177,7 @@ function fixture(piece: boolean) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(tryLockWorkspace).mockResolvedValue(true);
   vi.mocked(ingest).mockResolvedValue(applied);
   vi.mocked(lockIngestMembers).mockImplementation(async () => new Map([['identity', memberId]]));
   vi.mocked(resolveConnectionCredentials).mockResolvedValue({});
@@ -203,11 +206,13 @@ it.each(['inbound', 'paidInbound', 'poll'] as const)(
       throw new SegmentDefinitionWrite();
     });
     await (path === 'poll' ? f.poll() : f.inbound());
-    expect(vi.mocked(lockWorkspace).mock.calls.map(([, mode]) => mode)).toEqual([
-      'shared',
-      'exclusive',
-    ]);
+    expect(vi.mocked(lockWorkspace).mock.calls.map(([, mode]) => mode)).toEqual(['shared']);
     expect(vi.mocked(lockIngestMembers).mock.calls[0]?.[3]).toMatchObject({ noWait: true });
+    expect(tryLockWorkspace).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      'exclusive',
+      path === 'poll' ? 'piece.poll' : 'inbound.commit',
+    );
     expect(vi.mocked(lockIngestMembers).mock.calls[1]?.[3]).toEqual({ noWait: false });
     expect(vi.mocked(ingest).mock.calls[1]?.[2]).toEqual(new Set([memberId]));
     expect(vi.mocked(ingest).mock.calls[1]?.[2]).not.toBe(vi.mocked(ingest).mock.calls[0]?.[2]);
@@ -240,7 +245,7 @@ it.each(['paidInbound', 'poll'] as const)(
 it('honors inbound graphMode even when labels are present', async () => {
   const f = fixture(false);
   await f.inbound('exclusive');
-  expect(lockWorkspace).toHaveBeenCalledWith(expect.anything(), 'exclusive', 'inbound.commit');
+  expect(tryLockWorkspace).toHaveBeenCalledWith(expect.anything(), 'exclusive', 'inbound.commit');
   expect(vi.mocked(lockIngestMembers).mock.calls[0]?.[3]).toEqual({ noWait: false });
 });
 
@@ -256,7 +261,6 @@ it.each(['paidInbound', 'poll'] as const)(
       'shared',
       'shared',
       'shared',
-      'exclusive',
     ]);
     expect(vi.mocked(lockIngestMembers).mock.lastCall?.[3]).toEqual({ noWait: false });
     expect(ingest).toHaveBeenCalledTimes(1);

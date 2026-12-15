@@ -22,6 +22,7 @@ import {
   MEMBER_BUSY_EXCLUSIVE,
   memberBusyDelay,
 } from '../src/inbound-jobs.js';
+import { IngestFenceBusyError } from '../src/ingest-transaction.js';
 import { runMergeJobs } from './inbound-merge-fixture.js';
 
 vi.mock('@ocmgr/db', async (actual) => ({
@@ -657,4 +658,18 @@ it('defers merged-fetch fallbacks after their fetch aborted instead of preparing
   expect(mergeInboundFetch).toHaveBeenCalledOnce();
   expect(processInbound).not.toHaveBeenCalled();
   expect(dispatch).not.toHaveBeenCalled();
+});
+
+it('returns fence exhaustion to pg-boss normal retries without dispatch or acknowledgement', async () => {
+  const { ctx, tenant } = context();
+  const dispatch = vi.fn();
+  const job = inboundJobs({ dispatch }).process;
+  const error = new IngestFenceBusyError();
+  vi.mocked(processInbound).mockRejectedValue(error);
+  await expect(job.run({ workspaceId, id }, ctx)).rejects.toBe(error);
+  expect(job.queue).toMatchObject({ retryBackoff: true });
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(finishInboundDispatch).not.toHaveBeenCalled();
+  expect(ctx.enqueue).not.toHaveBeenCalled();
+  expect(tenant).not.toHaveBeenCalled();
 });
