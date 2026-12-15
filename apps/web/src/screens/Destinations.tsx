@@ -66,9 +66,11 @@ import {
   SinkPage,
   SinkRow,
   StatusPill,
+  sinkDestination,
   toneText,
   WebhookIcon,
 } from './Sinks.js';
+import { isMemberWarehouse } from './WarehouseMemberSettings.js';
 import './plumbing-mobile.css';
 import { EventSubscriptions } from './settings/event-subscriptions.js';
 
@@ -134,6 +136,11 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
     ? search.destination.slice(ADD_SINK_PREFIX.length)
     : undefined;
   const detail = addThrough === undefined ? search.destination : undefined;
+  const memberWarehouseDetail =
+    detail?.startsWith(SINK_PREFIX) &&
+    sinks.data?.sinks.some(
+      (sink) => detail === sinkDestination(sink.id) && isMemberWarehouse(sink.mapping),
+    );
   const connections = useConnections();
   const navigate = useNavigate();
   useEffect(() => {
@@ -226,36 +233,38 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
   return (
     <section className="plumbing-settings-page flex flex-col gap-6">
       <SettingsLeaveGuard dirty={false} secret={secret !== null || portal.data !== undefined} />
-      <div className="flex flex-wrap items-end justify-between gap-6">
-        <div className="flex flex-col gap-1.5">
-          <h2 className="text-title-m font-semibold md:text-section md:tracking-normal">
-            Destinations
-          </h2>
-          <Tooltip
-            content="Send community events and records to your own tools."
-            docsHref={docsUrl('events/destinations')}
-          >
-            <span>
-              <span className="hidden md:inline text-fine text-muted">Events and records</span>
-              <span className="text-base text-muted md:hidden">
-                Where member and activity changes are sent
+      {!memberWarehouseDetail && (
+        <div className="flex flex-wrap items-end justify-between gap-6">
+          <div className="flex flex-col gap-1.5">
+            <h2 className="text-title-m font-semibold md:text-section md:tracking-normal">
+              Destinations
+            </h2>
+            <Tooltip
+              content="Send community events and records to your own tools."
+              docsHref={docsUrl('events/destinations')}
+            >
+              <span>
+                <span className="hidden md:inline text-fine text-muted">Events and records</span>
+                <span className="text-base text-muted md:hidden">
+                  Where member and activity changes are sent
+                </span>
               </span>
-            </span>
-          </Tooltip>
+            </Tooltip>
+          </div>
+          {isOwner && detail === undefined && (
+            <ActionMenu
+              label={
+                <>
+                  Add destination
+                  <ChevronDown />
+                </>
+              }
+              items={addItems}
+              triggerClassName="pressable inline-flex h-8 min-h-0! items-center gap-1.5 rounded-control bg-accent px-3 text-base font-semibold text-on-accent hover:opacity-90"
+            />
+          )}
         </div>
-        {isOwner && detail === undefined && (
-          <ActionMenu
-            label={
-              <>
-                Add destination
-                <ChevronDown />
-              </>
-            }
-            items={addItems}
-            triggerClassName="pressable inline-flex h-8 min-h-0! items-center gap-1.5 rounded-control bg-accent px-3 text-base font-semibold text-on-accent hover:opacity-90"
-          />
-        )}
-      </div>
+      )}
 
       {portal.data && (
         <a

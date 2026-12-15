@@ -542,6 +542,61 @@ describe('Settings → Destinations → Sinks', () => {
     );
   });
 
+  it.each(['bigquery', 'snowflake', 'postgres', 's3'])(
+    'previews the two keys in %s settings without sending a test record',
+    async (mapping) => {
+      const sink = {
+        ...SINKS[0],
+        id: 'sink-1',
+        name: 'Community members',
+        mapping,
+        kind: 'warehouse',
+        subject: 'member',
+        topics: ['member.merged', 'member.updated', 'member.split'],
+        config: {},
+      };
+      server.use(http.get('/v1/sinks', () => HttpResponse.json({ sinks: [sink] })));
+      const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+      await screen.findByRole('heading', { level: 2, name: 'Community members' });
+      const fields = within(screen.getByRole('region', { name: 'Edit sink' }));
+      expect(fields.getByLabelText('Through')).toBeDisabled();
+      expect(fields.getByLabelText('Write to')).toBeDisabled();
+      const events = within(screen.getByRole('region', { name: 'Events' }));
+      expect(events.getByLabelText('a merge')).toBeChecked();
+      const section = within(screen.getByRole('region', { name: 'Member merges' }));
+      const marker = section.getByRole('checkbox', { name: 'Mark merged member IDs' });
+      expect(marker).not.toBeChecked();
+      expect(section.queryByRole('table')).toBeNull();
+      await user.click(marker);
+      const example = within(
+        section.getByRole('table', { name: 'Example member rows after a merge' }),
+      );
+      expect(
+        example.getByRole('columnheader', { name: mapping === 'snowflake' ? 'MERGED' : 'merged' }),
+      ).toBeVisible();
+      expect(example.getByRole('row', { name: /Current profile .* Mia Chen false/ })).toBeVisible();
+      expect(example.getByRole('row', { name: /Old ID .* NULL true/ })).toBeVisible();
+      if (mapping === 's3') {
+        expect(section.getByText('delivery_sequence')).toBeVisible();
+        expect(section.queryByText(/nullable Boolean/)).toBeNull();
+      } else {
+        expect(section.getByRole('heading', { name: 'Before you save' })).toBeVisible();
+        if (mapping === 'bigquery') expect(section.getByText('BOOL')).toBeVisible();
+      }
+      expect(section.getByText(/Then run Backfill/)).toBeVisible();
+      expect(recorded.filter((r) => r.method !== 'GET' && r.path.startsWith('/v1/sinks'))).toEqual(
+        [],
+      );
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(
+          bodyOf(recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/sinks/sink-1'))
+            .config,
+        ).toEqual({ mark_merges: true }),
+      );
+    },
+  );
+
   it('opens a marked warehouse sink and saves a change to its merge setting', async () => {
     const sink = {
       ...SINKS[0],
