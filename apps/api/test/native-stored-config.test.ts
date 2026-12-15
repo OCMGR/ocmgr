@@ -3,7 +3,7 @@ import type { Connector } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import { createConnection, processInbound, recordInbound } from '@ocmgr/engine';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   databaseUrl,
@@ -18,11 +18,15 @@ describe.skipIf(databaseUrl() === null)('stored config at native webhook prepara
   beforeAll(async () => {
     h = await freshDatabase();
   });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
   afterAll(async () => {
     vi.restoreAllMocks();
     await h?.close();
   });
   it('passes only connector settings to a strict webhook adapter', async () => {
+    vi.stubEnv('OCMGR_WEBHOOK_CONNECTION_CACHE_MS', '0');
     const handleWebhook = vi.fn<NonNullable<Connector['handleWebhook']>>(async (ctx) => {
       expect(ctx.config).toEqual({ org: 'org' });
       return { fragments: [], activities: [] };

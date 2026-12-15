@@ -315,8 +315,10 @@ it.each(['generic', 'github'] as const)(
 it.each(['generic', 'github'] as const)(
   '%s retries stale rotated credentials once and evicts failed verification',
   async (kind) => {
+    vi.stubEnv('OCMGR_WEBHOOK_CONNECTION_CACHE_MS', '30000');
     const f = fixture(kind);
-    await f.post();
+    expect((await f.post()).status).toBe(202);
+    expect(f.state.receipts).toHaveLength(1);
     f.reset();
     f.state.credentials =
       kind === 'github' ? { webhook_secret: `${secret}-new` } : { secret: `${secret}-new` };
@@ -325,6 +327,7 @@ it.each(['generic', 'github'] as const)(
     expect(f.state.receipts).toHaveLength(1);
     f.reset();
     expect((await f.post(`${secret}-new`)).status).toBe(202);
+    expect(f.state.receipts).toHaveLength(2);
     expect(f.counts.api).toBe(3); // verification failure evicted even the fresh value
   },
 );
