@@ -26,7 +26,7 @@ overrides:
 patchedDependencies:
   '@better-auth/sso@1.7.7': baeda6e7337535984a9911d5b0adfab1b0470d10b89502eb149b4c0cd4a76edd
   better-auth@1.7.7: 01293c98554f134878ce4f062bb849ebb9bcbaee1556a8f81679c364ed9ed624
-  pg-boss@12.30.0: a36e52560033e213f1718cef223a4603b15a351de0fc08b2e48b3feaca4668a0
+  pg-boss@12.30.0: e41ac3b8e77d8c91ba85204980bc2efa776e5eab00b12027c7d715909f13c8cb
 
 importers:
 
@@ -1026,7 +1026,7 @@ importers:
         version: 1.5.6
       pg-boss:
         specifier: 12.30.0
-        version: 12.30.0(patch_hash=a36e52560033e213f1718cef223a4603b15a351de0fc08b2e48b3feaca4668a0)
+        version: 12.30.0(patch_hash=e41ac3b8e77d8c91ba85204980bc2efa776e5eab00b12027c7d715909f13c8cb)
 
   packages/enrichment/apollo:
     dependencies:
@@ -1123,7 +1123,7 @@ importers:
         version: link:../telemetry
       pg-boss:
         specifier: 12.30.0
-        version: 12.30.0(patch_hash=a36e52560033e213f1718cef223a4603b15a351de0fc08b2e48b3feaca4668a0)
+        version: 12.30.0(patch_hash=e41ac3b8e77d8c91ba85204980bc2efa776e5eab00b12027c7d715909f13c8cb)
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -7065,7 +7065,7 @@ snapshots:
 
   path-to-regexp@8.4.2: {}
 
-  pg-boss@12.30.0(patch_hash=a36e52560033e213f1718cef223a4603b15a351de0fc08b2e48b3feaca4668a0):
+  pg-boss@12.30.0(patch_hash=e41ac3b8e77d8c91ba85204980bc2efa776e5eab00b12027c7d715909f13c8cb):
     dependencies:
       cron-parser: 5.10.0
       pg: 8.23.0

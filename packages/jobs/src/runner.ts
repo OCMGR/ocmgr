@@ -35,6 +35,7 @@ import {
   installPoolFailoverRecovery,
   nameHotStatementsOnPool,
   reconcileJobIndexes,
+  StaleJobAttemptError,
   type TenantDb,
 } from '@ocmgr/db';
 import {
@@ -55,6 +56,11 @@ import {
   type SendOptions,
 } from 'pg-boss';
 import { ZodError } from 'zod';
+import {
+  fenceBackfillQueueWrites,
+  runBackfillAttempt,
+  startBackfillHeartbeatMonitor,
+} from './backfill-attempt.js';
 import { createBackfillFairShare } from './backfill-fair-share.js';
 import { isBackfillQueue, reconcileBackfillKeys } from './backfill-keys.js';
 import { runTenantJob } from './deferral.js';
@@ -147,6 +153,8 @@ export interface WorkerOptions {
   schema?: string;
   /** Poll interval floor, seconds. Lower makes tests quick. */
   pollingIntervalSeconds?: number;
+  /** Only the backfill heartbeat check; global maintenance/stats keep their cadence. */
+  backfillHeartbeatMonitorSeconds?: number;
 }
 
 export interface Worker {
@@ -372,6 +380,7 @@ export function createWorker(options: WorkerOptions): Worker {
   const work = options.work !== false;
   const schema = options.schema ?? 'pgboss';
   let removePoolMetrics = () => {};
+  let stopHeartbeatMonitor = async () => {};
   const boss = new PgBoss({
     connectionString: options.connectionString,
     ...(options.schema !== undefined ? { schema: options.schema } : {}),
@@ -392,6 +401,7 @@ export function createWorker(options: WorkerOptions): Worker {
     // interval reduces that delay; the refresh is one read of the queue table.
     queueCacheIntervalSeconds: 10,
   });
+  fenceBackfillQueueWrites(boss);
   // A pg-boss `error` with no listener is an unhandled 'error' event, which
   // takes the process down. Ours is a log line: the failure is a job's, the
   // supervisor's job is to keep running.
@@ -607,7 +617,11 @@ export function createWorker(options: WorkerOptions): Worker {
       // System jobs with workspace payloads open their own short transactions.
       // Both shapes have released them before reaching this failure boundary.
       const workspaceId = (payload as Partial<TenantPayload> | null)?.workspaceId;
-      if (typeof workspaceId === 'string' && options.onFailure !== undefined) {
+      if (
+        !(error instanceof StaleJobAttemptError) &&
+        typeof workspaceId === 'string' &&
+        options.onFailure !== undefined
+      ) {
         try {
           await options.onFailure(error, { workspaceId, jobId: row.id, jobName: job.name });
         } catch (hookError) {
@@ -701,6 +715,15 @@ export function createWorker(options: WorkerOptions): Worker {
         });
         return;
       }
+      stopHeartbeatMonitor = await startBackfillHeartbeatMonitor(
+        boss,
+        schema,
+        options.jobs
+          .filter((job) => !options.consume || options.consume(job.name))
+          .map((job) => job.name),
+        log,
+        options.backfillHeartbeatMonitorSeconds,
+      );
       for (const name of options.retiredQueues ?? []) {
         if (options.jobs.some((job) => job.name === name))
           throw new Error(`Queue ${name} is both retired and in the catalogue`);
@@ -720,6 +743,9 @@ export function createWorker(options: WorkerOptions): Worker {
           job.name,
           {
             batchSize: w.batchSize ?? 1,
+            ...(isBackfillQueue(job.name)
+              ? { includeMetadata: true, runWithJob: runBackfillAttempt(schema, job.name, log) }
+              : {}),
             ...(job.name === 'ingest.inbound' && inboundFairShare
               ? { fetch: inboundFairShare.fetch }
               : backfillFairShare
@@ -886,11 +912,13 @@ export function createWorker(options: WorkerOptions): Worker {
     },
     beginStop(): void {
       stopping.abort();
+      void stopHeartbeatMonitor();
       inboundFairShare?.stop();
       for (const fair of backfillFairShares.values()) fair.stop();
     },
     async stop(): Promise<void> {
       stopping.abort();
+      await stopHeartbeatMonitor();
       inboundFairShare?.stop();
       for (const fair of backfillFairShares.values()) fair.stop();
       // `graceful` lets a delivery in flight finish rather than being retried

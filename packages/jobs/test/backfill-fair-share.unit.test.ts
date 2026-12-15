@@ -68,10 +68,46 @@ function fixture(options: { slots?: number; global?: number; maximum?: number } 
     running.splice(running.indexOf(head), 1);
     fair.release(head.id);
   };
-  return { fair, ready, running, lost, executeSql, fetch, queue, take, finish, client };
+  const advance = (seconds: number) => {
+    time += seconds * 1000;
+  };
+  return { fair, ready, running, lost, executeSql, fetch, queue, take, finish, client, advance };
 }
 
 describe('backfill page selection before the claim', () => {
+  it('returns the native claim identity unchanged and charges renewed pages past heartbeat expiry', async () => {
+    const f = fixture({ global: 2 });
+    const originalFetch = f.fetch.getMockImplementation();
+    if (!originalFetch) throw new Error('missing fetch');
+    let nativeRow: Job<unknown> | undefined;
+    f.fetch.mockImplementation(async (name, options) => {
+      const rows = await originalFetch(name, options);
+      nativeRow = rows[0];
+      if (nativeRow)
+        Object.assign(nativeRow, {
+          retryCount: 3,
+          attemptStartedOn: '2026-12-15 12:00:00.000123+00',
+          heartbeatSeconds: 10,
+          expireInSeconds: 900,
+        });
+      return rows;
+    });
+    f.queue('slow', 'slow-1');
+    f.queue('other', 'other-1');
+    const [row] = await f.fair.fetch({ includeMetadata: true });
+    expect(row).toBe(nativeRow);
+    expect(row).toMatchObject({ retryCount: 3, attemptStartedOn: '2026-12-15 12:00:00.000123+00' });
+    expect(f.fetch.mock.calls[0]?.[1].includeMetadata).toBe(true);
+    const other = await f.take();
+    f.finish(other, 15);
+    // A healthy page has renewed twice. Its time keeps accumulating beyond
+    // the 10s heartbeat window, up to the unchanged native 900s hard timeout.
+    f.advance(15);
+    f.queue('slow', 'slow-2');
+    f.queue('other', 'other-2');
+    expect((await f.take())?.workspace).toBe('other');
+  });
+
   it.each([
     [1, 4],
     [2, 2],

@@ -20,6 +20,7 @@ import type { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
 import type { PgTransaction } from 'drizzle-orm/pg-core';
 import type { Pool, PoolClient } from 'pg';
 import { databaseStatementTimeout } from './deadline.js';
+import { currentJobAttempt } from './job-attempt.js';
 import { setRole } from './plan-recovery.js';
 import { installPoolFailoverRecovery } from './pool-failover.js';
 import { inTransaction } from './pool-transaction.js';
@@ -441,6 +442,11 @@ function scopedDb(pool: Pool, leased?: PoolClient): TenantDb {
     workspaceId = workspaceId.toLowerCase();
     const pending: TenantCommitWork[] = [];
     const result = await root.transaction(async (tx) => {
+      // Lock before dropping to the tenant role, on this SAME connection. A
+      // reclaimed page cannot write through any helper, including catch paths
+      // and post-commit work. The lock ends with this transaction, never I/O.
+      const attempt = currentJobAttempt();
+      if (attempt) attempt.assert((await tx.execute(attempt.statement)).rows);
       // Role, statement timeout and workspace are transaction-local and share
       // one parameterised round trip; the role is set first, before any tenant
       // work (one fewer round trip per tenant transaction, ADR 0053).
