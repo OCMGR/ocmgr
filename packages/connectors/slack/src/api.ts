@@ -39,7 +39,7 @@ import type {
   WebhookRequest,
   WebhookResult,
 } from '@ocmgr/core';
-import { transientBody } from '@ocmgr/core';
+import { transientBody, verificationFailure, verificationGuidance } from '@ocmgr/core';
 import { actorIds, SlackActors, UNCLASSIFIED_ACTORS_WARNING } from './actors.js';
 import {
   nextCursor,
@@ -471,7 +471,7 @@ export function createSlackApiConnector(
       }
       cursor = nextCursor(res.data);
       if (cursor !== null) {
-        if (seen.has(cursor)) throw new Error('Slack repeated the channel list cursor.');
+        if (seen.has(cursor)) throw new Error(verificationGuidance.slack.cursor);
         seen.add(cursor);
       }
     } while (cursor !== null);
@@ -965,7 +965,8 @@ export function createSlackApiConnector(
             const missingMembership: string[] = [];
             for await (const { info, member } of publicChannels(client, ctx)) {
               if (!channelSelected(info, ctx.config.channels)) continue;
-              if (typeof member !== 'boolean') throw new Error('Slack omitted channel membership.');
+              if (typeof member !== 'boolean')
+                throw new Error(verificationGuidance.slack.membership);
               if (!member) missingMembership.push(info.name);
             }
             historyUnreadable = missingMembership.sort((a, b) => a.localeCompare(b));
@@ -1030,12 +1031,37 @@ export function createSlackApiConnector(
           details,
         };
       } catch (err) {
-        const message =
-          err instanceof SlackApiError
-            ? `Slack refused: ${err.code}${err.needed !== undefined ? ` (needs ${err.needed})` : ''}`
-            : err instanceof Error
-              ? err.message
-              : String(err);
+        const slack = verificationGuidance.slack;
+        let message = verificationFailure('slack', err);
+        if (!(ctx.credentials.accessToken ?? ctx.credentials.access_token ?? ctx.credentials.token))
+          message = slack.missing;
+        else if (err instanceof SlackApiError) {
+          switch (err.code) {
+            case 'missing_scope':
+              message = slack.scope;
+              break;
+            case 'invalid_auth':
+            case 'token_expired':
+            case 'token_revoked':
+            case 'account_inactive':
+            case 'not_authed':
+              message = slack.token;
+              break;
+            case 'network':
+              message = verificationFailure('slack', err, 'network');
+              break;
+            case 'invalid_json':
+            case 'response_too_large':
+              message = verificationFailure('slack', err, 'response');
+              break;
+            case 'ratelimited':
+              message = slack.rate;
+              break;
+          }
+        } else if (err instanceof Error) {
+          if (err.message === slack.membership) message = slack.membership;
+          if (err.message === slack.cursor) message = slack.cursor;
+        }
         return { ok: false, message, details: {} };
       }
     },

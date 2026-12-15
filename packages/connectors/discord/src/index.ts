@@ -1,4 +1,5 @@
 import type { Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
+import { verificationFailure, verificationGuidance } from '@ocmgr/core';
 import { ApiClient, ApiError, type ClientOptions } from './client.js';
 import { DiscordConfig, DiscordCursor, DiscordPollState } from './config.js';
 import { DiscordInstanceAppError, discordBotCredentials } from './instance-app.js';
@@ -259,7 +260,12 @@ export function createDiscordConnector(
       } catch (error) {
         return {
           ok: false,
-          message: error instanceof Error ? error.message : 'Discord verification failed.',
+          message:
+            checkingMembers && error instanceof ApiError && error.status === 403
+              ? ctx.credentials.app_owner === 'instance'
+                ? verificationGuidance.discord.instance
+                : verificationGuidance.discord.members
+              : verificationFailure('discord', error),
           details: {
             ...(ctx.credentials.app_owner === 'instance' ? { app: 'instance' } : {}),
             hint:

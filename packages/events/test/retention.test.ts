@@ -149,6 +149,7 @@ describe.skipIf(databaseUrl() === null)('outbound ledger retention', () => {
     const ws = await workspace();
     const held = await event(ws);
     await event(ws, 181);
+    const activity = await event(ws, 100, 'activity.created');
     await event(ws, 120); // Outside this sink's original subscription window.
     await event(ws, 100, 'member.redacted');
     const id = await sink(ws, false, false, '9223372036854775807');
@@ -157,12 +158,12 @@ describe.skipIf(databaseUrl() === null)('outbound ledger retention', () => {
       [id],
     );
     expect((await prune(ws)).outbound_events).toBe(3);
-    expect(await remaining(ws)).toEqual([held]);
+    expect(await remaining(ws)).toEqual([held, activity].sort());
     await t.superuser.query(
       'update sinks set swept_topics = topics || swept_topics where id = $1',
       [id],
     );
-    expect((await prune(ws)).outbound_events).toBe(1);
+    expect((await prune(ws)).outbound_events).toBe(2);
   });
 
   it('keeps unresolved hold windows before receipts exist, and explicit held receipts outside a window', async () => {

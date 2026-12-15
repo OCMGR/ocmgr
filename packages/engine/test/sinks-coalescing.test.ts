@@ -96,6 +96,15 @@ describe.skipIf(databaseUrl() === null)('pending warehouse upsert coalescing', (
     const send = (id: string) => deliverSink(t.db, ws, id, runtime);
     return { ws, sink, subject, insert, runtime, writes, read, send };
   }
+  it('preserves a regular update and skips a racing refresh that it already covered', async () => {
+    const f = await fixture();
+    const regular = await f.insert();
+    const refresh = await f.insert({ activityRefresh: true });
+    expect((await f.send(regular.id)).status).toBe('sent');
+    expect((await f.send(refresh.id)).status).toBe('skipped');
+    expect(f.writes).toHaveLength(1);
+    expect(f.writes[0]).toContain('Latest graph name');
+  });
   it.each(['member', 'organisation'] as const)(
     'retains every %s row and receipt while superseding a due run',
     async (kind) => {

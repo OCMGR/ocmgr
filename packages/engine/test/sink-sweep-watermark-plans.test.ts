@@ -106,7 +106,7 @@ describe.skipIf(databaseUrl() === null)('sink sweep commit watermark', () => {
     const set = await watermark(f);
     expect(set.seq).not.toBeNull();
     expect(String(set.seq)).toBe(set.head);
-    expect(set.topics).toEqual(['member.redacted', 'member.updated']);
+    expect(set.topics).toEqual(['activity.created', 'member.redacted', 'member.updated']);
 
     // Behind the watermark the anti-join is not consulted at all: with a
     // receipt gone, the event stays settled instead of coming back.
@@ -589,7 +589,7 @@ describe.skipIf(databaseUrl() === null)('sink sweep commit watermark', () => {
     const created = await record(f, 2, 'member.created');
     expect(await sweep(f)).toHaveLength(2);
     const narrow = await watermark(f);
-    expect(narrow.topics).toEqual(['member.redacted', 'member.updated']);
+    expect(narrow.topics).toEqual(['activity.created', 'member.redacted', 'member.updated']);
 
     await t.db.tenant(f.ws, (tx) =>
       tx
@@ -600,7 +600,12 @@ describe.skipIf(databaseUrl() === null)('sink sweep commit watermark', () => {
     // The new subscription walks back past the old watermark, as before it.
     expect(await sweep(f)).toEqual([...created].sort());
     const wide = await watermark(f);
-    expect(wide.topics).toEqual(['member.created', 'member.redacted', 'member.updated']);
+    expect(wide.topics).toEqual([
+      'activity.created',
+      'member.created',
+      'member.redacted',
+      'member.updated',
+    ]);
     expect(String(wide.seq)).toBe(wide.head);
   });
 

@@ -129,7 +129,7 @@ it('reports saved mappings separately from a failed verification and clears the 
     http.post('/v1/connections/:id/verify', () =>
       HttpResponse.json(
         {
-          error: { code: 'CONNECTOR', message: 'Read access unavailable.' },
+          error: { code: 'CONNECTOR', message: 'Read access unavailable. private-provider-detail' },
         },
         { status: 502 },
       ),
@@ -139,7 +139,10 @@ it('reports saved mappings separately from a failed verification and clears the 
   await user.click(await screen.findByText('Company properties'));
   await user.clear(screen.getByRole('textbox', { name: 'Company employees' }));
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
-  await screen.findByText('Mappings saved. Verification failed: Read access unavailable.');
+  await screen.findByText(
+    'Mappings saved. Verification failed. Check that HubSpot grants read access to contacts and companies.',
+  );
+  expect(document.body).not.toHaveTextContent('private-provider-detail');
   await user.click(screen.getByRole('link', { name: 'Overview' }));
   expect(screen.queryByRole('dialog', { name: 'Unsaved changes' })).toBeNull();
 });

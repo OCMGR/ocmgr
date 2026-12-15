@@ -12,6 +12,13 @@ import type { SinkSubjectKind } from '@ocmgr/pieces-host';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { staffOnlyOrganisationIds } from '../organisation-community.js';
 import { getWorkspaceSettings, type WorkspaceSettingsView } from '../team-state.js';
+import {
+  activityRefreshes,
+  type Expiry,
+  expiredActivities,
+  expiryPage,
+  memberActivityMapping,
+} from './activity-refresh.js';
 import { enqueueAnalyticsEvent } from './analytics-selection.js';
 import {
   organisationSinkPredicate,
@@ -96,7 +103,17 @@ export function sinkEventScan(sink: SinkRow, includeSubscriptions: boolean) {
     sink.kind === 'analytics'
       ? ['member.redacted', 'organisation.dissolved']
       : [alwaysReadTopic(sink.subject === 'organisation' ? 'organisation' : 'member')];
-  const topics = [...new Set([...cleanup, ...(includeSubscriptions ? sink.topics : [])])];
+  const activity = includeSubscriptions ? memberActivityMapping(sink) : [];
+  const topics = [
+    ...new Set([
+      ...cleanup,
+      ...(includeSubscriptions ? sink.topics : []),
+      ...(activity.length ? ['activity.created'] : []),
+    ]),
+  ];
+  const since = activity.length
+    ? sql`and (e.topic <> 'activity.created' or e.created_at >= ${sink.activityRefreshFrom.toISOString()}::timestamptz)`
+    : sql``;
   const list = (items: string[]) =>
     sql.join(
       items.map((topic) => sql`${topic}`),
@@ -104,7 +121,8 @@ export function sinkEventScan(sink: SinkRow, includeSubscriptions: boolean) {
     );
   return {
     topics,
-    predicate: sql`e.topic in (${list(topics)}) and
+    activity,
+    predicate: sql`e.topic in (${list(topics)}) ${since} and
       (e.created_at >= ${sink.createdAt.toISOString()}::timestamptz or e.topic in (${list(cleanup)}))`,
   };
 }
@@ -282,6 +300,16 @@ async function enqueueEventDeliveries(
     }
     if (row.kind === 'analytics') {
       out.push(...(await enqueueAnalyticsEvent(tx, row, event, insert)));
+      continue;
+    }
+    if (!subscriber && subject === 'activity' && row.subject === 'member') {
+      const refreshes = await activityRefreshes(
+        tx,
+        row,
+        [{ id: event.eventId, payload: event.payload }],
+        [],
+      );
+      out.push(...(await insert(tx, await selectedUpserts(tx, row, refreshes))));
       continue;
     }
     // A member event never makes an organisation sink's delivery, and the
@@ -699,6 +727,7 @@ export async function sweepSinkEventsPage(
   const pages: {
     sink: SinkRow;
     events: SweepEvent[];
+    expired: Awaited<ReturnType<typeof expiredActivities>>;
     topics: string[];
     /** The watermark this page earns once its receipts are written, if any. */
     advanceTo: string | null;
@@ -715,16 +744,20 @@ export async function sweepSinkEventsPage(
     // The two-integer form, with a classid of its own: the one-argument namespace
     // is shared with pg-boss, `ocmgr migrate` and `ocmgr backup`, and a `try`
     // that lost to one of them would skip this sink in silence.
-    const lock = await tx.execute<{ acquired: boolean }>(sql`
-      select pg_catalog.pg_try_advisory_xact_lock(${SINK_SWEEP_LOCK_CLASS}, pg_catalog.hashtext(${sink.id})) as acquired
-    `);
-    if (!lock.rows[0]?.acquired) continue;
-    const { topics, predicate } = sinkEventScan(
+    const { topics, predicate, activity } = sinkEventScan(
       sink,
       sink.enabled &&
         sink.deletedAt === null &&
         !(sink.subject === 'activity' && sink.backfillStartedAt && !sink.backfillCompletedAt),
     );
+    // Include the indexed expiry page in the lock read so idle sinks need no extra round trip.
+    const expiry = activity.some((f) => f.source === 'activity_90d')
+      ? expiryPage(sink, limit)
+      : sql`null`;
+    const lock = await tx.execute<{ acquired: boolean; due: Expiry[] | null }>(sql`
+      select pg_catalog.pg_try_advisory_xact_lock(${SINK_SWEEP_LOCK_CLASS}, pg_catalog.hashtext(${sink.id})) as acquired, ${expiry} as due
+    `);
+    if (!lock.rows[0]?.acquired) continue;
     // Before the page, in this transaction: every commit numbered at or below
     // the head is already committed (0161's lock). Exclude our own token:
     // SET CONSTRAINTS IMMEDIATE may have numbered it, but we can still add
@@ -741,11 +774,32 @@ export async function sweepSinkEventsPage(
     // A caught-up sink has no candidate commits. In particular, don't hash its
     // receipt history just to prove that the page is empty. The current
     // transaction's events may still be waiting for their commit sequence.
-    if (head !== null && !frontier?.own && sink.sweptThroughSeq === head && sweptFor(sink, topics))
+    const expired = lock.rows[0].due?.length
+      ? await expiredActivities(tx, sink, lock.rows[0].due)
+      : [];
+    if (expired.length === limit) fullSinkIds.push(sink.id);
+    if (
+      head !== null &&
+      !frontier?.own &&
+      sink.sweptThroughSeq === head &&
+      sweptFor(sink, topics)
+    ) {
+      if (expired.length)
+        pages.push({
+          sink,
+          expired,
+          events: [],
+          topics,
+          advanceTo: null,
+          position: null,
+          more: false,
+        });
       continue;
+    }
     const read = await readSweepPage(tx, sink, topics, predicate, frontier, limit);
     pages.push({
       sink,
+      expired,
       events: read.events,
       topics,
       advanceTo: read.advanceTo,
@@ -755,7 +809,10 @@ export async function sweepSinkEventsPage(
   }
   const lockedMembers = await lockSweepMembers(
     tx,
-    pages.flatMap((page) => page.events),
+    pages.flatMap((page) => [
+      ...page.events,
+      ...page.expired.map((e) => ({ payload: { activity_id: e.id } })),
+    ]),
   );
   // Activity ownership can change while the initial lock query waits, and
   // erasure can discover historical owners. Never wait out of UUID order
@@ -774,7 +831,7 @@ export async function sweepSinkEventsPage(
     }
     return insertSinkDeliveries(tx, pending);
   };
-  for (const { sink, events, topics, advanceTo, position, more } of pages) {
+  for (const { sink, events, expired, topics, advanceTo, position, more } of pages) {
     const pending: PendingSinkDelivery[] = [];
     const flush = async () => {
       out.push(...(await insert(tx, await selectedUpserts(tx, sink, pending))));
@@ -790,6 +847,13 @@ export async function sweepSinkEventsPage(
       // on another page. Still receipt the update so it cannot clog the walk.
       // Sinks subscribed only to updated retain their ordinary delivery.
       if (event.split_covered) continue;
+      // Group activity-derived member writes after ordinary upserts.
+      if (
+        event.topic === 'activity.created' &&
+        sink.subject === 'member' &&
+        sink.kind !== 'analytics'
+      )
+        continue;
       // Copy checks and erasure updates must see preceding deliveries. Upserts
       // select from the current graph in groups of at most 500, with a fresh
       // selection after each non-upsert boundary. Delivery rechecks eligibility;
@@ -819,6 +883,11 @@ export async function sweepSinkEventsPage(
       );
     }
     await flush();
+    const activity = events.filter((e) => e.topic === 'activity.created');
+    if (activity.length || expired.length) {
+      const refreshes = await activityRefreshes(tx, sink, activity, expired);
+      out.push(...(await insert(tx, await selectedUpserts(tx, sink, refreshes))));
+    }
     // Receipts share the transaction and advisory lock with every delivery in
     // this page. Recording them together keeps filtered events cheap without
     // advancing the scan if any event fails.
@@ -833,7 +902,8 @@ export async function sweepSinkEventsPage(
     if (advanced && position) cursors.set(sink.id, position);
     // A locked sink can still make progress by writing receipts. With no
     // receipts and no cursor movement the next page would repeat this window.
-    if (more && (advanced || events.length > 0)) fullSinkIds.push(sink.id);
+    if (expired.length < limit && more && (advanced || events.length > 0))
+      fullSinkIds.push(sink.id);
   }
   return { created: out, more: fullSinkIds.length > 0, fullSinkIds, cursors };
 }

@@ -1,5 +1,6 @@
 import type { Connector } from '@ocmgr/core';
-import { commonRoomRestSource } from '@ocmgr/engine';
+import { verificationFailure, verificationGuidance } from '@ocmgr/core';
+import { commonRoomRestSource, MigrationSourceError } from '@ocmgr/engine';
 import { z } from 'zod';
 export const CommonRoomConfig = z.strictObject({
   connector: z.literal('commonroom').optional(),
@@ -37,7 +38,7 @@ export const commonRoomConnector: Connector<z.infer<typeof CommonRoomConfig>, nu
     if (!ctx.credentials.apiToken)
       return {
         ok: false,
-        message: 'Use migration inspect with MCP or a bundle to verify access.',
+        message: verificationGuidance.commonroom.inspect,
         details: {},
       };
     try {
@@ -47,13 +48,25 @@ export const commonRoomConnector: Connector<z.infer<typeof CommonRoomConfig>, nu
         message:
           actual === ctx.config.sourceWorkspace
             ? 'Common Room workspace verified. Inspect dataset access before migration.'
-            : 'The token belongs to a different Common Room workspace.',
+            : verificationGuidance.commonroom.workspace,
         details: {},
       };
-    } catch {
+    } catch (error) {
+      const reasons = {
+        auth: 'unauthorized',
+        permission: 'forbidden',
+        rate_limit: 'limit',
+        network: 'network',
+        contract: 'response',
+        workspace: 'unknown',
+      } as const;
       return {
         ok: false,
-        message: 'Common Room REST access could not be verified. Inspect access or reconnect.',
+        message: verificationFailure(
+          'commonroom',
+          error,
+          error instanceof MigrationSourceError ? reasons[error.kind] : undefined,
+        ),
         details: {},
       };
     }
