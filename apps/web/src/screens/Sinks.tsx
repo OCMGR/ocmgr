@@ -40,6 +40,7 @@ import {
   useCreateSink,
   useDeleteSink,
   useHeldSinkErasures,
+  useRequestedSinkErasures,
   useSendSinkTest,
   useSinkDeliveries,
   useSinks,
@@ -1101,30 +1102,68 @@ function SkippedDeliveries({ sinkId }: { sinkId: string }) {
   );
 }
 
+const ERASURE_PAGE_SIZE = 10;
+
 /** A delivered privacy request is not a completed erasure. */
 function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
-  const sent = useSinkDeliveries(sinkId, 'sent').data;
-  const requests = sent?.deliveries.filter((d) => d.deletion);
-  if (!requests?.length) return null;
+  const [offset, setOffset] = useState(0);
+  const page = useRequestedSinkErasures(sinkId, offset, ERASURE_PAGE_SIZE);
+  // Most analytics sinks have no requests: show nothing until the first page arrives.
+  if (page.isPending) return null;
+  if (page.isError)
+    return (
+      <div role="alert">
+        Could not load erasure requests.{' '}
+        <Control onClick={() => void page.refetch()}>Try again</Control>
+      </div>
+    );
+  const { deliveries, total } = page.data;
+  if (total === 0) return null;
   return (
     <section aria-label="Requested erasures" className="flex flex-col gap-2 text-base">
       <h3 className="text-section font-semibold">Erasure requested</h3>
       <p className="text-fine text-muted">
-        Analytics vendors process deletion asynchronously. Status is a snapshot from the request and
-        is not refreshed here. These receipts do not confirm completed erasure.
+        Status reflects the vendor’s response at request time. Check with the vendor to confirm
+        completed erasure.
       </p>
-      <ul>
-        {requests.map((d) => (
-          <li key={d.id} className="text-fine">
-            {d.memberId}: requested; scheduled days:{' '}
-            {(d.deletion?.days ?? (d.deletion?.day ? [d.deletion.day] : [])).join(', ') ||
-              'not supplied'}
-            ; vendor references: {d.deletion?.references?.join(', ') || 'not supplied'}; counts:{' '}
-            {d.deletion?.counts ? JSON.stringify(d.deletion.counts) : 'not supplied'}; vendor status
-            at request time: {d.deletion?.vendorStatus}.
+      <ul className="flex flex-col gap-2">
+        {deliveries.map(({ id, memberId, sentAt, vendorStatus, days, references, counts }) => (
+          <li key={id} className="break-words text-fine">
+            <span className="font-mono">{memberId}</span> · {vendorStatus.replaceAll('_', ' ')}
+            {sentAt && (
+              <div>
+                Sent <time dateTime={sentAt}>{dayMonthYear(sentAt)}</time>
+              </div>
+            )}
+            {days.length > 0 && <div>Scheduled for {days.join(', ')}</div>}
+            {!!references?.length && <div>Vendor references {references.join(', ')}</div>}
+            {counts &&
+              Object.entries(counts).map(([key, value]) => (
+                <div key={key}>
+                  {value} {key.replaceAll('_', ' ')}
+                </div>
+              ))}
           </li>
         ))}
       </ul>
+      {(offset > 0 || total > ERASURE_PAGE_SIZE) && (
+        <nav aria-label="Erasure request pages" className="flex items-center gap-2">
+          <Control disabled={offset === 0} onClick={() => setOffset(offset - ERASURE_PAGE_SIZE)}>
+            Previous
+          </Control>
+          <span className="text-fine">
+            {deliveries.length
+              ? `${offset + 1}–${offset + deliveries.length} of ${total}`
+              : 'No more requests'}
+          </span>
+          <Control
+            disabled={offset + ERASURE_PAGE_SIZE >= total}
+            onClick={() => setOffset(offset + ERASURE_PAGE_SIZE)}
+          >
+            Next
+          </Control>
+        </nav>
+      )}
     </section>
   );
 }
@@ -1567,7 +1606,7 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
           still owed.
         </p>
       )}
-      {sink.kind === 'analytics' && <RequestedAnalyticsErasures sinkId={sink.id} />}
+      {sink.kind === 'analytics' && <RequestedAnalyticsErasures key={sink.id} sinkId={sink.id} />}
       <HeldErasures sinkId={sink.id} isOwner={isOwner} />
       <SkippedDeliveries sinkId={sink.id} />
       {isOwner && !sink.archivedAt && <SinkForm sink={sink} onClose={back} />}

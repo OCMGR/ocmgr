@@ -66232,6 +66232,16 @@
           {
             "schema": {
               "type": "boolean",
+              "description": "Only sent analytics erasures with a vendor request receipt. A request does not confirm deletion."
+            },
+            "required": false,
+            "description": "Only sent analytics erasures with a vendor request receipt. A request does not confirm deletion.",
+            "name": "requested_erasures",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
               "description": "Only erasures awaiting admin confirmation, refused by the vendor, or needing a reconnect, the ones `close_sink_erasure` can close."
             },
             "required": false,

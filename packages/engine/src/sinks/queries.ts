@@ -45,6 +45,8 @@ export interface ListSinkDeliveriesOptions {
   status?: SinkDeliveryStatus;
   /** Only erasures held for admin confirmation, a vendor refusal or a reconnect. */
   heldErasures?: boolean;
+  /** Sent analytics erasures with a vendor request receipt. */
+  requestedErasures?: boolean;
   /** Inclusive attempt-update cutoff, applied before pagination. */
   since?: string;
   offset?: number;
@@ -75,6 +77,13 @@ export async function listSinkDeliveries(
       sql`(${sinkDeliveries.lastError} = ${SINK_RECONNECT_ERROR}
         or ${sinkDeliveries.lastError} = ${SINK_ERASURE_AWAITING_ADMIN}
         or starts_with(${sinkDeliveries.lastError}, ${SINK_REFUSED_ERASURE_PREFIX}))`,
+    );
+  // Filter before counting and paging. Newer successful writes must never displace a receipt.
+  if (options.requestedErasures === true)
+    conditions.push(
+      eq(sinkDeliveries.status, 'sent'),
+      eq(sinkDeliveries.action, 'redact'),
+      sql`${sinkDeliveries.deletion}->>'state' = 'requested'`,
     );
   if (options.since !== undefined)
     conditions.push(
