@@ -1,4 +1,4 @@
-import { type ConnectorContext, ConnectorRateLimitError } from '@ocmgr/core';
+import { type ConnectorContext, ConnectorRateLimitError, ConnectorRequestError } from '@ocmgr/core';
 import { policyFetch, readJsonBounded } from '@ocmgr/egress';
 import { z } from 'zod';
 import type { BettermodeConfig } from './config.js';
@@ -31,7 +31,7 @@ export class BettermodeClient {
         },
       );
     } catch {
-      throw new Error('Bettermode API request failed.');
+      throw new ConnectorRequestError('network', 'Bettermode API request failed.');
     }
     if (response.status === 429) {
       // `Retry-After` is delta-seconds *or* an HTTP-date (RFC 9110 §10.2.3).
@@ -49,12 +49,19 @@ export class BettermodeClient {
         Number.isFinite(seconds) && seconds > 0 ? Math.min(86400, Math.ceil(seconds)) : 60,
       );
     }
-    if (!response.ok) throw new Error(`Bettermode API returned HTTP ${response.status}.`);
+    if (!response.ok)
+      throw new ConnectorRequestError(
+        response.status,
+        `Bettermode API returned HTTP ${response.status}.`,
+      );
     let data: z.infer<typeof envelope>;
     try {
       data = envelope.parse(await readJsonBounded(response));
     } catch {
-      throw new Error('Bettermode returned an invalid GraphQL response.');
+      throw new ConnectorRequestError(
+        'response',
+        'Bettermode returned an invalid GraphQL response.',
+      );
     }
     // Partial GraphQL success may hide permission failures. Never checkpoint it.
     if (data.errors?.length || !data.data)

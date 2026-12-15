@@ -6,6 +6,7 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { verifyConnection } from '../api/verification.js';
 import { docsUrl } from '../lib/docs.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
@@ -147,12 +148,7 @@ export function HubspotSettings({
       setSaved(normalized);
       setStored(true);
       void cache.invalidateQueries({ queryKey: ['connection', connectionId] });
-      return unwrap(
-        await api.POST('/v1/connections/{id}/verify', {
-          params: { path: { id: connectionId } },
-          body: {},
-        }),
-      );
+      return verifyConnection(connectionId, 'piece:hubspot');
     },
     onSettled: () => {
       void cache.invalidateQueries({ queryKey: ['connections'] });
@@ -215,7 +211,7 @@ export function HubspotSettings({
           </Control>
           {save.error && (
             <p role="alert">
-              {stored ? 'Mappings saved. Verification failed: ' : ''}
+              {stored ? 'Mappings saved. ' : ''}
               {save.error.message}
             </p>
           )}
@@ -223,7 +219,7 @@ export function HubspotSettings({
             <p role="status">
               {save.data.ok
                 ? 'Mappings saved and access verified. Run now to refresh imported facts.'
-                : `Mappings saved. Verification failed: ${save.data.message}`}
+                : `Mappings saved. ${save.data.message}`}
             </p>
           )}
         </form>

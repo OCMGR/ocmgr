@@ -9,7 +9,7 @@ import type { SinkRow } from '../src/sinks/shared.js';
 // Exercise the real page controller and generated SQL without connecting to
 // Postgres. Ordered SELECT results are supplied explicitly; these tests do
 // not establish database plans, RLS, commit visibility or rollback semantics.
-const topics = ['member.redacted', 'member.updated'];
+const topics = ['activity.created', 'member.redacted', 'member.updated'];
 const sink = (overrides: Partial<SinkRow> = {}) =>
   ({
     id: '018f0000-0000-7000-8000-000000000001',
@@ -25,6 +25,7 @@ const sink = (overrides: Partial<SinkRow> = {}) =>
     backfillStartedAt: null,
     backfillCompletedAt: null,
     topics: ['member.updated'],
+    activityRefreshFrom: new Date('2020-01-01'),
     createdAt: new Date('2020-01-01'),
     receiptsPrunedThrough: null,
     sweptThroughSeq: '10',

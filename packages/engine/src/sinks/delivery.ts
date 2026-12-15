@@ -41,6 +41,7 @@ import { UnrecoverableMemberReferenceError } from '../member-anchor.js';
 import { resolveMemberId } from '../member-resolution.js';
 import { organisationReadySql } from '../organisation-community.js';
 import { ORGANISATION_NAME_PERSONAL_AT_MOST } from '../organisation-privacy-threshold.js';
+import { memberActivityMapping } from './activity-refresh.js';
 import { analyticsProperties } from './analytics-render.js';
 import { retargetAnalyticsActivity } from './analytics-retarget.js';
 import {
@@ -970,6 +971,41 @@ export async function deliverSink(
           set: { value: now().getTime() },
         });
     }
+    // A skipped claim with attempts > 0 is evidence of a possible remote copy.
+    // Resolve conditional refreshes under the subject lock before spending an
+    // attempt, then send exactly the projection we compared.
+    const refreshPrevious = row.activityRefresh
+      ? await lastSentProperties(tx, row.sinkId, subject)
+      : undefined;
+    const refresh = row.activityRefresh
+      ? await sinkProperties(tx, loaded, subject.id, 'upsert', {
+          version: row.eventId,
+          ...(refreshPrevious ? { previous: refreshPrevious } : {}),
+        })
+      : undefined;
+    if (refresh) {
+      const targets = memberActivityMapping(loaded.sink).map((f) => f.target);
+      const changed = targets.filter(
+        (target) =>
+          Object.hasOwn(refresh.properties, target) &&
+          refresh.properties[target] !== refreshPrevious?.[target],
+      );
+      if (row.attempts === 0 && !changed.length) {
+        const reason = 'the mapped activity fields no longer need a refresh';
+        await skipSinkDelivery(tx, deliveryId, reason, now());
+        return { skipped: reason };
+      }
+      // CRM updates patch a record. Never overwrite another team's edits to
+      // unrelated contact properties just because the activity window moved.
+      // First exports and whole-row warehouse writes still need a complete row.
+      if (loaded.sink.kind === 'crm' && refreshPrevious) {
+        const key = loaded.mapping.fields.find((f) => f.from === '/member_id')?.to;
+        for (const field of Object.keys(refresh.properties)) {
+          if (field !== key && !(row.attempts ? targets : changed).includes(field))
+            delete refresh.properties[field];
+        }
+      }
+    }
     const claimedAt = now();
     // Only an explicitly new row can choose a protocol. An operator retry can
     // reset attempts to zero, so that counter is not evidence of freshness.
@@ -991,7 +1027,7 @@ export async function deliverSink(
     ) {
       return { done: 'another worker has claimed it' as const };
     }
-    const previous = await lastSentProperties(tx, row.sinkId, subject);
+    const previous = refresh ? refreshPrevious : await lastSentProperties(tx, row.sinkId, subject);
     // A one-person organisation's dissolution blanks its name and domain too
     // (ADR 0031's second amendment), decided by what was last sent.
     const personalDissolve =
@@ -1009,11 +1045,12 @@ export async function deliverSink(
         ? await warehouseActivityProperties(tx, loaded, row)
         : loaded.mapping.sink.kind === 'analytics'
           ? (analyticsErasure ?? (await analyticsProperties(tx, loaded, row, departedAudience)))
-          : await sinkProperties(tx, loaded, subject.id, row.action as SinkActionName, {
+          : (refresh ??
+            (await sinkProperties(tx, loaded, subject.id, row.action as SinkActionName, {
               version: row.eventId,
               ...(previous !== undefined ? { previous } : {}),
               ...(personalDissolve !== undefined ? { personalOrganisation: personalDissolve } : {}),
-            });
+            })));
     const { properties } = rendered;
     const withheld = 'withheld' in rendered ? rendered.withheld : undefined;
     const organisationHeadcount =

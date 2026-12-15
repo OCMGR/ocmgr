@@ -41,7 +41,12 @@ import type {
   WebhookRequest,
   WebhookResult,
 } from '@ocmgr/core';
-import { ConnectorRateLimitError, transientBody } from '@ocmgr/core';
+import {
+  ConnectorRateLimitError,
+  transientBody,
+  verificationFailure,
+  verificationGuidance,
+} from '@ocmgr/core';
 import { DiscourseApiError, DiscourseClient, normaliseBaseUrl, type Sleeper } from './client.js';
 import {
   advance,
@@ -854,20 +859,28 @@ export function createDiscourseConnector(
           },
         };
       } catch (err) {
-        let cause: unknown = err;
-        let reason = 'network request failed';
-        for (let depth = 0; depth < 8 && cause instanceof Error; depth++) {
-          const code = (cause as NodeJS.ErrnoException).code;
-          if (typeof code === 'string' && /^(?:E[A-Z0-9_]{2,30}|UND_ERR_[A-Z_]+)$/.test(code))
-            reason = code;
-          if (cause.name === 'TimeoutError' || cause.name === 'AbortError')
-            reason = 'request timed out';
-          cause = cause.cause;
+        const discourse = verificationGuidance.discourse;
+        let message = verificationFailure('discourse', err);
+        if (err instanceof DiscourseApiError) {
+          if (err.code === 'invalid_json') message = discourse.invalid;
+          else if (err.code === 'http_denied') message = discourse.https;
+          else if (err.code === 'too_many_requests') message = discourse.limit;
+          else if (err.status === 403) message = discourse.denied;
+          else if (err.code === 'network')
+            message = verificationFailure('discourse', err, 'network');
+        } else {
+          let cause: unknown = err;
+          for (let depth = 0; depth < 8 && cause instanceof Error; depth++, cause = cause.cause) {
+            if ('code' in cause && cause.code === 'ENOTFOUND') {
+              message = discourse.dns;
+              break;
+            }
+            if (cause.name === 'TimeoutError' || cause.name === 'AbortError') {
+              message = verificationFailure('discourse', cause);
+              break;
+            }
+          }
         }
-        const message =
-          err instanceof DiscourseApiError
-            ? `Discourse refused: ${err.code}${err.detail !== undefined ? ` — ${err.detail}` : ''}`
-            : `Could not reach ${new URL(ctx.config.baseUrl).hostname}: ${reason}. Check the forum URL and network access.`;
         return { ok: false, message, details: {} };
       }
     },

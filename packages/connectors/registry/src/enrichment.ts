@@ -1,5 +1,7 @@
 import type { Connector } from '@ocmgr/core';
+import { verificationFailure, verificationGuidance } from '@ocmgr/core';
 import { createApollo } from '@ocmgr/enrichment-apollo';
+import { EnrichmentError } from '@ocmgr/enrichment-core';
 import { createMcp, enrichmentMapping, McpConfig } from '@ocmgr/enrichment-mcp';
 import { createPdl } from '@ocmgr/enrichment-pdl';
 import { z } from 'zod';
@@ -109,12 +111,12 @@ export const enrichmentConnector: Connector<z.infer<typeof EnrichmentConfig>, nu
           ctx.config.provider === 'mcp'
             ? ok
               ? 'MCP tool and argument verified; the monthly cap controls lookups.'
-              : 'The configured MCP tool or argument is missing, or the tool requires additional arguments.'
+              : verificationGuidance.enrichment.tool
             : ok
               ? 'Provider key accepted; the monthly cap controls lookups.'
-              : 'Provider key was not accepted.',
+              : verificationGuidance.enrichment.key,
         details:
-          ctx.config.provider === 'mcp'
+          ok && ctx.config.provider === 'mcp'
             ? {
                 server: new URL(ctx.config.url).hostname,
                 tool: ctx.config.tool,
@@ -122,10 +124,21 @@ export const enrichmentConnector: Connector<z.infer<typeof EnrichmentConfig>, nu
               }
             : {},
       };
-    } catch {
+    } catch (error) {
+      const kind = error instanceof EnrichmentError ? error.kind : undefined;
       return {
         ok: false,
-        message: 'Provider verification failed; check the key and provider access.',
+        message: verificationFailure(
+          'enrichment',
+          error,
+          kind === 'network'
+            ? 'network'
+            : kind === 'rate_limit'
+              ? 'limit'
+              : kind === 'invalid_response'
+                ? 'response'
+                : undefined,
+        ),
         details: {},
       };
     }
