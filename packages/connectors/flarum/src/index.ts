@@ -22,6 +22,8 @@ import { policyFetch } from '@ocmgr/egress';
 import { z } from 'zod';
 
 const id = z.string().regex(/^[1-9]\d*$/);
+const FlarumVersion = z.enum(['1.8', '2.0', '2.1']);
+const supportedBeta = '2.1.0-beta.4';
 export const FlarumConfig = z
   .object({
     connector: z.literal('flarum').optional(),
@@ -35,7 +37,7 @@ export const FlarumConfig = z
         );
       }, 'Use an HTTPS forum root without credentials, query or fragment')
       .transform((value) => stripTrailingCharacters(new URL(value).toString(), '/')),
-    version: z.enum(['1.8', '2.0']),
+    version: FlarumVersion,
     userId: id,
     authMode: z.enum(['api-key', 'access-token']).default('api-key'),
     pageSize: z.number().int().min(1).max(50).default(50),
@@ -227,12 +229,12 @@ function event(
   };
 }
 const coverage = {
-  supportedVersion: 'Flarum 1.8 and 2.0 core JSON:API; source checked at v1.8.10 and v2.0.2',
+  supportedVersion: `Flarum 1.8, 2.0 and 2.1 core JSON:API. Source checked at v1.8.10 and v2.0.2. Tested on v${supportedBeta}.`,
   members: 'All visible users, including quiet accounts; requires searchUsers permission',
   activity: 'Timestamped joins, discussions and all visible comment pages',
   polling: 'Opt-in daily full reconciliation; no complete incremental change feed',
   limitations: [
-    'Only stable Flarum 1.8.x and 2.0.x are accepted',
+    `The only supported prerelease is ${supportedBeta}`,
     'Extension reactions, badges and SSO are not mapped',
     'No core outbound webhook contract',
     'Hidden/deleted content and non-comment system posts do not create contributions',
@@ -331,7 +333,10 @@ export function createFlarumConnector(
       );
     }
   };
-  function forumMetadata(baseUrl: string, forum: Doc) {
+  function forumMetadata(
+    config: { baseUrl: string; version?: FlarumConfig['version'] | undefined },
+    forum: Doc,
+  ) {
     if (Array.isArray(forum.data) || forum.data.type !== 'forums')
       throw new Error('Flarum forum metadata missing');
     const actor = related(forum.data, 'actor', 'users');
@@ -340,23 +345,31 @@ export function createFlarumConnector(
         'Flarum did not identify an authenticated user. Check the token type and API user ID.',
       );
     const reported = text(forum.data.attributes.version);
-    let version: '1.8' | '2.0' | undefined;
+    let version: FlarumConfig['version'] | undefined;
     if (reported) {
-      const release = /^(1\.8|2\.0)\.\d+(?:\+[0-9A-Za-z.-]+)?$/.exec(reported)?.[1];
-      if (release !== '1.8' && release !== '2.0')
-        throw new Error('This connector supports stable Flarum 1.8.x and 2.0.x only');
-      version = release;
+      const release = FlarumVersion.safeParse(
+        reported === supportedBeta
+          ? '2.1'
+          : /^(\d+\.\d+)\.\d+(?:\+[0-9A-Za-z.-]+)?$/.exec(reported)?.[1],
+      );
+      if (!release.success)
+        throw new Error(
+          `This connector supports stable Flarum 1.8.x, 2.0.x, 2.1.x and ${supportedBeta}`,
+        );
+      version = release.data;
+      // 2.1 keeps the 2.0 API. Preserve a declared 2.0 scope for existing connections and cursors.
+      const configured = config.version;
+      if (configured && configured !== version && !(configured === '2.0' && version === '2.1'))
+        throw new Error('Flarum reported a different version than the configured release line');
     }
-    if (stripTrailingCharacters(text(forum.data.attributes.baseUrl) ?? '', '/') !== baseUrl)
+    if (stripTrailingCharacters(text(forum.data.attributes.baseUrl) ?? '', '/') !== config.baseUrl)
       throw new Error('Flarum reported a different forum root');
     return { actor: actor as string, reported, version };
   }
   function validateForum(ctx: Ctx, forum: Doc) {
-    const { actor, reported, version } = forumMetadata(ctx.config.baseUrl, forum);
+    const { actor, reported } = forumMetadata(ctx.config, forum);
     if (actor !== ctx.config.userId)
       throw new Error('Flarum token does not act as the configured user');
-    if (version && version !== ctx.config.version)
-      throw new Error('Flarum reported a different version than the configured release line');
     return reported;
   }
   const scope = (ctx: Ctx) =>
@@ -421,11 +434,9 @@ export function createFlarumConnector(
           '',
           { include: 'actor' },
         );
-        const metadata = forumMetadata(input.baseUrl, forum);
+        const metadata = forumMetadata(input, forum);
         if (input.userId && input.userId !== metadata.actor)
           throw new Error('Flarum token does not act as the configured user');
-        if (input.version && metadata.version && input.version !== metadata.version)
-          throw new Error('Flarum reported a different version than the configured release line');
         const version = input.version ?? metadata.version;
         if (!version)
           throw new Error(
@@ -444,15 +455,20 @@ export function createFlarumConnector(
     setup: {
       auth: { kind: 'secret' },
       inputs: [
-        { name: 'baseUrl', label: 'HTTPS forum root', kind: 'url', required: true },
+        {
+          name: 'baseUrl',
+          label: 'HTTPS forum root',
+          kind: 'url',
+          required: true,
+          description: `Supports Flarum 1.8, 2.0 and 2.1, including ${supportedBeta}. If the forum hides its version, select it in advanced settings.`,
+        },
         {
           name: 'version',
           label: 'Flarum version',
           kind: 'string',
           required: false,
-          options: ['1.8', '2.0'],
-          description:
-            'Found automatically when the forum exposes its version. Choose the release line only if the server hides it.',
+          options: FlarumVersion.options,
+          description: `Leave blank for automatic detection. For ${supportedBeta}, choose 2.1.`,
         },
         {
           name: 'userId',
@@ -483,8 +499,7 @@ export function createFlarumConnector(
       humanSteps: [
         {
           human_url: 'https://docs.flarum.org/rest-api/',
-          what_to_say:
-            'Enter the HTTPS forum root and a token for a dedicated account permitted to search users and read the intended discussions. Datum discovers the authenticated user and stable release line (1.8 or 2.0). Account-settings tokens need no user ID. For an operator-provisioned API key, select api-key and supply the user ID if required. Declare the version only if the server hides it. Store the token in Datum’s vault; database access is never required.',
+          what_to_say: `Enter the HTTPS forum root and a token for a dedicated account permitted to search users and read the intended discussions. Datum discovers the authenticated user and release line (1.8, 2.0 or 2.1). Account-settings tokens need no user ID. For an operator-provisioned API key, select api-key and supply the user ID if required. Declare the version only if the server hides it. Choose 2.1 for ${supportedBeta}. Store the token in Datum’s vault.`,
         },
       ],
       verify: {
