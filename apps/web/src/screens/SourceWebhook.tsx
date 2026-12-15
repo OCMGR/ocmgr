@@ -28,8 +28,8 @@ export function SourceWebhook({
   state,
   onPrepare,
 }: {
-  connection: Connection;
-  state: MutationState<PreparedWebhook, Error, string> | undefined;
+  connection: Pick<Connection, 'kind' | 'name'>;
+  state: Pick<MutationState<PreparedWebhook, Error, string>, 'status' | 'data'> | undefined;
   onPrepare: () => void;
 }) {
   const [copied, setCopied] = useState(false);

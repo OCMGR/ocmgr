@@ -20324,6 +20324,40 @@ export interface operations {
               human_url: string;
               what_to_say: string;
             }[];
+            ownApp?: {
+              vendor: string;
+              steps: {
+                title: string;
+                instruction: string;
+                values: {
+                  label: string;
+                  value: string | string[];
+                  copy?: boolean;
+                  mono?: boolean;
+                  note?: string;
+                }[];
+                warning?: string;
+                link?: {
+                  label: string;
+                  url: string;
+                };
+                inputs?: string[];
+                afterConnect?: boolean;
+              }[];
+              instance?: {
+                description: string;
+                values: {
+                  label: string;
+                  value: string | string[];
+                  copy?: boolean;
+                  mono?: boolean;
+                  note?: string;
+                }[];
+                note: string;
+                disclosure?: string;
+              };
+            };
+            instanceApp?: boolean;
             verify: {
               description: string;
             };

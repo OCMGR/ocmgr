@@ -7,11 +7,13 @@ import {
   type ConnectorSetup,
   useConnector,
   useConnectors,
+  usePrepareConnectionWebhook,
   useVerifyConnection,
 } from '../api/sources.js';
 import { setupGuideUrl } from '../lib/docs.js';
 import { providerHref } from '../lib/redirect.js';
 import { SearchInput } from '../ui/Field.js';
+import { OwnAppSteps, SetupCliFooter, SetupValues } from '../ui/OwnAppSteps.js';
 import { Control, cx } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
@@ -19,6 +21,7 @@ import { ConnectionReadiness } from './ConnectionReadiness.js';
 import { ADD_SINK_PREFIX } from './Sinks.js';
 import { SlackExportUpload } from './SlackExportUpload.js';
 import { HumanSteps, VerifyFacts } from './SourceFacts.js';
+import { SourceWebhook } from './SourceWebhook.js';
 import './plumbing-mobile.css';
 import { formId, meetupGroup, SETUP_GUIDES, youtubeUploads } from './source-setup-guide.js';
 import { TypeformFields } from './TypeformFields.js';
@@ -373,6 +376,10 @@ function SetupForm({
   area: 'sources' | 'destinations';
 }) {
   const guide = SETUP_GUIDES[setup.kind];
+  const [ownAppOpen, setOwnAppOpen] = useState(!setup.instanceApp);
+  const savedApp = useRef<'instance' | 'own' | undefined>(undefined);
+  const stepInputs = new Set(setup.ownApp?.steps.flatMap((step) => step.inputs ?? []) ?? []);
+  const primaryInputs = setup.ownApp ? [...stepInputs] : guide?.primary;
   const [advanced, setAdvanced] = useState(false);
   const [circleCourses, setCircleCourses] = useState(false);
   const circleCourseFields = [
@@ -383,8 +390,8 @@ function SetupForm({
     'chatEnabled',
   ];
   const baseInputs =
-    guide && !advanced
-      ? setup.inputs.filter((input) => input.required || guide.primary.includes(input.name))
+    primaryInputs && !advanced
+      ? setup.inputs.filter((input) => input.required || primaryInputs.includes(input.name))
       : setup.inputs;
   const callback = setup.humanSteps.find((step) => step.human_url.endsWith('/callback'))?.human_url;
   const [name, setName] = useState(initialName);
@@ -397,6 +404,7 @@ function SetupForm({
   );
   const [id, setId] = useState<string>();
   const saved = useRef<string | undefined>(undefined);
+  const prepareWebhook = usePrepareConnectionWebhook(id ?? '');
   /*
    * The config inputs (by descriptor name, nested ones such as
    * `tightknit.enabled` included) this form has stored a value for. Only these
@@ -441,7 +449,7 @@ function SetupForm({
     refetchInterval: (query) => (query.state.data ? false : 2000),
   });
   const authorized = connection.data;
-  const guidedOAuth = oauth && !!guide?.concise;
+  const guidedOAuth = oauth && !setup.ownApp && !!guide?.concise;
   const [manualTokenSaved, setManualTokenSaved] = useState(false);
   const canVerify =
     manualTokenSaved || !!authorized || (setup.kind === 'meetup' && !!values.accessToken);
@@ -456,10 +464,10 @@ function SetupForm({
    */
   const tokenInputs = setup.auth?.kind === 'oauth2' ? (setup.auth.tokenInputs ?? []) : [];
   const pairInput = (name: string) =>
-    tokenInputs.length > 0 && (name === 'clientId' || name === 'clientSecret');
+    (tokenInputs.length > 0 || !!setup.ownApp) && (name === 'clientId' || name === 'clientSecret');
   const oauthPairRequired = (name: string) =>
     !!values[name === 'clientId' ? 'clientSecret' : 'clientId'] ||
-    !tokenInputs.some((token) => !!values[token]);
+    ((!setup.instanceApp || ownAppOpen) && !tokenInputs.some((token) => !!values[token]));
   const inputs = baseInputs
     .filter(
       (input) =>
@@ -482,11 +490,33 @@ function SetupForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const connect =
-      (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'connect';
+    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
+    const instance =
+      action === 'connect-instance' || (action !== 'connect' && savedApp.current === 'instance');
+    const connect = action === 'connect-instance' || action === 'connect';
     setBusy(true);
     setError('');
     try {
+      if (setup.ownApp) {
+        if (savedApp.current && connect && savedApp.current !== (instance ? 'instance' : 'own'))
+          throw new Error(
+            'This connection already has an app. Change its app from the connection’s settings.',
+          );
+        if (!instance && !!values.clientId !== !!values.clientSecret)
+          throw new Error('Enter both the OAuth client ID and client secret, or leave both empty.');
+        // The instance button bypasses the hidden own-app fields, but still validates config.
+        if (
+          instance &&
+          (!name.trim() ||
+            inputs.some(
+              (input) =>
+                input.required &&
+                !stepInputs.has(input.name) &&
+                (values[input.name] === undefined || values[input.name] === ''),
+            ))
+        )
+          throw new Error('Complete the required connection details.');
+      }
       if (guidedOAuth && !connect && !canVerify)
         throw new Error('Authorize this connection before verifying access.');
       if (typeform && !allForms && !connect && !values.form_id)
@@ -521,6 +551,12 @@ function SetupForm({
         else into[root] = value;
       };
       for (const input of setup.inputs) {
+        if (
+          setup.ownApp &&
+          (instance || (setup.instanceApp && !ownAppOpen && savedApp.current !== 'own')) &&
+          stepInputs.has(input.name)
+        )
+          continue;
         if (setup.kind === 'circle' && !circleCourses && circleCourseFields.includes(input.name))
           continue;
         const value = values[input.name];
@@ -580,6 +616,7 @@ function SetupForm({
           .catch(writeFailure);
         connectionId = created.id;
         saved.current = created.id;
+        if (setup.ownApp) savedApp.current = instance ? 'instance' : 'own';
         setId(created.id);
         setValues((previous) =>
           Object.fromEntries(
@@ -676,9 +713,150 @@ function SetupForm({
       setBusy(false);
     }
   }
+  const renderInput = (input: ConnectorSetup['inputs'][number]) => (
+    <label
+      htmlFor={`setup-${input.name}`}
+      key={input.name}
+      className="flex flex-col gap-1.5 text-base"
+    >
+      <span>
+        {setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
+          ? 'YouTube channel or uploads playlist'
+          : setup.kind === 'meetup' && input.name === 'urlname'
+            ? 'Meetup group URL or name'
+            : input.label}
+        {!input.required && <span className="ml-1 text-muted">(optional)</span>}
+      </span>
+      {input.kind === 'boolean' ? (
+        <select
+          id={`setup-${input.name}`}
+          value={values[input.name] === undefined ? '' : String(values[input.name])}
+          required={input.required}
+          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          onChange={(e) =>
+            setValues((previous) => {
+              const next = { ...previous };
+              if (e.target.value === '') delete next[input.name];
+              else next[input.name] = e.target.value === 'true';
+              return next;
+            })
+          }
+          className="rounded-control border border-rule bg-ground px-3 py-2"
+        >
+          <option value="">Use connector default</option>
+          <option value="true">Enabled</option>
+          <option value="false">Disabled</option>
+        </select>
+      ) : input.options ? (
+        <select
+          id={`setup-${input.name}`}
+          value={String(values[input.name] ?? '')}
+          required={input.required && !id}
+          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+          className="rounded-control border border-rule bg-ground px-3 py-2"
+        >
+          <option value="">Choose…</option>
+          {input.options.map((option) => (
+            <option key={option} value={option}>
+              {setup.kind === 'flarum' && input.name === 'authMode'
+                ? option === 'access-token'
+                  ? 'Account-settings access token'
+                  : option === 'api-key'
+                    ? 'Operator-provisioned API key'
+                    : option
+                : option}
+            </option>
+          ))}
+        </select>
+      ) : setup.kind === 'stackoverflow' && ['fromdate', 'pageSize'].includes(input.name) ? (
+        <input
+          id={`setup-${input.name}`}
+          type={input.name === 'fromdate' ? 'datetime-local' : 'number'}
+          min={input.name === 'pageSize' ? 1 : '1970-01-01T00:00'}
+          max={input.name === 'pageSize' ? 100 : undefined}
+          step={input.name === 'pageSize' ? 1 : 60}
+          value={String(values[input.name] ?? '')}
+          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+          className="rounded-control border border-rule bg-ground px-3 py-2"
+        />
+      ) : input.kind === 'json' && !(setup.kind === 'stackoverflow' && input.name === 'tags') ? (
+        <textarea
+          id={`setup-${input.name}`}
+          value={String(values[input.name] ?? '')}
+          required={input.required && !id}
+          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+          className="min-h-20 rounded-control border border-rule bg-ground px-3 py-2 font-mono"
+        />
+      ) : (
+        <input
+          id={`setup-${input.name}`}
+          type={input.kind === 'secret' ? 'password' : input.kind === 'url' ? 'url' : 'text'}
+          autoComplete={input.kind === 'secret' ? 'new-password' : 'off'}
+          value={String(values[input.name] ?? '')}
+          placeholder={
+            id && input.kind === 'secret'
+              ? 'Stored in the vault'
+              : setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
+                ? 'UC… or https://www.youtube.com/channel/UC…'
+                : setup.kind === 'meetup' && input.name === 'urlname'
+                  ? 'https://www.meetup.com/your-group/'
+                  : undefined
+          }
+          required={
+            input.required &&
+            !id &&
+            // The post-authorization picker fills a Typeform's form, so it
+            // must not block Connect. Verify still refuses a single-form
+            // source with none.
+            !(typeform && input.name === 'form_id' && !authorized)
+          }
+          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
+          className="rounded-control border border-rule bg-ground px-3 py-2"
+        />
+      )}
+      {input.description && <span className="text-fine text-muted">{input.description}</span>}
+    </label>
+  );
+  const ownSteps = setup.ownApp && (
+    <OwnAppSteps
+      guide={setup.ownApp}
+      connected={!!authorized}
+      renderInputs={(names) => (
+        <>
+          {names
+            .map((name) => inputs.find((input) => input.name === name))
+            .filter((input): input is ConnectorSetup['inputs'][number] => !!input)
+            .map(renderInput)}
+          <Control
+            type="submit"
+            value="connect"
+            variant="solid"
+            disabled={busy || savedApp.current === 'instance'}
+            className="self-start"
+          >
+            {busy ? 'Connecting…' : `Save and connect with ${setup.ownApp?.vendor}`}
+          </Control>
+        </>
+      )}
+      afterConnect={
+        id && (
+          <SourceWebhook
+            connection={{ kind: setup.kind, name }}
+            state={{ status: prepareWebhook.status, data: prepareWebhook.data }}
+            onPrepare={() => void prepareWebhook.run('prepare')}
+          />
+        )
+      }
+    />
+  );
+
   return (
     <div className="flex flex-col">
-      {!guide && (
+      {!guide && !setup.ownApp && (
         <section className="border-b border-rule p-5">
           <h2 className="mb-5 text-section font-semibold">What to do</h2>
           <HumanSteps steps={setup.humanSteps} />
@@ -691,8 +869,72 @@ function SetupForm({
         </section>
       )}
       <form onSubmit={submit} className="flex flex-col gap-4 p-5">
+        {setup.ownApp && (
+          <>
+            {setup.instanceApp && (
+              <section
+                aria-label={`Connect with ${setup.ownApp.vendor}`}
+                className="flex flex-col gap-4 rounded-panel border border-rule p-4"
+              >
+                <div className="flex items-center gap-3">
+                  <SourceIcon decorative kind={setup.kind} name={initialName} size={24} />
+                  <h2 className="text-section font-semibold">{initialName}</h2>
+                </div>
+                <p className="text-base text-muted">
+                  {setup.ownApp.instance?.description ?? setup.humanSteps[0]?.what_to_say}
+                </p>
+                {setup.ownApp.instance && (
+                  <div className="rounded-control bg-wash p-3">
+                    <SetupValues values={setup.ownApp.instance.values} />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <Control
+                    type="submit"
+                    value="connect-instance"
+                    formNoValidate
+                    variant="solid"
+                    disabled={busy || savedApp.current === 'own'}
+                  >
+                    {busy ? 'Connecting…' : `Connect with ${setup.ownApp.vendor}`}
+                  </Control>
+                  {setup.ownApp.instance && (
+                    <p className="text-fine text-muted">{setup.ownApp.instance.note}</p>
+                  )}
+                </div>
+              </section>
+            )}
+            {setup.instanceApp ? (
+              <section className="rounded-panel border border-rule p-3">
+                <button
+                  type="button"
+                  aria-expanded={ownAppOpen}
+                  onClick={() => setOwnAppOpen(!ownAppOpen)}
+                  className="w-full text-left text-base"
+                >
+                  <span aria-hidden="true">{ownAppOpen ? '⌄' : '›'} </span>Use your own{' '}
+                  {setup.ownApp.vendor} app
+                  {setup.ownApp.instance?.disclosure && (
+                    <span className="ml-2 text-fine text-muted">
+                      {setup.ownApp.instance.disclosure}
+                    </span>
+                  )}
+                </button>
+                {ownAppOpen && <div className="mt-5">{ownSteps}</div>}
+              </section>
+            ) : (
+              <>
+                <p className="text-base text-muted">
+                  This server has no Datum {setup.ownApp.vendor} app. Create your own in{' '}
+                  {setup.ownApp.steps.length} steps, then connect.
+                </p>
+                {ownSteps}
+              </>
+            )}
+          </>
+        )}
         <h2 className="text-section font-semibold">Connection details</h2>
-        {guide && (
+        {guide && !setup.ownApp && (
           <>
             <p className="text-base text-muted">{guide.introduction}</p>
             {guide.concise && (
@@ -813,117 +1055,9 @@ function SetupForm({
             Optional Headless access (course results or chat access check)
           </label>
         )}
-        {inputs.map((input) => (
-          <label
-            htmlFor={`setup-${input.name}`}
-            key={input.name}
-            className="flex flex-col gap-1.5 text-base"
-          >
-            <span>
-              {setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
-                ? 'YouTube channel or uploads playlist'
-                : setup.kind === 'meetup' && input.name === 'urlname'
-                  ? 'Meetup group URL or name'
-                  : input.label}
-              {!input.required && <span className="ml-1 text-muted">(optional)</span>}
-            </span>
-            {input.kind === 'boolean' ? (
-              <select
-                id={`setup-${input.name}`}
-                value={values[input.name] === undefined ? '' : String(values[input.name])}
-                required={input.required}
-                disabled={busy}
-                onChange={(e) =>
-                  setValues((previous) => {
-                    const next = { ...previous };
-                    if (e.target.value === '') delete next[input.name];
-                    else next[input.name] = e.target.value === 'true';
-                    return next;
-                  })
-                }
-                className="rounded-control border border-rule bg-ground px-3 py-2"
-              >
-                <option value="">Use connector default</option>
-                <option value="true">Enabled</option>
-                <option value="false">Disabled</option>
-              </select>
-            ) : input.options ? (
-              <select
-                id={`setup-${input.name}`}
-                value={String(values[input.name] ?? '')}
-                required={input.required && !id}
-                disabled={busy}
-                onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-                className="rounded-control border border-rule bg-ground px-3 py-2"
-              >
-                <option value="">Choose…</option>
-                {input.options.map((option) => (
-                  <option key={option} value={option}>
-                    {setup.kind === 'flarum' && input.name === 'authMode'
-                      ? option === 'access-token'
-                        ? 'Account-settings access token'
-                        : option === 'api-key'
-                          ? 'Operator-provisioned API key'
-                          : option
-                      : option}
-                  </option>
-                ))}
-              </select>
-            ) : setup.kind === 'stackoverflow' && ['fromdate', 'pageSize'].includes(input.name) ? (
-              <input
-                id={`setup-${input.name}`}
-                type={input.name === 'fromdate' ? 'datetime-local' : 'number'}
-                min={input.name === 'pageSize' ? 1 : '1970-01-01T00:00'}
-                max={input.name === 'pageSize' ? 100 : undefined}
-                step={input.name === 'pageSize' ? 1 : 60}
-                value={String(values[input.name] ?? '')}
-                disabled={busy}
-                onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-                className="rounded-control border border-rule bg-ground px-3 py-2"
-              />
-            ) : input.kind === 'json' &&
-              !(setup.kind === 'stackoverflow' && input.name === 'tags') ? (
-              <textarea
-                id={`setup-${input.name}`}
-                value={String(values[input.name] ?? '')}
-                required={input.required && !id}
-                disabled={busy}
-                onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-                className="min-h-20 rounded-control border border-rule bg-ground px-3 py-2 font-mono"
-              />
-            ) : (
-              <input
-                id={`setup-${input.name}`}
-                type={input.kind === 'secret' ? 'password' : input.kind === 'url' ? 'url' : 'text'}
-                autoComplete={input.kind === 'secret' ? 'new-password' : 'off'}
-                value={String(values[input.name] ?? '')}
-                placeholder={
-                  id && input.kind === 'secret'
-                    ? 'Stored in the vault'
-                    : setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
-                      ? 'UC… or https://www.youtube.com/channel/UC…'
-                      : setup.kind === 'meetup' && input.name === 'urlname'
-                        ? 'https://www.meetup.com/your-group/'
-                        : undefined
-                }
-                required={
-                  input.required &&
-                  !id &&
-                  // The post-authorization picker fills a Typeform's form, so it
-                  // must not block Connect. Verify still refuses a single-form
-                  // source with none.
-                  !(typeform && input.name === 'form_id' && !authorized)
-                }
-                disabled={busy}
-                onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-                className="rounded-control border border-rule bg-ground px-3 py-2"
-              />
-            )}
-            {input.description && <span className="text-fine text-muted">{input.description}</span>}
-          </label>
-        ))}
-        {guide &&
-          setup.inputs.some((input) => !input.required && !guide.primary.includes(input.name)) && (
+        {inputs.filter((input) => !stepInputs.has(input.name)).map(renderInput)}
+        {primaryInputs &&
+          setup.inputs.some((input) => !input.required && !primaryInputs.includes(input.name)) && (
             <button
               type="button"
               aria-expanded={advanced}
@@ -949,7 +1083,7 @@ function SetupForm({
               : setup.verify.description}
           </p>
           <div className="flex gap-2">
-            {oauth && (
+            {oauth && !setup.ownApp && (
               <Control
                 type="submit"
                 value="connect"
@@ -969,7 +1103,7 @@ function SetupForm({
               variant={oauth && !(guidedOAuth && canVerify) ? 'outline' : 'solid'}
               disabled={
                 busy ||
-                (guidedOAuth && !canVerify) ||
+                ((guidedOAuth || !!setup.ownApp) && !canVerify) ||
                 (typeform && !advanced && (!authorized || (!allForms && !values.form_id)))
               }
             >
@@ -1020,6 +1154,7 @@ function SetupForm({
             View this source →
           </Link>
         )}
+        {setup.ownApp && <SetupCliFooter kind={setup.kind} />}
       </form>
     </div>
   );

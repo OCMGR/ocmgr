@@ -82,6 +82,86 @@
       ],
       "verify": {
         "description": "Check access to contacts and companies without importing data."
+      },
+      "ownApp": {
+        "vendor": "HubSpot",
+        "steps": [
+          {
+            "title": "Create a HubSpot app",
+            "instruction": "In your developer account, create a project with an OAuth app. Use the developer-platform CLI when the account does not offer legacy app creation.",
+            "values": [],
+            "link": {
+              "label": "Open HubSpot developer projects",
+              "url": "https://app.hubspot.com/developer-projects"
+            }
+          },
+          {
+            "title": "Add the redirect URL",
+            "instruction": "On the app’s Auth tab. Paste it exactly, with %3A.",
+            "values": [
+              {
+                "label": "Redirect URL",
+                "value": "<CALLBACK_URL>",
+                "copy": true,
+                "mono": true
+              }
+            ],
+            "link": {
+              "label": "Open HubSpot developer projects",
+              "url": "https://app.hubspot.com/developer-projects"
+            }
+          },
+          {
+            "title": "Request these scopes",
+            "instruction": "Add each scope on the same Auth tab.",
+            "values": [
+              {
+                "label": "Required",
+                "value": "<SCOPES>",
+                "copy": true,
+                "mono": true
+              },
+              {
+                "label": "For destinations",
+                "value": "<OPTIONAL_SCOPES>",
+                "copy": true,
+                "mono": true,
+                "note": "Add the destination scopes only when this account also receives data from Datum. Authorise for sinks in the connection’s Settings after connecting."
+              }
+            ]
+          },
+          {
+            "title": "Paste the app keys and connect",
+            "instruction": "HubSpot shows both keys on the Auth tab. Datum keeps them encrypted. HubSpot asks you to choose an account.",
+            "values": [],
+            "inputs": [
+              "clientId",
+              "clientSecret"
+            ]
+          },
+          {
+            "title": "Add the webhook for live updates",
+            "instruction": "On the app’s Webhooks tab. Without it, Datum still reads changes on a schedule. Name the mapped properties for property-change subscriptions.",
+            "values": [
+              {
+                "label": "Target URL",
+                "value": "Shown after you connect. It carries a secret, so Datum makes it for you."
+              },
+              {
+                "label": "Subscriptions",
+                "value": [
+                  "contact.creation",
+                  "contact.propertyChange",
+                  "contact.associationChange",
+                  "company.creation",
+                  "company.propertyChange"
+                ],
+                "mono": true
+              }
+            ],
+            "afterConnect": true
+          }
+        ]
       }
     },
     "backfill": [

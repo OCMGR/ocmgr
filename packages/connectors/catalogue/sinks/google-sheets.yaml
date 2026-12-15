@@ -116,6 +116,56 @@ sink:
         kind: string
         required: false
         label: Tab for organisations (default ocmgr_organisations)
+    ownApp:
+      vendor: Google
+      instance:
+        description: Datum writes one row per member, keyed on the member ID in column A.
+        values:
+          - label: Permission
+            value: See and edit only the Google Drive files Datum creates or opens with this app
+          - label: Creates
+            value: A spreadsheet named Datum community, in your Drive, when you verify the destination
+        note: No Google Cloud project needed.
+        disclosure: For a Google Workspace that allows only approved apps. Opens the four steps.
+      steps:
+        - title: Turn on the Google Sheets API
+          instruction: Choose or create a Google Cloud project, then press Enable.
+          values: []
+          link:
+            label: Open Google Sheets API in Google Cloud
+            url: https://console.cloud.google.com/apis/library/sheets.googleapis.com
+        - title: Set up the consent screen
+          instruction: In Google Auth Platform, fill in Branding, then add one scope under Data Access.
+          values:
+            - label: Scope
+              value: <SCOPES>
+              copy: true
+              mono: true
+            - label: Audience
+              value: Internal on Google Workspace. Otherwise External, then Publish app.
+          warning: An External app left in Testing stops working after 7 days because Google expires its refresh tokens. Publish it, or choose Internal.
+          link:
+            label: Open Google Auth Platform
+            url: https://console.cloud.google.com/auth/branding
+        - title: Create an OAuth client
+          instruction: Under Clients, press Create client. Use these values exactly.
+          values:
+            - label: Application type
+              value: Web application
+            - label: Redirect URI
+              value: <CALLBACK_URL>
+              copy: true
+              mono: true
+              note: Keep %3A as it is. Google matches the redirect URI character for character.
+            - label: JavaScript origins
+              value: Leave empty
+          link:
+            label: Open Clients
+            url: https://console.cloud.google.com/auth/clients
+        - title: Paste the client keys and connect
+          instruction: Google shows both keys after you create the client. Datum keeps them encrypted. After connecting, add and verify a destination to create the Datum community spreadsheet in your Drive.
+          values: []
+          inputs: [clientId, clientSecret]
     humanSteps:
       - human_url: https://console.cloud.google.com/apis/library/sheets.googleapis.com
         what_to_say: >-

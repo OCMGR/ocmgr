@@ -100,11 +100,50 @@ export const OAuth2Auth = z
   .strict();
 export type OAuth2Auth = z.infer<typeof OAuth2Auth>;
 
+/** Values belong to the console step that uses them. Arrays render as event/permission chips. */
+export const OwnAppValue = z.strictObject({
+  label: z.string().min(1),
+  value: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
+  copy: z.boolean().optional(),
+  mono: z.boolean().optional(),
+  note: z.string().min(1).optional(),
+});
+export const OwnAppGuide = z.strictObject({
+  vendor: z.string().min(1),
+  steps: z
+    .array(
+      z.strictObject({
+        title: z.string().min(1),
+        instruction: z.string().min(1),
+        values: z.array(OwnAppValue),
+        warning: z.string().min(1).optional(),
+        link: z.strictObject({ label: z.string().min(1), url: z.string().min(1) }).optional(),
+        /** Names in setup.inputs, including the client pair added by renderSetup. */
+        inputs: z.array(z.string().min(1)).min(1).optional(),
+        afterConnect: z.boolean().optional(),
+      }),
+    )
+    .min(1),
+  /** The instance app's permission summary, shared by every presentation. */
+  instance: z
+    .strictObject({
+      description: z.string().min(1),
+      values: z.array(OwnAppValue),
+      note: z.string().min(1),
+      disclosure: z.string().min(1).optional(),
+    })
+    .optional(),
+});
+export type OwnAppGuide = z.infer<typeof OwnAppGuide>;
+
 export const ConnectorSetup = z
   .object({
     auth: z.union([z.object({ kind: z.literal('secret') }).strict(), OAuth2Auth]).optional(),
     inputs: z.array(SetupInput),
     humanSteps: z.array(HumanStep),
+    ownApp: OwnAppGuide.optional(),
+    /** Rendered availability: the instance app is the primary authorization path. */
+    instanceApp: z.boolean().optional(),
     /** What `verify(ctx)` checks, in one sentence. */
     verify: z.object({ description: z.string().min(1) }),
   })
@@ -129,16 +168,78 @@ export function renderSetup(
   kind: string,
   options: { instanceApp?: boolean } = {},
 ): ConnectorSetup {
+  const redirect = new URL(connectorCallbackPath(kind), publicUrl).toString();
   const render = (text: string) =>
     text
       .replaceAll('<PUBLIC_URL>', publicUrl.replace(/\/$/, ''))
-      .replaceAll('<ocmgr>', publicUrl.replace(/\/$/, ''));
+      .replaceAll('<ocmgr>', publicUrl.replace(/\/$/, ''))
+      .replaceAll('<CALLBACK_URL>', redirect)
+      .replaceAll('<SCOPES>', setup.auth?.kind === 'oauth2' ? setup.auth.scopes.join(' ') : '')
+      .replaceAll(
+        '<OPTIONAL_SCOPES>',
+        setup.auth?.kind === 'oauth2'
+          ? (setup.auth.extraAuthorizeParams?.optional_scope ?? '')
+          : '',
+      );
+  const renderValue = (row: z.infer<typeof OwnAppValue>) => ({
+    ...row,
+    label: render(row.label),
+    value: Array.isArray(row.value) ? row.value.map(render) : render(row.value),
+    ...(row.note ? { note: render(row.note) } : {}),
+  });
+  const ownApp = setup.ownApp
+    ? {
+        ...setup.ownApp,
+        steps: setup.ownApp.steps.map((step) => ({
+          ...step,
+          title: render(step.title),
+          instruction: render(step.instruction),
+          values: step.values.map(renderValue),
+          ...(step.warning ? { warning: render(step.warning) } : {}),
+          ...(step.link
+            ? { link: { label: render(step.link.label), url: render(step.link.url) } }
+            : {}),
+        })),
+        ...(setup.ownApp.instance
+          ? {
+              instance: {
+                ...setup.ownApp.instance,
+                description: render(setup.ownApp.instance.description),
+                values: setup.ownApp.instance.values.map(renderValue),
+                note: render(setup.ownApp.instance.note),
+                ...(setup.ownApp.instance.disclosure
+                  ? { disclosure: render(setup.ownApp.instance.disclosure) }
+                  : {}),
+              },
+            }
+          : {}),
+      }
+    : undefined;
   setup = {
     ...setup,
-    humanSteps: setup.humanSteps.map((step) => ({
-      human_url: render(step.human_url),
-      what_to_say: render(step.what_to_say),
-    })),
+    ...(ownApp ? { ownApp } : {}),
+    instanceApp: options.instanceApp ?? false,
+    humanSteps: ownApp
+      ? ownApp.steps.map((step, index) => ({
+          human_url: step.link?.url ?? redirect,
+          what_to_say: [
+            `${index + 1}. ${step.title}${step.afterConnect ? ' (after you connect)' : ''}. ${step.instruction}`,
+            ...step.values.map(
+              (row) =>
+                `${row.label}: ${Array.isArray(row.value) ? row.value.join(', ') : row.value}${row.note ? `. ${row.note}` : ''}`,
+            ),
+            step.warning,
+            step.inputs?.length
+              ? `Enter ${step.inputs.map((name) => setup.inputs.find((input) => input.name === name)?.label ?? (name === 'clientId' ? 'OAuth client ID' : name === 'clientSecret' ? 'OAuth client secret' : name)).join(' and ')}, then save and connect with ${ownApp.vendor}.`
+              : undefined,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        }))
+      : setup.humanSteps.map((step) => ({
+          human_url: render(step.human_url),
+          what_to_say: render(step.what_to_say),
+        })),
   };
   if (kind === 'discord' && options.instanceApp)
     return ConnectorSetup.parse({
@@ -153,11 +254,23 @@ export function renderSetup(
       ],
     });
   if (setup.auth?.kind !== 'oauth2') return ConnectorSetup.parse(setup);
-  const redirect = new URL(connectorCallbackPath(kind), publicUrl).toString();
   if (options.instanceApp)
     return ConnectorSetup.parse({
       ...setup,
-      inputs: setup.inputs.filter((input) => !['clientId', 'clientSecret'].includes(input.name)),
+      inputs: [
+        ...setup.inputs.filter((input) => !['clientId', 'clientSecret'].includes(input.name)),
+        ...(ownApp
+          ? [
+              { name: 'clientId', label: 'OAuth client ID', kind: 'secret', required: false },
+              {
+                name: 'clientSecret',
+                label: 'OAuth client secret',
+                kind: 'secret',
+                required: false,
+              },
+            ]
+          : []),
+      ],
       humanSteps: [
         {
           human_url: redirect,
@@ -238,13 +351,15 @@ export function renderSetup(
         ...pair('OAuth client ID'),
       },
     ],
-    humanSteps: [
-      ...setup.humanSteps,
-      {
-        human_url: redirect,
-        what_to_say: `Register ${redirect} as the redirect URI in your own ${kind.replace(/^piece:/, '')} OAuth app. Enter its client ID and secret in OAuth client ID and OAuth client secret, then press Connect. An agent stores them with update_connection credentials.clientId and credentials.clientSecret, then calls connect_connection.`,
-      },
-    ],
+    humanSteps: ownApp
+      ? setup.humanSteps
+      : [
+          ...setup.humanSteps,
+          {
+            human_url: redirect,
+            what_to_say: `Register ${redirect} as the redirect URI in your own ${kind.replace(/^piece:/, '')} OAuth app. Enter its client ID and secret in OAuth client ID and OAuth client secret, then press Connect. An agent stores them with update_connection credentials.clientId and credentials.clientSecret, then calls connect_connection.`,
+          },
+        ],
   });
 }
 
