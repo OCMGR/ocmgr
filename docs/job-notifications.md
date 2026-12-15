@@ -94,7 +94,7 @@ scheduling, disabled queues, all native producer forms and the xid-free wake.
 This benchmark is opt-in and is not part of CI's performance selection:
 
 ```sh
-DATABASE_PERFORMANCE_BENCHMARK=1 OCMGR_REQUIRE_DOCKER=1 JOB_NOTIFY_BENCH_ITERATIONS=100 JOB_NOTIFY_BENCH_COMMIT_DELAY_US=10000 pnpm exec vitest run --project '@ocmgr/jobs (integration)' packages/jobs/test/notify-benchmark.test.ts
+OCMGR_NOTIFY_BENCHMARK=1 OCMGR_REQUIRE_DOCKER=1 JOB_NOTIFY_BENCH_ITERATIONS=100 JOB_NOTIFY_BENCH_COMMIT_DELAY_US=10000 pnpm exec vitest run --project '@ocmgr/jobs (integration)' packages/jobs/test/notify-benchmark.test.ts
 ```
 
 It creates a disposable fixture database, keeps a separate LISTEN connection

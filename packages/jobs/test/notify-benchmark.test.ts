@@ -1,5 +1,5 @@
 /** Manual only, never selected by ordinary CI. Uses a disposable fixture DB.
- * DATABASE_PERFORMANCE_BENCHMARK=1 pnpm exec vitest run --project '@ocmgr/jobs (integration)' packages/jobs/test/notify-benchmark.test.ts
+ * OCMGR_NOTIFY_BENCHMARK=1 pnpm exec vitest run --project '@ocmgr/jobs (integration)' packages/jobs/test/notify-benchmark.test.ts
  * Optional JOB_NOTIFY_BENCH_ITERATIONS=100 and JOB_NOTIFY_BENCH_COMMIT_DELAY_US=10000.
  * commit_delay exaggerates WAL-flush latency, not actual disk/fsync latency.
  */
@@ -10,7 +10,7 @@ import { expect, it } from 'vitest';
 import { databaseUrl, freshDatabase } from '../../db/test/harness.js';
 import { createJobWaker } from '../src/notify.js';
 
-it.skipIf(process.env.DATABASE_PERFORMANCE_BENCHMARK !== '1' || databaseUrl() === null)(
+it.skipIf(process.env.OCMGR_NOTIFY_BENCHMARK !== '1' || databaseUrl() === null)(
   'prints commits/s for 32 concurrent transactional versus coalesced NOTIFY producers',
   async () => {
     const t = await freshDatabase();
