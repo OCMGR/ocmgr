@@ -10,7 +10,9 @@
  * the instance's own secret, over this app, this connection and the provider
  * tenant (HubSpot's portal ID), when the kind requires one. Calendly binds the
  * authorized user and organisation because OAuth webhooks share the app key.
- * Typeform uses its own signing key and URL per connection. An admin can write
+ * Typeform uses its own signing key and URL per connection. Google Sheets is a
+ * write-only sink with no webhooks, so its grant binds only app and connection.
+ * An admin can write
  * any credential or config value through `update_connection`, so the instance's
  * client secret is supplied to a refresh only while the grant matches.
  */
@@ -25,7 +27,11 @@ export interface OAuthInstanceApp {
   grantKey: Buffer;
 }
 
-export type OAuthInstanceKind = 'piece:hubspot' | 'piece:typeform' | 'piece:calendly';
+export type OAuthInstanceKind =
+  | 'piece:hubspot'
+  | 'piece:typeform'
+  | 'piece:calendly'
+  | 'piece:google-sheets';
 
 /** Named fields keep app identity independent of any additional required secrets. */
 const APP_DEFINITIONS = {
@@ -47,6 +53,12 @@ const APP_DEFINITIONS = {
     clientId: 'OCMGR_TYPEFORM_APP_CLIENT_ID',
     clientSecret: 'OCMGR_TYPEFORM_APP_CLIENT_SECRET',
   },
+  'piece:google-sheets': {
+    appId: 'OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID',
+    numericAppId: false,
+    clientId: 'OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID',
+    clientSecret: 'OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET',
+  },
 } as const;
 
 /** Each kind's variables, in the order `doctor` and `.env.example` list them. */
@@ -62,6 +74,10 @@ export const OAUTH_INSTANCE_APP_ENV = {
     'OCMGR_HUBSPOT_APP_CLIENT_SECRET',
   ],
   'piece:typeform': ['OCMGR_TYPEFORM_APP_CLIENT_ID', 'OCMGR_TYPEFORM_APP_CLIENT_SECRET'],
+  'piece:google-sheets': [
+    'OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID',
+    'OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET',
+  ],
 } as const satisfies Record<OAuthInstanceKind, readonly string[]>;
 
 /** The config key for tenant routing, or null for per-connection webhooks. */
@@ -69,6 +85,9 @@ export const OAUTH_INSTANCE_TENANT_KEY = {
   'piece:hubspot': 'hubspotPortalId',
   'piece:typeform': null,
   'piece:calendly': null,
+  // drive.file is per-file access for the consenting user; there is no
+  // provider tenant to route or bind.
+  'piece:google-sheets': null,
 } as const satisfies Record<OAuthInstanceKind, string | null>;
 
 /** Thrown when an instance connection's grant does not hold. */
@@ -88,10 +107,31 @@ export function oauthInstanceApp(
   kind: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): OAuthInstanceApp | undefined {
+  return configuredApp(kind, env, false);
+}
+
+// A separate delivery host can validate Sheets grants without the session
+// secret. Its derived key must never enable consent or another provider.
+function configuredApp(
+  kind: string,
+  env: Readonly<Record<string, string | undefined>>,
+  refresh: boolean,
+): OAuthInstanceApp | undefined {
   if (!isOAuthInstanceKind(kind)) return undefined;
   const values = OAUTH_INSTANCE_APP_ENV[kind].map((name) => env[name]?.trim() ?? '');
   const authSecret = env.OCMGR_AUTH_SECRET ?? '';
-  if (values.some((v) => v === '') || authSecret.length < 32) return undefined;
+  if (values.some((v) => v === '')) return undefined;
+  const sheets = kind === 'piece:google-sheets';
+  let grantKey: Buffer;
+  if (authSecret.length >= 32) {
+    grantKey = createHmac('sha256', authSecret)
+      .update(sheets ? 'ocmgr google sheets grant v1' : 'ocmgr instance app grant v1')
+      .digest();
+  } else {
+    const key = env.OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY ?? '';
+    if (!refresh || !sheets || authSecret || !/^[a-f0-9]{64}$/.test(key)) return undefined;
+    grantKey = Buffer.from(key, 'hex');
+  }
   const definition = APP_DEFINITIONS[kind];
   const appId = env[definition.appId]?.trim() ?? '';
   const clientId = env[definition.clientId]?.trim() ?? '';
@@ -102,7 +142,7 @@ export function oauthInstanceApp(
     appId,
     clientId,
     clientSecret,
-    grantKey: createHmac('sha256', authSecret).update('ocmgr instance app grant v1').digest(),
+    grantKey,
   };
 }
 
@@ -257,11 +297,14 @@ export function oauthAppCredentials(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Readonly<Record<string, string>> {
   if (credentials.app_owner !== 'instance') return credentials;
-  const app = oauthInstanceApp(kind, env);
-  if (!app)
-    throw new OAuthInstanceAppError(
-      "This instance's app for this source is not configured. Reconnect it from Settings → Sources.",
-    );
+  if (config.app === 'customer')
+    throw new OAuthInstanceAppError('Reconnect this connection with the selected customer app.');
+  const reconnect =
+    kind === 'piece:google-sheets'
+      ? 'Reconnect Google Sheets from Settings → Destinations.'
+      : 'Reconnect this source from Settings → Sources.';
+  const app = configuredApp(kind, env, true);
+  if (!app) throw new OAuthInstanceAppError(`This instance's app is not configured. ${reconnect}`);
   const tenantKey = OAUTH_INSTANCE_TENANT_KEY[app.kind];
   const pinned = tenantKey === null ? undefined : config[tenantKey];
   const tenantId = typeof pinned === 'string' || typeof pinned === 'number' ? String(pinned) : '';
@@ -273,7 +316,7 @@ export function oauthAppCredentials(
     !grantMatches(credentials.instance_grant, expected) &&
     !grantMatches(credentials.instance_grant, calendlyAccountGrant(app, connectionId, config))
   )
-    throw new OAuthInstanceAppError('Reconnect this source from Settings → Sources.');
+    throw new OAuthInstanceAppError(reconnect);
   return { ...credentials, clientId: app.clientId, clientSecret: app.clientSecret };
 }
 

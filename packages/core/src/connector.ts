@@ -160,13 +160,18 @@ export function renderSetup(
       inputs: setup.inputs.filter((input) => !['clientId', 'clientSecret'].includes(input.name)),
       humanSteps: [
         {
-          human_url: redirect,
+          human_url:
+            kind === 'piece:google-sheets'
+              ? 'https://ocmgr.com/docs/sinks/crm-and-warehouse'
+              : redirect,
           what_to_say:
             kind === 'piece:typeform'
               ? `Datum uses its own Typeform app with ${redirect} as its redirect URI. Press Connect and approve Datum in Typeform (${setup.auth.scopes.join(' ')}), then choose the form and its email question. No app registration or client credentials are needed.`
               : kind === 'piece:calendly'
                 ? `Datum uses its own Calendly app with ${redirect} as its redirect URI. Press Connect and approve Datum in Calendly (${setup.auth.scopes.join(' ')}), then verify the connection. No app registration or client credentials are needed.`
-                : 'Approve the Datum app, then finish setup and verify the connection.',
+                : kind === 'piece:google-sheets'
+                  ? `Press Connect and approve Datum in Google. The drive.file permission covers files created with or opened by this app. Then create and verify a Google Sheets destination. Destination verification creates a spreadsheet named "Datum community" in your Drive when none is configured. No Google Cloud project or client credentials are needed.`
+                  : 'Approve the Datum app, then finish setup and verify the connection.',
         },
       ],
     });

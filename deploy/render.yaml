@@ -323,6 +323,11 @@ envVarGroups:
       # Optional: OCMGR_HUBSPOT_APP_CLIENT_SECRET
       # Optional: OCMGR_TYPEFORM_APP_CLIENT_ID
       # Optional: OCMGR_TYPEFORM_APP_CLIENT_SECRET
+      # Optional: OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID
+      # Optional: OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET
+      # For Sheets, also set the client pair and the derived key described
+      # in .env.example directly on ocmgr-pieces-worker, outside this group.
+      # Optional: OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY
       # Optional Calendly app (all three or none):
       # Optional: OCMGR_CALENDLY_APP_CLIENT_ID
       # Optional: OCMGR_CALENDLY_APP_CLIENT_SECRET

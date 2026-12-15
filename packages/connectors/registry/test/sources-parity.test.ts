@@ -11,6 +11,23 @@ function connector(kind: string) {
 }
 
 describe('agent source setup', () => {
+  it('accepts app selection on the Google Sheets connection, but not arbitrary sink settings', () => {
+    const sheets = connector('piece:google-sheets');
+    for (const app of ['instance', 'customer'])
+      expect(sheets.configSchema.parse({ app })).toMatchObject({ app });
+    for (const config of [
+      { app: 'other' },
+      { app_owner: 'instance' },
+      { instance_grant: 'forged' },
+      { clientId: 'client' },
+      { clientSecret: 'secret' },
+    ])
+      expect(sheets.configSchema.safeParse(config).success).toBe(false);
+    expect(connector('piece:s3').configSchema.safeParse({ app: 'instance' }).success).toBe(false);
+    expect(connector('piece:youtube').configSchema.safeParse({ app: 'instance' }).success).toBe(
+      false,
+    );
+  });
   it.each(['csv', 'slack-export'])('describes %s upload without a server path', (kind) => {
     const description = describeConnector(kind, 'https://ocmgr.test');
     expect(description?.inputs.find((i) => i.name === 'browserUpload')).toMatchObject({

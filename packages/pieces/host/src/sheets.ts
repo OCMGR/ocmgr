@@ -32,8 +32,8 @@
  *   over — it is somebody's sheet.
  * - `provision` is `verify`'s too, on a connection that names no spreadsheet:
  *   `POST /v4/spreadsheets` with both tabs, through the same `custom_api_call`
- *   (which takes a full URL). The grant is `drive.file`, which
- *   reaches only files this app created, so the sink makes its own and the
+ *   (which takes a full URL). The grant is `drive.file`, which grants
+ *   per-file access, so the sink makes its own spreadsheet and the
  *   engine records its id on the connection. A spreadsheet the grant cannot
  *   reach answers 403 or 404; both come back as a 403 that says why and what to
  *   run, never as the 404 `verify` reads as "no header yet".
@@ -557,17 +557,17 @@ export async function invokeSheetAction(
 /**
  * Why a spreadsheet the connection names cannot be reached, and the repair.
  *
- * A `drive.file` grant cannot reach a spreadsheet the app did not create.
+ * A change of Google account or app can leave a spreadsheet inaccessible.
  * The reason names the command that provisions one it can reach, rather than
  * just reporting "permission denied".
  */
 export function unreachable(connectionId: string, spreadsheet: string): string {
   return (
-    `403: this connection cannot reach spreadsheet ${spreadsheet}. A Google grant of drive.file ` +
-    'reaches only spreadsheets ocmgr created, and a spreadsheet named by hand needs a grant ' +
-    'made before drive.file. Run `ocmgr connection update ' +
+    `403: this connection cannot reach spreadsheet ${spreadsheet}. Google grants drive.file access per file. ` +
+    'Check that the file still exists and reconnect with the original Google account and app if either changed. ' +
+    'To create a new spreadsheet instead, run `ocmgr connection update ' +
     `${connectionId} --config '{"spreadsheet_id":null}'\` and then \`ocmgr sink verify <sink>\` ` +
-    'to have ocmgr create one, then share it or move it in Drive (https://ocmgr.com/docs/sinks/mappings, Google Sheets).'
+    'and share or move the new file in Drive (https://ocmgr.com/docs/sinks/mappings, Google Sheets).'
   );
 }
 
