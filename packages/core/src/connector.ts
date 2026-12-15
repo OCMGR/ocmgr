@@ -272,20 +272,35 @@ export function renderSetup(
       ...setup.humanSteps,
     ];
   }
+  // Datum's app first (rule 3): facts, then its one step, then the customer's own
+  // app as an explicit alternative, and only where that kind accepts one.
+  const factCount = options.instanceApp && ownApp?.instance ? 1 : 0;
+  const instanceFirst = (step: z.infer<typeof HumanStep>) => {
+    const own = ownApp?.customerApp ? setup.humanSteps.slice(factCount) : [];
+    return [
+      ...setup.humanSteps.slice(0, factCount),
+      step,
+      ...own.map((row, index) =>
+        index === 0
+          ? {
+              ...row,
+              what_to_say: `Or use your own ${ownApp?.vendor} app instead. ${row.what_to_say}`,
+            }
+          : row,
+      ),
+    ];
+  };
   if (kind === 'discord' && options.instanceApp)
     return ConnectorSetup.parse({
       ...setup,
       inputs: setup.inputs.map((input) =>
         ['guildId', 'token'].includes(input.name) ? { ...input, required: false } : input,
       ),
-      humanSteps: [
-        ...setup.humanSteps,
-        {
-          human_url: new URL(connectorCallbackPath(kind), publicUrl).toString(),
-          what_to_say:
-            'Press Connect to add Datum’s bot to a server you manage. Choose the server and approve View Channels and Read Message History, then verify the connection. No bot registration, token or server ID is needed. Message content is discarded.',
-        },
-      ],
+      humanSteps: instanceFirst({
+        human_url: new URL(connectorCallbackPath(kind), publicUrl).toString(),
+        what_to_say:
+          'Press Connect to add Datum’s bot to a server you manage. Choose the server and approve View Channels and Read Message History, then verify the connection. No bot registration, token or server ID is needed. Message content is discarded.',
+      }),
     });
   if (setup.auth?.kind !== 'oauth2') return ConnectorSetup.parse(setup);
   if (options.instanceApp)
@@ -305,20 +320,17 @@ export function renderSetup(
             ]
           : []),
       ],
-      humanSteps: [
-        ...setup.humanSteps,
-        {
-          human_url: redirect,
-          what_to_say:
-            kind === 'piece:typeform'
-              ? `Datum uses its own Typeform app with ${redirect} as its redirect URI. Press Connect and approve Datum in Typeform (${setup.auth.scopes.join(' ')}), then choose the form and its email question. No app registration or client credentials are needed.`
-              : kind === 'piece:calendly'
-                ? `Datum uses its own Calendly app with ${redirect} as its redirect URI. Press Connect and approve Datum in Calendly (${setup.auth.scopes.join(' ')}), then verify the connection. No app registration or client credentials are needed.`
-                : kind === 'piece:google-sheets'
-                  ? `Datum uses its own Google app with ${redirect} as its redirect URI. Press Connect and approve Datum in Google (drive.file: files created with or opened by this app), then create and verify a Google Sheets destination. Destination verification creates a spreadsheet named "Datum community" in your Drive when none is configured. No Google Cloud project or client credentials are needed.`
-                  : 'Approve the Datum app, then finish setup and verify the connection.',
-        },
-      ],
+      humanSteps: instanceFirst({
+        human_url: redirect,
+        what_to_say:
+          kind === 'piece:typeform'
+            ? `Datum uses its own Typeform app with ${redirect} as its redirect URI. Press Connect and approve Datum in Typeform (${setup.auth.scopes.join(' ')}), then choose the form and its email question. No app registration or client credentials are needed.`
+            : kind === 'piece:calendly'
+              ? `Datum uses its own Calendly app with ${redirect} as its redirect URI. Press Connect and approve Datum in Calendly (${setup.auth.scopes.join(' ')}), then verify the connection. No app registration or client credentials are needed.`
+              : kind === 'piece:google-sheets'
+                ? `Datum uses its own Google app with ${redirect} as its redirect URI. Press Connect and approve Datum in Google (drive.file: files created with or opened by this app), then create and verify a Google Sheets destination. Destination verification creates a spreadsheet named "Datum community" in your Drive when none is configured. No Google Cloud project or client credentials are needed.`
+                : 'Approve the Datum app, then finish setup and verify the connection.',
+      }),
     });
   if (kind === 'piece:calendly')
     return ConnectorSetup.parse({

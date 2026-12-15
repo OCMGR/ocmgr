@@ -87,7 +87,9 @@ describe('structured own-app setup', () => {
     });
     expect(result.instanceApp).toBe(true);
     expect(result.humanSteps).toHaveLength(2);
-    expect(result.humanSteps.at(-1)?.what_to_say).toContain('Datum uses its own Google app');
+    // Datum's app first; the customer's own app follows as an alternative.
+    expect(result.humanSteps[0]?.what_to_say).toContain('Datum uses its own Google app');
+    expect(result.humanSteps[1]?.what_to_say).toMatch(/^Or use your own Example app instead\. 1\./);
     expect(result.ownApp?.steps[0]?.values[0]?.value).toBe(
       'https://cell.test/connect/piece%3Agoogle-sheets/callback',
     );
