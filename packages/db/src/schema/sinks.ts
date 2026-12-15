@@ -215,6 +215,12 @@ export const sinkDeliveries = pgTable(
       time: number;
       segmentId?: string;
     }>(),
+    /** S3 erasure only. Original delivery sequence through which objects were
+     * scrubbed, with the affected membership spans for a shared member key. */
+    s3Cleanup: jsonb('s3_cleanup').$type<{
+      through: number;
+      windows?: { from: string | null; to: string | null }[];
+    }>(),
     deletion: jsonb('deletion').$type<{
       state: 'awaiting_admin_confirmation' | 'confirmed' | 'requested';
       confirmation?: { userIds: string[]; confirmedAt?: string | undefined } | undefined;

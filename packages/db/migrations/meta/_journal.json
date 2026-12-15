@@ -2472,6 +2472,13 @@
       "when": 1797223010273,
       "tag": "0352_held_recorded_through",
       "breakpoints": true
+    },
+    {
+      "idx": 353,
+      "version": "7",
+      "when": 1797293239675,
+      "tag": "0353_s3_erasure_progress",
+      "breakpoints": true
     }
   ]
 }

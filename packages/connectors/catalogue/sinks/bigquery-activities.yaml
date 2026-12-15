@@ -4,8 +4,7 @@
 # Join the members table for merge history. Erasure writes a tombstone per
 # activity ever delivered, retaining activity_id/member_id/type/occurred_at.
 # Titles require both sink include_titles and workspace personal-data opt-in.
-# Never message text. S3 retains its immutable per-delivery object layout:
-# select the latest delivery_sequence per activity_id and apply tombstones.
+# Never message text.
 id: bigquery-activities
 version: 1
 subject: activity

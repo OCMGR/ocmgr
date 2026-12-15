@@ -60,6 +60,9 @@ export async function planSinkDeliveryPrune(tx: TenantTx): Promise<SinkDeliveryP
       order by n.sequence desc limit 1
     ) n
     where ${terminal}
+      -- Each S3 write has its own object key. A later delivery never
+      -- supersedes the address needed to scrub an older copy on erasure.
+      and (s.mapping not in ('s3', 's3-activities', 's3-organisations') or not ${possibleSinkCopy('d')})
       and d.updated_at < now() - ${SINK_DELIVERY_RETENTION_DAYS}::integer * interval '1 day'
       and (
         exists (select 1 from outbound_events e
