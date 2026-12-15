@@ -50,6 +50,7 @@ async function populate(tx: TenantTx, rnd: () => number): Promise<{ identityIds:
   const circleConnectionId = await seedConnection(tx, 'circle');
   const [circleMember] = await tx.insert(schema.members).values({}).returning();
   if (!circleMember) throw new Error('Missing Circle isolation member');
+  await tx.insert(schema.memberActivityRanks).values({ memberId: circleMember.id, n: 2 });
   const [circleIdentity] = await tx
     .insert(schema.identities)
     .values({

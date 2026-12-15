@@ -20,6 +20,7 @@ export * from './instance-apps.js';
 export * from './judgment.js';
 export * from './links.js';
 export * from './mcp-events.js';
+export * from './member-activity-ranks.js';
 export * from './migrations.js';
 export * from './non-person-accounts.js';
 export * from './notes.js';
