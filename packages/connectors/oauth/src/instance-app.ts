@@ -107,10 +107,31 @@ export function oauthInstanceApp(
   kind: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): OAuthInstanceApp | undefined {
+  return configuredApp(kind, env, false);
+}
+
+// A separate delivery host can validate Sheets grants without the session
+// secret. Its derived key must never enable consent or another provider.
+function configuredApp(
+  kind: string,
+  env: Readonly<Record<string, string | undefined>>,
+  refresh: boolean,
+): OAuthInstanceApp | undefined {
   if (!isOAuthInstanceKind(kind)) return undefined;
   const values = OAUTH_INSTANCE_APP_ENV[kind].map((name) => env[name]?.trim() ?? '');
   const authSecret = env.OCMGR_AUTH_SECRET ?? '';
-  if (values.some((v) => v === '') || authSecret.length < 32) return undefined;
+  if (values.some((v) => v === '')) return undefined;
+  const sheets = kind === 'piece:google-sheets';
+  let grantKey: Buffer;
+  if (authSecret.length >= 32) {
+    grantKey = createHmac('sha256', authSecret)
+      .update(sheets ? 'ocmgr google sheets grant v1' : 'ocmgr instance app grant v1')
+      .digest();
+  } else {
+    const key = env.OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY ?? '';
+    if (!refresh || !sheets || authSecret || !/^[a-f0-9]{64}$/.test(key)) return undefined;
+    grantKey = Buffer.from(key, 'hex');
+  }
   const definition = APP_DEFINITIONS[kind];
   const appId = env[definition.appId]?.trim() ?? '';
   const clientId = env[definition.clientId]?.trim() ?? '';
@@ -121,7 +142,7 @@ export function oauthInstanceApp(
     appId,
     clientId,
     clientSecret,
-    grantKey: createHmac('sha256', authSecret).update('ocmgr instance app grant v1').digest(),
+    grantKey,
   };
 }
 
@@ -278,11 +299,12 @@ export function oauthAppCredentials(
   if (credentials.app_owner !== 'instance') return credentials;
   if (config.app === 'customer')
     throw new OAuthInstanceAppError('Reconnect this connection with the selected customer app.');
-  const app = oauthInstanceApp(kind, env);
-  if (!app)
-    throw new OAuthInstanceAppError(
-      "This instance's app for this source is not configured. Reconnect it from Settings → Sources.",
-    );
+  const reconnect =
+    kind === 'piece:google-sheets'
+      ? 'Reconnect Google Sheets from Settings → Destinations.'
+      : 'Reconnect this source from Settings → Sources.';
+  const app = configuredApp(kind, env, true);
+  if (!app) throw new OAuthInstanceAppError(`This instance's app is not configured. ${reconnect}`);
   const tenantKey = OAUTH_INSTANCE_TENANT_KEY[app.kind];
   const pinned = tenantKey === null ? undefined : config[tenantKey];
   const tenantId = typeof pinned === 'string' || typeof pinned === 'number' ? String(pinned) : '';
@@ -294,7 +316,7 @@ export function oauthAppCredentials(
     !grantMatches(credentials.instance_grant, expected) &&
     !grantMatches(credentials.instance_grant, calendlyAccountGrant(app, connectionId, config))
   )
-    throw new OAuthInstanceAppError('Reconnect this source from Settings → Sources.');
+    throw new OAuthInstanceAppError(reconnect);
   return { ...credentials, clientId: app.clientId, clientSecret: app.clientSecret };
 }
 

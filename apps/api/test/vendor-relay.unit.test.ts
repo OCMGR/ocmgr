@@ -161,6 +161,16 @@ const kinds = [
   'piece:google-sheets',
 ];
 
+it('never falls back to a previous customer client when the selected Sheets app is unavailable', async () => {
+  vi.stubEnv('OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET', '');
+  fixtures.credentials = { clientId: 'old-customer', clientSecret: 'old-secret' };
+  const app = harness('piece:google-sheets', true, { app: 'instance' });
+  const response = await app.request(`/connect/piece:google-sheets/start?connection=${id}`);
+  expect(response.status).toBe(400);
+  expect(response.headers.get('location')).toBeNull();
+  expect(createOAuthState).not.toHaveBeenCalled();
+});
+
 it('uses offline Google consent with PKCE and only drive.file', async () => {
   const app = harness('piece:google-sheets', true);
   const response = await app.request(`/connect/piece:google-sheets/start?connection=${id}`);
@@ -212,6 +222,7 @@ it.each(['instance', 'customer'] as const)(
     vi.mocked(exchangeCode).mockResolvedValueOnce({
       access_token: 'fresh-access',
       refresh_token: 'fresh-refresh',
+      scope: 'https://www.googleapis.com/auth/drive.file',
     });
     const callback = await app.request(
       `/connect/piece:google-sheets/callback?state=${consent.searchParams.get('state')}&code=test`,

@@ -118,6 +118,10 @@ export function connectRouter(deps: ServerDeps): Hono<ApiEnv> {
       const instance = usesOAuthInstanceApp(kind, row.config, credentials)
         ? oauthInstanceApp(kind)
         : undefined;
+      // A switch can leave the previous customer client in the vault until
+      // consent succeeds. Never use it if the requested instance app is absent.
+      if (kind === 'piece:google-sheets' && row.config.app === 'instance' && !instance)
+        throw new ApiError('CONFIG', 'The Google Sheets instance app is not configured.');
       if (kind === 'piece:calendly' && !instance)
         throw new ApiError(
           'CONFIG',
@@ -274,6 +278,18 @@ export function connectRouter(deps: ServerDeps): Hono<ApiEnv> {
         },
       },
     );
+    // A Sheets sink needs offline access for later deliveries. A new
+    // authorization may be for a different account, so never splice the
+    // previous refresh token into an incomplete consent response.
+    if (
+      kind === 'piece:google-sheets' &&
+      (!tokens.refresh_token ||
+        !tokens.scope?.split(/\s+/).includes('https://www.googleapis.com/auth/drive.file'))
+    )
+      throw new ApiError(
+        'CONNECTOR',
+        'Google Sheets needs offline access and the drive.file permission. Reconnect from Settings → Destinations and approve the requested access.',
+      );
     const posthogProject = cimd
       ? await posthogGrantedProject(
           connector.setup.auth,

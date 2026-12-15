@@ -738,9 +738,16 @@ export async function updateConnection(
       'token',
     ];
     const zoomAppChanged = connectorName === 'piece:zoom' && current.clientId !== next.clientId;
+    // Existing Sheets connections can select their own client implicitly.
+    // Making that choice explicit (or returning to the default) is not a switch.
+    const sameCustomerApp =
+      before.app !== 'instance' &&
+      parsed.app !== 'instance' &&
+      current.app_owner !== 'instance' &&
+      !!current.clientId;
     const sheetsAppChanged =
       connectorName === 'piece:google-sheets' &&
-      (sheetsModeChanged ||
+      ((sheetsModeChanged && !sameCustomerApp) ||
         current.clientId !== next.clientId ||
         current.app_owner !== next.app_owner);
     replacedOAuthApp =

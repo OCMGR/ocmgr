@@ -276,7 +276,7 @@ describe('the instance Google Sheets app', () => {
     OCMGR_AUTH_SECRET: 'g'.repeat(32),
   };
 
-  it('needs both variables and binds the grant to app and connection only', () => {
+  it('binds the grant to the kind, client ID and connection across secret rotations', () => {
     const app = oauthInstanceApp(kind, env);
     if (!app) throw new Error('unconfigured');
     expect(app).toMatchObject({
@@ -292,9 +292,77 @@ describe('the instance Google Sheets app', () => {
     expect(() => oauthAppCredentials(kind, stored, 'other-connection', {}, env)).toThrow(
       OAuthInstanceAppError,
     );
-    // Another kind's app never vouches for a Sheets grant.
+    const otherGrant = oauthInstanceGrant({ ...app, kind: 'piece:typeform' }, connection);
     expect(() =>
-      oauthAppCredentials(kind, { ...stored, instance_grant: 'x'.repeat(43) }, connection, {}, env),
+      oauthAppCredentials(kind, { ...stored, instance_grant: otherGrant }, connection, {}, env),
+    ).toThrow(OAuthInstanceAppError);
+    expect(() =>
+      oauthAppCredentials(
+        kind,
+        stored,
+        connection,
+        {},
+        { ...env, OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: 'changed' },
+      ),
+    ).toThrow(OAuthInstanceAppError);
+    expect(
+      oauthAppCredentials(
+        kind,
+        stored,
+        connection,
+        {},
+        { ...env, OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET: 'rotated' },
+      ).clientSecret,
+    ).toBe('rotated');
+  });
+
+  it('allows a separate delivery host to refresh Sheets only, without a session secret', () => {
+    const app = oauthInstanceApp(kind, env);
+    if (!app) throw new Error('unconfigured');
+    const credentials = {
+      app_owner: 'instance',
+      instance_grant: oauthInstanceGrant(app, connection),
+    };
+    const worker = {
+      ...env,
+      OCMGR_AUTH_SECRET: undefined,
+      OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY: app.grantKey.toString('hex'),
+      OCMGR_TYPEFORM_APP_CLIENT_ID: app.clientId,
+      OCMGR_TYPEFORM_APP_CLIENT_SECRET: app.clientSecret,
+    };
+    expect(oauthInstanceApp(kind, worker)).toBeUndefined();
+    expect(oauthAppCredentials(kind, credentials, connection, {}, worker).clientId).toBe(
+      app.clientId,
+    );
+    expect(() =>
+      oauthAppCredentials(
+        kind,
+        credentials,
+        connection,
+        {},
+        {
+          ...worker,
+          OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY: 'f'.repeat(64),
+        },
+      ),
+    ).toThrow(OAuthInstanceAppError);
+    const typeform = oauthInstanceApp('piece:typeform', {
+      ...worker,
+      OCMGR_AUTH_SECRET: env.OCMGR_AUTH_SECRET,
+    });
+    if (!typeform) throw new Error('unconfigured');
+    expect(typeform.grantKey).not.toEqual(app.grantKey);
+    expect(() =>
+      oauthAppCredentials(
+        'piece:typeform',
+        {
+          ...credentials,
+          instance_grant: oauthInstanceGrant(typeform, connection),
+        },
+        connection,
+        {},
+        worker,
+      ),
     ).toThrow(OAuthInstanceAppError);
   });
 
