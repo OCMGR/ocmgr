@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ApiError,
   createDiscordConnector,
   DISCORD_INSTANCE_APP_ENV,
   DiscordConfig,
   DiscordInstanceAppError,
   discordBotCredentials,
+  discordClient,
   discordInstanceApp,
   discordInstanceGrant,
   exchangeDiscordCode,
@@ -29,6 +31,9 @@ it('requires all three variables, a numeric app ID and a strong auth secret', ()
   for (const name of DISCORD_INSTANCE_APP_ENV)
     expect(discordInstanceApp({ ...env, [name]: '' })).toBeUndefined();
   expect(discordInstanceApp({ ...env, OCMGR_AUTH_SECRET: 'short' })).toBeUndefined();
+  expect(
+    discordInstanceApp({ ...env, OCMGR_POLAR_FORWARD_SECRET: 'a'.repeat(64) }),
+  ).toBeUndefined();
   expect(discordInstanceApp({ ...env, OCMGR_DISCORD_APP_ID: 'not-numeric' })).toBeUndefined();
 });
 it('binds the grant to app, connection and guild', () => {
@@ -72,6 +77,13 @@ it.each([
     expect(String(error)).not.toContain(env.OCMGR_DISCORD_APP_CLIENT_SECRET);
   },
 );
+it('keeps shared bot credentials on the Discord API origin', () => {
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  expect(() => discordClient(installed, 'connection', '123', 'https://other.example')).toThrow(
+    DiscordInstanceAppError,
+  );
+});
+
 it('passes customer credentials through unchanged even without an instance app', () => {
   const credentials = { token: 'customer-token' };
   expect(discordBotCredentials(credentials, 'connection', '123', {})).toBe(credentials);
@@ -139,7 +151,7 @@ it('sends only the installation code and app ID to control during hosted Connect
   });
 });
 
-it('uses signed broker requests for shared guild reads and ignores planted tokens', async () => {
+function configureCell() {
   const cell = {
     ...env,
     OCMGR_DISCORD_APP_BOT_TOKEN: '',
@@ -151,6 +163,26 @@ it('uses signed broker requests for shared guild reads and ignores planted token
   expect(discordInstanceApp({ ...cell, OCMGR_DISCORD_APP_BOT_TOKEN: 'stale' })).toBeUndefined();
   expect(discordInstanceApp({ ...cell, OCMGR_POLAR_FORWARD_SECRET: '' })).toBeUndefined();
   for (const [key, value] of Object.entries(cell)) vi.stubEnv(key, value);
+}
+
+it.each([403, 404])('distinguishes broker failures from Discord HTTP %i', async (status) => {
+  configureCell();
+  const fetcher = vi.fn<typeof fetch>();
+  const client = discordClient(installed, 'connection', '123', 'https://discord.com/api/v10', {
+    fetch: fetcher,
+    sleep: async () => {},
+  });
+  // Only provider errors may release a guild claim or skip a channel.
+  fetcher.mockResolvedValueOnce(Response.json({ error: 'forbidden' }, { status }));
+  await expect(client.request('/guilds/123')).rejects.toThrow(/control/i);
+  fetcher.mockResolvedValueOnce(new Response('upstream unavailable', { status }));
+  await expect(client.request('/channels/1/messages')).rejects.toThrow(/control/i);
+  fetcher.mockResolvedValueOnce(Response.json({ error: 'Discord request failed' }, { status }));
+  await expect(client.request('/guilds/123')).rejects.toBeInstanceOf(ApiError);
+});
+
+it('uses signed broker requests for shared guild reads and ignores planted tokens', async () => {
+  configureCell();
   const fetcher = vi.fn<typeof fetch>(async (url, init) => {
     expect(String(url)).toBe('https://login.ocmgr.com/internal/app-broker');
     const { cell: slug, request } = JSON.parse(String(init?.body));

@@ -7,6 +7,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 export function requiresAppBroker(env: Env = process.env) {
   return Boolean(
     env.OCMGR_CELL_SLUG ||
+      env.OCMGR_POLAR_FORWARD_SECRET ||
       env.OCMGR_OAUTH_RELAY_URL ||
       env.OCMGR_HOSTED === '1' ||
       env.OCMGR_BILLING === 'polar',

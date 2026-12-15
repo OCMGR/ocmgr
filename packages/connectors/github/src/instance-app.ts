@@ -118,15 +118,11 @@ export function githubAppCredentials(
     throw new GitHubAppError(
       "This instance's GitHub App is not configured. Reconnect GitHub from Settings → Sources.",
     );
-  const grant = credentials.instance_grant ?? '';
+  const grant = Buffer.from(credentials.instance_grant ?? '');
   const expected = installationId
     ? Buffer.from(githubInstanceGrant(app, connectionId, installationId))
     : undefined;
-  if (
-    !expected ||
-    grant.length !== expected.length ||
-    !timingSafeEqual(Buffer.from(grant), expected)
-  )
+  if (!expected || grant.length !== expected.length || !timingSafeEqual(grant, expected))
     throw new GitHubAppError('Reconnect GitHub from Settings → Sources to install the app again.');
   const out: Record<string, string> = { ...credentials };
   for (const name of GITHUB_APP_CREDENTIAL_NAMES) delete out[name];

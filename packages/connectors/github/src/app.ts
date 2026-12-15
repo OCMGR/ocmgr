@@ -148,6 +148,7 @@ export async function brokerGitHub(
   fetcher: typeof fetch = policyFetch,
   signal?: AbortSignal,
 ) {
+  let denied = false;
   try {
     const response = await requestAppBroker(request, fetcher, signal);
     if (response.ok) {
@@ -155,12 +156,15 @@ export async function brokerGitHub(
       // A successful HTTP response alone cannot authorise a connection grant.
       return request.op === 'github.connect' ? z.object({ ok: z.literal(true) }).parse(body) : body;
     }
-    await response.body?.cancel();
+    denied = response.status === 403;
+    void response.body?.cancel().catch(() => {});
   } catch {
     signal?.throwIfAborted();
   }
   throw new GitHubAppError(
-    'GitHub App request refused by control. Check the installation and reconnect.',
+    denied
+      ? 'Control refused GitHub App access. Check the installation and cell configuration.'
+      : 'Control could not complete the GitHub App request. Try again later.',
   );
 }
 
@@ -360,7 +364,19 @@ export function createGitHubAppAuth(options: { fetch?: typeof fetch; now?: () =>
           );
         return ctx.credentials.token;
       }
-      const key = `${ctx.connectionId}:${ctx.config.org.toLowerCase()}:${ctx.config.installation_id ?? ''}:${createHash('sha256').update(`${credentials.app_id}:${credentials.pem}`).digest('hex')}`;
+      // A missing customer key must never match a brokered token on the same connection.
+      const key = createHash('sha256')
+        .update(
+          JSON.stringify([
+            ctx.connectionId,
+            ctx.config.org.toLowerCase(),
+            ctx.config.installation_id,
+            credentials.app_owner === 'instance',
+            credentials.app_id,
+            credentials.pem,
+          ]),
+        )
+        .digest('hex');
       const prior = cache.get(key);
       if (prior && prior.expires > now() + 60_000) return prior.token;
       const issue = async () => {

@@ -161,11 +161,6 @@ export function createDiscordConnector(
       throw new DiscordInstanceAppError(
         'Complete Discord authorization with Connect before reading this server.',
       );
-    if (
-      ctx.credentials.app_owner === 'instance' &&
-      ctx.config.baseUrl !== 'https://discord.com/api/v10'
-    )
-      throw new DiscordInstanceAppError('The instance bot uses the Discord API only.');
     return discordClient(
       ctx.credentials,
       ctx.connectionId,

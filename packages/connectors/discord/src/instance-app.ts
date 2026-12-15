@@ -99,6 +99,8 @@ export function discordClient(
   baseUrl: string,
   options: ClientOptions = {},
 ) {
+  if (credentials.app_owner === 'instance' && baseUrl !== 'https://discord.com/api/v10')
+    throw new DiscordInstanceAppError('The instance bot uses the Discord API only.');
   const effective = discordBotCredentials(credentials, connectionId, guildId);
   if (effective.token)
     return new ApiClient(
@@ -131,7 +133,7 @@ export function discordClient(
       },
     },
     0,
-    true,
+    'broker',
   );
 }
 

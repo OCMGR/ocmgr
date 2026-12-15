@@ -40,6 +40,9 @@ describe('the instance GitHub App', () => {
     for (const name of Object.keys(env))
       expect(githubInstanceApp({ ...env, [name]: '' }), name).toBeUndefined();
     expect(githubInstanceApp({ ...env, OCMGR_AUTH_SECRET: 'short' })).toBeUndefined();
+    expect(
+      githubInstanceApp({ ...env, OCMGR_POLAR_FORWARD_SECRET: 'a'.repeat(64) }),
+    ).toBeUndefined();
     expect(githubInstanceApp({ ...env, OCMGR_GITHUB_APP_ID: 'app' })).toBeUndefined();
     expect(githubInstanceApp({ ...env, OCMGR_GITHUB_APP_SLUG: 'a/b' })).toBeUndefined();
   });
@@ -97,6 +100,7 @@ describe('the instance GitHub App', () => {
     for (const [creds, id, installation, e] of [
       [stored, connection, 12, env],
       [stored, 'another-connection', 11, env],
+      [{ ...stored, instance_grant: 'é'.repeat(43) }, connection, 11, env],
       [stored, connection, undefined, env],
       [{ ...stored, instance_grant: '' }, connection, 11, env],
       [{ ...stored, instance_grant: 'x'.repeat(43) }, connection, 11, env],
@@ -214,6 +218,10 @@ it('requires explicit confirmation from control before granting GitHub access', 
     for (const body of [{ ok: false }, {}, { error: 'unavailable' }]) {
       await expect(brokerGitHub(request, async () => json(body))).rejects.toThrow(GitHubAppError);
     }
+    await expect(brokerGitHub(request, async () => json({}, 502))).rejects.toThrow(
+      /try again later/i,
+    );
+    await expect(brokerGitHub(request, async () => json({}, 403))).rejects.toThrow(/refused/i);
     await expect(brokerGitHub(request, async () => json({ ok: true }))).resolves.toEqual({
       ok: true,
     });
@@ -277,6 +285,11 @@ it('keeps the cell grant check on brokered verification and issuance, including 
       webhookDelivery: 'unknown',
     });
     expect(await auth.token(ctx)).toBe('short-lived');
+    expect(await auth.token(ctx)).toBe('short-lived');
+    // Changing to customer credentials must not reuse a shared installation token.
+    for (const credentials of [{ app_id: app.appId }, { app_id: app.appId, pem: 'undefined' }]) {
+      await expect(auth.token({ ...ctx, credentials })).rejects.toThrow(GitHubAppError);
+    }
     await expect(
       auth.token({ ...ctx, credentials: { ...ctx.credentials, instance_grant: 'bad' } }),
     ).rejects.toThrow(/Reconnect/);
