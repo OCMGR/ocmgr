@@ -31,6 +31,68 @@ const Payload = z.object({ workspaceId: z.uuid(), connectionId: z.uuid() });
 // Real native work/fetch/monitor/settlement, with only renewal suppressed to
 // model a dead process. No fail/complete call is used to make the retry ready.
 describe.skipIf(databaseUrl() === null)('fenced backfill attempts', () => {
+  it('restores the tenant role for deferred event commit inserts after renewal', async () => {
+    const t = await freshDatabase();
+    const workspaceId = await seedWorkspace(t.system);
+    const job = defineSystemJob({
+      name: 'ingest.backfill_page',
+      schema: Payload,
+      run: async () => {},
+    });
+    const worker = createWorker({
+      db: t.db,
+      connectionString: t.url,
+      jobs: [job] as JobDefinition<never>[],
+      work: false,
+    });
+    try {
+      // Observe the real outbound_events_commit_order deferred-trigger path.
+      // SECURITY INVOKER preserves its caller's role; no production DDL changes.
+      await t.pool.query(`
+        create function public.capture_backfill_commit_role() returns trigger
+        language plpgsql security invoker as $$
+        begin
+          insert into public.tags (name) values ('event commit role: ' || current_user);
+          return new;
+        end $$;
+        create trigger capture_backfill_commit_role before insert on public.event_commits
+          for each row execute function public.capture_backfill_commit_role();
+      `);
+      await worker.start();
+      await worker.enqueue(job, { workspaceId, connectionId: randomUUID() });
+      const [row] = await worker.boss.fetch(job.name, { includeMetadata: true });
+      if (!row) throw new Error('missing claim');
+      await runBackfillAttempt('pgboss', job.name, () => {})(row, async () => {
+        const commitId = await t.db.tenant(workspaceId, async (tx) => {
+          const [event] = await tx
+            .insert(schema.outboundEvents)
+            .values({ topic: 'member.updated', payload: {} })
+            .returning({ commitId: schema.outboundEvents.commitId });
+          if (!event?.commitId) throw new Error('missing event commit token');
+          // The event's commit record and role probe must wait until COMMIT,
+          // after the tenant callback and the heartbeat renewal have finished.
+          expect(
+            await tx.select({ id: schema.eventCommits.id }).from(schema.eventCommits),
+          ).not.toContainEqual({ id: event.commitId });
+          expect(await tx.select().from(schema.tags)).toEqual([]);
+          return event.commitId;
+        });
+        await t.db.tenant(workspaceId, async (tx) => {
+          expect(
+            await tx.select({ id: schema.eventCommits.id }).from(schema.eventCommits),
+          ).toContainEqual({ id: commitId });
+          expect(await tx.select({ name: schema.tags.name }).from(schema.tags)).toEqual([
+            { name: 'event commit role: ocmgr_app' },
+          ]);
+        });
+        await worker.boss.complete(job.name, row.id);
+      });
+    } finally {
+      await worker.stop();
+      await t.close();
+    }
+  });
+
   it('lets a lazy service timer outlive its initializer while refusing late page writes', async () => {
     const t = await freshDatabase();
     const workspaceId = await seedWorkspace(t.system);
