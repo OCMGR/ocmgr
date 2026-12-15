@@ -6,6 +6,7 @@ import {
   usesDiscordInstanceApp,
 } from '@ocmgr/connector-discord';
 import {
+  brokerGitHub,
   convertGitHubManifest,
   exchangeGitHubUserCode,
   GITHUB_APP_CREDENTIAL_NAMES,
@@ -545,27 +546,34 @@ export function manifestConnectRouter(
         throw new ApiError('CONFLICT', 'The connection changed. Start again.');
       return String(row.config.org ?? '');
     });
-    const userToken = await exchangeGitHubUserCode(
-      instanceApp,
-      code,
-      attempt.redirectUri ?? callbackUrl(publicUrl, 'github'),
-      fetcher,
-    ).catch(providerError);
-    const visible = await userHasGitHubInstallation(userToken, installationId, fetcher).catch(
-      providerError,
-    );
-    if (!visible || visible.login.toLowerCase() !== org.toLowerCase())
-      throw new ApiError(
-        'FORBIDDEN',
-        `Install the Datum GitHub App on ${org} as someone who can manage it, then connect again.`,
-      );
     const grantCheckStartedAt = now();
-    await validateGitHubInstallation(
-      { app_id: instanceApp.appId, pem: instanceApp.pem },
-      org,
-      installationId,
-      fetcher,
-    ).catch(providerError);
+    if (!instanceApp.pem) {
+      await brokerGitHub(
+        { op: 'github.connect', appId: instanceApp.appId, installationId, org, code },
+        deps.manifestFetch,
+      ).catch(providerError);
+    } else {
+      const userToken = await exchangeGitHubUserCode(
+        instanceApp,
+        code,
+        attempt.redirectUri ?? callbackUrl(publicUrl, 'github'),
+        fetcher,
+      ).catch(providerError);
+      const visible = await userHasGitHubInstallation(userToken, installationId, fetcher).catch(
+        providerError,
+      );
+      if (!visible || visible.login.toLowerCase() !== org.toLowerCase())
+        throw new ApiError(
+          'FORBIDDEN',
+          `Install the Datum GitHub App on ${org} as someone who can manage it, then connect again.`,
+        );
+      await validateGitHubInstallation(
+        { app_id: instanceApp.appId, pem: instanceApp.pem },
+        org,
+        installationId,
+        fetcher,
+      ).catch(providerError);
+    }
     await deps.db.tenant(p.workspaceId, async (tx) => {
       const current = await loadForUpdate(tx, attempt.connectionId, 'github');
       if (bind(current.row.config, current.credentials) !== binding)

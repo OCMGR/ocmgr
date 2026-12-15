@@ -81,6 +81,26 @@ this flag with more than one workspace.
 Declare an `env:` fallback only when a human will plausibly run that connector
 from a terminal before there is a workspace to store anything in.
 
+## Shared GitHub and Discord apps
+
+Self-hosted instances use their own app credentials. Customer-owned apps use
+the connection vault. On hosted cells, check the connection grant before
+using the shared app, including before returning a cached GitHub token.
+The control service verifies the installation and organisation administrator
+during GitHub Connect. It issues short-lived installation tokens and handles
+shared webhook recovery. Verification reports webhook health as `unknown`
+because cells cannot read the app-wide delivery feed. Manual recovery counts
+only the requested installation's eligible and skipped failures in `scanned`.
+
+For Discord, control exchanges the installation code and checks the guild
+claim on each read. It checks which guild owns a channel before reading its
+messages or threads. Thread owners who left the guild may be missing because
+control resolves users through guild membership.
+
+Run the grant and broker tests with
+`pnpm exec vitest run packages/connectors/{github,discord}/test/instance-app.test.ts`.
+They use simulated responses and require no provider credentials.
+
 ## Provider acceptance checklist
 
 Before describing a connector as Common Room parity, capture redacted sandbox

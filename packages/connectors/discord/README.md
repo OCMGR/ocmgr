@@ -19,13 +19,14 @@ For the instance bot, run `ocmgr connection create --kind discord --json`, then
 the server, select it and approve **View Channels** and **Read Message History**.
 Then run `ocmgr connection verify <id> --json`. There is no customer app
 registration, token or server ID to enter. The callback pins the server Discord
-confirmed and stores a connection/server-bound grant; every ingest, poll,
-verify and discover checks it before resolving the shared bot token from env.
-The token never enters workspace storage. A removed bot means `needs_reauth`;
-Connect adds it again. To release a server claim, remove the bot in Discord
-and verify the existing connection. There is no connection-delete operation.
+confirmed and stores a grant bound to the connection and server. The connector
+checks it before reading from Discord. On hosted cells, control holds the bot
+token and checks the server claim on each read. A broker refusal stops the
+read and preserves the claim. The token never enters workspace storage.
+A removed bot means `needs_reauth`. Connect adds it again. To release a server
+claim, remove the bot in Discord and verify the existing connection. There is no connection-delete operation.
 
-Operators create an application, enable **Public Bot** and **Server Members
+Self-hosted operators create an application, enable **Public Bot** and **Server Members
 Intent**, and register `${OCMGR_PUBLIC_URL}/connect/discord/callback`. Set all of
 `OCMGR_DISCORD_APP_ID`, `OCMGR_DISCORD_APP_CLIENT_SECRET` and
 `OCMGR_DISCORD_APP_BOT_TOKEN`, with `OCMGR_AUTH_SECRET` at least 32 characters.

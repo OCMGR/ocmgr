@@ -28,11 +28,10 @@ describe.skipIf(databaseUrl() === null)('control app tenant discovery database',
           { connectionId: connection.id, kind, tenantId: `released-${i}`, releasedAt: new Date() },
         ]);
       });
-      if (kind !== 'discord')
-        expected.push({
-          vendor: kind === 'piece:hubspot' ? 'hubspot' : kind,
-          tenantId: `live-${i}`,
-        });
+      expected.push({
+        vendor: kind === 'piece:hubspot' ? 'hubspot' : kind,
+        tenantId: `live-${i}`,
+      });
     }
     const request = (id: string) =>
       createApp({ db: h.t.db, auth: h.auth, controlSecret: secret }).request(
@@ -46,7 +45,7 @@ describe.skipIf(databaseUrl() === null)('control app tenant discovery database',
     const response = await request('app-tenants:shape');
     expect(response.status).toBe(200);
     const body = (await response.json()) as { tenants: { vendor: string; tenantId: string }[] };
-    expect(body.tenants).toHaveLength(3);
+    expect(body.tenants).toHaveLength(4);
     expect(body.tenants).toEqual(expect.arrayContaining(expected));
     expect(
       (await Promise.all([request('app-tenants:replicas'), request('app-tenants:replicas')]))

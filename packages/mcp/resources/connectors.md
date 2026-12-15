@@ -248,10 +248,10 @@ connection's workspace vault. The installation webhook verifies that GitHub stil
 reports an active installation for this organisation before pinning its ID.
 If that webhook has not arrived, verification discovers the matching installation.
 
-**On an instance with its own GitHub App** (the six `OCMGR_GITHUB_APP_*`
-variables),
-the same `human_url` sends the owner to install that public app instead of
-creating one. GitHub returns them to `/connect/github/setup`, then asks them to
+**With a shared GitHub App**, the same `human_url` sends the owner to install
+the public app. Self-hosted operators configure all six `OCMGR_GITHUB_APP_*`
+variables. Hosted cells use the control service for authorization and signing.
+GitHub returns the owner to `/connect/github/setup`, then asks them to
 sign in to GitHub so Datum can check, at `/connect/github/callback`, that they
 have an active administrator membership in the GitHub organisation that owns the
 installation and that it is the organisation this connection names.
@@ -270,13 +270,15 @@ ocmgr connection verify <connectionId> --json
 ocmgr ingest <connectionId> --json
 ```
 
-Check `ok:true` and `details.auth:"app"`. Verification checks the App JWT,
-organisation installation and granted permissions. `details.webhookDelivery`
-is `recent`, `quiet`, `failing` or `unknown`; quiet means no delivery in
-the last day, not necessarily a broken app. A failed delivery probe does not
-invalidate working backfill access. Runtime tokens expire after the period GitHub
-returns and are cached only in memory, separately for each connection, organisation,
-installation and private key. The existing PAT path remains supported indefinitely.
+Check `ok:true` and `details.auth:"app"`. Verification checks the installation
+and granted permissions. For the shared hosted app, control verifies the
+installation and issues short-lived installation tokens. Cells cannot inspect
+the app-wide delivery feed, so `details.webhookDelivery` is `unknown`.
+With local signing, verification also checks the App JWT and reports `recent`,
+`quiet`, `failing` or `unknown`. Quiet means no delivery in the last day.
+A failed delivery probe does not invalidate working backfill access. Tokens
+are cached only in memory, separately for each connection, organisation,
+installation and credential source. Personal access tokens remain supported.
 
 Owners can check **Sources → GitHub → Settings → Check repository access** to
 list repositories the stored credential can discover, including public/private
@@ -703,7 +705,13 @@ ocmgr ingest <connectionId> --json
 ocmgr members search --source discord --json
 ```
 
-**Operator setup.** Create an application in the Developer Portal, add a bot
+**Shared hosted bot.** Control exchanges the installation code, checks server
+ownership on each read and verifies that a channel belongs to the server
+before reading messages or threads. It looks up thread owners through server membership, so former
+members' threads may be omitted. A refusal from control stops the read and
+preserves the server claim.
+
+**Self-hosted setup.** Create an application in the Developer Portal, add a bot
 with **Public Bot** and **Server Members Intent** on, and leave **Message Content
 Intent** off. Register `${OCMGR_PUBLIC_URL}/connect/discord/callback` on its OAuth2
 page. Set `OCMGR_DISCORD_APP_ID` to the numeric application ID,

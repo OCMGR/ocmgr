@@ -1,7 +1,7 @@
 /** GitHub App credentials and manifest conversion. Never log credential responses. */
 import { createHash, sign } from 'node:crypto';
 import type { ConnectorContext } from '@ocmgr/core';
-import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import { policyFetch, readJsonBounded, requestAppBroker } from '@ocmgr/egress';
 import { z } from 'zod';
 import type { GitHubConfig } from './config.js';
 
@@ -141,18 +141,76 @@ export function githubAppJwt(appId: string, pem: string, now = Date.now()): stri
     throw new GitHubAppError('GitHub App private key is invalid');
   }
 }
+const InstallationToken = z.object({ token: z.string().min(1), expires_at: z.iso.datetime() });
+
+export async function brokerGitHub(
+  request: Record<string, unknown>,
+  fetcher: typeof fetch = policyFetch,
+  signal?: AbortSignal,
+) {
+  let denied = false;
+  try {
+    const response = await requestAppBroker(request, fetcher, signal);
+    if (response.ok) {
+      const body = await readJsonBounded(response);
+      // A successful HTTP response alone cannot authorise a connection grant.
+      return request.op === 'github.connect' ? z.object({ ok: z.literal(true) }).parse(body) : body;
+    }
+    denied = response.status === 403;
+    void response.body?.cancel().catch(() => {});
+  } catch {
+    signal?.throwIfAborted();
+  }
+  throw new GitHubAppError(
+    denied
+      ? 'Control refused GitHub App access. Check the installation and cell configuration.'
+      : 'Control could not complete the GitHub App request. Try again later.',
+  );
+}
+
+export async function mintGitHubInstallationToken(
+  installationId: number,
+  jwt: string,
+  fetcher: typeof fetch = policyFetch,
+  signal?: AbortSignal,
+) {
+  const result = InstallationToken.safeParse(
+    await request(
+      `/app/installations/${installationId}/access_tokens`,
+      jwt,
+      'POST',
+      fetcher,
+      signal,
+    ),
+  );
+  if (!result.success) throw new GitHubAppError('GitHub returned an invalid installation token');
+  return result.data;
+}
+
 /** A signed historical installation event must not restore a deleted installation. */
 export async function validateGitHubInstallation(
   credentials: Readonly<Record<string, string>>,
   org: string,
   installationId: number,
   fetcher: typeof fetch = policyFetch,
-): Promise<void> {
-  if (!credentials.app_id || !credentials.pem)
+  signal?: AbortSignal,
+): Promise<Installation> {
+  if (!credentials.app_id || (!credentials.pem && credentials.app_owner !== 'instance'))
     throw new GitHubAppError('GitHub App credentials missing');
-  const token = githubAppJwt(credentials.app_id, credentials.pem);
   const parsed = Installation.safeParse(
-    await request(`/app/installations/${installationId}`, token, 'GET', fetcher),
+    credentials.pem
+      ? await request(
+          `/app/installations/${installationId}`,
+          githubAppJwt(credentials.app_id, credentials.pem),
+          'GET',
+          fetcher,
+          signal,
+        )
+      : await brokerGitHub(
+          { op: 'github.verify', appId: credentials.app_id, installationId, org },
+          fetcher,
+          signal,
+        ),
   );
   if (
     !parsed.success ||
@@ -161,6 +219,7 @@ export async function validateGitHubInstallation(
     parsed.data.account.login.toLowerCase() !== org.toLowerCase()
   )
     throw new GitHubAppError('GitHub installation is not active for this organisation');
+  return parsed.data;
 }
 /** Cache partition includes connection, installation and key fingerprint. */
 export function createGitHubAppAuth(options: { fetch?: typeof fetch; now?: () => number } = {}) {
@@ -232,42 +291,55 @@ export function createGitHubAppAuth(options: { fetch?: typeof fetch; now?: () =>
   };
   return {
     async verify(ctx: ConnectorContext<GitHubConfig>) {
-      const jwt = appToken(ctx);
-      await request('/app', jwt, 'GET', fetcher, ctx.signal);
-      const installed = await installation(ctx, jwt);
+      const credentials = appCredentials(ctx);
+      const jwt =
+        credentials.app_owner === 'instance' && !credentials.pem ? undefined : appToken(ctx);
+      if (jwt) await request('/app', jwt, 'GET', fetcher, ctx.signal);
+      const installed = jwt
+        ? await installation(ctx, jwt)
+        : await validateGitHubInstallation(
+            credentials,
+            ctx.config.org,
+            ctx.config.installation_id as number,
+            fetcher,
+            ctx.signal,
+          );
       const missing = Object.keys(GITHUB_APP_PERMISSIONS).filter(
         (key) => !['read', 'write', 'admin'].includes(installed.permissions[key] ?? ''),
       );
       let webhookDelivery: 'recent' | 'quiet' | 'failing' | 'unknown' = 'unknown';
       let lastWebhookDeliveryAt: string | null = null;
-      try {
-        const parsed = z
-          .array(
-            z.object({
-              installation_id: z.number().nullable(),
-              delivered_at: z.iso.datetime(),
-              status_code: z.number().nullable(),
-            }),
-          )
-          .safeParse(
-            await request('/app/hook/deliveries?per_page=100', jwt, 'GET', fetcher, ctx.signal),
-          );
-        if (parsed.success) {
-          const deliveries = parsed.data
-            .filter((d) => d.installation_id === installed.id)
-            .sort((a, b) => Date.parse(b.delivered_at) - Date.parse(a.delivered_at));
-          const latest = deliveries[0];
-          lastWebhookDeliveryAt = latest?.delivered_at ?? null;
-          webhookDelivery =
-            !latest || Date.parse(latest.delivered_at) < now() - 86_400_000
-              ? 'quiet'
-              : latest.status_code !== null && latest.status_code >= 200 && latest.status_code < 400
-                ? 'recent'
-                : 'failing';
+      if (jwt)
+        try {
+          const parsed = z
+            .array(
+              z.object({
+                installation_id: z.number().nullable(),
+                delivered_at: z.iso.datetime(),
+                status_code: z.number().nullable(),
+              }),
+            )
+            .safeParse(
+              await request('/app/hook/deliveries?per_page=100', jwt, 'GET', fetcher, ctx.signal),
+            );
+          if (parsed.success) {
+            const deliveries = parsed.data
+              .filter((d) => d.installation_id === installed.id)
+              .sort((a, b) => Date.parse(b.delivered_at) - Date.parse(a.delivered_at));
+            const latest = deliveries[0];
+            lastWebhookDeliveryAt = latest?.delivered_at ?? null;
+            webhookDelivery =
+              !latest || Date.parse(latest.delivered_at) < now() - 86_400_000
+                ? 'quiet'
+                : latest.status_code !== null &&
+                    latest.status_code >= 200 &&
+                    latest.status_code < 400
+                  ? 'recent'
+                  : 'failing';
+          }
+        } catch {
+          /* An unavailable delivery probe does not invalidate working backfill access. */
         }
-      } catch {
-        /* An unavailable delivery probe does not invalidate working backfill access. */
-      }
       return {
         ok: missing.length === 0,
         message: missing.length
@@ -292,22 +364,38 @@ export function createGitHubAppAuth(options: { fetch?: typeof fetch; now?: () =>
           );
         return ctx.credentials.token;
       }
-      const key = `${ctx.connectionId}:${ctx.config.org.toLowerCase()}:${ctx.config.installation_id ?? ''}:${createHash('sha256').update(`${credentials.app_id}:${credentials.pem}`).digest('hex')}`;
+      // A missing customer key must never match a brokered token on the same connection.
+      const key = createHash('sha256')
+        .update(
+          JSON.stringify([
+            ctx.connectionId,
+            ctx.config.org.toLowerCase(),
+            ctx.config.installation_id,
+            credentials.app_owner === 'instance',
+            credentials.app_id,
+            credentials.pem,
+          ]),
+        )
+        .digest('hex');
       const prior = cache.get(key);
       if (prior && prior.expires > now() + 60_000) return prior.token;
-      const jwt = appToken(ctx);
-      const installed = await installation(ctx, jwt);
-      const result = z
-        .object({ token: z.string().min(1), expires_at: z.iso.datetime() })
-        .safeParse(
-          await request(
-            `/app/installations/${installed.id}/access_tokens`,
-            jwt,
-            'POST',
+      const issue = async () => {
+        if (credentials.app_owner === 'instance' && !credentials.pem)
+          return brokerGitHub(
+            {
+              op: 'github.token',
+              appId: credentials.app_id,
+              installationId: ctx.config.installation_id,
+              org: ctx.config.org,
+            },
             fetcher,
             ctx.signal,
-          ),
-        );
+          );
+        const jwt = appToken(ctx);
+        const installed = await installation(ctx, jwt);
+        return mintGitHubInstallationToken(installed.id, jwt, fetcher, ctx.signal);
+      };
+      const result = InstallationToken.safeParse(await issue());
       if (!result.success || Date.parse(result.data.expires_at) <= now())
         throw new GitHubAppError('GitHub returned an invalid installation token');
       cache.set(key, { token: result.data.token, expires: Date.parse(result.data.expires_at) });
