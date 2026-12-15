@@ -258,9 +258,9 @@ exports[`snapshots the reddit human setup with values on separate lines 1`] = `
 "Set up your own Reddit app:
 
 1. Request API access
-   Reddit’s Responsible Builder Policy ended self-service API keys in November 2025. Request approval before creating a new OAuth app.
-   Note: Reddit reviews each request, usually within about seven days. Apps created before November 2025 still work.
-   Request Reddit API access: https://support.reddithelp.com/hc/en-us/requests/new?ticket_form_id=14868593862164
+   Follow the application link for your use case in Reddit’s Responsible Builder Policy. Wait for approval before using the API.
+   Note: Commercial use requires written approval from Reddit. An existing OAuth client alone does not establish approval.
+   Open Reddit’s Responsible Builder Policy: https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy
 
 2. Create a web app
    Register an app and use this redirect URI exactly.
@@ -275,7 +275,7 @@ exports[`snapshots the reddit human setup with values on separate lines 1`] = `
 
 4. Paste the app keys and connect
    Copy the keys from Reddit. Datum keeps them encrypted.
-   Inputs: clientId, clientSecret
+   Inputs: subreddit, clientId, clientSecret
 
 auth:
   kind: oauth2

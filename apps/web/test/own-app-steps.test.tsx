@@ -322,3 +322,70 @@ it('supports a customer Discord bot beside an instance bot without opening OAuth
     credentials: { token: 'fixture-bot' },
   });
 });
+
+it('submits the selected customer app when pressing Enter inside its credentials', async () => {
+  guide('piece:google-sheets', true);
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  const { user } = mountAt('/settings/destinations/connect/piece:google-sheets');
+  await user.click(await screen.findByRole('button', { name: /Use your own Google app/ }));
+  await user.type(screen.getByLabelText('OAuth client ID'), 'my-client');
+  await user.type(screen.getByLabelText('OAuth client secret'), 'my-secret{Enter}');
+  await waitFor(() => expect(recorded.some((row) => row.path.endsWith('/connect'))).toBe(true));
+  expect(
+    recorded.find((row) => row.method === 'POST' && row.path === '/v1/connections')?.body,
+  ).toMatchObject({
+    config: { app: 'customer' },
+    credentials: { clientId: 'my-client', clientSecret: 'my-secret' },
+  });
+});
+
+it('keeps a GitHub personal token out of the instance connection and waits for the grant', async () => {
+  const { setup } = await import('../../../packages/connectors/github/src/index.js');
+  server.use(
+    http.get('/v1/connectors/:kind', () =>
+      HttpResponse.json({
+        ...setupFixture('github'),
+        ...renderSetup(setup, 'https://cell.test', 'github', { instanceApp: true }),
+      }),
+    ),
+    http.get('/v1/connections/:id', () =>
+      HttpResponse.json({ config: { app: 'instance' }, credentials: [], status: 'active' }),
+    ),
+  );
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  const { user } = mountAt('/sources/connect/github');
+  await user.type(await screen.findByLabelText(/^GitHub organisation/), 'fixture-org');
+  await user.click(screen.getByRole('button', { name: /Use your own GitHub app/ }));
+  await user.click(screen.getByRole('button', { name: 'Advanced settings' }));
+  await user.type(screen.getByLabelText(/^Personal access token/), 'private-pat');
+  await user.click(screen.getByRole('button', { name: 'Connect with GitHub' }));
+  await waitFor(() => expect(recorded.some((row) => row.path.endsWith('/connect'))).toBe(true));
+  expect(
+    recorded.find((row) => row.method === 'POST' && row.path === '/v1/connections')?.body,
+  ).toMatchObject({
+    config: { app: 'instance', org: 'fixture-org' },
+  });
+  expect(
+    recorded.find((row) => row.method === 'POST' && row.path === '/v1/connections')?.body,
+  ).toHaveProperty('credentials', {});
+  expect(screen.getByRole('button', { name: 'Verify' })).toBeDisabled();
+});
+
+it('allows hosted Typeform consent before choosing a form even with advanced settings open', async () => {
+  guide('piece:typeform', true);
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  const { user } = mountAt('/sources/connect/piece:typeform');
+  await user.click(await screen.findByRole('button', { name: 'Advanced settings' }));
+  await user.click(screen.getByRole('button', { name: 'Connect with Typeform' }));
+  await waitFor(() =>
+    expect(recorded.some((row) => row.path.endsWith('/connect') && row.method === 'POST')).toBe(
+      true,
+    ),
+  );
+  expect(
+    recorded.find((row) => row.method === 'POST' && row.path === '/v1/connections')?.body,
+  ).toMatchObject({
+    config: { app: 'instance' },
+    credentials: {},
+  });
+});

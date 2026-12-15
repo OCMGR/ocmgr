@@ -415,9 +415,8 @@ addresses that link that history to GitHub.
 $CF connection setup slack --json
 ```
 
-**Check**: `humanSteps[0].human_url` is <https://api.slack.com/apps>. Tell the
-user to create an app **from the manifest** at `deploy/slack-manifest.yaml` in
-the checkout (paste it into "From an app manifest"), install it to the
+For a customer-managed bot, use the Slack apps link and the rendered manifest
+in `ownApp.steps`. Ask the user to create an app **from the manifest**, install it to the
 workspace, and copy the `xoxb-…` Bot User OAuth Token. The manifest is what
 requests `users:read.email`; an app built by clicking scopes usually misses it.
 
@@ -1015,8 +1014,10 @@ after `prepare_connection_webhook` returns the connection’s secret URL.
 For a new Reddit OAuth app, relay the API-access approval step and its warning
 before app registration.
 
-When `instanceApp` is true, relay `humanSteps[0]` as the Datum consent action,
-then the `ownApp.instance` permission and creation facts. Top-level `inputs`
+When `instanceApp` is true, explain `humanSteps[0].what_to_say` and the
+`ownApp.instance` permission and creation facts first. After saving the connection,
+call `connect_connection` with its ID and give the owner the returned `human_url`
+for approval. The setup links and callback URLs cannot start consent. Top-level `inputs`
 keep the instance path’s requirements; resolve the disclosure’s step input names
 against `ownApp.inputs` for the customer app’s field definitions. Offer the own-app path only when
 `ownApp.customerApp` is true, saving `app: 'customer'` for that choice. A guide

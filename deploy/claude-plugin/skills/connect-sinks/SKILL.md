@@ -645,8 +645,10 @@ For HubSpot project apps, copy the returned auth JSON under config in
 `hs project upload`. The webhook JSON is a template: replace its target URL only
 after `prepare_connection_webhook` returns the connection’s secret URL.
 
-When `instanceApp` is true, relay `humanSteps[0]` as the Datum consent action,
-then the `ownApp.instance` permission and creation facts. Top-level `inputs`
+When `instanceApp` is true, explain `humanSteps[0].what_to_say` and the
+`ownApp.instance` permission and creation facts first. After saving the connection,
+call `connect_connection` with its ID and give the owner the returned `human_url`
+for approval. The setup links and callback URLs cannot start consent. Top-level `inputs`
 keep the instance path’s requirements; resolve the disclosure’s step input names
 against `ownApp.inputs` for the customer app’s field definitions. Offer the own-app path only when
 `ownApp.customerApp` is true, saving `app: 'customer'` for that choice. A guide

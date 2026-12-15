@@ -127,6 +127,16 @@ describe.skipIf(databaseUrl() === null)('the instance Slack app (ADR 0026 amendm
 
   it('connects by approving the instance app and stores the bot token with a grant', async () => {
     const connection = await create(h.workspaceId);
+    const readiness = async () => {
+      const status = await h.json<{
+        connections: { id: string; missing: string[]; auth: { configured: boolean } }[];
+      }>('/v1/setup', { cookies: owner });
+      return status.connections.find((row) => row.id === connection);
+    };
+    expect(await readiness()).toMatchObject({
+      missing: ['authorization'],
+      auth: { configured: false },
+    });
     const callback = await connect(owner, connection, 'T_ONE');
     expect(callback.status).toBe(302);
     expect(callback.headers.get('location')).toBe(`/sources?connected=${connection}`);
@@ -134,6 +144,7 @@ describe.skipIf(databaseUrl() === null)('the instance Slack app (ADR 0026 amendm
       tx.select().from(schema.connections).where(eq(schema.connections.id, connection)),
     );
     expect(row?.status).toBe('active');
+    expect(await readiness()).toMatchObject({ missing: [], auth: { configured: true } });
     expect(row?.config).toMatchObject({ app: 'instance', teamId: 'T_ONE', botUserId: 'UBOT' });
     const credentials = await h.t.db.tenant(h.workspaceId, (tx) => readCredentials(tx, connection));
     expect(credentials.access_token).toBe('xoxb-T_ONE');

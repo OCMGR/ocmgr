@@ -89,7 +89,7 @@ describe('structured own-app setup', () => {
     expect(result.humanSteps).toHaveLength(2);
     // Datum's app first; the customer's own app follows as an alternative.
     expect(result.humanSteps[0]).toEqual({
-      human_url: 'https://ocmgr.com/docs/sinks/crm-and-warehouse',
+      human_url: 'https://cell.test/settings/destinations/connect/piece%3Agoogle-sheets',
       what_to_say: expect.stringContaining('Press Connect and approve Datum in Google.'),
     });
     expect(result.humanSteps[1]?.what_to_say).toMatch(/^Or use your own Example app instead\. 1\./);

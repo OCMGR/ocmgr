@@ -36,8 +36,10 @@ instance app is available, `instanceApp: true` identifies the primary path;
 the facts and every derived step remain in `humanSteps`, including copyable values.
 `ownApp` always carries the cell's callback, never an OAuth relay URL.
 Set `ownApp.customerApp` only when the connector supports a customer app while
-an instance app is configured; only then is the disclosure shown and the OAuth
-client pair retained as optional inputs. `mode: token` uses the same numbered
+an instance app is configured. In that case, put the customer fields in the disclosure.
+Resolve their definitions from the rendered `ownApp.inputs`. Top-level `inputs`
+describe the default path. Use the URL returned by `connect_connection` for
+approval after saving the connection. The callback is a value to register. `mode: token` uses the same numbered
 layout for Calendly's personal-token path; `connectLabel` can name its save action.
 `ownApp.instance` optionally supplies the shared permission summary, note and disclosure explanation.
 
@@ -49,7 +51,7 @@ OCMGR_PUBLIC_URL=https://datum.example node packages/cli/dist/bin.js connection 
 ```
 
 Check that callbacks use that host, that every named step input exists in the
-rendered `inputs`, and that neither output contains unresolved placeholders.
+rendered `inputs` or `ownApp.inputs`, and that neither output contains unresolved placeholders.
 The same descriptor is returned by `describe_connector` and
 `GET /v1/connectors/{kind}`. Regenerate API artifacts with
 `pnpm --filter @ocmgr/web gen:api` and the reference with

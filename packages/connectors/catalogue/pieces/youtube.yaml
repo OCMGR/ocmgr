@@ -112,6 +112,7 @@ piece:
           instruction: Copy the keys from Google. Datum keeps them encrypted.
           values: []
           inputs:
+            - uploads_playlist
             - clientId
             - clientSecret
   props:

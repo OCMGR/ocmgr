@@ -806,7 +806,7 @@ describe('Calendly instance setup', () => {
     );
     expect(setup?.inputs.find((input) => input.name === 'apiKey')?.required).toBe(false);
     expect(setup?.humanSteps[0]).toMatchObject({
-      human_url: 'https://ocmgr.test/connect/piece%3Acalendly/callback',
+      human_url: 'https://ocmgr.test/sources/connect/piece%3Acalendly',
       what_to_say: expect.stringContaining(
         'approve Datum in Calendly (users:read scheduled_events:read webhooks:read webhooks:write organizations:read)',
       ),
