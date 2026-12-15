@@ -45,7 +45,7 @@ export async function bulkHeldEvents(
       await c.query(
         `update destination_holds set recorded_through_seq =
            (select max(seq) from event_commits where workspace_id = $1::uuid),
-           recorded_through_id = null, recorded_through_created_at = null
+           recorded_through_id = null, recording_seq = null, recording_id = null, recorded_through_created_at = null
          where workspace_id = $1::uuid and id = $2::uuid`,
         [workspaceId, hold.id],
       );

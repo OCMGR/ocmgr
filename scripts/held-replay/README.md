@@ -86,6 +86,12 @@ Compare `first_100_ms_per_page` with `last_100_ms_per_page` in `HELDRECORD`.
 Both groups contain recording pages; extra empty tail pages are excluded.
 The values should stay close. This is a manual comparison, not a timing gate.
 
+During rolling upgrades, a page inside a commit stores the exact position in
+`recording_seq`, `recorded_through_created_at` and `recording_id`. The previous
+worker only reads `recorded_through_seq` and `recorded_through_id`. These mark
+the completed prefix, so switching worker versions can repeat a partial commit
+without skipping events. Existing receipt IDs prevent duplicate inserts.
+
 The normal regression test explains the real query under RLS with both many
 small commits and one 6,000-event commit. It requires the commit-created index
 and rejects sorting events before the per-commit limit:
@@ -120,9 +126,11 @@ explanations get a ten-minute statement timeout so the old query can finish.
 Both plans use the migrated schema, including the partial attempted-receipt
 index; the old SQL plan is not a reproduction of the old schema's plan. No VACUUM is added to
 make index-only scans look better: inspect heap fetches as well as buffers.
-The window count and oldest-candidate reads use the existing
-`outbound_events_sink_walk_idx` to bound workspace and creation time, with
-topics filtered from the heap. No additional outbound-event index is needed.
+The count takes the minimum creation time in the same pass over the window.
+Only an attempted event at that minimum requires another seek for the oldest
+remaining candidate. That seek checks all subscribed topics together so a
+missing topic does not cause a separate scan of the window. The existing
+`outbound_events_sink_walk_idx` bounds workspace and creation time.
 The new exact count still visits the matching range; it is not a constant-time
 estimate. The target at two million events is under two seconds.
 

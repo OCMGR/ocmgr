@@ -130,7 +130,7 @@ describe.skipIf(databaseUrl() === null)('held page plans', () => {
       ).rows[0];
       if (!position) throw new Error('No position');
       await s.query(
-        'update destination_holds set recorded_through_seq = $2::bigint, recorded_through_id = $3::uuid, recorded_through_created_at = $4::timestamptz where id = $1',
+        'update destination_holds set recorded_through_seq = $2::bigint - 1, recording_seq = $2::bigint, recording_id = $3::uuid, recorded_through_created_at = $4::timestamptz where id = $1',
         [hold.id, position.seq, position.id, position.createdAt],
       );
       await s.query('analyze outbound_events');

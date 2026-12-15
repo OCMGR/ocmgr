@@ -162,6 +162,11 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
   it.each([
     { topics: ['member.created'], count: 3, oldestMinutes: -45 },
     {
+      topics: ['member.merged', 'member.redacted', 'activity.created'],
+      count: 1,
+      oldestMinutes: -30,
+    },
+    {
       topics: ['commonroom.contact', 'member.created', 'commonroom.contact'],
       count: 3,
       oldestMinutes: -45,
@@ -936,8 +941,9 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
             await run((tx) =>
               tx
                 .select({
-                  seq: schema.destinationHolds.recordedThroughSeq,
-                  id: schema.destinationHolds.recordedThroughId,
+                  complete: schema.destinationHolds.recordedThroughSeq,
+                  seq: schema.destinationHolds.recordingSeq,
+                  id: schema.destinationHolds.recordingId,
                   createdAt: schema.destinationHolds.recordedThroughCreatedAt,
                 })
                 .from(schema.destinationHolds)
@@ -947,14 +953,28 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
         await processHeldPage(run, client, ws, hold.id, () => now);
         // A full page: the resume point is inside the wide commit.
         const first = await position();
-        expect(first?.id).not.toBeNull();
-        expect(first?.createdAt).not.toBeNull();
+        if (!first?.seq || !first.id || !first.createdAt) throw new Error('Missing partial cursor');
+        expect(first.complete).toBe(first.seq - 1);
         expect((await recorded()).size).toBe(HELD_PAGE);
+        // During a rolling deploy a UUID-only worker may get the next job.
+        // Its resume predicate must still include every unrecorded event.
+        const legacyRemainder = await run((tx) =>
+          tx.execute<{ id: string }>(sql`
+            select e.id from event_commits c join outbound_events e on e.commit_id = c.id
+            cross join destination_holds h where h.id = ${hold.id}
+              and (c.seq > h.recorded_through_seq or
+                (c.seq = h.recorded_through_seq and e.id > h.recorded_through_id))
+          `),
+        );
+        const covered = new Set([...(await recorded()), ...legacyRemainder.rows.map((r) => r.id)]);
+        expect(window.map((e) => e.id).filter((id) => !covered.has(id))).toEqual([]);
         if (oldFloor) {
           await run((tx) =>
             tx
               .update(schema.destinationHolds)
-              .set({ recordedThroughCreatedAt: null })
+              // A legacy worker only writes its two columns. The time-ordered
+              // position from the newer worker is now stale.
+              .set({ recordedThroughSeq: first.seq, recordedThroughId: first.id })
               .where(eq(schema.destinationHolds.id, hold.id)),
           );
           // UUID order cannot be translated to creation order. Repeat the first
@@ -967,7 +987,8 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
         // A short page has seen every visible commit.
         expect((await position())?.id).toBeNull();
         expect((await position())?.createdAt).toBeNull();
-        expect((await position())?.seq).toBeGreaterThan(first?.seq ?? 0);
+        expect((await position())?.seq).toBeNull();
+        expect((await position())?.complete).toBeGreaterThan(first.seq);
         expect(await recorded()).toEqual(new Set(window.map((e) => e.id)));
         release();
         await late;

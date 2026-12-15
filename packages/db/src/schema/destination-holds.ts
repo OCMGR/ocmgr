@@ -38,14 +38,14 @@ export const destinationHolds = pgTable(
     /** Outcome totals of pruned receipts; updated atomically by the retention trigger. */
     prunedCounts: jsonb('pruned_counts').$type<Record<string, number>>().notNull().default({}),
     nextScanAt: timestamptz('next_scan_at').notNull().defaultNow(),
-    /**
-     * Receipt recording's resume point: every candidate event in a commit
-     * ordered at or before (seq, created_at, event id) has a receipt. A null
-     * seq scans from the window's start. Commit order also covers late commits,
-     * so no page rescans the window.
-     */
+    // The floor understood by UUID-only workers. New workers publish only
+    // complete commits here so a rollback can safely reread a partial commit.
     recordedThroughSeq: bigint('recorded_through_seq', { mode: 'number' }),
     recordedThroughId: uuid('recorded_through_id'),
+    // A partial page resumes inside this commit in (created_at, id) order.
+    // Older workers leave these fields untouched when advancing their floor.
+    recordingSeq: bigint('recording_seq', { mode: 'number' }),
+    recordingId: uuid('recording_id'),
     // Keep all six fractional digits: a Date would repeat rows within a millisecond.
     recordedThroughCreatedAt: timestamp('recorded_through_created_at', {
       withTimezone: true,

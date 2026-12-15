@@ -134,19 +134,11 @@ export async function destinationWithHeld<T extends DestinationView>(
       select 1 from destination_held_deliveries h
       where h.workspace_id = ${workspace}::uuid and h.destination_id = ${d.id}
         and h.state = 'attempted' and h.event_id = e.id)`;
-    // Count and oldest-candidate reads use the existing sink_walk index to
-    // bound the workspace and creation-time range. Topics remain a filter;
-    // each topic checks candidates in time order, as does the wildcard.
-    const oldest = window.topics.includes('*')
-      ? sql`select e.created_at from outbound_events e
-          where ${range} and ${unattempted}
-          order by e.created_at, e.id limit 1`
-      : sql`select min(first.created_at) from unnest(${sql.param(heldTopics(window.topics))}::text[]) t(topic)
-          cross join lateral (
-            select e.created_at from outbound_events e
-            where ${range} and e.topic = t.topic and ${unattempted}
-            order by e.created_at, e.id limit 1
-          ) first`;
+    // The sink walk index orders rows by creation time. A separate
+    // first-row probe for each absent topic could walk the entire window
+    // repeatedly. Get the minimum with the count and only seek again if an
+    // attempt in this window could have excluded that event.
+    const topics = topicPredicate(window.topics);
     const row = (
       await tx.execute<{ count: number; oldestAt: string | null }>(sql`
       with bounds as materialized (
@@ -158,17 +150,25 @@ export async function destinationWithHeld<T extends DestinationView>(
         where h.workspace_id = ${workspace}::uuid and h.destination_id = ${d.id}
           and h.state = 'attempted'
       ), totals as materialized (
-        select ((select count(*) from outbound_events e
-                   where ${range} and ${topicPredicate(window.topics)})
-          - (select count(*) from attempted a cross join lateral (
-              -- Keep the lookup driven by attempted IDs, not the large window.
-              select 1 from outbound_events e
-              where e.id = a.event_id and ${range} and ${topicPredicate(window.topics)}
-              offset 0
-            ) matched))::integer as count
+        select count(*) as candidates, min(e.created_at) as oldest
+        from outbound_events e where ${range} and ${topics}
+      ), excluded as materialized (
+        select count(*) as n, min(matched.created_at) as first_attempted
+        from attempted a cross join lateral (
+          -- Probe the window by attempted ID.
+          select e.created_at from outbound_events e
+          where e.id = a.event_id and ${range} and ${topics}
+          offset 0
+        ) matched
       )
-      select count, case when count > 0 then (${oldest})::text end as "oldestAt"
-      from totals
+      select (candidates - n)::integer as count,
+        case when candidates = n then null
+             when n = 0 or first_attempted > oldest then oldest::text
+             else (select e.created_at::text from outbound_events e
+                   where ${range} and ${topics} and ${unattempted}
+                   order by e.created_at, e.id limit 1)
+        end as "oldestAt"
+      from totals cross join excluded
     `)
     ).rows[0];
     return {
@@ -459,16 +459,18 @@ async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<num
       floorSeq = before ? Number(before) : 0;
       floorId = null;
     }
-    const after =
-      floorId === null ? sql`c.seq > ${floorSeq}::bigint` : sql`c.seq >= ${floorSeq}::bigint`;
-    // Old floors used UUID order, not creation order. Restart that commit when
-    // its timestamp is absent: looking up the old ID's time could skip rows.
-    // Existing receipts make the one-time reread harmless.
+    // During a rolling upgrade, the previous worker reads (seq, id) in UUID
+    // order. Its partial commit must be reread from the beginning. Conversely,
+    // if it advanced past our saved page, ignore the stale time-ordered cursor.
+    const firstSeq = floorId === null ? floorSeq + 1 : floorSeq;
     const within =
-      floorId !== null && hold.recordedThroughCreatedAt
+      floorId === null &&
+      hold.recordingSeq === firstSeq &&
+      hold.recordingId &&
+      hold.recordedThroughCreatedAt
         ? sql`and (e.created_at, e.id) > (
-          case when c.seq = ${floorSeq}::bigint then ${hold.recordedThroughCreatedAt}::timestamptz else '-infinity'::timestamptz end,
-          case when c.seq = ${floorSeq}::bigint then ${floorId}::uuid else '00000000-0000-0000-0000-000000000000'::uuid end)`
+          case when c.seq = ${firstSeq}::bigint then ${hold.recordedThroughCreatedAt}::timestamptz else '-infinity'::timestamptz end,
+          case when c.seq = ${firstSeq}::bigint then ${hold.recordingId}::uuid else '00000000-0000-0000-0000-000000000000'::uuid end)`
         : sql``;
     const rows = (
       await tx.execute<{ id: string; topic: string; seq: string; createdAt: string }>(sql`
@@ -488,7 +490,7 @@ async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<num
         order by e.created_at, e.id limit ${HELD_PAGE}
       ) e
       where c.workspace_id = ${hold.workspaceId}::uuid
-        and ${after} and c.seq <= ${head}::bigint
+        and c.seq >= ${firstSeq}::bigint and c.seq <= ${head}::bigint
       order by c.seq, e.created_at, e.id limit ${HELD_PAGE}
     `)
     ).rows;
@@ -500,13 +502,19 @@ async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<num
       .set(
         last
           ? {
-              recordedThroughSeq: Number(last.seq),
-              recordedThroughId: last.id,
+              // UUID-only workers may take the next job. Expose only the
+              // completed prefix to them, never an ID from creation order.
+              recordedThroughSeq: Number(last.seq) - 1,
+              recordedThroughId: null,
+              recordingSeq: Number(last.seq),
+              recordingId: last.id,
               recordedThroughCreatedAt: last.createdAt,
             }
           : {
               recordedThroughSeq: Number(head),
               recordedThroughId: null,
+              recordingSeq: null,
+              recordingId: null,
               recordedThroughCreatedAt: null,
             },
       )
