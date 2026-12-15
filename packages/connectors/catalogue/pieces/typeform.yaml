@@ -53,32 +53,24 @@ docs: https://ocmgr.com/docs/sources/pieces
 id: typeform
 title: Typeform form submissions
 description: >-
-  One form_submitted activity per response to a configured form, identified only
-  by the hidden field or email answer the operator names; no answer text stored.
+  One form_submitted activity per response to a configured form, identified only by the hidden field or email answer the operator names; no answer text stored.
 piece:
   name: '@activepieces/piece-typeform'
   version: 0.6.1
   integrity: sha512-qTdOcZd/Zb76qVenHJVAo8JDyTA8/pKc4UMwGqFmuq5OHdwjsg30dbMowGRr7tuxIseCt+pQQDywW1Qr+VUt6w==
   lockfile: pieces/typeform.lock.json
   framework: 0.32.0
-  per_registration_ids: { unless_config: [identity_field, email_field_ref, form_overrides] }
+  per_registration_ids: { unless_config: [ identity_field, email_field_ref, form_overrides ] }
   licence_override:
     licence: MIT
     reason: >-
-      Published bundles omit the licence field. Reviewed upstream Activepieces
-      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
-      packages/ee and server/api/src/app/ee.
-      https://github.com/activepieces/activepieces/blob/main/LICENSE
+      Published bundles omit the licence field. Reviewed upstream Activepieces LICENSE: packages/pieces are MIT; enterprise exclusions cover only packages/ee and server/api/src/app/ee. https://github.com/activepieces/activepieces/blob/main/LICENSE
   auth_type: OAUTH2
   setup:
     auth:
       kind: oauth2
-      # Typeform documents https://api.typeform.com/oauth/authorize; retain the pinned piece URL.
       authorizeUrl: https://admin.typeform.com/oauth/authorize
       tokenUrl: https://api.typeform.com/oauth/token
-      # The piece asks for thirteen scopes, most of them writes (forms,
-      # responses, themes, images, workspaces). Reading one form and its
-      # responses, and registering the trigger's webhook, needs these four.
       scopes:
         - forms:read
         - responses:read
@@ -92,15 +84,15 @@ piece:
         kind: string
         required: false
         label: Forms to import
-        options: [single, all]
+        options:
+          - single
+          - all
         description: Choose once when creating the source. All includes newly accessible forms; identity choices are explicit per form.
       - name: form_overrides
         kind: json
         required: false
         label: Identity choices by form ID
         description: All-form mode only. Map each form ID to email_field_ref and/or identity_field. Other forms remain anonymous.
-      # Needed by single-form sources only; all-form config refuses it, so
-      # `missingSetupInputs` and the connect form decide by form_mode.
       - name: form_id
         kind: string
         required: false
@@ -128,22 +120,45 @@ piece:
         description: Generated separately from the URL secret. Override only for an existing webhook setup.
     humanSteps:
       - human_url: https://admin.typeform.com/
-        what_to_say: >-
-          Open the organization menu, choose Developer apps, and register an app.
-          Copy its client ID and secret
-          into the connection. Only forms:read, responses:read, webhooks:write
-          and offline are requested. Authorize the account, then choose a form
-          and its email question. Datum generates the webhook secrets and subscribes
-          the form automatically. Hidden member IDs and manual references are optional
-          advanced settings.
+        what_to_say: Open the organization menu, choose Developer apps, and register an app. Copy its client ID and secret into the connection. Only forms:read, responses:read, webhooks:write and offline are requested. Authorize the account, then choose a form and its email question. Datum generates the webhook secrets and subscribes the form automatically. Hidden member IDs and manual references are optional advanced settings.
     verify:
-      description: >-
-        Checks access to the chosen form, or to form discovery for an all-form
-        source, without importing responses.
+      description: Checks access to the chosen form, or to form discovery for an all-form source, without importing responses.
+    ownApp:
+      vendor: Typeform
+      customerApp: true
+      instance:
+        description: Read responses from forms you choose.
+        values:
+          - label: Permission
+            kind: text
+            value: Read forms and responses, create webhooks and retain access.
+          - label: Creates
+            kind: text
+            value: A signed webhook subscription for each selected form
+        note: No app registration needed.
+      steps:
+        - title: Register a developer app
+          instruction: In the organization menu, open Developer apps and register an app.
+          values:
+            - label: Redirect URI
+              kind: url
+              value: <REDIRECT_URI>
+            - label: Scopes
+              kind: scopes
+              value: <SCOPES>
+          link:
+            url: https://admin.typeform.com/
+            label: Open Typeform
+        - title: Paste the app keys and connect
+          instruction: Copy the keys from Typeform. Datum keeps them encrypted.
+          values: []
+          inputs:
+            - clientId
+            - clientSecret
   props:
     form_mode:
       required: false
-      values: [single, all]
+      values: [ single, all ]
       default: single
     form_id:
       required: false # Authorization precedes choosing a form; verify/import still require it.
@@ -238,9 +253,9 @@ streams:
     records: ''
     kind: activity
     external_id:
-      from: [respondent, email, response]
+      from: [ respondent, email, response ]
       fallback: drop
-    actor_from: [respondent, email, response]
+    actor_from: [ respondent, email, response ]
     activity_id: response
     activity_type_default: form_submitted
     occurred_at: time
@@ -253,17 +268,17 @@ streams:
       click_token_from: click_token
     columns:
       response:
-        aliases: [token]
+        aliases: [ token ]
         pointer: /token
         skip: true
       respondent:
-        aliases: [identity_field]
+        aliases: [ identity_field ]
         pointer: /hidden/{identity_field}
         transform: text
         skip: true
         note: The one hidden field the operator named, and no other.
       email:
-        aliases: [email]
+        aliases: [ email ]
         select:
           array: /answers
           where: /field/ref
@@ -273,36 +288,36 @@ streams:
         transform: email
         note: The one email answer whose ref the operator named. Unverified.
       time:
-        aliases: [submitted_at]
+        aliases: [ submitted_at ]
         pointer: /submitted_at
         skip: true
         transform: datetime
       title:
-        aliases: [title]
+        aliases: [ title ]
         pointer: /definition/title
         custom_key: title
       utm_source:
-        aliases: [utm_source]
+        aliases: [ utm_source ]
         pointer: /hidden/utm_source
         skip: true
       utm_medium:
-        aliases: [utm_medium]
+        aliases: [ utm_medium ]
         pointer: /hidden/utm_medium
         skip: true
       utm_campaign:
-        aliases: [utm_campaign]
+        aliases: [ utm_campaign ]
         pointer: /hidden/utm_campaign
         skip: true
       utm_content:
-        aliases: [utm_content]
+        aliases: [ utm_content ]
         pointer: /hidden/utm_content
         skip: true
       utm_term:
-        aliases: [utm_term]
+        aliases: [ utm_term ]
         pointer: /hidden/utm_term
         skip: true
       click_token:
-        aliases: [oc_click]
+        aliases: [ oc_click ]
         pointer: /hidden/oc_click
         skip: true
     unknown_columns: ignore
@@ -311,9 +326,9 @@ streams:
     records: ''
     kind: activity
     external_id:
-      from: [respondent, email, response]
+      from: [ respondent, email, response ]
       fallback: drop
-    actor_from: [respondent, email, response]
+    actor_from: [ respondent, email, response ]
     activity_id: response
     activity_type_default: form_submitted
     occurred_at: time
@@ -326,16 +341,16 @@ streams:
       click_token_from: click_token
     columns:
       response:
-        aliases: [token]
+        aliases: [ token ]
         pointer: /token
         skip: true
       respondent:
-        aliases: [identity_field]
+        aliases: [ identity_field ]
         pointer: /hidden/{identity_field}
         transform: text
         skip: true
       email:
-        aliases: [email]
+        aliases: [ email ]
         select:
           array: /answers
           where: /field/ref
@@ -344,36 +359,36 @@ streams:
         field: email
         transform: email
       time:
-        aliases: [submitted_at]
+        aliases: [ submitted_at ]
         pointer: /submitted_at
         skip: true
         transform: datetime
       title:
-        aliases: [title]
+        aliases: [ title ]
         pointer: /ocmgr_parent/title
         custom_key: title
       utm_source:
-        aliases: [utm_source]
+        aliases: [ utm_source ]
         pointer: /hidden/utm_source
         skip: true
       utm_medium:
-        aliases: [utm_medium]
+        aliases: [ utm_medium ]
         pointer: /hidden/utm_medium
         skip: true
       utm_campaign:
-        aliases: [utm_campaign]
+        aliases: [ utm_campaign ]
         pointer: /hidden/utm_campaign
         skip: true
       utm_content:
-        aliases: [utm_content]
+        aliases: [ utm_content ]
         pointer: /hidden/utm_content
         skip: true
       utm_term:
-        aliases: [utm_term]
+        aliases: [ utm_term ]
         pointer: /hidden/utm_term
         skip: true
       click_token:
-        aliases: [oc_click]
+        aliases: [ oc_click ]
         pointer: /hidden/oc_click
         skip: true
     unknown_columns: ignore
@@ -418,7 +433,7 @@ samples:
       fragments:
         - field: email
           value: ada@example.com
-      absentFields: [name, title, company]
+      absentFields: [ name, title, company ]
       activity:
         externalId: a3a12ec67a1365927098a606107fac15
         type: form_submitted
@@ -447,7 +462,7 @@ samples:
           field: { ref: work_email, type: email }
     expect:
       externalId: response:b3a12ec67a1365927098a606107fac16
-      absentFields: [email]
+      absentFields: [ email ]
       activity:
         type: form_submitted
         identityExternalId: response:b3a12ec67a1365927098a606107fac16

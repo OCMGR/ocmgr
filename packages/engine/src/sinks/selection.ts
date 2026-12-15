@@ -352,6 +352,21 @@ async function enqueueEventDeliveries(
         subjectId,
         ...(subject === 'organisation' ? { organisationId: subjectId } : { memberId: subjectId }),
         action: rowAction,
+        // A split can leave this key in use by another person. Freeze the
+        // same membership windows used by sinkHasCopy before the graph moves.
+        ...(row.mapping === 's3' && rowAction === 'redact' && scope
+          ? {
+              s3Cleanup: {
+                through: 0,
+                windows: scope.windows
+                  .filter((w) => w.memberId === subjectId)
+                  .map((w) => ({
+                    from: w.from?.toISOString() ?? null,
+                    to: w.to?.toISOString() ?? null,
+                  })),
+              },
+            }
+          : {}),
       };
       if (rowAction === 'upsert' && collectUpsert !== undefined) await collectUpsert(pending);
       else out.push(...(await insert(tx, [pending])));

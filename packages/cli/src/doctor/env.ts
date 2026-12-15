@@ -1,5 +1,5 @@
 import { publicUrlOriginProblem } from '@ocmgr/auth';
-import { CellSlug, OAuthRelayOrigin } from '@ocmgr/connector-oauth';
+import { CellSlug, OAUTH_INSTANCE_APP_ENV, OAuthRelayOrigin } from '@ocmgr/connector-oauth';
 import { ConnectorBaseUrl, LinksEnvironment, MaxWorkspaces, poolRootUrlFrom } from '@ocmgr/core';
 import {
   HookdeckCellRateSetting,
@@ -352,6 +352,13 @@ export const EnvSchema = z.object({
   // The instance's own Typeform app: both variables, or neither.
   OCMGR_TYPEFORM_APP_CLIENT_ID: z.string().min(1).optional(),
   OCMGR_TYPEFORM_APP_CLIENT_SECRET: z.string().min(1).optional(),
+  // The instance's own Google Sheets app (drive.file only): both variables, or neither.
+  OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: z.string().min(1).optional(),
+  OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET: z.string().min(1).optional(),
+  OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   // The instance's own Calendly app: all three variables, or none.
   OCMGR_CALENDLY_APP_CLIENT_ID: z.string().min(1).optional(),
   OCMGR_CALENDLY_APP_CLIENT_SECRET: z.string().min(1).optional(),
@@ -539,6 +546,13 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): EnvReport {
       subject.OCMGR_HOOKDECK_CONNECTION_RATES,
     );
     if (problem) issues.push(problem);
+  }
+  const sheets = OAUTH_INSTANCE_APP_ENV['piece:google-sheets'];
+  const workerKey = subject.OCMGR_GOOGLE_SHEETS_APP_GRANT_KEY;
+  if (workerKey || sheets.some((key) => subject[key] !== undefined)) {
+    for (const key of workerKey ? sheets : [...sheets, 'OCMGR_AUTH_SECRET'])
+      if (!subject[key]?.trim() && !issues.some((issue) => issue.key === key))
+        issues.push({ key, message: 'is required for the Google Sheets instance app' });
   }
   if (!!subject.OCMGR_OAUTH_RELAY_URL !== !!subject.OCMGR_CELL_SLUG)
     issues.push({

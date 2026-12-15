@@ -41124,6 +41124,287 @@
                         ]
                       }
                     },
+                    "ownApp": {
+                      "type": "object",
+                      "properties": {
+                        "vendor": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "customerApp": {
+                          "type": "boolean"
+                        },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "app",
+                            "token"
+                          ]
+                        },
+                        "connectLabel": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "inputs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "label": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "string",
+                                  "secret",
+                                  "path",
+                                  "url",
+                                  "boolean",
+                                  "json"
+                                ]
+                              },
+                              "required": {
+                                "type": "boolean",
+                                "default": true
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "options": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "minItems": 2
+                              },
+                              "env": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "label",
+                              "kind"
+                            ]
+                          }
+                        },
+                        "steps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "instruction": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "values": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "label": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "value": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "minItems": 1
+                                        }
+                                      ]
+                                    },
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "url",
+                                        "scope",
+                                        "scopes",
+                                        "choice",
+                                        "text",
+                                        "empty",
+                                        "after_connect",
+                                        "events"
+                                      ]
+                                    },
+                                    "group": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "copy": {
+                                      "type": "boolean"
+                                    },
+                                    "mono": {
+                                      "type": "boolean"
+                                    },
+                                    "note": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "required": [
+                                    "label"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "warning": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "link": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "label",
+                                  "url"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "inputs": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "minItems": 1
+                              },
+                              "afterConnect": {
+                                "type": "boolean"
+                              },
+                              "optional": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "title",
+                              "instruction",
+                              "values"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "minItems": 1
+                        },
+                        "instance": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "values": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "value": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "minItems": 1
+                                      }
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "url",
+                                      "scope",
+                                      "scopes",
+                                      "choice",
+                                      "text",
+                                      "empty",
+                                      "after_connect",
+                                      "events"
+                                    ]
+                                  },
+                                  "group": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "copy": {
+                                    "type": "boolean"
+                                  },
+                                  "mono": {
+                                    "type": "boolean"
+                                  },
+                                  "note": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "label"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "disclosure": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "description",
+                            "values",
+                            "note"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "vendor",
+                        "steps"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "instanceApp": {
+                      "type": "boolean"
+                    },
                     "verify": {
                       "type": "object",
                       "properties": {
@@ -66247,6 +66528,16 @@
             "required": false,
             "description": "Only deliveries in this state. `skipped` is the first thing to ask for when somebody says the CRM is stale.",
             "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "Only sent analytics erasures with a vendor request receipt. A request does not confirm deletion."
+            },
+            "required": false,
+            "description": "Only sent analytics erasures with a vendor request receipt. A request does not confirm deletion.",
+            "name": "requested_erasures",
             "in": "query"
           },
           {

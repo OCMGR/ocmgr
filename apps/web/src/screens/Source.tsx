@@ -52,6 +52,7 @@ import { Confirm } from '../ui/Confirm.js';
 import { FactStrip, Fact as KeyFact } from '../ui/Facts.js';
 import { LogCell, LogRow, LogTable, ResultDot, type ResultTone } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
+import { SetupGuide } from '../ui/OwnAppSteps.js';
 import { Control, cx, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { DETAIL_TABS, grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
@@ -822,9 +823,21 @@ function ConnectionScreen({
                   </p>
                   {phone && !archivedJudgment && (
                     <div className="mt-4 flex flex-col gap-4">
-                      {setup.data?.humanSteps && tokenRepair && (
-                        <HumanSteps steps={setup.data.humanSteps} />
-                      )}
+                      {setup.data?.humanSteps &&
+                        tokenRepair &&
+                        (setup.data.ownApp ? (
+                          <SetupGuide
+                            setup={{
+                              ...setup.data,
+                              instanceApp:
+                                config.data?.config.app === 'customer'
+                                  ? false
+                                  : !!setup.data.instanceApp,
+                            }}
+                          />
+                        ) : (
+                          <HumanSteps steps={setup.data.humanSteps} />
+                        ))}
                       {isOwner &&
                         !repairing &&
                         (reconnect ? (
@@ -1154,6 +1167,17 @@ function ConnectionScreen({
                   {setup.error && <p role="alert">{setup.error.message}</p>}
                 </SettingsSection>
 
+                {setup.data?.ownApp && (
+                  <SettingsSection title="Connection setup">
+                    <SetupGuide
+                      setup={{
+                        ...setup.data,
+                        instanceApp:
+                          config.data?.config.app === 'customer' ? false : !!setup.data.instanceApp,
+                      }}
+                    />
+                  </SettingsSection>
+                )}
                 {isOwner && config.data && setup.data && (
                   <SavedConnectorSettings
                     connectionId={c.id}

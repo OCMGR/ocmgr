@@ -37,8 +37,7 @@ docs: https://ocmgr.com/docs/sources/pieces
 id: youtube
 title: YouTube video comments
 description: >-
-  Comments and replies on the connected channel's videos, by the commenter's
-  channel, with the video as the thread.
+  Comments and replies on the connected channel's videos, by the commenter's channel, with the video as the thread.
 piece:
   name: '@activepieces/piece-youtube'
   version: 0.7.0
@@ -48,21 +47,13 @@ piece:
   licence_override:
     licence: MIT
     reason: >-
-      Published bundles omit the licence field. Reviewed upstream Activepieces
-      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
-      packages/ee and server/api/src/app/ee.
-      https://github.com/activepieces/activepieces/blob/main/LICENSE
+      Published bundles omit the licence field. Reviewed upstream Activepieces LICENSE: packages/pieces are MIT; enterprise exclusions cover only packages/ee and server/api/src/app/ee. https://github.com/activepieces/activepieces/blob/main/LICENSE
   auth_type: OAUTH2
   setup:
     auth:
       kind: oauth2
       authorizeUrl: https://accounts.google.com/o/oauth2/auth
       tokenUrl: https://oauth2.googleapis.com/token
-      # Google's discovery document lists only force-ssl for commentThreads.list
-      # and comments.list. readonly works for playlistItems.list, which previously
-      # let verification pass while every populated import failed. Google bundles
-      # comment management into this scope; OCMGR's recipes use GET only.
-      # https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest
       scopes:
         - https://www.googleapis.com/auth/youtube.force-ssl
       pkce: S256
@@ -75,22 +66,55 @@ piece:
       - name: uploads_playlist
         kind: string
         required: true
-        label: >-
-          The channel's uploads playlist ID: its channel ID (UC…) with the
-          leading UC replaced by UU
+        label: "The channel's uploads playlist ID: its channel ID (UC…) with the leading UC replaced by UU"
     humanSteps:
       - human_url: https://console.cloud.google.com/apis/library/youtube.googleapis.com
-        what_to_say: >-
-          In a Google Cloud project, enable the YouTube Data API v3, configure
-          the OAuth consent screen with the youtube.force-ssl scope, and
-          create an OAuth client of type Web application. Copy its client ID
-          and secret into the connection. Google bundles comment management
-          into this permission; Datum only reads. Reconnect existing clients
-          authorized with youtube.readonly.
+        what_to_say: In a Google Cloud project, enable the YouTube Data API v3, configure the OAuth consent screen with the youtube.force-ssl scope, and create an OAuth client of type Web application. Copy its client ID and secret into the connection. Google bundles comment management into this permission; Datum only reads. Reconnect existing clients authorized with youtube.readonly.
     verify:
-      description: >-
-        Read the channel's uploads and, when available, one video's comments
-        without importing data.
+      description: Read the channel's uploads and, when available, one video's comments without importing data.
+    ownApp:
+      vendor: Google
+      steps:
+        - title: Enable the YouTube Data API
+          instruction: Choose a Google Cloud project and enable YouTube Data API v3.
+          values: []
+          link:
+            url: https://console.cloud.google.com/apis/library/youtube.googleapis.com
+            label: Open YouTube Data API
+        - title: Set up the consent screen
+          instruction: Fill in Branding and add the sensitive scope under Data access. Google includes comment management in this permission; Datum only reads.
+          values:
+            - label: Scopes
+              kind: scopes
+              value: <SCOPES>
+            - label: Audience
+              kind: choice
+              value: Internal on Google Workspace. Otherwise External, then Publish app.
+          warning: An External app left in Testing stops working after 7 days because Google expires its refresh tokens. Publish it, or choose Internal. Sensitive scope verification may be required.
+          link:
+            url: https://console.cloud.google.com/auth/branding
+            label: Open Google Auth Platform
+        - title: Create a Web application client
+          instruction: Under Clients, create an OAuth client and paste the redirect exactly, including %3A.
+          values:
+            - label: Application type
+              kind: choice
+              value: Web application
+            - label: Authorized redirect URIs
+              kind: url
+              value: <REDIRECT_URI>
+            - label: Authorized JavaScript origins
+              kind: empty
+          link:
+            url: https://console.cloud.google.com/auth/clients
+            label: Open Clients
+        - title: Paste the app keys and connect
+          instruction: Copy the keys from Google. Datum keeps them encrypted.
+          values: []
+          inputs:
+            - uploads_playlist
+            - clientId
+            - clientSecret
   props:
     uploads_playlist:
       pattern: '^UU[A-Za-z0-9_-]{22}$'
@@ -195,9 +219,9 @@ streams:
     kind: activity
     body_pointer: /snippet/topLevelComment/snippet/textDisplay
     external_id:
-      from: [channel]
+      from: [ channel ]
       fallback: drop
-    actor_from: [channel]
+    actor_from: [ channel ]
     activity_id: comment
     activity_context:
       content_from: comment
@@ -206,44 +230,44 @@ streams:
     activity_ref: video
     columns:
       channel:
-        aliases: [authorChannelId]
+        aliases: [ authorChannelId ]
         pointer: /snippet/topLevelComment/snippet/authorChannelId/value
         skip: true
       comment:
-        aliases: [id]
+        aliases: [ id ]
         pointer: /snippet/topLevelComment/id
         skip: true
       name:
-        aliases: [authorDisplayName]
+        aliases: [ authorDisplayName ]
         pointer: /snippet/topLevelComment/snippet/authorDisplayName
         field: name
         transform: text
       profile_url:
-        aliases: [authorChannelUrl]
+        aliases: [ authorChannelUrl ]
         pointer: /snippet/topLevelComment/snippet/authorChannelUrl
         field: profile_url
         transform: url
       avatar_url:
-        aliases: [authorProfileImageUrl]
+        aliases: [ authorProfileImageUrl ]
         pointer: /snippet/topLevelComment/snippet/authorProfileImageUrl
         field: avatar_url
         transform: url
       time:
-        aliases: [publishedAt]
+        aliases: [ publishedAt ]
         pointer: /snippet/topLevelComment/snippet/publishedAt
         skip: true
         transform: datetime
       video:
-        aliases: [videoId]
+        aliases: [ videoId ]
         pointer: /ocmgr_parent/id
         prefix: 'https://www.youtube.com/watch?v='
         skip: true
       title:
-        aliases: [title]
+        aliases: [ title ]
         pointer: /ocmgr_parent/title
         custom_key: title
       thread:
-        aliases: [thread]
+        aliases: [ thread ]
         pointer: /ocmgr_parent/id
         prefix: 'youtube:video:'
         custom_key: thread_ref
@@ -253,9 +277,9 @@ streams:
     kind: activity
     body_pointer: /snippet/textDisplay
     external_id:
-      from: [channel]
+      from: [ channel ]
       fallback: drop
-    actor_from: [channel]
+    actor_from: [ channel ]
     activity_id: comment
     activity_context:
       content_from: comment
@@ -266,48 +290,48 @@ streams:
     activity_ref: video
     columns:
       channel:
-        aliases: [authorChannelId]
+        aliases: [ authorChannelId ]
         pointer: /snippet/authorChannelId/value
         skip: true
       comment:
-        aliases: [id]
+        aliases: [ id ]
         pointer: /id
         skip: true
       parent:
-        aliases: [parentId]
+        aliases: [ parentId ]
         pointer: /snippet/parentId
         skip: true
       name:
-        aliases: [authorDisplayName]
+        aliases: [ authorDisplayName ]
         pointer: /snippet/authorDisplayName
         field: name
         transform: text
       profile_url:
-        aliases: [authorChannelUrl]
+        aliases: [ authorChannelUrl ]
         pointer: /snippet/authorChannelUrl
         field: profile_url
         transform: url
       avatar_url:
-        aliases: [authorProfileImageUrl]
+        aliases: [ authorProfileImageUrl ]
         pointer: /snippet/authorProfileImageUrl
         field: avatar_url
         transform: url
       time:
-        aliases: [publishedAt]
+        aliases: [ publishedAt ]
         pointer: /snippet/publishedAt
         skip: true
         transform: datetime
       video:
-        aliases: [videoId]
+        aliases: [ videoId ]
         pointer: /ocmgr_parent/video_id
         prefix: 'https://www.youtube.com/watch?v='
         skip: true
       title:
-        aliases: [title]
+        aliases: [ title ]
         pointer: /ocmgr_parent/title
         custom_key: title
       thread:
-        aliases: [thread]
+        aliases: [ thread ]
         pointer: /ocmgr_parent/video_id
         prefix: 'youtube:video:'
         custom_key: thread_ref
@@ -343,7 +367,7 @@ samples:
           value: http://www.youtube.com/@adalovelace
         - field: avatar_url
           value: https://yt3.ggpht.com/ada.jpg
-      absentFields: [email]
+      absentFields: [ email ]
       activity:
         externalId: UgzComment1
         type: comment
@@ -371,7 +395,7 @@ samples:
         title: Release walkthrough
     expect:
       externalId: channel:UCbbbbbbbbbbbbbbbbbbbbbb
-      absentFields: [email]
+      absentFields: [ email ]
       activity:
         externalId: UgzComment1.Reply1
         context:

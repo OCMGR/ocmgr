@@ -162,11 +162,15 @@ describe('google-sheets sink', () => {
     });
     expect(sheet.tabs.ocmgr_members).toHaveLength(3);
     expect(sheet.tabs.ocmgr_members?.[1]?.[0]).toBe(other);
-    // The only read that finds a row is column A.
-    const finds = sheet.asked.filter((a) => a.query.majorDimension === 'COLUMNS');
-    expect(finds.map((a) => decodeURIComponent(a.url.split('/values/')[1] ?? ''))).toEqual([
-      `'ocmgr_members'!A2:A${SHEETS_MAX_ROWS + 1}`,
-    ]);
+    // The only read that finds a row is column A, in the pre-write snapshot.
+    const finds = sheet.asked.filter((a) => a.url.endsWith(':getByDataFilter'));
+    expect(finds).toHaveLength(1);
+    const body = finds[0]?.body as { dataFilters?: { gridRange: unknown }[] } | undefined;
+    expect(body?.dataFilters?.[0]?.gridRange).toMatchObject({
+      startColumnIndex: 0,
+      endColumnIndex: 1,
+    });
+    expect(sheet.asked.some((a) => a.query.majorDimension === 'COLUMNS')).toBe(false);
     for (const mapping of [members, organisations]) {
       expect(mapping.sink.key_property).toMatch(/^(member|organisation)_id$/);
       expect(sheetHeader(mapping)[0]).toBe(mapping.sink.key_property);
@@ -301,19 +305,18 @@ describe('google-sheets sink', () => {
         });
         expect(grid).toEqual(before);
       });
-      it(`retries ${op} after a sort and targets only the right row on retry`, async () => {
+      it(`targets only the right row for ${op} after a sort before the read`, async () => {
         const { sheet, grid } = await verified();
         const invoke = sheet.runtime.invoke;
         sheet.runtime.invoke = async (...args) => {
           const result = await invoke(...args);
-          if (sheet.asked.at(-1)?.query.majorDimension === 'COLUMNS') {
+          // Sorted after the grid bounds were read, before the row lookup.
+          if (sheet.asked.at(-1)?.url === `/${SPREADSHEET}`) {
             grid.splice(1, 2, row('other'), row('target'));
             sheet.runtime.invoke = invoke;
           }
           return result;
         };
-        expect(await send(sheet, op)).toMatchObject({ status: 'retry' });
-        expect(grid).toEqual([header, row('other'), row('target')]);
         expect(await send(sheet, op)).toMatchObject({ status: 'ok', farId: '3' });
         expect(grid[1]).toEqual(row('other'));
         const [field, value] =
@@ -335,17 +338,18 @@ describe('google-sheets sink', () => {
       expect(await send(sheet, 'upsert')).toMatchObject({ status: 'skipped', code: 409 });
       expect(grid).toEqual(before);
     });
-    it('does not append a second copy when a key appears during lookup', async () => {
+    it('does not append a second copy when a key appears before the lookup', async () => {
       const { sheet, grid } = await verified();
       grid.splice(1, 1);
       const invoke = sheet.runtime.invoke;
       sheet.runtime.invoke = async (...args) => {
         const result = await invoke(...args);
-        if (sheet.asked.at(-1)?.query.majorDimension === 'COLUMNS') grid.push(row('target'));
+        if (sheet.asked.at(-1)?.url === `/${SPREADSHEET}`) grid.push(row('target'));
         return result;
       };
-      expect(await send(sheet, 'upsert')).toMatchObject({ status: 'retry' });
-      expect(grid).toEqual([header, row('other'), row('target')]);
+      expect(await send(sheet, 'upsert')).toMatchObject({ status: 'ok', farId: '3' });
+      expect(grid.filter((r) => r[0] === 'target')).toHaveLength(1);
+      expect(sheet.asked.some((a) => a.url.endsWith(':append'))).toBe(false);
     });
   });
 
@@ -379,20 +383,21 @@ describe('google-sheets sink', () => {
     expect(sheet.tabs.ocmgr_members).toEqual([HEADER, ['target', 'Ada']]);
   });
 
-  it('checks every duplicate before erasing and refuses a new copy at the end', async () => {
+  it('erases every copy, including one added at the end before the lookup', async () => {
     const row = ['target', 'Ada'];
     const sheet = fakeSheets({ ocmgr_members: [HEADER, row, [], row] });
     const invoke = sheet.runtime.invoke;
     sheet.runtime.invoke = async (...args) => {
       const result = await invoke(...args);
-      if (sheet.asked.at(-1)?.query.majorDimension === 'COLUMNS')
-        sheet.tabs.ocmgr_members?.push([...row]);
+      if (sheet.asked.at(-1)?.url === `/${SPREADSHEET}`) sheet.tabs.ocmgr_members?.push([...row]);
       return result;
     };
     expect(
       await run(sheet, 'redact', { key: 'target', fields: { name: null, redacted: true } }),
-    ).toMatchObject({ status: 'retry' });
-    expect(sheet.tabs.ocmgr_members).toEqual([HEADER, row, [], row, row]);
+    ).toMatchObject({ status: 'ok' });
+    const copies = (sheet.tabs.ocmgr_members ?? []).filter((r) => r[0] === 'target');
+    expect(copies).toHaveLength(3);
+    for (const copy of copies) expect(copy[HEADER.indexOf('name')]).toBe('');
   });
 
   it('paces under the per-minute quota without calling the piece', async () => {
@@ -415,15 +420,15 @@ describe('google-sheets sink', () => {
       );
     const ok = outcomes.filter((o) => o.status === 'ok');
     const waited = outcomes.filter((o) => o.status === 'retry');
-    // Four requests per upsert fit ten into the forty-request allowance.
-    expect(ok).toHaveLength(10);
-    expect(waited).toHaveLength(30);
+    // Three requests per upsert fit thirteen into the forty-request allowance.
+    expect(ok).toHaveLength(13);
+    expect(waited).toHaveLength(27);
     expect(
       waited.every(
         (o) => o.status === 'retry' && o.paced === true && o.seconds > 0 && o.seconds <= 60,
       ),
     ).toBe(true);
-    expect(sheet.asked).toHaveLength(40);
+    expect(sheet.asked).toHaveLength(39);
     // An erasure waiting behind a backfill still goes, inside the same minute.
     const erasure = await invokeSheetAction(pacedCtx, {
       sink: members,
@@ -435,7 +440,7 @@ describe('google-sheets sink', () => {
       pacer,
     });
     expect(erasure.status).toBe('ok');
-    expect(sheet.asked).toHaveLength(44);
+    expect(sheet.asked).toHaveLength(42);
     clock = 60_000;
     expect(
       (
@@ -554,7 +559,7 @@ describe('google-sheets sink', () => {
   });
 
   /*
-   * A drive.file grant answers 404 for a spreadsheet it did not create. That is
+   * Google can answer 404 for a spreadsheet outside the drive.file grant. That is
    * not the 404 `verify` reads as "no header yet" (which would try to write
    * one): it is a 403 naming the repair.
    */
@@ -563,6 +568,7 @@ describe('google-sheets sink', () => {
     const out = await check(sheet, 'key_property_check');
     expect(out).toMatchObject({ status: 'skipped', code: 403 });
     expect(out.status === 'skipped' && out.reason).toMatch(/drive\.file/);
+    expect(out.status === 'skipped' && out.reason).toContain('original Google account and app');
     expect(out.status === 'skipped' && out.reason).toContain('"spreadsheet_id":null');
     expect(
       await invokeSheetAction(ctx(), {

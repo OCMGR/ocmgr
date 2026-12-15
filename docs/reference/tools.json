@@ -16836,6 +16836,10 @@
         "description": "pending, sent, skipped or failed"
       },
       {
+        "flags": "--requested-erasures",
+        "description": "Only sent analytics erasures with a vendor request receipt"
+      },
+      {
         "flags": "--held-erasures",
         "description": "Only erasures awaiting admin confirmation, a vendor repair or a reconnect"
       },
@@ -16895,6 +16899,10 @@
             "skipped",
             "failed"
           ]
+        },
+        "requested_erasures": {
+          "description": "Only sent analytics erasures with a vendor request receipt. A request does not confirm deletion.",
+          "type": "boolean"
         },
         "held_erasures": {
           "description": "Only erasures awaiting admin confirmation, refused by the vendor, or needing a reconnect, the ones `close_sink_erasure` can close.",

@@ -22,7 +22,7 @@ export const SETUP_GUIDES: Record<
   },
   github: {
     primary: ['org'],
-    introduction: 'Enter your organisation, then connect to create and install its GitHub app.',
+    introduction: 'This server has no Datum GitHub app. Create your own in 2 steps, then connect.',
   },
   stackoverflow: {
     primary: ['tags'],
@@ -30,8 +30,7 @@ export const SETUP_GUIDES: Record<
   },
   discord: {
     primary: ['guildId', 'token'],
-    introduction:
-      'Install a bot with Server Members Intent, View Channels and Read Message History. Message Content Intent is not needed.',
+    introduction: 'This server has no Datum Discord app. Create your own in 3 steps, then connect.',
   },
   'piece:posthog': {
     primary: ['apiKey', 'projectId', 'region'],
@@ -41,7 +40,7 @@ export const SETUP_GUIDES: Record<
   'piece:typeform': {
     primary: ['clientId', 'clientSecret'],
     introduction:
-      'Approve access in Typeform, then choose a form and its email question. Manual IDs and hidden member fields are in advanced settings.',
+      'This server has no Datum Typeform app. Create your own in 2 steps, then connect.',
   },
   'piece:calendly': {
     primary: ['apiKey'],
@@ -50,26 +49,22 @@ export const SETUP_GUIDES: Record<
   },
   'piece:hubspot': {
     primary: ['clientId', 'clientSecret'],
-    introduction:
-      'Connect your own HubSpot OAuth app to import contacts and companies. This step requests read access. To write to HubSpot as well, choose Authorise for sinks on the connection’s Settings tab once it exists.',
+    introduction: 'This server has no Datum HubSpot app. Create your own in 5 steps, then connect.',
   },
   meetup: {
     primary: ['urlname', 'clientId', 'clientSecret'],
     concise: true,
-    introduction:
-      'Connect a Meetup group using an approved OAuth client. Meetup requires Pro access for its API.',
+    introduction: 'This server has no Datum Meetup app. Create your own in 2 steps, then connect.',
   },
   'piece:youtube': {
     primary: ['uploads_playlist', 'clientId', 'clientSecret'],
     concise: true,
-    introduction:
-      'Import comments and replies from a channel. Authorize the same channel in Google when you connect.',
+    introduction: 'This server has no Datum Google app. Create your own in 4 steps, then connect.',
   },
   'piece:zoom': {
     primary: ['product', 'clientId', 'clientSecret'],
     concise: true,
-    introduction:
-      'Connect a user-managed General App. Use a separate connection for each Zoom product.',
+    introduction: 'This server has no Datum Zoom app. Create your own in 4 steps, then connect.',
   },
   luma: {
     concise: true,
@@ -86,7 +81,7 @@ export const SETUP_GUIDES: Record<
   bettermode: {
     primary: ['clientId', 'clientSecret', 'networkId', 'region'],
     introduction:
-      'Publish and install your Bettermode app in the community, then add its credentials. Match the community’s region. API access and live delivery are checked separately.',
+      'This server has no Datum Bettermode app. Create your own in 3 steps, then connect.',
   },
   'piece:snowflake': {
     concise: true,

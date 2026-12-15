@@ -655,7 +655,9 @@ export function connectionHumanStep(
           ? `Open this link while signed in as a workspace owner and approve Datum in Typeform, then choose the form and its email question and call verify_connection with id ${id}.`
           : connector.name === 'piece:calendly'
             ? `Open this link while signed in as a workspace owner and approve Datum in Calendly, then call verify_connection with id ${id}.`
-            : `Open this link while signed in as a workspace owner and approve the Datum app for your ${connector.name === 'piece:hubspot' ? 'HubSpot account' : 'account'}, then call verify_connection with id ${id}.`,
+            : connector.name === 'piece:google-sheets'
+              ? `Open this link while signed in as a workspace owner and approve Datum in Google, then call verify_connection with id ${id}. Create a Google Sheets sink if needed and call verify_sink with the sink ID. With no spreadsheet ID set, that step creates "Datum community" in the Google account's Drive.`
+              : `Open this link while signed in as a workspace owner and approve the Datum app for your ${connector.name === 'piece:hubspot' ? 'HubSpot account' : 'account'}, then call verify_connection with id ${id}.`,
     };
   if (connector.name === 'slack' && slackInstanceOffered(config, credentials))
     return {

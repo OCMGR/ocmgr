@@ -209,7 +209,8 @@ Two HubSpot answers name exactly what is missing:
   `crm.schemas.contacts.write`): the connection was not granted HubSpot's
   write scopes. Datum requests these **optional** scopes only for a connection
   with a sink or an explicit `--for sinks` authorization. Have the user add the four write/schema scopes as optional
-  scopes in their HubSpot app's Auth settings if they are not there, then
+  scopes in `config.auth.optionalScopes` in `src/app/app-hsmeta.json` if they
+  are not there, run `hs project upload`, then
   reconnect: `$CF connection connect <connectionId> --for sinks --json` prints the link the
   owner opens to approve sink access. REST/MCP uses `scopes: "sinks"`. Then verify again.
 - `details.missingProperties`: properties this mapping writes that HubSpot does
@@ -612,9 +613,10 @@ backfill, within the user's authorized scope. Backfill is free and oldest-first;
 member filters/segments select the audience and staff/bots are excluded. Titles
 stay null unless the sink and workspace personal-data switches are both on.
 Message text never travels. Merges do not rewrite old activity member IDs.
-Erasure writes tombstones, also to disabled/archived holders; S3 appends a new
-object whose delivery_sequence supersedes the original row. Show redact
-status and retryable failures using sink deliveries.
+Erasure writes tombstones even for disabled or archived holders. S3 also
+overwrites earlier copies found through retained delivery records in the
+configured bucket and prefix. Noncurrent versions require separate cleanup.
+Show redact status and retryable failures using sink deliveries.
 
 For Looker Studio, select the BigQuery project/dataset/table. Chart
 ocmgr_activities excluding redacted rows; keep member and organisation tables
@@ -629,3 +631,26 @@ gateway using the same vaulted `piece:hubspot` connection: `ocmgr gateway create
 CRM --policy '{"fields":["email","first_name","last_name"]}' --json`. The
 connection needs `crm.objects.contacts.write`. Discover `create_contact` through
 the gateway or act; see `https://ocmgr.com/docs/agents/client-setup` for policy and ephemeral lifetime.
+
+## Relay the app setup guide
+
+Read `ownApp` from `describe_connector` or `ocmgr connection setup <kind> --json`.
+Relay each numbered step, its link, warning and every value exactly as returned.
+Keep redirect URI encoding intact; use the cell's own redirect, never the OAuth
+relay URL. Explain `empty` as “Leave empty” and `after_connect` as deferred; use
+`prepare_connection_webhook` after saving for an actual webhook URL. Never invent
+a connection ID or secret URL. Keep required and destination scope groups distinct.
+For HubSpot project apps, copy the returned auth JSON under config in
+`src/app/app-hsmeta.json`; keep destination scopes in `optionalScopes` and run
+`hs project upload`. The webhook JSON is a template: replace its target URL only
+after `prepare_connection_webhook` returns the connection’s secret URL.
+
+When `instanceApp` is true, explain `humanSteps[0].what_to_say` and the
+`ownApp.instance` permission and creation facts first. After saving the connection,
+call `connect_connection` with its ID and give the owner the returned `human_url`
+for approval. The setup links and callback URLs cannot start consent. Top-level `inputs`
+keep the instance path’s requirements; resolve the disclosure’s step input names
+against `ownApp.inputs` for the customer app’s field definitions. Offer the own-app path only when
+`ownApp.customerApp` is true, saving `app: 'customer'` for that choice. A guide
+with `mode: 'token'` asks for a personal access token, not an OAuth app.
+`humanSteps` remains the complete prose fallback, including all copyable values.

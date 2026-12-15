@@ -54,6 +54,38 @@ const rsvpsFilter = `filter: {rsvpStatus: [${RSVP_ATTENDING.join(', ')}]}`;
 const attending = (status: string | null | undefined) =>
   status == null || (RSVP_ATTENDING as readonly string[]).includes(status);
 export const meetupSetup: ConnectorSetup = {
+  ownApp: {
+    vendor: 'Meetup',
+    steps: [
+      {
+        title: 'Register an approved OAuth client',
+        instruction:
+          'Creating a Meetup OAuth client requires an active Pro subscription. Register the redirect URI exactly as shown and wait for client approval.',
+        values: [
+          {
+            label: 'Redirect URI',
+            kind: 'url',
+            value: '<REDIRECT_URI>',
+          },
+          {
+            label: 'Scopes',
+            kind: 'scopes',
+            value: '<SCOPES>',
+          },
+        ],
+        link: {
+          url: 'https://www.meetup.com/graphql/oauth/list/',
+          label: 'Open Meetup OAuth clients',
+        },
+      },
+      {
+        title: 'Paste the app keys and connect',
+        instruction: 'Copy the keys from Meetup. Datum keeps them encrypted.',
+        values: [],
+        inputs: ['urlname', 'clientId', 'clientSecret', 'accessToken'],
+      },
+    ],
+  },
   auth: {
     kind: 'oauth2',
     authorizeUrl: 'https://secure.meetup.com/oauth2/authorize',
@@ -79,7 +111,7 @@ export const meetupSetup: ConnectorSetup = {
     {
       human_url: 'https://www.meetup.com/graphql/oauth/list/',
       what_to_say:
-        'Meetup requires an approved OAuth client and Pro access for restricted fields. Apply for access before connecting; an ordinary account may not qualify. Register the callback from setup, then use connect_connection, or save an access token with update_connection credentials.accessToken.',
+        'Creating a Meetup OAuth client requires an active Pro subscription. Register the redirect URI exactly as shown and wait for client approval. Then use connect_connection, or save an access token with update_connection credentials.accessToken.',
     },
   ],
   verify: { description: 'Checks self, group and membership access through the GraphQL API.' },

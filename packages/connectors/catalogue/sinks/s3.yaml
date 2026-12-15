@@ -18,11 +18,13 @@
 # `fileName`, `acl` and `type`; the bucket comes from the connection's own auth.
 # Read out of the bundle.
 #
-# One immutable object per delivery under a sink/day prefix. S3 has no atomic
+# One object per delivery under a sink/day prefix. S3 has no atomic
 # append; rewriting a shared daily object loses concurrent member deliveries.
 # The durable delivery ID fixes the object name across retries. Readers order
 # each member's rows by delivery_sequence. Apply redacted and optional merged
-# flags only after selecting the latest record. Old objects remain in the bucket.
+# flags only after selecting the latest record. Erasure publishes a tombstone
+# and overwrites attributable earlier objects under their original keys;
+# readers must also remove materialised copies.
 #
 # JSONL, NOT PARQUET. Parquet needs a dependency, a schema and a writer; JSONL
 # needs none of the three, and this is v1. The hand-off asks the owner which and
@@ -32,8 +34,8 @@ version: 2
 title: S3 JSONL export
 description: >-
   Writes one gzipped JSONL object per delivery under a sink/day prefix in the
-  customer's own bucket, keyed on member_id. An erasure appends a tombstone line
-  rather than rewriting the past.
+  customer's own bucket, keyed on member_id. Erasure writes a tombstone and
+  overwrites earlier copies identified by retained delivery records.
 docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:
@@ -120,8 +122,10 @@ sink:
     humanSteps:
       - human_url: https://console.aws.amazon.com/iam/home#/policies
         what_to_say: >-
-          The credentials need s3:PutObject on the chosen prefix. Each delivery
-          writes a separate private object; no shared object is read or rewritten.
+          Grant s3:PutObject on a dedicated prefix, including existing keys.
+          The bucket and prefix are fixed after an attempted write so that
+          erasure can overwrite earlier objects. Use a new connection to move.
+          Configure noncurrent version expiration separately for versioned buckets.
     verify:
       description: >-
         Run the pinned piece in isolation and check the credentials are accepted.

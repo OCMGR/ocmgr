@@ -437,6 +437,12 @@ export const ListSinkDeliveriesInput = z.strictObject({
     .describe(
       'Only deliveries in this state. `skipped` is the first thing to ask for when somebody says the CRM is stale.',
     ),
+  requested_erasures: z
+    .boolean()
+    .optional()
+    .describe(
+      'Only sent analytics erasures with a vendor request receipt. A request does not confirm deletion.',
+    ),
   held_erasures: z
     .boolean()
     .optional()

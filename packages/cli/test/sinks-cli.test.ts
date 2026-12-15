@@ -482,6 +482,10 @@ describe.skipIf(databaseUrl() === null)('ocmgr sink', () => {
       ];
       expect(ok<{ status: string }>(args).status).toBe('preview');
       expect(fail([...args, '--confirm']).error.message).toMatch(/reason/);
+      expect(ok(['sink', 'deliveries', '--sink', sink, '--requested-erasures'])).toMatchObject({
+        total: 0,
+        deliveries: [],
+      });
       const text = cli(['sink', 'deliveries', '--sink', sink, '--held-erasures']);
       expect(text.stdout).toContain('Confirming asks Amplitude to delete everything');
       expect(text.stdout).toContain('ada@example.com');

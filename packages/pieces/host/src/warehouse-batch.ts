@@ -96,7 +96,7 @@ async function send(group: Pending[]): Promise<SinkOutcome> {
 }
 
 /** Finite participants batch only work already fetched. Every claim keeps its
- * own completion promise. S3's immutable per-delivery objects never enter here. */
+ * own completion promise. S3's per-delivery objects never enter here. */
 export function createWarehouseBatcher(deliveryIds?: string[]): WarehouseDispatch {
   const remaining = deliveryIds ? new Set(deliveryIds) : undefined;
   let waiting: Pending[] = [];

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   activeWorkspace,
+  type Connector,
   useConnectors,
   useReconnectConnector,
   useRevokeConnector,
@@ -16,15 +17,7 @@ export function useAgentSettings() {
   const reconnect = useReconnectConnector();
   const toast = useToast();
   const [connecting, setConnecting] = useState(false);
-  const [disconnecting, setDisconnecting] = useState<{
-    grantId: string;
-    clientId: string;
-    userId: string;
-    name: string;
-    email: string;
-    workspace: boolean;
-    gateways: string[];
-  } | null>(null);
+  const [disconnecting, setDisconnecting] = useState<Connector | null>(null);
 
   const url = connectors.data?.mcpUrl;
   const rows = connectors.data?.connectors ?? [];

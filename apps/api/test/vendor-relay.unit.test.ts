@@ -7,6 +7,7 @@ import {
   OAuthStateError,
 } from '@ocmgr/connector-oauth';
 import type { TenantTx } from '@ocmgr/db';
+import { setCredentials } from '@ocmgr/engine';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connectRouter } from '../src/connect.js';
@@ -22,6 +23,9 @@ const fixtures = vi.hoisted(() => ({
 vi.mock('@ocmgr/engine', async (original) => ({
   ...(await original<typeof import('@ocmgr/engine')>()),
   readCredentials: vi.fn(async () => fixtures.credentials),
+  readCredentialsForUpdate: vi.fn(async () => ({ ...fixtures.credentials })),
+  setCredentials: vi.fn(async () => {}),
+  connectionActivated: vi.fn(async () => {}),
 }));
 vi.mock('@ocmgr/connector-oauth', async (original) => {
   const actual = await original<typeof import('@ocmgr/connector-oauth')>();
@@ -72,7 +76,11 @@ function harness(
   relayOrigin = relay.origin,
 ) {
   const row = { id, kind, config: { connector: kind, ...config } };
-  const tx = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [row] }) }) }) };
+  const tx = {
+    select: () => ({ from: () => ({ where: () => ({ limit: async () => [row] }) }) }),
+    update: () => ({ set: () => ({ where: async () => {} }) }),
+    insert: () => ({ values: async () => {} }),
+  };
   const deps: ServerDeps = {
     db: {
       tenant: async (_workspace: string, work: (tx: TenantTx) => unknown) =>
@@ -133,6 +141,8 @@ beforeEach(() => {
     OCMGR_HUBSPOT_APP_CLIENT_SECRET: 'secret',
     OCMGR_TYPEFORM_APP_CLIENT_ID: 'typeform',
     OCMGR_TYPEFORM_APP_CLIENT_SECRET: 'secret',
+    OCMGR_GOOGLE_SHEETS_APP_CLIENT_ID: 'google-sheets',
+    OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET: 'secret',
     OCMGR_CALENDLY_APP_CLIENT_ID: 'calendly',
     OCMGR_CALENDLY_APP_CLIENT_SECRET: 'secret',
     OCMGR_CALENDLY_APP_WEBHOOK_SIGNING_KEY: 'secret',
@@ -141,7 +151,102 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-const kinds = ['github', 'slack', 'discord', 'piece:hubspot', 'piece:typeform', 'piece:calendly'];
+const kinds = [
+  'github',
+  'slack',
+  'discord',
+  'piece:hubspot',
+  'piece:typeform',
+  'piece:calendly',
+  'piece:google-sheets',
+];
+
+it('never falls back to a previous customer client when the selected Sheets app is unavailable', async () => {
+  vi.stubEnv('OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET', '');
+  fixtures.credentials = { clientId: 'old-customer', clientSecret: 'old-secret' };
+  const app = harness('piece:google-sheets', true, { app: 'instance' });
+  const response = await app.request(`/connect/piece:google-sheets/start?connection=${id}`);
+  expect(response.status).toBe(400);
+  expect(response.headers.get('location')).toBeNull();
+  expect(createOAuthState).not.toHaveBeenCalled();
+});
+
+it('uses offline Google consent with PKCE and only drive.file', async () => {
+  const app = harness('piece:google-sheets', true);
+  const response = await app.request(`/connect/piece:google-sheets/start?connection=${id}`);
+  const consent = new URL(response.headers.get('location') ?? '');
+  expect(consent.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/drive.file');
+  expect(consent.searchParams.get('access_type')).toBe('offline');
+  expect(consent.searchParams.get('prompt')).toBe('consent');
+  expect(consent.searchParams.get('code_challenge_method')).toBe('S256');
+  expect(consent.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  // Do not combine unrelated scopes granted to the Google project previously.
+  expect(consent.searchParams.has('include_granted_scopes')).toBe(false);
+});
+
+it.each(['app', 'client'])(
+  'refuses Google code exchange when the %s changes during consent',
+  async (change) => {
+    const app = harness('piece:google-sheets', true);
+    const response = await app.request(`/connect/piece:google-sheets/start?connection=${id}`);
+    const state = new URL(response.headers.get('location') ?? '').searchParams.get('state');
+    if (change === 'client')
+      fixtures.credentials = { clientId: 'other', clientSecret: 'other-secret' };
+    const callback = harness(
+      'piece:google-sheets',
+      true,
+      change === 'app' ? { app: 'customer' } : {},
+    );
+    expect(
+      (await callback.request(`/connect/piece:google-sheets/callback?state=${state}&code=test`))
+        .status,
+    ).toBe(400);
+    expect(exchangeCode).not.toHaveBeenCalled();
+    expect(setCredentials).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['instance', 'customer'] as const)(
+  'saves Google %s consent without credentials or markers from the other app',
+  async (owner) => {
+    fixtures.credentials = {
+      clientId: 'customer',
+      clientSecret: 'customer-secret',
+      app_owner: 'instance',
+      instance_grant: 'old-grant',
+      refresh_token: 'old-refresh',
+    };
+    const app = harness('piece:google-sheets', true, { app: owner });
+    const response = await app.request(`/connect/piece:google-sheets/start?connection=${id}`);
+    const consent = new URL(response.headers.get('location') ?? '');
+    vi.mocked(exchangeCode).mockResolvedValueOnce({
+      access_token: 'fresh-access',
+      refresh_token: 'fresh-refresh',
+      scope: 'https://www.googleapis.com/auth/drive.file',
+    });
+    const callback = await app.request(
+      `/connect/piece:google-sheets/callback?state=${consent.searchParams.get('state')}&code=test`,
+    );
+    expect(callback.status).toBe(302);
+    expect(vi.mocked(exchangeCode).mock.calls[0]?.[1]).toMatchObject({
+      clientId: owner === 'instance' ? 'google-sheets' : 'customer',
+      clientSecret: owner === 'instance' ? 'secret' : 'customer-secret',
+    });
+    const saved = vi.mocked(setCredentials).mock.calls[0]?.[2];
+    expect(saved).toMatchObject({ access_token: 'fresh-access', refresh_token: 'fresh-refresh' });
+    if (owner === 'instance') {
+      expect(saved?.clientId).toBeUndefined();
+      expect(saved?.clientSecret).toBeUndefined();
+      expect(saved?.app_owner).toBe('instance');
+      expect(saved?.instance_grant).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    } else {
+      expect(saved).toMatchObject({ clientId: 'customer', clientSecret: 'customer-secret' });
+      expect(saved?.app_owner).toBeUndefined();
+      expect(saved?.instance_grant).toBeUndefined();
+    }
+  },
+);
+
 describe.each([false, true])('vendor relay configured: %s', (on) => {
   it.each(kinds)('uses the same callback and bare stored state on both %s legs', async (kind) => {
     const app = harness(kind, on);
@@ -256,7 +361,7 @@ it('uses the existing GitHub install cookie when the relay setup returns no stat
   expect(new URL(setup.headers.get('location') ?? '').searchParams.get('state')).toMatch(/^acme\./);
 });
 
-it.each(['slack', 'piece:hubspot', 'piece:typeform'])(
+it.each(['slack', 'piece:hubspot', 'piece:typeform', 'piece:google-sheets'])(
   'keeps %s customer credentials local on both legs',
   async (kind) => {
     fixtures.credentials = { clientId: 'customer', clientSecret: 'customer-secret' };

@@ -107,6 +107,21 @@ describe.skipIf(databaseUrl() === null)('superseded sink delivery retention', ()
     );
   });
 
+  it('keeps individual S3 addresses even after a later write to the same subject', async () => {
+    const f = await fixture('warehouse');
+    await t.db.tenant(f.ws, (tx) =>
+      tx.update(schema.sinks).set({ mapping: 's3' }).where(eq(schema.sinks.id, f.sink.id)),
+    );
+    const first = await delivery(f);
+    const interrupted = await delivery(f, { status: 'failed', sentAt: null });
+    await delivery(f, { status: 'skipped', attempts: 0, sentAt: null });
+    const newest = await delivery(f);
+    expect(await pruneSinkDeliveries(t.db, f.ws)).toBe(1);
+    expect((await rows(f)).map((r) => r.id).sort()).toEqual(
+      [first.id, interrupted.id, newest.id].sort(),
+    );
+  });
+
   it.each(['redact', 'merge', 'dissolve'])('keeps %s action rows', async (action) => {
     const f = await fixture();
     const old = await delivery(f, { action });

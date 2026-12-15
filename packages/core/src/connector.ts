@@ -100,11 +100,62 @@ export const OAuth2Auth = z
   .strict();
 export type OAuth2Auth = z.infer<typeof OAuth2Auth>;
 
+/** Values belong to the console step that uses them. Arrays render as event/permission chips. */
+export const OwnAppValue = z.strictObject({
+  label: z.string().min(1),
+  value: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
+  kind: z
+    .enum(['url', 'scope', 'scopes', 'choice', 'text', 'empty', 'after_connect', 'events'])
+    .optional(),
+  group: z.string().min(1).optional(),
+  copy: z.boolean().optional(),
+  mono: z.boolean().optional(),
+  note: z.string().min(1).optional(),
+});
+export const OwnAppGuide = z.strictObject({
+  vendor: z.string().min(1),
+  /** Customer apps are supported even when this server offers an instance app. */
+  customerApp: z.boolean().optional(),
+  /** Token guides share the layout without asking the owner to register an app. */
+  mode: z.enum(['app', 'token']).optional(),
+  connectLabel: z.string().min(1).optional(),
+  /** Input definitions for the alternative path, separate from instance approval inputs. */
+  inputs: z.array(SetupInput).optional(),
+  steps: z
+    .array(
+      z.strictObject({
+        title: z.string().min(1),
+        instruction: z.string().min(1),
+        values: z.array(OwnAppValue),
+        warning: z.string().min(1).optional(),
+        link: z.strictObject({ label: z.string().min(1), url: z.string().min(1) }).optional(),
+        /** Names in setup.inputs or ownApp.inputs, including the implied OAuth client pair. */
+        inputs: z.array(z.string().min(1)).min(1).optional(),
+        afterConnect: z.boolean().optional(),
+        optional: z.boolean().optional(),
+      }),
+    )
+    .min(1),
+  /** The instance app's permission summary, shared by every presentation. */
+  instance: z
+    .strictObject({
+      description: z.string().min(1),
+      values: z.array(OwnAppValue),
+      note: z.string().min(1),
+      disclosure: z.string().min(1).optional(),
+    })
+    .optional(),
+});
+export type OwnAppGuide = z.infer<typeof OwnAppGuide>;
+
 export const ConnectorSetup = z
   .object({
     auth: z.union([z.object({ kind: z.literal('secret') }).strict(), OAuth2Auth]).optional(),
     inputs: z.array(SetupInput),
     humanSteps: z.array(HumanStep),
+    ownApp: OwnAppGuide.optional(),
+    /** Rendered availability: the instance app is the primary authorization path. */
+    instanceApp: z.boolean().optional(),
     /** What `verify(ctx)` checks, in one sentence. */
     verify: z.object({ description: z.string().min(1) }),
   })
@@ -122,6 +173,30 @@ export function connectorCallbackPath(kind: string): string {
   return `/connect/${pathKind}/callback`;
 }
 
+// Token alternatives and optional settings are not additional requirements.
+function describeStepInputs(names: string[], setup: ConnectorSetup, guide: OwnAppGuide) {
+  const alternatives =
+    setup.auth?.kind === 'oauth2' && names.includes('clientId')
+      ? (setup.auth.tokenInputs ?? [])
+      : [];
+  const fields = names.map((name) => ({
+    name,
+    input: setup.inputs.find((input) => input.name === name),
+  }));
+  const tokens = fields.filter(({ name }) => alternatives.includes(name));
+  const labels = fields
+    .filter(({ name }) => !alternatives.includes(name))
+    .map(({ name, input }) => {
+      if (name === 'clientId') return 'OAuth client ID';
+      if (name === 'clientSecret') return 'OAuth client secret';
+      return `${input?.label ?? name}${input?.required === false ? ' (optional)' : ''}`;
+    });
+  const alternative = tokens.length
+    ? ` Instead of the OAuth client pair, you can supply ${tokens.map(({ name, input }) => input?.label ?? name).join(' or ')}.`
+    : '';
+  return `Enter ${labels.join(' and ')}. ${guide.connectLabel ?? `Save and connect with ${guide.vendor}`}.${alternative}`;
+}
+
 /** Add implied OAuth inputs and the exact callback the customer's app registers. */
 export function renderSetup(
   setup: ConnectorSetup,
@@ -129,55 +204,198 @@ export function renderSetup(
   kind: string,
   options: { instanceApp?: boolean } = {},
 ): ConnectorSetup {
+  const redirect = new URL(connectorCallbackPath(kind), publicUrl).toString();
+  // A callback needs provider state and cannot start consent. Keep it in
+  // the registration values, and send people to the actual setup screen.
+  const setupUrl = new URL(
+    `${kind === 'piece:google-sheets' || kind === 'piece:salesforce' ? '/settings/destinations' : '/sources'}/connect/${encodeURIComponent(kind)}`,
+    publicUrl,
+  ).href;
   const render = (text: string) =>
     text
       .replaceAll('<PUBLIC_URL>', publicUrl.replace(/\/$/, ''))
-      .replaceAll('<ocmgr>', publicUrl.replace(/\/$/, ''));
+      .replaceAll('<ocmgr>', publicUrl.replace(/\/$/, ''))
+      .replaceAll('<CALLBACK_URL>', redirect)
+      .replaceAll('<REDIRECT_URI>', redirect)
+      .replaceAll('<HUBSPOT_AUTH_JSON>', () =>
+        JSON.stringify(
+          {
+            auth: {
+              type: 'oauth',
+              redirectUrls: [redirect],
+              requiredScopes: setup.auth?.kind === 'oauth2' ? setup.auth.scopes : [],
+              optionalScopes:
+                setup.auth?.kind === 'oauth2'
+                  ? (setup.auth.extraAuthorizeParams?.optional_scope ?? '')
+                      .split(/\s+/)
+                      .filter(Boolean)
+                  : [],
+              conditionallyRequiredScopes: [],
+            },
+          },
+          null,
+          2,
+        ),
+      )
+      .replaceAll('<SCOPES>', setup.auth?.kind === 'oauth2' ? setup.auth.scopes.join(' ') : '')
+      .replaceAll(
+        '<OPTIONAL_SCOPES>',
+        setup.auth?.kind === 'oauth2'
+          ? (setup.auth.extraAuthorizeParams?.optional_scope ?? '')
+          : '',
+      );
+  const renderValue = (row: z.infer<typeof OwnAppValue>) => ({
+    ...row,
+    label: render(row.label),
+    ...(row.value !== undefined
+      ? { value: Array.isArray(row.value) ? row.value.map(render) : render(row.value) }
+      : {}),
+    copy: row.copy ?? ['url', 'scope', 'scopes', 'events'].includes(row.kind ?? ''),
+    ...(row.note ? { note: render(row.note) } : {}),
+  });
+  // Reuse the customer path's requirements for disclosure fields. This call has
+  // instanceApp=false, so it cannot recurse again or require instance credentials.
+  const customerInputs =
+    options.instanceApp && setup.ownApp?.customerApp
+      ? renderSetup(setup, publicUrl, kind).inputs
+      : undefined;
+  // Calendly has no customer OAuth app. Render its token requirement before
+  // deriving the prose so both surfaces agree about the required field.
+  if (kind === 'piece:calendly' && !options.instanceApp && setup.auth?.kind === 'oauth2')
+    setup = {
+      ...setup,
+      inputs: setup.inputs.map((input) =>
+        input.name === 'apiKey' ? { ...input, required: true } : input,
+      ),
+    };
+  const ownApp = setup.ownApp
+    ? {
+        ...setup.ownApp,
+        ...(customerInputs
+          ? {
+              inputs: customerInputs.filter((input) =>
+                setup.ownApp?.steps.some((step) => step.inputs?.includes(input.name)),
+              ),
+            }
+          : {}),
+        steps: setup.ownApp.steps.map((step) => ({
+          ...step,
+          title: render(step.title),
+          instruction: render(step.instruction),
+          values: step.values.map(renderValue),
+          ...(step.warning ? { warning: render(step.warning) } : {}),
+          ...(step.link
+            ? { link: { label: render(step.link.label), url: render(step.link.url) } }
+            : {}),
+        })),
+        ...(setup.ownApp.instance
+          ? {
+              instance: {
+                ...setup.ownApp.instance,
+                description: render(setup.ownApp.instance.description),
+                values: setup.ownApp.instance.values.map(renderValue),
+                note: render(setup.ownApp.instance.note),
+                ...(setup.ownApp.instance.disclosure
+                  ? { disclosure: render(setup.ownApp.instance.disclosure) }
+                  : {}),
+              },
+            }
+          : {}),
+      }
+    : undefined;
   setup = {
     ...setup,
-    humanSteps: setup.humanSteps.map((step) => ({
-      human_url: render(step.human_url),
-      what_to_say: render(step.what_to_say),
-    })),
+    ...(ownApp ? { ownApp } : {}),
+    instanceApp: options.instanceApp ?? false,
+    humanSteps: ownApp
+      ? ownApp.steps.map((step, index) => ({
+          human_url: step.link?.url ?? setupUrl,
+          what_to_say: [
+            `${index + 1}. ${step.title}${step.afterConnect ? ' (after you connect)' : ''}. ${step.instruction}`,
+            ...step.values.map(
+              (row) =>
+                `${row.group ?? row.label}: ${row.kind === 'empty' ? 'Leave empty' : Array.isArray(row.value) ? row.value.join(', ') : (row.value ?? 'Shown after you connect')}${row.note ? `. ${row.note}` : ''}`,
+            ),
+            step.warning,
+            step.inputs?.length ? describeStepInputs(step.inputs, setup, ownApp) : undefined,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        }))
+      : setup.humanSteps.map((step) => ({
+          human_url: render(step.human_url),
+          what_to_say: render(step.what_to_say),
+        })),
   };
+  // Keep the existing consent URL and wording first. Facts follow consent;
+  // customer registration steps are an explicit alternative only where supported.
+  const instanceFirst = (step: HumanStep) => {
+    const facts = ownApp?.instance;
+    return [
+      step,
+      ...(facts
+        ? [
+            {
+              human_url: setupUrl,
+              what_to_say: [
+                facts.description,
+                ...facts.values.map(
+                  (row) =>
+                    `${row.label}: ${Array.isArray(row.value) ? row.value.join(', ') : (row.value ?? '')}`,
+                ),
+                facts.note,
+              ].join(' '),
+            },
+          ]
+        : []),
+      ...(ownApp?.customerApp ? setup.humanSteps : []).map((row, index) =>
+        index === 0
+          ? {
+              ...row,
+              what_to_say: `Or use your own ${ownApp?.vendor} app instead. ${row.what_to_say}`,
+            }
+          : row,
+      ),
+    ];
+  };
+  if (kind === 'github' && options.instanceApp)
+    return ConnectorSetup.parse({
+      ...setup,
+      humanSteps: instanceFirst({
+        human_url: setupUrl,
+        what_to_say:
+          'Press Connect to install Datum’s GitHub App in your organization. Choose the repositories and approve the permissions shown by GitHub, then verify the connection. No app registration is needed.',
+      }),
+    });
   if (kind === 'discord' && options.instanceApp)
     return ConnectorSetup.parse({
       ...setup,
       inputs: setup.inputs.filter((input) => !['guildId', 'token'].includes(input.name)),
-      humanSteps: [
-        {
-          human_url: new URL(connectorCallbackPath(kind), publicUrl).toString(),
-          what_to_say:
-            'Press Connect to add Datum’s bot to a server you manage. Choose the server and approve View Channels and Read Message History, then verify the connection. No bot registration, token or server ID is needed. Message content is discarded.',
-        },
-      ],
+      humanSteps: instanceFirst({
+        human_url: setupUrl,
+        what_to_say:
+          'Press Connect to add Datum’s bot to a server you manage. Choose the server and approve View Channels and Read Message History, then verify the connection. No bot registration, token or server ID is needed. Message content is discarded.',
+      }),
     });
   if (setup.auth?.kind !== 'oauth2') return ConnectorSetup.parse(setup);
-  const redirect = new URL(connectorCallbackPath(kind), publicUrl).toString();
   if (options.instanceApp)
     return ConnectorSetup.parse({
       ...setup,
       inputs: setup.inputs.filter((input) => !['clientId', 'clientSecret'].includes(input.name)),
-      humanSteps: [
-        {
-          human_url: redirect,
-          what_to_say:
-            kind === 'piece:typeform'
-              ? `Datum uses its own Typeform app with ${redirect} as its redirect URI. Press Connect and approve Datum in Typeform (${setup.auth.scopes.join(' ')}), then choose the form and its email question. No app registration or client credentials are needed.`
-              : kind === 'piece:calendly'
-                ? `Datum uses its own Calendly app with ${redirect} as its redirect URI. Press Connect and approve Datum in Calendly (${setup.auth.scopes.join(' ')}), then verify the connection. No app registration or client credentials are needed.`
+      humanSteps: instanceFirst({
+        human_url: setupUrl,
+        what_to_say:
+          kind === 'piece:typeform'
+            ? `Press Connect and approve Datum in Typeform (${setup.auth.scopes.join(' ')}), then choose the form and its email question. No app registration or client credentials are needed.`
+            : kind === 'piece:calendly'
+              ? `Press Connect and approve Datum in Calendly (${setup.auth.scopes.join(' ')}), then verify the connection. No app registration or client credentials are needed.`
+              : kind === 'piece:google-sheets'
+                ? `Press Connect and approve Datum in Google. The drive.file permission covers files created with or opened by this app. Then create and verify a Google Sheets destination. Destination verification creates a spreadsheet named "Datum community" in your Drive when none is configured. No Google Cloud project or client credentials are needed.`
                 : 'Approve the Datum app, then finish setup and verify the connection.',
-        },
-      ],
+      }),
     });
   if (kind === 'piece:calendly')
-    return ConnectorSetup.parse({
-      ...setup,
-      auth: { kind: 'secret' },
-      inputs: setup.inputs.map((input) =>
-        input.name === 'apiKey' ? { ...input, required: true } : input,
-      ),
-    });
+    return ConnectorSetup.parse({ ...setup, auth: { kind: 'secret' } });
   if (setup.auth.clientIdMetadata) {
     const auth = setup.auth;
     const https = new URL(publicUrl).protocol === 'https:';
@@ -236,13 +454,21 @@ export function renderSetup(
         ...pair('OAuth client ID'),
       },
     ],
-    humanSteps: [
-      ...setup.humanSteps,
-      {
-        human_url: redirect,
-        what_to_say: `Register ${redirect} as the redirect URI in your own ${kind.replace(/^piece:/, '')} OAuth app. Enter its client ID and secret in OAuth client ID and OAuth client secret, then press Connect. An agent stores them with update_connection credentials.clientId and credentials.clientSecret, then calls connect_connection.`,
-      },
-    ],
+    humanSteps: ownApp?.steps.some((step) =>
+      step.values.some((row) =>
+        Array.isArray(row.value)
+          ? row.value.some((value) => value.includes(redirect))
+          : row.value?.includes(redirect),
+      ),
+    )
+      ? setup.humanSteps
+      : [
+          ...setup.humanSteps,
+          {
+            human_url: redirect,
+            what_to_say: `Register ${redirect} as the redirect URI in your own ${kind.replace(/^piece:/, '')} OAuth app. Enter its client ID and secret in OAuth client ID and OAuth client secret, then press Connect. An agent stores them with update_connection credentials.clientId and credentials.clientSecret, then calls connect_connection.`,
+          },
+        ],
   });
 }
 

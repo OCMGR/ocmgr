@@ -296,7 +296,7 @@ describe('Typeform instance setup', () => {
       false,
     );
     expect(setup?.humanSteps[0]).toMatchObject({
-      human_url: 'https://ocmgr.test/connect/piece%3Atypeform/callback',
+      human_url: 'https://ocmgr.test/sources/connect/piece%3Atypeform',
       what_to_say: expect.stringContaining(
         'Press Connect and approve Datum in Typeform (forms:read responses:read webhooks:write offline)',
       ),

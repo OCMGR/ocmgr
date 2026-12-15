@@ -1,5 +1,7 @@
 import { usesDiscordInstanceApp } from '@ocmgr/connector-discord';
+import { githubInstanceApp } from '@ocmgr/connector-github';
 import { usesOAuthInstanceApp } from '@ocmgr/connector-oauth';
+import { slackInstanceApp } from '@ocmgr/connector-slack';
 import { type Connector, type ConnectorSetup, renderSetup } from '@ocmgr/core';
 import { isProvenanceConnection } from './fragments.js';
 
@@ -13,9 +15,17 @@ export function renderConnectionSetup(
 ): ConnectorSetup {
   return renderSetup(setup, publicUrl, kind, {
     instanceApp:
-      kind === 'discord'
-        ? usesDiscordInstanceApp(config, credentials)
-        : usesOAuthInstanceApp(kind, config, credentials),
+      kind === 'github' || kind === 'slack'
+        ? (kind === 'github' ? githubInstanceApp() : slackInstanceApp()) !== undefined &&
+          (config.app === 'instance' ||
+            (config.app !== 'customer' &&
+              (credentials.app_owner === 'instance' ||
+                (kind === 'github'
+                  ? !credentials.app_id
+                  : !credentials.clientId && !credentials.configToken && !credentials.token))))
+        : kind === 'discord'
+          ? usesDiscordInstanceApp(config, credentials)
+          : usesOAuthInstanceApp(kind, config, credentials),
   });
 }
 

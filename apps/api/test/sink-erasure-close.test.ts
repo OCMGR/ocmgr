@@ -48,6 +48,57 @@ describe.skipIf(databaseUrl() === null)('closing a held erasure over REST', () =
       )
     )[0];
 
+  it('counts and pages requested erasures before newer successes can hide them', async () => {
+    const held = await row(await fixture('awaiting_admin_confirmation'));
+    if (!held) throw new Error('Missing erasure fixture');
+    const { sinkId, memberId } = held;
+    const deletion = {
+      state: 'requested' as const,
+      userIds: ['ada@example.com'],
+      vendorStatus: 'staging',
+      days: ['2026-12-26'],
+    };
+    const delivery = (day: number) => ({
+      sinkId,
+      memberId,
+      eventId: randomUUID(),
+      action: 'redact',
+      status: 'sent',
+      createdAt: new Date(Date.UTC(2026, 10, day)),
+    });
+    const ids = await h.t.db.tenant(h.workspaceId, async (tx) => {
+      const rows = await tx
+        .insert(schema.sinkDeliveries)
+        .values([
+          { ...delivery(1), deletion },
+          { ...delivery(2), deletion },
+          { ...delivery(3), status: 'pending', deletion },
+          { ...delivery(4), deletion: { ...deletion, state: 'confirmed' } },
+          delivery(5),
+          { ...delivery(6), action: 'upsert' },
+        ])
+        .returning({ id: schema.sinkDeliveries.id });
+      return rows.map((r) => r.id);
+    });
+    const url = `/v1/sink-deliveries?sink_id=${sinkId}&requested_erasures=true&limit=1`;
+    for (const offset of [0, 1]) {
+      const page = await h.json(`${url}&offset=${offset}`, {
+        headers: { authorization: `Bearer ${h.readToken}` },
+      });
+      expect(page).toMatchObject({
+        total: 2,
+        deliveries: [
+          { id: ids[1 - offset], deletion: { ...deletion, userIds: ['a***@example.com'] } },
+        ],
+      });
+    }
+    expect(
+      await h.json(`${url}&status=pending`, {
+        headers: { authorization: `Bearer ${h.adminToken}` },
+      }),
+    ).toMatchObject({ deliveries: [], total: 0 });
+  });
+
   it('refuses read and write keys, which is what a non-owner holds', async () => {
     const id = await fixture();
     for (const action of ['close', 'confirm_vendor_deletion'])

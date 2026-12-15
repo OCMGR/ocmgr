@@ -9,13 +9,14 @@
  * alone, and this file composes the requests, the way `sink-props.ts` composes
  * SQL for Postgres: a mapping never names a range, a formula or a URL.
  *
- * - Sheet metadata first bounds allocated rows, then a row is found by a
- *   **bounded read of the key column** (`A2:A20001`). A larger sheet is refused,
- *   because "not found" in a truncated read would append a duplicate.
+ * - Sheet metadata first bounds allocated rows, then a row is found by one
+ *   **read of the whole allocated key column** with the header, by tab id. A
+ *   tab over `SHEETS_MAX_ROWS` rows is refused, because "not found" in a
+ *   truncated read would append a duplicate.
  * - An existing row is updated cell by cell with `values:batchUpdate`, only for
  *   the columns this delivery carries, so a property the golden record has
  *   nothing to say about does not blank what is there. A new row is appended.
- *   Recheck the tab, header and every matching row in a single snapshot just
+ *   Find the tab, header and every matching row in one snapshot just
  *   before using row numbers or declaring a key absent. Sheets has no atomic
  *   compare-and-write for values. Keep the tab unsorted during sync even with
  *   this guard (https://ocmgr.com/docs/sinks/mappings, "Do not sort the tab").
@@ -31,8 +32,8 @@
  *   over — it is somebody's sheet.
  * - `provision` is `verify`'s too, on a connection that names no spreadsheet:
  *   `POST /v4/spreadsheets` with both tabs, through the same `custom_api_call`
- *   (which takes a full URL). The grant is `drive.file`, which
- *   reaches only files this app created, so the sink makes its own and the
+ *   (which takes a full URL). The grant is `drive.file`, which grants
+ *   per-file access, so the sink makes its own spreadsheet and the
  *   engine records its id on the connection. A spreadsheet the grant cannot
  *   reach answers 403 or 404; both come back as a 403 that says why and what to
  *   run, never as the 404 `verify` reads as "no header yet".
@@ -213,10 +214,12 @@ function singleRange(result: Record<string, unknown>): unknown[] | undefined {
   return values.length === 1 && Array.isArray(values[0]) ? values[0] : undefined;
 }
 
-/** Both ranges come from one spreadsheet read. Compare literal cell values,
- * never formula results or display formatting. A changed match set invalidates
- * the entire delivery, including all duplicate copies of an erased member. */
-function validateLayout(
+/**
+ * Both ranges come from one spreadsheet read just before the write. Compare
+ * literal cell values, never formula results or display formatting. Returns
+ * every row number holding the key, or why the tab cannot be written.
+ */
+function readLayout(
   snapshot: Record<string, unknown>,
   expected: {
     sheetId: number;
@@ -224,14 +227,15 @@ function validateLayout(
     rowCount: number;
     header: string[];
     key: string;
-    rows: number[];
   },
-): Outcome | undefined {
-  const changed: Outcome = {
-    status: 'retry',
-    seconds: 15,
-    reason: 'Google Sheets rows changed during delivery. Retry with a fresh lookup.',
-  };
+): { rows: number[] } | { outcome: Outcome } {
+  const changed = {
+    outcome: {
+      status: 'retry',
+      seconds: 15,
+      reason: 'Google Sheets rows changed during delivery. Retry with a fresh lookup.',
+    },
+  } as const;
   const sheet = record(
     Array.isArray(snapshot.sheets) && snapshot.sheets.length === 1 ? snapshot.sheets[0] : undefined,
   );
@@ -259,30 +263,32 @@ function validateLayout(
     expected.header.some((name, i) => record(header[i]).stringValue !== name)
   )
     return {
-      status: 'skipped',
-      code: 409,
-      repairable: true,
-      reason:
-        '409: the Google Sheets header changed. Restore the mapped columns in order and verify the sink again.',
+      outcome: {
+        status: 'skipped',
+        code: 409,
+        repairable: true,
+        reason:
+          '409: the Google Sheets header changed. Restore the mapped columns in order and verify the sink again.',
+      },
     };
-  let matched = 0;
+  const rows: number[] = [];
   for (let i = 1; i < ids.length; i++) {
     const value = values(ids[i])[0];
     if (value === undefined) continue;
     const id = record(value).stringValue;
     if (typeof id !== 'string')
       return {
-        status: 'skipped',
-        code: 409,
-        repairable: true,
-        reason:
-          '409: column A must contain literal text IDs. Restore the IDs and verify the sink again.',
+        outcome: {
+          status: 'skipped',
+          code: 409,
+          repairable: true,
+          reason:
+            '409: column A must contain literal text IDs. Restore the IDs and verify the sink again.',
+        },
       };
-    if (id !== expected.key) continue;
-    if (expected.rows[matched] !== i + 1) return changed;
-    matched++;
+    if (id === expected.key) rows.push(i + 1);
   }
-  if (matched !== expected.rows.length) return changed;
+  return { rows };
 }
 
 /** How many requests an operation will make at most: the pacer reserves them up front. */
@@ -290,10 +296,10 @@ const COST: Record<string, number> = {
   provision: 1,
   check: 1,
   create: 2,
-  upsert: 4,
-  redact: 4,
-  merge: 4,
-  dissolve: 4,
+  upsert: 3,
+  redact: 3,
+  merge: 3,
+  dissolve: 3,
 };
 
 export async function invokeSheetAction(
@@ -429,32 +435,18 @@ export async function invokeSheetAction(
         repairable: true,
         reason: '502: Google returned no usable tab id',
       };
-    const keys = await call('GET', `/values/${range(tab, `A2:A${SHEETS_MAX_ROWS + 1}`)}`, {
-      majorDimension: 'COLUMNS',
-      valueRenderOption: 'FORMULA',
-    });
-    const column = singleRange(keys);
-    if (!column)
-      return { status: 'retry', seconds: 30, reason: 'Google returned an unreadable key column' };
     /*
+     * One read of the whole allocated key column, bound to the numeric tab id
+     * so a replacement tab with the same name cannot pass, with A1 as a
+     * sentinel so an empty key column still answers. The other range is the
+     * rest of the header. The grid bound above covers every row, so no copy
+     * can sit beyond what this reads.
+     *
      * Every row holding our id, not the first. One sink appends a member once,
      * but two sinks pointed at one tab, or a person copying a row, leave two;
      * an erasure that blanked the first and kept the second would leave the
      * person's details in the sheet with `redacted` set beside the other copy.
      */
-    const rows = column.flatMap((v, i) => (v === input.key ? [i + 2] : []));
-    // Even a found key may have another copy beyond the bounded read. Never
-    // report complete erasure (or update) from a potentially truncated key list.
-    if (column.length >= SHEETS_MAX_ROWS)
-      return {
-        status: 'skipped',
-        code: 413,
-        repairable: true,
-        reason: `413: the tab has ${SHEETS_MAX_ROWS} or more rows, more than the sink reads to find one`,
-      };
-    // Use the numeric tab id so a replacement tab with the same name cannot
-    // validate the first lookup. Read A1 with the keys so even an empty key
-    // column has a sentinel. The other range covers only the remaining header.
     const snapshot = await call(
       'POST',
       ':getByDataFilter',
@@ -476,15 +468,9 @@ export async function invokeSheetAction(
         ],
       },
     );
-    const guard = validateLayout(snapshot, {
-      sheetId,
-      tab,
-      rowCount,
-      header,
-      key: input.key,
-      rows,
-    });
-    if (guard) return guard;
+    const layout = readLayout(snapshot, { sheetId, tab, rowCount, header, key: input.key });
+    if ('outcome' in layout) return layout.outcome;
+    const { rows } = layout;
     const keyColumn = input.sink.sink.key_property;
     let cells: Record<string, unknown>;
     if (input.op === 'merge') {
@@ -571,17 +557,17 @@ export async function invokeSheetAction(
 /**
  * Why a spreadsheet the connection names cannot be reached, and the repair.
  *
- * A `drive.file` grant cannot reach a spreadsheet the app did not create.
+ * A change of Google account or app can leave a spreadsheet inaccessible.
  * The reason names the command that provisions one it can reach, rather than
  * just reporting "permission denied".
  */
 export function unreachable(connectionId: string, spreadsheet: string): string {
   return (
-    `403: this connection cannot reach spreadsheet ${spreadsheet}. A Google grant of drive.file ` +
-    'reaches only spreadsheets ocmgr created, and a spreadsheet named by hand needs a grant ' +
-    'made before drive.file. Run `ocmgr connection update ' +
+    `403: this connection cannot reach spreadsheet ${spreadsheet}. Google grants drive.file access per file. ` +
+    'Check that the file still exists and reconnect with the original Google account and app if either changed. ' +
+    'To create a new spreadsheet instead, run `ocmgr connection update ' +
     `${connectionId} --config '{"spreadsheet_id":null}'\` and then \`ocmgr sink verify <sink>\` ` +
-    'to have ocmgr create one, then share it or move it in Drive (https://ocmgr.com/docs/sinks/mappings, Google Sheets).'
+    'and share or move the new file in Drive (https://ocmgr.com/docs/sinks/mappings, Google Sheets).'
   );
 }
 

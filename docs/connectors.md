@@ -11,6 +11,52 @@ under `packages/connectors/*`. Each declares a setup descriptor — inputs, huma
 steps as `{human_url, what_to_say}`, and a verification call — which is what
 `ocmgr connection setup <kind>` prints. See ADR 0005.
 
+For an OAuth app the customer creates, add `setup.ownApp` (see Google Sheets and
+HubSpot for examples). Each numbered step owns its `title`,
+`instruction`, labelled `values`, optional `warning` and console `link`.
+Value `kind` is `url`, `scope`, `scopes`, `events`, `choice`, `text`, `empty`
+or `after_connect`. URL/scope/event values default to copyable. Arrays render
+as chips; strings with URL/scope kinds render as monospace copy boxes. `empty`
+shows “Leave empty”; `after_connect` shows a disabled box and its `note`. Neither
+needs a `value`. `group` labels scope rows such as “Required” and “For destinations”.
+Explicit `copy: true` and `mono: true` support multiline manifests. Legacy
+untyped values are still accepted.
+`inputs` names fields in `setup.inputs` to place in that step. OAuth's
+`clientId` and `clientSecret` are supplied by `renderSetup`.
+
+Use `<REDIRECT_URI>` (legacy `<CALLBACK_URL>` also works) rather than spelling
+a callback: `renderSetup` calls `connectorCallbackPath`, preserving `%3A` and Zoom's plain colon. `<PUBLIC_URL>`
+(and legacy `<ocmgr>`) uses the instance's public URL; `<SCOPES>` uses
+`setup.auth.scopes`; `<OPTIONAL_SCOPES>` uses `extraAuthorizeParams.optional_scope`.
+An `afterConnect` step explains when a connection-specific value becomes
+available. Never put credentials or a guessed secret-bearing URL in a descriptor.
+
+`renderSetup` derives `humanSteps` from the guide for older clients. When an
+instance app is available, `instanceApp: true` identifies the primary path;
+the facts and every derived step remain in `humanSteps`, including copyable values.
+`ownApp` always carries the cell's callback, never an OAuth relay URL.
+Set `ownApp.customerApp` only when the connector supports a customer app while
+an instance app is configured. In that case, put the customer fields in the disclosure.
+Resolve their definitions from the rendered `ownApp.inputs`. Top-level `inputs`
+describe the default path. Use the URL returned by `connect_connection` for
+approval after saving the connection. The callback is a value to register. `mode: token` uses the same numbered
+layout for Calendly's personal-token path; `connectLabel` can name its save action.
+`ownApp.instance` optionally supplies the shared permission summary, note and disclosure explanation.
+
+After building, inspect both forms without a database:
+
+```sh
+OCMGR_PUBLIC_URL=https://datum.example node packages/cli/dist/bin.js connection setup piece:google-sheets
+OCMGR_PUBLIC_URL=https://datum.example node packages/cli/dist/bin.js connection setup piece:hubspot --json
+```
+
+Check that callbacks use that host, that every named step input exists in the
+rendered `inputs` or `ownApp.inputs`, and that neither output contains unresolved placeholders.
+The same descriptor is returned by `describe_connector` and
+`GET /v1/connectors/{kind}`. Regenerate API artifacts with
+`pnpm --filter @ocmgr/web gen:api` and the reference with
+`pnpm exec tsx scripts/generate-docs-reference.ts` after changing schemas.
+
 **A new connector's credentials are vault-only.** A setup input may name an
 `env:` fallback, and a handful do — `github`, `slack`, `discourse`, `dev`,
 `discord`, `meetup`, `stackoverflow`, `vanilla`, `gradual` — but that list is
@@ -174,6 +220,35 @@ including tombstones. Treat a missing flag as false. After backfill, count
 current rows with `WHERE redacted = FALSE AND COALESCE(merged, FALSE) = FALSE`.
 The regression in `packages/engine/test/sinks-warehouse-members.test.ts` runs
 this lifecycle against a disposable PostgreSQL table.
+
+## Check S3 erasure
+
+Run `OCMGR_REQUIRE_DOCKER=1 pnpm exec vitest run packages/engine/test/sinks-s3-erasure.test.ts`
+with Docker running. The test inspects gzipped uploads without AWS credentials.
+It checks the original keys, tombstones, a same-email control, a partial
+failure, membership windows and cleanup across multiple claims.
+
+A member or activity erasure writes a new tombstone, then overwrites earlier
+objects for that subject with redacted JSONL. The same rule applies to a
+personal organisation on dissolution. The old keys retain their original UTC
+partition, event version and delivery sequence. Readers should select the
+highest sequence per subject and apply tombstones to downstream copies.
+
+Each possible S3 write retains its delivery receipt beyond the ordinary
+90-day pruning window so the worker can reconstruct the key. The nullable
+`s3_cleanup` field records progress and any relevant membership windows.
+An interrupted cleanup resumes under the erasure delivery's lease.
+
+Allow `s3:PutObject` on existing keys. After a possible write, Datum keeps the
+bucket and prefix fixed so a cleanup cannot succeed against a different
+destination. Credentials can still rotate. Create a separate connection for
+another bucket or prefix and retain the old connection for erasures.
+
+An overwrite only replaces the current object. For versioned buckets,
+set [noncurrent version expiration](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html)
+according to the owner's retention policy. Review old prefixes, previously
+pruned delivery addresses and erasures completed before this change separately.
+The worker does not list the bucket or replay completed erasures.
 
 ## Check the HubSpot integration
 

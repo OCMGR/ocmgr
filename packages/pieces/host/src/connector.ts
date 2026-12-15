@@ -162,7 +162,7 @@ export function pieceConfigSchema(mapping: PieceMapping) {
   }
   // Whose OAuth app connects it: the instance's (ADR 0026) or the customer's own.
   if (mapping.id === 'calendly') shape.app = z.literal('instance').optional();
-  if (mapping.id === 'hubspot' || mapping.id === 'typeform')
+  if (mapping.id === 'hubspot' || mapping.id === 'typeform' || mapping.id === 'google-sheets')
     shape.app = z.enum(['instance', 'customer']).optional();
   if (mapping.id === 'posthog') {
     shape.presenceEnabled = z.boolean().default(false);

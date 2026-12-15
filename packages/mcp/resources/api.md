@@ -2256,6 +2256,12 @@ field; CLI `ocmgr sink backfill <sink> --preview --json` exposes the same counts
 A normal backfill identifies users and optional groups before sending historical
 activities oldest-first. Backfill remains free.
 
+Use `GET /v1/sink-deliveries?requested_erasures=true`, MCP
+`list_sink_deliveries` with `requested_erasures: true`, or
+`ocmgr sink deliveries --requested-erasures --json` to list sent analytics
+erasure requests. The filter applies before `limit` and `offset`. The vendor
+status records the response at request time. Check with the vendor for completion.
+
 Every non-`member_id` analytics key, including `verified_email` and
 `custom_field:<key>`, holds erasure for an admin. `member_id` keys remain
 automatic. `GET /v1/sink-deliveries?held_erasures=true` includes the pending

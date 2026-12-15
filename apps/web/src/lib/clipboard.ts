@@ -6,8 +6,10 @@ export function useCopyText() {
     try {
       await navigator.clipboard.writeText(value);
       toast({ message: 'Copied.' });
+      return true;
     } catch {
       toast({ message: fallback, tone: 'error' });
+      return false;
     }
   };
 }

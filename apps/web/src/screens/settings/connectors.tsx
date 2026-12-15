@@ -9,6 +9,7 @@ import { docsUrl } from '../../lib/docs.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { ChevronDown, Control, Panel } from '../../ui/primitives.js';
+import { connectionSubject } from './connection-confirm.js';
 import { idpLabel } from './idp-label.js';
 import { message } from './shared.js';
 import { useAgentSettings } from './use-connectors.js';
@@ -368,17 +369,7 @@ export function Connectors() {
                       <Control
                         className="justify-self-end"
                         disabled={revoke.isPending}
-                        onClick={() =>
-                          setDisconnecting({
-                            grantId: connector.grantId,
-                            clientId: connector.clientId,
-                            userId: connector.userId,
-                            name: connector.name,
-                            email: connector.email,
-                            workspace: connector.workspace,
-                            gateways: connector.gateways,
-                          })
-                        }
+                        onClick={() => setDisconnecting(connector)}
                       >
                         Disconnect
                       </Control>
@@ -393,6 +384,7 @@ export function Connectors() {
         <Confirm
           title={`Disconnect ${disconnecting.name}?`}
           action="Disconnect"
+          subject={connectionSubject('agent', 'Agent', disconnecting.email)}
           busy={revoke.isPending}
           onClose={() => setDisconnecting(null)}
           onConfirm={() =>
@@ -415,12 +407,13 @@ export function Connectors() {
             )
           }
         >
-          This disconnects {grantReach(disconnecting)} only. Connections to these exact endpoints
-          stop at once — the token each holds is checked against this list on every request — and it
-          stops for {disconnecting.email}, whose name it was acting in.{' '}
-          {rows.find((row) => row.grantId === disconnecting.grantId)?.enterprise
-            ? 'Only this person can reconnect it. New identity assertions will be refused until then.'
-            : 'It will ask to be allowed again the next time somebody connects it.'}
+          {disconnecting.enterprise?.revokedAt
+            ? `This blocks new access to ${grantReach(disconnecting)}.`
+            : `Access ends immediately for ${grantReach(disconnecting)} only.`}
+          <br />
+          {disconnecting.enterprise
+            ? `Only ${disconnecting.enterprise.personName || disconnecting.email} can reconnect ${disconnecting.name}.`
+            : 'Reconnecting requires approval.'}
         </Confirm>
       )}
     </section>
