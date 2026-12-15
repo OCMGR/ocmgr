@@ -2,6 +2,7 @@ import { workspaceAccess } from '@ocmgr/auth';
 import { GitHubRedeliverInput, githubRedeliverFailed } from '@ocmgr/engine';
 import { directContext, TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import { terminalActor } from '../actor.js';
+import { connectionSetupText } from '../connection-setup.js';
 import { registerAgentReconnect } from './idp.js';
 /** `migrate`, `workspace create`, `connection create|update|list|verify|setup`. */
 
@@ -516,9 +517,11 @@ export function registerAdmin(program: Command): void {
     .action(
       withOutput(async (out, _opts: GlobalOptions, kind: string) => {
         connectorByName(kind);
-        out.result(
-          describeConnector(kind, process.env.OCMGR_PUBLIC_URL ?? 'http://localhost:3000'),
+        const setup = describeConnector(
+          kind,
+          process.env.OCMGR_PUBLIC_URL ?? 'http://localhost:3000',
         );
+        out.result(!out.json && setup?.ownApp ? connectionSetupText(setup) : setup);
       }),
     );
 

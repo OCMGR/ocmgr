@@ -998,3 +998,27 @@ an admin uses `ocmgr custom-fields update <field> --agent-visible --json`;
 `--no-agent-visible` hides them again. Agents cannot enable the flag while
 pseudonymous. Ordinary terminal commands and integration keys remain available
 for owner changes. This is pseudonymisation, not anonymisation.
+
+## Relay the app setup guide
+
+Read `ownApp` from `describe_connector` or `ocmgr connection setup <kind> --json`.
+Relay each numbered step, its link, warning and every value exactly as returned.
+Keep redirect URI encoding intact; use the cell's own redirect, never the OAuth
+relay URL. Explain `empty` as “Leave empty” and `after_connect` as deferred; use
+`prepare_connection_webhook` after saving for an actual webhook URL. Never invent
+a connection ID or secret URL. Keep required and destination scope groups distinct.
+For HubSpot project apps, copy the returned auth JSON under config in
+`src/app/app-hsmeta.json`; keep destination scopes in `optionalScopes` and run
+`hs project upload`. The webhook JSON is a template: replace its target URL only
+after `prepare_connection_webhook` returns the connection’s secret URL.
+
+For a new Reddit OAuth app, relay the API-access approval step and its warning
+before app registration.
+
+When `instanceApp` is true, relay `humanSteps[0]` as the Datum consent action,
+then the `ownApp.instance` permission and creation facts. Top-level `inputs`
+keep the instance path’s requirements; resolve the disclosure’s step input names
+against `ownApp.inputs` for the customer app’s field definitions. Offer the own-app path only when
+`ownApp.customerApp` is true, saving `app: 'customer'` for that choice. A guide
+with `mode: 'token'` asks for a personal access token, not an OAuth app.
+`humanSteps` remains the complete prose fallback, including all copyable values.

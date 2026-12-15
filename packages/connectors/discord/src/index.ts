@@ -53,6 +53,62 @@ type Ctx = ConnectorContext<DiscordConfig>;
 /** `DEFAULT` and `REPLY`: the message types a person writes. */
 const AUTHORED_MESSAGE_TYPES = new Set([0, 19]);
 export const discordSetup: ConnectorSetup = {
+  ownApp: {
+    vendor: 'Discord',
+    customerApp: true,
+    connectLabel: 'Save and verify bot',
+    instance: {
+      description: 'Add Datum’s bot to a server you manage.',
+      values: [
+        {
+          label: 'Permission',
+          kind: 'text',
+          value: 'View Channels and Read Message History; message content is discarded.',
+        },
+      ],
+      note: 'No app registration needed.',
+    },
+    steps: [
+      {
+        title: 'Create an application and bot',
+        instruction: 'Create a bot and configure its intents.',
+        values: [
+          {
+            label: 'Server Members Intent',
+            kind: 'choice',
+            value: 'On',
+          },
+          {
+            label: 'Message Content Intent',
+            kind: 'choice',
+            value: 'Off',
+          },
+        ],
+        link: {
+          url: 'https://discord.com/developers/applications',
+          label: 'Open Discord applications',
+        },
+      },
+      {
+        title: 'Install the bot',
+        instruction: 'Install the bot to your server with these permissions.',
+        values: [
+          {
+            label: 'Install permissions',
+            kind: 'events',
+            value: ['View Channels', 'Read Message History'],
+          },
+        ],
+      },
+      {
+        title: 'Paste the bot token and server ID',
+        instruction:
+          'Turn on Developer Mode in Discord, then copy the server ID. Datum stores the bot token encrypted.',
+        values: [],
+        inputs: ['token', 'guildId'],
+      },
+    ],
+  },
   inputs: [
     {
       name: 'enabled',

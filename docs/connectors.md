@@ -11,6 +11,50 @@ under `packages/connectors/*`. Each declares a setup descriptor — inputs, huma
 steps as `{human_url, what_to_say}`, and a verification call — which is what
 `ocmgr connection setup <kind>` prints. See ADR 0005.
 
+For an OAuth app the customer creates, add `setup.ownApp` (see Google Sheets and
+HubSpot for examples). Each numbered step owns its `title`,
+`instruction`, labelled `values`, optional `warning` and console `link`.
+Value `kind` is `url`, `scope`, `scopes`, `events`, `choice`, `text`, `empty`
+or `after_connect`. URL/scope/event values default to copyable. Arrays render
+as chips; strings with URL/scope kinds render as monospace copy boxes. `empty`
+shows “Leave empty”; `after_connect` shows a disabled box and its `note`. Neither
+needs a `value`. `group` labels scope rows such as “Required” and “For destinations”.
+Explicit `copy: true` and `mono: true` support multiline manifests. Legacy
+untyped values are still accepted.
+`inputs` names fields in `setup.inputs` to place in that step. OAuth's
+`clientId` and `clientSecret` are supplied by `renderSetup`.
+
+Use `<REDIRECT_URI>` (legacy `<CALLBACK_URL>` also works) rather than spelling
+a callback: `renderSetup` calls `connectorCallbackPath`, preserving `%3A` and Zoom's plain colon. `<PUBLIC_URL>`
+(and legacy `<ocmgr>`) uses the instance's public URL; `<SCOPES>` uses
+`setup.auth.scopes`; `<OPTIONAL_SCOPES>` uses `extraAuthorizeParams.optional_scope`.
+An `afterConnect` step explains when a connection-specific value becomes
+available. Never put credentials or a guessed secret-bearing URL in a descriptor.
+
+`renderSetup` derives `humanSteps` from the guide for older clients. When an
+instance app is available, `instanceApp: true` identifies the primary path;
+the facts and every derived step remain in `humanSteps`, including copyable values.
+`ownApp` always carries the cell's callback, never an OAuth relay URL.
+Set `ownApp.customerApp` only when the connector supports a customer app while
+an instance app is configured; only then is the disclosure shown and the OAuth
+client pair retained as optional inputs. `mode: token` uses the same numbered
+layout for Calendly's personal-token path; `connectLabel` can name its save action.
+`ownApp.instance` optionally supplies the shared permission summary, note and disclosure explanation.
+
+After building, inspect both forms without a database:
+
+```sh
+OCMGR_PUBLIC_URL=https://datum.example node packages/cli/dist/bin.js connection setup piece:google-sheets
+OCMGR_PUBLIC_URL=https://datum.example node packages/cli/dist/bin.js connection setup piece:hubspot --json
+```
+
+Check that callbacks use that host, that every named step input exists in the
+rendered `inputs`, and that neither output contains unresolved placeholders.
+The same descriptor is returned by `describe_connector` and
+`GET /v1/connectors/{kind}`. Regenerate API artifacts with
+`pnpm --filter @ocmgr/web gen:api` and the reference with
+`pnpm exec tsx scripts/generate-docs-reference.ts` after changing schemas.
+
 **A new connector's credentials are vault-only.** A setup input may name an
 `env:` fallback, and a handful do — `github`, `slack`, `discourse`, `dev`,
 `discord`, `meetup`, `stackoverflow`, `vanilla`, `gradual` — but that list is

@@ -19,6 +19,60 @@ export * from './client.js';
 export * from './config.js';
 export * from './webhook.js';
 export const bettermodeSetup: ConnectorSetup = {
+  ownApp: {
+    vendor: 'Bettermode',
+    connectLabel: 'Save and verify app',
+    steps: [
+      {
+        title: 'Create and install your app',
+        instruction:
+          'Create, publish and install the app on your network. Select its US or EU region.',
+        values: [],
+        link: {
+          url: 'https://developers.bettermode.com/docs/guide/graphql/authentication/app/',
+          label: 'Open Bettermode app guide',
+        },
+      },
+      {
+        title: 'Save the app credentials',
+        instruction:
+          'Copy the app credentials, network ID and signing secret. Datum keeps secrets encrypted.',
+        values: [],
+        inputs: ['networkId', 'region', 'clientId', 'clientSecret', 'signingSecret'],
+      },
+      {
+        title: 'Add the webhook',
+        instruction:
+          'Prepare the webhook URL in Datum after saving. Register these eight subscriptions. The portal also sends a signed TEST challenge, which Datum answers automatically. Validate private spaces and inactive members before production use.',
+        values: [
+          {
+            label: 'Webhook URL',
+            kind: 'after_connect',
+            note: 'Shown after saving. Choose Webhook URL in Datum to get the exact connection URL.',
+          },
+          {
+            label: 'Subscriptions',
+            kind: 'events',
+            value: [
+              'member.created',
+              'member.verified',
+              'member.updated',
+              'post.published',
+              'reaction.added',
+              'reaction.removed',
+              'space_membership.created',
+              'space_membership.deleted',
+            ],
+          },
+        ],
+        afterConnect: true,
+        link: {
+          url: 'https://developers.bettermode.com/docs/guide/webhooks/getting-started/',
+          label: 'Open Bettermode webhook guide',
+        },
+      },
+    ],
+  },
   auth: { kind: 'secret' },
   inputs: [
     { name: 'networkId', label: 'Bettermode network ID', kind: 'string', required: true },

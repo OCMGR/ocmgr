@@ -43,6 +43,66 @@
       "humanSteps": [],
       "verify": {
         "description": "Run the pinned piece in isolation and make one read request without importing data."
+      },
+      "ownApp": {
+        "vendor": "Reddit",
+        "steps": [
+          {
+            "title": "Request API access",
+            "instruction": "Reddit\u2019s Responsible Builder Policy ended self-service API keys in November 2025. Request approval before creating a new OAuth app.",
+            "values": [],
+            "warning": "Reddit reviews each request, usually within about seven days. Apps created before November 2025 still work.",
+            "link": {
+              "label": "Request Reddit API access",
+              "url": "https://support.reddithelp.com/hc/en-us/requests/new?ticket_form_id=14868593862164"
+            }
+          },
+          {
+            "title": "Create a web app",
+            "instruction": "Register an app and use this redirect URI exactly.",
+            "values": [
+              {
+                "label": "App type",
+                "kind": "choice",
+                "value": "web app"
+              },
+              {
+                "label": "Redirect URI",
+                "kind": "url",
+                "value": "<REDIRECT_URI>"
+              }
+            ],
+            "link": {
+              "url": "https://www.reddit.com/prefs/apps",
+              "label": "Open Reddit apps"
+            }
+          },
+          {
+            "title": "Request read access",
+            "instruction": "Datum sends duration=permanent when authorizing so it can refresh access.",
+            "values": [
+              {
+                "label": "Scopes",
+                "kind": "scopes",
+                "value": "<SCOPES>"
+              },
+              {
+                "label": "Duration",
+                "kind": "choice",
+                "value": "permanent"
+              }
+            ]
+          },
+          {
+            "title": "Paste the app keys and connect",
+            "instruction": "Copy the keys from Reddit. Datum keeps them encrypted.",
+            "values": [],
+            "inputs": [
+              "clientId",
+              "clientSecret"
+            ]
+          }
+        ]
       }
     },
     "props": {

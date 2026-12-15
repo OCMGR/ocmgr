@@ -70,18 +70,123 @@
           "description": "Generated securely when the connection is created. Override only for an existing webhook setup."
         }
       ],
-      "humanSteps": [
-        {
-          "human_url": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/app-configuration",
-          "what_to_say": "Create a HubSpot developer project with an OAuth app and install it in your test account. Set the redirect URL shown here and request crm.objects.contacts.read and crm.objects.companies.read. Use the developer-platform CLI when the account does not offer legacy app creation. Copy the app client ID and secret, then connect."
-        },
-        {
-          "human_url": "https://developers.hubspot.com/docs/api/webhooks",
-          "what_to_say": "After authorization, prepare the webhook URL in Datum and register it in your HubSpot app. Subscribe to contact.creation, contact.propertyChange, contact.associationChange, company.creation and company.propertyChange; name the mapped properties for property-change subscriptions. Datum generates the URL secret and also reconciles contacts and companies periodically. Configure optional write scopes only when setting up a HubSpot destination; see https://ocmgr.com/docs/sources/hubspot."
-        }
-      ],
+      "humanSteps": [],
       "verify": {
         "description": "Check access to contacts and companies without importing data."
+      },
+      "ownApp": {
+        "vendor": "HubSpot",
+        "steps": [
+          {
+            "title": "Create a project app with the HubSpot CLI",
+            "instruction": "Use Node 20 or later. Authenticate with a personal access key. Choose private for one HubSpot account, or replace private with marketplace to install in more than one account.",
+            "values": [
+              {
+                "label": "Install",
+                "value": "npm install -g @hubspot/cli",
+                "copy": true,
+                "mono": true
+              },
+              {
+                "label": "Authenticate",
+                "value": "hs account auth",
+                "copy": true,
+                "mono": true
+              },
+              {
+                "label": "Create project",
+                "value": "hs project create --project-base=app --auth=oauth --distribution=private",
+                "copy": true,
+                "mono": true
+              }
+            ],
+            "link": {
+              "label": "HubSpot CLI project commands",
+              "url": "https://developers.hubspot.com/docs/developer-tooling/local-development/hubspot-cli/project-commands"
+            }
+          },
+          {
+            "title": "Set the auth block in src/app/app-hsmeta.json",
+            "instruction": "Merge this auth block under config in src/app/app-hsmeta.json. Keep the redirect URL exactly as shown, with %3A.",
+            "values": [
+              {
+                "label": "Auth configuration",
+                "value": "<HUBSPOT_AUTH_JSON>",
+                "copy": true,
+                "mono": true,
+                "note": "Destination scopes belong in optionalScopes because Datum sends optional_scope when it authorises. Authorise for sinks in the connection\u2019s Settings after connecting."
+              },
+              {
+                "label": "distribution",
+                "kind": "choice",
+                "value": "private",
+                "note": "Set config.distribution to private for a single portal, or marketplace for more than one HubSpot account."
+              }
+            ],
+            "link": {
+              "label": "HubSpot app configuration",
+              "url": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/app-configuration"
+            }
+          },
+          {
+            "title": "Upload, then copy the keys",
+            "instruction": "Run hs project upload. In HubSpot, go to Development > Projects > your project > the app (under Project Components) > Auth tab > Client credentials. Copy the Client ID and Client secret into Datum, then connect. Datum keeps them encrypted.",
+            "values": [
+              {
+                "label": "Upload",
+                "value": "hs project upload",
+                "copy": true,
+                "mono": true
+              }
+            ],
+            "inputs": [
+              "clientId",
+              "clientSecret"
+            ]
+          },
+          {
+            "title": "Add the webhook for live updates",
+            "instruction": "After connecting, use Webhook URL in Datum (prepare_connection_webhook) to get the target URL. Add src/app/webhooks/webhooks-hsmeta.json with the JSON below, replace its targetUrl with that URL, then run hs project upload again. Without webhooks, Datum still reads changes on a schedule.",
+            "values": [
+              {
+                "label": "Target URL",
+                "kind": "after_connect",
+                "note": "Shown after you connect. It carries a secret, so Datum makes it for you."
+              },
+              {
+                "label": "Webhook configuration",
+                "value": "{\n  \"uid\": \"webhooks\",\n  \"type\": \"webhooks\",\n  \"config\": {\n    \"settings\": {\n      \"targetUrl\": \"<the URL shown after you connect>\",\n      \"maxConcurrentRequests\": 10\n    },\n    \"subscriptions\": {\n      \"legacyCrmObjects\": [\n        {\n          \"subscriptionType\": \"contact.creation\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"email\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"firstname\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"lastname\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"company\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"jobtitle\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"city\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"state\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"country\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"hs_linkedin_url\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"hs_role\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"hs_seniority\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.propertyChange\",\n          \"propertyName\": \"hs_sub_role\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"contact.associationChange\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.creation\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.propertyChange\",\n          \"propertyName\": \"name\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.propertyChange\",\n          \"propertyName\": \"domain\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.propertyChange\",\n          \"propertyName\": \"industry\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.propertyChange\",\n          \"propertyName\": \"numberofemployees\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.propertyChange\",\n          \"propertyName\": \"city\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.propertyChange\",\n          \"propertyName\": \"state\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.propertyChange\",\n          \"propertyName\": \"country\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.propertyChange\",\n          \"propertyName\": \"linkedin_company_page\",\n          \"active\": true\n        },\n        {\n          \"subscriptionType\": \"company.propertyChange\",\n          \"propertyName\": \"website\",\n          \"active\": true\n        }\n      ]\n    }\n  }\n}",
+                "copy": true,
+                "mono": true,
+                "note": "The classic contact.* and company.* subscription types go under legacyCrmObjects. HubSpot documents the new-format object.* alternative under crmObjects. The propertyChange entries use Datum\u2019s default contact and company property names; adjust them if you configure hubspotProperties mappings."
+              },
+              {
+                "label": "Upload",
+                "value": "hs project upload",
+                "copy": true,
+                "mono": true
+              }
+            ],
+            "afterConnect": true,
+            "optional": true,
+            "link": {
+              "label": "HubSpot project webhooks",
+              "url": "https://developers.hubspot.com/docs/apps/developer-platform/add-features/configure-webhooks"
+            }
+          }
+        ],
+        "customerApp": true,
+        "instance": {
+          "description": "Read contacts and companies from your HubSpot account.",
+          "values": [
+            {
+              "label": "Permission",
+              "kind": "text",
+              "value": "Read contacts and companies. Destination authorization adds the reviewed write scopes."
+            }
+          ],
+          "note": "No app registration needed."
+        }
       }
     },
     "backfill": [

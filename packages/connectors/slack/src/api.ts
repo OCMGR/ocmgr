@@ -75,7 +75,12 @@ import {
 } from './api-parse.js';
 import { CHAT_WRITE_SCOPE, IM_WRITE_SCOPE } from './chat.js';
 import { slackAppCredentials } from './instance-app.js';
-import { SLACK_BOT_SCOPES, SLACK_MANIFEST_HASH } from './manifest.js';
+import {
+  SLACK_BASE_MANIFEST,
+  SLACK_BOT_EVENTS,
+  SLACK_BOT_SCOPES,
+  SLACK_MANIFEST_HASH,
+} from './manifest.js';
 import {
   botAndPersonIds,
   deactivationActivity,
@@ -157,6 +162,98 @@ export interface SlackApiConnectorOptions {
 }
 
 export const apiSetup: ConnectorSetup = {
+  ownApp: {
+    vendor: 'Slack',
+    customerApp: true,
+    instance: {
+      description: 'Connect Datum to your Slack workspace.',
+      values: [
+        {
+          label: 'Permission',
+          kind: 'text',
+          value:
+            'Read members, profiles and public activity; post only when you configure routing.',
+        },
+      ],
+      note: 'No app registration needed.',
+    },
+    steps: [
+      {
+        title: 'Create an app from the manifest',
+        instruction:
+          'Create a new app from a manifest, choose your workspace and paste this JSON manifest. Alternatively, enter an App configuration token below and Datum creates the app for you.',
+        values: [
+          {
+            label: 'Manifest',
+            kind: 'text',
+            value: JSON.stringify(
+              {
+                ...SLACK_BASE_MANIFEST,
+                oauth_config: {
+                  ...SLACK_BASE_MANIFEST.oauth_config,
+                  redirect_urls: ['<REDIRECT_URI>'],
+                },
+              },
+              null,
+              2,
+            ),
+            copy: true,
+            mono: true,
+          },
+        ],
+        link: {
+          url: 'https://api.slack.com/apps',
+          label: 'Open Slack apps',
+        },
+      },
+      {
+        title: 'Check OAuth settings',
+        instruction: 'Keep these bot scopes and turn token rotation off.',
+        values: [
+          {
+            label: 'Redirect URI',
+            kind: 'url',
+            value: '<REDIRECT_URI>',
+          },
+          {
+            label: 'Scopes',
+            kind: 'scopes',
+            value: '<SCOPES>',
+          },
+          {
+            label: 'Token rotation',
+            kind: 'choice',
+            value: 'Off',
+          },
+        ],
+      },
+      {
+        title: 'Paste the app keys and connect',
+        instruction: 'Copy the keys from Slack. Datum keeps them encrypted.',
+        values: [],
+        inputs: ['clientId', 'clientSecret', 'token', 'configToken'],
+      },
+      {
+        title: 'Enable live events',
+        instruction:
+          'After saving, prepare the connection webhook URL and store the app signing secret. Register the request URL and bot events in the app. A pasted bot token can also be used for backfill only.',
+        values: [
+          {
+            label: 'Events request URL',
+            kind: 'after_connect',
+            note: 'Shown after saving. Choose Webhook URL in Datum to get the exact request URL.',
+          },
+          {
+            label: 'Bot events',
+            kind: 'events',
+            value: SLACK_BOT_EVENTS,
+          },
+        ],
+        afterConnect: true,
+        optional: true,
+      },
+    ],
+  },
   auth: {
     kind: 'oauth2',
     authorizeUrl: 'https://slack.com/oauth/v2/authorize',

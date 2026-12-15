@@ -20324,6 +20324,78 @@ export interface operations {
               human_url: string;
               what_to_say: string;
             }[];
+            ownApp?: {
+              vendor: string;
+              customerApp?: boolean;
+              /** @enum {string} */
+              mode?: 'app' | 'token';
+              connectLabel?: string;
+              inputs?: {
+                name: string;
+                label: string;
+                /** @enum {string} */
+                kind: 'string' | 'secret' | 'path' | 'url' | 'boolean' | 'json';
+                /** @default true */
+                required: boolean;
+                description?: string;
+                options?: string[];
+                env?: string;
+              }[];
+              steps: {
+                title: string;
+                instruction: string;
+                values: {
+                  label: string;
+                  value?: string | string[];
+                  /** @enum {string} */
+                  kind?:
+                    | 'url'
+                    | 'scope'
+                    | 'scopes'
+                    | 'choice'
+                    | 'text'
+                    | 'empty'
+                    | 'after_connect'
+                    | 'events';
+                  group?: string;
+                  copy?: boolean;
+                  mono?: boolean;
+                  note?: string;
+                }[];
+                warning?: string;
+                link?: {
+                  label: string;
+                  url: string;
+                };
+                inputs?: string[];
+                afterConnect?: boolean;
+                optional?: boolean;
+              }[];
+              instance?: {
+                description: string;
+                values: {
+                  label: string;
+                  value?: string | string[];
+                  /** @enum {string} */
+                  kind?:
+                    | 'url'
+                    | 'scope'
+                    | 'scopes'
+                    | 'choice'
+                    | 'text'
+                    | 'empty'
+                    | 'after_connect'
+                    | 'events';
+                  group?: string;
+                  copy?: boolean;
+                  mono?: boolean;
+                  note?: string;
+                }[];
+                note: string;
+                disclosure?: string;
+              };
+            };
+            instanceApp?: boolean;
             verify: {
               description: string;
             };

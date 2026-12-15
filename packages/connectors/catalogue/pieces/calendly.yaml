@@ -60,9 +60,7 @@ docs: https://ocmgr.com/docs/sources/pieces
 id: calendly
 title: Calendly bookings and cancellations
 description: >-
-  Invitees who book or cancel a Calendly event, as event_registered and
-  event_registration_cancelled activity joined to one community event per
-  scheduled event.
+  Invitees who book or cancel a Calendly event, as event_registered and event_registration_cancelled activity joined to one community event per scheduled event.
 piece:
   name: '@activepieces/piece-calendly'
   version: 0.6.0
@@ -73,29 +71,32 @@ piece:
   # Signed bookings identify hosts, but an organisation-wide envelope carries
   # no organisation URI. Its subscription stays on the organisation first pinned.
   identity_scope:
-    keys: [organization]
-    pinnable: [organization]
+    keys: [ organization ]
+    pinnable: [ organization ]
   licence_override:
     licence: MIT
     reason: >-
-      Published bundles omit the licence field. Reviewed upstream Activepieces
-      LICENSE: packages/pieces are MIT; enterprise exclusions cover only
-      packages/ee and server/api/src/app/ee.
-      https://github.com/activepieces/activepieces/blob/main/LICENSE
+      Published bundles omit the licence field. Reviewed upstream Activepieces LICENSE: packages/pieces are MIT; enterprise exclusions cover only packages/ee and server/api/src/app/ee. https://github.com/activepieces/activepieces/blob/main/LICENSE
   auth_type: SECRET_TEXT
   auth_props:
     secret_text:
-      credential: [apiKey, access_token]
+      credential: [ apiKey, access_token ]
   setup:
     auth:
       kind: oauth2
       authorizeUrl: https://auth.calendly.com/oauth/authorize
       tokenUrl: https://auth.calendly.com/oauth/token
-      scopes: [users:read, scheduled_events:read, webhooks:read, webhooks:write, organizations:read]
+      scopes:
+        - users:read
+        - scheduled_events:read
+        - webhooks:read
+        - webhooks:write
+        - organizations:read
       pkce: S256
       tokenAuth: basic-client-id
       refresh: standard
-      tokenInputs: [apiKey]
+      tokenInputs:
+        - apiKey
     inputs:
       - name: apiKey
         kind: secret
@@ -115,7 +116,9 @@ piece:
         kind: string
         required: false
         label: Webhook scope
-        options: [user, organization]
+        options:
+          - user
+          - organization
         description: Defaults to your user. Organisation-wide delivery requires additional access.
       - name: secret
         kind: secret
@@ -129,24 +132,45 @@ piece:
         description: Generated separately from the URL secret. Override only for an existing webhook setup.
     humanSteps:
       - human_url: https://calendly.com/integrations/api_webhooks
-        what_to_say: >-
-          Create a personal access token. If Calendly asks for scopes, grant
-          only users:read, scheduled_events:read, webhooks:read and
-          webhooks:write (add organizations:read for the organization scope).
-          Datum finds your user and organisation from the token. Datum generates
-          and stores the webhook secrets, then subscribes the webhook
-          itself, signed with the key.
+        what_to_say: Create a personal access token. If Calendly asks for scopes, grant only users:read, scheduled_events:read, webhooks:read and webhooks:write (add organizations:read for the organization scope). Datum finds your user and organisation from the token. Datum generates and stores the webhook secrets, then subscribes the webhook itself, signed with the key.
     verify:
-      description: >-
-        Check the token and read one
-        page of your scheduled events without importing data.
+      description: Check the token and read one page of your scheduled events without importing data.
+    ownApp:
+      vendor: Calendly
+      mode: token
+      connectLabel: Save and verify token
+      instance:
+        description: Read bookings from your Calendly account.
+        values:
+          - label: Permission
+            kind: text
+            value: Read users, scheduled events and organizations, and manage webhooks.
+          - label: Creates
+            kind: text
+            value: A signed webhook subscription
+        note: No app registration needed.
+      steps:
+        - title: Create a personal access token
+          instruction: Create a token. If Calendly asks for scopes, grant these; organizations:read is needed for organization scope. Datum finds your user and organization and subscribes the webhook.
+          values:
+            - label: Scopes
+              kind: scopes
+              value: <SCOPES>
+          link:
+            url: https://calendly.com/integrations/api_webhooks
+            label: Open Calendly integrations
+        - title: Paste your personal access token
+          instruction: Datum stores your token encrypted, then checks access without importing bookings.
+          values: []
+          inputs:
+            - apiKey
   props:
     user:
       pattern: '^https://api\.calendly\.com/users/[A-Za-z0-9-]{1,64}$'
     organization:
       pattern: '^https://api\.calendly\.com/organizations/[A-Za-z0-9-]{1,64}$'
     scope:
-      values: [user, organization]
+      values: [ user, organization ]
       default: user
   events:
     # A webhook delivery: the event is inside the invitee's payload.
@@ -281,7 +305,7 @@ piece:
           body:
             data:
               url: '{ocmgr_webhook_url}'
-              events: [invitee.created, invitee.canceled]
+              events: [ invitee.created, invitee.canceled ]
               organization: '{organization}'
               user: '{user}'
               scope: '{scope}'
@@ -352,10 +376,10 @@ streams:
     records: ''
     kind: activity
     external_id:
-      from: [invitee]
+      from: [ invitee ]
       fallback: drop
-    actor_from: [invitee]
-    activity_key: [event]
+    actor_from: [ invitee ]
+    activity_key: [ event ]
     activity_type: type
     occurred_at: time
     activity_attribution:
@@ -366,71 +390,71 @@ streams:
       utm_term_from: utm_term
     columns:
       invitee:
-        aliases: [uri]
+        aliases: [ uri ]
         pointer: /payload/uri
         transform: last_segment
         skip: true
       event:
-        aliases: [scheduled_event]
+        aliases: [ scheduled_event ]
         pointer: /payload/scheduled_event/uri
         transform: last_segment
         skip: true
       type:
-        aliases: [event]
+        aliases: [ event ]
         pointer: /event
         skip: true
         map:
           invitee.created: event_registered
           invitee.canceled: event_registration_cancelled
       email:
-        aliases: [email]
+        aliases: [ email ]
         pointer: /payload/email
         field: email
         transform: email
         note: Unverified; a booking form is not proof of ownership.
       name:
-        aliases: [name]
+        aliases: [ name ]
         pointer: /payload/name
         field: name
         transform: text
       time:
-        aliases: [created_at]
+        aliases: [ created_at ]
         pointer: /created_at
         skip: true
         transform: datetime
       title:
-        aliases: [event_name]
+        aliases: [ event_name ]
         pointer: /payload/scheduled_event/name
         custom_key: title
       thread:
-        aliases: [thread]
+        aliases: [ thread ]
         pointer: /payload/scheduled_event/uri
         transform: last_segment
         prefix: 'calendly:event:'
         custom_key: thread_ref
       event_id:
-        aliases: [event_id]
+        aliases: [ event_id ]
         pointer: /payload/scheduled_event/uri
         transform: last_segment
         custom_key: event_id
       utm_source:
-        aliases: [utm_source]
+        aliases: [ utm_source ]
         pointer: /payload/tracking/utm_source
         skip: true
       utm_medium:
-        aliases: [utm_medium]
+        aliases: [ utm_medium ]
         pointer: /payload/tracking/utm_medium
         skip: true
       utm_campaign:
-        aliases: [utm_campaign]
+        aliases: [ utm_campaign ]
         pointer: /payload/tracking/utm_campaign
         skip: true
       utm_content:
-        aliases: [utm_content]
+        aliases: [ utm_content ]
         pointer: /payload/tracking/utm_content
         skip: true
       utm_term:
-        aliases: [utm_term]
+        aliases: [ utm_term ]
         pointer: /payload/tracking/utm_term
         skip: true
     unknown_columns: ignore
@@ -439,10 +463,10 @@ streams:
     records: ''
     kind: activity
     external_id:
-      from: [invitee]
+      from: [ invitee ]
       fallback: drop
-    actor_from: [invitee]
-    activity_key: [event]
+    actor_from: [ invitee ]
+    activity_key: [ event ]
     activity_type_default: event_registered
     occurred_at: time
     activity_attribution:
@@ -453,61 +477,61 @@ streams:
       utm_term_from: utm_term
     columns:
       invitee:
-        aliases: [uri]
+        aliases: [ uri ]
         pointer: /uri
         transform: last_segment
         skip: true
       event:
-        aliases: [scheduled_event]
+        aliases: [ scheduled_event ]
         pointer: /ocmgr_parent/id
         skip: true
       email:
-        aliases: [email]
+        aliases: [ email ]
         pointer: /email
         field: email
         transform: email
         note: Unverified.
       name:
-        aliases: [name]
+        aliases: [ name ]
         pointer: /name
         field: name
         transform: text
       time:
-        aliases: [created_at]
+        aliases: [ created_at ]
         pointer: /created_at
         skip: true
         transform: datetime
       title:
-        aliases: [event_name]
+        aliases: [ event_name ]
         pointer: /ocmgr_parent/title
         custom_key: title
       thread:
-        aliases: [thread]
+        aliases: [ thread ]
         pointer: /ocmgr_parent/id
         prefix: 'calendly:event:'
         custom_key: thread_ref
       event_id:
-        aliases: [event_id]
+        aliases: [ event_id ]
         pointer: /ocmgr_parent/id
         custom_key: event_id
       utm_source:
-        aliases: [utm_source]
+        aliases: [ utm_source ]
         pointer: /tracking/utm_source
         skip: true
       utm_medium:
-        aliases: [utm_medium]
+        aliases: [ utm_medium ]
         pointer: /tracking/utm_medium
         skip: true
       utm_campaign:
-        aliases: [utm_campaign]
+        aliases: [ utm_campaign ]
         pointer: /tracking/utm_campaign
         skip: true
       utm_content:
-        aliases: [utm_content]
+        aliases: [ utm_content ]
         pointer: /tracking/utm_content
         skip: true
       utm_term:
-        aliases: [utm_term]
+        aliases: [ utm_term ]
         pointer: /tracking/utm_term
         skip: true
     unknown_columns: ignore
@@ -519,48 +543,48 @@ streams:
       - pointer: /status
         equals: active
     external_id:
-      from: [invitee]
+      from: [ invitee ]
       fallback: drop
-    actor_from: [invitee]
-    activity_key: [event]
+    actor_from: [ invitee ]
+    activity_key: [ event ]
     activity_type_default: event_registration_cancelled
     occurred_at: time
     columns:
       invitee:
-        aliases: [uri]
+        aliases: [ uri ]
         pointer: /uri
         transform: last_segment
         skip: true
       event:
-        aliases: [scheduled_event]
+        aliases: [ scheduled_event ]
         pointer: /ocmgr_parent/id
         skip: true
       email:
-        aliases: [email]
+        aliases: [ email ]
         pointer: /email
         field: email
         transform: email
       name:
-        aliases: [name]
+        aliases: [ name ]
         pointer: /name
         field: name
         transform: text
       time:
-        aliases: [cancelled_at]
+        aliases: [ cancelled_at ]
         pointer: /cancellation/created_at
         skip: true
         transform: datetime
       title:
-        aliases: [event_name]
+        aliases: [ event_name ]
         pointer: /ocmgr_parent/title
         custom_key: title
       thread:
-        aliases: [thread]
+        aliases: [ thread ]
         pointer: /ocmgr_parent/id
         prefix: 'calendly:event:'
         custom_key: thread_ref
       event_id:
-        aliases: [event_id]
+        aliases: [ event_id ]
         pointer: /ocmgr_parent/id
         custom_key: event_id
     unknown_columns: ignore
