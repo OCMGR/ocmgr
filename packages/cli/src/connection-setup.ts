@@ -7,6 +7,7 @@ export function connectionSetupText(setup: ConnectorSetup): string {
   const { ownApp, humanSteps, ...details } = setup;
   const lines = setup.instanceApp
     ? [
+        ...(humanSteps[0] ? [humanSteps[0].what_to_say, humanSteps[0].human_url, ''] : []),
         ownApp.instance?.description ?? 'Approve the Datum app, then verify the connection.',
         ...(ownApp.instance?.values.map(
           (row) =>

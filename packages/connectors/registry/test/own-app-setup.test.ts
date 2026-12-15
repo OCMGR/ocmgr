@@ -42,6 +42,15 @@ it('keeps the cell callback in the own-app disclosure when the Google instance a
   vi.stubEnv('OCMGR_GOOGLE_SHEETS_APP_CLIENT_SECRET', 'fixture-secret');
   const result = describeConnector('piece:google-sheets', 'https://cell.test');
   expect(result?.instanceApp).toBe(true);
+  expect(result?.inputs.some((input) => ['clientId', 'clientSecret'].includes(input.name))).toBe(
+    false,
+  );
+  expect(result?.ownApp?.inputs?.map((input) => [input.name, input.required])).toEqual([
+    ['clientId', true],
+    ['clientSecret', true],
+  ]);
+  expect(result?.humanSteps[0]?.what_to_say).toContain('Press Connect and approve Datum in Google');
+  expect(result?.humanSteps[0]?.human_url).toBe('https://ocmgr.com/docs/sinks/crm-and-warehouse');
   expect(result?.ownApp?.instance?.values.some((row) => row.label === 'Permission')).toBe(true);
   expect(JSON.stringify(result)).not.toContain('login.ocmgr.com');
   expect(result?.ownApp?.steps[2]?.values[1]?.value).toBe(
@@ -172,7 +181,9 @@ it.each(guidedKinds)(
       expect(scopes).toEqual(connector.setup.auth.scopes);
     }
     for (const name of guide?.steps.flatMap((step) => step.inputs ?? []) ?? [])
-      expect(result?.inputs.some((input) => input.name === name)).toBe(true);
+      expect(
+        [...(result?.inputs ?? []), ...(guide?.inputs ?? [])].some((input) => input.name === name),
+      ).toBe(true);
     const prose = result?.humanSteps.map((step) => step.what_to_say).join(' ');
     for (const row of values.filter((row) => row.copy))
       for (const value of Array.isArray(row.value) ? row.value : [row.value])
@@ -218,6 +229,16 @@ it.each([
   const result = describeConnector(kind, 'https://cell.test');
   expect(result?.instanceApp).toBe(true);
   expect(result?.ownApp?.customerApp).toBe(true);
+  expect(result?.humanSteps[0]?.human_url).toBe(`https://cell.test/connect/${kind}/callback`);
+  expect(result?.humanSteps[0]?.what_to_say).not.toMatch(/^Or use your own|^1\./);
+  expect(result?.humanSteps[2]?.what_to_say).toMatch(/^Or use your own/);
+  if (kind === 'discord') {
+    expect(result?.inputs.some((input) => ['guildId', 'token'].includes(input.name))).toBe(false);
+    expect(result?.ownApp?.inputs?.map((input) => [input.name, input.required])).toEqual([
+      ['guildId', true],
+      ['token', true],
+    ]);
+  }
   expect(result?.ownApp?.instance?.values.some((row) => row.label === 'Permission')).toBe(true);
   expect(JSON.stringify(result)).not.toContain('fixture-pem');
 });
@@ -308,4 +329,13 @@ it('keeps Bettermode’s eight subscriptions separate from its TEST challenge', 
     'space_membership.deleted',
   ]);
   expect(step?.instruction).toContain('signed TEST challenge');
+});
+
+it('keeps GitHub manifest documentation as the first step without an instance app', () => {
+  vi.stubEnv('OCMGR_GITHUB_APP_ID', '');
+  const result = describeConnector('github', 'https://cell.test');
+  expect(result?.instanceApp).toBe(false);
+  expect(result?.humanSteps[0]?.human_url).toBe(
+    'https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest',
+  );
 });

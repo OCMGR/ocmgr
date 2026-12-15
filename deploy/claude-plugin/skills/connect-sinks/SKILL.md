@@ -644,8 +644,10 @@ For HubSpot project apps, copy the returned auth JSON under config in
 `hs project upload`. The webhook JSON is a template: replace its target URL only
 after `prepare_connection_webhook` returns the connection’s secret URL.
 
-When `instanceApp` is true, lead with `ownApp.instance` permission and creation
-facts and the Datum connect action. Offer the own-app path only when
+When `instanceApp` is true, relay `humanSteps[0]` as the Datum consent action,
+then the `ownApp.instance` permission and creation facts. Top-level `inputs`
+keep the instance path’s requirements; resolve the disclosure’s step input names
+against `ownApp.inputs` for the customer app’s field definitions. Offer the own-app path only when
 `ownApp.customerApp` is true, saving `app: 'customer'` for that choice. A guide
 with `mode: 'token'` asks for a personal access token, not an OAuth app.
 `humanSteps` remains the complete prose fallback, including all copyable values.

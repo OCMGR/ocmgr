@@ -1015,8 +1015,10 @@ after `prepare_connection_webhook` returns the connection’s secret URL.
 For a new Reddit OAuth app, relay the API-access approval step and its warning
 before app registration.
 
-When `instanceApp` is true, lead with `ownApp.instance` permission and creation
-facts and the Datum connect action. Offer the own-app path only when
+When `instanceApp` is true, relay `humanSteps[0]` as the Datum consent action,
+then the `ownApp.instance` permission and creation facts. Top-level `inputs`
+keep the instance path’s requirements; resolve the disclosure’s step input names
+against `ownApp.inputs` for the customer app’s field definitions. Offer the own-app path only when
 `ownApp.customerApp` is true, saving `app: 'customer'` for that choice. A guide
 with `mode: 'token'` asks for a personal access token, not an OAuth app.
 `humanSteps` remains the complete prose fallback, including all copyable values.

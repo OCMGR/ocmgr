@@ -20330,6 +20330,17 @@ export interface operations {
               /** @enum {string} */
               mode?: 'app' | 'token';
               connectLabel?: string;
+              inputs?: {
+                name: string;
+                label: string;
+                /** @enum {string} */
+                kind: 'string' | 'secret' | 'path' | 'url' | 'boolean' | 'json';
+                /** @default true */
+                required: boolean;
+                description?: string;
+                options?: string[];
+                env?: string;
+              }[];
               steps: {
                 title: string;
                 instruction: string;

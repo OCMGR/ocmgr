@@ -62,3 +62,52 @@ it.each(['google-sheets', 'hubspot', 'reddit'])(
     ).toMatchSnapshot();
   },
 );
+
+it('prints instance consent before facts and customer steps', async () => {
+  const { renderSetup, ConnectorSetup } = await import('@ocmgr/core');
+  const setup = renderSetup(
+    ConnectorSetup.parse({
+      auth: {
+        kind: 'oauth2',
+        authorizeUrl: 'https://example.test',
+        tokenUrl: 'https://example.test',
+        scopes: ['read'],
+        pkce: 'S256',
+        tokenAuth: 'body',
+        refresh: 'standard',
+      },
+      inputs: [],
+      humanSteps: [],
+      verify: { description: 'Verify' },
+      ownApp: {
+        vendor: 'Typeform',
+        customerApp: true,
+        instance: {
+          description: 'Read responses.',
+          values: [{ label: 'Permission', value: 'read' }],
+          note: 'No app needed.',
+        },
+        steps: [
+          {
+            title: 'Create your app',
+            instruction: 'Register it.',
+            values: [{ label: 'Redirect', kind: 'url', value: '<REDIRECT_URI>' }],
+            inputs: ['clientId', 'clientSecret'],
+          },
+        ],
+      },
+    }),
+    'https://cell.test',
+    'piece:typeform',
+    { instanceApp: true },
+  );
+  const text = connectionSetupText(setup);
+  expect(text.indexOf('Press Connect and approve Datum')).toBeGreaterThanOrEqual(0);
+  expect(text.indexOf('Press Connect and approve Datum')).toBeLessThan(
+    text.indexOf('Permission: read'),
+  );
+  expect(text.indexOf('Permission: read')).toBeLessThan(text.indexOf('Use your own Typeform app:'));
+  expect(text).toContain('Inputs: clientId, clientSecret');
+  expect(setup.inputs).toEqual([]);
+  expect(setup.ownApp?.inputs?.map((input) => input.name)).toEqual(['clientId', 'clientSecret']);
+});

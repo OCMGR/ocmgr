@@ -41145,6 +41145,56 @@
                           "type": "string",
                           "minLength": 1
                         },
+                        "inputs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "label": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "string",
+                                  "secret",
+                                  "path",
+                                  "url",
+                                  "boolean",
+                                  "json"
+                                ]
+                              },
+                              "required": {
+                                "type": "boolean",
+                                "default": true
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "options": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "minItems": 2
+                              },
+                              "env": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "label",
+                              "kind"
+                            ]
+                          }
+                        },
                         "steps": {
                           "type": "array",
                           "items": {

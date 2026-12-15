@@ -81,22 +81,51 @@ describe('structured own-app setup', () => {
     expect(result.instanceApp).toBe(false);
   });
 
-  it('keeps the own-app guide and optional pair alongside the primary instance app', () => {
+  it('keeps customer credentials in the own-app guide, outside instance approval inputs', () => {
     const result = renderSetup(setup, 'https://cell.test', 'piece:google-sheets', {
       instanceApp: true,
     });
     expect(result.instanceApp).toBe(true);
     expect(result.humanSteps).toHaveLength(2);
     // Datum's app first; the customer's own app follows as an alternative.
-    expect(result.humanSteps[0]?.what_to_say).toContain('Datum uses its own Google app');
+    expect(result.humanSteps[0]).toEqual({
+      human_url: 'https://ocmgr.com/docs/sinks/crm-and-warehouse',
+      what_to_say: expect.stringContaining('Press Connect and approve Datum in Google.'),
+    });
     expect(result.humanSteps[1]?.what_to_say).toMatch(/^Or use your own Example app instead\. 1\./);
     expect(result.ownApp?.steps[0]?.values[0]?.value).toBe(
       'https://cell.test/connect/piece%3Agoogle-sheets/callback',
     );
-    expect(result.inputs.map((input) => [input.name, input.required])).toEqual([
-      ['clientId', false],
-      ['clientSecret', false],
-    ]);
+    expect(result.inputs).toEqual([]);
+    expect(result.ownApp?.inputs).toEqual(
+      renderSetup(setup, 'https://cell.test', 'piece:google-sheets').inputs,
+    );
+    expect(result.ownApp?.inputs?.every((input) => input.required)).toBe(true);
+  });
+
+  it('puts consent before the facts and the own-app alternative without changing its wording', () => {
+    const facts = {
+      description: 'Approve the Example app.',
+      values: [
+        { label: 'Permission', value: 'Read profile' },
+        { label: 'Creates', value: 'Webhook' },
+      ],
+      note: 'No app registration needed.',
+    };
+    if (!setup.ownApp) throw new Error('Expected guide');
+    const withFacts = { ...setup, ownApp: { ...setup.ownApp, instance: facts } };
+    const result = renderSetup(withFacts, 'https://cell.test', 'piece:typeform', {
+      instanceApp: true,
+    });
+    const { ownApp: _, ...legacy } = setup;
+    expect(result.humanSteps[0]).toEqual(
+      renderSetup(legacy, 'https://cell.test', 'piece:typeform', { instanceApp: true })
+        .humanSteps[0],
+    );
+    expect(result.humanSteps[1]?.what_to_say).toContain('Permission: Read profile');
+    expect(result.humanSteps[1]?.what_to_say).toContain('Creates: Webhook');
+    expect(result.humanSteps[2]?.what_to_say).toMatch(/^Or use your own Example app instead/);
+    expect(withFacts).not.toHaveProperty('ownApp.inputs');
   });
 
   it('preserves the legacy instance and customer behavior when no guide is supplied', () => {

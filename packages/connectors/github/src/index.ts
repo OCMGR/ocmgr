@@ -153,6 +153,10 @@ export const setup: ConnectorSetup = {
     steps: [
       {
         title: 'Create and install the generated app',
+        link: {
+          label: 'Register a GitHub App from a manifest',
+          url: 'https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest',
+        },
         instruction:
           'Enter your organization and press Connect. Datum generates the app manifest, then GitHub asks an organization owner to create and install it. Datum stores the returned credentials in the vault.',
         values: [],

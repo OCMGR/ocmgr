@@ -27,6 +27,14 @@ function guide(kind: string, instanceApp = false) {
     kind,
     { instanceApp },
   );
+  if (instanceApp && setup.ownApp?.customerApp) {
+    expect(setup.inputs.some((input) => ['clientId', 'clientSecret'].includes(input.name))).toBe(
+      false,
+    );
+    expect(setup.ownApp.inputs?.map((input) => input.name)).toEqual(
+      expect.arrayContaining(['clientId', 'clientSecret']),
+    );
+  }
   const result = { ...setupFixture(kind), ...setup };
   server.use(http.get('/v1/connectors/:kind', () => HttpResponse.json(result)));
 }
@@ -91,31 +99,50 @@ it('leads with the hosted app and connects without client keys while its own-app
   ).toMatchObject({ credentials: {} });
 });
 
-it('opens the hosted own-app guide with the cell callback and enforces both keys', async () => {
-  guide('piece:google-sheets', true);
-  vi.spyOn(window, 'open').mockReturnValue(null);
-  const { user } = mountAt('/settings/destinations/connect/piece:google-sheets');
-  await user.click(await screen.findByRole('button', { name: /Use your own Google app/ }));
-  expect(screen.getByLabelText('Authorized redirect URIs')).toHaveValue(
-    'https://cell.test/connect/piece%3Agoogle-sheets/callback',
-  );
-  await user.type(screen.getByLabelText('OAuth client ID'), 'own-client');
-  expect(screen.getByLabelText('OAuth client secret')).toBeRequired();
-  await user.click(screen.getByRole('button', { name: 'Save and connect with Google' }));
-  expect(recorded.some((row) => row.method === 'POST' && row.path === '/v1/connections')).toBe(
-    false,
-  );
-  await user.type(screen.getByLabelText('OAuth client secret'), 'own-secret');
-  await user.click(screen.getByRole('button', { name: 'Save and connect with Google' }));
-  await waitFor(() =>
-    expect(recorded.some((row) => row.path.endsWith('/connect') && row.method === 'POST')).toBe(
-      true,
-    ),
-  );
-  expect(
-    recorded.find((row) => row.method === 'POST' && row.path === '/v1/connections')?.body,
-  ).toMatchObject({ credentials: { clientId: 'own-client', clientSecret: 'own-secret' } });
-});
+it.each([
+  [
+    'piece:google-sheets',
+    'Google',
+    '/settings/destinations/connect/piece:google-sheets',
+    'Authorized redirect URIs',
+  ],
+  ['piece:typeform', 'Typeform', '/sources/connect/piece:typeform', 'Redirect URI'],
+  ['piece:hubspot', 'HubSpot', '/sources/connect/piece:hubspot', null],
+])(
+  'opens %s disclosure inputs with the cell callback and enforces both keys',
+  async (kind, vendor, path, redirectLabel) => {
+    guide(kind, true);
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    const { user } = mountAt(path);
+    await user.click(
+      await screen.findByRole('button', { name: new RegExp(`Use your own ${vendor} app`) }),
+    );
+    if (redirectLabel)
+      expect(screen.getByLabelText(redirectLabel)).toHaveValue(
+        `https://cell.test/connect/${encodeURIComponent(kind)}/callback`,
+      );
+    await user.type(screen.getByLabelText('OAuth client ID'), 'own-client');
+    expect(screen.getByLabelText('OAuth client secret')).toBeRequired();
+    await user.click(screen.getByRole('button', { name: `Save and connect with ${vendor}` }));
+    expect(recorded.some((row) => row.method === 'POST' && row.path === '/v1/connections')).toBe(
+      false,
+    );
+    await user.type(screen.getByLabelText('OAuth client secret'), 'own-secret');
+    await user.click(screen.getByRole('button', { name: `Save and connect with ${vendor}` }));
+    await waitFor(() =>
+      expect(recorded.some((row) => row.path.endsWith('/connect') && row.method === 'POST')).toBe(
+        true,
+      ),
+    );
+    expect(
+      recorded.find((row) => row.method === 'POST' && row.path === '/v1/connections')?.body,
+    ).toMatchObject({
+      config: { app: 'customer' },
+      credentials: { clientId: 'own-client', clientSecret: 'own-secret' },
+    });
+    expect(screen.getByLabelText('OAuth client secret')).toHaveValue('');
+  },
+);
 
 it('keeps HubSpot webhook preparation unavailable until authorization succeeds', async () => {
   guide('piece:hubspot');
@@ -271,6 +298,9 @@ it('supports a customer Discord bot beside an instance bot without opening OAuth
     ),
   );
   const { user } = mountAt('/sources/connect/discord');
+  await screen.findByRole('button', { name: 'Connect with Discord' });
+  expect(screen.queryByLabelText('Bot token')).toBeNull();
+  expect(screen.queryByLabelText('Server ID')).toBeNull();
   await user.click(await screen.findByRole('button', { name: /Use your own Discord app/ }));
   const token = screen.getByLabelText('Bot token');
   expect(token).toBeRequired();

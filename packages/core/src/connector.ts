@@ -119,6 +119,8 @@ export const OwnAppGuide = z.strictObject({
   /** Token guides share the layout without asking the owner to register an app. */
   mode: z.enum(['app', 'token']).optional(),
   connectLabel: z.string().min(1).optional(),
+  /** Input definitions for the alternative path, separate from instance approval inputs. */
+  inputs: z.array(SetupInput).optional(),
   steps: z
     .array(
       z.strictObject({
@@ -127,7 +129,7 @@ export const OwnAppGuide = z.strictObject({
         values: z.array(OwnAppValue),
         warning: z.string().min(1).optional(),
         link: z.strictObject({ label: z.string().min(1), url: z.string().min(1) }).optional(),
-        /** Names in setup.inputs, including the client pair added by renderSetup. */
+        /** Names in setup.inputs or ownApp.inputs, including the implied OAuth client pair. */
         inputs: z.array(z.string().min(1)).min(1).optional(),
         afterConnect: z.boolean().optional(),
         optional: z.boolean().optional(),
@@ -221,9 +223,22 @@ export function renderSetup(
     copy: row.copy ?? ['url', 'scope', 'scopes', 'events'].includes(row.kind ?? ''),
     ...(row.note ? { note: render(row.note) } : {}),
   });
+  // Reuse the customer path's requirements for disclosure fields. This call has
+  // instanceApp=false, so it cannot recurse again or require instance credentials.
+  const customerInputs =
+    options.instanceApp && setup.ownApp?.customerApp
+      ? renderSetup(setup, publicUrl, kind).inputs
+      : undefined;
   const ownApp = setup.ownApp
     ? {
         ...setup.ownApp,
+        ...(customerInputs
+          ? {
+              inputs: customerInputs.filter((input) =>
+                setup.ownApp?.steps.some((step) => step.inputs?.includes(input.name)),
+              ),
+            }
+          : {}),
         steps: setup.ownApp.steps.map((step) => ({
           ...step,
           title: render(step.title),
@@ -275,32 +290,28 @@ export function renderSetup(
           what_to_say: render(step.what_to_say),
         })),
   };
-  if (options.instanceApp && ownApp?.instance) {
-    const facts = ownApp.instance;
-    setup.humanSteps = [
-      {
-        human_url: publicUrl,
-        what_to_say: [
-          facts.description,
-          ...facts.values.map(
-            (row) =>
-              `${row.label}: ${Array.isArray(row.value) ? row.value.join(', ') : (row.value ?? '')}`,
-          ),
-          facts.note,
-        ].join(' '),
-      },
-      ...setup.humanSteps,
-    ];
-  }
-  // Datum's app first (rule 3): facts, then its one step, then the customer's own
-  // app as an explicit alternative, and only where that kind accepts one.
-  const factCount = options.instanceApp && ownApp?.instance ? 1 : 0;
-  const instanceFirst = (step: z.infer<typeof HumanStep>) => {
-    const own = ownApp?.customerApp ? setup.humanSteps.slice(factCount) : [];
+  // Keep the existing consent URL and wording first. Facts follow consent;
+  // customer registration steps are an explicit alternative only where supported.
+  const instanceFirst = (step: HumanStep) => {
+    const facts = ownApp?.instance;
     return [
-      ...setup.humanSteps.slice(0, factCount),
       step,
-      ...own.map((row, index) =>
+      ...(facts
+        ? [
+            {
+              human_url: publicUrl,
+              what_to_say: [
+                facts.description,
+                ...facts.values.map(
+                  (row) =>
+                    `${row.label}: ${Array.isArray(row.value) ? row.value.join(', ') : (row.value ?? '')}`,
+                ),
+                facts.note,
+              ].join(' '),
+            },
+          ]
+        : []),
+      ...(ownApp?.customerApp ? setup.humanSteps : []).map((row, index) =>
         index === 0
           ? {
               ...row,
@@ -310,12 +321,19 @@ export function renderSetup(
       ),
     ];
   };
+  if (kind === 'github' && options.instanceApp)
+    return ConnectorSetup.parse({
+      ...setup,
+      humanSteps: instanceFirst({
+        human_url: redirect,
+        what_to_say:
+          'Press Connect to install Datum’s GitHub App in your organization. Choose the repositories and approve the permissions shown by GitHub, then verify the connection. No app registration is needed.',
+      }),
+    });
   if (kind === 'discord' && options.instanceApp)
     return ConnectorSetup.parse({
       ...setup,
-      inputs: setup.inputs.map((input) =>
-        ['guildId', 'token'].includes(input.name) ? { ...input, required: false } : input,
-      ),
+      inputs: setup.inputs.filter((input) => !['guildId', 'token'].includes(input.name)),
       humanSteps: instanceFirst({
         human_url: new URL(connectorCallbackPath(kind), publicUrl).toString(),
         what_to_say:
@@ -326,20 +344,7 @@ export function renderSetup(
   if (options.instanceApp)
     return ConnectorSetup.parse({
       ...setup,
-      inputs: [
-        ...setup.inputs.filter((input) => !['clientId', 'clientSecret'].includes(input.name)),
-        ...(ownApp?.customerApp
-          ? [
-              { name: 'clientId', label: 'OAuth client ID', kind: 'secret', required: false },
-              {
-                name: 'clientSecret',
-                label: 'OAuth client secret',
-                kind: 'secret',
-                required: false,
-              },
-            ]
-          : []),
-      ],
+      inputs: setup.inputs.filter((input) => !['clientId', 'clientSecret'].includes(input.name)),
       humanSteps: instanceFirst({
         human_url:
           kind === 'piece:google-sheets'

@@ -381,6 +381,13 @@ function SetupForm({
   const stepInputs = new Set(setup.ownApp?.steps.flatMap((step) => step.inputs ?? []) ?? []);
   const instanceHiddenInput = (input: ConnectorSetup['inputs'][number]) =>
     input.kind === 'secret' || (setup.kind === 'discord' && input.name === 'guildId');
+  const allInputs = [
+    ...setup.inputs,
+    ...(setup.ownApp?.inputs ?? []).filter(
+      (input) => !setup.inputs.some((primary) => primary.name === input.name),
+    ),
+  ];
+  const visibleInputs = ownAppOpen ? allInputs : setup.inputs;
   const primaryInputs = setup.ownApp ? [...stepInputs] : guide?.primary;
   const [advanced, setAdvanced] = useState(false);
   const [circleCourses, setCircleCourses] = useState(false);
@@ -393,8 +400,8 @@ function SetupForm({
   ];
   const baseInputs =
     primaryInputs && !advanced
-      ? setup.inputs.filter((input) => input.required || primaryInputs.includes(input.name))
-      : setup.inputs;
+      ? visibleInputs.filter((input) => input.required || primaryInputs.includes(input.name))
+      : visibleInputs;
   const callback = setup.humanSteps.find((step) => step.human_url.endsWith('/callback'))?.human_url;
   const [name, setName] = useState(initialName);
   const [values, setValues] = useState<Record<string, string | boolean>>(
@@ -561,7 +568,7 @@ function SetupForm({
           };
         else into[root] = value;
       };
-      for (const input of setup.inputs) {
+      for (const input of allInputs) {
         if (
           setup.ownApp &&
           (instance || (setup.instanceApp && !ownAppOpen && savedApp.current !== 'own')) &&
@@ -637,7 +644,7 @@ function SetupForm({
         setValues((previous) =>
           Object.fromEntries(
             Object.entries(previous).filter(
-              ([key]) => !setup.inputs.some((i) => i.name === key && i.kind === 'secret'),
+              ([key]) => !allInputs.some((i) => i.name === key && i.kind === 'secret'),
             ),
           ),
         );
@@ -687,7 +694,7 @@ function SetupForm({
       setValues((previous) =>
         Object.fromEntries(
           Object.entries(previous).filter(
-            ([key]) => !setup.inputs.some((input) => input.name === key && input.kind === 'secret'),
+            ([key]) => !allInputs.some((input) => input.name === key && input.kind === 'secret'),
           ),
         ),
       );
@@ -1098,7 +1105,7 @@ function SetupForm({
             </button>
           )}
         <p className="text-fine text-muted">
-          {setup.inputs.some((input) => input.kind === 'secret')
+          {visibleInputs.some((input) => input.kind === 'secret')
             ? id
               ? 'Connection saved. Your credentials are stored securely.'
               : 'Your credentials are stored securely. Verification checks access without importing data.'
