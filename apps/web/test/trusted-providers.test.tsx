@@ -368,8 +368,8 @@ describe('trusted identity providers', () => {
           /won’t restore their tokens/,
         );
       } else {
-        expect(dialog.getByText(/stops on its next request/)).toHaveTextContent(
-          'Re-enabling does not bring old tokens back.',
+        expect(dialog.getByText(/lose access on their next request/)).toHaveTextContent(
+          /Adding it again won’t restore their tokens/,
         );
       }
       expect(patches).toHaveLength(0);

@@ -987,7 +987,7 @@ function useSinkActions(sink: Sink, onArchived?: () => void) {
         >
           This sink stops syncing permanently.
           <br />
-          Records already in {vendorOf(sink.mapping)} stay there. Erasures are still sent.
+          Existing {vendorOf(sink.mapping)} records stay. Erasure requests are still sent.
         </Confirm>
       )}
     </>

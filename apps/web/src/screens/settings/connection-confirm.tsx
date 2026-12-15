@@ -65,8 +65,9 @@ export function AgentAccessConfirm({
         </>
       ) : (
         <>
-          Every agent {name} signed in stops on its next request. Re-enabling does not bring old
-          tokens back.
+          Agents signed in through {name} lose access on their next request.
+          <br />
+          Adding it again won’t restore their tokens.
         </>
       )}
       {error != null && (
