@@ -82,6 +82,10 @@ export const verificationGuidance = {
     key: 'The GitHub App private key is invalid. Check the app ID and replace the key.',
     permissions:
       'The GitHub App needs more permissions. Review and approve its requested permissions in the organisation settings.',
+    instance:
+      "This instance's GitHub App is not configured. Reconnect GitHub from Settings → Sources.",
+    reconnect: 'Reconnect GitHub from Settings → Sources to install the app again.',
+    install: 'Install the GitHub App in the configured organisation, then verify again.',
   },
   discourse: {
     denied:

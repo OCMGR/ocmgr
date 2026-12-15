@@ -586,6 +586,11 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
         else if (err instanceof Error) {
           if (err.message === 'GitHub App private key is invalid') message = github.key;
           if (err.message === 'GitHub App installation is suspended') message = github.suspended;
+          // Instance-app grant failures are fixed local copy; keep their repair step.
+          if (err.message === github.instance) message = github.instance;
+          if (err.message === github.reconnect) message = github.reconnect;
+          if (/^Install the GitHub App in .+, then verify again$/.test(err.message))
+            message = github.install;
           if (err.message === 'GitHub App request could not be completed')
             message = verificationFailure('github', err, 'network');
         }
