@@ -21,6 +21,7 @@ export * from './erasure-labels.js';
 export * from './erasure-subjects.js';
 export { type FenceSite, fenceAcquired, fenceFailed, fenceSavepoint } from './fence-telemetry.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';
+export * from './job-attempt.js';
 export * from './labels.js';
 export {
   applyOutpostPassword,
