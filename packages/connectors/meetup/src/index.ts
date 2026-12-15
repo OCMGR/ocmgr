@@ -60,7 +60,7 @@ export const meetupSetup: ConnectorSetup = {
       {
         title: 'Register an approved OAuth client',
         instruction:
-          'Meetup requires an approved OAuth client and Pro access for restricted fields. Apply for access before connecting; an ordinary account may not qualify.',
+          'Creating a Meetup OAuth client requires an active Pro subscription. Register the redirect URI exactly as shown and wait for client approval.',
         values: [
           {
             label: 'Redirect URI',
@@ -111,7 +111,7 @@ export const meetupSetup: ConnectorSetup = {
     {
       human_url: 'https://www.meetup.com/graphql/oauth/list/',
       what_to_say:
-        'Meetup requires an approved OAuth client and Pro access for restricted fields. Apply for access before connecting; an ordinary account may not qualify. Register the callback from setup, then use connect_connection, or save an access token with update_connection credentials.accessToken.',
+        'Creating a Meetup OAuth client requires an active Pro subscription. Register the redirect URI exactly as shown and wait for client approval. Then use connect_connection, or save an access token with update_connection credentials.accessToken.',
     },
   ],
   verify: { description: 'Checks self, group and membership access through the GraphQL API.' },

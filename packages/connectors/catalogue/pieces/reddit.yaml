@@ -49,12 +49,12 @@
         "steps": [
           {
             "title": "Request API access",
-            "instruction": "Reddit\u2019s Responsible Builder Policy ended self-service API keys in November 2025. Request approval before creating a new OAuth app.",
+            "instruction": "Follow the application link for your use case in Reddit’s Responsible Builder Policy. Wait for approval before using the API.",
             "values": [],
-            "warning": "Reddit reviews each request, usually within about seven days. Apps created before November 2025 still work.",
+            "warning": "Commercial use requires written approval from Reddit. An existing OAuth client alone does not establish approval.",
             "link": {
-              "label": "Request Reddit API access",
-              "url": "https://support.reddithelp.com/hc/en-us/requests/new?ticket_form_id=14868593862164"
+              "label": "Open Reddit’s Responsible Builder Policy",
+              "url": "https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy"
             }
           },
           {
@@ -98,6 +98,7 @@
             "instruction": "Copy the keys from Reddit. Datum keeps them encrypted.",
             "values": [],
             "inputs": [
+              "subreddit",
               "clientId",
               "clientSecret"
             ]

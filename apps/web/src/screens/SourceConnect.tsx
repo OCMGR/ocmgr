@@ -379,15 +379,24 @@ function SetupForm({
   const [ownAppOpen, setOwnAppOpen] = useState(!setup.instanceApp);
   const savedApp = useRef<'instance' | 'own' | undefined>(undefined);
   const stepInputs = new Set(setup.ownApp?.steps.flatMap((step) => step.inputs ?? []) ?? []);
-  const instanceHiddenInput = (input: ConnectorSetup['inputs'][number]) =>
-    input.kind === 'secret' || (setup.kind === 'discord' && input.name === 'guildId');
+  // A customer app can also have credentials in Advanced settings (GitHub
+  // PAT/PEM, Slack signing secret). Keep independent settings such as the
+  // Slack Tightknit key available on both paths.
+  const customerOnly = (input: ConnectorSetup['inputs'][number]) =>
+    (setup.kind === 'discord' && input.name === 'guildId') ||
+    (input.kind === 'secret' &&
+      (stepInputs.has(input.name) ||
+        setup.kind === 'github' ||
+        (setup.kind === 'slack' && input.name === 'signingSecret')));
   const allInputs = [
     ...setup.inputs,
     ...(setup.ownApp?.inputs ?? []).filter(
       (input) => !setup.inputs.some((primary) => primary.name === input.name),
     ),
   ];
-  const visibleInputs = ownAppOpen ? allInputs : setup.inputs;
+  const visibleInputs = ownAppOpen
+    ? allInputs
+    : setup.inputs.filter((input) => !customerOnly(input));
   const primaryInputs = setup.ownApp ? [...stepInputs] : guide?.primary;
   const [advanced, setAdvanced] = useState(false);
   const [circleCourses, setCircleCourses] = useState(false);
@@ -435,7 +444,7 @@ function SetupForm({
   const discordInstance =
     setup.kind === 'discord' &&
     (setup.instanceApp ?? !setup.inputs.some((input) => input.name === 'token')) &&
-    (!setup.ownApp || !ownAppOpen);
+    (!setup.ownApp || (savedApp.current ? savedApp.current === 'instance' : !ownAppOpen));
   const oauth = setup.auth?.kind === 'oauth2' || setup.kind === 'github' || discordInstance;
   /*
    * Authorization leaves a token from an OAuth install or, for GitHub's
@@ -529,7 +538,8 @@ function SetupForm({
             inputs.some(
               (input) =>
                 input.required &&
-                !instanceHiddenInput(input) &&
+                !(typeform && input.name === 'form_id' && !authorized) &&
+                !customerOnly(input) &&
                 (values[input.name] === undefined || values[input.name] === ''),
             ))
         )
@@ -572,8 +582,7 @@ function SetupForm({
         if (
           setup.ownApp &&
           (instance || (setup.instanceApp && !ownAppOpen && savedApp.current !== 'own')) &&
-          stepInputs.has(input.name) &&
-          instanceHiddenInput(input)
+          customerOnly(input)
         )
           continue;
         if (setup.kind === 'circle' && !circleCourses && circleCourseFields.includes(input.name))
@@ -737,6 +746,9 @@ function SetupForm({
       setBusy(false);
     }
   }
+  const inputDisabled = (input: ConnectorSetup['inputs'][number]) =>
+    busy ||
+    (savedApp.current === 'instance' && (stepInputs.has(input.name) || customerOnly(input)));
   const renderInput = (input: ConnectorSetup['inputs'][number]) => (
     <label
       htmlFor={`setup-${input.name}`}
@@ -756,7 +768,7 @@ function SetupForm({
           id={`setup-${input.name}`}
           value={values[input.name] === undefined ? '' : String(values[input.name])}
           required={input.required}
-          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          disabled={inputDisabled(input)}
           onChange={(e) =>
             setValues((previous) => {
               const next = { ...previous };
@@ -776,7 +788,7 @@ function SetupForm({
           id={`setup-${input.name}`}
           value={String(values[input.name] ?? '')}
           required={input.required && !id}
-          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
           className="rounded-control border border-rule bg-ground px-3 py-2"
         >
@@ -801,7 +813,7 @@ function SetupForm({
           max={input.name === 'pageSize' ? 100 : undefined}
           step={input.name === 'pageSize' ? 1 : 60}
           value={String(values[input.name] ?? '')}
-          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
           className="rounded-control border border-rule bg-ground px-3 py-2"
         />
@@ -810,7 +822,7 @@ function SetupForm({
           id={`setup-${input.name}`}
           value={String(values[input.name] ?? '')}
           required={input.required && !id}
-          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
           className="min-h-20 rounded-control border border-rule bg-ground px-3 py-2 font-mono"
         />
@@ -837,7 +849,7 @@ function SetupForm({
             // source with none.
             !(typeform && input.name === 'form_id' && !authorized)
           }
-          disabled={busy || (stepInputs.has(input.name) && savedApp.current === 'instance')}
+          disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
           className="rounded-control border border-rule bg-ground px-3 py-2"
         />
@@ -848,7 +860,7 @@ function SetupForm({
   const ownSteps = setup.ownApp && (
     <OwnAppSteps
       guide={setup.ownApp}
-      connected={!!id && (!oauth || !!authorized || manualTokenSaved)}
+      connected={!!id && savedApp.current === 'own' && (!oauth || !!authorized || manualTokenSaved)}
       renderInputs={(names) => (
         <>
           {names
@@ -857,6 +869,7 @@ function SetupForm({
             .map(renderInput)}
           <Control
             type="submit"
+            data-customer-app
             value={
               !oauth || values.token || values.accessToken || values.apiKey ? 'verify' : 'connect'
             }
@@ -866,7 +879,9 @@ function SetupForm({
           >
             {busy
               ? 'Saving…'
-              : (setup.ownApp?.connectLabel ?? `Save and connect with ${setup.ownApp?.vendor}`)}
+              : oauth && (values.token || values.accessToken)
+                ? 'Save and verify token'
+                : (setup.ownApp?.connectLabel ?? `Save and connect with ${setup.ownApp?.vendor}`)}
           </Control>
         </>
       )}
@@ -896,7 +911,29 @@ function SetupForm({
           </code>
         </section>
       )}
-      <form onSubmit={submit} className="flex flex-col gap-4 p-5">
+      <form
+        onSubmit={submit}
+        className="flex flex-col gap-4 p-5"
+        onKeyDown={(event) => {
+          // Enter normally activates the first submit button, even when the
+          // owner is typing in the other app's fields. Keep native validation.
+          if (
+            event.key !== 'Enter' ||
+            event.nativeEvent.isComposing ||
+            !(event.target instanceof HTMLInputElement) ||
+            !setup.instanceApp ||
+            !ownAppOpen ||
+            savedApp.current === 'instance'
+          )
+            return;
+          const submitter = event.currentTarget.querySelector<HTMLButtonElement>(
+            'button[data-customer-app]',
+          );
+          if (!submitter) return;
+          event.preventDefault();
+          if (!submitter.disabled) event.currentTarget.requestSubmit(submitter);
+        }}
+      >
         {setup.ownApp && (
           <>
             {setup.instanceApp && (
@@ -1090,11 +1127,11 @@ function SetupForm({
           .filter(
             (input) =>
               !stepInputs.has(input.name) ||
-              (setup.instanceApp && !ownAppOpen && !instanceHiddenInput(input)),
+              (setup.instanceApp && !ownAppOpen && !customerOnly(input)),
           )
           .map(renderInput)}
         {primaryInputs &&
-          setup.inputs.some((input) => !input.required && !primaryInputs.includes(input.name)) && (
+          visibleInputs.some((input) => !input.required && !primaryInputs.includes(input.name)) && (
             <button
               type="button"
               aria-expanded={advanced}

@@ -354,7 +354,7 @@ describe('Discord setup without a database', () => {
     expect(connector.configSchema.parse(prepared.config)).toEqual(prepared.preparation);
     const setup = describeConnector('discord', 'https://ocmgr.test');
     expect(setup?.inputs.some((input) => ['guildId', 'token'].includes(input.name))).toBe(false);
-    expect(setup?.humanSteps[0]?.human_url).toBe('https://ocmgr.test/connect/discord/callback');
+    expect(setup?.humanSteps[0]?.human_url).toBe('https://ocmgr.test/sources/connect/discord');
     expect(
       missingSetupInputs(
         { kind: 'discord', config: prepared.config, name: 'Discord', status: 'active' },

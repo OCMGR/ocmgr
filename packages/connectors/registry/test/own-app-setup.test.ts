@@ -50,7 +50,9 @@ it('keeps the cell callback in the own-app disclosure when the Google instance a
     ['clientSecret', true],
   ]);
   expect(result?.humanSteps[0]?.what_to_say).toContain('Press Connect and approve Datum in Google');
-  expect(result?.humanSteps[0]?.human_url).toBe('https://ocmgr.com/docs/sinks/crm-and-warehouse');
+  expect(result?.humanSteps[0]?.human_url).toBe(
+    'https://cell.test/settings/destinations/connect/piece%3Agoogle-sheets',
+  );
   expect(result?.ownApp?.instance?.values.some((row) => row.label === 'Permission')).toBe(true);
   expect(JSON.stringify(result)).not.toContain('login.ocmgr.com');
   expect(result?.ownApp?.steps[2]?.values[1]?.value).toBe(
@@ -184,6 +186,7 @@ it.each(guidedKinds)(
       expect(
         [...(result?.inputs ?? []), ...(guide?.inputs ?? [])].some((input) => input.name === name),
       ).toBe(true);
+    expect(result?.humanSteps.some((step) => step.human_url.endsWith('/callback'))).toBe(false);
     const prose = result?.humanSteps.map((step) => step.what_to_say).join(' ');
     for (const row of values.filter((row) => row.copy))
       for (const value of Array.isArray(row.value) ? row.value : [row.value])
@@ -229,7 +232,7 @@ it.each([
   const result = describeConnector(kind, 'https://cell.test');
   expect(result?.instanceApp).toBe(true);
   expect(result?.ownApp?.customerApp).toBe(true);
-  expect(result?.humanSteps[0]?.human_url).toBe(`https://cell.test/connect/${kind}/callback`);
+  expect(result?.humanSteps[0]?.human_url).toBe(`https://cell.test/sources/connect/${kind}`);
   expect(result?.humanSteps[0]?.what_to_say).not.toMatch(/^Or use your own|^1\./);
   expect(result?.humanSteps[2]?.what_to_say).toMatch(/^Or use your own/);
   if (kind === 'discord') {
@@ -248,9 +251,9 @@ it('requires Reddit approval before app registration and keeps permanent read ac
   expect(result?.ownApp?.steps[0]).toMatchObject({
     title: 'Request API access',
     warning:
-      'Reddit reviews each request, usually within about seven days. Apps created before November 2025 still work.',
+      'Commercial use requires written approval from Reddit. An existing OAuth client alone does not establish approval.',
     link: {
-      url: 'https://support.reddithelp.com/hc/en-us/requests/new?ticket_form_id=14868593862164',
+      url: 'https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy',
     },
   });
   expect(result?.ownApp?.steps[1]?.values).toEqual(
@@ -339,3 +342,27 @@ it('keeps GitHub manifest documentation as the first step without an instance ap
     'https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest',
   );
 });
+
+it('distinguishes alternative tokens from the required client pair in the prose fallback', () => {
+  vi.stubEnv('OCMGR_CALENDLY_APP_CLIENT_ID', '');
+  const pat = describeConnector('piece:calendly', 'https://cell.test')?.humanSteps.at(-1);
+  expect(pat?.what_to_say).toContain('Enter Calendly personal access token.');
+  expect(pat?.what_to_say).not.toContain('OAuth client pair');
+  const meetup = describeConnector('meetup', 'https://cell.test')?.humanSteps;
+  expect(
+    meetup?.some((step) =>
+      step.what_to_say.includes('Instead of the OAuth client pair, you can supply Access token.'),
+    ),
+  ).toBe(true);
+});
+
+it.each([
+  ['piece:youtube', 'uploads_playlist'],
+  ['piece:reddit', 'subreddit'],
+] as const)(
+  'puts the required %s source identifier beside the keys before submission',
+  (kind, field) => {
+    const guide = describeConnector(kind, 'https://cell.test')?.ownApp;
+    expect(guide?.steps.at(-1)?.inputs).toEqual([field, 'clientId', 'clientSecret']);
+  },
+);

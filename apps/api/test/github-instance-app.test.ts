@@ -156,6 +156,16 @@ describe.skipIf(databaseUrl() === null)('the instance GitHub App (ADR 0026 amend
 
   it('connects through the public app and stores a grant, never the app’s secrets', async () => {
     const connection = await create(h.workspaceId);
+    const readiness = async () => {
+      const status = await h.json<{
+        connections: { id: string; missing: string[]; auth: { configured: boolean } }[];
+      }>('/v1/setup', { cookies: owner });
+      return status.connections.find((row) => row.id === connection);
+    };
+    expect(await readiness()).toMatchObject({
+      missing: ['authorization'],
+      auth: { configured: false },
+    });
     const state = await authorize(owner, connection);
     expect(provider).not.toHaveBeenCalled();
     provider.mockImplementation(github());
@@ -170,6 +180,7 @@ describe.skipIf(databaseUrl() === null)('the instance GitHub App (ADR 0026 amend
       tx.select().from(schema.connections).where(eq(schema.connections.id, connection)),
     );
     expect(row?.status).toBe('active');
+    expect(await readiness()).toMatchObject({ missing: [], auth: { configured: true } });
     expect(row?.config).toMatchObject({
       org: 'example',
       app: 'instance',
