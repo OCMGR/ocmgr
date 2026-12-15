@@ -171,7 +171,7 @@ it('stops an expired job attempt during fence backoff without starting another t
   const rejected = expect(work).rejects.toBeInstanceOf(IngestFenceBusyError);
   await vi.advanceTimersByTimeAsync(0);
   controller.abort();
-  await vi.advanceTimersByTimeAsync(50);
+  expect(vi.getTimerCount()).toBe(0);
   await rejected;
   expect(db.tenant).toHaveBeenCalledTimes(1);
 });

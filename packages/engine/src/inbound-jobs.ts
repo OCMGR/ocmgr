@@ -386,6 +386,9 @@ export function inboundJobs(runtime: InboundRuntime) {
       } catch (error) {
         const fenceBusy = error instanceof IngestFenceBusyError;
         if (!fenceBusy && !(error instanceof MembersBusyError)) throw error;
+        // A stop during backoff is not another failed fence attempt. Leave
+        // recovery to the sweep, just as for a job stopped before preparation.
+        if (ctx.signal?.aborted) return deferStoppedInbound(ctx.db, p.workspaceId, p.id, ctx.now);
         const startAfter = memberBusyDelay(fenceBusy ? (p.fenceDeferrals ?? 0) : busy);
         const until = new Date(ctx.now().getTime() + startAfter * 1000);
         // Suppress recovery until the delay expires. Queue admission also

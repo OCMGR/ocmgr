@@ -19,6 +19,7 @@ import { runBackfill } from '../src/backfill.js';
 import { backfillPageJob } from '../src/backfill-jobs.js';
 import { createConnection, prepareConnectionCreate } from '../src/connections.js';
 import { ingest } from '../src/ingest.js';
+import { IngestFenceBusyError } from '../src/ingest-transaction.js';
 import { createTag } from '../src/labels.js';
 import { PieceStateConflictError, readPieceStore, writePieceStore } from '../src/piece-store.js';
 
@@ -374,6 +375,56 @@ describe.skipIf(databaseUrl() === null)('backfill sub-batch commits', () => {
     expect(all).toHaveLength(4);
     expect([...delivered].sort()).toEqual(all.sort());
     expect(route).toHaveBeenCalledTimes(5);
+  });
+
+  it('defers a partially committed page on fence exhaustion even with no provider retries left', async () => {
+    const f = await fixture();
+    const job = backfillPageJob({
+      connectorFor: () => f.connector,
+      credentialsFor: () => ({}),
+    });
+    const payload = { workspaceId: f.ws, connectionId: f.id, deferrals: 8, pages: 1 };
+    const ctx = {
+      db: t.db,
+      jobId: randomUUID(),
+      jobName: job.name,
+      now: () => now,
+      log: vi.fn(),
+      enqueue: vi.fn(),
+    };
+    vi.mocked(ingest)
+      .mockImplementationOnce(realIngest)
+      .mockRejectedValueOnce(new IngestFenceBusyError(true));
+    await job.run(payload, ctx);
+    expect(ctx.enqueue).toHaveBeenCalledExactlyOnceWith(
+      job,
+      { ...payload, retryWalkId: ctx.jobId },
+      { id: expect.any(String), startAfter: expect.any(Date) },
+    );
+    const [, retry, options] = ctx.enqueue.mock.calls[0] ?? [];
+    const delay = options.startAfter.getTime() - now.getTime();
+    expect(delay).toBeGreaterThanOrEqual(1000);
+    expect(delay).toBeLessThanOrEqual(5000);
+    await t.db.tenant(f.ws, async (tx) => {
+      const [connection] = await tx.select().from(schema.connections);
+      const [run] = await tx.select().from(schema.ingestRuns);
+      expect(connection).toMatchObject({
+        status: 'active',
+        backfillCursor: null,
+        cursorRunId: null,
+      });
+      expect(run).toMatchObject({
+        status: 'deferred',
+        error: null,
+        counts: { pages: 0, identitiesCreated: 1 },
+      });
+      expect((await readPieceStore(tx, f.id)).store).toEqual({});
+    });
+    await job.run(retry, { ...ctx, jobId: options.id });
+    await t.db.tenant(f.ws, async (tx) => {
+      expect(await tx.select().from(schema.activityEvents)).toHaveLength(4);
+      expect((await readPieceStore(tx, f.id)).store).toEqual({ checkpoint: 'done' });
+    });
   });
 
   it('replays a partial page without duplicates and requeues its unmatched identities', async () => {

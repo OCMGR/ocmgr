@@ -4,7 +4,12 @@ import { backfillRetryDelay, DeferredBackfillError } from './backfill-retry.js';
 import { connectionRequestCounter } from './connection-request-counter.js';
 import { storedConnectorSettings } from './connector-config.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
-import { type IngestAttempt, ingestTransaction, lockIngestGraph } from './ingest-transaction.js';
+import {
+  type IngestAttempt,
+  IngestFenceBusyError,
+  ingestTransaction,
+  lockIngestGraph,
+} from './ingest-transaction.js';
 import { runTonePass, type ToneOptions } from './tone.js';
 import type { ToneEvent } from './tone-state.js';
 
@@ -1028,14 +1033,20 @@ export async function runBackfill(
       // persist only our safe diagnostic, even when the caller sees the cause.
       // Local worker pressure says nothing about the source: no provider budget,
       // no `error` status and no `connection.unhealthy`, queued or at a terminal.
-      const membersBusy = err instanceof MembersBusyError;
-      const capacity = isPieceCapacityError(err) || membersBusy;
+      const lockMessage =
+        err instanceof MembersBusyError
+          ? 'Members are busy; retry the backfill from its saved cursor.'
+          : err instanceof IngestFenceBusyError
+            ? 'Graph updates are busy. Retry the backfill from its saved cursor.'
+            : undefined;
+      const lockBusy = lockMessage !== undefined;
+      const capacity = isPieceCapacityError(err) || lockBusy;
       const budgetReset =
         err instanceof ConnectorError && err.cause instanceof ConnectorMonthlyBudgetError
           ? err.cause
           : undefined;
       const retryDelay =
-        membersBusy && options.queuedPageId !== undefined
+        lockBusy && options.queuedPageId !== undefined
           ? 1 + Math.floor(Math.random() * 5)
           : err instanceof ConnectorError &&
               options.queuedPageId !== undefined &&
@@ -1045,11 +1056,7 @@ export async function runBackfill(
       const deferred = retryDelay !== null;
       const message = deferred
         ? undefined
-        : membersBusy
-          ? 'Members are busy; retry the backfill from its saved cursor.'
-          : capacity
-            ? PIECE_BUSY_MESSAGE
-            : safeFailureReason(err);
+        : (lockMessage ?? (capacity ? PIECE_BUSY_MESSAGE : safeFailureReason(err)));
       await db.tenant(workspaceId, async (tx) => {
         await finishIngestRun(tx, ingestRunId, {
           status: deferred ? 'deferred' : 'failed',

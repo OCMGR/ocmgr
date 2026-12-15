@@ -731,3 +731,18 @@ it.each([7, 8, 64])(
     );
   },
 );
+
+it('leaves a stopped fence retry to the sweep without escalating its counters', async () => {
+  const { ctx, tx } = context();
+  const controller = new AbortController();
+  const job = inboundJobs({ dispatch: vi.fn() }).process;
+  vi.mocked(processInbound).mockImplementationOnce(async () => {
+    controller.abort();
+    throw new IngestFenceBusyError();
+  });
+  await job.run({ workspaceId, id, fenceDeferrals: 7 }, { ...ctx, signal: controller.signal });
+  expect(ctx.enqueue).not.toHaveBeenCalled();
+  expect(vi.mocked(tx.update).mock.results[0]?.value.set).toHaveBeenCalledWith(
+    expect.objectContaining({ error: expect.stringMatching(/worker stopped/) }),
+  );
+});

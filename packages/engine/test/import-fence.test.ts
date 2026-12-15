@@ -28,9 +28,13 @@ import {
   processInbound,
   recordInbound,
 } from '../src/inbound.js';
-import { inboundJobs, MEMBER_BUSY_EXCLUSIVE } from '../src/inbound-jobs.js';
+import { FENCE_BUSY_DEFERRALS, inboundJobs, MEMBER_BUSY_EXCLUSIVE } from '../src/inbound-jobs.js';
 import { IdentityMembershipChanged } from '../src/ingest-member-locks.js';
-import { ingestSavepoint, SegmentDefinitionWrite } from '../src/ingest-transaction.js';
+import {
+  IngestFenceBusyError,
+  ingestSavepoint,
+  SegmentDefinitionWrite,
+} from '../src/ingest-transaction.js';
 import { redactMember } from '../src/redact.js';
 import { importSlackExportBatch } from '../src/slack-export-upload.js';
 
@@ -1098,7 +1102,7 @@ describe.skipIf(databaseUrl() === null)('shared import intake fence', () => {
       );
     },
   );
-  it('an escalated inbound commit drains shared holders and runs ahead of new shared writers', async () => {
+  it('the bounded starvation turn runs ahead of new shared writers when the holder releases promptly', async () => {
     const p = await setup('slack-export');
     const receipt = await t.db.tenant(p.ws, (tx) => upload(tx, 'slack-export', p.connection));
     if (!receipt.inbound_event_id) throw new Error('missing receipt');
@@ -1128,7 +1132,12 @@ describe.skipIf(databaseUrl() === null)('shared import intake fence', () => {
     const enqueue = vi.fn(async () => randomUUID());
     const job = inboundJobs({ dispatch }).process;
     const running = job.run(
-      { workspaceId: p.ws, id: receipt.inbound_event_id, busyDeferrals: MEMBER_BUSY_EXCLUSIVE },
+      {
+        workspaceId: p.ws,
+        id: receipt.inbound_event_id,
+        busyDeferrals: MEMBER_BUSY_EXCLUSIVE,
+        fenceDeferrals: FENCE_BUSY_DEFERRALS,
+      },
       {
         db,
         jobId: randomUUID(),
@@ -1190,14 +1199,22 @@ describe.skipIf(databaseUrl() === null)('shared import intake fence', () => {
       });
       await held.promise;
       let pid = 0;
+      let fenceMisses = 0;
       const db: TenantDb = {
         ...t.db,
         tenant: (workspace, run) =>
-          t.db.tenant(workspace, async (tx) => {
-            const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
-            pid = rows[0]?.pid ?? 0;
-            return run(tx);
-          }),
+          t.db
+            .tenant(workspace, async (tx) => {
+              const { rows } = await tx.execute<{ pid: number }>(
+                sql`select pg_backend_pid() as pid`,
+              );
+              pid = rows[0]?.pid ?? 0;
+              return run(tx);
+            })
+            .catch((error: unknown) => {
+              if (error instanceof IngestFenceBusyError) fenceMisses++;
+              throw error;
+            }),
       };
       const prepare = vi.fn<InboundPrepare>(async ({ runId }) => ({
         page: {
@@ -1234,9 +1251,17 @@ describe.skipIf(databaseUrl() === null)('shared import intake fence', () => {
         (error: unknown) => ({ error }),
       );
       try {
-        // Paid pages exhaust NOWAIT and the bounded wait, then queue graph X.
-        // Direct calls retain the ordinary blocking member-lock behaviour.
-        await waiting(() => pid, paid ? 'advisory' : 'transactionid');
+        if (paid) {
+          // Observe two rolled-back attempts while the member is still held.
+          // Unrelated shared work must be able to enter during backoff.
+          await vi.waitFor(() => expect(fenceMisses).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+          await t.db.tenant(ws, async (tx) => {
+            await tx.execute(sql`set local lock_timeout = '1s'`);
+            await lockWorkspace(tx, 'shared');
+          });
+        } else {
+          await waiting(() => pid, 'transactionid');
+        }
         expect(prepare).toHaveBeenCalledOnce();
       } finally {
         release.release();

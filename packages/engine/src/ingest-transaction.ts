@@ -56,6 +56,20 @@ export async function lockIngestGraph(
   if (!(await tryLockWorkspace(tx, 'exclusive', site))) throw new IngestFenceBusyError();
 }
 
+// A stopped worker must release its slot even during the longest retry delay.
+function backoff(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    if (signal?.aborted) done();
+    else signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
 type EscalationReason = 'members_busy' | 'membership_changed' | 'segment_definition' | 'deadlock';
 const EXCLUSIVE_FENCE_BUDGET_MS = 10_000;
 const debug = debuglog('ocmgr:ingest');
@@ -139,7 +153,7 @@ export async function ingestTransaction<T>(
         // The failed tenant transaction has ended, releasing vault, graph,
         // upload and row locks. Each retry must use the caller's tenant handle.
         const delay = Math.min(2000, 50 * 2 ** Math.min(fenceMisses++, 6) * (0.5 + Math.random()));
-        await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
+        await backoff(Math.min(delay, remaining), options.signal);
         continue;
       }
       if (error instanceof MembersBusyError) {
@@ -151,9 +165,7 @@ export async function ingestTransaction<T>(
         }
         // db.tenant (or the upload savepoint) has rolled back: no attempt fence
         // or member row is held during this bounded, jittered backoff.
-        await new Promise((resolve) =>
-          setTimeout(resolve, Math.floor(Math.random() * 25 * 2 ** busy++)),
-        );
+        await backoff(Math.floor(Math.random() * 25 * 2 ** busy++), options.signal);
         continue;
       }
       if (mode === 'exclusive') throw error;

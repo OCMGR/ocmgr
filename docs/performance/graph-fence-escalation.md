@@ -30,6 +30,10 @@ a successful deferral: set `nextAttemptAt`, re-enqueue with jittered 1–5 secon
 nor logs a job error. Singleton promotion retains the highest member, capacity
 and fence counters if a sweep wins the pending slot. A lost enqueue remains
 recoverable by `inbound.sweep`.
+
+Queued backfill pages defer for 1–5 seconds without spending a provider retry.
+Already committed batches remain durable and the cursor stays at the last
+complete page. A stopped inbound worker leaves recovery to the sweep.
 Piece polls similarly update their exact poll clock and return successfully;
 automatic presence polls preserve their checkpoint and health, updating only
 `nextPollAt` if the source revision and exact poll clock still match. Their
@@ -44,6 +48,12 @@ inside that job. Success restores the prior timeout before graph writes.
 This bounds the convoy caused by each queue turn to one second; it does not
 guarantee progress against sustained long shared holders. Shorter shared
 holds are the real cure for starvation. Lock order remains vault, graph, member.
+
+During a rolling upgrade, older inbound workers reject the new `fenceDeferrals`
+field because their payload schema is strict. Drain old `ingest.inbound` and
+`piece.inbound` workers before starting new consumers to avoid dead letters.
+If versions overlap, the receipt stays undispatched and the sweep can recover
+it after its retry deadline, with a fresh deferral count.
 
 Retries re-read state under fresh locks; durable effects and receipt status
 still commit together, and dispatch acknowledgement remains separate. Receipts
@@ -69,9 +79,11 @@ evaluation, coworker/segment work and enrichment eligibility all run inside
 that transaction. Enrichment provider I/O runs elsewhere. This reduces work
 per hold, not a hard time bound: a single company recount can touch many more
 members. The five-second debounce applies to the first send after new dirty rows.
-Productive chunks with remaining work enqueue with `startAfter: 0`; busy chunks
-retain their jittered delay. This releases the fence between chunks without
-adding five seconds per 25 members. Measure backlog age alongside hold time.
+Productive chunks with remaining work enqueue with `startAfter: 0`. If a fresh
+dirty mark has already queued a delayed successor, the runner advances that
+job in place. Failed jobs retain their retry backoff. Busy chunks still request
+a jittered delay. This releases the fence between chunks without adding five
+seconds per 25 members. Measure backlog age alongside hold time.
 
 Backfill proposal (not implemented): lower `BACKFILL_COMMIT_ROWS` from 1,000
 to about 250 for the already-splittable deferred pages. Provider fetch/mapping
@@ -101,7 +113,7 @@ transactions while preserving this lock order.
 
 ## Database verification
 
-Run with Docker/Postgres available (not run in the restricted agent session):
+Run with Docker/Postgres available:
 
 ```sh
 OCMGR_REQUIRE_DOCKER=1 pnpm exec vitest run --project '@ocmgr/engine (integration)' packages/engine/test/ingest-fence.test.ts packages/engine/test/profile-derived-fence.test.ts packages/engine/test/import-fence.test.ts packages/engine/test/inbound-queue.test.ts

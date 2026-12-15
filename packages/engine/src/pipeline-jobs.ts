@@ -258,8 +258,8 @@ export function pipelineJobs(runtime: PipelineRuntime = {}) {
     schema: z.object({ workspaceId: z.string().uuid() }),
     queue: { policy: 'short', retryLimit: 3, retryDelay: 10, retryBackoff: true, notify: true },
     work: { localConcurrency: 1, pollingIntervalSeconds: 1 },
-    // `short` keeps the first pending job, including its startAfter. Later
-    // sends do not move it earlier or postpone it; active jobs can send a successor.
+    // `short` coalesces ordinary dirty marks behind the first deadline.
+    // The runner advances a pending job only for a productive continuation.
     sendOptions: (payload) => ({
       singletonKey: payload.workspaceId,
       startAfter: DERIVED_PROFILE_DEBOUNCE_SECONDS,
