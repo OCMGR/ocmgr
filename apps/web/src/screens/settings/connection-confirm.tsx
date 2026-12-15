@@ -59,9 +59,9 @@ export function AgentAccessConfirm({
     >
       {action === 'Disable' ? (
         <>
-          Agents using {name} lose access on their next request.
+          Connected agents lose access on their next request.
           <br />
-          Re-enabling {name} won’t restore their tokens.
+          Re-enabling this {kind} won’t restore their tokens.
         </>
       ) : (
         <>

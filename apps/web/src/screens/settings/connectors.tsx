@@ -407,7 +407,9 @@ export function Connectors() {
             )
           }
         >
-          Access ends immediately for {grantReach(disconnecting)} only.
+          {disconnecting.enterprise?.revokedAt
+            ? `This blocks new access to ${grantReach(disconnecting)}.`
+            : `Access ends immediately for ${grantReach(disconnecting)} only.`}
           <br />
           {disconnecting.enterprise
             ? `Only ${disconnecting.enterprise.personName || disconnecting.email} can reconnect ${disconnecting.name}.`

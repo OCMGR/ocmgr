@@ -47,28 +47,29 @@ export function Confirm({
             <span className="mt-px flex shrink-0">{subject.icon}</span>
             <div className="min-w-0">
               <span className="font-medium">{subject.label}</span>
-              <span aria-hidden="true" className="mx-2 text-muted">
+              <span aria-hidden="true" className="mx-2 text-muted max-md:hidden">
                 /
               </span>
-              <bdi className="inline-block max-w-full align-top text-muted">{subject.detail}</bdi>
+              <bdi className="block max-w-full align-top text-muted md:inline-block">
+                {subject.detail}
+              </bdi>
             </div>
           </div>
         )
       }
     >
-      <div className={subject && 'wrap-anywhere'}>
-        {subject && (
+      {subject ? (
+        <div className="wrap-anywhere">
           <h2 className="mb-1.5 font-semibold text-section-m tracking-[-0.015em] text-ink">
             {title}
           </h2>
-        )}
-        <p
-          id={messageId}
-          className={cx(subject ? 'text-row' : 'text-base', 'leading-5 text-muted')}
-        >
-          {children}
-        </p>
-      </div>
+          <p id={messageId} className="text-row leading-5 text-muted">
+            {children}
+          </p>
+        </div>
+      ) : (
+        <p className="text-base leading-5 text-muted">{children}</p>
+      )}
       <div className={cx('flex justify-end gap-2', subject && 'mt-1.5')}>
         <Control
           variant="ghost"

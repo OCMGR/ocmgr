@@ -185,7 +185,7 @@ export function Overlay({
           form ? 'overflow-clip' : 'gap-4 p-6',
           side
             ? 'h-full max-w-[560px] overflow-y-auto border-l border-rule'
-            : `${form ? 'rounded-sheet' : 'rounded-panel'} ${width}`,
+            : `${form || heading ? 'rounded-sheet' : 'rounded-panel'} ${width}`,
           !instant && !side && 'dialog-enter',
           side && !instant && 'sheet-enter',
         )}
@@ -216,7 +216,7 @@ export function Overlay({
             aria-label="Close dialog"
             className={cx(
               'flex size-control shrink-0 items-center justify-center rounded-control text-muted hover:bg-wash hover:text-ink',
-              !form && '-mt-1 -mr-1.5',
+              !form && (heading ? '-my-1.5 -mr-2' : '-mt-1 -mr-1.5'),
             )}
           >
             <CrossIcon />

@@ -386,6 +386,32 @@ describe('trusted identity providers', () => {
     },
   );
 
+  it('keeps the selected provider and allows a retry after a failed disable', async () => {
+    const { patches } = fixture();
+    server.use(
+      http.patch(
+        '/v1/idp/trust/:id',
+        () =>
+          HttpResponse.json(
+            { error: { code: 'CONFLICT', message: 'Provider changed.' } },
+            { status: 409 },
+          ),
+        { once: true },
+      ),
+    );
+    const { user } = mountAt('/settings?section=security');
+    await user.click(await screen.findByRole('button', { name: 'Actions for Okta' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Disable' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Disable Okta?' }));
+    const disable = dialog.getByRole('button', { name: 'Disable provider' });
+    await user.click(disable);
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Provider changed.');
+    expect(dialog.getByText(okta.issuer)).toBeVisible();
+    await user.click(disable);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(patches).toEqual([{ id: okta.id, body: { enabled: false } }]);
+  });
+
   it('enables a disabled provider', async () => {
     const { patches } = fixture();
     const { user } = mountAt('/settings?section=security');

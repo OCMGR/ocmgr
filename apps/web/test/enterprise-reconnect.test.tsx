@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { reset, server, setAuth } from './server.js';
+import { recorded, reset, server, setAuth } from './server.js';
 
 beforeEach(reset);
 function fixture(mine = true, fail = false, revoked = false) {
@@ -71,7 +71,7 @@ it('reconnects your disconnected grant and refreshes the row', async () => {
   ).toBeVisible();
 });
 it('identifies who can reconnect the enterprise grant and dismisses without revoking', async () => {
-  const bodies = fixture();
+  fixture();
   const { user } = mountAt('/settings?section=access');
   await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
   const disconnect = await screen.findByRole('button', { name: 'Disconnect' });
@@ -84,7 +84,7 @@ it('identifies who can reconnect the enterprise grant and dismisses without revo
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(disconnect).toHaveFocus();
-  expect(bodies).toHaveLength(1);
+  expect(recorded.some((r) => r.path === '/auth/oauth/connectors/revoke')).toBe(false);
 });
 
 it('never offers an owner a reconnect button for someone else', async () => {
@@ -118,9 +118,10 @@ it('labels the identity provider by its everyday name', async () => {
 
 it('can disconnect future mints after an issuer policy change revoked existing tokens', async () => {
   fixture(true, false, true);
-  mountAt('/settings?section=access');
+  const { user } = mountAt('/settings?section=access');
   expect(await screen.findByText('Revoked')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Disconnect' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Disconnect' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('This blocks new access to Datum MCP.');
 });
 
 it('links enterprise agents to trusted providers in Security', async () => {
