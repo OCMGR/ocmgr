@@ -192,6 +192,31 @@ const tableFor = (
     : configured;
 };
 
+// Inspect metadata only. Even an INSERT of zero rows could fire a statement trigger.
+// ON CONFLICT (id) needs a valid, unconditional unique index on that key alone.
+// INCLUDE columns don't count. A matching deferrable index also prevents the
+// upsert, even alongside an immediate one, so check every matching arbiter.
+const POSTGRES_CHECK = `
+  SELECT
+    count(a.attnum) = cardinality($4::text[]) AND
+      bool_and(a.attname <> 'merged' OR
+        (a.atttypid = 'pg_catalog.bool'::regtype AND NOT a.attnotnull)) AS columns_ok,
+    pg_catalog.has_schema_privilege(n.oid, 'USAGE') AND
+      bool_and(pg_catalog.has_column_privilege(t.oid, a.attnum, 'INSERT')
+        AND pg_catalog.has_column_privilege(t.oid, a.attnum, 'SELECT')
+        AND (a.attname::text = $3 OR pg_catalog.has_column_privilege(t.oid, a.attnum, 'UPDATE'))) AS access_ok,
+    (SELECT bool_and(i.indimmediate)
+       FROM pg_catalog.pg_index i
+       JOIN pg_catalog.pg_attribute k ON k.attrelid = i.indrelid AND k.attnum = i.indkey[0]
+      WHERE i.indrelid = t.oid AND i.indisunique AND i.indisvalid
+        AND i.indpred IS NULL AND i.indnkeyatts = 1 AND k.attname::text = $3) AS key_ok
+  FROM pg_catalog.pg_class t
+  JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+  LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid
+    AND a.attnum > 0 AND NOT a.attisdropped AND a.attname::text = ANY($4::text[])
+  WHERE n.nspname::text = $1 AND t.relname::text = $2 AND t.relkind IN ('r', 'p')
+  GROUP BY t.oid, n.oid`;
+
 /** Adapters for the exact props of the reviewed warehouse actions. Values never enter SQL. */
 export function warehouseSinkProps(
   piece: string,
@@ -207,6 +232,10 @@ export function warehouseSinkProps(
     const names = Object.keys(columns);
     const key = String(props.conflict_target);
     if (!names.includes(key)) throw new Error('Sink row is missing its member key');
+    const schema = config.schema ?? 'public';
+    const table = tableFor(config, key, 'ocmgr_members', 'ocmgr_organisations');
+    const target = `${identifier(schema)}.${identifier(table)}`;
+    const columnList = names.map(identifier).join(', ');
     const batch = [...new Map((rows ?? [columns]).map((r) => [r[key], r])).values()];
     const updates = names
       .filter((n) => n !== key)
@@ -214,11 +243,11 @@ export function warehouseSinkProps(
     return {
       query:
         props.ocmgr_check === true
-          ? `SELECT ${names.map(identifier).join(', ')} FROM ${identifier(config.schema ?? 'public')}.${identifier(tableFor(config, key, 'ocmgr_members', 'ocmgr_organisations'))} WHERE false${names.includes('merged') ? ' AND "merged" IS TRUE' : ''}`
-          : `INSERT INTO ${identifier(config.schema ?? 'public')}.${identifier(tableFor(config, key, 'ocmgr_members', 'ocmgr_organisations'))} (${names.map(identifier).join(', ')}) VALUES ${batch.map((_, row) => `(${names.map((_, i) => `$${row * names.length + i + 1}`).join(', ')})`).join(', ')} ON CONFLICT (${identifier(key)}) ${updates.length ? `DO UPDATE SET ${updates.join(', ')}` : 'DO NOTHING'}`,
+          ? POSTGRES_CHECK
+          : `INSERT INTO ${target} (${columnList}) VALUES ${batch.map((_, row) => `(${names.map((_, i) => `$${row * names.length + i + 1}`).join(', ')})`).join(', ')} ON CONFLICT (${identifier(key)}) ${updates.length ? `DO UPDATE SET ${updates.join(', ')}` : 'DO NOTHING'}`,
       args:
         props.ocmgr_check === true
-          ? []
+          ? [schema, table, key, names]
           : batch.flatMap((r) =>
               names.map((n) => (Array.isArray(r[n]) ? JSON.stringify(r[n]) : (r[n] ?? null))),
             ),

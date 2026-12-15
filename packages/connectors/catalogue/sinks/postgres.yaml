@@ -158,6 +158,14 @@ sink:
     point the sink's connection at the database and table, and run
     `ocmgr sink verify <sink>` again.
 
+  key_property_check:
+    action: run-query
+    path: /
+    body:
+      ocmgr_check: true
+      conflict_target: '{key_property}'
+      columns: '{fields}'
+
   actions:
     # `path` is not an HTTP path — this piece has no HTTP surface. See the
     # header. `columns` is the mapped row; `conflict_target` is the key the

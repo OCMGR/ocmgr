@@ -283,6 +283,39 @@ export async function invokeSinkAction(
   return outcome;
 }
 
+/** The pinned run-query action returns the result rows directly. Never retain
+ * arbitrary database output or infer a valid key from an HTTP success alone. */
+function postgresCheckResult(result: unknown, key: string, markMerges: boolean): SinkOutcome {
+  const row = Array.isArray(result) && result.length === 1 ? record(result[0]) : {};
+  const refused = (reason: string): SinkOutcome => ({
+    status: 'skipped',
+    code: 422,
+    repairable: true,
+    reason,
+  });
+  if (Array.isArray(result) && result.length === 0)
+    return refused('PostgreSQL target table not found. Check the database, schema and table name.');
+  if (typeof row.columns_ok !== 'boolean')
+    return refused(
+      'PostgreSQL returned an unreadable table check. Verify the connection and retry.',
+    );
+  if (row.columns_ok !== true)
+    return refused(
+      markMerges
+        ? 'Check all mapped PostgreSQL columns, including the nullable Boolean merged column.'
+        : 'The PostgreSQL table is missing required columns. Check the mapped columns and status fields.',
+    );
+  if (row.key_ok !== true)
+    return refused(
+      `PostgreSQL requires a non-deferrable primary key or unique index on ${key} alone, without a WHERE clause.`,
+    );
+  if (row.access_ok !== true)
+    return refused(
+      `Check PostgreSQL schema USAGE, SELECT and INSERT on the mapped columns, and UPDATE on all of them except ${key}.`,
+    );
+  return { status: 'ok', response: { status: 200, body: { targetColumns: 'present' } } };
+}
+
 async function runSinkAction(
   ctx: ConnectorContext<PieceConfig>,
   input: SinkInvocation,
@@ -306,6 +339,16 @@ async function runSinkAction(
   // A non-batched call must release the finite readiness barrier before I/O.
   input.runtime?.warehouseDispatch?.settled?.(input.delivery?.id ?? '');
   const tokens = { key_property: input.sink.sink.key_property, ...input.tokens };
+  const postgresCheck =
+    input.sink.sink.piece === '@activepieces/piece-postgres' &&
+    record(input.action.body).ocmgr_check === true;
+  if (postgresCheck) {
+    // A subsequent erasure can need every column, even on a filtered sink.
+    const names = input.sink.fields.map((field) => field.to);
+    names.push('version', input.sink.subject === 'organisation' ? 'dissolved' : 'redacted');
+    if (input.verifyMergeMarker) names.push('merged');
+    tokens.fields = Object.fromEntries(names.map((name) => [name, null]));
+  }
   if (input.sink.sink.adapter === 'bigquery') {
     const run = (fence?: BigQueryFence) =>
       invokeBigQuery(
@@ -585,18 +628,14 @@ async function runSinkAction(
           ? { mayHaveWritten: true }
           : {}),
       };
-    if (
-      input.verifyMergeMarker &&
-      input.sink.id === 'postgres' &&
-      record(input.action.body).ocmgr_check === true &&
-      err instanceof PieceInvocationError
-    ) {
+    if (record(input.action.body).ocmgr_check === true && err instanceof PieceInvocationError) {
       return {
-        status: 'skipped',
-        code: 422,
-        repairable: true,
-        reason:
-          'Postgres could not read the member columns. Check SELECT access and the nullable Boolean merged column, then verify again.',
+        status: 'retry',
+        seconds: SINK_DEFAULT_RETRY_SECONDS,
+        reason: postgresCheck
+          ? 'Could not inspect PostgreSQL metadata. Check the connection and catalogue access, then verify again.'
+          : (snowflakeFailureReason(err.snowflake) ??
+            'Could not inspect the Snowflake target. Check the connection and SELECT access, then verify again.'),
       };
     }
     const snowflake = pieceFailureDetails(err)?.snowflake;
@@ -655,6 +694,12 @@ async function runSinkAction(
     }
     throw err;
   }
+  if (postgresCheck)
+    return postgresCheckResult(
+      outcome.result,
+      input.sink.sink.key_property,
+      input.verifyMergeMarker === true,
+    );
   const raw = record(outcome.result);
   // Unwrap whichever shape arrives: the response envelope itself or a wrapper containing it.
   const result = Object.hasOwn(raw, 'response') ? record(raw.response) : raw;
@@ -689,11 +734,7 @@ async function runSinkAction(
        * It also leaves the pinned action's sibling `request`, which carries the
        * body we sent, out of what any caller can hold.
        */
-      response:
-        input.sink.sink.piece === '@activepieces/piece-postgres' &&
-        record(input.action.body).ocmgr_check === true
-          ? { status: 200, body: { targetColumns: 'present' } }
-          : result,
+      response: result,
     };
   }
   if (status === 429 || status >= 500) {
