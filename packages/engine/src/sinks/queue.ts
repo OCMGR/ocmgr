@@ -2,7 +2,7 @@
 import type { TenantTx } from '@ocmgr/db';
 import type { SinkSubjectKind } from '@ocmgr/pieces-host';
 import { scrubPersonalOrganisationReceipts } from './organisation-history.js';
-import { type SinkActionName, sinkDeliveries } from './shared.js';
+import { type DeliveryRow, type SinkActionName, sinkDeliveries } from './shared.js';
 
 export interface EnqueuedSinkDelivery {
   deliveryId: string;
@@ -28,7 +28,10 @@ export interface EnqueuedSinkDelivery {
   action: SinkActionName;
 }
 
-export type PendingSinkDelivery = Omit<EnqueuedSinkDelivery, 'deliveryId'> & { eventId: string };
+export type PendingSinkDelivery = Omit<EnqueuedSinkDelivery, 'deliveryId'> & {
+  eventId: string;
+  s3Cleanup?: NonNullable<DeliveryRow['s3Cleanup']>;
+};
 
 export async function insertSinkDeliveries(
   tx: TenantTx,
@@ -59,6 +62,7 @@ export async function insertSinkDeliveries(
           farId,
           usageBackfill = false,
           analyticsEvent,
+          s3Cleanup,
         }) => ({
           sinkId,
           eventId,
@@ -70,6 +74,7 @@ export async function insertSinkDeliveries(
           farId,
           usageBackfill,
           analyticsEvent,
+          s3Cleanup,
           requestProtocol: 0 as const,
         }),
       ),
@@ -85,7 +90,7 @@ export async function insertSinkDeliveries(
     `${sinkId.toLowerCase()}:${eventId.toLowerCase()}`;
   const ids = new Map(created.map((row) => [deliveryKey(row.sinkId, row.eventId), row]));
   const out: EnqueuedSinkDelivery[] = [];
-  for (const { eventId, ...row } of pending) {
+  for (const { eventId, s3Cleanup: _cleanup, ...row } of pending) {
     const key = deliveryKey(row.sinkId, eventId);
     const inserted = ids.get(key);
     if (inserted === undefined) continue;

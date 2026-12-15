@@ -132,6 +132,35 @@ fails if the two stop agreeing. The image's `preinstall` walks `sinks/` as well
 as `pieces/`, so all five packages are in the image and a self-host instance
 with no outbound npm access still has the whole write direction.
 
+## Check S3 erasure
+
+Run `OCMGR_REQUIRE_DOCKER=1 pnpm exec vitest run packages/engine/test/sinks-s3-erasure.test.ts`
+with Docker running. The test inspects gzipped uploads without AWS credentials.
+It checks the original keys, tombstones, a same-email control, a partial
+failure, membership windows and cleanup across multiple claims.
+
+A member or activity erasure writes a new tombstone, then overwrites earlier
+objects for that subject with redacted JSONL. The same rule applies to a
+personal organisation on dissolution. The old keys retain their original UTC
+partition, event version and delivery sequence. Readers should select the
+highest sequence per subject and apply tombstones to downstream copies.
+
+Each possible S3 write retains its delivery receipt beyond the ordinary
+90-day pruning window so the worker can reconstruct the key. The nullable
+`s3_cleanup` field records progress and any relevant membership windows.
+An interrupted cleanup resumes under the erasure delivery's lease.
+
+Allow `s3:PutObject` on existing keys. After a possible write, Datum keeps the
+bucket and prefix fixed so a cleanup cannot succeed against a different
+destination. Credentials can still rotate. Create a separate connection for
+another bucket or prefix and retain the old connection for erasures.
+
+An overwrite only replaces the current object. For versioned buckets,
+set [noncurrent version expiration](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html)
+according to the owner's retention policy. Review old prefixes, previously
+pruned delivery addresses and erasures completed before this change separately.
+The worker does not list the bucket or replay completed erasures.
+
 ## Check the HubSpot integration
 
 ```sh

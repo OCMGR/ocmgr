@@ -1,0 +1,1 @@
+ALTER TABLE "sink_deliveries" ADD COLUMN "s3_cleanup" jsonb;

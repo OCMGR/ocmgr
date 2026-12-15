@@ -200,7 +200,8 @@ describe.skipIf(databaseUrl() === null)('a vendor refusal of an owed erasure', (
 
     // A Google 404 cannot tell a deleted spreadsheet from one the grant cannot
     // reach, and a Snowflake 404 is no record of ours: both stay owed.
-    const heldOn404 = vendor === 'sheets' || vendor === 'snowflake';
+    // S3 writes to a missing bucket fail for every key, including the tombstone.
+    const heldOn404 = vendor === 'sheets' || vendor === 'snowflake' || vendor === 's3';
     it(`${heldOn404 ? 'holds' : 'ends'} it on a 404`, async () => {
       const f = await fixture(mapping, vendor, subject);
       const outcome = await f.deliver(http(404));
