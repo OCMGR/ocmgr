@@ -69,13 +69,16 @@ export function inboundReceipt(payload: object): {
   id?: string;
   busyDeferrals?: number;
   capDeferrals?: number;
+  fenceDeferrals?: number;
 } {
   return payload;
 }
 
 export function isInboundDeferral(payload: object): boolean {
   const p = inboundReceipt(payload);
-  return p.busyDeferrals !== undefined || p.capDeferrals !== undefined;
+  return (
+    p.busyDeferrals !== undefined || p.capDeferrals !== undefined || p.fenceDeferrals !== undefined
+  );
 }
 
 /** A sweep may win the pending slot while a handler is still running. Promote
@@ -109,7 +112,8 @@ export async function sendInbound(
       `UPDATE ${schema}.job SET
          data = data || jsonb_strip_nulls(jsonb_build_object(
            'busyDeferrals', greatest((data->>'busyDeferrals')::numeric, $3::numeric),
-           'capDeferrals', greatest((data->>'capDeferrals')::numeric, $4::numeric))),
+           'capDeferrals', greatest((data->>'capDeferrals')::numeric, $4::numeric),
+           'fenceDeferrals', greatest((data->>'fenceDeferrals')::numeric, $8::numeric))),
          start_after = greatest(start_after, schedule.deadline),
          keep_until = greatest(keep_until, schedule.deadline + (keep_until - start_after)),
          group_id = coalesce(group_id, $6::text),
@@ -130,6 +134,7 @@ export async function sendInbound(
         startAfterValue(options.startAfter),
         options.group?.id ?? null,
         options.group?.tier ?? null,
+        p.fenceDeferrals ?? null,
       ],
     );
     if (rows.length) return null;

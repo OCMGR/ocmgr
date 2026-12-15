@@ -12,23 +12,47 @@ import {
   tryLockWorkspace,
 } from '@ocmgr/db';
 import { recordMetric } from '@ocmgr/telemetry';
+import { sql } from 'drizzle-orm';
 import { pgError } from './errors.js';
 import { IdentityMembershipChanged } from './ingest-member-locks.js';
 
 /** A shared-fence writer reached a label/filter definition write; redo it exclusive. */
 export class SegmentDefinitionWrite extends Error {}
 
-/** Retryable queue failure: no receipt or graph writes committed. */
+/** Local contention: no receipt or graph writes committed; queued intake defers. */
 export class IngestFenceBusyError extends Error {
-  constructor() {
+  constructor(readonly boundedWait = false) {
     super('The graph fence is busy; retry the prepared ingest later');
     this.name = 'IngestFenceBusyError';
   }
 }
 
-/** Keep the caller's vault -> graph -> member lock order. Never queue exclusive. */
-export async function lockIngestGraph(tx: TenantTx, mode: GraphFenceMode, site: FenceSite) {
+/** Keep vault -> graph -> member order. Only a starvation turn queues, for at most 1s. */
+export async function lockIngestGraph(
+  tx: TenantTx,
+  mode: GraphFenceMode,
+  site: FenceSite,
+  boundedWait = false,
+) {
   if (mode === 'shared') return lockWorkspace(tx, mode, site);
+  if (boundedWait) {
+    const previous = await tx.execute<{ timeout: string }>(
+      sql`select current_setting('lock_timeout') as timeout`,
+    );
+    await tx.execute(sql`set local lock_timeout = '1s'`);
+    try {
+      await lockWorkspace(tx, 'exclusive', site);
+    } catch (error) {
+      // Only this graph acquisition's timeout is local fence pressure. The
+      // transaction is aborted; rollback restores its settings and all locks.
+      if (pgError(error)?.code === '55P03') throw new IngestFenceBusyError(true);
+      throw error;
+    }
+    await tx.execute(
+      sql`select set_config('lock_timeout', ${previous.rows[0]?.timeout ?? '0'}, true)`,
+    );
+    return;
+  }
   if (!(await tryLockWorkspace(tx, 'exclusive', site))) throw new IngestFenceBusyError();
 }
 
@@ -46,6 +70,8 @@ export interface IngestTransactionOptions {
   /** Keep the prepared page in memory and attempt exclusive after local retries. */
   exclusiveOnBusy?: boolean;
   graphMode?: GraphFenceMode;
+  /** Time spent retrying exclusive acquisition; short-lived inbound slots use 1s. */
+  exclusiveFenceBudgetMs?: number;
   connectionKind?: string;
   signal?: AbortSignal | undefined;
   log?: ((message: string, fields?: Record<string, unknown>) => void) | undefined;
@@ -67,6 +93,7 @@ export async function ingestTransaction<T>(
   let ownershipRetries = 0;
   let exclusiveStarted: number | undefined;
   let fenceMisses = 0;
+  const fenceBudgetMs = options.exclusiveFenceBudgetMs ?? EXCLUSIVE_FENCE_BUDGET_MS;
   const escalate = (reason: EscalationReason) => {
     mode = 'exclusive';
     exclusiveStarted = performance.now();
@@ -87,10 +114,7 @@ export async function ingestTransaction<T>(
   };
   for (;;) {
     assertAttempt();
-    if (
-      exclusiveStarted !== undefined &&
-      performance.now() - exclusiveStarted >= EXCLUSIVE_FENCE_BUDGET_MS
-    )
+    if (exclusiveStarted !== undefined && performance.now() - exclusiveStarted >= fenceBudgetMs)
       throw new IngestFenceBusyError();
     try {
       return await db.tenant(workspaceId, async (tx) => {
@@ -107,8 +131,10 @@ export async function ingestTransaction<T>(
       assertAttempt();
       if (options.singleAttempt) throw error;
       if (error instanceof IngestFenceBusyError) {
+        // One bounded queue turn per job, never a series of one-second convoys.
+        if (error.boundedWait) throw error;
         exclusiveStarted ??= performance.now();
-        const remaining = EXCLUSIVE_FENCE_BUDGET_MS - (performance.now() - exclusiveStarted);
+        const remaining = fenceBudgetMs - (performance.now() - exclusiveStarted);
         if (remaining <= 0) throw error;
         // The failed tenant transaction has ended, releasing vault, graph,
         // upload and row locks. Each retry must use the caller's tenant handle.

@@ -117,6 +117,39 @@ describe.skipIf(databaseUrl() === null)('shared ingest derived work and source r
       ).rows,
     }));
 
+  it('schedules productive chunks immediately, committing 25 members at a time', async () => {
+    const p = await setup();
+    await h.db.tenant(p.ws, (tx) =>
+      tx
+        .insert(schema.members)
+        .values(Array.from({ length: 26 }, () => ({ derivedDirtyAt: new Date(at) }))),
+    );
+    const derived = pipelineJobs().derived;
+    const enqueue = vi.fn(async (..._args: unknown[]) => null);
+    const ctx = {
+      db: h.db,
+      now: () => new Date(),
+      log: vi.fn(),
+      enqueue,
+      jobId: 'derived',
+      jobName: 'profile.derived',
+    };
+    await h.db.tenant(p.ws, (tx) => derived.run(tx, { workspaceId: p.ws }, ctx));
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+      derived,
+      { workspaceId: p.ws },
+      { startAfter: 0 },
+    );
+    const dirty = () =>
+      h.db.tenant(p.ws, (tx) =>
+        tx.select().from(schema.members).where(isNotNull(schema.members.derivedDirtyAt)),
+      );
+    expect(await dirty()).toHaveLength(1);
+    await h.db.tenant(p.ws, (tx) => derived.run(tx, { workspaceId: p.ws }, ctx));
+    expect(await dirty()).toHaveLength(0);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+  });
+
   it('drains overdue work beside existing and new shared-fence holders', async () => {
     const p = await setup();
     await h.db.tenant(p.ws, async (tx) => {

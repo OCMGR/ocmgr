@@ -6,6 +6,7 @@ import {
   tryLockWorkspace,
 } from '@ocmgr/db';
 import { installRegistry } from '@ocmgr/telemetry';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IdentityMembershipChanged } from '../src/ingest-member-locks.js';
 import {
@@ -221,3 +222,52 @@ it('charges transaction time to the exclusive budget and records an initial busy
     reset();
   }
 });
+
+it('uses a one-second exclusive budget when the inbound job supplies it', async () => {
+  const db = database();
+  vi.mocked(tryLockWorkspace).mockResolvedValue(false);
+  const work = ingestTransaction(
+    db,
+    'workspace',
+    (tx, mode) => lockIngestGraph(tx, mode, 'inbound.commit'),
+    { graphMode: 'exclusive', exclusiveFenceBudgetMs: 1000 },
+  );
+  const rejected = expect(work).rejects.toBeInstanceOf(IngestFenceBusyError);
+  await vi.advanceTimersByTimeAsync(1000);
+  await rejected;
+  expect(db.active()).toBe(false);
+  expect(lockWorkspace).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'bounds the starvation lock and restores the old timeout only on success (timeout=%s)',
+  async (timeout) => {
+    const queries: { sql: string; params: unknown[] }[] = [];
+    const tx = {
+      workspaceId: 'workspace',
+      execute: vi.fn(async (query) => {
+        queries.push(new PgDialect().sqlToQuery(query));
+        return { rows: [{ timeout: '7s' }] };
+      }),
+    } as unknown as TenantTx;
+    if (timeout)
+      vi.mocked(lockWorkspace).mockRejectedValue(
+        new Error('wrapped', { cause: Object.assign(new Error('busy'), { code: '55P03' }) }),
+      );
+    const tenant = vi.fn(async (_ws, run) => run(tx));
+    const work = ingestTransaction(
+      { tenant },
+      'workspace',
+      (tx, mode) => lockIngestGraph(tx, mode, 'inbound.commit', true),
+      { graphMode: 'exclusive' },
+    );
+    if (timeout) await expect(work).rejects.toBeInstanceOf(IngestFenceBusyError);
+    else await work;
+    expect(tenant).toHaveBeenCalledTimes(1);
+    expect(lockWorkspace).toHaveBeenCalledExactlyOnceWith(tx, 'exclusive', 'inbound.commit');
+    expect(tryLockWorkspace).not.toHaveBeenCalled();
+    expect(queries[1]?.sql).toBe("set local lock_timeout = '1s'");
+    if (timeout) expect(queries).toHaveLength(2);
+    else expect(queries[2]?.params).toEqual(['7s']);
+  },
+);

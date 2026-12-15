@@ -7,12 +7,13 @@ import {
 } from '@ocmgr/db';
 import type { JobContext } from '@ocmgr/jobs';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { attributionMayMove } from '../src/attribution.js';
 import { hashAvatars } from '../src/avatars.js';
 import { backgroundFenceDelaySeconds } from '../src/background-fence.js';
 import { SegmentDefinitionWrite } from '../src/ingest-transaction.js';
 import { pipelineJobs } from '../src/pipeline-jobs.js';
+import * as derivedProfiles from '../src/profile-derived.js';
 import { refreshDerivedProfiles } from '../src/profile-derived.js';
 import { recomputeProfiles } from '../src/profiles.js';
 import { segmentJobs } from '../src/segment-jobs.js';
@@ -112,7 +113,7 @@ it('does not take either fence when recovery finds no dirty work', async () => {
   expect(tryLockWorkspace).not.toHaveBeenCalled();
 });
 
-it('debounces all derived sends by five seconds and resends a busy job with short jitter', async () => {
+it('debounces initial derived sends by five seconds and resends a busy job with short jitter', async () => {
   const { derived } = pipelineJobs();
   const tx = transaction();
   vi.mocked(tx.execute).mockResolvedValueOnce({ rows: [{ held: false }] } as never);
@@ -261,4 +262,22 @@ it('resends busy avatar writes without the minute throttle swallowing the contin
     { ...payload, deferredSince: now.toISOString() },
     { startAfter: expect.any(Number) },
   );
+});
+
+afterEach(() => vi.restoreAllMocks());
+it('continues productive derived chunks immediately, preserving debounce only on initial sends', async () => {
+  vi.spyOn(derivedProfiles, 'refreshDerivedProfiles').mockResolvedValue({
+    processed: 25,
+    remaining: true,
+  });
+  const { derived } = pipelineJobs();
+  const tx = transaction();
+  const ctx = context(tx);
+  await derived.run(tx, { workspaceId: ws }, ctx);
+  expect(ctx.enqueue).toHaveBeenCalledExactlyOnceWith(
+    derived,
+    { workspaceId: ws },
+    { startAfter: 0 },
+  );
+  expect(derived.sendOptions?.({ workspaceId: ws })).toEqual({ singletonKey: ws, startAfter: 5 });
 });

@@ -16,6 +16,7 @@ import {
   processInbound,
   pushSourceData,
 } from '../src/inbound.js';
+import { inboundJobs } from '../src/inbound-jobs.js';
 import { IngestFenceBusyError } from '../src/ingest-transaction.js';
 import { createSegment } from '../src/segments.js';
 
@@ -97,7 +98,7 @@ describe.skipIf(databaseUrl() === null)('inbound exclusive fence contention', ()
         await tx.execute(sql`set local lock_timeout = '1s'`);
         await lockWorkspace(tx, 'shared', 'sink.deliver');
         const waiting = await tx.execute(
-          sql`select 1 from pg_locks where locktype = 'advisory' and classid = 20260906 and not granted`,
+          sql`select 1 from pg_locks where locktype = 'advisory' and classid = 20260906 and objid = hashtext(${p.ws})::oid and not granted`,
         );
         expect(waiting.rows).toHaveLength(0);
       });
@@ -188,4 +189,102 @@ describe.skipIf(databaseUrl() === null)('inbound exclusive fence contention', ()
       expect(await tx.select().from(schema.members)).toHaveLength(1);
     });
   });
+
+  it.each([0, 8])(
+    'successfully defers an exclusive inbound job after %i fence misses and dispatches once later',
+    async (fenceDeferrals) => {
+      const p = await setup();
+      const held = gate(),
+        release = gate();
+      const holder = h.db.tenant(p.ws, async (tx) => {
+        await lockWorkspace(tx, 'shared', 'backfill.page');
+        held.release();
+        await release.promise;
+      });
+      const dispatch = vi.fn();
+      const enqueue = vi.fn(async (..._args: unknown[]) => null);
+      let now = new Date();
+      const ctx = {
+        db: h.db,
+        now: () => now,
+        log: vi.fn(),
+        enqueue,
+        jobId: 'fence',
+        jobName: 'ingest.inbound',
+      };
+      const job = inboundJobs({ dispatch, merge: 'off' }).process;
+      let work: Promise<unknown> | undefined;
+      try {
+        await held.promise;
+        work = job.run(
+          {
+            workspaceId: p.ws,
+            id: p.id,
+            busyDeferrals: 16,
+            ...(fenceDeferrals ? { fenceDeferrals } : {}),
+          },
+          ctx,
+        );
+        if (fenceDeferrals) {
+          await vi.waitFor(
+            async () => {
+              const waiting = await h.db.tenant(p.ws, (tx) =>
+                tx.execute(
+                  sql`select 1 from pg_locks where locktype = 'advisory' and classid = 20260906 and objid = hashtext(${p.ws})::oid and not granted`,
+                ),
+              );
+              expect(waiting.rows).toHaveLength(1);
+            },
+            { timeout: 3000, interval: 20 },
+          );
+        }
+        await expect(work).resolves.toBeUndefined();
+        expect(dispatch).not.toHaveBeenCalled();
+        expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+          job,
+          { workspaceId: p.ws, id: p.id, busyDeferrals: 16, fenceDeferrals: fenceDeferrals + 1 },
+          { startAfter: expect.any(Number) },
+        );
+        await h.db.tenant(p.ws, async (tx) => {
+          await tx.execute(sql`set local lock_timeout = '1s'`);
+          // The failed starvation turn must leave no exclusive waiter behind it.
+          await lockWorkspace(tx, 'shared', 'sink.deliver');
+          const [receipt] = await tx
+            .select()
+            .from(schema.inboundEvents)
+            .where(eq(schema.inboundEvents.id, p.id));
+          expect(receipt).toMatchObject({
+            status: 'received',
+            processedAt: null,
+            dispatchedAt: null,
+            effects: null,
+          });
+          expect(receipt?.nextAttemptAt?.getTime()).toBeGreaterThan(now.getTime());
+          expect(await tx.select().from(schema.identities)).toHaveLength(0);
+          now = new Date((receipt?.nextAttemptAt?.getTime() ?? 0) + 1);
+          expect((await pendingInbound(tx, 100, now)).some((row) => row.id === p.id)).toBe(true);
+        });
+      } finally {
+        release.release();
+        await Promise.allSettled([holder, ...(work ? [work] : [])]);
+      }
+      const successor = {
+        workspaceId: p.ws,
+        id: p.id,
+        busyDeferrals: 16,
+        fenceDeferrals: fenceDeferrals + 1,
+      };
+      await job.run(successor, ctx);
+      await job.run(successor, ctx);
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      await h.db.tenant(p.ws, async (tx) => {
+        expect(await tx.select().from(schema.identities)).toHaveLength(1);
+        const [receipt] = await tx
+          .select()
+          .from(schema.inboundEvents)
+          .where(eq(schema.inboundEvents.id, p.id));
+        expect(receipt?.dispatchedAt).toBeInstanceOf(Date);
+      });
+    },
+  );
 });

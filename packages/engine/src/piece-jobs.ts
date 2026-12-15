@@ -726,7 +726,7 @@ export function pieceJobs(runtime: PieceJobRuntime) {
           await acknowledgePieceEffects(ctx.db, p.workspaceId, p.connectionId, effects.id);
         }
       } catch (error) {
-        if (error instanceof IngestFenceBusyError) throw error;
+        const fenceBusy = error instanceof IngestFenceBusyError;
         const cancelled = isPieceCancelledError(error);
         // A refresh that never started is local pressure too, and says nothing.
         const refreshBusy = isOAuthBusyError(error);
@@ -735,24 +735,25 @@ export function pieceJobs(runtime: PieceJobRuntime) {
         ctx.log(
           cancelled
             ? 'piece: poll cancelled'
-            : refreshBusy || membersBusy
+            : refreshBusy || membersBusy || fenceBusy
               ? 'piece: poll deferred'
               : 'piece: poll failed',
           { connection_id: p.connectionId, ...failureIdentity(error) },
         );
-        const capacity = isPieceCapacityError(error) || refreshBusy || membersBusy;
-        const seconds = membersBusy
-          ? 1 + Math.floor(Math.random() * 5)
-          : error instanceof Error && 'retryAfterSeconds' in error
-            ? Number(error.retryAfterSeconds)
-            : 300;
+        const capacity = isPieceCapacityError(error) || refreshBusy || membersBusy || fenceBusy;
+        const seconds =
+          membersBusy || fenceBusy
+            ? 1 + Math.floor(Math.random() * 5)
+            : error instanceof Error && 'retryAfterSeconds' in error
+              ? Number(error.retryAfterSeconds)
+              : 300;
         if (pollClock !== undefined)
           await ctx.db.tenant(p.workspaceId, (tx) =>
             tx
               .update(schema.pieceStates)
               .set({
                 // A stop says nothing about the source, so what was true before stays.
-                ...(cancelled || refreshBusy || membersBusy
+                ...(cancelled || refreshBusy || membersBusy || fenceBusy
                   ? {}
                   : { lastError: capacity ? PIECE_BUSY_MESSAGE : pollFailureReason(error) }),
                 nextPollAt: new Date(

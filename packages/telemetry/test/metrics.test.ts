@@ -370,3 +370,10 @@ it.each(['members_busy', 'membership_changed', 'segment_definition', 'deadlock']
     );
   },
 );
+
+it('exports fence contention as a successful inbound busy deferral', async () => {
+  const telemetry = exporterHarness();
+  shutdown = telemetry.shutdown;
+  recordMetric('datum.inbound.busy.deferrals', 1, { level: 'fence' });
+  expect(await telemetry.scrape()).toContain('datum_inbound_busy_deferrals_total{level="fence"} 1');
+});

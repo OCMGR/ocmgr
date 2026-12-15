@@ -272,7 +272,7 @@ export function pipelineJobs(runtime: PipelineRuntime = {}) {
         await ctx.enqueue(
           derived,
           payload,
-          result.busy ? { startAfter: backgroundFenceDelaySeconds() } : undefined,
+          result.busy ? { startAfter: backgroundFenceDelaySeconds() } : { startAfter: 0 },
         );
       ctx.log('pipeline: derived profiles refreshed', result);
     },

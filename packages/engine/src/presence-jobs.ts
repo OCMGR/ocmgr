@@ -10,7 +10,7 @@ import {
 } from '@ocmgr/db';
 import { CAP_DEFER_MAX_SECONDS, defineSystemJob } from '@ocmgr/jobs';
 import { lockWorkspace } from '@ocmgr/vault';
-import { and, eq, inArray, lte } from 'drizzle-orm';
+import { and, eq, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { storedConnectorSettings } from './connector-config.js';
 import { PresenceError } from './errors.js';
@@ -103,11 +103,16 @@ export async function syncPresence(
       .from(schema.connections)
       .where(eq(schema.connections.id, connectionId))
       .for('share');
-    const [source] = await tx
-      .select()
+    const [snapshot] = await tx
+      .select({
+        source: schema.presenceSources,
+        pollClock: sql<string>`${schema.presenceSources.nextPollAt}::text`,
+      })
       .from(schema.presenceSources)
       .where(eq(schema.presenceSources.connectionId, connectionId));
-    if (!connection || !source) throw new PresenceError('NOT_FOUND', 'Presence source not found.');
+    const source = snapshot?.source;
+    if (!connection || !source || !snapshot)
+      throw new PresenceError('NOT_FOUND', 'Presence source not found.');
     if (automatic && (await deferStoppedPresence(tx, connectionId, connection.status, now())))
       return null;
     if (!source.enabled || source.mode !== 'discourse')
@@ -115,7 +120,7 @@ export async function syncPresence(
         'USAGE',
         'Sync is for enabled Discourse presence. Circle collects during imports and daily reconciliation; PostHog uses its existing poller; other sources push daily records.',
       );
-    return { connection, source };
+    return { connection, source, pollClock: snapshot.pollClock };
   });
   if (loaded === null) return deferredPresence();
   try {
@@ -217,7 +222,27 @@ export async function syncPresence(
     });
   } catch (error) {
     if (error instanceof PresenceDryRun) return error.result;
-    if (error instanceof IngestFenceBusyError) throw error;
+    if (error instanceof IngestFenceBusyError) {
+      if (!automatic || dryRun) throw error;
+      // Local pressure says nothing about source health. Preserve a newer
+      // checkpoint or operator wakeup, including sub-millisecond poll clocks.
+      await db.tenant(workspaceId, (tx) =>
+        tx
+          .update(schema.presenceSources)
+          .set({
+            nextPollAt: new Date(now().getTime() + (1 + Math.floor(Math.random() * 5)) * 1000),
+          })
+          .where(
+            and(
+              eq(schema.presenceSources.connectionId, connectionId),
+              eq(schema.presenceSources.revision, loaded.source.revision),
+              sql`${schema.presenceSources.nextPollAt} = ${loaded.pollClock}::timestamptz`,
+            ),
+          ),
+      );
+      runtime.log?.('presence: poll deferred', { connection_id: connectionId });
+      return deferredPresence();
+    }
     if (dryRun) throw error;
     // The commit's own refusal: another poll or an edit got there first. Not
     // a source failure, so it does not mark the source failed or say "verify

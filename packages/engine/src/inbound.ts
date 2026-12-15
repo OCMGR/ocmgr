@@ -2252,6 +2252,8 @@ async function processInboundOnce(
     /** A bounded fairness attempt after repeated NOWAIT deferrals. */
     memberLockTimeoutMs?: number | undefined;
     graphMode?: GraphFenceMode | undefined;
+    exclusiveFenceBudgetMs?: number;
+    boundedFenceWait?: boolean;
   },
 ): Promise<InboundEffects | null> {
   const inspect = async (tx: TenantTx, effects: InboundEffects): Promise<InboundEffects> => ({
@@ -2442,7 +2444,7 @@ async function processInboundOnce(
         await lockWorkspace(tx, 'shared', 'inbound.commit');
       // Graph fence shared: member writes are locked; derived work is deferred (ADR 0053).
       // Labels too: a definition write throws SegmentDefinitionWrite and retries exclusive.
-      await lockIngestGraph(tx, mode, 'inbound.commit');
+      await lockIngestGraph(tx, mode, 'inbound.commit', dispatch?.boundedFenceWait);
       const memberLockOptions = {
         noWait:
           mode === 'shared' &&
@@ -2737,6 +2739,9 @@ async function processInboundOnce(
       signal,
       memberBusyRetries: paidPage ? 3 : 0,
       exclusiveOnBusy: paidPage,
+      ...(dispatch?.exclusiveFenceBudgetMs !== undefined
+        ? { exclusiveFenceBudgetMs: dispatch.exclusiveFenceBudgetMs }
+        : {}),
       ...(dispatch?.graphMode ? { graphMode: dispatch.graphMode } : {}),
     });
     if (receivedAt)
