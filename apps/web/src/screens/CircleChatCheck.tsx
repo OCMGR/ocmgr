@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { useScreenRequest } from '../api/screen-request.js';
+import { verifyConnection } from '../api/verification.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -106,13 +107,8 @@ export function CircleChatCheck({
           verificationFailed: false,
         };
       try {
-        const result = await unwrap(
-          await api.POST('/v1/connections/{id}/verify', {
-            params: { path: { id: connectionId } },
-            body: {},
-          }),
-        );
-        return { message: result.message, verificationFailed: false };
+        const result = await verifyConnection(connectionId, 'circle');
+        return { message: result.message, verificationFailed: !result.ok };
       } catch {
         return {
           message:

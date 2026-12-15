@@ -78,7 +78,12 @@ it('distinguishes a saved setting from verification failure and permits retry', 
     http.post('/v1/connections/:id/verify', () =>
       refused
         ? HttpResponse.json(
-            { error: { code: 'CONNECTOR', message: 'Public API quota exhausted.' } },
+            {
+              error: {
+                code: 'CONNECTOR',
+                message: 'Public API quota exhausted. private-provider-detail',
+              },
+            },
             { status: 502 },
           )
         : HttpResponse.json({ ok: true, message: 'Verified', details: {} }),
@@ -87,7 +92,10 @@ it('distinguishes a saved setting from verification failure and permits retry', 
   const { user } = mountAt('/sources/c1?tab=settings');
   await screen.findByRole('checkbox', { name: 'Include question and answer comments' });
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
-  await screen.findByText('Settings saved. Verification failed: Public API quota exhausted.');
+  await screen.findByText(
+    'Settings saved. Verification failed. Check the Stack Overflow tags and the Stack Exchange key if supplied.',
+  );
+  expect(document.body).not.toHaveTextContent('private-provider-detail');
   refused = false;
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);

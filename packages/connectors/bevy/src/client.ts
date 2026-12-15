@@ -1,5 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises';
-import { ConnectorRateLimitError } from '@ocmgr/core';
+import { ConnectorRateLimitError, ConnectorRequestError } from '@ocmgr/core';
 import { policyFetch, readJsonBounded } from '@ocmgr/egress';
 import type { BevyConfig } from './config.js';
 
@@ -58,11 +58,10 @@ export class BevyClient {
         // connection failure are different things to an operator, so the
         // cause is named. The vendor's own body is never echoed.
         if (error instanceof Error && error.name === 'AbortError') throw error;
-        const cause =
-          error instanceof Error && error.name === 'TimeoutError'
-            ? 'timed out after 30s'
-            : 'could not reach the host';
-        throw new Error(
+        const timeout = error instanceof Error && error.name === 'TimeoutError';
+        const cause = timeout ? 'timed out after 30s' : 'could not reach the host';
+        throw new ConnectorRequestError(
+          timeout ? 'timeout' : 'network',
           `Bevy request failed (${cause}); check source connectivity and credentials.`,
         );
       }
@@ -101,10 +100,11 @@ export class BevyClient {
 }
 
 async function readJson(response: Response): Promise<unknown> {
-  if (!response.body) throw new Error('Bevy API returned an empty response.');
+  if (!response.body)
+    throw new ConnectorRequestError('response', 'Bevy API returned an empty response.');
   try {
     return await readJsonBounded(response, { maxBytes: 4 * 1024 * 1024 });
   } catch {
-    throw new Error('Bevy API returned invalid or oversized JSON.');
+    throw new ConnectorRequestError('response', 'Bevy API returned invalid or oversized JSON.');
   }
 }

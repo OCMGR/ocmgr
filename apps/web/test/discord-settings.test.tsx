@@ -78,7 +78,12 @@ it('distinguishes a saved setting from verification failure and permits retry', 
     http.post('/v1/connections/:id/verify', () =>
       refused
         ? HttpResponse.json(
-            { error: { code: 'CONNECTOR', message: 'Server Members Intent is required.' } },
+            {
+              error: {
+                code: 'CONNECTOR',
+                message: 'Server Members Intent is required. private-provider-detail',
+              },
+            },
             { status: 502 },
           )
         : HttpResponse.json({ ok: true, message: 'Verified', details: {} }),
@@ -88,8 +93,9 @@ it('distinguishes a saved setting from verification failure and permits retry', 
   await screen.findByRole('checkbox', { name: 'Read message activity' });
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(
-    'Settings saved. Verification failed: Server Members Intent is required.',
+    'Settings saved. Verification failed. Check the Discord server ID and that the bot is installed on that server.',
   );
+  expect(document.body).not.toHaveTextContent('private-provider-detail');
   refused = false;
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Settings saved and access verified/);

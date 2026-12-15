@@ -6,7 +6,7 @@ import type {
   ConnectorSetup,
   IdentityFragment,
 } from '@ocmgr/core';
-import { sameInstanceValue } from '@ocmgr/core';
+import { sameInstanceValue, verificationFailure } from '@ocmgr/core';
 import { z } from 'zod';
 import { GradualApiError, GradualClient, type GradualOptions } from './client.js';
 import {
@@ -181,12 +181,14 @@ export function createGradualConnector(
     async verify(ctx) {
       const api = new GradualClient({ ...ctx, deferRateLimits: false }, options);
       const feeds: Record<string, boolean> = {};
+      let failure: GradualApiError | undefined;
       for (const feed of FEEDS) {
         try {
           FeedPage.parse(await api.get(`incremental/${feed}`, { pageSize: '1' }));
           feeds[feed] = true;
         } catch (error) {
           if (!(error instanceof GradualApiError)) throw error;
+          failure ??= error;
           feeds[feed] = false;
         }
       }
@@ -209,6 +211,7 @@ export function createGradualConnector(
           };
         } catch (error) {
           if (!(error instanceof GradualApiError)) throw error;
+          failure ??= error;
           forum = { enabled: true, reachable: false };
         }
       }
@@ -217,7 +220,7 @@ export function createGradualConnector(
         ok,
         message: ok
           ? 'Gradual API feeds reachable; competitive parity still requires tenant validation.'
-          : 'Gradual refused one or more required change feeds.',
+          : verificationFailure('gradual', failure),
         details: {
           feeds,
           forum,

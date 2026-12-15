@@ -44,6 +44,7 @@ import {
   VERIFY_CONNECTION,
   type Verification,
 } from '../api/sources.js';
+import { verifyConnection } from '../api/verification.js';
 import { docsUrl, setupGuideUrl } from '../lib/docs.js';
 import { ago, dayKey } from '../lib/since.js';
 import { isDestinationConnection, sourceHealth, sourceName } from '../lib/source-health.js';
@@ -230,7 +231,7 @@ function ConnectionScreen({
   const setup = useConnector(archivedJudgment ? '' : kind);
   const connector = connectors.data?.connectors.find((k) => k.kind === kind);
   const webhook = connector?.webhook ?? false;
-  const verify = useVerifyConnection();
+  const verify = useVerifyConnection(kind);
   const prepare = usePrepareConnectionWebhook(id);
   const lastVerify = useLatest<Verification>(VERIFY_CONNECTION, id);
   const client = useQueryClient();
@@ -2618,14 +2619,7 @@ function AccessSettings({
       setUpdated(true);
       void client.invalidateQueries({ queryKey: ['connections'] });
       void client.invalidateQueries({ queryKey: ['connection', c.id] });
-      return file
-        ? onImport()
-        : unwrap(
-            await api.POST('/v1/connections/{id}/verify', {
-              params: { path: { id: c.id } },
-              body: {},
-            }),
-          );
+      return file ? onImport() : verifyConnection(c.id, kind);
     },
     () => {
       void client.invalidateQueries({ queryKey: ['connections'] });

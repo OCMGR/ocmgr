@@ -1241,3 +1241,18 @@ it('honors the current reactions switch on a pending reactions page', async () =
   await expect(connector.backfill(ctx, cursor)).rejects.toThrow('disabled reactions');
   expect(calls).toEqual([]);
 });
+
+it.each([
+  [401, '401'],
+  [403, '403'],
+  [404, '404'],
+  [429, 'limiting requests'],
+] as const)('explains a failed Vanilla read (%i) without its body', async (status, expected) => {
+  const connector = createVanillaConnector({
+    fetch: mock(() => new Response('private-token', { status })),
+  });
+  const result = await connector.verify(context());
+  expect(result.ok).toBe(false);
+  expect(result.message).toContain(expected);
+  expect(JSON.stringify(result)).not.toContain('private-token');
+});

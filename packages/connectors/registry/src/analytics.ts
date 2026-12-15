@@ -8,6 +8,7 @@ import {
   sinkMappingById,
 } from '@ocmgr/pieces-host';
 import { z } from 'zod';
+import { analyticsVerificationFailure } from './analytics-verification.js';
 
 function connector<T extends Record<string, unknown>>(
   id: string,
@@ -33,7 +34,7 @@ function connector<T extends Record<string, unknown>>(
         message:
           result.status === 'ok'
             ? `${id} read-only access check passed. ${setup.verify.description}`
-            : `${id} access check failed. Check credentials and region.`,
+            : analyticsVerificationFailure(adapter.connectionKind, result),
         details: {},
       };
     },
