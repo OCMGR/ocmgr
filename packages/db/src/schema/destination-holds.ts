@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   foreignKey,
@@ -6,6 +7,7 @@ import {
   jsonb,
   pgTable,
   text,
+  timestamp,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -38,12 +40,17 @@ export const destinationHolds = pgTable(
     nextScanAt: timestamptz('next_scan_at').notNull().defaultNow(),
     /**
      * Receipt recording's resume point: every candidate event in a commit
-     * ordered at or before (seq, event id) has a receipt. Null scans from the
-     * window's start. Commit order (event_commits.seq) also covers late
-     * commits, so no page rescans the window.
+     * ordered at or before (seq, created_at, event id) has a receipt. A null
+     * seq scans from the window's start. Commit order also covers late commits,
+     * so no page rescans the window.
      */
     recordedThroughSeq: bigint('recorded_through_seq', { mode: 'number' }),
     recordedThroughId: uuid('recorded_through_id'),
+    // Keep all six fractional digits: a Date would repeat rows within a millisecond.
+    recordedThroughCreatedAt: timestamp('recorded_through_created_at', {
+      withTimezone: true,
+      mode: 'string',
+    }),
     createdAt: writeStamp('created_at'),
   },
   (t) => [
@@ -101,6 +108,14 @@ export const destinationHeldDeliveries = pgTable(
       t.createdAt,
       t.id,
     ),
+    // Capped delivery must reach erasures without walking the ordinary backlog.
+    index('destination_held_deliveries_erasure_idx')
+      .on(t.workspaceId, t.holdId, t.state, t.createdAt, t.id)
+      .where(sql`topic = 'member.redacted'`),
+    // Held counts subtract only attempted events, across all disable windows.
+    index('destination_held_deliveries_attempted_idx')
+      .on(t.workspaceId, t.destinationId, t.eventId)
+      .where(sql`state = 'attempted'`),
     index('destination_held_deliveries_history_idx').on(
       t.workspaceId,
       t.destinationId,

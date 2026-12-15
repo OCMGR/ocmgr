@@ -15,6 +15,7 @@ import {
   HELD_CHUNK,
   HELD_PAGE,
   heldAttempts,
+  heldDeliveryId,
   processHeldPage,
   setDestinationHeld,
 } from '../src/held.js';
@@ -158,6 +159,133 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
     const [resolvedHold] = await run((tx) => tx.select().from(schema.destinationHolds));
     expect(resolvedHold?.resolvedAt).toEqual(late);
   });
+  it.each([
+    { topics: ['member.created'], count: 3, oldestMinutes: -45 },
+    {
+      topics: ['commonroom.contact', 'member.created', 'commonroom.contact'],
+      count: 3,
+      oldestMinutes: -45,
+    },
+    { topics: ['member.merged'], count: 1, oldestMinutes: -30 },
+    { topics: ['member.created', 'member.merged'], count: 4, oldestMinutes: -45 },
+    { topics: ['*'], count: 4, oldestMinutes: -45 },
+    { topics: [], count: 0, oldestMinutes: null },
+  ])(
+    'counts distinct unattempted window events for $topics',
+    async ({ topics, count, oldestMinutes }) => {
+      const ws = await seedWorkspace(t.system);
+      const other = await seedWorkspace(t.system);
+      const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+      const now = new Date();
+      const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
+      const specs = [-120, -73 * 60, 60, -55, -50, -45, -40, -30, -20, -10, -90];
+      const events = await run((tx) =>
+        recordEvents(
+          tx,
+          specs.map((_, i) => ({
+            topic: i === 6 || i === 7 ? 'member.merged' : 'member.created',
+            data:
+              i === 6 || i === 7
+                ? { member_id: randomUUID(), merged_member_ids: [randomUUID()], method: 'review' }
+                : { member_id: randomUUID(), sources: ['github'], profile: {} },
+          })),
+        ),
+      );
+      await t.superuser.query(
+        `update outbound_events e set created_at = v.at
+       from unnest($1::uuid[], $2::timestamptz[]) v(id, at) where e.id = v.id`,
+        [events.map((e) => e.id), specs.map((minutes) => at(minutes).toISOString())],
+      );
+      const currentId = randomUUID(),
+        earlierId = randomUUID(),
+        otherId = randomUUID();
+      await run((tx) =>
+        tx.insert(schema.destinationHolds).values([
+          { id: currentId, destinationId: 'count', disabledAt: now, since: at(-60), topics },
+          { id: earlierId, destinationId: 'count', disabledAt: at(-1), since: at(-60), topics },
+          { id: otherId, destinationId: 'other', disabledAt: now, since: at(-60), topics },
+        ]),
+      );
+      const receipt = (
+        i: number,
+        state: 'attempted' | 'published',
+        holdId = currentId,
+        destinationId = 'count',
+        topic = i === 6 || i === 7 ? 'member.merged' : 'member.created',
+      ) => {
+        const event = events[i];
+        if (!event) throw new Error('Missing count fixture event');
+        return {
+          id: heldDeliveryId(holdId, event.id, topic),
+          holdId,
+          destinationId,
+          eventId: event.id,
+          topic,
+          originalId: event.id,
+          state,
+        };
+      };
+      await run((tx) =>
+        tx.insert(schema.destinationHeldDeliveries).values([
+          // Before the saved window, before retention, and after the upper bound.
+          receipt(0, 'attempted'),
+          receipt(1, 'attempted'),
+          receipt(2, 'attempted'),
+          // An attempt in either native or compatibility delivery excludes the event.
+          receipt(3, 'published'),
+          receipt(3, 'attempted', currentId, 'count', 'commonroom.contact'),
+          // Three attempts across topics and holds still subtract only one event.
+          receipt(4, 'attempted'),
+          receipt(4, 'attempted', currentId, 'count', 'commonroom.contact'),
+          receipt(4, 'attempted', earlierId),
+          receipt(5, 'published'),
+          receipt(6, 'attempted'),
+          receipt(8, 'attempted', otherId, 'other'),
+        ]),
+      );
+      // A receipt with the same event/destination IDs in another tenant is not ours.
+      const foreignId = randomUUID();
+      await t.db.tenant(other, async (tx) => {
+        await tx.insert(schema.destinationHolds).values({
+          id: foreignId,
+          destinationId: 'count',
+          disabledAt: now,
+          since: at(-60),
+          topics,
+        });
+        await tx
+          .insert(schema.destinationHeldDeliveries)
+          .values(receipt(9, 'attempted', foreignId));
+      });
+      const d: DestinationView = {
+        id: 'count',
+        type: 'webhook',
+        topics,
+        disabledAt: now.toISOString(),
+        createdAt: at(-24 * 60).toISOString(),
+        target: 'https://example.test',
+        config: {},
+        recentFailures: 0,
+        lastAttemptStatus: null,
+      };
+      expect((await destinationWithHeld(run, d, now)).held).toEqual({
+        count,
+        oldestAt: oldestMinutes === null ? null : at(oldestMinutes).toISOString(),
+        keepHours: 72,
+      });
+      await run((tx) =>
+        tx
+          .insert(schema.destinationHeldDeliveries)
+          .values(events.map((_, i) => receipt(i, 'attempted', earlierId)))
+          .onConflictDoNothing(),
+      );
+      expect((await destinationWithHeld(run, d, now)).held).toEqual({
+        count: 0,
+        oldestAt: null,
+        keepHours: 72,
+      });
+    },
+  );
   it('counts just-created events when the app clock is behind the database', async () => {
     const ws = await seedWorkspace(t.system);
     const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
@@ -711,120 +839,149 @@ describe.skipIf(databaseUrl() === null)('held destination ledger and tenant boun
     expect([...sent.values()].every((n) => n === 1)).toBe(true);
   });
 
-  it('resumes recording at its commit position, skips commits before the window and still records a late commit', async () => {
-    const ws = await seedWorkspace(t.system);
-    const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
-    const event = () => ({
-      topic: 'member.created' as const,
-      data: { member_id: randomUUID(), sources: ['github'], profile: {} },
-    });
-    // Commits stamped an hour ago, before the window. Their events are left
-    // inside it, which no real write produces, so a scan that read them
-    // would record them: none may be recorded.
-    const before = await run((tx) => recordEvents(tx, Array.from({ length: 50 }, event)));
-    await t.superuser.query(
-      `update event_commits set created_at = now() - interval '1 hour' where workspace_id = $1`,
-      [ws],
-    );
-    // One commit wider than a page, so the resume point must be (seq, id).
-    const window = await run((tx) =>
-      recordEvents(tx, Array.from({ length: HELD_PAGE + 6 }, event)),
-    );
-    for (let i = 0; i < 3; i++) window.push(await run((tx) => recordEvent(tx, event())));
-    let release!: () => void;
-    let inserted!: (id: string) => void;
-    const insertedId = new Promise<string>((resolve) => {
-      inserted = resolve;
-    });
-    const commit = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const late = run(async (tx) => {
-      const recorded = await recordEvent(tx, event());
-      inserted(recorded.id);
-      await commit;
-      return recorded.id;
-    });
-    try {
-      const lateId = await insertedId;
-      const now = new Date();
-      let d: DestinationView = {
-        id: 'resume',
-        type: 'webhook',
-        topics: ['member.created'],
-        disabledAt: null,
-        createdAt: new Date(now.getTime() - 30 * 60_000).toISOString(),
-        target: 'https://example.test',
-        config: {},
-        recentFailures: 0,
-        lastAttemptStatus: null,
-      };
-      const client = {
-        destination: async () => d,
-        setDestinationFence: async () => undefined,
-        setDestinationEnabled: async (_ws: string, _id: string, enabled: boolean) => {
-          d = { ...d, disabledAt: enabled ? null : now.toISOString() };
-          return d;
-        },
-        attempts: async () => ({ attempts: [] }),
-      } as unknown as EventsClient;
-      await setDestinationHeld(
-        run,
-        client,
-        ws,
-        d.id,
-        false,
-        { type: 'system' },
-        undefined,
-        () => now,
+  it.each([false, true])(
+    'resumes recording across pages and late commits (old floor: %s)',
+    async (oldFloor) => {
+      const ws = await seedWorkspace(t.system);
+      const run = <T>(fn: Parameters<typeof t.db.tenant<T>>[1]) => t.db.tenant(ws, fn);
+      const event = () => ({
+        topic: 'member.created' as const,
+        data: { member_id: randomUUID(), sources: ['github'], profile: {} },
+      });
+      // Commits stamped an hour ago, before the window. Their events are left
+      // inside it, which no real write produces, so a scan that read them
+      // would record them: none may be recorded.
+      const before = await run((tx) => recordEvents(tx, Array.from({ length: 50 }, event)));
+      await t.superuser.query(
+        `update event_commits set created_at = now() - interval '1 hour' where workspace_id = $1`,
+        [ws],
       );
-      const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
-      if (!hold) throw new Error('Missing test hold');
-      const recorded = async () =>
-        new Set(
+      // One commit wider than a page, with a precise (seq, created_at, id) cursor.
+      const window = await run((tx) =>
+        recordEvents(tx, Array.from({ length: HELD_PAGE + 6 }, event)),
+      );
+      // Reverse UUID order within one millisecond. Truncating a timestamp or
+      // translating an old UUID cursor to a timestamp would repeat or skip rows.
+      await t.superuser.query(
+        `update outbound_events e set created_at = date_trunc('milliseconds', now() - interval '1 minute')
+           + positions.n * interval '1 microsecond'
+         from (select id, row_number() over (order by id desc) as n
+           from outbound_events where id = any($1::uuid[])) positions
+         where e.id = positions.id`,
+        [window.map((e) => e.id)],
+      );
+      for (let i = 0; i < 3; i++) window.push(await run((tx) => recordEvent(tx, event())));
+      let release!: () => void;
+      let inserted!: (id: string) => void;
+      const insertedId = new Promise<string>((resolve) => {
+        inserted = resolve;
+      });
+      const commit = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const late = run(async (tx) => {
+        const recorded = await recordEvent(tx, event());
+        inserted(recorded.id);
+        await commit;
+        return recorded.id;
+      });
+      try {
+        const lateId = await insertedId;
+        const now = new Date();
+        let d: DestinationView = {
+          id: 'resume',
+          type: 'webhook',
+          topics: ['member.created'],
+          disabledAt: null,
+          createdAt: new Date(now.getTime() - 30 * 60_000).toISOString(),
+          target: 'https://example.test',
+          config: {},
+          recentFailures: 0,
+          lastAttemptStatus: null,
+        };
+        const client = {
+          destination: async () => d,
+          setDestinationFence: async () => undefined,
+          setDestinationEnabled: async (_ws: string, _id: string, enabled: boolean) => {
+            d = { ...d, disabledAt: enabled ? null : now.toISOString() };
+            return d;
+          },
+          attempts: async () => ({ attempts: [] }),
+        } as unknown as EventsClient;
+        await setDestinationHeld(
+          run,
+          client,
+          ws,
+          d.id,
+          false,
+          { type: 'system' },
+          undefined,
+          () => now,
+        );
+        const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
+        if (!hold) throw new Error('Missing test hold');
+        const recorded = async () =>
+          new Set(
+            (
+              await run((tx) =>
+                tx
+                  .select({ eventId: schema.destinationHeldDeliveries.eventId })
+                  .from(schema.destinationHeldDeliveries)
+                  .where(eq(schema.destinationHeldDeliveries.holdId, hold.id)),
+              )
+            ).map((r) => r.eventId),
+          );
+        const position = async () =>
           (
             await run((tx) =>
               tx
-                .select({ eventId: schema.destinationHeldDeliveries.eventId })
-                .from(schema.destinationHeldDeliveries)
-                .where(eq(schema.destinationHeldDeliveries.holdId, hold.id)),
+                .select({
+                  seq: schema.destinationHolds.recordedThroughSeq,
+                  id: schema.destinationHolds.recordedThroughId,
+                  createdAt: schema.destinationHolds.recordedThroughCreatedAt,
+                })
+                .from(schema.destinationHolds)
+                .where(eq(schema.destinationHolds.id, hold.id)),
             )
-          ).map((r) => r.eventId),
-        );
-      const position = async () =>
-        (
+          )[0];
+        await processHeldPage(run, client, ws, hold.id, () => now);
+        // A full page: the resume point is inside the wide commit.
+        const first = await position();
+        expect(first?.id).not.toBeNull();
+        expect(first?.createdAt).not.toBeNull();
+        expect((await recorded()).size).toBe(HELD_PAGE);
+        if (oldFloor) {
           await run((tx) =>
             tx
-              .select({
-                seq: schema.destinationHolds.recordedThroughSeq,
-                id: schema.destinationHolds.recordedThroughId,
-              })
-              .from(schema.destinationHolds)
+              .update(schema.destinationHolds)
+              .set({ recordedThroughCreatedAt: null })
               .where(eq(schema.destinationHolds.id, hold.id)),
-          )
-        )[0];
-      await processHeldPage(run, client, ws, hold.id, () => now);
-      // A full page: the resume point is inside the wide commit.
-      const first = await position();
-      expect(first?.id).not.toBeNull();
-      expect((await recorded()).size).toBe(HELD_PAGE);
-      await processHeldPage(run, client, ws, hold.id, () => now);
-      // A short page has seen every visible commit.
-      expect((await position())?.id).toBeNull();
-      expect((await position())?.seq).toBeGreaterThan(first?.seq ?? 0);
-      expect(await recorded()).toEqual(new Set(window.map((e) => e.id)));
-      release();
-      await late;
-      await processHeldPage(run, client, ws, hold.id, () => now);
-      const all = await recorded();
-      expect(all.has(lateId)).toBe(true);
-      expect(all.size).toBe(window.length + 1);
-      expect(before.some((e) => all.has(e.id))).toBe(false);
-    } finally {
-      release();
-      await late;
-    }
-  });
+          );
+          // UUID order cannot be translated to creation order. Repeat the first
+          // page once, without duplicating its receipts, then resume normally.
+          await processHeldPage(run, client, ws, hold.id, () => now);
+          expect(await position()).toEqual(first);
+          expect((await recorded()).size).toBe(HELD_PAGE);
+        }
+        await processHeldPage(run, client, ws, hold.id, () => now);
+        // A short page has seen every visible commit.
+        expect((await position())?.id).toBeNull();
+        expect((await position())?.createdAt).toBeNull();
+        expect((await position())?.seq).toBeGreaterThan(first?.seq ?? 0);
+        expect(await recorded()).toEqual(new Set(window.map((e) => e.id)));
+        release();
+        await late;
+        await processHeldPage(run, client, ws, hold.id, () => now);
+        const all = await recorded();
+        expect(all.has(lateId)).toBe(true);
+        expect(all.size).toBe(window.length + 1);
+        expect(before.some((e) => all.has(e.id))).toBe(false);
+      } finally {
+        release();
+        await late;
+      }
+    },
+  );
 
   it('starts the first page after the numerically last commit before the window, not the lexically last', async () => {
     const ws = await seedWorkspace(t.system);
