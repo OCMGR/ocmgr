@@ -1,4 +1,4 @@
-import { sourceSaveGuidance } from '@ocmgr/core';
+import { FLARUM_SETUP_MESSAGES, sourceSaveGuidance } from '@ocmgr/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from '@tanstack/react-router';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -6,6 +6,7 @@ import { ApiError, api, unwrap } from '../api/client.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import {
   type ConnectorSetup,
+  hasFileDiagnostics,
   useConnector,
   useConnectors,
   usePrepareConnectionWebhook,
@@ -13,7 +14,7 @@ import {
 } from '../api/sources.js';
 import { setupGuideUrl } from '../lib/docs.js';
 import { providerHref } from '../lib/redirect.js';
-import { SearchInput } from '../ui/Field.js';
+import { Field, inputClass, SearchInput } from '../ui/Field.js';
 import { OwnAppSteps, SetupCliFooter, SetupValues } from '../ui/OwnAppSteps.js';
 import { Control, cx } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
@@ -26,6 +27,9 @@ import { SourceWebhook } from './SourceWebhook.js';
 import './plumbing-mobile.css';
 import { formId, meetupGroup, SETUP_GUIDES, youtubeUploads } from './source-setup-guide.js';
 import { TypeformFields } from './TypeformFields.js';
+import { VerificationNotice } from './VerificationNotice.js';
+
+class SetupSaveError extends Error {}
 
 /*
  * Only kinds something is read from. A write-only kind (`direction: 'sink'`:
@@ -434,13 +438,29 @@ function SetupForm({
    */
   const sent = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string; save: boolean }>();
   const [authorization, setAuthorization] = useState<{
     human_url: string;
     what_to_say: string;
     attempt: number;
   }>();
   const verify = useVerifyConnection(setup.kind);
+  // Only display approved setup copy here. File imports keep their detailed report.
+  const saveIssue = error?.save ? error.message : undefined;
+  const issue =
+    saveIssue ||
+    verify.error?.message ||
+    (verify.data && !verify.data.ok && !hasFileDiagnostics(setup.kind)
+      ? verify.data.message
+      : undefined);
+  const canChooseVersion =
+    setup.kind === 'flarum' &&
+    (issue === FLARUM_SETUP_MESSAGES.hidden || issue === FLARUM_SETUP_MESSAGES.mismatch) &&
+    visibleInputs.some((input) => input.name === 'version');
+  function chooseVersion() {
+    setAdvanced(true);
+    requestAnimationFrame(() => document.getElementById('setup-version')?.focus());
+  }
   const client = useQueryClient();
   const discordInstance =
     setup.kind === 'discord' &&
@@ -523,7 +543,7 @@ function SetupForm({
       action === 'connect-instance' || (action !== 'connect' && savedApp.current === 'instance');
     const connect = action === 'connect-instance' || action === 'connect';
     setBusy(true);
-    setError('');
+    setError(undefined);
     verify.reset();
     try {
       if (setup.ownApp) {
@@ -639,10 +659,13 @@ function SetupForm({
         // Never display the response, hint or details of a credential-bearing write.
         if (err instanceof ApiError && err.code === 'USAGE') {
           const message = sourceSaveGuidance(setup.kind, err.message);
-          if (message) throw new Error(message);
+          if (message) throw new SetupSaveError(message);
         }
-        if (Object.keys(credentials).length)
-          throw new Error(
+        if (
+          Object.keys(credentials).length ||
+          ['flarum', 'circle', 'piece:calendly'].includes(setup.kind)
+        )
+          throw new SetupSaveError(
             'Could not save the source. Check the settings and credentials and retry.',
           );
         throw err;
@@ -749,7 +772,10 @@ function SetupForm({
         }
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Setup could not be completed.');
+      setError({
+        message: e instanceof Error ? e.message : 'Setup could not be completed.',
+        save: e instanceof SetupSaveError,
+      });
     } finally {
       setBusy(false);
     }
@@ -758,19 +784,20 @@ function SetupForm({
     busy ||
     (savedApp.current === 'instance' && (stepInputs.has(input.name) || customerOnly(input)));
   const renderInput = (input: ConnectorSetup['inputs'][number]) => (
-    <label
-      htmlFor={`setup-${input.name}`}
+    <Field
       key={input.name}
-      className="flex flex-col gap-1.5 text-base"
+      hint={input.description}
+      label={
+        <>
+          {setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
+            ? 'YouTube channel or uploads playlist'
+            : setup.kind === 'meetup' && input.name === 'urlname'
+              ? 'Meetup group URL or name'
+              : input.label}
+          {!input.required && <span className="ml-1 text-muted">(optional)</span>}
+        </>
+      }
     >
-      <span>
-        {setup.kind === 'piece:youtube' && input.name === 'uploads_playlist'
-          ? 'YouTube channel or uploads playlist'
-          : setup.kind === 'meetup' && input.name === 'urlname'
-            ? 'Meetup group URL or name'
-            : input.label}
-        {!input.required && <span className="ml-1 text-muted">(optional)</span>}
-      </span>
       {input.kind === 'boolean' ? (
         <select
           id={`setup-${input.name}`}
@@ -785,7 +812,7 @@ function SetupForm({
               return next;
             })
           }
-          className="rounded-control border border-rule bg-ground px-3 py-2"
+          className={inputClass}
         >
           <option value="">Use connector default</option>
           <option value="true">Enabled</option>
@@ -798,7 +825,7 @@ function SetupForm({
           required={input.required && !id}
           disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-          className="rounded-control border border-rule bg-ground px-3 py-2"
+          className={inputClass}
         >
           <option value="">Choose…</option>
           {input.options.map((option) => (
@@ -823,7 +850,7 @@ function SetupForm({
           value={String(values[input.name] ?? '')}
           disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-          className="rounded-control border border-rule bg-ground px-3 py-2"
+          className={inputClass}
         />
       ) : input.kind === 'json' && !(setup.kind === 'stackoverflow' && input.name === 'tags') ? (
         <textarea
@@ -832,7 +859,7 @@ function SetupForm({
           required={input.required && !id}
           disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-          className="min-h-20 rounded-control border border-rule bg-ground px-3 py-2 font-mono"
+          className="min-h-20 rounded-control border border-input-rule bg-ground px-3 py-2 font-mono text-base text-ink"
         />
       ) : (
         <input
@@ -859,11 +886,10 @@ function SetupForm({
           }
           disabled={inputDisabled(input)}
           onChange={(e) => setValues({ ...values, [input.name]: e.target.value })}
-          className="rounded-control border border-rule bg-ground px-3 py-2"
+          className={inputClass}
         />
       )}
-      {input.description && <span className="text-fine text-muted">{input.description}</span>}
-    </label>
+    </Field>
   );
   const ownSteps = setup.ownApp && (
     <OwnAppSteps
@@ -1065,16 +1091,15 @@ function SetupForm({
             </span>
           </label>
         )}
-        <label className="flex flex-col gap-1.5 text-base">
-          Name
+        <Field label="Name">
           <input
             value={name}
             required
             disabled={busy || !!id}
             onChange={(e) => setName(e.target.value)}
-            className="rounded-control border border-rule bg-ground px-3 py-2"
+            className={inputClass}
           />
-        </label>
+        </Field>
         {typeform && (
           <label className="flex flex-col gap-1.5 text-base">
             Forms to import
@@ -1149,49 +1174,63 @@ function SetupForm({
               {advanced ? 'Hide advanced settings' : 'Advanced settings'}
             </button>
           )}
-        <p className="text-fine text-muted">
-          {visibleInputs.some((input) => input.kind === 'secret')
-            ? id
-              ? 'Connection saved. Your credentials are stored securely.'
-              : 'Your credentials are stored securely. Verification checks access without importing data.'
-            : id
-              ? 'Connection saved.'
-              : 'Verification checks the source without importing data.'}
-        </p>
-        <div className="border-t border-rule pt-4">
-          <p className="mb-3 text-base text-muted">
-            {guide?.concise
-              ? 'Verify access, then start the import from your source.'
-              : setup.verify.description}
-          </p>
-          <div className="flex gap-2">
-            {oauth && !setup.ownApp && (
-              <Control
-                type="submit"
-                value="connect"
-                variant={guidedOAuth && authorized ? 'outline' : 'solid'}
-                disabled={busy}
-              >
-                {busy
-                  ? 'Connecting…'
-                  : guidedOAuth && authorization
-                    ? 'Restart authorization'
-                    : 'Connect'}
-              </Control>
-            )}
+        {issue ? (
+          <VerificationNotice
+            message={issue}
+            onChooseVersion={canChooseVersion ? chooseVersion : undefined}
+          />
+        ) : (
+          <>
+            <p className="text-fine text-muted">
+              {visibleInputs.some((input) => input.kind === 'secret')
+                ? id
+                  ? 'Connection saved. Your credentials are stored securely.'
+                  : 'Your credentials are stored securely. Verification checks access without importing data.'
+                : id
+                  ? 'Connection saved.'
+                  : 'Verification checks the source without importing data.'}
+            </p>
+            <div className="border-t border-rule pt-4">
+              <p className="text-base text-muted">
+                {guide?.concise
+                  ? 'Verify access, then start the import from your source.'
+                  : setup.verify.description}
+              </p>
+            </div>
+          </>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          {oauth && !setup.ownApp && (
             <Control
               type="submit"
-              value="verify"
-              variant={oauth && !(guidedOAuth && canVerify) ? 'outline' : 'solid'}
-              disabled={
-                busy ||
-                ((guidedOAuth || !!setup.ownApp) && !canVerify) ||
-                (typeform && !advanced && (!authorized || (!allForms && !values.form_id)))
-              }
+              value="connect"
+              variant={guidedOAuth && authorized ? 'outline' : 'solid'}
+              disabled={busy}
             >
-              {busy ? 'Checking…' : 'Verify'}
+              {busy
+                ? 'Connecting…'
+                : guidedOAuth && authorization
+                  ? 'Restart authorization'
+                  : 'Connect'}
             </Control>
-          </div>
+          )}
+          <Control
+            type="submit"
+            value="verify"
+            variant={oauth && !(guidedOAuth && canVerify) ? 'outline' : 'solid'}
+            disabled={
+              busy ||
+              ((guidedOAuth || !!setup.ownApp) && !canVerify) ||
+              (typeform && !advanced && (!authorized || (!allForms && !values.form_id)))
+            }
+          >
+            {busy ? 'Checking…' : 'Verify'}
+          </Control>
+          {issue && (
+            <span className="text-fine text-muted">
+              {saveIssue ? (id ? 'Changes not saved' : 'Connection not saved') : 'Connection saved'}
+            </span>
+          )}
         </div>
         {authorization && (
           <div className="text-base">
@@ -1211,16 +1250,16 @@ function SetupForm({
             </p>
           </div>
         )}
-        {(error || connection.error) && (
+        {!issue && (error || connection.error) && (
           // Ink, not red: the red token reports somebody's *data* back to them
           // — a negative number, a source that needs attention. A setup step
           // that did not go through is this app's own failure, and those stay
           // ink (theme.css, "The colour rule").
           <p role="alert" className="text-base text-ink">
-            {error || connection.error?.message}
+            {error?.message || connection.error?.message}
           </p>
         )}
-        {verify.data && <VerifyFacts result={verify.data} />}
+        {!issue && verify.data && <VerifyFacts result={verify.data} />}
         {/* The current attempt above supersedes the saved check, even during a retry. */}
         {id && (
           <ConnectionReadiness

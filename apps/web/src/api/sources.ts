@@ -29,6 +29,10 @@ export function useConnector(kind: string) {
  */
 export const VERIFY_CONNECTION = ['verify-connection'] as const;
 
+export function hasFileDiagnostics(kind: string) {
+  return kind === 'csv' || kind === 'slack-export';
+}
+
 export function useVerifyConnection(kind?: string) {
   const client = useQueryClient();
   return useMutation({
@@ -38,7 +42,7 @@ export function useVerifyConnection(kind?: string) {
         const result = unwrap(
           await api.POST('/v1/connections/{id}/verify', { params: { path: { id } }, body: {} }),
         );
-        if (!kind || result.ok || ['csv', 'slack-export'].includes(kind)) return result;
+        if (!kind || result.ok || hasFileDiagnostics(kind)) return result;
         // Discard unrecognised diagnostics before they reach the mutation cache.
         return {
           ok: false,
