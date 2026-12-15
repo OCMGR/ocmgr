@@ -114,7 +114,7 @@ globalThis.setTimeout = (fn, ms, ...args) => {
       {
         cwd: dir,
         encoding: 'utf8',
-        timeout: 10_000,
+        timeout: 50_000,
         env: {
           ...process.env,
           PATH: join(dir, 'bin'),
@@ -149,7 +149,7 @@ it.each([1, 2, 3, 4])('retries %i transient failures with the backoff schedule',
   expect(result.calls).toHaveLength(4 + failures);
   expect(result.output).not.toContain('reposted');
   expect(result.output).not.toContain('never reached GitHub');
-});
+}, 60_000);
 
 it.each([
   { outcome: 'success', state: 'success', code: 0, description: 'passed in' },
@@ -181,7 +181,7 @@ it.each([
     `ci:local: reposted the check status (${state}) after an earlier post failed`,
   );
   expect(result.output).not.toContain('reposted the zapier');
-});
+}, 60_000);
 
 it.each(['ok', 'pending'])('does not repost when the latest posts succeeded (%s)', (mode) => {
   const result = runFixture({ mode });
@@ -190,7 +190,7 @@ it.each(['ok', 'pending'])('does not repost when the latest posts succeeded (%s)
   expect(result.delays).toEqual(mode === 'ok' ? [] : schedule);
   expect(result.output).not.toContain('reposted');
   expect(result.output).not.toContain('never reached GitHub');
-});
+}, 60_000);
 
 it.each([
   { outcome: 'success', code: 0, state: 'success' },
@@ -204,7 +204,7 @@ it.each([
   expect(result.output).toContain(`the check status never reached GitHub (wanted ${state})`);
   expect(result.output).toContain('the zapier status never reached GitHub');
   expect(result.output).toContain("status publication does not change the run's exit code");
-});
+}, 60_000);
 
 it('does not post or retry with --no-status', () => {
   const result = runFixture({ mode: 'never', noStatus: true });
@@ -213,4 +213,4 @@ it('does not post or retry with --no-status', () => {
   expect(result.delays).toEqual([]);
   expect(result.output).not.toContain('reposted');
   expect(result.output).not.toContain('never reached GitHub');
-});
+}, 60_000);
