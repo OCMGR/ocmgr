@@ -39,7 +39,8 @@ title: S3 organisations JSONL
 description: >-
   One gzipped JSON line per derived organisation, partitioned by sink and
   day. Take the largest delivery_sequence per organisation_id; a dissolution
-  arrives as a line with members 0 and dissolved true.
+  arrives as a line with members 0 and dissolved true. Personal dissolutions
+  also overwrite earlier copies identified by retained delivery records.
 docs: https://ocmgr.com/docs/sinks/mappings
 
 sink:

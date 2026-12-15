@@ -69,6 +69,7 @@ import {
   sinkAuditRow,
   sinkProperties,
 } from './runtime.js';
+import { scrubS3History } from './s3-erasure.js';
 import {
   type DeliveryRow,
   iso,
@@ -1175,6 +1176,27 @@ export async function deliverSink(
         }),
       );
     outcome = await send(invocation);
+    if (
+      loaded.mapping.sink.piece === '@activepieces/piece-amazon-s3' &&
+      (row.action === 'redact' || row.action === 'dissolve')
+    ) {
+      // Publish the new tombstone first, then overwrite its earlier copies.
+      // A failed PUT (including NoSuchBucket) is never proof of erasure.
+      if (outcome.status === 'ok' && (row.action === 'redact' || personalDissolve)) {
+        const cleanup = await scrubS3History(
+          db,
+          workspaceId,
+          row,
+          invocation,
+          send,
+          pieceAdmissionDeadline,
+          ownsSinkAttempt(row),
+        );
+        if (cleanup === 'superseded') return superseded();
+        if (cleanup) outcome = cleanup;
+      }
+      if (outcome.status === 'skipped') outcome = { ...outcome, repairable: true };
+    }
     if (
       outcome.status === 'skipped' &&
       outcome.hubspotValidationError &&

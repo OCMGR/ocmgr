@@ -73,6 +73,7 @@ import {
 } from './errors.js';
 import { readPieceStore, writePieceStore } from './piece-store.js';
 import { wakeFailingPresence } from './presence-wake.js';
+import { possibleSinkCopy } from './sinks/copy-evidence.js';
 import { assertConnectionKeepsTablesApart, releaseSharedTableHolds } from './sinks/shared-table.js';
 
 const { connections } = schema;
@@ -678,6 +679,23 @@ export async function updateConnection(
   // A warehouse connection's members and organisation sinks must not be put
   // back in one table by an edit.
   await assertConnectionKeepsTablesApart(tx, row.id, before, after);
+
+  // The graph fence serializes this check with delivery claims. An attempted
+  // PUT may already exist even after a lost acknowledgement. Archived sinks
+  // still owe erasure, and all their historical keys use this same address.
+  if (
+    connectorName === 'piece:s3' &&
+    (before.bucket !== parsed.bucket || (before.prefix ?? 'ocmgr') !== (parsed.prefix ?? 'ocmgr'))
+  ) {
+    const copies = await tx.execute(sql`select 1 from sink_deliveries d
+      join sinks s on s.id = d.sink_id and s.workspace_id = d.workspace_id
+      where s.connection_id = ${row.id}::uuid and ${possibleSinkCopy('d')} limit 1`);
+    if (copies.rows.length)
+      throw new RequestRefusedError(
+        'CONFLICT',
+        'Earlier S3 exports need the original bucket and prefix for erasure. Use a new connection for a different destination.',
+      );
+  }
 
   await tx
     .update(connections)
