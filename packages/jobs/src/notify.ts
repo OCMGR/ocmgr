@@ -10,6 +10,9 @@ type Report = (error: unknown) => void;
 /** Leading wake, then one trailing wake for commits arriving in its window.
  * Dropping those later commits would lose a wake if the worker already fetched. */
 export function createJobWaker(intervalMs: number) {
+  // A pending wake can be shared by several handles. Only flush the ones the
+  // closing handle is waiting for, without running a shared timer twice.
+  const scheduled = new WeakMap<Promise<void>, () => void>();
   const queues = new Map<
     string,
     {
@@ -19,6 +22,9 @@ export function createJobWaker(intervalMs: number) {
     }
   >();
   return {
+    flush(work: Promise<void>) {
+      scheduled.get(work)?.();
+    },
     request(key: string, send: Send, report: Report, queue = key): Promise<void> {
       const previous = queues.get(key);
       if (intervalMs > 0 && previous?.pending) {
@@ -50,12 +56,19 @@ export function createJobWaker(intervalMs: number) {
         }
       };
       if (intervalMs === 0 || delay === 0) return fire();
+      let start!: () => void;
       const pending = new Promise<void>((resolve) => {
-        state.timer = setTimeout(() => {
-          void fire().then(resolve);
-        }, delay);
+        state.timer = setTimeout(() => flush(), delay);
         state.timer.unref();
+        function flush() {
+          clearTimeout(state.timer);
+          scheduled.delete(pending);
+          resolve(fire());
+        }
+        // The promise is available after the executor returns.
+        start = flush;
       });
+      scheduled.set(pending, start);
       state.pending = pending;
       return pending;
     },
@@ -102,6 +115,9 @@ export function installJobNotifier(
         }),
       queue,
     );
+    // Many requests may share one trailing promise. Keep a single cleanup
+    // handler per handle, even when the database is busy.
+    if (pending.has(work)) return;
     pending.add(work);
     void work.then(() => pending.delete(work));
   };
@@ -114,7 +130,11 @@ export function installJobNotifier(
     // pg-boss calls this only after its own executor's commit hook fires.
     request,
     async drain() {
-      await Promise.all(pending);
+      while (pending.size) {
+        const batch = [...pending];
+        for (const work of batch) waker.flush(work);
+        await Promise.all(batch);
+      }
     },
   };
 }

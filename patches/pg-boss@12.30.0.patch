@@ -44,7 +44,7 @@ diff --git a/dist/db.js b/dist/db.js
      async executeSql(text, values) {
          assert(this.opened, 'Database not opened. Call open() before executing SQL.');
          // if (this.config.debug === true) {
-@@ -189,14 +191,16 @@
+@@ -189,14 +191,18 @@
      async withTransaction(fn) {
          assert(this.opened, 'Database not opened. Call open() before executing SQL.');
          const client = await this.pool.connect();
@@ -58,13 +58,16 @@ diff --git a/dist/db.js b/dist/db.js
 +                afterCommit: (work, key = work) => pending.set(key, work)
              };
 -            const result = await fn(txDb);
-+            result = await fn(txDb);
-             await client.query('COMMIT');
+-            await client.query('COMMIT');
 -            return result;
++            result = await fn(txDb);
++            // COMMIT on an aborted transaction resolves with a ROLLBACK tag.
++            const commit = await client.query('COMMIT');
++            if (commit.command === 'ROLLBACK') throw new Error('Job transaction rolled back');
          }
          catch (err) {
              await client.query('ROLLBACK');
-@@ -205,6 +209,8 @@
+@@ -205,6 +211,8 @@
          finally {
              client.release();
          }
@@ -93,7 +96,7 @@ diff --git a/dist/manager.js b/dist/manager.js
                  if (this.config.__test__throw_worker)
                      throw new Error('__test__throw_worker');
                  this.emitWip(name);
-@@ -682,19 +686,63 @@
+@@ -682,19 +686,68 @@
      notifyWorker(workerId) {
          this.workers.get(workerId)?.notify();
      }
@@ -117,8 +120,6 @@ diff --git a/dist/manager.js b/dist/manager.js
 +            for (const row of part.rows ?? []) {
 +                if (row.__pgboss_notify) queues.add(row.__pgboss_notify);
 +            }
-+            part.rows = (part.rows ?? []).filter(row => row.id !== null);
-+            for (const row of part.rows) delete row.__pgboss_notify;
 +        }
 +        for (const name of queues) {
 +            if (!db.afterCommit) {
@@ -127,11 +128,18 @@ diff --git a/dist/manager.js b/dist/manager.js
 +            }
 +            db.afterCommit(() => {
 +                if (this.config.onNotify) {
-+                    this.config.onNotify(name);
++                    // A sink failure must never make an already committed job look retryable.
++                    const warn = () => this.emit('warning', { message: 'Post-commit notification failed' });
++                    try {
++                        const result = this.config.onNotify(name);
++                        if (result?.then) Promise.resolve(result).catch(warn);
++                    } catch {
++                        warn();
++                    }
 +                } else if (this.db._pgbdb) {
 +                    // Standalone pg-boss callers retain wakes, on the pool only.
 +                    void this.db.executeSql(`SELECT pg_notify(${plans.notifyChannelSql(this.config.schema)}, $1)`, [name])
-+                        .catch(error => this.emit('error', error));
++                        .catch(() => this.emit('warning', { message: 'Post-commit notification failed' }));
 +                } else {
 +                    this.emit('warning', { message: 'Notification skipped: custom database requires an onNotify sink' });
 +                }
@@ -166,7 +174,7 @@ diff --git a/dist/manager.js b/dist/manager.js
          }
      }
      // Gap recovery: after the listener (re)connects, notifications emitted during the
-@@ -795,7 +843,7 @@
+@@ -795,7 +848,7 @@
              throw new Error(`${plans.QUEUE_POLICIES.key_strict_fifo} queues require a singletonKey`);
          }
          const sql = plans.insertJobs(this.config.schema, { table, name, returnId: true, notify: this.#notifyEnabled(notify) });
@@ -175,7 +183,7 @@ diff --git a/dist/manager.js b/dist/manager.js
          if (try1.length === 1) {
              const jobId = try1[0].id;
              if (this.config.__test__enableSpies) {
-@@ -810,7 +858,7 @@
+@@ -810,7 +863,7 @@
              // delay starting by the offset to honor throttling config
              job.startAfter = this.getDebounceStartAfter(singletonSeconds, this.timekeeper.clockSkew);
              job.singletonOffset = singletonSeconds;
@@ -184,7 +192,7 @@ diff --git a/dist/manager.js b/dist/manager.js
              if (try2.length === 1) {
                  const jobId = try2[0].id;
                  if (this.config.__test__enableSpies) {
-@@ -859,7 +907,7 @@
+@@ -859,7 +912,7 @@
          const match = opts.match ?? 'newest';
          const payload = JSON.stringify(this.#toUpdatePayload(data, opts));
          const sql = plans.updateJob(this.config.schema, table, name, by, match, this.#notifyEnabled(notify));
@@ -193,7 +201,7 @@ diff --git a/dist/manager.js b/dist/manager.js
          const jobs = rows.map(row => row.id);
          return { jobs, updated: jobs.length };
      }
-@@ -884,19 +932,19 @@
+@@ -884,19 +937,19 @@
          const updatePayload = JSON.stringify(job);
          const insertPayload = JSON.stringify([job]);
          const result = await this.ensureTransaction(db, async (tx) => {
@@ -216,35 +224,36 @@ diff --git a/dist/manager.js b/dist/manager.js
              const jobs = retry.map(row => row.id);
              return { jobs, updated: jobs.length, inserted: 0 };
          });
-@@ -972,7 +1020,7 @@
+@@ -972,8 +1025,8 @@
          // Return IDs if spy is active for this queue (needed for job tracking)
          const returnId = !!spy || !!options.returnId;
          const sql = plans.insertJobs(this.config.schema, { table, name, returnId, notify: this.#notifyEnabled(notify) });
 -        const { rows } = await db.executeSql(sql, [JSON.stringify(insertPayload)]);
+-        if (rows.length) {
 +        const { rows } = await this.executeNotify(db, sql, [JSON.stringify(insertPayload)]);
-         if (rows.length) {
++        if (returnId && rows.length) {
              if (spy) {
                  // dataById is populated for every job when a spy is active
-@@ -1052,12 +1100,13 @@
+                 for (const row of rows) {
+@@ -1051,14 +1104,9 @@
+                     pendingDependencies: dependencyCount || undefined
                  };
              });
-             statements.push(plans.insertFlowJobs(this.config.schema, { table, name: queueName }, insertPayload));
+-            statements.push(plans.insertFlowJobs(this.config.schema, { table, name: queueName }, insertPayload));
 -            // Wake workers for notify-enabled queues. Runs in the same transaction as the
 -            // inserts above, so it commits atomically. Blocked children and future-dated roots
 -            // are harmless: the fetch query filters them out, so a wake just triggers one fetch
 -            // that picks up whatever roots are immediately runnable.
-+            // Read only this flow's unblocked, runnable roots after their insert.
-             if (this.#notifyEnabled(notify)) {
+-            if (this.#notifyEnabled(notify)) {
 -                statements.push(plans.notifyQueue(this.config.schema, queueName));
-+                const ids = queueJobs.map(job => `'${refToId[job.ref]}'::uuid`).join(',');
-+                statements.push(`SELECT NULL::uuid AS id, '${queueName}' AS __pgboss_notify
-+                    FROM ${this.config.schema}.${table}
-+                    WHERE name = '${queueName}' AND id IN (${ids})
-+                      AND NOT blocked AND start_after <= now() LIMIT 1`);
-             }
+-            }
++            statements.push(plans.insertFlowJobs(this.config.schema, {
++                table, name: queueName, notify: this.#notifyEnabled(notify)
++            }, insertPayload));
          }
          if (depRows.length > 0) {
-@@ -1068,7 +1117,7 @@
+             statements.push(plans.insertDependencies(this.config.schema, depRows));
+@@ -1068,7 +1116,7 @@
          const db = options.db ?? this.db;
          const sql = options.db ? statements.join(';\n') : plans.transaction(statements);
          try {
@@ -264,6 +273,18 @@ diff --git a/dist/plans.d.ts b/dist/plans.d.ts
  export declare function deleteQueue(schema: string, name: string, noAdvisoryLocks?: boolean): string;
  export declare function trySetQueueMonitorTime(schema: string, queues: string[], seconds: number): SqlQuery;
  export declare function setMonitorBackoff(schema: string, elapsedSeconds: number): SqlQuery;
+@@ -138,9 +137,10 @@
+     notify?: boolean;
+ }
+ export declare function insertJobs(schema: string, { table, name, returnId, notify }: InsertJobsOptions): string;
+-export declare function insertFlowJobs(schema: string, { table, name }: {
++export declare function insertFlowJobs(schema: string, { table, name, notify }: {
+     table: string;
+     name: string;
++    notify?: boolean;
+ }, jobs: unknown[]): string;
+ export declare function failJobsById(schema: string, table: string): string;
+ export declare function failJobsByTimeout(schema: string, table: string, queues: string[], noAdvisoryLocks?: boolean): string;
 diff --git a/dist/plans.js b/dist/plans.js
 --- a/dist/plans.js
 +++ b/dist/plans.js
@@ -399,7 +420,31 @@ diff --git a/dist/plans.js b/dist/plans.js
    `;
  }
  // Self-contained (parameter-less) insert for one queue's slice of a flow batch. The JSON
-@@ -2346,7 +2358,7 @@
+@@ -1822,14 +1834,20 @@
+ // round-trip regardless of db adapter. Guarded so a skipped row (ON CONFLICT) raises
+ // 'division by zero', aborting the surrounding transaction. The divisor references the
+ // row count so it isn't constant-folded at plan time.
+-export function insertFlowJobs(schema, { table, name }, jobs) {
+-    const insert = insertJobs(schema, { table, name, returnId: true })
++export function insertFlowJobs(schema, { table, name, notify = false }, jobs) {
++    // Derive the wake from the exact rows inserted. IDs remain in the serialized
++    // payload and never need to be interpolated into a second SQL statement.
++    const insert = insertJobs(schema, { table, name, returnId: false })
+         .replace('$1', () => serializeJsonParam(jobs));
++    const wake = notify
++        ? ', max(name) FILTER (WHERE NOT blocked AND start_after <= now()) AS __pgboss_notify'
++        : '';
+     return `
+     WITH ins AS (
+       ${insert}
++      RETURNING ${notify ? 'name, blocked, start_after' : 'id'}
+     )
+-    SELECT 1 / (CASE WHEN (SELECT count(*) FROM ins) = ${jobs.length} THEN 1 ELSE 0 END)
++    SELECT 1 / (CASE WHEN count(*) = ${jobs.length} THEN 1 ELSE 0 END)${wake} FROM ins
+   `;
+ }
+ export function failJobsById(schema, table) {
+@@ -2346,7 +2364,7 @@
  // `data` never clobbers an existing start_after/priority/etc. Targeting is by id or
  // singleton_key; when by key, `match` picks which of several pre-active matches to edit
  // (newest/oldest = one row via ORDER BY + LIMIT; all = every match). When `notify` is set the
@@ -408,7 +453,7 @@ diff --git a/dist/plans.js b/dist/plans.js
  // closing the wake-up gap for jobs pulled forward. Callers needing insert-on-miss compose this
  // with insertJobs (see Manager.upsert).
  //
-@@ -2373,13 +2385,8 @@
+@@ -2373,13 +2391,8 @@
                   ELSE now() + CAST(o.data->>'startAfter' AS interval) END
            ELSE job.start_after END`;
      const tail = notify
@@ -419,11 +464,20 @@ diff --git a/dist/plans.js b/dist/plans.js
 -    SELECT id FROM upd WHERE (SELECT count(*) FROM notified) >= 0`
 -        : `
 -    SELECT id FROM upd`;
-+        ? `SELECT id, CASE WHEN start_after <= now() THEN '${name}' END AS __pgboss_notify FROM upd`
++        ? `SELECT id, CASE WHEN NOT blocked AND start_after <= now() THEN '${name}' END AS __pgboss_notify FROM upd`
 +        : `SELECT id FROM upd`;
      return `
      WITH o AS (SELECT $1::jsonb AS data),
      target AS (
+@@ -2414,7 +2427,7 @@
+       FROM o
+       WHERE job.id IN (SELECT id FROM target)
+         AND job.state < '${JOB_STATES.active}'
+-      RETURNING job.id, job.start_after
++      RETURNING job.id, job.start_after, job.blocked
+     )${tail}
+   `;
+ }
 diff --git a/dist/types.d.ts b/dist/types.d.ts
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts

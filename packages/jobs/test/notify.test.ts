@@ -134,6 +134,35 @@ describe.skipIf(databaseUrl() === null)('post-commit job notifications', () => {
     expect(errors).toEqual([]);
   });
 
+  it('keeps a blocked flow child silent even after an update, and wakes only its runnable parent', async () => {
+    await pause(150);
+    received.length = 0;
+    const childQueue = 'test.notify.child';
+    await worker.boss.createQueue(childQueue, { notify: true });
+    const refs = await worker.boss.flow([
+      { name: queue, data: {}, ref: 'root', options: { singletonKey: 'flow-parent' } },
+      { name: childQueue, data: {}, ref: 'child', dependsOn: ['root'] },
+    ]);
+    if (!refs.child) throw new Error('missing flow child');
+    await worker.boss.update(childQueue, {}, { id: refs.child, startAfter: 0 });
+    await vi.waitFor(() => expect(received).toEqual([queue]), { timeout: 3000 });
+    await pause(200);
+    expect(received).toEqual([queue]);
+  });
+
+  it('never wakes jobs from a transaction left aborted by a caught statement error', async () => {
+    await pause(150);
+    received.length = 0;
+    await expect(
+      transaction(async (db) => {
+        await worker.boss.send(queue, {}, { db, singletonKey: 'aborted' });
+        await db.executeSql('select 1 / 0').catch(() => {});
+      }),
+    ).rejects.toThrow('transaction aborted');
+    await pause(200);
+    expect(received).toEqual([]);
+  });
+
   it('native internal upsert transactions and autocommit sends use notify-only statements', async () => {
     const query = vi.spyOn(worker.boss.getDb(), 'executeSql');
     try {

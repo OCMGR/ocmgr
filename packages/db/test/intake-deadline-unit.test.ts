@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import type { Pool, PoolClient } from 'pg';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -16,11 +17,15 @@ import {
 
 const workspace = '0b0e5d6a-3c1f-4a52-9d0e-6f2b7c8d9e10';
 afterEach(() => vi.useRealTimers());
-function client() {
-  const query = vi.fn(async (..._args: unknown[]) => ({ rows: [], fields: [], rowCount: 0 }));
+function client(commitTag = 'COMMIT') {
+  const query = vi.fn(async (...args: unknown[]) => {
+    const q = args[0] as { text?: string };
+    if (q.text === 'commit') connection.emit('commandComplete', { text: commitTag });
+    return { rows: [], fields: [], rowCount: 0 };
+  });
   const release = vi.fn();
   const destroy = vi.fn();
-  const connection = { stream: { destroy } };
+  const connection = Object.assign(new EventEmitter(), { stream: { destroy } });
   class TestClient {}
   const value = Object.assign(new TestClient(), {
     query,
@@ -313,4 +318,40 @@ it('deduplicates a queue per tenant commit without opening another transaction',
   });
   expect(wake).toHaveBeenCalledOnce();
   expect(c.pool.connect).toHaveBeenCalledOnce();
+});
+
+it('drops hooks if a caught SQL error left the transaction aborted', async () => {
+  const { afterTransactionCommit } = await import('../src/commit-hooks.js');
+  const c = client('ROLLBACK');
+  const wake = vi.fn();
+  await expect(
+    inTransaction(c.pool, undefined, async (tx) => {
+      afterTransactionCommit(tx, wake);
+    }),
+  ).rejects.toThrow('transaction aborted');
+  expect(wake).not.toHaveBeenCalled();
+});
+
+it('isolates throwing and rejected hooks without exposing error details', async () => {
+  const { afterTransactionCommit } = await import('../src/commit-hooks.js');
+  const c = client();
+  const later = vi.fn();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const fail = () => {
+    throw new Error('private detail');
+  };
+  try {
+    const value = await inTransaction(c.pool, undefined, async (tx) => {
+      afterTransactionCommit(tx, fail);
+      afterTransactionCommit(tx, async () => fail());
+      afterTransactionCommit(tx, later);
+      return 'committed';
+    });
+    expect(value).toBe('committed');
+    expect(later).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('private detail');
+  } finally {
+    warn.mockRestore();
+  }
 });

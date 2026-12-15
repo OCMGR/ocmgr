@@ -100,3 +100,31 @@ it('shares the process limiter between enqueue handles and isolates database tar
     ['pgboss_454650302e472074f72063fd', 'q'],
   ]);
 });
+
+it('flushes shared trailing wakes on shutdown without waiting for the timer or duplicating sends', async () => {
+  const { installJobNotifier } = await import('../src/notify.js');
+  vi.useFakeTimers();
+  const send = vi.fn(async () => ({ rows: [] }));
+  const make = () =>
+    installJobNotifier(
+      { getDb: () => ({ executeSql: send }) } as unknown as import('pg-boss').PgBoss,
+      'draining-target',
+      'pgboss',
+      vi.fn(),
+    );
+  const a = make();
+  const b = make();
+  a.request('closing');
+  a.request('closing');
+  b.request('closing');
+  b.request('other');
+  b.request('other');
+  expect(send).toHaveBeenCalledTimes(2);
+  const drained = a.drain();
+  expect(send).toHaveBeenCalledTimes(3);
+  await drained;
+  await b.drain();
+  expect(send).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(send).toHaveBeenCalledTimes(4);
+});

@@ -1,6 +1,6 @@
 /** Best-effort side effects after the database acknowledges COMMIT. Unlike
  * afterTenantCommit, these callbacks never open another transaction. */
-type Work = () => void;
+type Work = () => unknown;
 const pendingByTransaction = new WeakMap<object, Map<string | Work, Work>>();
 
 /** Custom transaction adapters can expose this as `afterCommit`. Register on
@@ -10,6 +10,10 @@ export function afterTransactionCommit(tx: object, work: Work, key?: string): vo
   const pending = pendingByTransaction.get(tx);
   if (!pending) throw new Error('Commit hook requires a managed database transaction');
   pending.set(key ?? work, work);
+}
+
+export function hasCommitHooks(tx: object): boolean {
+  return Boolean(pendingByTransaction.get(tx)?.size);
 }
 
 export async function withCommitHooks<T, Tx extends object>(
@@ -32,13 +36,18 @@ export async function withCommitHooks<T, Tx extends object>(
   // has already been released (except for a caller-owned lease).
   for (const work of pending.values()) {
     try {
-      work();
+      const result = work();
+      if (result) void Promise.resolve(result).catch(reportFailure);
     } catch (error) {
-      // Do not turn a committed write into a retry or disclose SQL/credentials.
-      console.warn('database: post-commit callback failed', {
-        error_class: error instanceof Error ? error.constructor.name : typeof error,
-      });
+      reportFailure(error);
     }
   }
   return result;
+}
+
+function reportFailure(error: unknown) {
+  // Do not turn a committed write into a retry or disclose SQL/credentials.
+  console.warn('database: post-commit callback failed', {
+    error_class: error instanceof Error ? error.constructor.name : typeof error,
+  });
 }

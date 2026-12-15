@@ -67,13 +67,13 @@ it('unknown transaction adapters fall back to polling without an early wake', as
   expect(warning).toHaveBeenCalledOnce();
 });
 
-it.each(['commit', 'rollback', 'failed-commit'])(
+it.each(['commit', 'rollback', 'failed-commit', 'aborted'])(
   'native pg-boss transaction hooks respect %s and deduplicate queue keys',
   async (outcome) => {
     const release = vi.fn();
     const query = vi.fn(async (sql: string) => {
       if (sql === 'COMMIT' && outcome === 'failed-commit') throw new Error('commit failed');
-      return { rows: [] };
+      return { rows: [], command: sql === 'COMMIT' && outcome === 'aborted' ? 'ROLLBACK' : sql };
     });
     const db = new Database({});
     Object.assign(db, { opened: true, pool: { connect: async () => ({ query, release }) } });
@@ -94,3 +94,33 @@ it.each(['commit', 'rollback', 'failed-commit'])(
     }
   },
 );
+
+it('preserves committed ids if a notification sink throws and does not edit adapter rows', async () => {
+  const row = Object.freeze({ id: 'job', __pgboss_notify: 'q' });
+  const f = fixture([row]);
+  f.onNotify.mockImplementation(() => {
+    throw new Error('private detail');
+  });
+  const warning = vi.fn();
+  f.manager.on('warning', warning);
+  const db = { executeSql: f.executeSql, afterCommit: (work: () => void) => work() };
+  expect(await f.manager.send('q', {}, { db })).toBe('job');
+  expect(warning).toHaveBeenCalledOnce();
+  expect(JSON.stringify(warning.mock.calls)).not.toContain('private detail');
+});
+
+it('derives a flow wake from the inserted rows without a second lookup by caller-supplied id', async () => {
+  const f = fixture([]);
+  const id = '11111111-1111-4111-8111-111111111111';
+  await f.manager.flow(
+    [
+      { name: 'q', data: {}, ref: 'root', options: { id } },
+      { name: 'q', data: {}, ref: 'child', dependsOn: ['root'] },
+    ],
+    { db: f.db },
+  );
+  const [[sql]] = f.executeSql.mock.calls as unknown as [[string]];
+  expect(sql).toContain(JSON.stringify(id));
+  expect(sql).not.toContain(`'${id}'::uuid`);
+  expect(sql).toContain('FILTER (WHERE NOT blocked AND start_after <= now())');
+});

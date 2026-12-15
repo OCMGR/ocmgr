@@ -13,7 +13,9 @@ and pg-boss schema. The first wake is immediate. Commits within its interval
 request one trailing wake, because a worker may have fetched before those
 later jobs committed. Zero requests one wake per queue per commit, still in
 a separate autocommit statement. Identical queue requests in one transaction
-share a commit-hook key. Shutdown drains pending wakes before closing the pool.
+share a commit-hook key. Shutdown sends any pending trailing wakes immediately
+and waits for in-flight sends before closing the pool. Handles sharing a pending
+wake flush it only once.
 
 `datum.jobs.notify_sent` counts successful sends. `datum.jobs.notify_coalesced`
 counts requests folded into an already pending trailing wake. Both use the
@@ -26,9 +28,9 @@ and swallowed; polling remains the recovery path.
 - `patches/pg-boss@12.30.0.patch`: native `send` (including delayed, throttled and
   debounced sends), `insert`, `update`, both `upsert` branches and `flow` return
   wake metadata instead of notifying from write statements. Event fan-out and
-  `createBatchEnqueuer` use these native paths. Flow wakes only runnable,
-  unblocked roots. The earlier patch's listener wake-one and cascade behavior
-  is unchanged.
+  `createBatchEnqueuer` use these native paths. Flow inserts return wake metadata
+  for runnable, unblocked roots in the same statement that verifies the insert
+  count. The listener still wakes one worker and cascades as before.
 - `sendInbound` uses native send for new jobs. Its deferral promotion only moves
   a deadline later and never emitted notifications.
 - `packages/db/src/drill.ts` has an unrelated standalone LISTEN/NOTIFY probe.
@@ -44,8 +46,10 @@ inserts do not request wakes.
 `afterTransactionCommit(tx, callback, key?)` registers best-effort work on the
 managed outer transaction used by both `db.tenant` and the system handle. It
 runs only after successful COMMIT and release of an owned checkout. BEGIN,
-body, COMMIT and deadline failures discard callbacks. A caller-owned leased
-connection remains leased, but has committed. Register on the outer transaction
+body, COMMIT and deadline failures discard callbacks. A transaction still
+aborted after a caught SQL error also discards callbacks. Asynchronous callbacks
+run in the background and their failures are logged without error details.
+A caller-owned leased connection remains leased, but has committed. Register on the outer transaction
 when using savepoints: a rolled-back savepoint may leave a harmless wake.
 
 The existing `afterTenantCommit` is for work in a new tenant transaction; it is
