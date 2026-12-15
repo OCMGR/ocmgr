@@ -39,6 +39,7 @@ import { committedWebhook, trackWebhookWork, verifiedWebhook } from './rate-limi
 import type { ServerDeps } from './types.js';
 import { waitlistAdmission, waitlistDelivery } from './waitlist.js';
 import { withCachedWebhookConnection } from './webhook-connection-cache.js';
+import { enqueueWebhook } from './webhook-enqueue.js';
 /** Apply before logging or returning a URL, including unknown webhook paths. */
 export function safeRequestPath(path: string): string {
   return path.replace(/^(\/webhooks\/(?:generic|piece|circle)\/[^/]+)\/.*$/, '$1/[redacted]');
@@ -56,6 +57,7 @@ export function inboundWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
       c,
       Math.min(deps.maxBodyBytes ?? INBOUND_MAX_BYTES, waitlist ? 4096 : INBOUND_MAX_BYTES),
     );
+    let shortSecretRecorded = false;
     return withCachedWebhookConnection(
       deps,
       `${piece ? 'piece' : 'generic'}:${id.toLowerCase()}`,
@@ -327,7 +329,9 @@ export function inboundWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
         })().catch((error: unknown) => {
           // Record only after the refused receipt transaction has ended. This stays
           // fire-and-forget, so the response never waits for the health write.
-          if (shortSecretMessage !== undefined) {
+          if (shortSecretMessage !== undefined && !shortSecretRecorded) {
+            // A cached verifier can fail again after its one fresh retry.
+            shortSecretRecorded = true;
             const message = shortSecretMessage;
             const healthWrite = deps.db
               .tenant(target.workspaceId, (tx) =>
@@ -347,9 +351,7 @@ export function inboundWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
         if (challenge !== undefined) return c.text(String(challenge), 200);
         if (capped)
           return waitlist ? c.body(null, 202) : c.json({ ...receipt, usage_state: 'capped' }, 202);
-        await deps
-          .enqueueInbound?.(target.workspaceId, receipt.inbound_event_id, group)
-          .catch(() => undefined);
+        await enqueueWebhook(deps, target.workspaceId, receipt.inbound_event_id, group);
         return waitlist ? c.body(null, 202) : c.json(receipt, 202);
       },
     );

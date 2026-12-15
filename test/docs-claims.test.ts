@@ -861,3 +861,11 @@ it('documents webhook cache expiry, capacity and the receipt fence', () => {
   expect(example).toMatch(/1,000/);
   expect(example).toMatch(/receipt.*(?:fence|rechecks)/);
 });
+
+it('documents the webhook enqueue cap and minute-by-minute receipt recovery', () => {
+  const example = read('deploy/.env.example');
+  expect(example).toContain('OCMGR_WEBHOOK_ENQUEUE_INFLIGHT=32');
+  expect(example).toContain('datum.webhook.enqueue_skipped');
+  expect(example).toMatch(/inbound\.sweep.*every minute/);
+  expect(example).toMatch(/still.*202/);
+});

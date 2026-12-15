@@ -1,11 +1,15 @@
 import type { TenantDb } from '@ocmgr/db';
 import { Hono } from 'hono';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { nativeWebhookRouter } from '../src/native-webhooks.js';
 import type { ApiEnv } from '../src/principal.js';
 import { webhookIngress } from '../src/rate-limit.js';
 
 const events = vi.hoisted(() => [] as string[]);
+afterEach(() => {
+  events.length = 0;
+  vi.unstubAllEnvs();
+});
 vi.mock('@ocmgr/connector-oauth', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/connector-oauth')>()),
   oauthInstanceApp: () => ({ appId: '99', clientId: 'client', clientSecret: 'secret' }),
@@ -77,4 +81,40 @@ it('commits every portal receipt before freeing the slot and notifying their gro
     'enqueue:1:group:1',
     'enqueue:2:group:2',
   ]);
+});
+
+it('skips a shared HubSpot enqueue at capacity after committing its receipt', async () => {
+  vi.stubEnv('OCMGR_WEBHOOK_ENQUEUE_INFLIGHT', '1');
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const enqueueInbound = vi.fn(async () => held);
+  const app = nativeWebhookRouter({
+    db: {
+      sweeper: (run: (tx: object) => unknown) => run({}),
+      tenant: (_ws: string, run: (tx: object) => unknown) => run({}),
+    } as unknown as TenantDb,
+    enqueueInbound,
+  });
+  const post = async (portalId: number) =>
+    app.request('/webhooks/hubspot/app', {
+      method: 'POST',
+      body: JSON.stringify([{ portalId, appId: 99, subscriptionType: 'contact.creation' }]),
+    });
+  const first = post(1);
+  await vi.waitFor(() => expect(enqueueInbound).toHaveBeenCalledOnce());
+  let response: Response | undefined;
+  const second = post(2).then((res) => {
+    response = res;
+  });
+  try {
+    await vi.waitFor(() => expect(response?.status).toBe(202), { timeout: 300 });
+    expect(events).toEqual(['receipt:1', 'receipt:2']);
+    expect(enqueueInbound).toHaveBeenCalledTimes(1);
+  } finally {
+    release();
+    await first;
+    await second;
+  }
 });

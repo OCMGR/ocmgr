@@ -169,6 +169,15 @@ export const EnvSchema = z.object({
     .describe(
       'Webhook verifier input cache TTL in ms (default 30000; 0 disables; at most 1,000 connections). Receipts recheck current credentials and config.',
     ),
+  OCMGR_WEBHOOK_ENQUEUE_INFLIGHT: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional()
+    .describe(
+      'Post-commit webhook enqueues in flight per API process (default 32). At capacity, still respond 202; inbound.sweep recovers unqueued receipts every minute.',
+    ),
   OCMGR_WEBHOOK_QUEUE: z.coerce
     .number()
     .int()

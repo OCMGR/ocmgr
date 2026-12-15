@@ -1,7 +1,10 @@
 /** Real receivers/admission/router; a statement-counting in-memory DB boundary. */
 import { createHmac, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { GenericConfig } from '@ocmgr/connector-generic';
 import type { TenantDb } from '@ocmgr/db';
+import { recordShortUrlSecret } from '@ocmgr/engine';
+import { recordMetric } from '@ocmgr/telemetry';
 import { Hono } from 'hono';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRelabelRouter, type JobHandles } from '../../../packages/cli/src/worker.js';
@@ -10,6 +13,7 @@ import { inboundWebhookRouter } from '../src/inbound-webhooks.js';
 import { nativeWebhookRouter } from '../src/native-webhooks.js';
 import type { ApiEnv } from '../src/principal.js';
 import { webhookIngress } from '../src/rate-limit.js';
+import { withCachedWebhookConnection } from '../src/webhook-connection-cache.js';
 
 interface FakeTx {
   statement(): Promise<void>;
@@ -22,6 +26,7 @@ interface FakeTx {
 }
 vi.mock('@ocmgr/engine', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/engine')>()),
+  recordShortUrlSecret: vi.fn(async () => true),
   readCredentials: async (tx: FakeTx) => {
     await tx.statement();
     return structuredClone(tx.state.credentials);
@@ -45,6 +50,10 @@ vi.mock('@ocmgr/engine', async (actual) => ({
     return ids.map((id) => ({ id, groupId: tx.state.groupId }));
   },
 }));
+vi.mock('@ocmgr/telemetry', async (actual) => ({
+  ...(await actual<typeof import('@ocmgr/telemetry')>()),
+  recordMetric: vi.fn(),
+}));
 vi.mock('@ocmgr/db', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/db')>()),
   readUsageLimit: async () => undefined, // self-hosted: no usage query
@@ -52,6 +61,7 @@ vi.mock('@ocmgr/db', async (actual) => ({
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.useRealTimers();
+  vi.clearAllMocks();
 });
 
 const secret = 'webhook-secret-at-least-thirty-two-characters';
@@ -162,8 +172,101 @@ function fixture(kind: 'generic' | 'github' | 'piece' = 'generic', slots = 8) {
     counts.boss = 0;
     counts.statements = 0;
   };
-  return { state, counts, post, reset, enqueue, notify, router, db };
+  return { state, counts, post, reset, enqueue, notify, router, db, deps, id, workspaceId };
 }
+
+it.each(['generic', 'github'] as const)(
+  '%s skips enqueue at the process cap while preserving the committed receipt and 202',
+  async (kind) => {
+    vi.stubEnv('OCMGR_WEBHOOK_ENQUEUE_INFLIGHT', '1');
+    const firstServer = fixture(kind, 1);
+    const secondServer = fixture(kind === 'generic' ? 'github' : 'generic', 1);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    firstServer.notify.mockImplementationOnce(async () => held);
+    const first = firstServer.post();
+    await vi.waitFor(() => expect(firstServer.notify).toHaveBeenCalledOnce());
+    let response: Response | undefined;
+    const second = secondServer.post().then((res) => {
+      response = res;
+    });
+    try {
+      await vi.waitFor(() => expect(response?.status).toBe(202), { timeout: 300 });
+      expect(secondServer.state.receipts).toHaveLength(1);
+      expect(secondServer.notify).not.toHaveBeenCalled();
+      expect(secondServer.enqueue).not.toHaveBeenCalled();
+      expect(recordMetric).toHaveBeenCalledWith('datum.webhook.enqueue_skipped', 1);
+    } finally {
+      release();
+      await first;
+      await second;
+    }
+    // A completed enqueue returns its permit for the next receipt.
+    expect((await secondServer.post()).status).toBe(202);
+    expect(secondServer.enqueue).toHaveBeenCalledOnce();
+  },
+);
+
+it('releases the enqueue permit after a rejected notification', async () => {
+  vi.stubEnv('OCMGR_WEBHOOK_ENQUEUE_INFLIGHT', '1');
+  const f = fixture();
+  f.notify.mockRejectedValueOnce(new Error('queue unavailable'));
+  expect((await f.post()).status).toBe(202);
+  expect((await f.post()).status).toBe(202);
+  expect(f.notify).toHaveBeenCalledTimes(2);
+  expect(f.enqueue).toHaveBeenCalledOnce();
+});
+
+it('defaults to at most 32 in-flight webhook enqueues', async () => {
+  vi.stubEnv('OCMGR_WEBHOOK_ENQUEUE_INFLIGHT', '');
+  const f = fixture();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.notify.mockImplementation(async () => held);
+  const active = Array.from({ length: 32 }, () => f.post());
+  await vi.waitFor(() => expect(f.notify).toHaveBeenCalledTimes(32));
+  let response: Response | undefined;
+  const overflow = f.post().then((res) => {
+    response = res;
+  });
+  try {
+    await vi.waitFor(() => expect(response?.status).toBe(202), { timeout: 300 });
+    expect(f.notify).toHaveBeenCalledTimes(32);
+    expect(f.state.receipts).toHaveLength(33);
+  } finally {
+    release();
+    await Promise.all([...active, overflow]);
+  }
+});
+
+it('records a cached piece short-secret refusal only once across its fresh retry', async () => {
+  const f = fixture('piece');
+  f.state.credentials = { secret: 'short' };
+  // A positive load can be cached before another delivery finishes verification.
+  await withCachedWebhookConnection(
+    f.deps,
+    `piece:${f.id}`,
+    async () => ({
+      target: { workspaceId: f.workspaceId },
+      loaded: {
+        row: structuredClone(f.state.row),
+        stored: structuredClone(f.state.credentials),
+        config: GenericConfig.parse({}),
+      },
+    }),
+    async () => undefined,
+  );
+  expect((await f.post('short')).status).toBe(404);
+  expect(recordShortUrlSecret).toHaveBeenCalledTimes(1);
+  expect(f.state.receipts).toHaveLength(0);
+  // The next request still records its own refusal.
+  expect((await f.post('short')).status).toBe(404);
+  expect(recordShortUrlSecret).toHaveBeenCalledTimes(2);
+});
 
 it.each(['generic', 'github'] as const)(
   '%s warm acceptance uses one API transaction plus queue preflight and insert',

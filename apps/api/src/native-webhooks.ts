@@ -50,6 +50,7 @@ import type { ApiEnv } from './principal.js';
 import { committedWebhook, verifiedWebhook } from './rate-limit.js';
 import type { ServerDeps } from './types.js';
 import { withCachedWebhookConnection } from './webhook-connection-cache.js';
+import { enqueueWebhook } from './webhook-enqueue.js';
 
 function installation(body: unknown, org: unknown) {
   const parsed = z
@@ -371,9 +372,7 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
             headers: { 'content-type': response.contentType },
           });
         if (capped) return c.json({ ...receipt, usage_state: 'capped' }, 202);
-        await deps
-          .enqueueInbound?.(target.workspaceId, receipt.inbound_event_id, group)
-          .catch(() => undefined);
+        await enqueueWebhook(deps, target.workspaceId, receipt.inbound_event_id, group);
         return c.json({ ok: true, ...receipt }, 202);
       },
     );
@@ -732,7 +731,7 @@ export function nativeWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
     }
     committedWebhook(c);
     for (const { workspaceId, id, group } of notifications)
-      await deps.enqueueInbound?.(workspaceId, id, group).catch(() => undefined);
+      await enqueueWebhook(deps, workspaceId, id, group);
     return c.json({ ok: true, accepted, ignored }, 202);
   });
   app.post('/webhooks/:kind/:connection', (c) => receive(c));
