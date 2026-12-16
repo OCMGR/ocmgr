@@ -30,6 +30,7 @@ export interface EnqueuedSinkDelivery {
 
 export type PendingSinkDelivery = Omit<EnqueuedSinkDelivery, 'deliveryId'> & {
   eventId: string;
+  activityRefresh?: boolean;
   s3Cleanup?: NonNullable<DeliveryRow['s3Cleanup']>;
 };
 
@@ -60,6 +61,7 @@ export async function insertSinkDeliveries(
           action,
           activityId,
           farId,
+          activityRefresh,
           usageBackfill = false,
           analyticsEvent,
           s3Cleanup,
@@ -72,6 +74,7 @@ export async function insertSinkDeliveries(
           action,
           activityId,
           farId,
+          activityRefresh,
           usageBackfill,
           analyticsEvent,
           s3Cleanup,
@@ -90,7 +93,7 @@ export async function insertSinkDeliveries(
     `${sinkId.toLowerCase()}:${eventId.toLowerCase()}`;
   const ids = new Map(created.map((row) => [deliveryKey(row.sinkId, row.eventId), row]));
   const out: EnqueuedSinkDelivery[] = [];
-  for (const { eventId, s3Cleanup: _cleanup, ...row } of pending) {
+  for (const { eventId, s3Cleanup: _cleanup, activityRefresh: _refresh, ...row } of pending) {
     const key = deliveryKey(row.sinkId, eventId);
     const inserted = ids.get(key);
     if (inserted === undefined) continue;

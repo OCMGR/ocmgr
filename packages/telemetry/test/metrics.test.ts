@@ -104,6 +104,7 @@ it('pins every Prometheus family using the real exporter', async () => {
       'datum_inbound_fairshare_contended_total',
       'datum_inbound_fairshare_claim_lost_total',
       'datum_webhook_refusals_total',
+      'datum_webhook_enqueue_skipped_total',
       'datum_db_table_size',
       'datum_db_table_dead_tuples',
       'datum_db_table_vacuum_age',

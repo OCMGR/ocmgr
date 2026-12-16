@@ -24,7 +24,7 @@
  */
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eventProfile, eventsIncludePersonalData } from '@ocmgr/events';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import { readEmailTrust, verifiedSightingSql } from './email-trust.js';
 import { notErasedActivitySql } from './erasedGuard.js';
@@ -80,6 +80,53 @@ export interface SinkSubject extends Record<string, unknown> {
 }
 
 export const SINK_ACTIVITY_WINDOW_DAYS = 90;
+
+/** Shared by the delivery renderer and the bounded activity refresh comparison. */
+export async function memberActivityFields(
+  tx: TenantTx,
+  slice: readonly string[],
+  activityErasure: SQL | undefined,
+) {
+  const out = new Map<string, Pick<SinkSubject, 'first_seen' | 'last_seen' | 'activity_90d'>>();
+  for (const id of slice) out.set(id, { activity_90d: 0 });
+  if (!slice.length) return out;
+  /*
+   * First seen, last seen and the ninety-day count in one pass over the
+   * member's activity. `now()` rather than a parameter for the window, because
+   * the row this feeds is written in the same transaction and a clock skew
+   * between the two would show up as a count that disagrees with the dates
+   * beside it.
+   */
+  const activity = await tx.execute<{
+    member_id: string;
+    first_at: Date | null;
+    last_at: Date | null;
+    recent: number;
+  }>(sql`
+      select i.member_id,
+             min(a.occurred_at) as first_at,
+             max(a.occurred_at) as last_at,
+             count(*) filter (
+               where a.occurred_at >= now() - ${`${SINK_ACTIVITY_WINDOW_DAYS} days`}::interval
+             )::int as recent
+      from ${activityEvents} a
+      join ${identities} i on i.id = a.identity_id
+      where i.member_id in (${sql.join(
+        slice.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )}) and ${activityErasure ?? sql`true`}
+      group by i.member_id
+    `);
+  for (const row of activity.rows) {
+    const subject = out.get(row.member_id);
+    if (subject === undefined) continue;
+    if (row.first_at !== null) subject.first_seen = new Date(row.first_at).toISOString();
+    if (row.last_at !== null) subject.last_seen = new Date(row.last_at).toISOString();
+    subject.activity_90d = row.recent;
+  }
+
+  return out;
+}
 
 const first = (value: string | string[] | undefined): string | undefined =>
   Array.isArray(value) ? value[0] : value;
@@ -165,39 +212,10 @@ export async function renderSinkSubjects(
       .where(inArray(identities.memberId, slice));
     for (const row of sourceRows) out.get(row.memberId)?.sources.push(row.source);
 
-    /*
-     * First seen, last seen and the ninety-day count in one pass over the
-     * member's activity. `now()` rather than a parameter for the window, because
-     * the row this feeds is written in the same transaction and a clock skew
-     * between the two would show up as a count that disagrees with the dates
-     * beside it.
-     */
-    const activity = await tx.execute<{
-      member_id: string;
-      first_at: Date | null;
-      last_at: Date | null;
-      recent: number;
-    }>(sql`
-      select i.member_id,
-             min(a.occurred_at) as first_at,
-             max(a.occurred_at) as last_at,
-             count(*) filter (
-               where a.occurred_at >= now() - ${`${SINK_ACTIVITY_WINDOW_DAYS} days`}::interval
-             )::int as recent
-      from ${activityEvents} a
-      join ${identities} i on i.id = a.identity_id
-      where i.member_id in (${sql.join(
-        slice.map((id) => sql`${id}::uuid`),
-        sql`, `,
-      )}) and ${activityErasure ?? sql`true`}
-      group by i.member_id
-    `);
-    for (const row of activity.rows) {
-      const subject = out.get(row.member_id);
-      if (subject === undefined) continue;
-      if (row.first_at !== null) subject.first_seen = new Date(row.first_at).toISOString();
-      if (row.last_at !== null) subject.last_seen = new Date(row.last_at).toISOString();
-      subject.activity_90d = row.recent;
+    const activity = await memberActivityFields(tx, slice, activityErasure);
+    for (const [id, values] of activity) {
+      const subject = out.get(id);
+      if (subject) Object.assign(subject, values);
     }
 
     const orgs = await tx

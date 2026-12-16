@@ -2,6 +2,7 @@ import { publicUrlOriginProblem } from '@ocmgr/auth';
 import { CellSlug, OAUTH_INSTANCE_APP_ENV, OAuthRelayOrigin } from '@ocmgr/connector-oauth';
 import { ConnectorBaseUrl, LinksEnvironment, MaxWorkspaces, poolRootUrlFrom } from '@ocmgr/core';
 import {
+  cellAppProblem,
   HookdeckCellRateSetting,
   HookdeckDeliveryRateSetting,
   HookdeckDeliveryRatesSetting,
@@ -161,6 +162,24 @@ export const EnvSchema = z.object({
     .describe(
       'How long a received webhook waits for a database slot before a 429 (default 1000 ms; the shared intake deadline can end the wait earlier with 503).',
     ),
+  OCMGR_WEBHOOK_CONNECTION_CACHE_MS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional()
+    .describe(
+      'Webhook verifier input cache TTL in ms (default 30000; 0 disables; at most 1,000 connections). Receipts recheck current credentials and config.',
+    ),
+  OCMGR_WEBHOOK_ENQUEUE_INFLIGHT: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional()
+    .describe(
+      'Post-commit webhook enqueues in flight per API process (default 32). At capacity, still respond 202; inbound.sweep recovers unqueued receipts every minute.',
+    ),
   OCMGR_WEBHOOK_QUEUE: z.coerce
     .number()
     .int()
@@ -311,8 +330,8 @@ export const EnvSchema = z.object({
   GITHUB_OAUTH_CLIENT_ID: z.string().min(1).optional(),
   GITHUB_OAUTH_CLIENT_SECRET: z.string().min(1).optional(),
   /*
-   * The instance's own GitHub App (ADR 0026 amendment). All six or
-   * none: with any missing, Connect offers each customer the manifest flow.
+   * Self-hosted GitHub Apps use all six settings. Hosted cells delegate
+   * signing and the OAuth code exchange to control.
    */
   OCMGR_GITHUB_APP_ID: z
     .string()
@@ -541,6 +560,8 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): EnvReport {
     const missing = subject[key] === undefined;
     return { key, message: missing ? 'is not set' : i.message };
   });
+  const broker = cellAppProblem(subject);
+  if (broker) issues.push(broker);
   if (parsed.success && subject.OCMGR_HOOKDECK_CELL_RATE) {
     const problem = hookdeckGroupRateProblem(
       subject.OCMGR_HOOKDECK_CONNECTION_RATE,

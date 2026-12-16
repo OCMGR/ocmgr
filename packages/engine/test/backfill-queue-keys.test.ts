@@ -57,6 +57,7 @@ describe.skipIf(databaseUrl() === null)('backfill source singleton keys', () => 
         });
         if (!retained) throw new Error('missing retained job');
         await worker.start();
+        expect((await boss.getQueue(name))?.heartbeatSeconds).toBe(30);
         await worker.stop();
         const [saved] = await boss.findJobs(name, { id: retained });
         expect(saved).toMatchObject({

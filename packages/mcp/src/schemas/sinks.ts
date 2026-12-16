@@ -29,6 +29,7 @@ import {
   AnalyticsSinkConfig,
   loadSinkCatalogue,
   WarehouseActivityConfig,
+  WarehouseMemberConfig,
 } from '@ocmgr/pieces-host';
 import { z } from 'zod';
 import { cursor } from './shared.js';
@@ -263,7 +264,7 @@ export const CreateSinkInput = z.strictObject({
   topics: sinkTopics.optional(),
   filter: sinkFilter.optional(),
   fields: sinkFields.optional(),
-  config: z.union([WarehouseActivityConfig, AnalyticsSinkConfig]).optional(),
+  config: z.union([WarehouseMemberConfig, WarehouseActivityConfig, AnalyticsSinkConfig]).optional(),
   enabled: z
     .boolean()
     .optional()
@@ -304,10 +305,10 @@ export const UpdateSinkInput = z.strictObject({
   filter: sinkFilter.optional().describe('Replace the audience whole; it is never merged.'),
   fields: sinkFields.optional().describe('Replace the allowed property list whole.'),
   config: z
-    .union([WarehouseActivityConfig, AnalyticsSinkConfig])
+    .union([WarehouseMemberConfig, WarehouseActivityConfig, AnalyticsSinkConfig])
     .optional()
     .describe(
-      'Analytics settings; replaces the whole configuration. Defaults include verified_email, missing_key skip, titles/groups/segment_events off.',
+      'Replace all analytics or warehouse settings. Changing mark_merges requires sink verification.',
     ),
   enabled: z
     .boolean()
@@ -383,7 +384,9 @@ export const BackfillSinkInput = z.strictObject({
   preview: z
     .boolean()
     .optional()
-    .describe('Count users, events and groups without changing the cursor or sending anything.'),
+    .describe(
+      'Count planned writes without changing the cursor or sending anything. With mark_merges enabled the user count includes retired keys awaiting a marker.',
+    ),
   sink: sinkRef,
   restart: z
     .boolean()

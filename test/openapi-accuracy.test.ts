@@ -201,6 +201,8 @@ it('returns null verification time and a consistent sink state from the shared e
     sweptThroughSeq: null,
     sweptTopics: null,
     sweptPosition: null,
+    activityRefreshFrom: new Date(),
+    activityExpiryPosition: null,
     createdByType: 'user',
     createdById: null,
     createdAt: new Date(),

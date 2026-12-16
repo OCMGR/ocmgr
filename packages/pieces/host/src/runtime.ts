@@ -19,6 +19,7 @@ import type { PieceMapping } from './catalogue.js';
 import { assertPieceEgress } from './egress.js';
 import { locatePiece } from './install.js';
 import { invokePiece, type PieceCancelled } from './invoke.js';
+import { invokeS3Api, isS3Api } from './s3.js';
 import type { SinkOutcome } from './sinks.js';
 import { invokeSnowflakeSqlApi, isSnowflakeSqlApi } from './snowflake.js';
 import type { WarehouseDispatch } from './warehouse-batch.js';
@@ -82,8 +83,9 @@ export function authValue(m: PieceMapping, ctx: ConnectorContext<PieceConfig>): 
 }
 
 export interface PieceRuntime {
-  /** Test seam for the first-party Snowflake adapter; production uses policyFetch. */
+  /** Test seams for the first-party adapters. Production uses policyFetch. */
   snowflakeFetch?: typeof fetch;
+  s3Fetch?: typeof fetch;
   analyticsFetch?: typeof fetch;
   bigqueryFetch?: typeof fetch;
   warehouseDispatch?: WarehouseDispatch;
@@ -309,20 +311,24 @@ export async function callPiece(
   const { kill, dispose } = killAfterGrace(ctx.signal, ctx.pieceCancelGraceMs);
   let outcome: PieceOutcome | PieceCancelled;
   try {
-    outcome = runtime.invoke
-      ? await runtime.invoke(m, invocation, timeoutMs, kill)
-      : isSnowflakeSqlApi(m.piece.name, m.piece.version) && input.kind !== 'describe'
-        ? await invokeSnowflakeSqlApi(invocation, timeoutMs, runtime.snowflakeFetch, kill)
-        : await invokePiece({
-            piecesDir: async () => (await locatePiece(m)).root,
-            name: m.piece.name,
-            version: m.piece.version,
-            invocation,
-            timeoutMs,
-            ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
-            ...(kill === undefined ? {} : { killSignal: kill }),
-            ...(admissionWaitMs === undefined ? {} : { admissionWaitMs }),
-          });
+    if (runtime.invoke) {
+      outcome = await runtime.invoke(m, invocation, timeoutMs, kill);
+    } else if (isS3Api(m.piece.name, m.piece.version) && input.kind !== 'describe') {
+      outcome = await invokeS3Api(invocation, ctx.config.prefix, timeoutMs, runtime.s3Fetch, kill);
+    } else if (isSnowflakeSqlApi(m.piece.name, m.piece.version) && input.kind !== 'describe') {
+      outcome = await invokeSnowflakeSqlApi(invocation, timeoutMs, runtime.snowflakeFetch, kill);
+    } else {
+      outcome = await invokePiece({
+        piecesDir: async () => (await locatePiece(m)).root,
+        name: m.piece.name,
+        version: m.piece.version,
+        invocation,
+        timeoutMs,
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+        ...(kill === undefined ? {} : { killSignal: kill }),
+        ...(admissionWaitMs === undefined ? {} : { admissionWaitMs }),
+      });
+    }
   } finally {
     dispose();
   }

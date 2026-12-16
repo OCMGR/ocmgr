@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  brokerGitHub,
   type GitHubHookDelivery,
   githubAppCredentials,
   redeliverGitHubFailures,
@@ -46,9 +47,25 @@ export async function githubRedeliverFailed(
   const now = options.now?.() ?? Date.now();
   if (Date.parse(args.since) < now - 86_400_000 || Date.parse(args.since) > now)
     throw new RequestRefusedError('USAGE', 'Use --since within the last 24 hours.');
-  const target = await prepareGitHubRedelivery(run, args.id, actor, now);
+  const target = await loadRedelivery(run, args.id, actor, now);
+  if (!target.pem) {
+    return GitHubRedeliverOutput.parse(
+      await brokerGitHub(
+        {
+          op: 'github.redeliver',
+          appId: target.appId,
+          installationId: target.installationId,
+          since: args.since,
+          limit: args.limit,
+          dryRun: args.dryRun,
+        },
+        options.fetch,
+      ),
+    );
+  }
   return redeliverGitHubFailures({
     ...target,
+    pem: target.pem,
     since: args.since,
     limit: args.limit,
     dryRun: args.dryRun,
@@ -63,6 +80,13 @@ export async function prepareGitHubRedelivery(
   actor: Actor = { type: 'system' },
   now = Date.now(),
 ) {
+  const target = await loadRedelivery(run, connectionId, actor, now);
+  if (!target.pem)
+    throw new RequestRefusedError('CONFIG', 'Control recovers shared GitHub App deliveries.');
+  return { ...target, pem: target.pem };
+}
+
+async function loadRedelivery(run: TenantRun, connectionId: string, actor: Actor, now: number) {
   const loaded = await run(async (tx) => {
     const loaded = await readCredentialsForReceipt(tx, connectionId);
     if (!loaded.connection) throw new ConnectionNotFoundError(connectionId);
@@ -81,7 +105,7 @@ export async function prepareGitHubRedelivery(
       'Verify the GitHub App connection to pin its installation first.',
     );
   const credentials = githubAppCredentials(loaded.credentials, connectionId, installationId);
-  if (!credentials.app_id || !credentials.pem)
+  if (!credentials.app_id || (!credentials.pem && credentials.app_owner !== 'instance'))
     throw new RequestRefusedError(
       'CONFIG',
       'GitHub App credentials are required; a PAT cannot redeliver app hooks.',

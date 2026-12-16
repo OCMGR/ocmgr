@@ -64476,6 +64476,16 @@
                       {
                         "type": "object",
                         "properties": {
+                          "mark_merges": {
+                            "type": "boolean",
+                            "description": "Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling."
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
                           "include_titles": {
                             "type": "boolean",
                             "default": false
@@ -65107,6 +65117,16 @@
                       {
                         "type": "object",
                         "properties": {
+                          "mark_merges": {
+                            "type": "boolean",
+                            "description": "Write a merged flag for retired member IDs. SQL tables require a nullable Boolean merged column. Verify and backfill after enabling."
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
                           "include_titles": {
                             "type": "boolean",
                             "default": false
@@ -65167,7 +65187,7 @@
                         "additionalProperties": false
                       }
                     ],
-                    "description": "Analytics settings; replaces the whole configuration. Defaults include verified_email, missing_key skip, titles/groups/segment_events off."
+                    "description": "Replace all analytics or warehouse settings. Changing mark_merges requires sink verification."
                   },
                   "enabled": {
                     "type": "boolean",
@@ -65864,7 +65884,7 @@
                 "properties": {
                   "preview": {
                     "type": "boolean",
-                    "description": "Count users, events and groups without changing the cursor or sending anything."
+                    "description": "Count planned writes without changing the cursor or sending anything. With mark_merges enabled the user count includes retired keys awaiting a marker."
                   },
                   "restart": {
                     "type": "boolean",

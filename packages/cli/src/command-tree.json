@@ -5586,7 +5586,7 @@
         "options": [
           {
             "flags": "--config <json>",
-            "description": "Analytics sink settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events)"
+            "description": "Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events)"
           },
           {
             "flags": "--mapping <id>",
@@ -5629,7 +5629,7 @@
         "options": [
           {
             "flags": "--config <json>",
-            "description": "Replace analytics sink settings"
+            "description": "Replace analytics or warehouse settings (changing mark_merges requires verification)"
           },
           {
             "flags": "--name <name>",
@@ -5703,7 +5703,7 @@
       },
       {
         "name": "backfill",
-        "description": "Walk every member the sink’s filter selects into the far side",
+        "description": "Send the selected members and, with mark_merges enabled, mark previously exported retired IDs",
         "arguments": [
           {
             "name": "<sink>",

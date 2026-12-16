@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { withoutJobAttempt } from '@ocmgr/db';
 import { recordMetric } from '@ocmgr/telemetry';
 import type { Db, PgBoss } from 'pg-boss';
 import { z } from 'zod';
@@ -107,7 +108,11 @@ export function installJobNotifier(
       `${target}/${channel}/${queue}`,
       () =>
         // Always the library-owned pool, never the enqueue's transaction adapter.
-        boss.getDb().executeSql('select pg_notify($1, $2)', [channel, queue]),
+        // The write has committed: a wake must not inherit its attempt fence,
+        // open another writing transaction, or be refused after settlement.
+        withoutJobAttempt(() =>
+          boss.getDb().executeSql('select pg_notify($1, $2)', [channel, queue]),
+        ),
       (error) =>
         log('jobs: notification failed; polling will recover', {
           queue,

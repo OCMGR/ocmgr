@@ -948,6 +948,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
           backfillCompletedAt: new Date(),
           receiptsPrunedThrough: new Date(),
           sweptThroughSeq: '42',
+          activityExpiryPosition: { at: new Date().toISOString(), id: crypto.randomUUID() },
           sweptTopics: ['member.redacted'],
         })
         .where(eq(schema.sinks.id, sink.id));
@@ -972,7 +973,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
     expect(
       (
         await target.pool.query(
-          'select name, backfill_cursor, backfill_started_at, backfill_completed_at, receipts_pruned_through, swept_through_seq, swept_topics from sinks where id = $1',
+          'select name, backfill_cursor, backfill_started_at, backfill_completed_at, receipts_pruned_through, swept_through_seq, swept_topics, activity_expiry_position from sinks where id = $1',
           [sink.id],
         )
       ).rows,
@@ -985,6 +986,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)('restore --decisions hazar
         receipts_pruned_through: null,
         swept_through_seq: null,
         swept_topics: null,
+        activity_expiry_position: null,
       },
     ]);
   }, 300_000);

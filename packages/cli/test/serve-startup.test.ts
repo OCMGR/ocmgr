@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@ocmgr/connectors', () => ({ servedCredentialEnv: () => ({}) }));
 vi.mock('@ocmgr/engine', () => ({
+  cellAppProblem: () => undefined,
   configureEgress: vi.fn(),
   defaultExportDir: () => '/tmp/exports',
   startExportSweeper: mocks.sweeperStart,

@@ -36,6 +36,7 @@
     "default-reports.test.ts",
     "digest.test.ts",
     "queue-failing.test.ts",
+    "backfill-attempt.test.ts",
     "attribution-plans.test.ts",
     "packages/events/test/backlog.test.ts",
     "packages/events/test/log-plan.test.ts"

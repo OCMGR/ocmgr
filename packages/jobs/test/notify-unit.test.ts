@@ -1,8 +1,64 @@
+import {
+  afterTransactionCommit,
+  assertJobAttemptQueueAllowed,
+  currentJobAttempt,
+  withJobAttempt,
+  withJobAttemptTenantTransaction,
+} from '@ocmgr/db';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createJobWaker } from '../src/notify.js';
+import { withCommitHooks } from '../../db/src/commit-hooks.js';
+import { createJobWaker, installJobNotifier, notifyInserted } from '../src/notify.js';
 
 vi.mock('@ocmgr/telemetry', () => ({ recordMetric: vi.fn() }));
 afterEach(() => vi.useRealTimers());
+
+it.each(['commit', 'rollback', 'fenced-out'])(
+  'honours tenant commit hooks while inside the job transaction scope (%s)',
+  async (outcome) => {
+    const executeSql = vi.fn(async () => {
+      expect(currentJobAttempt()).toBeUndefined();
+      assertJobAttemptQueueAllowed();
+      return { rows: [] };
+    });
+    const boss = { getDb: () => ({ executeSql }) } as unknown as import('pg-boss').PgBoss;
+    const log = vi.fn();
+    const notifier = installJobNotifier(boss, `tenant-${outcome}`, 'pgboss', log);
+    const result = withJobAttempt(
+      {
+        schema: 'pgboss',
+        name: 'ingest.backfill_page',
+        id: '00000000-0000-0000-0000-000000000001',
+        retryCount: 1,
+        startedOn: '2026-12-15 12:00:00.000123+00',
+      },
+      vi.fn(),
+      () =>
+        withJobAttemptTenantTransaction(() =>
+          withCommitHooks(
+            async (tx) => {
+              notifyInserted(
+                boss,
+                { executeSql, afterCommit: (work, key) => afterTransactionCommit(tx, work, key) },
+                ['q', 'q'],
+              );
+              expect(executeSql).not.toHaveBeenCalled();
+              if (outcome === 'rollback') throw new Error('rollback');
+            },
+            async (body) => {
+              await body({});
+              if (outcome === 'fenced-out') currentJobAttempt()?.assert([]);
+              expect(executeSql).not.toHaveBeenCalled();
+            },
+          ),
+        ),
+    );
+    if (outcome === 'commit') await result;
+    else await expect(result).rejects.toThrow();
+    await notifier.drain();
+    expect(executeSql).toHaveBeenCalledTimes(outcome === 'commit' ? 1 : 0);
+    expect(log).not.toHaveBeenCalled();
+  },
+);
 
 it('coalesces per queue and keeps a trailing wake for commits after the first send', async () => {
   vi.useFakeTimers();
