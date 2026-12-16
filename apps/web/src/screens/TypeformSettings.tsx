@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { verifyConnection } from '../api/verification.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { TypeformFields } from './TypeformFields.js';
@@ -57,12 +58,7 @@ function SingleFormSettings({
       setSaved(selection);
       setStored(true);
       void client.invalidateQueries({ queryKey: ['connection', connectionId] });
-      return unwrap(
-        await api.POST('/v1/connections/{id}/verify', {
-          params: { path: { id: connectionId } },
-          body: {},
-        }),
-      );
+      return verifyConnection(connectionId, 'piece:typeform');
     },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ['connections'] });
@@ -113,7 +109,7 @@ function SingleFormSettings({
         </Control>
         {save.error && (
           <p role="alert">
-            {stored ? 'Selection saved. Verification failed: ' : ''}
+            {stored ? 'Selection saved. ' : ''}
             {save.error.message}
           </p>
         )}
@@ -121,7 +117,7 @@ function SingleFormSettings({
           <p role="status">
             {save.data.ok
               ? 'Selection saved and access verified. Run now to import this form’s history.'
-              : `Selection saved. Verification failed: ${save.data.message}`}
+              : `Selection saved. ${save.data.message}`}
           </p>
         )}
       </form>
@@ -177,12 +173,7 @@ function AllFormSettings({
       setSaved(choices);
       setStored(true);
       void client.invalidateQueries({ queryKey: ['connection', connectionId] });
-      return unwrap(
-        await api.POST('/v1/connections/{id}/verify', {
-          params: { path: { id: connectionId } },
-          body: {},
-        }),
-      );
+      return verifyConnection(connectionId, 'piece:typeform');
     },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ['connections'] });
@@ -229,7 +220,7 @@ function AllFormSettings({
         </Control>
         {save.error && (
           <p role="alert">
-            {stored ? 'Choices saved. Verification failed: ' : ''}
+            {stored ? 'Choices saved. ' : ''}
             {save.error.message}
           </p>
         )}
@@ -237,7 +228,7 @@ function AllFormSettings({
           <p role="status">
             {save.data.ok
               ? 'Choices saved and form discovery verified.'
-              : `Choices saved. Verification failed: ${save.data.message}`}
+              : `Choices saved. ${save.data.message}`}
           </p>
         )}
       </form>

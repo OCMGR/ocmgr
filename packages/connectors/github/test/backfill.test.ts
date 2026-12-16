@@ -837,3 +837,23 @@ describe('membership evidence readiness', () => {
     expect((page.stats.skippedStreams ?? 0) + (page.stats.truncatedStreams ?? 0)).toBe(1);
   });
 });
+
+it.each([401, 403, 404])(
+  'reports GitHub HTTP %i without the provider message or signed URL',
+  async (status) => {
+    const connector = createGitHubConnector({
+      fetch: async () =>
+        Response.json(
+          {
+            message: 'private-echo',
+            documentation_url: 'https://example.test/?secret=private-echo',
+          },
+          { status },
+        ),
+    });
+    const result = await connector.verify(ctxFor());
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(String(status));
+    expect(JSON.stringify(result)).not.toContain('private-echo');
+  },
+);

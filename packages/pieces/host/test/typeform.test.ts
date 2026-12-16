@@ -115,6 +115,13 @@ describe('piece:typeform', () => {
       expect(result.ok).toBe(false);
       expect(result.details).not.toHaveProperty('status', 401);
       expect(result.message).not.toMatch(/Reconnect Typeform/);
+      expect(result.message).toContain(
+        status === 429
+          ? 'limiting requests'
+          : status === 503
+            ? 'temporarily unavailable'
+            : String(status),
+      );
     },
   );
 

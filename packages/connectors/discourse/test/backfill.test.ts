@@ -701,7 +701,7 @@ describe('rate limits', () => {
   });
 });
 
-it('reports the forum host and a safe network cause on verification failure', async () => {
+it('reports DNS failure without echoing the supplied host or transport diagnostics', async () => {
   const connector = createDiscourseConnector({
     fetch: async () => {
       throw new TypeError('fetch failed secret-value', {
@@ -712,7 +712,7 @@ it('reports the forum host and a safe network cause on verification failure', as
   });
   const result = await connector.verify(ctxFor());
   expect(result.ok).toBe(false);
-  expect(result.message).toContain(new URL(BASE_URL).hostname);
+  expect(result.message).not.toContain(new URL(BASE_URL).hostname);
   expect(result.message).toContain('ENOTFOUND');
   expect(result.message).not.toContain('secret-value');
 });

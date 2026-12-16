@@ -3,6 +3,7 @@ import {
   type ConnectorContext,
   ConnectorMonthlyBudgetError,
   ConnectorRateLimitError,
+  verificationGuidance,
 } from '@ocmgr/core';
 import { policyFetch, ResponseBodyLimitError, readTextBounded } from '@ocmgr/egress';
 import { z } from 'zod';
@@ -264,7 +265,7 @@ export class CircleClient {
       });
     } catch {
       // Invalid header values and transport implementations can echo credentials.
-      throw new Error('Circle request failed; check credentials and connectivity.');
+      throw new Error(verificationGuidance.circle.transport);
     }
     if (response.status === 429) {
       const retry = response.headers.get('retry-after');

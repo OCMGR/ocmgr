@@ -744,3 +744,19 @@ it('applies the current channel selection and history setting on resumed pages',
   }
   expect(fake.calls).not.toContain('conversations.history');
 });
+
+it('reports rejected OAuth tokens without reflecting Slack diagnostics', async () => {
+  const connector = createSlackApiConnector({
+    fetch: async () =>
+      Response.json({
+        ok: false,
+        error: 'invalid_auth',
+        needed: 'private-echo',
+        provided: 'private-echo',
+      }),
+  });
+  const result = await connector.verify(ctxFor({}, { access_token: 'private-echo' }));
+  expect(result.ok).toBe(false);
+  expect(result.message).toContain('Slack rejected the token');
+  expect(JSON.stringify(result)).not.toContain('private-echo');
+});

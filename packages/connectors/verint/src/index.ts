@@ -12,8 +12,10 @@ import {
   type Connector,
   type ConnectorContext,
   ConnectorRateLimitError,
+  ConnectorRequestError,
   type IdentityFragment,
   stripTrailingCharacters,
+  verificationFailure,
 } from '@ocmgr/core';
 import { policyFetch } from '@ocmgr/egress';
 import { z } from 'zod';
@@ -230,13 +232,19 @@ export function createVerintConnector(
         // DNS failure and a blocked redirect are different things to an
         // operator, so the cause is named without exposing the vendor's body.
         if (error instanceof Error && error.name === 'AbortError') throw error;
-        const cause =
+        const reason =
           error instanceof Error && error.name === 'TimeoutError'
-            ? 'timed out after 30s'
+            ? 'timeout'
             : error instanceof Error && /redirect/i.test(error.message)
-              ? 'the source answered with a redirect'
-              : 'could not reach the host';
-        throw new Error(
+              ? 'redirect'
+              : 'network';
+        const cause = {
+          timeout: 'timed out after 30s',
+          redirect: 'the source answered with a redirect',
+          network: 'could not reach the host',
+        }[reason];
+        throw new ConnectorRequestError(
+          reason,
           `Verint request failed (${cause}); check the community root and connectivity`,
         );
       }
@@ -269,7 +277,8 @@ export function createVerintConnector(
       }
       if (!response.ok) {
         void response.body?.cancel().catch(() => undefined);
-        throw new Error(
+        throw new ConnectorRequestError(
+          response.status,
           `Verint API returned HTTP ${response.status}; verify API access and content permissions`,
         );
       }
@@ -455,7 +464,7 @@ export function createVerintConnector(
       } catch (error) {
         return {
           ok: false,
-          message: error instanceof Error ? error.message : 'Verint verification failed',
+          message: verificationFailure('verint', error),
           details: {},
         };
       }

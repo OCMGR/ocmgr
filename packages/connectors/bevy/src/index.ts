@@ -6,7 +6,7 @@ import type {
   ConnectorSetup,
   WebhookRequest,
 } from '@ocmgr/core';
-import { ConnectorRateLimitError } from '@ocmgr/core';
+import { ConnectorRateLimitError, verificationFailure } from '@ocmgr/core';
 import { z } from 'zod';
 import { BevyApiError, BevyClient, type BevyClientOptions } from './client.js';
 import { BevyConfig, BevyCursor } from './config.js';
@@ -233,7 +233,7 @@ export function createBevyConnector(
         if (error instanceof ConnectorRateLimitError) throw error;
         return {
           ok: false,
-          message: error instanceof Error ? error.message : 'Bevy verification failed.',
+          message: verificationFailure('bevy', error),
           details: {},
         };
       }

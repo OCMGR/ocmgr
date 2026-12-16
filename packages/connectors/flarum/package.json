@@ -1,7 +1,7 @@
 {
   "name": "@ocmgr/connector-flarum",
   "version": "0.0.0",
-  "description": "Flarum 1.8 and 2.0 JSON:API connector for members, discussions and complete comment pages.",
+  "description": "Flarum 1.8, 2.0 and 2.1 JSON:API connector for members, discussions and complete comment pages.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
