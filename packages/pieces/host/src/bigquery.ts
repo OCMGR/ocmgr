@@ -48,16 +48,17 @@ export function bigqueryTable(config: Config, mapping: SinkMapping): string {
       ? config.organisations_table
       : config.table;
 }
-export function bigquerySchema(mapping: SinkMapping): Field[] {
+export function bigquerySchema(mapping: SinkMapping, markMerges = false): Field[] {
   return [
     ...new Set([
       ...mapping.fields.map((f) => f.to),
       'version',
       mapping.subject === 'organisation' ? 'dissolved' : 'redacted',
+      ...(mapping.subject === 'member' && markMerges ? ['merged'] : []),
     ]),
   ].map((name) => ({
     name: identifier.parse(name),
-    type: ['redacted', 'dissolved', 'email_verified'].includes(name)
+    type: ['redacted', 'merged', 'dissolved', 'email_verified'].includes(name)
       ? 'BOOL'
       : ['occurred_at', 'first_seen', 'last_seen'].includes(name)
         ? 'TIMESTAMP'
@@ -75,7 +76,10 @@ export function bigqueryMerge(
   input: Record<string, unknown>[],
 ) {
   config = BigQueryConnectionConfig.parse(config);
-  const fields = bigquerySchema(mapping);
+  const fields = bigquerySchema(
+    mapping,
+    input.some((row) => Object.hasOwn(row, 'merged')),
+  );
   const key = identifier.parse(mapping.sink.key_property);
   const rows = [
     ...new Map(
@@ -162,6 +166,7 @@ export interface BigQueryFence {
   settle(): Promise<void>;
 }
 export interface BigQueryContext {
+  verifyMergeMarker?: boolean | undefined;
   fence?: BigQueryFence | undefined;
   connectionId: string;
   config: Record<string, unknown>;
@@ -590,7 +595,7 @@ export async function invokeBigQuery(
     const root = `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(config.projectId)}`;
     if (verify) {
       const tables = `${root}/datasets/${encodeURIComponent(config.dataset)}/tables`;
-      const expected = bigquerySchema(mapping);
+      const expected = bigquerySchema(mapping, ctx.verifyMergeMarker);
       let found: Record<string, unknown>;
       try {
         found = await json(ctx, `${tables}/${encodeURIComponent(bigqueryTable(config, mapping))}`, {
@@ -634,15 +639,24 @@ export async function invokeBigQuery(
             return `${v.name}:${({ INTEGER: 'INT64', BOOLEAN: 'BOOL' } as Record<string, string>)[String(v.type)] ?? v.type}:${v.mode ?? 'NULLABLE'}`;
           })
           .sort();
+      // During rollout and rollback an old projection may safely omit just
+      // this nullable Boolean. Opted-in writers require it, even on old tables.
+      const signature = Array.isArray(actual) ? JSON.stringify(normalize(actual)) : undefined;
       if (
-        !Array.isArray(actual) ||
-        JSON.stringify(normalize(actual)) !== JSON.stringify(normalize(expected))
+        signature !== JSON.stringify(normalize(expected)) &&
+        !(
+          mapping.subject === 'member' &&
+          !ctx.verifyMergeMarker &&
+          signature === JSON.stringify(normalize(bigquerySchema(mapping, true)))
+        )
       )
         return {
           status: 'skipped',
           code: 422,
           repairable: true,
-          reason: `BigQuery table schema differs; create a separate table matching this mapping. Existing tables are never altered. ${IAM}`,
+          reason: ctx.verifyMergeMarker
+            ? `BigQuery member schema differs. Check the nullable BOOL merged column and all mapped columns. Existing tables are never altered. ${IAM}`
+            : `BigQuery table schema differs; create a separate table matching this mapping. Existing tables are never altered. ${IAM}`,
         };
       return { status: 'ok', response: { status: 200, body: { targetColumns: 'present' } } };
     }

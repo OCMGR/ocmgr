@@ -2063,7 +2063,13 @@ payload also matches GitHub's delivery detail. The receipt's unique key still
 prevents duplicate intake after a lost commit acknowledgement or redelivery.
 No payloads or credentials are returned by the recovery capability.
 
-GitHub webhook 5xx responses trigger a coalesced pg-boss recovery job, delayed
+**Shared hosted GitHub App.** Control runs the hourly scan and handles manual
+requests for the calling cell's verified installation. The `scanned` count
+includes only that installation's eligible and skipped failures. Control checks
+relay receipts and records a 14-day intent before requesting redelivery.
+
+**Self-hosted and customer-owned apps.** GitHub webhook 5xx responses
+trigger a coalesced pg-boss recovery job, delayed
 one minute so GitHub can finish recording the failure. The API retries saving
 that marker six times with 31 seconds of backoff, without delaying the response.
 The marker survives API restarts once saved; if the database stays unavailable

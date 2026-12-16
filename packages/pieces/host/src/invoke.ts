@@ -259,7 +259,7 @@ export function childLaunch(
   const ca =
     mapped && parentEnv.NODE_EXTRA_CA_CERTS ? resolve(parentEnv.NODE_EXTRA_CA_CERTS) : undefined;
   const args = [
-    '--experimental-permission',
+    '--permission',
     '--disallow-code-generation-from-strings',
     `--allow-fs-read=${input.piece}`,
     `--allow-fs-read=${resolve(dirname(input.runner), '..')}`,

@@ -1,5 +1,6 @@
 import { PieceCredentialError } from '@ocmgr/core';
 import { egressPolicy } from '@ocmgr/egress';
+import { isS3Api } from './s3.js';
 import { isSnowflakeSqlApi } from './snowflake.js';
 
 /**
@@ -37,11 +38,12 @@ export function pieceSupportsPrivateEgressDeny(name: string, version: string): b
     ].includes(name) &&
       version === '1.0.0') ||
     rawPieceSupportsPrivateEgressDeny(name, version) ||
-    isSnowflakeSqlApi(name, version)
+    isSnowflakeSqlApi(name, version) ||
+    isS3Api(name, version)
   );
 }
 
-/** The Snowflake host adapter is safe; its original raw-network SDK is not. */
+/** S3 and Snowflake use reviewed host adapters. Their SDKs stay blocked. */
 export function rawPieceSupportsPrivateEgressDeny(name: string, version: string): boolean {
   return FETCH_PINS.has(`${name}@${version}`);
 }
@@ -50,8 +52,7 @@ export function rawPieceSupportsPrivateEgressDeny(name: string, version: string)
 export const PIECE_EGRESS_DENIED =
   'This piece uses a network transport that cannot enforce OCMGR_EGRESS_PRIVATE=deny. ' +
   'Use a supported HTTP connector, or run it on a self-hosted instance whose operator ' +
-  'permits private egress. PostgreSQL and S3 pieces require a network boundary ' +
-  'before they can run under deny.';
+  'permits private egress.';
 
 /**
  * Refuse, as a {@link PieceCredentialError}, a piece that cannot run under this

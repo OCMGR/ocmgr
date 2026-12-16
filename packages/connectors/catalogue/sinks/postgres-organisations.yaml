@@ -60,6 +60,14 @@ sink:
     (text) and dissolved (boolean). Point the sink’s connection at the database
     and table, and run `ocmgr sink verify <sink>` again.
 
+  key_property_check:
+    action: run-query
+    path: /
+    body:
+      ocmgr_check: true
+      conflict_target: '{key_property}'
+      columns: '{fields}'
+
   actions:
     # `path` is not an HTTP path — this piece has no HTTP surface, so the body is
     # handed over as the action's own props. See `postgres.yaml`'s header; the

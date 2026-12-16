@@ -583,7 +583,7 @@
           "available": true
         },
         "authKind": "secret",
-        "description": "Writes member records as objects.",
+        "description": "Exports members, organizations and activities as gzipped JSONL objects.",
         "credential": "key ID",
         "scheduledWalk": null
       },

@@ -591,7 +591,11 @@ export function createGitHubConnector(options: GitHubConnectorOptions = {}): Git
           if (err.message === github.reconnect) message = github.reconnect;
           if (/^Install the GitHub App in .+, then verify again$/.test(err.message))
             message = github.install;
-          if (err.message === 'GitHub App request could not be completed')
+          if (err.message === github.control) message = github.control;
+          if (
+            err.message === 'GitHub App request could not be completed' ||
+            err.message === 'Control could not complete the GitHub App request. Try again later.'
+          )
             message = verificationFailure('github', err, 'network');
         }
         return { ok: false, message, details: {} };

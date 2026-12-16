@@ -2,7 +2,7 @@
 # Stable subject keys; erasure/dissolution writes tombstones, merges never rewrite keys.
 # The npm registry was unavailable for pin/lock review; adapter metadata replaces a piece pin.
 id: bigquery
-version: 1
+version: 2
 title: BigQuery members table
 description: Writes graph rows into BigQuery using a reviewed REST MERGE adapter.
 docs: https://ocmgr.com/docs/sinks/mappings
@@ -53,7 +53,8 @@ sink:
         schema differences without altering the table. Requires
         roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on
         the project.
-  key_property_hint: Check the mapped table schema, creating a missing table.
+  key_property_hint: Set mark_merges to true to flag retired IDs and blank their profile fields. Add a nullable Boolean merged column before enabling this on an existing table.
+    Check the mapped table schema, creating a missing table.
     Refuse schema differences without altering the table. Requires
     roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on the
     project.
@@ -63,6 +64,11 @@ sink:
     transport: http
   actions:
     upsert:
+      action: bigquery
+      path: /
+      body: "{fields}"
+      transport: http
+    merge:
       action: bigquery
       path: /
       body: "{fields}"
@@ -264,3 +270,32 @@ samples:
         tags: champion
         segments: ""
         sources: github,slack
+
+  - name: a retired ID with mark_merges enabled
+    action: merge
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000011
+        name: null
+        handle: null
+        company: null
+        title: null
+        location: null
+        location_city: null
+        location_country: null
+        email: null
+        profile_url: null
+        tags: null
+        segments: null
+        sources: null
+        first_seen: null
+        last_seen: null
+        activity_90d: null
+        organisation_name: null
+        organisation_domain: null
+        organisation_github: null
+        merged: true
+        redacted: false

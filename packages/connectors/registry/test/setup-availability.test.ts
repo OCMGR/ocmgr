@@ -7,7 +7,10 @@ it('refuses unsupported warehouse setup under the same policy used by execution'
   configureEgress('deny');
   const catalogue = listConnectors().connectors;
   expect(catalogue.find((c) => c.kind === 'piece:postgres')?.availability?.available).toBe(false);
-  expect(catalogue.find((c) => c.kind === 'piece:s3')?.availability?.available).toBe(false);
+  expect(catalogue.find((c) => c.kind === 'piece:s3')?.availability?.available).toBe(true);
+  expect(describeConnector('piece:s3', 'https://ocmgr.example')?.availability).toEqual({
+    available: true,
+  });
   expect(catalogue.find((c) => c.kind === 'piece:hubspot')).toMatchObject({
     direction: 'both',
     availability: { available: true },

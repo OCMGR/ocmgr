@@ -86,6 +86,7 @@ export const verificationGuidance = {
       "This instance's GitHub App is not configured. Reconnect GitHub from Settings → Sources.",
     reconnect: 'Reconnect GitHub from Settings → Sources to install the app again.',
     install: 'Install the GitHub App in the configured organisation, then verify again.',
+    control: 'Control refused GitHub App access. Check the installation and cell configuration.',
   },
   discourse: {
     denied:

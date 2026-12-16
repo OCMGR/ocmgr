@@ -46,6 +46,7 @@ import {
   readRetryAfterSeconds,
   substitute,
 } from './runtime.js';
+import { s3Destination } from './s3.js';
 import {
   TypeformOverrides,
   typeformAllBackfill,
@@ -193,6 +194,12 @@ export function pieceConfigSchema(mapping: PieceMapping) {
   }
   if (mapping.id === 'typeform') shape.form_overrides = TypeformOverrides.optional();
   return z.strictObject(shape).superRefine((config, ctx) => {
+    if (mapping.id === 's3') {
+      const target = s3Destination.safeParse(config);
+      if (!target.success)
+        for (const { path, message } of target.error.issues)
+          ctx.addIssue({ code: 'custom', path, message });
+    }
     // An instance connection exists before consent supplies these IDs. Personal
     // tokens still resolve them before creation or require explicit values.
     if (mapping.id === 'calendly' && config.app !== 'instance')
@@ -1173,7 +1180,9 @@ export function createPieceConnector(
                 ? 'Salesforce API access verified. '
                 : mapping.id === 'snowflake'
                   ? 'Snowflake SQL API credentials and context accepted. '
-                  : 'Pinned piece and credentials accepted. ') +
+                  : mapping.id === 's3'
+                    ? 'AWS accepted the credentials. Send a test delivery to check write access to the S3 prefix. '
+                    : 'Pinned piece and credentials accepted. ') +
             'This is a sink-only connection: nothing ' +
             'ingests from this source, so it has no backfill and no trigger. Write through it ' +
             'with `ocmgr sink create --mapping ' +
@@ -1280,6 +1289,13 @@ export function createPieceConnector(
           details: { status: error.status },
         };
       }
+      if (mapping.id === 's3')
+        return {
+          ok: false,
+          message:
+            'AWS could not verify these credentials. Check the access key, secret key and region, then retry.',
+          details: error instanceof PieceHttpError ? { status: error.status } : {},
+        };
       if (mapping.id === 'snowflake' && error instanceof PieceHttpError) {
         return {
           ok: false,

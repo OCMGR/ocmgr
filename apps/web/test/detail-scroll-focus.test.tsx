@@ -5,6 +5,20 @@ import { screen, waitFor } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { mountAt } from './render.js';
 
+it('keeps account settings through Sign out in one scroll area below the header', async () => {
+  const { user, reload } = mountAt('/account');
+  const signOut = await screen.findByRole('button', { name: 'Sign out' });
+  const scroller = signOut.closest('.page-scroll');
+  expect(scroller).toHaveClass('min-h-0', 'overflow-y-auto');
+  expect(scroller).toContainElement(screen.getByRole('heading', { name: 'Profile' }));
+  expect(scroller).toContainElement(await screen.findByRole('button', { name: 'Add passkey' }));
+  expect(scroller).toContainElement(screen.getByText('Backup codes'));
+  expect(scroller).not.toContainElement(screen.getByRole('heading', { name: 'Account' }));
+  expect(signOut).not.toHaveClass('md:hidden');
+  await user.click(signOut);
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+});
+
 it('reserves the sticky tabs and focus outline when scrolling member controls into view', async () => {
   // jsdom cannot scroll or lay out a sticky header. Apply the production
   // scroller rule and check the browser's focus-scroll clearance contract.
