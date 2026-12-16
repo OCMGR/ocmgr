@@ -239,15 +239,22 @@ describe.skipIf(databaseUrl() === null)('hourly member activity ranks', () => {
       expect(await walk(tx)).toEqual(ids);
       await refreshMemberActivityRanks(tx);
       const c = await seedConnection(tx, 'slack');
-      await tx.execute(sql`with m as (insert into members(last_seen) values (now()), (null) returning id)
-        insert into identities(connection_id, source_kind, external_id, member_id)
-        select ${c}::uuid, 'slack', id::text, id from m`);
+      // Preserve these timestamps through the identity trigger, as seed() does.
+      await tx.execute(sql`with m as (insert into members(last_seen) values (now()), (null) returning id, last_seen)
+        insert into identities(connection_id, source_kind, external_id, member_id, last_seen)
+        select ${c}::uuid, 'slack', id::text, id, last_seen from m`);
       const newcomers = (
-        await tx.execute<{ id: string }>(sql`select m.id from members m
+        await tx.execute<{
+          id: string;
+          last_seen: string | null;
+        }>(sql`select m.id, m.last_seen::text from members m
         where exists (select 1 from identities i where i.member_id = m.id and i.connection_id = ${c}::uuid)
         order by m.last_seen desc nulls last, m.id`)
-      ).rows.map((r) => r.id);
-      const newcomer = newcomers[0];
+      ).rows;
+      expect(newcomers).toHaveLength(2);
+      const seenNewcomers = newcomers.filter((r) => r.last_seen !== null);
+      expect(seenNewcomers).toHaveLength(1);
+      const newcomer = seenNewcomers[0]?.id;
       if (!newcomer) throw new Error('Missing newcomer');
       await addEvents(tx, newcomer, 20, 'new');
       const tail = (
@@ -261,9 +268,9 @@ describe.skipIf(databaseUrl() === null)('hourly member activity ranks', () => {
       expect(await walk(tx)).toEqual([...ids.slice(0, 2), ...tail]);
       expect(await walk(tx, 2)).toEqual([...ids.slice(0, 2), ...tail]);
       const page = await listMembers(tx, options);
-      expect(page.members.find((m) => m.memberId === newcomers[0])?.activityCount).toBe(20);
+      expect(page.members.find((m) => m.memberId === newcomer)?.activityCount).toBe(20);
       await refreshMemberActivityRanks(tx);
-      expect((await walk(tx))[0]).toBe(newcomers[0]);
+      expect((await walk(tx))[0]).toBe(newcomer);
     });
   });
 
