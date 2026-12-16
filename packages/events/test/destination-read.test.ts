@@ -41,7 +41,7 @@ describe('slow Outpost destination reads', () => {
     };
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const request = new Request(input, init);
         const url = new URL(request.url);
         const path = url.pathname.replace('/api/v1', '');
