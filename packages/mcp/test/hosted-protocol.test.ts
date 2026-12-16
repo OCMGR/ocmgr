@@ -3,7 +3,11 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import type { ToolContext } from '../src/context.js';
-import { CACHEABLE_METHODS, hostedProtocolResponse } from '../src/events-protocol.js';
+import {
+  CACHEABLE_METHODS,
+  hostedHeaderError,
+  hostedProtocolResponse,
+} from '../src/events-protocol.js';
 import { createMcpServer } from '../src/server.js';
 
 const request = (version: string) =>
@@ -87,9 +91,73 @@ it('answers server/discover with the instructions initialize would have given', 
       _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'datum', title: 'Datum' } },
     });
     expect(discovered.instructions).toBe(client.getInstructions());
+    expect(discovered.capabilities).not.toHaveProperty('events');
+    expect(discovered.capabilities).not.toHaveProperty('extensions');
     expect(String(discovered.instructions)).toContain('Compact tools/list is the default');
   } finally {
     await client.close();
     await server.close();
   }
+});
+
+it('validates July routing headers against the original body, including encoded names', async () => {
+  const version = '2026-07-28';
+  const name = 'café.created';
+  const encoded = `=?base64?${Buffer.from(name).toString('base64')}?=`;
+  const body = {
+    id: 'request-1',
+    method: 'events/subscribe',
+    params: { name, _meta: { 'io.modelcontextprotocol/protocolVersion': version } },
+  };
+  const check = (headers: Record<string, string>) =>
+    hostedHeaderError(new Request('https://ocmgr.test/mcp/ws', { headers }), body);
+  const valid = { 'mcp-protocol-version': version, 'mcp-method': body.method, 'mcp-name': encoded };
+  expect(check(valid)).toBeUndefined();
+  expect(check({ ...valid, 'mcp-name': name })?.status).toBe(400);
+  for (const header of Object.keys(valid)) {
+    const missing: Record<string, string> = { ...valid };
+    delete missing[header];
+    expect(check(missing)?.status, header).toBe(400);
+    const mismatch = check({ ...valid, [header]: 'private-value' });
+    expect(mismatch?.status, header).toBe(400);
+    const error = await mismatch?.json();
+    expect(error).toMatchObject({ id: body.id, error: { code: -32020 } });
+    expect(JSON.stringify(error)).not.toContain('private-value');
+  }
+  expect(check({ ...valid, 'mcp-name': encoded.replace('?=', '!?=') })?.status).toBe(400);
+});
+
+it('requires matching July versions for an explicit Events extension and no name on the catalogue', () => {
+  const capabilities = { extensions: { 'io.modelcontextprotocol/events': {} } };
+  const check = (req: Request, version?: string) =>
+    hostedHeaderError(req, {
+      method: 'events/list',
+      params: {
+        _meta: {
+          'io.modelcontextprotocol/clientCapabilities': capabilities,
+          'io.modelcontextprotocol/protocolVersion': version,
+        },
+      },
+    });
+  for (const version of ['2025-11-25', '2026-07-28']) {
+    const req = request(version);
+    req.headers.set('mcp-method', 'events/list');
+    expect(check(req)?.status).toBe(400);
+    expect(check(req, '2025-11-25')?.status).toBe(400);
+  }
+  const req = request('2026-07-28');
+  req.headers.set('mcp-method', 'events/list');
+  req.headers.set('mcp-name', 'member.created');
+  expect(check(req, '2026-07-28')?.status).toBe(400);
+});
+
+it('permits omitted draft routing fields but refuses mismatches even on draft requests', () => {
+  const req = request('2026-07-28');
+  const body = { method: 'events/unsubscribe', params: { name: 'member.created' } };
+  expect(hostedHeaderError(req, body)).toBeUndefined();
+  req.headers.set('mcp-method', 'events/subscribe');
+  expect(hostedHeaderError(req, body)?.status).toBe(400);
+  req.headers.set('mcp-method', body.method);
+  req.headers.set('mcp-name', 'activity.created');
+  expect(hostedHeaderError(req, body)?.status).toBe(400);
 });

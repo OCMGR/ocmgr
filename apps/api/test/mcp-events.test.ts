@@ -1,6 +1,15 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createApiKey, schema } from '@ocmgr/db';
-import { type EventsClient, recordEvent, redactOutboundEvents } from '@ocmgr/events';
+import {
+  type EventsClient,
+  McpEventError,
+  recordEvent,
+  redactOutboundEvents,
+  verifyMcpCallback,
+} from '@ocmgr/events';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
 
@@ -53,24 +62,202 @@ describe.skipIf(databaseUrl() === null)('hosted MCP Events', () => {
   afterAll(async () => {
     await h?.close();
   });
-  const rpc = async (method: string, input: unknown = {}, token?: string, workspace?: string) => {
+  const rpc = async (
+    method: string,
+    input: unknown = {},
+    token?: string,
+    workspace?: string,
+    headers: Record<string, string> = {},
+  ) => {
     const response = await h.request(`/mcp/${workspace ?? h.workspaceId}`, {
       method: 'POST',
       ...(token === undefined ? {} : { token }),
       headers: {
         accept: 'application/json, text/event-stream',
         'mcp-protocol-version': '2026-07-28',
+        ...headers,
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: input }),
     });
     return {
       status: response.status,
       body: (await response.json()) as {
-        result: { id: string; refreshBefore: string; events: { recommended: boolean }[] };
+        result: {
+          id: string;
+          instructions: string;
+          refreshBefore: string;
+          events: { recommended: boolean }[];
+        };
         error: { code: number };
       },
     };
   };
+  const extension = 'io.modelcontextprotocol/events';
+  const metadata = {
+    'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+    'io.modelcontextprotocol/clientCapabilities': { extensions: { [extension]: {} } },
+  };
+  const modern = (method: string, input: Record<string, unknown> = {}, token = h.readToken) =>
+    rpc(method, { _meta: metadata, ...input }, token, undefined, {
+      'mcp-method': method,
+      ...(typeof input.name === 'string' ? { 'mcp-name': input.name } : {}),
+    });
+
+  it('returns the same workspace instructions through July discovery and legacy ChatGPT initialization', async () => {
+    const headers = { 'mcp-protocol-version': '2025-03-26' };
+    const init = await rpc(
+      'initialize',
+      {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'ChatGPT', version: '1' },
+      },
+      h.readToken,
+      undefined,
+      headers,
+    );
+    expect(init.body.result).toMatchObject({ capabilities: { events: {} } });
+    const discovery = await modern('server/discover');
+    expect(discovery.body.result).toMatchObject({
+      capabilities: { events: {}, extensions: { [extension]: {} } },
+      instructions: init.body.result.instructions,
+      resultType: 'complete',
+      ttlMs: 0,
+      cacheScope: 'private',
+    });
+    const listed = await rpc('events/list', {}, h.readToken, undefined, headers);
+    expect(listed.body.result).toMatchObject({ nextCursor: null });
+    expect(listed.body.result).not.toHaveProperty('resultType');
+  });
+
+  it('validates SEP-3415 results and shares a single webhook lifecycle with ChatGPT', async () => {
+    const ajv = new Ajv2020({ strict: false });
+    addFormats.default(ajv);
+    ajv.addSchema(
+      JSON.parse(readFileSync(new URL('./fixtures/mcp-events-beta.json', import.meta.url), 'utf8')),
+      'events',
+    );
+    const listed = (await modern('events/list')).body.result;
+    expect(ajv.validate('events#/$defs/ListEventsResult', listed), ajv.errorsText()).toBe(true);
+    expect(listed.events).toHaveLength(24);
+    expect(listed).not.toHaveProperty('nextCursor');
+    const optional = await modern('events/list', {
+      _meta: {
+        ...metadata,
+        'io.modelcontextprotocol/clientCapabilities': {},
+      },
+    });
+    expect(optional.body.result).toEqual(listed);
+    const draft = await rpc('events/subscribe', params, h.readToken, undefined, {
+      'mcp-protocol-version': '2025-03-26',
+    });
+    const refreshed = (await modern('events/subscribe', params)).body.result;
+    expect(ajv.validate('events#/$defs/SubscribeEventsResult', refreshed), ajv.errorsText()).toBe(
+      true,
+    );
+    expect(refreshed.id).toBe(draft.body.result.id);
+    expect(refreshed).not.toHaveProperty('eventsLast7Days');
+    expect(refreshed).toMatchObject({ _meta: { 'io.ocmgr/eventsLast7Days': expect.any(Number) } });
+    expect(destinations.size).toBe(1);
+    const stop = {
+      name: params.name,
+      arguments: params.arguments,
+      delivery: { url: params.delivery.url },
+    };
+    expect((await modern('events/unsubscribe', stop, h.adminToken)).body.error).toMatchObject({
+      code: -32023,
+      data: { kind: 'subscription' },
+    });
+    expect(destinations.has(refreshed.id)).toBe(true);
+    expect((await modern('events/unsubscribe', stop)).body.result).toEqual({
+      resultType: 'complete',
+    });
+    expect(destinations.size).toBe(0);
+    expect((await modern('events/unsubscribe', stop)).body.error.code).toBe(-32023);
+    expect((await rpc('events/unsubscribe', params, h.readToken)).body.result).toEqual({
+      resultType: 'complete',
+    });
+  });
+
+  it('validates routing before dispatch and preserves the client request id', async () => {
+    const mismatch = await rpc(
+      'events/subscribe',
+      { ...params, _meta: metadata },
+      h.readToken,
+      undefined,
+      { 'mcp-method': 'events/subscribe', 'mcp-name': 'other' },
+    );
+    expect(mismatch).toMatchObject({ status: 400, body: { id: 1, error: { code: -32020 } } });
+    expect(destinations.size).toBe(0);
+  });
+
+  it('recognises the ChatGPT draft on July requests until the extension is declared', async () => {
+    const chat = {
+      ...metadata,
+      'io.modelcontextprotocol/clientInfo': { name: 'ChatGPT', version: '1' },
+      'io.modelcontextprotocol/clientCapabilities': {},
+    };
+    const input = { ...params, name: 'unknown', _meta: chat };
+    const draft = await rpc('events/subscribe', input, h.readToken);
+    expect(draft.body.error.code).toBe(-32011);
+    const byCapability = await rpc(
+      'events/subscribe',
+      {
+        ...input,
+        _meta: { ...metadata, 'io.modelcontextprotocol/clientCapabilities': { events: {} } },
+      },
+      h.readToken,
+    );
+    expect(byCapability.body.error.code).toBe(-32011);
+    const upgraded = await modern('events/subscribe', {
+      ...input,
+      _meta: { ...chat, ...metadata },
+    });
+    expect(upgraded.body.error.code).toBe(-32023);
+  });
+
+  it('returns extension errors without relaxing subscribe or changing draft callback errors', async () => {
+    for (const [method, value] of [
+      ['events/poll', 'poll'],
+      ['events/stream', 'push'],
+    ] as const) {
+      expect((await modern(method, { name: params.name, cursor: null })).body.error).toMatchObject({
+        code: -32026,
+        data: { feature: 'deliveryMode', value },
+      });
+    }
+    const subscribe = (input: Record<string, unknown>) =>
+      modern('events/subscribe', { ...params, ...input });
+    expect((await subscribe({ name: 'unknown' })).body.error).toMatchObject({
+      code: -32023,
+      data: { kind: 'event' },
+    });
+    expect((await subscribe({ ttlMs: 0 })).body.error.code).toBe(-32602);
+    expect(
+      (await subscribe({ delivery: { url: params.delivery.url, secret: params.delivery.secret } }))
+        .body.error.code,
+    ).toBe(-32602);
+    expect(
+      (await subscribe({ delivery: { ...params.delivery, mode: 'poll' } })).body.error.code,
+    ).toBe(-32026);
+    const reason = { reason: 'timeout' };
+    const failure = new McpEventError(-32015, 'Callback failed', reason);
+    vi.mocked(verifyMcpCallback).mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+    expect((await subscribe({})).body.error).toMatchObject({ code: -32027, data: reason });
+    expect((await rpc('events/subscribe', params, h.readToken)).body.error).toMatchObject({
+      code: -32015,
+      data: reason,
+    });
+    vi.mocked(verifyMcpCallback).mockRejectedValueOnce(new McpEventError(-32012, 'Forbidden'));
+    expect((await subscribe({})).body.error.code).toBe(-32024);
+    vi.mocked(verifyMcpCallback).mockRejectedValueOnce(
+      new McpEventError(-32013, 'Rate limited', { limit: 'verification' }),
+    );
+    expect((await subscribe({})).body.error).toMatchObject({
+      code: -32025,
+      data: { limit: 'verification' },
+    });
+  });
   it('keeps ChatGPT event discovery and worked-example tools with compact lists', async () => {
     const init = await rpc('initialize', {
       protocolVersion: '2026-07-28',
