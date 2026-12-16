@@ -532,26 +532,34 @@ export async function refreshMemberActivityRanks(tx: TenantTx): Promise<void> {
   // keys, so both can share this statement's snapshot and materialized result.
   // Skip unchanged candidates before ON CONFLICT to avoid even locking them;
   // the conflict predicate also prevents no-op updates at the write boundary.
-  await tx.execute(sql`
-    with next_ranks as materialized (
-      select m.workspace_id, m.id as member_id, a.n, m.last_seen
-      from (${activityCte(null, erasure, false)}) a join members m on m.id = a.member_id
-      where a.n > 0 and m.status = 'active' and ${notErasureTombstoneSql(sql`m.id`)}
-    ), removed as (
-      delete from member_activity_ranks r
-      where not exists (select 1 from next_ranks nr
-        where nr.workspace_id = r.workspace_id and nr.member_id = r.member_id)
-    )
-    insert into member_activity_ranks as r (workspace_id, member_id, n, last_seen)
-    select nr.workspace_id, nr.member_id, nr.n, nr.last_seen
-    from next_ranks nr left join member_activity_ranks prior
-      on prior.workspace_id = nr.workspace_id and prior.member_id = nr.member_id
-    where prior.member_id is null
-      or (prior.n, prior.last_seen) is distinct from (nr.n, nr.last_seen)
-    on conflict (workspace_id, member_id) do update
-      set n = excluded.n, last_seen = excluded.last_seen
-      where (r.n, r.last_seen) is distinct from (excluded.n, excluded.last_seen)
-  `);
+  // A big import can reach the hourly refresh before autoanalyze; a disproved
+  // estimate must not turn the full-workspace aggregate into repeated nested loops.
+  await withPlanRecovery(
+    tx,
+    (await underestimatedMemberActivity(tx, true)) && 'joins',
+    async () => {
+      await tx.execute(sql`
+      with next_ranks as materialized (
+        select m.workspace_id, m.id as member_id, a.n, m.last_seen
+        from (${activityCte(null, erasure, false)}) a join members m on m.id = a.member_id
+        where a.n > 0 and m.status = 'active' and ${notErasureTombstoneSql(sql`m.id`)}
+      ), removed as (
+        delete from member_activity_ranks r
+        where not exists (select 1 from next_ranks nr
+          where nr.workspace_id = r.workspace_id and nr.member_id = r.member_id)
+      )
+      insert into member_activity_ranks as r (workspace_id, member_id, n, last_seen)
+      select nr.workspace_id, nr.member_id, nr.n, nr.last_seen
+      from next_ranks nr left join member_activity_ranks prior
+        on prior.workspace_id = nr.workspace_id and prior.member_id = nr.member_id
+      where prior.member_id is null
+        or (prior.n, prior.last_seen) is distinct from (nr.n, nr.last_seen)
+      on conflict (workspace_id, member_id) do update
+        set n = excluded.n, last_seen = excluded.last_seen
+        where (r.n, r.last_seen) is distinct from (excluded.n, excluded.last_seen)
+    `);
+    },
+  );
 }
 
 /**
@@ -563,10 +571,14 @@ const NAME_SORT_CHARS = 1024;
 // Aggregate inputs can retain old tenant statistics after members are analyzed.
 // Probe base relations, without candidate/cursor/window selectivity; at most 80
 // rows establish that a near-empty estimate is wrong. Ordinary sorts skip this.
-async function underestimatedMemberActivity(tx: TenantTx): Promise<boolean> {
+async function underestimatedMemberActivity(
+  tx: TenantTx,
+  includeMembers = false,
+): Promise<boolean> {
   return anyEstimateDisproved(
     tx,
-    [identities, activityEvents].map((relation) => ({
+    // The refresh also joins members; list reads already check their member scope.
+    [...(includeMembers ? [members] : []), identities, activityEvents].map((relation) => ({
       select: sql`select id from ${relation}`,
       label: 'member_activity_sample',
     })),
