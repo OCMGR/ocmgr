@@ -262,22 +262,41 @@ async function main() {
       fail(`GitHub has not seen ${sha.slice(0, 8)}; push it first, or pass --no-status`);
   }
 
+  // Only this run's latest intent may be replayed: a later checkout error,
+  // for example, supersedes an earlier success even if that success reached GitHub.
+  const statuses = new Map();
+  const postStatus = async (target, intended) => {
+    const delays = [2_000, 5_000, 15_000, 30_000];
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, delays[attempt - 1]));
+      const r = await runAsync('gh', [
+        'api',
+        '-X',
+        'POST',
+        `repos/${repo}/statuses/${sha}`,
+        '-f',
+        `state=${intended.state}`,
+        '-f',
+        `context=${contextFor(target)}`,
+        '-f',
+        `description=${intended.description}`,
+      ]);
+      if (r.status === 0) {
+        intended.posted = true;
+        return;
+      }
+      if (attempt < delays.length)
+        console.error(
+          `ci:local: retrying the ${target} status (${intended.state}) in ${delays[attempt] / 1000} s`,
+        );
+      else console.error(`ci:local: could not post the ${target} status: ${r.stderr.trim()}`);
+    }
+  };
   const status = async (target, state, description) => {
     if (!post) return;
-    const r = await runAsync('gh', [
-      'api',
-      '-X',
-      'POST',
-      `repos/${repo}/statuses/${sha}`,
-      '-f',
-      `state=${state}`,
-      '-f',
-      `context=${contextFor(target)}`,
-      '-f',
-      `description=${description}`,
-    ]);
-    if (r.status !== 0)
-      console.error(`ci:local: could not post the ${target} status: ${r.stderr.trim()}`);
+    const intended = { state, description, posted: false };
+    statuses.set(target, intended);
+    await postStatus(target, intended);
   };
 
   const lock = lockPath();
@@ -662,12 +681,28 @@ async function main() {
     failed = targets.length;
     console.error(`ci:local: ${error.message}`);
   } finally {
+    // Keep the lock and signal handlers until reconciliation finishes, including
+    // early returns for install failures and interruptions. Never infer a result
+    // from another run or replace this run's recorded description.
+    for (const [target, intended] of statuses) {
+      if (intended.posted) continue;
+      await postStatus(target, intended);
+      if (intended.posted)
+        console.log(
+          `ci:local: reposted the ${target} status (${intended.state}) after an earlier post failed`,
+        );
+      else
+        console.error(
+          `ci:local: the ${target} status never reached GitHub (wanted ${intended.state}); status publication does not change the run's exit code`,
+        );
+    }
     // Keep both the last-resort kill and the machine gate while cleanup is
     // unconfirmed. A later run must not overlap an uncertain descendant.
     if (!cleanupUnconfirmed) clearTimeout(forceTimer);
     for (const [signal, handler] of handlers) process.off(signal, handler);
     if (!cleanupUnconfirmed) release();
-    if (failed && !interrupted) process.exitCode = 1;
+    if (interrupted) process.exitCode = 128 + constants.signals[interrupted];
+    else if (failed) process.exitCode = 1;
   }
 }
 
