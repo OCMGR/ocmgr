@@ -419,6 +419,7 @@ export function SourceChip({
   kind,
   lead = false,
   as = 'span',
+  className: extraClassName,
   ...rest
 }: {
   children: ReactNode;
@@ -430,6 +431,7 @@ export function SourceChip({
     'inline-flex shrink-0 items-center gap-1 rounded-chip border px-[7px] py-[2px] text-badge',
     lead ? 'border-accent text-accent-text' : 'border-rule text-ink',
     as === 'button' && 'pressable hover:bg-wash',
+    extraClassName,
   );
   const content = (
     <>
