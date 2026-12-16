@@ -2,7 +2,7 @@ export const FLARUM_SUPPORTED_BETA = '2.1.0-beta.4';
 
 /** Only fixed, value-free guidance may cross the credential-bearing setup form. */
 export const FLARUM_SETUP_MESSAGES = {
-  unsupported: `This forum runs an unsupported Flarum version. Datum supports stable 1.8.x, 2.0.x and 2.1.x, plus ${FLARUM_SUPPORTED_BETA}. Changing the version selection cannot override the server.`,
+  unsupported: `This forum runs an unsupported Flarum version. Datum supports stable 1.8.x and 2.x, plus ${FLARUM_SUPPORTED_BETA}. Changing the version selection cannot override the server.`,
   hidden:
     'This forum hides its version. Choose Flarum version in Advanced settings and verify again.',
   mismatch:

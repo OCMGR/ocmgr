@@ -68,6 +68,53 @@ describe('Flarum native connector', () => {
     expect(JSON.stringify(result)).not.toContain('test-key');
   });
 
+  it('offers only version families for manual setup', () => {
+    const { connector } = client([]);
+    expect(connector.setup?.inputs.find((i) => i.name === 'version')?.options).toEqual([
+      '1.8',
+      '2.x',
+    ]);
+  });
+
+  it.each(['2.2.0', '2.10.15', '2.99.0+build.4'])(
+    'discovers stable %s as 2.x',
+    async (reported) => {
+      const { connector } = client([{ data: forum(reported) }]);
+      await expect(
+        connector.resolveSetup?.({ baseUrl: ctx().config.baseUrl }, ctx().credentials),
+      ).resolves.toMatchObject({ version: '2.x', userId: '9' });
+    },
+  );
+
+  it.each([
+    ['2.0', '2.12.3'],
+    ['2.1', '2.12.3'],
+    ['2.x', '2.12.3'],
+    ['2.1', '2.0.2'],
+  ] as const)('keeps the %s checkpoint on %s', async (version, reported) => {
+    const metadata = { data: forum(reported) };
+    const { connector } = client([
+      metadata,
+      metadata,
+      { data: [user('9')] },
+      metadata,
+      { data: [] },
+      { data: [] },
+    ]);
+    const context = ctx(version);
+    const { baseUrl } = context.config;
+    await expect(
+      connector.resolveSetup?.({ baseUrl, version }, context.credentials),
+    ).resolves.toMatchObject({ version, userId: '9' });
+    expect(await connector.verify(context)).toMatchObject({
+      ok: true,
+      details: { version: reported },
+    });
+    const page = await connector.backfill(context, null);
+    expect(page.nextCursor?.scope).toBe(JSON.stringify([baseUrl, version, '9', 2]));
+    expect((await connector.backfill(context, page.nextCursor)).nextCursor).toBeNull();
+  });
+
   it('discovers the actor and stable release line from an account-settings token', async () => {
     const { connector, fetcher } = client([{ data: forum('2.0.2') }]);
     const config = await connector.resolveSetup?.(
@@ -76,7 +123,7 @@ describe('Flarum native connector', () => {
     );
     expect(config).toMatchObject({
       baseUrl: 'https://forum.example/sub',
-      version: '2.0',
+      version: '2.x',
       userId: '9',
       authMode: 'access-token',
     });
@@ -89,7 +136,8 @@ describe('Flarum native connector', () => {
   });
 
   it.each([
-    [undefined, '2.1'],
+    [undefined, '2.x'],
+    ['2.x', '2.x'],
     ['2.0', '2.0'],
     ['2.1', '2.1'],
   ] as const)(
@@ -143,7 +191,7 @@ describe('Flarum native connector', () => {
     });
   });
 
-  it.each(['2.0', '2.1'])(
+  it.each(['2.0', '2.1', '2.x'])(
     'discovers the user when a hidden version is declared as %s',
     async (version) => {
       const hidden = forum('');
@@ -177,7 +225,7 @@ describe('Flarum native connector', () => {
   );
 
   it.each([
-    ['unsupported version', forum('2.2.0')],
+    ['unsupported version', forum('3.0.0')],
     ['prerelease', forum('2.0.0-beta.1')],
     ['anonymous actor', forum('2.0.2', '0')],
     [
@@ -298,7 +346,8 @@ describe('Flarum native connector', () => {
     ['1.8', '2.0.2'],
     ['2.0', '1.8.10'],
     ['1.8', '2.1.0-beta.4'],
-    ['2.1', '2.0.2'],
+    ['2.x', '1.8.10'],
+    ['1.8', '2.22.0'],
   ] as const)(
     'rejects a configured %s forum that reports %s before ingesting',
     async (configured, reported) => {
@@ -342,11 +391,11 @@ describe('Flarum native connector', () => {
     );
   });
 
-  it.each(['1.8', '2.0', '2.1'] as const)(
+  it.each(['1.8', '2.0', '2.1', '2.x'] as const)(
     'walks Flarum %s members and discussion/comment pages, preserving resume state and privacy',
     async (version) => {
       const { connector, fetcher } = client([
-        { data: forum(`${version}.2`) },
+        { data: forum(version === '2.x' ? '2.10.2' : `${version}.2`) },
         {
           data: [
             user('1', {
@@ -449,14 +498,40 @@ describe('Flarum native connector', () => {
         expect(url.searchParams.has('filter[created]')).toBe(false);
     },
   );
-  it.each(['2.2.0', '3.0.0', '1.7.3', '2.0.0-rc.1', '2.1.0-rc.1', '2.1.0-beta.5', '2.1.0-beta.40'])(
-    'rejects exposed unsupported version %s before ingesting',
-    async (version) => {
-      const { connector, fetcher } = client([{ data: forum(version) }]);
-      await expect(connector.backfill(ctx(), null)).rejects.toThrow('unsupported Flarum version');
-      expect(fetcher).toHaveBeenCalledTimes(1);
+  it.each([
+    '2.2',
+    '2.x',
+    '2.02.1',
+    '2.2.01',
+    '2.2.1+bad..build',
+    '2.9.0-rc.1+build',
+    '3.0.0',
+    '1.9.0',
+    '1.7.3',
+    '2.0.0-rc.1',
+    '2.1.0-rc.1',
+    '2.1.0-beta.5',
+    '2.1.0-beta.40',
+  ])('rejects exposed unsupported version %s before ingesting', async (version) => {
+    const { connector, fetcher } = client([{ data: forum(version) }]);
+    await expect(connector.backfill(ctx(), null)).rejects.toThrow('unsupported Flarum version');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ value: 2 }, { value: `${'2.9.0+'.padEnd(500, 'a')}!test-key` }])(
+    'refuses malformed version metadata even with a manual selection (%#)',
+    async ({ value }) => {
+      const metadata = forum();
+      const data = { ...metadata, attributes: { ...metadata.attributes, version: value } };
+      const { connector } = client([{ data }]);
+      expect(await connector.verify(ctx('2.x'))).toEqual({
+        ok: false,
+        message: guidance.unsupported,
+        details: {},
+      });
     },
   );
+
   it('verifies the bound token actor, quiet-user permission and email visibility', async () => {
     const wrong = client([{ data: forum('1.8.10', '7') }]);
     expect(await wrong.connector.verify(ctx())).toMatchObject({

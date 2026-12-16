@@ -25,7 +25,20 @@ import { policyFetch } from '@ocmgr/egress';
 import { z } from 'zod';
 
 const id = z.string().regex(/^[1-9]\d*$/);
-const FlarumVersion = z.enum(['1.8', '2.0', '2.1']);
+const FlarumFamily = z.enum(['1.8', '2.x']);
+// Preserve legacy values verbatim. Both identity scope and saved cursors include the version.
+const FlarumVersion = z.enum([...FlarumFamily.options, '2.0', '2.1']);
+
+function releaseFamily(reported: string): z.infer<typeof FlarumFamily> {
+  if (reported === supportedBeta) return '2.x';
+  // Stable releases may have build metadata, but no prerelease suffix.
+  const stable =
+    /^(1\.8|2\.(?:0|[1-9]\d*))\.(?:0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+  const match = stable.exec(reported);
+  if (!match) throw new Error(guidance.unsupported);
+  return match[1] === '1.8' ? '1.8' : '2.x';
+}
+
 export const FlarumConfig = z
   .object({
     connector: z.literal('flarum').optional(),
@@ -246,7 +259,7 @@ function event(
   };
 }
 const coverage = {
-  supportedVersion: `Flarum 1.8, 2.0 and 2.1 core JSON:API. Source checked at v1.8.10 and v2.0.2. Tested on v${supportedBeta}.`,
+  supportedVersion: `Flarum 1.8 and 2.x core JSON:API. Source checked at v1.8.10 and v2.0.2. Tested on v${supportedBeta}.`,
   members: 'All visible users, including quiet accounts; requires searchUsers permission',
   activity: 'Timestamped joins, discussions and all visible comment pages',
   polling: 'Opt-in daily full reconciliation; no complete incremental change feed',
@@ -355,21 +368,14 @@ export function createFlarumConnector(
       throw new Error(guidance.response);
     const actor = related(forum.data, 'actor', 'users');
     if (!id.safeParse(actor).success) throw new Error(guidance.anonymous);
-    const reported = text(forum.data.attributes.version);
-    let version: FlarumConfig['version'] | undefined;
-    if (reported) {
-      const release = FlarumVersion.safeParse(
-        reported === supportedBeta
-          ? '2.1'
-          : /^(\d+\.\d+)\.\d+(?:\+[0-9A-Za-z.-]+)?$/.exec(reported)?.[1],
-      );
-      if (!release.success) throw new Error(guidance.unsupported);
-      version = release.data;
-      // 2.1 keeps the 2.0 API. Preserve a declared 2.0 scope for existing connections and cursors.
-      const configured = config.version;
-      if (configured && configured !== version && !(configured === '2.0' && version === '2.1'))
-        throw new Error(guidance.mismatch);
-    }
+    const rawVersion = forum.data.attributes.version;
+    if (rawVersion != null && (typeof rawVersion !== 'string' || rawVersion.length > 500))
+      throw new Error(guidance.unsupported);
+    const reported = rawVersion?.trim() || undefined;
+    const version = reported ? releaseFamily(reported) : undefined;
+    const configured =
+      config.version === '2.0' || config.version === '2.1' ? '2.x' : config.version;
+    if (configured && version && configured !== version) throw new Error(guidance.mismatch);
     if (stripTrailingCharacters(text(forum.data.attributes.baseUrl) ?? '', '/') !== config.baseUrl)
       throw new Error(guidance.root);
     // Build metadata is free text from the provider and is not needed for compatibility.
@@ -467,15 +473,15 @@ export function createFlarumConnector(
           kind: 'url',
           required: true,
           description:
-            'Supports Flarum 1.8, 2.0 and 2.1. If the forum hides its version, select it in advanced settings.',
+            'Supports Flarum 1.8 and 2.x. If the forum hides its version, select it in advanced settings.',
         },
         {
           name: 'version',
           label: 'Flarum version',
           kind: 'string',
           required: false,
-          options: FlarumVersion.options,
-          description: `Leave blank for automatic detection. For ${supportedBeta}, choose 2.1.`,
+          options: FlarumFamily.options,
+          description: 'Leave blank for automatic detection.',
         },
         {
           name: 'userId',
@@ -506,7 +512,8 @@ export function createFlarumConnector(
       humanSteps: [
         {
           human_url: 'https://docs.flarum.org/rest-api/',
-          what_to_say: `Enter the HTTPS forum root and a token for a dedicated account permitted to search users and read the intended discussions. Datum discovers the authenticated user and release line (1.8, 2.0 or 2.1). Account-settings tokens need no user ID. For an operator-provisioned API key, select api-key and supply the user ID if required. Declare the version only if the server hides it. Choose 2.1 for ${supportedBeta}. Store the token in Datum’s vault.`,
+          what_to_say:
+            'Enter the HTTPS forum root and a token for a dedicated account permitted to search users and read the intended discussions. Datum discovers the authenticated user and version family (1.8 or 2.x). Account-settings tokens need no user ID. For an operator-provisioned API key, select api-key and supply the user ID if required. Declare the version only if the server hides it. Store the token in Datum’s vault.',
         },
       ],
       verify: {

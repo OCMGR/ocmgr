@@ -84,7 +84,7 @@ it('starts Flarum with an account token and discovers the user and version', asy
 it('opens and focuses the hidden version field, then clears the notice on retry', async () => {
   setup('flarum', [
     input('token', 'secret', true),
-    { ...input('version', 'string'), options: ['1.8', '2.0', '2.1'] },
+    { ...input('version', 'string'), options: ['1.8', '2.x'] },
   ]);
   server.use(
     http.post(
@@ -107,10 +107,13 @@ it('opens and focuses the hidden version field, then clears the notice on retry'
   await user.click(within(alert).getByRole('button', { name: 'Choose version' }));
   const version = screen.getByLabelText(/^version/);
   await waitFor(() => expect(version).toHaveFocus());
-  await user.selectOptions(version, '2.1');
+  await user.selectOptions(version, '2.x');
   await user.click(screen.getByRole('button', { name: 'Verify' }));
   await screen.findByText('142 users on the first page');
   expect(screen.queryByRole('alert')).toBeNull();
+  expect(
+    recorded.filter((r) => r.method === 'POST' && r.path === '/v1/connections').at(-1)?.body,
+  ).toMatchObject({ config: { version: '2.x' } });
   expect(document.body).not.toHaveTextContent('private-token');
 });
 

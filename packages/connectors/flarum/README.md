@@ -2,9 +2,11 @@
 
 JSON:API reader over `users`, `discussions` and each discussion's `posts`, paginated by offset with core's own sort keys. The token's acting user is verified against `userId` before the first page. Only visible, approved comments past the opening post become activities.
 
-Supports stable Flarum 1.8.x, 2.0.x and 2.1.x, plus 2.1.0-beta.4. Other prereleases are refused.
+Supports stable Flarum 1.8.x and 2.x, plus 2.1.0-beta.4. Other prereleases are refused.
 
-For a token created in Flarum account settings, choose `authMode: "access-token"` and leave the user ID and version blank. If the forum hides its version, select the release line in **Advanced settings**. Choose `2.1` for 2.1.0-beta.4. An existing `2.0` selection also works with supported 2.1 forums and keeps the same import cursor. Other release mismatches are refused.
+For a token created in Flarum account settings, choose `authMode: "access-token"` and leave the user ID and version blank. If the forum hides its version, choose `1.8` or `2.x` in **Advanced settings**. Choose `2.x` for 2.1.0-beta.4. A selection cannot override an incompatible version reported by the server.
+
+Existing connections keep their saved `2.0` or `2.1` value and import checkpoint. Both accept the same releases as `2.x`. No configuration change is needed when upgrading within 2.x.
 
 Configuration: `{"baseUrl":"https://forum.example","version":"1.8","userId":"9"}` plus optional `pageSize`. Run `ocmgr connection setup flarum --json` for human steps and verification.
 
