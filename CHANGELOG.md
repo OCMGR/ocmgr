@@ -34,6 +34,19 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
   No database migration or new credential is required. The existing `accessKeyId` and `secretAccessKey` stay in the vault. No retention changes. Versioned buckets still need their own noncurrent version expiration policy.
 
+- **Upgrade Outpost to v1.11.1 and preserve webhook headers and MCP delivery** ([#65](https://github.com/OCMGR/ocmgr/pull/65))
+
+  **Operators using the events profile** should run the [v1.11 preflight](https://hookdeck.com/docs/outpost/self-hosting/changelog/upgrade-v1.11) on the existing stack before any new process can migrate at startup. Compose users can run
+
+  ```sh
+  docker compose -f deploy/docker-compose.yml --profile events build outpost-migrate
+  docker compose -f deploy/docker-compose.yml --profile events run --rm --no-deps outpost-migrate migrate plan
+  ```
+
+  - With `keys_to_move: 0`, upgrade as usual. Compose runs `migrate apply --yes`. No new PostgreSQL migration is needed from v1.10.0.
+  - If keys move, pause publishing and stop every old Outpost process before applying the migration. Start the new processes together. Verify delivery before resuming. Old binaries cannot read moved keys, including after a direct rollback. Receivers should deduplicate around cutover.
+  - Keep `OUTPOST_JWT_SECRET` configured for portal and tenant JWT access. Deploy the updated Datum client with the Outpost image. No new Datum credentials or retention changes.
+
 ### Added
 
 - **Breaking:** Enable S3 exports with private egress blocked and restore connector startup on Node 24 ([#47](https://github.com/OCMGR/ocmgr/pull/47))
@@ -41,6 +54,9 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - The default Members table loads about 2.5 times faster in very large communities ([#53](https://github.com/OCMGR/ocmgr/pull/53))
 - Send job wake-ups after commit, so enqueues stop serialising on Postgres's NOTIFY lock ([#52](https://github.com/OCMGR/ocmgr/pull/52))
 - Keep held-event replay fast on very large holds, and let a destination with a million held events be re-enabled ([#49](https://github.com/OCMGR/ocmgr/pull/49))
+- In very large communities the default Members activity order comes from hourly counts and loads quickly ([#58](https://github.com/OCMGR/ocmgr/pull/58))
+- **Breaking:** Upgrade Outpost to v1.11.1 and preserve webhook headers and MCP delivery ([#65](https://github.com/OCMGR/ocmgr/pull/65))
+- Route activity and member and organisation cards to Microsoft Teams ([#64](https://github.com/OCMGR/ocmgr/pull/64))
 
 ### Fixed
 
@@ -52,10 +68,14 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Existing workspaces' untouched Home reports now move to the current SQL automatically ([#50](https://github.com/OCMGR/ocmgr/pull/50))
 - A crashed worker's backfill page is picked up again within about a minute ([#51](https://github.com/OCMGR/ocmgr/pull/51))
 - Fix Flarum 2.1 connections and explain connector verification failures ([#42](https://github.com/OCMGR/ocmgr/pull/42))
+- Keep destination enable and status working while Outpost lags ([#59](https://github.com/OCMGR/ocmgr/pull/59))
+- Fix hosted MCP Events discovery and subscriptions for July 28 clients while preserving ChatGPT support ([#60](https://github.com/OCMGR/ocmgr/pull/60))
+- Stop retrying MCP webhook deliveries rejected with HTTP 410 or 413 ([#63](https://github.com/OCMGR/ocmgr/pull/63))
 
 ### Security
 
 - Keep shared GitHub App keys and Discord bot tokens off hosted cells ([#46](https://github.com/OCMGR/ocmgr/pull/46))
+- Raise Vite to 8.2.6 for the critical dev server advisory (GHSA-p4f5-76q4-ffq7) ([#66](https://github.com/OCMGR/ocmgr/pull/66))
 
 ## [0.2.0] - 2026-12-15
 
