@@ -103,36 +103,91 @@ OCMGR_REQUIRE_DOCKER=1 pnpm exec vitest run --project '@ocmgr/events' packages/e
 
 ## Exact held count at size
 
-`HELD_BENCH_COUNT_ONLY=1` stops after loading `HELD_BENCH_PRIOR` published
-receipts and their events and analyzing the touched tables. It leaves the
-destination disabled, calls `destinationWithHeld` three times, and prints
-`HELDCOUNT` with `prior`, the three exact `counts`, and elapsed `ms` for each
-call. It does not seed `HELD_BENCH_EVENTS` or deliver anything. These timings
-include tenant setup and the saved-window lookup, use the ordinary 30-second
-statement timeout, and add no simulated SQL or HTTP delay.
+`HELD_BENCH_COUNT_ONLY=1` loads `HELD_BENCH_PRIOR` subscribed events and
+receipts, leaves the destination disabled, then calls `destinationWithHeld`
+three times. It does not seed `HELD_BENCH_EVENTS` or deliver anything. Each
+count must equal `prior - attempted`; non-subscribed noise never counts.
+Timings include tenant setup and the saved-window lookup, use the ordinary
+30-second statement timeout, and add no simulated SQL or HTTP delay.
+
+Count-only knobs (the delivery bench keeps its existing defaults):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HELD_BENCH_PRIOR` | `0` | Subscribed events, each with one prior receipt. |
+| `HELD_BENCH_NOISE` | `0` | Additional `activity.created` events without receipts, interleaved with subscribed events across commits and creation time. |
+| `HELD_BENCH_SPREAD_HOURS` | `0` | Evenly spread all event creation times over the last `h` hours, with commit sequence in creation-time order. Must be `0 <= h < 72`; zero preserves ordinary insertion timestamps. The destination creation time and hold's `since` cover the spread. Allow room below 72 for fixture loading and diagnostics. |
+| `HELD_BENCH_RECEIPT_STATE` | `published` | Prior receipt state: `published` or `cancelled`. |
+| `HELD_BENCH_ATTEMPTED` | `0` | Change this many prior receipts to `attempted`; must be between zero and `prior`. Selected evenly across the range, including the oldest, to exercise the oldest-event re-seek when events remain. |
+| `HELD_BENCH_COVER` | migrated schema (covering) | Explicit `1` ensures `outbound_events_sink_walk_cover_idx (workspace_id, created_at, id) INCLUDE (topic)` exists and drops the predecessor. Explicit `0` recreates `outbound_events_sink_walk_idx` and drops the cover index in the disposable bench DB. This compares one index against its successor, not two indexes together. |
+| `HELD_BENCH_VACUUM` | `0` | `1` runs `VACUUM (ANALYZE) outbound_events, destination_held_deliveries` before timing, to set visibility-map bits. Other fixture tables still get ANALYZE. Zero only analyzes, preserving freshly loaded heap visibility. |
+
+Two million subscribed events plus two million noise events, with sparse
+attempts and cancelled receipts over 48 hours, in all four index/visibility
+combinations:
 
 ```sh
-OCMGR_REQUIRE_DOCKER=1 HELD_BENCH_PRIOR=1000000 HELD_BENCH_COUNT_ONLY=1 \
+# Predecessor, freshly loaded visibility.
+OCMGR_REQUIRE_DOCKER=1 HELD_BENCH_COUNT_ONLY=1 HELD_BENCH_PRIOR=2000000 \
+  HELD_BENCH_NOISE=2000000 HELD_BENCH_SPREAD_HOURS=48 \
+  HELD_BENCH_RECEIPT_STATE=cancelled HELD_BENCH_ATTEMPTED=1000 \
+  HELD_BENCH_COVER=0 HELD_BENCH_VACUUM=0 \
   pnpm exec vitest run --config scripts/held-replay/config.ts --silent=false packages/events/test/held-replay.bench.ts
 
-OCMGR_REQUIRE_DOCKER=1 HELD_BENCH_PRIOR=2000000 HELD_BENCH_COUNT_ONLY=1 \
+# Covering successor, freshly loaded visibility.
+OCMGR_REQUIRE_DOCKER=1 HELD_BENCH_COUNT_ONLY=1 HELD_BENCH_PRIOR=2000000 \
+  HELD_BENCH_NOISE=2000000 HELD_BENCH_SPREAD_HOURS=48 \
+  HELD_BENCH_RECEIPT_STATE=cancelled HELD_BENCH_ATTEMPTED=1000 \
+  HELD_BENCH_COVER=1 HELD_BENCH_VACUUM=0 \
+  pnpm exec vitest run --config scripts/held-replay/config.ts --silent=false packages/events/test/held-replay.bench.ts
+
+# Predecessor, after VACUUM ANALYZE.
+OCMGR_REQUIRE_DOCKER=1 HELD_BENCH_COUNT_ONLY=1 HELD_BENCH_PRIOR=2000000 \
+  HELD_BENCH_NOISE=2000000 HELD_BENCH_SPREAD_HOURS=48 \
+  HELD_BENCH_RECEIPT_STATE=cancelled HELD_BENCH_ATTEMPTED=1000 \
+  HELD_BENCH_COVER=0 HELD_BENCH_VACUUM=1 \
+  pnpm exec vitest run --config scripts/held-replay/config.ts --silent=false packages/events/test/held-replay.bench.ts
+
+# Covering successor, after VACUUM ANALYZE.
+OCMGR_REQUIRE_DOCKER=1 HELD_BENCH_COUNT_ONLY=1 HELD_BENCH_PRIOR=2000000 \
+  HELD_BENCH_NOISE=2000000 HELD_BENCH_SPREAD_HOURS=48 \
+  HELD_BENCH_RECEIPT_STATE=cancelled HELD_BENCH_ATTEMPTED=1000 \
+  HELD_BENCH_COVER=1 HELD_BENCH_VACUUM=1 \
   pnpm exec vitest run --config scripts/held-replay/config.ts --silent=false packages/events/test/held-replay.bench.ts
 ```
 
+`HELDCOUNT` prints `prior`, `noise`, `attempted`, `receiptState`, `cover`,
+`vacuum`, `spreadHours`, the three exact `counts`, and elapsed `ms` per call.
 This mode always prints `HELDCOUNTEXPLAIN`: the new statement captured from
 the real count path, then a preserved copy of the old count, each with SQL,
 parameters, and `EXPLAIN (ANALYZE, BUFFERS)` under tenant RLS. Only these
 explanations get a ten-minute statement timeout so the old query can finish.
-Both plans use the migrated schema, including the partial attempted-receipt
-index; the old SQL plan is not a reproduction of the old schema's plan. No VACUUM is added to
-make index-only scans look better: inspect heap fetches as well as buffers.
-The count takes the minimum creation time in the same pass over the window.
-Only an attempted event at that minimum requires another seek for the oldest
-remaining candidate. That seek checks all subscribed topics together so a
-missing topic does not cause a separate scan of the window. The existing
-`outbound_events_sink_walk_idx` bounds workspace and creation time.
-The new exact count still visits the matching range; it is not a constant-time
+`HELDCOUNTPLAN` summarizes each plan's index names and each index-only scan's
+`Heap Fetches`, retaining the scan label to distinguish the window count,
+attempted receipt probes, and oldest-event re-seek. Inspect the full plans
+for buffers and for heap scans without a `Heap Fetches` field.
+
+Both SQL versions use the selected index configuration, including the partial
+attempted-receipt index; the old SQL plan is not a reproduction of the old
+schema's plan. The count takes the minimum creation time in the same pass
+over the window. Only an attempted event at that minimum requires another
+seek for the oldest remaining candidate. That seek checks all subscribed
+topics together so a missing topic does not cause a separate scan of the
+window. `outbound_events_sink_walk_cover_idx` bounds workspace and creation
+time and supplies topic without visiting the heap on all-visible pages.
+Migration 0358 replaces the predecessor after the concurrent build succeeds.
+Drizzle 0.45 cannot represent INCLUDE, so the schema and snapshot retain its
+three key columns and the migration SQL adds `INCLUDE (topic)`.
+The exact count still visits the matching range; it is not a constant-time
 estimate. The target at two million events is under two seconds.
+
+Run the DB-backed plan checks separately (the benchmarks remain opt-in):
+
+```sh
+OCMGR_REQUIRE_DOCKER=1 pnpm exec vitest run --project '@ocmgr/events' --project '@ocmgr/engine' \
+  packages/events/test/held-plan.test.ts packages/events/test/ledger-retention-plans.test.ts \
+  packages/events/test/publications-backfill.test.ts packages/engine/test/sink-receipt-retention-plans.test.ts
+```
 
 The full delivery run still supports `HELD_BENCH_EXPLAIN=1` and now analyzes
 the loaded data before enabling. Failures print `HELDBENCH_ERROR` before

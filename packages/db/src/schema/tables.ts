@@ -2234,8 +2234,12 @@ export const outboundEvents = pgTable(
       sql`status in ('pending', 'published', 'failed', 'unpublished')`,
     ),
     unique('outbound_events_workspace_id_id_key').on(t.workspaceId, t.id),
-    /** The polling client's read: `GET /v1/events`, newest first, by topic. */
-    index('outbound_events_sink_walk_idx').on(t.workspaceId, t.createdAt, t.id),
+    /**
+     * Time-ordered window counts and oldest-event walks. Drizzle 0.45 has no
+     * INCLUDE builder: the generated successor migration adds INCLUDE (topic).
+     * Keep only the key here; topic is payload, not another ordering column.
+     */
+    index('outbound_events_sink_walk_cover_idx').on(t.workspaceId, t.createdAt, t.id),
     /** `GET /v1/events` in commit order: a commit's rows by time (migration 0162). */
     index('outbound_events_commit_idx')
       .on(t.workspaceId, t.commitId, t.occurredAt, t.id)

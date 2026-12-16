@@ -15,12 +15,14 @@ import { queryAfter } from './serial-queries.js';
 const benchmark = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 
 interface Plan {
+  'Index Name'?: string;
   'Actual Rows': number;
   'Actual Loops': number;
   'Rows Removed by Filter'?: number;
   'Rows Removed by Join Filter'?: number;
   Plans?: Plan[];
 }
+const nodes = (plan: Plan): Plan[] => [plan, ...(plan.Plans ?? []).flatMap(nodes)];
 const work = (p: Plan): number =>
   (p['Actual Rows'] +
     (p['Rows Removed by Filter'] ?? 0) +
@@ -97,6 +99,47 @@ describe.skipIf(databaseUrl() === null)('sink receipt retention history plans', 
   });
   afterAll(async () => {
     await t?.close();
+  });
+
+  it('uses the covering successor for the oldest unconsumed event under tenant RLS', async () => {
+    // ORDER BY created_at, id LIMIT 1 stops at the first unconsumed event:
+    // unlike a window count, this only needs one of the tenant's 20k rows.
+    const f = await seed(20_000);
+    await t.superuser.query('vacuum (analyze) outbound_events');
+    await t.db.tenant(f.ws, async (tx) => {
+      const plans: Plan[] = [];
+      const proxy = new Proxy(tx, {
+        get(target, key, receiver) {
+          if (key === 'execute')
+            return async (q: string | SQLWrapper) => {
+              if (
+                typeof q !== 'string' &&
+                text(q).includes('select e.created_at from outbound_events')
+              ) {
+                const result = await target.execute<{ 'QUERY PLAN': { Plan: Plan }[] }>(
+                  sql`explain (analyze, buffers, format json) ${q.getSQL()}`,
+                );
+                const plan = result.rows[0]?.['QUERY PLAN'][0]?.Plan;
+                if (!plan) throw new Error('Missing receipt boundary plan');
+                plans.push(plan);
+              }
+              return target.execute(q);
+            };
+          return Reflect.get(target, key, receiver);
+        },
+      }) as TenantTx;
+      expect(await planSinkReceiptPrune(proxy, { now })).toEqual([]);
+      expect(plans).toHaveLength(1);
+      expect(
+        nodes(plans[0] as Plan).some(
+          (n) => n['Index Name'] === 'outbound_events_sink_walk_cover_idx',
+        ),
+        JSON.stringify(plans[0]),
+      ).toBe(true);
+      expect((await tx.select().from(schema.sinks))[0]?.receiptsPrunedThrough).toEqual(
+        new Date('2026-06-01T00:00:01Z'),
+      );
+    });
   });
 
   it('bounds first and resumed passes while retaining every delivery-backed receipt', async () => {

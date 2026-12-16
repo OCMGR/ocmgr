@@ -454,6 +454,15 @@ it.skipIf(databaseUrl() === null)(
     const f = await beforeUpgrade(10_000);
     const { t, ws } = f;
     try {
+      // This fixture deliberately stops at the publication expansion. Apply
+      // only the index successor so its historical copy SQL is also checked
+      // against the current index, without running the later contract here.
+      const successor = await readFile(
+        join(MIGRATIONS_FOLDER, '0358_sink_walk_cover_index.sql'),
+        'utf8',
+      );
+      for (const statement of successor.split('--> statement-breakpoint'))
+        await t.pool.query(statement);
       await t.superuser.query('analyze outbound_events');
       const copy = f.migration.match(/WITH batch AS MATERIALIZED \([\s\S]*?\n {2}INTO page;/)?.[0];
       if (!copy) throw new Error('Copy CTE not found');
@@ -478,7 +487,7 @@ it.skipIf(databaseUrl() === null)(
               )
             ).rows;
             const text = JSON.stringify(plan);
-            expect(text).toContain('outbound_events_sink_walk_idx');
+            expect(text).toContain('outbound_events_sink_walk_cover_idx');
             expect(text).toMatch(/Index Cond[^\n]*ROW\(created_at, id\)[^\n]*>/);
             // The INSERT and cursor share one base-table read; CTE scans are fine.
             expect(text.match(/"Relation Name":"outbound_events"/g)).toHaveLength(1);

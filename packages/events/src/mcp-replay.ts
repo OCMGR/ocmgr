@@ -45,7 +45,7 @@ export async function mcpAcknowledgementSince(
    */
   const after = sql`(e.occurred_at, e.id) > (${p.at}::timestamptz, ${p.id}::uuid)`;
   // A subscription that has never replayed rests at '0', before everything:
-  // the oldest event of all, one step down `outbound_events_sink_walk_idx`.
+  // the oldest event of all, one step down `outbound_events_sink_walk_cover_idx`.
   const result = await run((tx) =>
     tx.execute<{ since: string | null }>(
       cursor === '0'

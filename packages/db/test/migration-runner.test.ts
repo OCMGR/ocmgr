@@ -369,6 +369,20 @@ describe('migration transaction convention', () => {
     }
   });
 
+  it('builds the covering sink walk successor before retiring its predecessor', () => {
+    const text = readFileSync(join(MIGRATIONS_FOLDER, '0358_sink_walk_cover_index.sql'), 'utf8');
+    expect(text.startsWith('-- ocmgr:no-transaction\n')).toBe(true);
+    const statements = text
+      .split('--> statement-breakpoint')
+      .map((s) => s.replace(/--[^\n]*/g, '').trim());
+    // INCLUDE cannot be represented by this Drizzle version's schema/snapshot.
+    expect(statements).toEqual([
+      'DROP INDEX CONCURRENTLY IF EXISTS "outbound_events_sink_walk_cover_idx";',
+      'CREATE INDEX CONCURRENTLY "outbound_events_sink_walk_cover_idx" ON "outbound_events" USING btree ("workspace_id","created_at","id") INCLUDE ("topic");',
+      'DROP INDEX CONCURRENTLY IF EXISTS "outbound_events_sink_walk_idx";',
+    ]);
+  });
+
   /*
    * A precondition is keyed by a merged migration's journal `when`.
    * A wrong key would run it before some other migration, or never; one on an

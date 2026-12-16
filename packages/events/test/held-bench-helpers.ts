@@ -3,6 +3,13 @@ import { type SQL, sql } from 'drizzle-orm';
 import type { TestDatabase } from '../../db/test/harness.js';
 import type { TenantRunner } from '../src/publish.js';
 
+export type HeldLoadOptions = {
+  noise?: number;
+  spreadHours?: number;
+  receiptState?: 'published' | 'cancelled';
+  attempted?: number;
+};
+
 /** Keep only the commit triggers off; publication rows still get their real trigger. */
 export async function bulkHeldEvents(
   t: TestDatabase,
@@ -10,7 +17,9 @@ export async function bulkHeldEvents(
   count: number,
   perCommit: number,
   hold?: { id: string; destinationId: string },
+  { noise = 0, spreadHours = 0, receiptState = 'published', attempted = 0 }: HeldLoadOptions = {},
 ) {
+  const total = count + noise;
   const c = await t.superuser.connect();
   try {
     await c.query('begin');
@@ -23,25 +32,46 @@ export async function bulkHeldEvents(
          returning id, seq
        ), numbered as (
          select id, row_number() over (order by seq) as n from commits
+       ), positions as (
+         select c.id, (c.n - 1) * $3::int + g as n
+         from numbered c cross join generate_series(1, $3::int) g
+         where (c.n - 1) * $3::int + g <= $2::int
        )
-       insert into outbound_events (workspace_id, topic, payload, commit_id)
-       select $1::uuid, 'member.merged',
+       insert into outbound_events (workspace_id, topic, payload, commit_id${spreadHours ? ', created_at' : ''})
+       select $1::uuid,
+         case when (n * $4::bigint + $2::bigint - 1) / $2::bigint >
+           ((n - 1) * $4::bigint + $2::bigint - 1) / $2::bigint
+           then 'member.merged' else 'activity.created' end,
          jsonb_build_object('member_id', gen_random_uuid(), 'merged_member_ids', '[]'::jsonb, 'method', 'review'),
-         c.id
-       from numbered c cross join generate_series(1, $3::int) g
-       where (c.n - 1) * $3::int + g <= $2::int`,
-      [workspaceId, count, perCommit],
+         id${spreadHours ? ", statement_timestamp() - $5::double precision * interval '1 hour' * (($2::bigint - n)::double precision / greatest($2::bigint - 1, 1))" : ''}
+       from positions order by n`,
+      [workspaceId, total, perCommit, count, ...(spreadHours ? [spreadHours] : [])],
     );
     if (hold) {
       // Called before the new timed events exist. No millions of IDs cross JS.
       await c.query(
-        `insert into destination_held_deliveries
+        `with numbered as (
+           select e.id, e.topic, row_number() over (order by e.created_at, e.id) as n
+           from outbound_events e where e.workspace_id = $1::uuid and e.topic = 'member.merged'
+         ), attempts as (
+           -- Include the oldest event, then evenly spaced ranks through the newest.
+           select 1 + i::bigint * ($5::bigint - 1) / greatest($6::bigint - 1, 1) as n
+           from generate_series(0, $6::int - 1) i
+         )
+         insert into destination_held_deliveries
           (id, workspace_id, hold_id, destination_id, event_id, topic, original_id, state)
          select 'held_' || $2::text || '_' || e.id::text, $1::uuid, $2::uuid, $3,
-           e.id, e.topic, e.id::text, 'published'
-         from outbound_events e where e.workspace_id = $1::uuid`,
-        [workspaceId, hold.id, hold.destinationId],
+           e.id, e.topic, e.id::text, case when a.n is not null then 'attempted' else $4 end
+         from numbered e left join attempts a on a.n = e.n`,
+        [workspaceId, hold.id, hold.destinationId, receiptState, count, attempted],
       );
+      if (spreadHours)
+        await c.query(
+          `update destination_holds set since = least(since,
+             (select min(created_at) from outbound_events where workspace_id = $1::uuid))
+           where workspace_id = $1::uuid and id = $2::uuid`,
+          [workspaceId, hold.id],
+        );
       await c.query(
         `update destination_holds set recorded_through_seq =
            (select max(seq) from event_commits where workspace_id = $1::uuid),
@@ -65,15 +95,53 @@ export async function bulkHeldEvents(
   }
 }
 
-export async function analyzeHeld(t: TestDatabase) {
+export async function analyzeHeld(t: TestDatabase, vacuum = false) {
+  if (vacuum)
+    await t.superuser.query('vacuum (analyze) outbound_events, destination_held_deliveries');
   for (const table of [
     'outbound_events',
     'outbound_publications',
     'event_commits',
     'destination_held_deliveries',
     'destination_holds',
-  ])
+  ]) {
+    if (vacuum && ['outbound_events', 'destination_held_deliveries'].includes(table)) continue;
     await t.superuser.query(`analyze ${table}`);
+  }
+}
+
+/** Only the disposable bench database changes; keep one time-walk index. */
+export async function heldCountIndex(t: TestDatabase, cover: boolean) {
+  if (cover) {
+    await t.superuser.query(`create index if not exists outbound_events_sink_walk_cover_idx
+      on outbound_events (workspace_id, created_at, id) include (topic)`);
+    await t.superuser.query('drop index if exists outbound_events_sink_walk_idx');
+  } else {
+    await t.superuser.query(`create index if not exists outbound_events_sink_walk_idx
+      on outbound_events (workspace_id, created_at, id)`);
+    await t.superuser.query('drop index if exists outbound_events_sink_walk_cover_idx');
+  }
+}
+
+/** Preserve the text plan (buffers included), with a compact scan summary beside it. */
+export function heldCountPlan(plan: string) {
+  const indexes = [
+    ...new Set(
+      [
+        ...plan.matchAll(
+          /\b(?:Index(?: Only)? Scan(?: Backward)? using|Bitmap Index Scan on) (\S+)/g,
+        ),
+      ].map((match) => match[1]),
+    ),
+  ];
+  let scan: string | undefined;
+  const heapFetches: { scan: string | undefined; heapFetches: number }[] = [];
+  for (const line of plan.split('\n')) {
+    if (/\b(?:Scan|Aggregate)\b/.test(line)) scan = line.trim().replace(/^->\s*/, '');
+    const match = line.match(/Heap Fetches: (\d+)/);
+    if (match) heapFetches.push({ scan, heapFetches: Number(match[1]) });
+  }
+  return { indexes, heapFetches };
 }
 
 export class HeldStatements {

@@ -12,7 +12,13 @@ import { destinationWithHeld, HELD_MS, heldTopics, setDestinationHeld } from '..
 import { eventsJobs } from '../src/jobs.js';
 import { recordEvents } from '../src/log.js';
 import type { EventsClient, PublishInput } from '../src/outpost.js';
-import { analyzeHeld, bulkHeldEvents, HeldStatements } from './held-bench-helpers.js';
+import {
+  analyzeHeld,
+  bulkHeldEvents,
+  HeldStatements,
+  heldCountIndex,
+  heldCountPlan,
+} from './held-bench-helpers.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -24,6 +30,29 @@ it.skipIf(databaseUrl() === null)(
     const prior = Number(process.env.HELD_BENCH_PRIOR ?? 0);
     const explain = process.env.HELD_BENCH_EXPLAIN === '1';
     const countOnly = process.env.HELD_BENCH_COUNT_ONLY === '1';
+    const noise = countOnly ? Number(process.env.HELD_BENCH_NOISE ?? 0) : 0;
+    const spreadHours = countOnly ? Number(process.env.HELD_BENCH_SPREAD_HOURS ?? 0) : 0;
+    const attempted = countOnly ? Number(process.env.HELD_BENCH_ATTEMPTED ?? 0) : 0;
+    const receiptState = countOnly
+      ? (process.env.HELD_BENCH_RECEIPT_STATE ?? 'published')
+      : 'published';
+    const cover = process.env.HELD_BENCH_COVER !== '0';
+    const vacuum = process.env.HELD_BENCH_VACUUM === '1';
+    if (countOnly) {
+      for (const [name, value] of Object.entries({ prior, noise, attempted }))
+        if (!Number.isSafeInteger(value) || value < 0)
+          throw new Error(`HELD_BENCH_${name.toUpperCase()} must be a nonnegative integer`);
+      if (attempted > prior) throw new Error('HELD_BENCH_ATTEMPTED must be <= HELD_BENCH_PRIOR');
+      if (prior + noise > 2_147_483_647)
+        throw new Error('prior + noise must fit a PostgreSQL integer');
+      if (!Number.isFinite(spreadHours) || spreadHours < 0 || spreadHours >= 72)
+        throw new Error('HELD_BENCH_SPREAD_HOURS must be >= 0 and < 72');
+      for (const name of ['HELD_BENCH_COVER', 'HELD_BENCH_VACUUM'])
+        if (process.env[name] !== undefined && !['0', '1'].includes(process.env[name] as string))
+          throw new Error(`${name} must be 0 or 1`);
+    }
+    if (receiptState !== 'published' && receiptState !== 'cancelled')
+      throw new Error('HELD_BENCH_RECEIPT_STATE must be published or cancelled');
     const capture = new HeldStatements();
     const stmtDelay = Number(process.env.HELD_BENCH_STMT_DELAY_MS ?? 1);
     const httpDelay = Number(process.env.HELD_BENCH_HTTP_MS ?? 25);
@@ -67,7 +96,7 @@ it.skipIf(databaseUrl() === null)(
         type: 'webhook',
         topics: ['member.merged'],
         disabledAt: null,
-        createdAt: new Date(now.getTime() - 86_400_000).toISOString(),
+        createdAt: new Date(now.getTime() - Math.max(24, spreadHours) * 3_600_000).toISOString(),
         target: 'https://example.test',
         config: {},
         recentFailures: 0,
@@ -118,9 +147,22 @@ it.skipIf(databaseUrl() === null)(
       await setDestinationHeld(run, client, ws, 'one', false, { type: 'system' });
       const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
       if (!hold) throw new Error('No hold');
-      if (prior > 0) await bulkHeldEvents(t, ws, prior, 200, hold);
+      if (prior + noise > 0)
+        await bulkHeldEvents(t, ws, prior, 200, hold, {
+          noise,
+          spreadHours,
+          receiptState,
+          attempted,
+        });
       if (countOnly) {
-        await analyzeHeld(t);
+        // The default measures the migrated schema. Explicit 0 also works after
+        // migration 0358: swap back to the predecessor in this disposable DB.
+        if (process.env.HELD_BENCH_COVER !== undefined) await heldCountIndex(t, cover);
+        await analyzeHeld(t, vacuum);
+        const [saved] = await run((tx) =>
+          tx.select().from(schema.destinationHolds).where(eq(schema.destinationHolds.id, hold.id)),
+        );
+        if (!saved) throw new Error('No saved count window');
         const dialect = new PgDialect();
         let countQuery: SQL | undefined;
         const countedAt = new Date();
@@ -152,14 +194,27 @@ it.skipIf(databaseUrl() === null)(
           ms.push(Number((performance.now() - started).toFixed(2)));
           counts.push(view.held?.count ?? -1);
         }
-        console.log('HELDCOUNT', JSON.stringify({ prior, counts, ms }));
-        expect(counts).toEqual([prior, prior, prior]);
+        console.log(
+          'HELDCOUNT',
+          JSON.stringify({
+            prior,
+            noise,
+            attempted,
+            receiptState,
+            cover,
+            vacuum,
+            spreadHours,
+            counts,
+            ms,
+          }),
+        );
+        expect(counts).toEqual(Array(3).fill(prior - attempted));
         if (!countQuery) throw new Error('Held count statement was not captured');
         // The original count, on the same migrated schema and data. Keep its
         // per-event anti-join and volatile bound intact for comparison.
         const oldQuery = sql`
           select count(*)::integer as count, min(e.created_at)::text as "oldestAt"
-          from outbound_events e where e.created_at >= ${hold.since}
+          from outbound_events e where e.created_at >= ${saved.since}
             and e.created_at >= ${new Date(countedAt.getTime() - HELD_MS)}
             and e.created_at < greatest(${countedAt}::timestamptz, clock_timestamp())
             and ${hold.topics.includes('*') ? sql`true` : sql`e.topic = any(${sql.param(heldTopics(hold.topics))}::text[])`}
@@ -176,12 +231,14 @@ it.skipIf(databaseUrl() === null)(
             await tx.execute(sql`set local statement_timeout = '10min'`);
             return tx.execute<{ 'QUERY PLAN': string }>(sql`explain (analyze, buffers) ${query}`);
           });
+          const text = plan.rows.map((r) => r['QUERY PLAN']).join('\n');
           console.log(
             'HELDCOUNTEXPLAIN',
             JSON.stringify({ name, ...dialect.sqlToQuery(query) }),
             '\n',
-            plan.rows.map((r) => r['QUERY PLAN']).join('\n'),
+            text,
           );
+          console.log('HELDCOUNTPLAN', JSON.stringify({ name, ...heldCountPlan(text) }));
         }
         return;
       }
