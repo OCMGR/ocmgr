@@ -1,4 +1,4 @@
-/** Opt in: OCMGR_MCP_EVENTS_LIVE=1. Real Outpost 1.9 and a disposable TLS receiver.
+/** Opt in: OCMGR_MCP_EVENTS_LIVE=1. The bundled Outpost image and a disposable TLS receiver.
  * Only the test receiver bypasses public DNS validation; production always denies private IPs.
  */
 import { execFileSync } from 'node:child_process';
@@ -21,6 +21,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Webhook } from '../../../packages/events/node_modules/standardwebhooks/dist/index.js';
+import { mcpLiveEventId } from '../../../packages/events/src/mcp-tenant.js';
 import { type ApiHarness, apiHarness } from './harness.js';
 import { liveStack, NEW_OUTPOST, waitFor } from './outpost-live-stack.js';
 
@@ -71,7 +72,7 @@ vi.mock('../../../packages/events/src/mcp-callback.js', async (original) => {
 });
 
 describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
-  'MCP Events through real Outpost 1.9',
+  'MCP Events through the bundled Outpost image',
   () => {
     let h: ApiHarness;
     let stack: ReturnType<typeof liveStack>;
@@ -82,6 +83,7 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
     const received: { path: string; body: string; headers: Record<string, string> }[] = [];
     let verified = 0;
     let callbackDown = false;
+    const firstResponse = new Map<string, number>();
     const rpc = async (method: string, params: unknown) => {
       const response = await h.request(`/mcp/${h.workspaceId}`, {
         method: 'POST',
@@ -137,7 +139,10 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
             res.end(JSON.stringify({ challenge: data.challenge }));
           } else {
             received.push({ path: req.url ?? '', body, headers });
-            if (callbackDown && req.url === '/agent') res.statusCode = 503;
+            if (req.url === '/agent') {
+              res.statusCode = firstResponse.get(data.eventId) ?? (callbackDown ? 503 : 200);
+              firstResponse.delete(data.eventId);
+            }
             res.end('ok');
           }
         },
@@ -152,6 +157,8 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
       await stack.prepare(h.t);
       stack.env.SSL_CERT_FILE = '/receiver-ca.pem';
       stack.env.MAX_DESTINATIONS_PER_TENANT = '2';
+      stack.env.LOG_BATCH_THRESHOLD_SECONDS = '1';
+      stack.env.RETRY_INTERVAL_SECONDS = '5';
       stack.migrate(NEW_OUTPOST);
       await stack.serve('allow', '', NEW_OUTPOST, [
         '-v',
@@ -374,13 +381,78 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
       new Webhook(secret).verify(replayed.body, replayed.headers);
       expect(replayed.headers['x-mcp-subscription-id']).toBe(resumed.result.id);
     }, 120_000);
-    it('delivers to two authorized destinations and retries live failures under the same webhook IDs', async () => {
+    it('stops only the rejected MCP delivery on 410 or 413 and still retries 503', async () => {
       for (const source of ['generic', 'github'])
         await rpc('events/unsubscribe', {
           name: 'member.created',
           arguments: { source },
           delivery: { mode: 'webhook', url: receiver.url },
         });
+      const input = {
+        name: 'member.updated',
+        arguments: {},
+        delivery: { mode: 'webhook', url: receiver.url, secret },
+      };
+      const { result: sub, error } = await rpc('events/subscribe', input);
+      expect(error).toBeUndefined();
+      const { schema } = await import('@ocmgr/db');
+      const run = <T>(fn: (tx: import('@ocmgr/db').TenantTx) => Promise<T>) =>
+        h.t.db.tenant(h.workspaceId, fn);
+      const [stored] = await run((tx) =>
+        tx.select().from(schema.mcpSubscriptions).where(eq(schema.mcpSubscriptions.id, sub.id)),
+      );
+      if (!stored) throw new Error('Missing subscription');
+      const tenant = mcpTenantId(h.workspaceId, stored.principal);
+      const send = async (status: number) => {
+        const event = await run((tx) =>
+          recordEvent(tx, {
+            topic: 'member.updated',
+            data: { member_id: randomUUID(), changed: ['profile'] },
+          }),
+        );
+        const id = mcpLiveEventId(h.workspaceId, event.id, tenant, sub.id);
+        firstResponse.set(id, status);
+        await publishEvent(run, h.workspaceId, event.id, client);
+        await publishMcpEvent(
+          run,
+          h.workspaceId,
+          event.id,
+          stored.principal,
+          client,
+          'https://ocmgr.test',
+        );
+        return id;
+      };
+      const gone = await send(410);
+      const large = await send(413);
+      const transient = await send(503);
+      const hasAttempt = async (id: string, code: string) =>
+        (await client.attempts(tenant, { destinationId: sub.id })).attempts.some(
+          (a) => a.eventId === id && a.code === code,
+        );
+      await waitFor(
+        async () => (await hasAttempt(gone, '410')) && (await hasAttempt(large, '413')),
+      );
+      // A later automatic retry proves the scheduler ran. Nothing has refreshed
+      // or re-enabled the subscription before the next successful delivery.
+      await waitFor(() => hasAttempt(transient, '200'));
+      expect(await hasAttempt(transient, '503')).toBe(true);
+      const next = await send(200);
+      await waitFor(() => hasAttempt(next, '200'));
+      const deliveries = (id: string) => received.filter((r) => r.headers['webhook-id'] === id);
+      expect([gone, large, transient, next].map((id) => deliveries(id).length)).toEqual([
+        1, 1, 2, 1,
+      ]);
+      for (const delivery of [gone, large, transient, next].flatMap(deliveries)) {
+        expect(delivery.headers['x-mcp-subscription-id']).toBe(sub.id);
+        new Webhook(secret).verify(delivery.body, delivery.headers);
+      }
+      const refresh = await rpc('events/subscribe', { ...input, cursor: sub.cursor });
+      expect(refresh.error).toBeUndefined();
+      expect(refresh.result.cursor).not.toBe(sub.cursor);
+      await rpc('events/unsubscribe', input);
+    }, 120_000);
+    it('delivers to two authorized destinations and retries live failures under the same webhook IDs', async () => {
       const inputs = [{}, { skip_self: false }].map((args) => ({
         name: 'member.updated',
         arguments: args,

@@ -10,11 +10,14 @@ FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:5ef534d3db0ac0c43bee379a
 # outpost-patches/, until an upstream release carries them. 0001 retries a
 # failed log store write with backoff (LOG_WRITE_RETRY_SECONDS) instead of
 # nacking at once, so brief Postgres interruptions need not send delivery
-# logs to outpost-log.dlq. Fetching the full commit id pins the source; the
+# logs to outpost-log.dlq. 0002 applies the native MCP provider's 410/413
+# policy to Datum's marked Standard Webhooks destinations. Datum supplies
+# its own signed envelope, cursor and event ID on this transport.
+# Fetching the full commit id pins the source. The
 # build steps are the upstream release's (.github/workflows/release.yml builds
 # the portal, build/.goreleaser.yaml the binaries), so `outpost --version`
 # still names 1.10.0. Drop these three stages, and the COPY below, when the
-# pinned release includes the fix.
+# pinned release covers both patches.
 FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS outpost-source
 # Fix the source revision in the image definition, including for child stages.
 ENV OUTPOST_COMMIT=86826f18fadafde6f9aba15b4935361f727e1a7c
