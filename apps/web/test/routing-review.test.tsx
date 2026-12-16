@@ -323,6 +323,38 @@ function serveTeams() {
   );
 }
 
+it('creates a segment rule from the named Teams channel dropdown', async () => {
+  serveTeams();
+  const channel = '19:engineering@thread.tacv2';
+  server.use(
+    http.get('/v1/connections/ms-team/discover', () =>
+      HttpResponse.json({
+        targets: [{ kind: 'channel', name: 'feedback', id: channel, selectable: true }],
+        details: {},
+      }),
+    ),
+  );
+  const { user } = mountAt('/segments?open=seg-1');
+  await user.click(await screen.findByRole('button', { name: 'Use this segment' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Post entries to Teams' }));
+  const list = await screen.findByRole('combobox', { name: 'Channel' });
+  const feedback = await within(list).findByRole('option', { name: '#feedback' });
+  expect(list).not.toHaveTextContent(channel);
+  await user.selectOptions(list, feedback);
+  await user.click(screen.getByRole('button', { name: 'Create rule' }));
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+    ).toMatchObject({
+      event_types: ['segment.entered'],
+      filter: { segment: 'seg-1' },
+      destination_connection_id: 'ms-team',
+      destination_channel_id: channel,
+      destination_channel_name: 'feedback',
+    }),
+  );
+});
+
 it('selects a Teams colleague by name, saving the display name and underlying ID', async () => {
   serveTeams();
   server.use(

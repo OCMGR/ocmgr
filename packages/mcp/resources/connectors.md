@@ -1172,7 +1172,7 @@ unique-ID set to 16 MiB; oversized individual records must be simplified.
 
 | Category | Count | Kinds |
 |---|---:|---|
-| `community` | 18 | Slack app, Slack export, Discourse, Discord, Circle, Bettermode, Higher Logic Vanilla, Flarum, Verint, Bevy, Meetup, Luma, Gainsight Communities, Gradual, Zoom, Calendly, YouTube, Reddit |
+| `community` | 19 | Slack app, Slack export, Microsoft Teams, Discourse, Discord, Circle, Bettermode, Higher Logic Vanilla, Flarum, Verint, Bevy, Meetup, Luma, Gainsight Communities, Gradual, Zoom, Calendly, YouTube, Reddit |
 | `developer` | 3 | GitHub, DEV, Stack Overflow |
 | `data` | 5 | CSV, Webhooks and push (generic), Common Room, Typeform, PostHog |
 | `enrichment` | 1 | BYO enrichment provider |
