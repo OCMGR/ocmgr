@@ -381,7 +381,8 @@ export function registerServe(program: Command): void {
             db: h.db,
             importRoot,
             enqueueGithubRecovery: (failedAt) => relabelRouter.githubIntakeFailed(failedAt),
-            enqueueInbound: (workspaceId, id) => relabelRouter.inboundReceived(workspaceId, id),
+            enqueueInbound: (workspaceId, id, group) =>
+              relabelRouter.inboundReceived(workspaceId, id, group),
             enqueueBackfill: (workspaceId, input) =>
               submitBackfill({
                 db: h.db,

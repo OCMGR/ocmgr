@@ -1278,8 +1278,9 @@ export interface RelabelRouter {
    * catalogue for each delivery, inside the request. Never throws: the
    * delivery is stored and the minute sweep queues whatever this misses.
    * Needs `ops` in the options; without it the liveness check is skipped.
+   * A supplied group skips its tenant lookup; null means explicitly ungrouped.
    */
-  inboundReceived(workspaceId: string, id: string): Promise<void>;
+  inboundReceived(workspaceId: string, id: string, group?: string | null): Promise<void>;
   /**
    * A write committed that deferred segments (`deferredSegments`): send their
    * `segment.refresh` on this router's one handle, if a core worker is alive.
@@ -1464,14 +1465,21 @@ export function createRelabelRouter(options: RelabelRouterOptions): RelabelRoute
         },
       );
     },
-    async inboundReceived(workspaceId, id): Promise<void> {
+    async inboundReceived(workspaceId, id, suppliedGroup): Promise<void> {
       await attempt(
         (detail) =>
           `inbound: could not queue a delivery for processing (${detail}). It is stored; the minute sweep will queue it.`,
         async () => {
           if (options.ops && !(await coreWorkerIsLive(options.ops))) return;
           const h = await open();
-          const group = await inboundGroupOptions(options.db, workspaceId, id, options.warn);
+          // null means the receipt checked and has no group; undefined preserves
+          // the lookup for older callers (push, compat, MCP and terminal paths).
+          const group =
+            suppliedGroup === undefined
+              ? await inboundGroupOptions(options.db, workspaceId, id, options.warn)
+              : suppliedGroup === null
+                ? {}
+                : { group: { id: suppliedGroup } };
           await h.worker.enqueue(h.inbound.process, { workspaceId, id }, group);
         },
       );

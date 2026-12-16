@@ -27,6 +27,10 @@ vi.mock('@ocmgr/engine', async (original) => {
     })),
     readCredentialsForReceipt: vi.fn(),
     recordInbound: vi.fn(),
+    // Receipts are mocked, so the in-transaction group lookup has no database rows to read.
+    inboundJobGroups: vi.fn(async (_tx: TenantTx, ids: readonly string[]) =>
+      ids.map((id) => ({ id, groupId: undefined })),
+    ),
   };
 });
 const row = { id: fixture.id, workspaceId: fixture.workspaceId, kind: 'generic', config: {} };
