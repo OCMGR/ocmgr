@@ -1,6 +1,7 @@
 import type { TenantDb } from '@ocmgr/db';
+import type { EventsClient } from '@ocmgr/events';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createApp, DEEP_HEALTH_CACHE_MS } from '../src/app.js';
+import { createApp, DEEP_HEALTH_CACHE_MS, DEEP_HEALTH_CHECK_BUDGET_MS } from '../src/app.js';
 import { RateLimiter } from '../src/rate-limit.js';
 import { parseTrustProxy } from '../src/trusted-proxy.js';
 
@@ -85,4 +86,86 @@ it('renders request and rate-limit headers separately from the shared snapshot',
     expect(response.headers.get('x-request-id')).toBe(id);
     expect(response.headers.get('x-ratelimit-remaining')).toBe(remaining);
   }
+});
+
+const never = () => new Promise<never>(() => {});
+it.each(['outpost', 'queue', 'database', 'all'] as const)(
+  'bounds a stalled %s check and starts all deep checks concurrently',
+  async (slow) => {
+    vi.useFakeTimers();
+    const keyResolution = vi.fn(slow === 'database' || slow === 'all' ? never : async () => {});
+    const health = vi.fn(slow === 'outpost' || slow === 'all' ? never : async () => ({ ok: true }));
+    const queueHealth = vi.fn(
+      slow === 'queue' || slow === 'all' ? never : async () => ({ status: 'ok' as const }),
+    );
+    const app = createApp({
+      db: { keyResolution } as unknown as TenantDb,
+      eventsClient: () => ({ health }) as unknown as EventsClient,
+      queueHealth: queueHealth as unknown as NonNullable<
+        Parameters<typeof createApp>[0]['queueHealth']
+      >,
+    });
+    let done = false;
+    const pending = Promise.resolve(app.request('/healthz?deep=1')).then((r) => {
+      done = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(keyResolution).toHaveBeenCalledOnce();
+    expect(health).toHaveBeenCalledOnce();
+    expect(queueHealth).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(DEEP_HEALTH_CHECK_BUDGET_MS - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const response = await pending;
+    expect(response.status).toBe(slow === 'outpost' ? 200 : 503);
+    const body = (await response.json()) as {
+      timedOutChecks: string[];
+      latencyMs: number;
+      outpost?: { ok: boolean; detail: string };
+    };
+    expect(body.timedOutChecks).toEqual(slow === 'all' ? ['database', 'outpost', 'queue'] : [slow]);
+    expect(body.latencyMs).toBe(DEEP_HEALTH_CHECK_BUDGET_MS);
+    if (slow === 'outpost' || slow === 'all')
+      expect(body.outpost).toEqual({ ok: false, detail: 'timed out' });
+    expect(vi.getTimerCount()).toBe(0);
+    expect((await app.request('/healthz?deep=1')).status).toBe(response.status);
+    expect(health).toHaveBeenCalledOnce();
+  },
+);
+
+it('reports a rejected Outpost probe without failing deep health or leaking its error', async () => {
+  const app = createApp({
+    db: { keyResolution: async () => {} } as unknown as TenantDb,
+    eventsClient: () =>
+      ({
+        health: async () => {
+          throw new Error('SECRET-MARKER');
+        },
+      }) as unknown as EventsClient,
+  });
+  const response = await app.request('/healthz?deep=1');
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    outpost: { ok: false, detail: 'unavailable' },
+    queue: 'not in this process',
+  });
+});
+
+it('bounds deep diagnostics with whoami while keeping the caller data request-specific', async () => {
+  vi.useFakeTimers();
+  const app = createApp({
+    db: { keyResolution: never } as unknown as TenantDb,
+    trustProxy: parseTrustProxy('1'),
+  });
+  const pending = app.request('/healthz?deep=1&whoami=1', {
+    headers: { 'x-forwarded-for': '192.0.2.1' },
+  });
+  await vi.advanceTimersByTimeAsync(DEEP_HEALTH_CHECK_BUDGET_MS);
+  const response = await pending;
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({
+    timedOutChecks: ['database'],
+    client: { ip: '192.0.2.1' },
+  });
 });

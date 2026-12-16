@@ -152,6 +152,12 @@ export const HeldSummary = z.object({
     .describe('Held delivery eligibility in hours; older events are not sent automatically.'),
 });
 export const DestinationViewSchema = z.object({
+  outpostDegraded: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them.',
+    ),
   held: HeldSummary.nullable()
     .optional()
     .describe(
@@ -207,11 +213,16 @@ export const DestinationViewSchema = z.object({
   recentFailures: z
     .number()
     .int()
-    .describe('Consecutive failed attempts in the most recent page of up to twenty attempts.'),
+    .nullable()
+    .describe(
+      'Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change.',
+    ),
   lastAttemptStatus: z
     .enum(['success', 'failed'])
     .nullable()
-    .describe('Most recent attempt status, or null when no attempt exists.'),
+    .describe(
+      'Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.',
+    ),
 });
 export const DestinationCreated = z.object({
   destination: DestinationViewSchema.describe(
@@ -411,7 +422,7 @@ export function destinationPresentation<T extends DestinationView>(destination: 
     ? 'archived'
     : destination.disabledAt
       ? 'off'
-      : destination.recentFailures > 0 || destination.lastAttemptStatus === 'failed'
+      : (destination.recentFailures ?? 0) > 0 || destination.lastAttemptStatus === 'failed'
         ? 'failing'
         : 'active';
   let name = destination.target ?? destination.id;

@@ -147,6 +147,7 @@ export {
   DestinationPreviewComplete,
   type DestinationView,
   deliveryEgressDenied,
+  destinationStateClient,
   type EventsClient,
   OUTPOST_TOPICS,
   type OutpostConfig,

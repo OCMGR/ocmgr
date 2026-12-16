@@ -84,6 +84,35 @@ import { apiV2Router } from './v2/router.js';
 import { mountWellKnown } from './well-known.js';
 
 export const DEEP_HEALTH_CACHE_MS = 5_000;
+export const DEEP_HEALTH_CHECK_BUDGET_MS = 8_000;
+
+class HealthCheckTimeout extends Error {}
+
+async function healthCheck<T>(
+  check: (signal: AbortSignal) => Promise<T>,
+): Promise<PromiseSettledResult<T>> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return {
+      status: 'fulfilled',
+      value: await Promise.race([
+        Promise.resolve().then(() => check(controller.signal)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            const error = new HealthCheckTimeout();
+            reject(error);
+            controller.abort(error);
+          }, DEEP_HEALTH_CHECK_BUDGET_MS);
+        }),
+      ]),
+    };
+  } catch (reason) {
+    return { status: 'rejected', reason };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface AppOptions extends ServerDeps {
   /** Process-local readiness, withdrawn before shutdown starts. */
@@ -418,6 +447,13 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
    * a health check that needs a credential is a health check that stops working
    * the day the credential is rotated.
    */
+  const clientDiagnostics = (c: Context<ApiEnv>) => ({
+    ip: clientIp(c),
+    proto: clientProto(c),
+    forwardedHops: (c.req.header('x-forwarded-for') ?? '').split(',').filter((s) => s.trim() !== '')
+      .length,
+    trustProxy: (options.trustProxy ?? TRUST_NOTHING).kind,
+  });
   const healthSnapshot = async (c: Context<ApiEnv>) => {
     if (options.isDraining?.()) return c.json({ status: 'draining', version: VERSION }, 503);
     const startedAt = Date.now();
@@ -454,67 +490,77 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
      * deployment's topology rather than the caller's.
      */
     if (c.req.query('whoami') === '1') {
-      const forwarded = (c.req.header('x-forwarded-for') ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s !== '');
-      return c.json({
-        ...base,
-        client: {
-          ip: clientIp(c),
-          proto: clientProto(c),
-          forwardedHops: forwarded.length,
-          trustProxy: (options.trustProxy ?? TRUST_NOTHING).kind,
-        },
-      });
+      return c.json({ ...base, client: clientDiagnostics(c) });
     }
-    /*
-     * `?deep=1` is the second question, and it has a different audience. The
-     * bare endpoint is the container healthcheck — it must stay cheap and it
-     * must not fail on a busy queue. This one is the *monitor's*: "is the queue
-     * moving", answered in the two states worth waking somebody for (build
-     * plan, Health and alerts).
-     *
-     * A process with no worker answers 200 and says so. Failing here on the API
-     * container of a scaled-out install would take the instance down for being
-     * correctly configured.
-     */
-    if (c.req.query('deep') !== '1') return c.json(base);
-    /*
-     * Tracked links (ADR 0046), when switched on: this process's redirect
-     * counters. `clicksDropped` is the fail-open insert's tally — clicks that
-     * redirected and were not recorded — and is reported, never paged on.
-     */
-    const linkStats = links.settings().enabled ? { links: links.snapshot() } : {};
-    /*
-     * Outpost, when this instance has one (ADR 0017). It is *reported* and
-     * never 503s, which is the deliberate half: an unreachable Outpost means
-     * events queue up in `outbound_events` and go out when it comes back —
-     * nothing is lost and no request fails — while a monitor that paged on it
-     * would wake somebody for an optional profile. `ocmgr events list
-     * --status pending` and `/v1/ops` are where the backlog is a number.
-     */
-    const client = options.eventsClient?.() ?? null;
-    const outpost = client === null ? undefined : { outpost: await client.health() };
-    if (options.queueHealth === undefined) {
-      return c.json({ ...base, ...outpost, ...linkStats, queue: 'not in this process' });
+    return c.json(base);
+  };
+
+  // Deep checks have independent deadlines and start together, including the
+  // database probe. A slow optional delivery service never changes HTTP status:
+  // events wait in the ledger until it recovers. No local worker is also healthy;
+  // queue_failing is reported, while a stuck or unreadable queue still returns 503.
+  const deepSnapshot = async (c: Context<ApiEnv>) => {
+    const startedAt = Date.now();
+    const [database, outpost, queue] = await Promise.all([
+      healthCheck(() => options.db.keyResolution((tx) => tx.execute(sql`select 1`))),
+      healthCheck(async (signal) => {
+        const client = options.eventsClient?.() ?? null;
+        return client ? client.health(signal) : undefined;
+      }),
+      healthCheck(async () => options.queueHealth?.()),
+    ]);
+    const timedOutChecks = (['database', 'outpost', 'queue'] as const).filter((_, index) => {
+      const result = [database, outpost, queue][index];
+      return result?.status === 'rejected' && result.reason instanceof HealthCheckTimeout;
+    });
+    for (const [name, result] of [
+      ['database', database],
+      ['queue', queue],
+    ] as const) {
+      if (result.status === 'rejected')
+        options.requestLog?.(`healthz ${name} unreadable`, {
+          req_id: c.get('requestId'),
+          error:
+            result.reason instanceof HealthCheckTimeout
+              ? 'timed out'
+              : result.reason instanceof Error
+                ? result.reason.message
+                : String(result.reason),
+        });
     }
-    try {
-      const queue = await options.queueHealth();
-      return c.json(
-        { ...base, ...outpost, ...linkStats, queue: { ...queue } },
-        // `queue_failing` is in the body and on `/v1/ops`, and pages nobody.
-        queue.status === 'ok' || queue.status === 'queue_failing' ? 200 : 503,
-      );
-    } catch (err) {
-      // A queue we cannot ask about is a queue that is stuck as far as anybody
-      // watching is concerned.
-      options.requestLog?.('healthz queue unreadable', {
-        req_id: c.get('requestId'),
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return c.json({ ...base, status: 'queue_stuck', queue: 'unreadable' }, 503);
-    }
+    const queueFailed =
+      queue.status === 'rejected' ||
+      (queue.value !== undefined &&
+        queue.value.status !== 'ok' &&
+        queue.value.status !== 'queue_failing');
+    const failed = database.status === 'rejected' || queueFailed;
+    return c.json(
+      {
+        version: VERSION,
+        status:
+          database.status === 'rejected'
+            ? 'error'
+            : queue.status === 'rejected'
+              ? 'queue_stuck'
+              : 'ok',
+        database: database.status === 'fulfilled' ? 'ok' : 'unreachable',
+        latencyMs: Date.now() - startedAt,
+        ...(timedOutChecks.length ? { timedOutChecks } : {}),
+        ...(outpost.status === 'rejected'
+          ? {
+              outpost: {
+                ok: false,
+                detail: outpost.reason instanceof HealthCheckTimeout ? 'timed out' : 'unavailable',
+              },
+            }
+          : outpost.value
+            ? { outpost: outpost.value }
+            : {}),
+        ...(links.settings().enabled ? { links: links.snapshot() } : {}),
+        queue: queue.status === 'rejected' ? 'unreadable' : (queue.value ?? 'not in this process'),
+      },
+      failed ? 503 : 200,
+    );
   };
   let deepHealth: { expiresAt: number; response: Response } | undefined;
   let pendingHealth: Promise<Response> | undefined;
@@ -528,13 +574,19 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
         rateLimited: verdict,
       });
     // whoami contains request-specific client data and is never shared.
-    if (c.req.query('whoami') === '1') return healthSnapshot(c);
+    if (c.req.query('whoami') === '1') {
+      const response = await deepSnapshot(c);
+      return c.json(
+        { ...((await response.json()) as Record<string, unknown>), client: clientDiagnostics(c) },
+        response.status as 200 | 503,
+      );
+    }
     const reply = (snapshot: Response) => {
       const response = snapshot.clone();
       return c.newResponse(response.body, response);
     };
     if (deepHealth && performance.now() < deepHealth.expiresAt) return reply(deepHealth.response);
-    pendingHealth ??= healthSnapshot(c)
+    pendingHealth ??= deepSnapshot(c)
       .then((response) => {
         // Cache only the snapshot; middleware adds each caller's headers separately.
         const snapshot = new Response(response.body, {

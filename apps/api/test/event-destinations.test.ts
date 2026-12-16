@@ -109,6 +109,64 @@ describe.skipIf(databaseUrl() === null)('native destination REST', () => {
     await h?.close();
     await fake?.close();
   });
+  it('changes state without history and degrades GET/list while the attempt store stalls', async () => {
+    const fake = await fakeDeliveryServer();
+    const client = createOutpostClient({ url: fake.url, apiKey: 'test-key' });
+    const h = await apiHarness({ auth: true, eventsClient: () => client });
+    onTestFinished(async () => {
+      await h.close();
+      await fake.close();
+    });
+    const created = await h.request('/v1/destinations', {
+      method: 'POST',
+      token: h.adminToken,
+      body: JSON.stringify({
+        type: 'webhook',
+        topics: '*',
+        config: { url: 'https://example.com/slow-log' },
+      }),
+    });
+    const { destination } = (await created.json()) as { destination: { id: string } };
+    fake.stallReads((path) => path === '/attempts' || path === '/metrics/attempts');
+    try {
+      for (const action of ['disable', 'enable']) {
+        const before = fake.calls.length;
+        const response = await h.request(`/v1/destinations/${destination.id}/${action}`, {
+          method: 'POST',
+          token: h.adminToken,
+          body: JSON.stringify({ ...(action === 'enable' ? { held: 'skip' } : {}) }),
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          outpostDegraded: true,
+          recentFailures: null,
+        });
+        expect(
+          fake.calls
+            .slice(before)
+            .every(
+              (call) =>
+                !['/attempts', '/metrics/attempts', '/destination-types'].includes(call.path),
+            ),
+        ).toBe(true);
+      }
+      for (const path of [`/v1/destinations/${destination.id}`, '/v1/destinations']) {
+        const response = await h.request(path);
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as Record<string, unknown>;
+        const row = Array.isArray(body.destinations)
+          ? body.destinations.find((d: { id: string }) => d.id === destination.id)
+          : body;
+        expect(row).toMatchObject({
+          outpostDegraded: true,
+          recentFailures: null,
+          lastAttemptStatus: null,
+        });
+      }
+    } finally {
+      fake.stallReads();
+    }
+  });
   it('accepts header objects, rejects routine options on webhooks and traces compatibility attempts', async () => {
     const fake = await fakeDeliveryServer();
     const client = createOutpostClient({ url: fake.url, apiKey: 'test-key' });

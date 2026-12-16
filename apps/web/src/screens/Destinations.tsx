@@ -452,7 +452,7 @@ const destinationStatus = (d: DestinationDetail): RowStatus =>
     ? 'archived'
     : d.disabledAt !== null
       ? 'off'
-      : d.recentFailures > 0 || d.lastAttemptStatus === 'failed'
+      : (d.recentFailures ?? 0) > 0 || d.lastAttemptStatus === 'failed'
         ? 'failing'
         : 'active';
 
@@ -468,20 +468,22 @@ const destinationLast = (d: DestinationDetail): { text: string; tone: 'muted' | 
         }
       : destinationHealth(d);
 const destinationHealth = (d: DestinationDetail): { text: string; tone: 'muted' | 'danger' } =>
-  d.failureReason
-    ? { text: d.failureReason, tone: 'danger' }
-    : d.lastDeliveredAt
-      ? { text: `Last delivered ${ago(d.lastDeliveredAt)}`, tone: 'muted' }
-      : d.recentFailures > 0
-        ? {
-            text: `${d.recentFailures} recent failure${d.recentFailures === 1 ? '' : 's'}`,
-            tone: 'danger',
-          }
-        : d.lastAttemptStatus === 'failed'
-          ? { text: 'Last attempt failed', tone: 'danger' }
-          : d.lastAttemptStatus === 'success'
-            ? { text: 'Delivering', tone: 'muted' }
-            : { text: 'Awaiting events', tone: 'muted' };
+  d.outpostDegraded
+    ? { text: 'Delivery history is temporarily unavailable.', tone: 'muted' }
+    : d.failureReason
+      ? { text: d.failureReason, tone: 'danger' }
+      : d.lastDeliveredAt
+        ? { text: `Last delivered ${ago(d.lastDeliveredAt)}`, tone: 'muted' }
+        : (d.recentFailures ?? 0) > 0
+          ? {
+              text: `${d.recentFailures} recent failure${d.recentFailures === 1 ? '' : 's'}`,
+              tone: 'danger',
+            }
+          : d.lastAttemptStatus === 'failed'
+            ? { text: 'Last attempt failed', tone: 'danger' }
+            : d.lastAttemptStatus === 'success'
+              ? { text: 'Delivering', tone: 'muted' }
+              : { text: 'Awaiting events', tone: 'muted' };
 
 /**
  * Enable, disable, rotate and archive — the same four for the row's `···` and
@@ -829,7 +831,11 @@ function DestinationPage({
             {stats ? grouped(stats.counts.delivered) : '—'}
           </KeyFact>
           <KeyFact label={stats ? `Failed, ${stats.windowDays} days` : 'Recent failures'}>
-            {grouped(stats ? stats.counts.failed : d.recentFailures)}
+            {stats
+              ? grouped(stats.counts.failed)
+              : d.recentFailures === null
+                ? '—'
+                : grouped(d.recentFailures)}
           </KeyFact>
           <KeyFact label="Last delivered">
             {d.lastDeliveredAt ? ago(d.lastDeliveredAt) : 'Not yet'}

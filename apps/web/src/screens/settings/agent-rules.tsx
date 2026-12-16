@@ -178,7 +178,7 @@ function RoutineRule({
   // The rolling count in the expanded history includes recovered failures.
   const needsAttention =
     d.disabledAt === null &&
-    (!!d.failureReason || d.lastAttemptStatus === 'failed' || d.recentFailures > 0);
+    (!!d.failureReason || d.lastAttemptStatus === 'failed' || (d.recentFailures ?? 0) > 0);
   const filters = Object.entries(d.filters ?? {});
   return (
     <AgentRuleRow
