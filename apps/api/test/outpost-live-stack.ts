@@ -9,6 +9,9 @@ import type { TestDatabase } from '../../../packages/db/test/harness.js';
 
 export const OLD_OUTPOST =
   'hookdeck/outpost:v1.2.0@sha256:cd4e86c83f2fd507d394a59a86f1cce0cd50a4762976b2af782c480ff759aa6d';
+export const PREVIOUS_OUTPOST =
+  process.env.OCMGR_TEST_PREVIOUS_OUTPOST ??
+  'hookdeck/outpost:v1.10.0@sha256:dee47e0c67a2ce6eae08748722b7e8357e3fb508e12a88796e27bcf3e6030f9a';
 export const NEW_OUTPOST = 'ocmgr-outpost:cf-flypabvs';
 export const waitFor = async (check: () => Promise<boolean>, ms = 45_000) => {
   const deadline = Date.now() + ms;
@@ -104,6 +107,22 @@ export function liveStack() {
       '/retain.sh',
     ];
   };
+  const migration = (image: string, ...args: string[]) => {
+    saveEnv();
+    return docker([
+      'run',
+      '--rm',
+      '--network',
+      prefix,
+      '--add-host',
+      'host.docker.internal:host-gateway',
+      '--env-file',
+      envFile,
+      image,
+      'migrate',
+      ...args,
+    ]);
+  };
   let url = '';
   return {
     apiKey,
@@ -147,23 +166,8 @@ export function liveStack() {
         }
       }, 90_000);
     },
-    migrate(image: string) {
-      saveEnv();
-      docker([
-        'run',
-        '--rm',
-        '--network',
-        prefix,
-        '--add-host',
-        'host.docker.internal:host-gateway',
-        '--env-file',
-        envFile,
-        image,
-        'migrate',
-        'apply',
-        '--yes',
-      ]);
-    },
+    plan: (image: string) => migration(image, 'plan'),
+    migrate: (image: string) => migration(image, 'apply', '--yes'),
     async serve(policy = 'allow', recovery = '', image = NEW_OUTPOST, mounts: string[] = []) {
       env.OCMGR_EGRESS_PRIVATE = policy;
       env.SUPERVISOR_RESTART_WORKERS = recovery;

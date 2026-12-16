@@ -22,7 +22,7 @@
 set -u
 IMAGE=${1:?usage: smoke-image.sh <image>}
 LISTEN=${OCMGR_SMOKE_LISTEN:-127.0.0.1:3128}
-VERSION='outpost version 1.10.0'
+VERSION='outpost version 1.11.1'
 failed=0
 
 check() {

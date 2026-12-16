@@ -63,26 +63,26 @@ index 0000000..9eb098b
 +	}
 +}
 diff --git a/internal/destregistry/providers/destwebhook/destwebhook.go b/internal/destregistry/providers/destwebhook/destwebhook.go
-index 1435808..d460eb0 100644
+index 226187d..d207c4a 100644
 --- a/internal/destregistry/providers/destwebhook/destwebhook.go
 +++ b/internal/destregistry/providers/destwebhook/destwebhook.go
-@@ -613,6 +613,7 @@ func (d *WebhookDestination) CreatePublisher(ctx context.Context, destination *m
- 		compat:               d.compat,
+@@ -654,6 +654,7 @@ func (d *WebhookDestination) CreatePublisher(ctx context.Context, destination *m
  		compatSM:             compatSM,
  		customHeaders:        config.CustomHeaders,
+ 		credentialHeaders:    config.CredentialHeaders,
 +		datumMCP:             strings.HasPrefix(destination.TenantID, "mcp_") && destination.Metadata["mcp_subscription"] == "true",
  		maxResponseBodyBytes: d.maxResponseBodyBytes,
  	}, nil
  }
-@@ -898,6 +899,7 @@ type WebhookPublisher struct {
- 	compat               *compatSignature
+@@ -1089,6 +1090,7 @@ type WebhookPublisher struct {
  	compatSM             *SignatureManager
  	customHeaders        map[string]string
+ 	credentialHeaders    map[string]string
 +	datumMCP             bool
  	maxResponseBodyBytes int
  }
  
-@@ -918,6 +920,17 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event *models.Event) (*d
+@@ -1109,6 +1111,17 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event *models.Event) (*d
  	}
  
  	result := ExecuteHTTPRequest(ctx, p.httpClient, httpReq, "webhook", p.maxResponseBodyBytes)

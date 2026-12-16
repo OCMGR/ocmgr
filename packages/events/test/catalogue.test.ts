@@ -263,7 +263,7 @@ describe('deploy/docker-compose.yml', () => {
       new URL('../../../deploy/events/Dockerfile.outpost', import.meta.url),
       'utf8',
     );
-    expect(guarded).toMatch(/^FROM hookdeck\/outpost:v1\.10\.0@sha256:[0-9a-f]{64}$/m);
+    expect(guarded).toMatch(/^FROM hookdeck\/outpost:v1\.11\.1@sha256:[0-9a-f]{64}$/m);
     // Every base image is pinned by digest; a stage built FROM an earlier
     // stage of this file names it instead.
     const stages = new Set<string>();
@@ -272,8 +272,8 @@ describe('deploy/docker-compose.yml', () => {
       if (!stages.has(base)) expect(base, line).toMatch(/@sha256:[0-9a-f]{64}$/);
       if (stage) stages.add(stage);
     }
-    // v1.10.0's commit, by full id: a tag can move, a commit id cannot.
-    expect(guarded).toMatch(/^ENV OUTPOST_COMMIT=86826f18fadafde6f9aba15b4935361f727e1a7c$/m);
+    // v1.11.1's commit, by full id: a tag can move, a commit id cannot.
+    expect(guarded).toMatch(/^ENV OUTPOST_COMMIT=028327db959be25a8391e93ee781f8013dd22c19$/m);
     expect(guarded).not.toMatch(/^ARG OUTPOST_COMMIT\b/m);
     expect(guarded).toContain('git apply --verbose /patches/*.patch');
     expect(guarded).toContain(

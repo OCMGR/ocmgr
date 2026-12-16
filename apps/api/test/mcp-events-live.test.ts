@@ -1,4 +1,5 @@
 /** Opt in: OCMGR_MCP_EVENTS_LIVE=1. The bundled Outpost image and a disposable TLS receiver.
+ * Add OCMGR_OUTPOST_UPGRADE_LIVE=1 to migrate populated v1.10.0 before delivery.
  * Only the test receiver bypasses public DNS validation; production always denies private IPs.
  */
 import { execFileSync } from 'node:child_process';
@@ -23,7 +24,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Webhook } from '../../../packages/events/node_modules/standardwebhooks/dist/index.js';
 import { mcpLiveEventId } from '../../../packages/events/src/mcp-tenant.js';
 import { type ApiHarness, apiHarness } from './harness.js';
-import { liveStack, NEW_OUTPOST, waitFor } from './outpost-live-stack.js';
+import { liveStack, NEW_OUTPOST, PREVIOUS_OUTPOST, waitFor } from './outpost-live-stack.js';
 
 const receiver = vi.hoisted(() => ({ url: '', ca: Buffer.alloc(0) }));
 vi.mock('@ocmgr/egress', async (original) => {
@@ -100,6 +101,35 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
         error?: { code: number };
       }>;
     };
+    const upgrade = process.env.OCMGR_OUTPOST_UPGRADE_LIVE === '1';
+    const migrationTenants = ['legacy:one', 'legacy:two'];
+    const migrated = new Map<string, Awaited<ReturnType<EventsClient['createDestination']>>>();
+    const subscribePair = async () => {
+      const admin = await client.createDestination(h.workspaceId, {
+        type: 'webhook',
+        topics: '*',
+        config: { url: receiver.url.replace('/agent', '/admin') },
+      });
+      const earlierPortal = await client.portalUrl(h.workspaceId);
+      const subscribed = await rpc('events/subscribe', {
+        name: 'member.created',
+        arguments: { source: 'generic' },
+        delivery: { mode: 'webhook', url: receiver.url, secret },
+      });
+      expect(subscribed.error).toBeUndefined();
+      expect(subscribed.result?.id).toMatch(/^sub_/);
+      expect(verified).toBe(1);
+      return { admin, earlierPortal, subscribed };
+    };
+    let existing: Awaited<ReturnType<typeof subscribePair>> | undefined;
+    const start = async (image: string) => {
+      stack.migrate(image);
+      await stack.serve('allow', '', image, ['-v', `${join(dir, 'cert.pem')}:/receiver-ca.pem:ro`]);
+      client = createOutpostClient({ url: stack.url, apiKey: stack.apiKey });
+      // Only this disposable test admits a TLS loopback receiver. Production's
+      // deny-mode subscribe gate is exercised by mcp-review.test.ts.
+      client.assertMcpDelivery = async () => {};
+    };
     beforeAll(async () => {
       configureEgress('allow');
       dir = mkdtempSync(join(tmpdir(), 'ocmgr-mcp-receiver-'));
@@ -159,15 +189,27 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
       stack.env.MAX_DESTINATIONS_PER_TENANT = '2';
       stack.env.LOG_BATCH_THRESHOLD_SECONDS = '1';
       stack.env.RETRY_INTERVAL_SECONDS = '5';
-      stack.migrate(NEW_OUTPOST);
-      await stack.serve('allow', '', NEW_OUTPOST, [
-        '-v',
-        `${join(dir, 'cert.pem')}:/receiver-ca.pem:ro`,
-      ]);
-      client = createOutpostClient({ url: stack.url, apiKey: stack.apiKey });
-      // Only this disposable test admits a TLS loopback receiver. Production's
-      // deny-mode subscribe gate is exercised by mcp-review.test.ts.
-      client.assertMcpDelivery = async () => {};
+      if (upgrade) {
+        await start(PREVIOUS_OUTPOST);
+        existing = await subscribePair();
+        // A normal Datum workspace and MCP principal should require no key moves.
+        expect(stack.plan(NEW_OUTPOST)).toMatch(/keys_to_move:\s*0\b/);
+        for (const tenant of migrationTenants) {
+          const created = await client.createDestination(tenant, {
+            type: 'webhook',
+            topics: ['member.updated'],
+            config: {
+              url: receiver.url.replace('/agent', '/migration'),
+              custom_headers: JSON.stringify({ 'X-Old': 'remove', 'X-Tenant': tenant }),
+            },
+          });
+          migrated.set(tenant, created);
+        }
+        stack.stopServer();
+        expect(stack.plan(NEW_OUTPOST)).toMatch(/keys_to_move:\s*[1-9]\d*/);
+      }
+      await start(NEW_OUTPOST);
+      if (upgrade) expect(stack.plan(NEW_OUTPOST)).toContain('All migrations are up to date');
     }, 180_000);
     afterAll(async () => {
       stack?.close();
@@ -176,23 +218,65 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
       if (dir) rmSync(dir, { recursive: true, force: true });
       configureEgress('allow');
     });
+    it.runIf(upgrade)(
+      'moves Redis keys, scopes duplicate IDs by tenant and replaces webhook headers',
+      async () => {
+        const event = {
+          id: randomUUID(),
+          topic: 'member.updated',
+          data: {},
+          occurredAt: new Date(),
+          createdAt: new Date().toISOString(),
+        };
+        for (const [workspaceId, { destination }] of migrated) {
+          await client.updateDestination(workspaceId, destination.id, {
+            config: { custom_headers: JSON.stringify({ 'x-tenant': workspaceId }) },
+          });
+          expect((await client.publish({ ...event, workspaceId }))?.duplicate).toBe(false);
+          expect((await client.publish({ ...event, workspaceId }))?.duplicate).toBe(true);
+        }
+        const deliveries = () => received.filter((r) => r.path === '/migration');
+        await waitFor(async () => deliveries().length >= migrationTenants.length);
+        expect(
+          deliveries()
+            .map((r) => r.headers['x-tenant'])
+            .sort(),
+        ).toEqual(migrationTenants);
+        for (const r of deliveries()) {
+          expect(r.headers['x-old']).toBeUndefined();
+          const tenant = r.headers['x-tenant'] ?? '';
+          new Webhook(migrated.get(tenant)?.signingSecret ?? '').verify(r.body, r.headers);
+        }
+
+        // Clearing the migrated map must remove the headers from signed deliveries.
+        for (const [workspaceId, { destination, signingSecret }] of migrated) {
+          await client.updateDestination(workspaceId, destination.id, {
+            config: { custom_headers: '' },
+          });
+          const id = randomUUID();
+          await client.publish({ ...event, workspaceId, id });
+          const cleared = () => deliveries().find((r) => r.headers['webhook-id'] === id);
+          await waitFor(async () => Boolean(cleared()));
+          const delivery = cleared();
+          if (!delivery) throw new Error('Missing delivery after clearing headers');
+          new Webhook(signingSecret ?? '').verify(delivery.body, delivery.headers);
+          expect(delivery.headers['x-old']).toBeUndefined();
+          expect(delivery.headers['x-tenant']).toBeUndefined();
+        }
+      },
+      120_000,
+    );
     it('verifies, filters and signs the MCP envelope while preserving native wildcard payloads', async () => {
-      const admin = await client.createDestination(h.workspaceId, {
-        type: 'webhook',
-        topics: '*',
-        config: { url: receiver.url.replace('/agent', '/admin') },
-      });
-      const earlierPortal = await client.portalUrl(h.workspaceId);
-      const subscribed = await rpc('events/subscribe', {
-        name: 'member.created',
-        arguments: { source: 'generic' },
-        delivery: { mode: 'webhook', url: receiver.url, secret },
-      });
-      expect(subscribed.error).toBeUndefined();
-      expect(subscribed.result?.id).toMatch(/^sub_/);
-      expect(verified).toBe(1);
+      const { admin, earlierPortal, subscribed } = existing ?? (await subscribePair());
       await expect(client.portalUrl(h.workspaceId)).resolves.toEqual(expect.any(String));
       const token = new URL(earlierPortal).searchParams.get('token');
+      // A workspace token minted before the upgrade must still reach its own destination.
+      const ownDestination = await fetch(
+        `${stack.url}/api/v1/tenants/${h.workspaceId}/destinations/${admin.destination.id}`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      expect(ownDestination.status).toBe(200);
+      await ownDestination.arrayBuffer();
       const { schema: tables } = await import('@ocmgr/db');
       const [stored] = await h.t.db.tenant(h.workspaceId, (tx) =>
         tx.select().from(tables.mcpSubscriptions),
