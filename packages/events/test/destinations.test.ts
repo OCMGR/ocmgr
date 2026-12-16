@@ -293,7 +293,7 @@ describe('native destinations through HTTP', () => {
     ).rejects.toBe(refused);
     expect(fake.calls.slice(before).every((call) => call.method === 'GET')).toBe(true);
   });
-  it('preserves attempt-history errors on destination list and detail reads', async () => {
+  it('degrades attempt-history errors on destination list and detail reads', async () => {
     const { destination } = await client.createDestination('w1', input);
     fake.attempts.unshift({
       id: 'failed',
@@ -313,8 +313,15 @@ describe('native destinations through HTTP', () => {
       () => client.destinations('w1'),
       () => client.destination('w1', destination.id),
       () => destinationsWithStats(client, 'w1'),
-    ])
-      await expect(read()).rejects.toMatchObject({ statusCode: 503 });
+    ]) {
+      const result = await read();
+      for (const row of Array.isArray(result) ? result : [result])
+        expect(row).toMatchObject({
+          recentFailures: null,
+          lastAttemptStatus: null,
+          deliveryDegraded: true,
+        });
+    }
   });
 
   it('redacts schema-sensitive config in reads and production worker log fields', async () => {

@@ -26491,10 +26491,10 @@
                 "first_seen",
                 "impact"
               ],
-              "description": "last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity; name: alphabetical; first_seen: newest earliest-account timestamp first."
+              "description": "last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity (unfiltered order refreshes hourly; displayed counts and histograms are live); name: alphabetical; first_seen: newest earliest-account timestamp first."
             },
             "required": false,
-            "description": "last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity; name: alphabetical; first_seen: newest earliest-account timestamp first.",
+            "description": "last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity (unfiltered order refreshes hourly; displayed counts and histograms are live); name: alphabetical; first_seen: newest earliest-account timestamp first.",
             "name": "sort",
             "in": "query"
           },
@@ -60581,6 +60581,10 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "deliveryDegraded": {
+                      "type": "boolean",
+                      "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
+                    },
                     "held": {
                       "type": [
                         "object",
@@ -60714,8 +60718,11 @@
                       "description": "Safe reason and recovery advice."
                     },
                     "recentFailures": {
-                      "type": "integer",
-                      "description": "Consecutive failed attempts in the most recent page of up to twenty attempts."
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change."
                     },
                     "lastAttemptStatus": {
                       "type": [
@@ -60727,7 +60734,7 @@
                         "failed",
                         null
                       ],
-                      "description": "Most recent attempt status, or null when no attempt exists."
+                      "description": "Most recent attempt status, or null when no attempt exists or history is unavailable or omitted."
                     }
                   },
                   "required": [
@@ -60920,6 +60927,10 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "deliveryDegraded": {
+                      "type": "boolean",
+                      "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
+                    },
                     "held": {
                       "type": [
                         "object",
@@ -61053,8 +61064,11 @@
                       "description": "Safe reason and recovery advice."
                     },
                     "recentFailures": {
-                      "type": "integer",
-                      "description": "Consecutive failed attempts in the most recent page of up to twenty attempts."
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change."
                     },
                     "lastAttemptStatus": {
                       "type": [
@@ -61066,7 +61080,7 @@
                         "failed",
                         null
                       ],
-                      "description": "Most recent attempt status, or null when no attempt exists."
+                      "description": "Most recent attempt status, or null when no attempt exists or history is unavailable or omitted."
                     }
                   },
                   "required": [
@@ -61377,6 +61391,10 @@
                     "destination": {
                       "type": "object",
                       "properties": {
+                        "deliveryDegraded": {
+                          "type": "boolean",
+                          "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
+                        },
                         "held": {
                           "type": [
                             "object",
@@ -61510,8 +61528,11 @@
                           "description": "Safe reason and recovery advice."
                         },
                         "recentFailures": {
-                          "type": "integer",
-                          "description": "Consecutive failed attempts in the most recent page of up to twenty attempts."
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "description": "Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change."
                         },
                         "lastAttemptStatus": {
                           "type": [
@@ -61523,7 +61544,7 @@
                             "failed",
                             null
                           ],
-                          "description": "Most recent attempt status, or null when no attempt exists."
+                          "description": "Most recent attempt status, or null when no attempt exists or history is unavailable or omitted."
                         }
                       },
                       "required": [
@@ -61652,6 +61673,10 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "deliveryDegraded": {
+                            "type": "boolean",
+                            "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
+                          },
                           "held": {
                             "type": [
                               "object",
@@ -61785,8 +61810,11 @@
                             "description": "Safe reason and recovery advice."
                           },
                           "recentFailures": {
-                            "type": "integer",
-                            "description": "Consecutive failed attempts in the most recent page of up to twenty attempts."
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "description": "Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change."
                           },
                           "lastAttemptStatus": {
                             "type": [
@@ -61798,7 +61826,7 @@
                               "failed",
                               null
                             ],
-                            "description": "Most recent attempt status, or null when no attempt exists."
+                            "description": "Most recent attempt status, or null when no attempt exists or history is unavailable or omitted."
                           },
                           "deliveryStats": {
                             "type": [
@@ -62029,6 +62057,10 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "deliveryDegraded": {
+                      "type": "boolean",
+                      "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
+                    },
                     "held": {
                       "type": [
                         "object",
@@ -62162,8 +62194,11 @@
                       "description": "Safe reason and recovery advice."
                     },
                     "recentFailures": {
-                      "type": "integer",
-                      "description": "Consecutive failed attempts in the most recent page of up to twenty attempts."
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change."
                     },
                     "lastAttemptStatus": {
                       "type": [
@@ -62175,7 +62210,7 @@
                         "failed",
                         null
                       ],
-                      "description": "Most recent attempt status, or null when no attempt exists."
+                      "description": "Most recent attempt status, or null when no attempt exists or history is unavailable or omitted."
                     }
                   },
                   "required": [
@@ -62296,6 +62331,10 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "deliveryDegraded": {
+                      "type": "boolean",
+                      "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
+                    },
                     "held": {
                       "type": [
                         "object",
@@ -62429,8 +62468,11 @@
                       "description": "Safe reason and recovery advice."
                     },
                     "recentFailures": {
-                      "type": "integer",
-                      "description": "Consecutive failed attempts in the most recent page of up to twenty attempts."
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change."
                     },
                     "lastAttemptStatus": {
                       "type": [
@@ -62442,7 +62484,7 @@
                         "failed",
                         null
                       ],
-                      "description": "Most recent attempt status, or null when no attempt exists."
+                      "description": "Most recent attempt status, or null when no attempt exists or history is unavailable or omitted."
                     }
                   },
                   "required": [

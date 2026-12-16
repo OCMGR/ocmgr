@@ -22,6 +22,7 @@ import {
   setAgentPrivacyMode,
   valueNorm,
 } from '@ocmgr/engine';
+import type { DestinationView, EventsClient } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -775,6 +776,41 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
     ['masked', MASKED_CANARIES],
   ] as const)('%s: no canary reaches an agent from any tool', async (mode, canaries) => {
     const { ws, ids } = await fixture(mode);
+    // Operational degradation survives projection without adding personal values.
+    const degraded: DestinationView = {
+      id: 'degraded',
+      type: 'webhook',
+      topics: ['member.created'],
+      config: {},
+      target: null,
+      createdAt: null,
+      disabledAt: null,
+      recentFailures: null,
+      lastAttemptStatus: null,
+      deliveryDegraded: true,
+    };
+    const eventsClient = () =>
+      ({
+        destination: async () => degraded,
+        destinations: async () => [degraded],
+        attemptMetrics: async () => {
+          throw new Error('unavailable');
+        },
+        lastDeliveredAt: async () => {
+          throw new Error('unavailable');
+        },
+      }) as unknown as EventsClient;
+    for (const name of ['get_destination', 'list_destinations'] as const) {
+      const tool = TOOLS_BY_NAME.get(name);
+      if (!tool) throw new Error(name);
+      const result = await invokeTool(
+        tool,
+        { ...context(ws, true), eventsClient },
+        tool.input.parse(name === 'get_destination' ? { id: degraded.id } : {}),
+      );
+      expect(JSON.stringify(result)).toContain('"deliveryDegraded":true');
+      for (const canary of canaries) expect(JSON.stringify(result)).not.toContain(canary);
+    }
     expect(JSON.stringify(await call(ws, 'list_routing_deliveries', {}, false))).toContain(NAME);
     // The fixture really holds the canaries for a non-agent caller.
     const plain = JSON.stringify(
