@@ -34,14 +34,6 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
   No database migration or new credential is required. The existing `accessKeyId` and `secretAccessKey` stay in the vault. No retention changes. Versioned buckets still need their own noncurrent version expiration policy.
 
-- **Keep shared GitHub App keys and Discord bot tokens off hosted cells** ([#46](https://github.com/OCMGR/ocmgr/pull/46))
-
-  Hosted operators using shared GitHub or Discord apps must upgrade the control service and apply its broker migration before upgrading cells.
-
-  1. Configure the shared GitHub App private key, Discord bot token and the apps’ OAuth client secrets on control. Verify existing installation and guild ownership or arrange for owners to reconnect.
-  2. Set `OCMGR_OAUTH_RELAY_URL` to the HTTPS relay origin and configure `OCMGR_CELL_SLUG` and the per-cell `OCMGR_POLAR_FORWARD_SECRET` on web and core workers.
-  3. Remove `OCMGR_GITHUB_APP_PRIVATE_KEY` and `OCMGR_DISCORD_APP_BOT_TOKEN` from cells and rotate them on control. Run `ocmgr doctor --json` before restarting. Hosted web and worker processes refuse to start with either key present, even if the relay is incomplete.
-
 ### Added
 
 - **Breaking:** Enable S3 exports with private egress blocked and restore connector startup on Node 24 ([#47](https://github.com/OCMGR/ocmgr/pull/47))
@@ -63,7 +55,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 ### Security
 
-- **Breaking:** Keep shared GitHub App keys and Discord bot tokens off hosted cells ([#46](https://github.com/OCMGR/ocmgr/pull/46))
+- Keep shared GitHub App keys and Discord bot tokens off hosted cells ([#46](https://github.com/OCMGR/ocmgr/pull/46))
 
 ## [0.2.0] - 2026-12-15
 
