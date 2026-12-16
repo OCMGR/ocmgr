@@ -15,7 +15,11 @@ export * from './admin-schemas.js';
 export * from './agent-privacy.js';
 export * from './context.js';
 export * from './db-statements.js';
-export { hostedProtocolRequest, hostedProtocolResponse } from './events-protocol.js';
+export {
+  hostedHeaderError,
+  hostedProtocolRequest,
+  hostedProtocolResponse,
+} from './events-protocol.js';
 export * from './explore/allowlist.js';
 export { ExploreEnvironment } from './explore/config.js';
 export { ExploreInput, ExploreOutput } from './explore/protocol.js';

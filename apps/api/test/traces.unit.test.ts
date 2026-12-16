@@ -162,3 +162,27 @@ it('marks only server-side failures as errors; 4xx and client refusals sample at
     await spans.shutdown();
   }
 });
+
+it('classifies the client of a July server/discover from its per-request metadata', () => {
+  const discover = (clientInfo: unknown) =>
+    mcpRequestLogFields(
+      {
+        method: 'server/discover',
+        params: { _meta: { 'io.modelcontextprotocol/clientInfo': clientInfo } },
+      },
+      new Request('https://local/mcp', { headers: { 'mcp-protocol-version': '2026-07-28' } }),
+    );
+  expect(discover({ name: 'Claude', version: '1' })).toMatchObject({
+    method: 'server/discover',
+    protocol_version: '2026-07-28',
+    client_name: 'Claude',
+  });
+  // Unrecognised names are classified, never echoed.
+  expect(discover({ name: 'private-value' }).client_name).toBe('other');
+  expect(
+    mcpRequestLogFields(
+      { method: 'initialize', params: { clientInfo: { name: 'ChatGPT' } } },
+      new Request('https://local/mcp'),
+    ).client_name,
+  ).toBe('ChatGPT');
+});
