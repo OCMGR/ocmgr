@@ -16,6 +16,7 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: [
+            'test/job-attempt-unit.test.ts',
             'test/unnest-unit.test.ts',
             'test/intake-deadline-unit.test.ts',
             'test/pool-failover-unit.test.ts',
@@ -37,6 +38,7 @@ export default defineConfig({
           name: 'integration',
           include: ['test/**/*.test.ts'],
           exclude: [
+            'test/job-attempt-unit.test.ts',
             'test/unnest-unit.test.ts',
             'test/intake-deadline-unit.test.ts',
             'test/pool-failover-unit.test.ts',

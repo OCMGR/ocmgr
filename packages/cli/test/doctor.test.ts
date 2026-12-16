@@ -72,6 +72,29 @@ describe('the environment schema', () => {
     }
   });
 
+  it('rejects shared keys in cells even without a working relay', () => {
+    for (const key of ['OCMGR_GITHUB_APP_PRIVATE_KEY', 'OCMGR_DISCORD_APP_BOT_TOKEN']) {
+      const self = { DATABASE_URL: BASE, [key]: 'secret-value' };
+      expect(checkEnv(self).ok).toBe(true);
+      const report = checkEnv({ ...self, OCMGR_HOSTED: '1' });
+      expect(report.issues.map((issue) => issue.key)).toContain(key);
+      expect(JSON.stringify(report)).not.toContain('secret-value');
+    }
+  });
+
+  it('requires a signed HTTPS broker for shared apps on cells', () => {
+    const cell = {
+      DATABASE_URL: BASE,
+      OCMGR_GITHUB_APP_ID: '42',
+      OCMGR_CELL_SLUG: 'one',
+      OCMGR_OAUTH_RELAY_URL: 'https://login.ocmgr.com',
+      OCMGR_POLAR_FORWARD_SECRET: 'a'.repeat(64),
+    };
+    expect(checkEnv(cell).ok).toBe(true);
+    expect(checkEnv({ ...cell, OCMGR_POLAR_FORWARD_SECRET: '' }).ok).toBe(false);
+    expect(checkEnv({ ...cell, OCMGR_OAUTH_RELAY_URL: 'http://localhost:3000' }).ok).toBe(false);
+  });
+
   it('requires both vendor relay settings and validates their values', () => {
     const relay = { OCMGR_OAUTH_RELAY_URL: 'https://login.ocmgr.com', OCMGR_CELL_SLUG: 'acme' };
     expect(checkEnv({ DATABASE_URL: BASE }).ok).toBe(true);

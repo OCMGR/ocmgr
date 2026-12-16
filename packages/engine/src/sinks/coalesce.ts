@@ -61,6 +61,8 @@ export async function coalesceSinkUpserts(
       row.attempts !== 0 ||
       row.leasedUntil !== null ||
       (row.nextAttemptAt !== null && row.nextAttemptAt > now) ||
+      // A conditional refresh may be skipped. It cannot replace an ordinary profile write.
+      row.activityRefresh !== head.activityRefresh ||
       row.usageBackfill !== head.usageBackfill ||
       evidence.has(row.id)
     )

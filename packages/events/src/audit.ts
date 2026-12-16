@@ -45,7 +45,7 @@ export function auditedEventsClient(
     },
     async setDestinationEnabled(ws, id, enabled) {
       if (!enabled) {
-        const current = await client.destination(ws, id);
+        const current = await client.destination(ws, id, { stateOnly: true });
         if (current.archivedAt) return current;
       }
       const result = await client.setDestinationEnabled(ws, id, enabled);

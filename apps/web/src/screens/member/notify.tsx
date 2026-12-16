@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useConnections, useCreateRoutingRule } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
+import { isMessagingConnection, messagingLabel, provider } from '../../lib/messaging.js';
 import { uiErrorMessage } from '../../lib/ui-error-text.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
@@ -20,9 +21,7 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
   const [chosen, setChosen] = useState('');
   const [followed, setFollowed] = useState(false);
   const email = session.data?.user?.email;
-  const slack = (connections.data?.connections ?? []).filter(
-    (c) => c.kind === 'slack' && c.connector !== 'slack-export',
-  );
+  const slack = (connections.data?.connections ?? []).filter(isMessagingConnection);
   const connection = slack.find((c) => c.id === chosen) ?? slack[0];
   const owner = activeWorkspace(session.data)?.role === 'owner';
   // The rule name is opaque identity metadata, never the community member's name.
@@ -31,18 +30,18 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
   const why = !owner
     ? 'Ask an owner to turn this on.'
     : connections.isError
-      ? "Couldn't check Slack connections."
+      ? "Couldn't check messaging connections."
       : connections.isPending
-        ? 'Checking Slack connections.'
+        ? 'Checking messaging connections.'
         : !connection
-          ? 'Connect Slack to be notified.'
+          ? 'Connect Slack or Teams to be notified.'
           : !email
             ? 'Sign in with an address on your team to be notified.'
             : undefined;
   return (
     <>
       <Tooltip
-        content={why ?? 'DMs you in Slack when this person does something, on any source.'}
+        content={why ?? 'DMs you in Slack or Teams when this person does something, on any source.'}
         docsHref={docsUrl('routing/notify-me', 'follow-one-person')}
         disabledReason={why !== undefined}
       >
@@ -62,7 +61,7 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
           width="max-w-[480px]"
         >
           <label className="flex flex-col gap-2 text-base">
-            Slack connection
+            {messagingLabel(slack)} connection
             <select
               className="rounded-control border border-input-rule bg-ground p-2"
               value={connection.id}
@@ -71,7 +70,7 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
             >
               {slack.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {provider(c)} · {c.name}
                 </option>
               ))}
             </select>

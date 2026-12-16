@@ -1,7 +1,7 @@
 import { createHmac, generateKeyPairSync } from 'node:crypto';
 import type { ConnectorContext } from '@ocmgr/core';
 import { describe, expect, it, vi } from 'vitest';
-import { createGitHubAppAuth, GitHubAppError } from '../src/app.js';
+import { brokerGitHub, createGitHubAppAuth, GitHubAppError } from '../src/app.js';
 import type { GitHubConfig } from '../src/config.js';
 import {
   exchangeGitHubUserCode,
@@ -40,6 +40,9 @@ describe('the instance GitHub App', () => {
     for (const name of Object.keys(env))
       expect(githubInstanceApp({ ...env, [name]: '' }), name).toBeUndefined();
     expect(githubInstanceApp({ ...env, OCMGR_AUTH_SECRET: 'short' })).toBeUndefined();
+    expect(
+      githubInstanceApp({ ...env, OCMGR_POLAR_FORWARD_SECRET: 'a'.repeat(64) }),
+    ).toBeUndefined();
     expect(githubInstanceApp({ ...env, OCMGR_GITHUB_APP_ID: 'app' })).toBeUndefined();
     expect(githubInstanceApp({ ...env, OCMGR_GITHUB_APP_SLUG: 'a/b' })).toBeUndefined();
   });
@@ -97,6 +100,7 @@ describe('the instance GitHub App', () => {
     for (const [creds, id, installation, e] of [
       [stored, connection, 12, env],
       [stored, 'another-connection', 11, env],
+      [{ ...stored, instance_grant: 'é'.repeat(43) }, connection, 11, env],
       [stored, connection, undefined, env],
       [{ ...stored, instance_grant: '' }, connection, 11, env],
       [{ ...stored, instance_grant: 'x'.repeat(43) }, connection, 11, env],
@@ -197,4 +201,100 @@ describe('the instance GitHub App', () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+it('requires explicit confirmation from control before granting GitHub access', async () => {
+  vi.stubEnv('OCMGR_OAUTH_RELAY_URL', 'https://login.ocmgr.com');
+  vi.stubEnv('OCMGR_CELL_SLUG', 'one');
+  vi.stubEnv('OCMGR_POLAR_FORWARD_SECRET', 'a'.repeat(64));
+  try {
+    const request = {
+      op: 'github.connect',
+      appId: '4242',
+      installationId: 11,
+      org: 'example',
+      code: 'test',
+    };
+    for (const body of [{ ok: false }, {}, { error: 'unavailable' }]) {
+      await expect(brokerGitHub(request, async () => json(body))).rejects.toThrow(GitHubAppError);
+    }
+    await expect(brokerGitHub(request, async () => json({}, 502))).rejects.toThrow(
+      /try again later/i,
+    );
+    await expect(brokerGitHub(request, async () => json({}, 403))).rejects.toThrow(/refused/i);
+    await expect(brokerGitHub(request, async () => json({ ok: true }))).resolves.toEqual({
+      ok: true,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('keeps the cell grant check on brokered verification and issuance, including cache hits', async () => {
+  const cell = {
+    ...env,
+    OCMGR_GITHUB_APP_PRIVATE_KEY: '',
+    OCMGR_GITHUB_APP_CLIENT_SECRET: '',
+    OCMGR_OAUTH_RELAY_URL: 'https://login.ocmgr.com',
+    OCMGR_CELL_SLUG: 'one',
+    OCMGR_POLAR_FORWARD_SECRET: 'a'.repeat(64),
+  };
+  expect(githubInstanceApp({ ...cell, OCMGR_GITHUB_APP_PRIVATE_KEY: pem })).toBeUndefined();
+  expect(githubInstanceApp({ ...cell, OCMGR_POLAR_FORWARD_SECRET: '' })).toBeUndefined();
+  const app = githubInstanceApp(cell);
+  if (!app) throw new Error('unconfigured');
+  for (const [key, value] of Object.entries(cell)) vi.stubEnv(key, value);
+  try {
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      expect(String(url)).toBe('https://login.ocmgr.com/internal/app-broker');
+      expect(init?.redirect).toBe('error');
+      const { cell: slug, request } = JSON.parse(String(init?.body));
+      expect(slug).toBe('one');
+      expect(request).toMatchObject({ appId: '4242', org: 'example', installationId: 11 });
+      const headers = new Headers(init?.headers);
+      expect(headers.has('authorization')).toBe(false);
+      const id = headers.get('webhook-id');
+      const signature = headers.get('x-ocmgr-forward-signature');
+      const stamp = signature?.split(',')[0]?.slice(2);
+      const digest = createHmac('sha256', cell.OCMGR_POLAR_FORWARD_SECRET)
+        .update(`${stamp}.${id}.${init?.body}`)
+        .digest('hex');
+      expect(signature).toBe(`t=${stamp},v1=${digest}`);
+      if (request.op === 'github.verify')
+        return json({ id: 11, account: { login: 'Example' }, permissions: {} });
+      if (request.op === 'github.token')
+        return json({
+          token: 'short-lived',
+          expires_at: new Date(Date.now() + 3600000).toISOString(),
+        });
+      return json({}, 403);
+    });
+    const auth = createGitHubAppAuth({ fetch: fetcher });
+    const ctx = {
+      connectionId: connection,
+      config: { org: 'example', installation_id: 11 },
+      credentials: {
+        app_owner: 'instance',
+        instance_grant: githubInstanceGrant(app, connection, 11),
+        pem: 'planted',
+        token: 'planted',
+      },
+    } as unknown as ConnectorContext<GitHubConfig>;
+    expect((await auth.verify(ctx)).details).toMatchObject({
+      installationId: 11,
+      webhookDelivery: 'unknown',
+    });
+    expect(await auth.token(ctx)).toBe('short-lived');
+    expect(await auth.token(ctx)).toBe('short-lived');
+    // Changing to customer credentials must not reuse a shared installation token.
+    for (const credentials of [{ app_id: app.appId }, { app_id: app.appId, pem: 'undefined' }]) {
+      await expect(auth.token({ ...ctx, credentials })).rejects.toThrow(GitHubAppError);
+    }
+    await expect(
+      auth.token({ ...ctx, credentials: { ...ctx.credentials, instance_grant: 'bad' } }),
+    ).rejects.toThrow(/Reconnect/);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

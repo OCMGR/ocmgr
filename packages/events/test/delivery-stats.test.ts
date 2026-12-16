@@ -85,9 +85,9 @@ describe('destination delivery statistics', () => {
     const fake = client();
     fake.attemptMetrics.mockRejectedValue(new Error('unavailable'));
     expect(await destinationsWithStats(fake as unknown as EventsClient, 'w', 1, now)).toEqual([
-      { id: 'd1', deliveryStats: null },
-      { id: 'd2', deliveryStats: null },
-      { id: 'unused', deliveryStats: null },
+      { id: 'd1', deliveryStats: null, deliveryDegraded: true },
+      { id: 'd2', deliveryStats: null, deliveryDegraded: true },
+      { id: 'unused', deliveryStats: null, deliveryDegraded: true },
     ]);
   });
   it.each([

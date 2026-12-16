@@ -1,7 +1,8 @@
 import type { Connector, ConnectorContext, ConnectorSetup } from '@ocmgr/core';
-import { ApiClient, ApiError, type ClientOptions } from './client.js';
+import { verificationFailure, verificationGuidance } from '@ocmgr/core';
+import { ApiError, type ClientOptions } from './client.js';
 import { DiscordConfig, DiscordCursor, DiscordPollState } from './config.js';
-import { DiscordInstanceAppError, discordBotCredentials } from './instance-app.js';
+import { DiscordInstanceAppError, discordClient } from './instance-app.js';
 import { activity, fragments } from './parse.js';
 import { messageThreads } from './thread-ref.js';
 
@@ -161,24 +162,12 @@ export function createDiscordConnector(
       throw new DiscordInstanceAppError(
         'Complete Discord authorization with Connect before reading this server.',
       );
-    if (
-      ctx.credentials.app_owner === 'instance' &&
-      ctx.config.baseUrl !== 'https://discord.com/api/v10'
-    )
-      throw new DiscordInstanceAppError('The instance bot uses the Discord API only.');
-    const credentials = discordBotCredentials(
+    return discordClient(
       ctx.credentials,
       ctx.connectionId,
       ctx.config.guildId,
-    );
-    if (!credentials.token)
-      throw new Error('DISCORD_BOT_TOKEN missing; see connection setup discord.');
-    return new ApiClient(
       ctx.config.baseUrl,
-      { Authorization: `Bot ${credentials.token}` },
       { ...options, deferRateLimits: ctx.deferRateLimits ?? false },
-      0,
-      ctx.credentials.app_owner === 'instance',
     );
   };
   const discover = async (ctx: Ctx) => {
@@ -259,7 +248,12 @@ export function createDiscordConnector(
       } catch (error) {
         return {
           ok: false,
-          message: error instanceof Error ? error.message : 'Discord verification failed.',
+          message:
+            checkingMembers && error instanceof ApiError && error.status === 403
+              ? ctx.credentials.app_owner === 'instance'
+                ? verificationGuidance.discord.instance
+                : verificationGuidance.discord.members
+              : verificationFailure('discord', error),
           details: {
             ...(ctx.credentials.app_owner === 'instance' ? { app: 'instance' } : {}),
             hint:

@@ -139,6 +139,33 @@ describe('bounded member totals', () => {
       'activity_candidates as not materialized',
     );
   });
+  it.each([undefined, 'github'] as const)(
+    'keeps histogram work after the page limit for most-active source=%s',
+    async (source) => {
+      const { tx, queries } = harness(10_001);
+      await listMembers(
+        tx,
+        {
+          sort: 'most_active',
+          team: false,
+          include: ['activity'],
+          ...(source ? { source } : {}),
+        },
+        settings,
+      );
+      const page = queries.find((q) => q.sql.includes('picked as materialized'))?.sql;
+      if (!page) throw new Error('Missing page SQL');
+      const ranking = page.slice(0, page.indexOf('picked as materialized'));
+      expect(ranking).toContain('count(*)::int as n');
+      expect(ranking).not.toContain('e.bucket');
+      expect(ranking).not.toContain('extract(epoch');
+      expect(page).toContain('select ranked.*, row_number() over');
+      expect(page).toMatch(/limit \$\d+ offset \$\d+\s+\) ranked/);
+      expect(page).toContain('am.id in (select member_id from page)');
+      expect(page).toContain('a.workspace_id = i.workspace_id and a.identity_id = i.id');
+      expect(page).not.toContain('act_all.weeks');
+    },
+  );
 });
 
 describe('member totals are never cached', () => {

@@ -20,17 +20,24 @@
  * estimated size. A severe statistics underestimate temporarily changes the
  * page's join policy, then restores the caller's settings.
  *
- * Sorting by activity or impact needs every matching member's aggregate before
- * it can pick 25 of them. Explicit filters narrow the activity aggregate to
- * matching members. With only the usual active/community filter, one workspace
- * scan is cheaper; the page still filters before choosing any members.
+ * Unfiltered most-active ranking reads the hourly per-member index. Its order
+ * (including the last_seen tie-break) can lag activity by one refresh interval;
+ * missing members follow ranked rows, and a cold workspace uses live ranking.
+ * Explicit filters and impact still aggregate live. Histograms and displayed
+ * counts always read the chosen page's live events.
  *
  * Nothing here returns message text or an address. The chips are source names,
  * the histogram is counts, and `title` — the only personal field on the screen
  * — is behind `include`, like every other opt-in projection in this API.
  */
 import type { SegmentFilter, SourceKind } from '@ocmgr/core';
-import { anyEstimateDisproved, schema, type TenantTx, withPlanRecovery } from '@ocmgr/db';
+import {
+  anyEstimateDisproved,
+  lockWorkspace,
+  schema,
+  type TenantTx,
+  withPlanRecovery,
+} from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { contributedSinceSql } from './activity-types.js';
 import { assertPersonalSelectionAllowed } from './agent-privacy.js';
@@ -511,6 +518,50 @@ function activityCte(
   `;
 }
 
+/** Latest ranking only; histogram/count projections remain live. Call in a fresh tenant transaction. */
+export async function refreshMemberActivityRanks(tx: TenantTx): Promise<void> {
+  // Erasure and graph rewrites take exclusive. Ingest can continue under shared.
+  await lockWorkspace(tx, 'shared');
+  // A dedicated two-integer namespace serializes rank refreshes per workspace.
+  await tx.execute(sql`select pg_advisory_xact_lock(20261216, hashtext(${tx.workspaceId}))`);
+  const erasure = await notErasedActivitySql(tx, {
+    memberId: sql`i.member_id`,
+    identityId: sql`i.id`,
+  });
+  // Compute the positive-count set once. The DELETE and UPSERT touch disjoint
+  // keys, so both can share this statement's snapshot and materialized result.
+  // Skip unchanged candidates before ON CONFLICT to avoid even locking them;
+  // the conflict predicate also prevents no-op updates at the write boundary.
+  // A big import can reach the hourly refresh before autoanalyze; a disproved
+  // estimate must not turn the full-workspace aggregate into repeated nested loops.
+  await withPlanRecovery(
+    tx,
+    (await underestimatedMemberActivity(tx, true)) && 'joins',
+    async () => {
+      await tx.execute(sql`
+      with next_ranks as materialized (
+        select m.workspace_id, m.id as member_id, a.n, m.last_seen
+        from (${activityCte(null, erasure, false)}) a join members m on m.id = a.member_id
+        where a.n > 0 and m.status = 'active' and ${notErasureTombstoneSql(sql`m.id`)}
+      ), removed as (
+        delete from member_activity_ranks r
+        where not exists (select 1 from next_ranks nr
+          where nr.workspace_id = r.workspace_id and nr.member_id = r.member_id)
+      )
+      insert into member_activity_ranks as r (workspace_id, member_id, n, last_seen)
+      select nr.workspace_id, nr.member_id, nr.n, nr.last_seen
+      from next_ranks nr left join member_activity_ranks prior
+        on prior.workspace_id = nr.workspace_id and prior.member_id = nr.member_id
+      where prior.member_id is null
+        or (prior.n, prior.last_seen) is distinct from (nr.n, nr.last_seen)
+      on conflict (workspace_id, member_id) do update
+        set n = excluded.n, last_seen = excluded.last_seen
+        where (r.n, r.last_seen) is distinct from (excluded.n, excluded.last_seen)
+    `);
+    },
+  );
+}
+
 /**
  * How much of a name the `name` sort orders on (and its cursor carries): at
  * most 2,048 UTF-16 units, inside `decodeMemberSortCursor`'s 4,096.
@@ -520,10 +571,14 @@ const NAME_SORT_CHARS = 1024;
 // Aggregate inputs can retain old tenant statistics after members are analyzed.
 // Probe base relations, without candidate/cursor/window selectivity; at most 80
 // rows establish that a near-empty estimate is wrong. Ordinary sorts skip this.
-async function underestimatedMemberActivity(tx: TenantTx): Promise<boolean> {
+async function underestimatedMemberActivity(
+  tx: TenantTx,
+  includeMembers = false,
+): Promise<boolean> {
   return anyEstimateDisproved(
     tx,
-    [identities, activityEvents].map((relation) => ({
+    // The refresh also joins members; list reads already check their member scope.
+    [...(includeMembers ? [members] : []), identities, activityEvents].map((relation) => ({
       select: sql`select id from ${relation}`,
       label: 'member_activity_sample',
     })),
@@ -585,6 +640,8 @@ async function listMembersPage(
   const activityCount = sql`coalesce(act_all.n, 0)`;
   const impact = sql`coalesce(impact_totals.n, 0)`;
   let impactAnchor: string | undefined;
+  let rankAfter: SQL = sql`true`;
+  let unrankedAfter: SQL = sql`true`;
   let offset = 0;
   let after: SQL = sql`true`;
   if (sort === 'last_seen') {
@@ -597,6 +654,15 @@ async function listMembersPage(
     else {
       const key = cursor.keyset;
       if (key.sort === 'impact') impactAnchor = key.id;
+      if (key.sort === 'most_active') {
+        rankAfter =
+          key.count <= 0
+            ? sql`false`
+            : sql`(r.n < ${key.count} or
+          (r.n = ${key.count} and ${afterTime(sql`r.last_seen`, key.time, key.id)}))`;
+        // Legacy live cursors use zero for the same zero-count tail.
+        unrankedAfter = key.count <= 0 ? afterTime(sql`m.last_seen`, key.time, key.id) : sql`true`;
+      }
       after =
         key.sort === 'impact'
           ? sql`(${impact} < (select coalesce(max(n), 0) from impact_totals where member_id = ${key.id}::uuid) or (${impact} = (select coalesce(max(n), 0) from impact_totals where member_id = ${key.id}::uuid) and m.id > ${key.id}::uuid))`
@@ -626,6 +692,12 @@ async function listMembersPage(
   // further predicate for team:false; neither alone narrows a typical workspace.
   const scopedActivity =
     sort === 'most_active' && filterParts.length > (options.team === false ? 2 : 1);
+  // A cold/empty or zero-activity workspace keeps pass 1's live order. Presence is checked in
+  // this transaction, never cached; deleting the last row also restores fallback.
+  const rollupRank =
+    sort === 'most_active' &&
+    !scopedActivity &&
+    Boolean((await tx.execute(sql`select 1 from member_activity_ranks limit 1`)).rows.length);
   // The segment the status column is about, when there is one.
   const statusSegment =
     want.has('status') && options.segment !== undefined && options.segment.trim() !== ''
@@ -636,7 +708,7 @@ async function listMembersPage(
     (options.query !== undefined && options.query.trim() !== '') ||
     (options.company !== undefined && options.company !== '') ||
     options.filter !== undefined;
-  const aggregateSort = sort === 'impact' || sort === 'most_active';
+  const aggregateSort = sort === 'impact' || (sort === 'most_active' && !rollupRank);
   const profilePreflight = profileFilter || sort === 'name';
   // Profile-dependent counts can encounter the same repeated scan before we
   // know their exact result size. Confirm tiny-estimate failure with a bounded
@@ -715,10 +787,9 @@ async function listMembersPage(
     (totalCapped || broadSize > 500) &&
     broadSize >= workspaceEstimate * 0.8;
 
-  // "Most active first" is the one sort that cannot be answered from the member
-  // row, so its activity CTE runs before the page is chosen: scoped to explicit
-  // filters, or over the workspace for the default list. Other sorts scope
-  // the activity histogram to the page ids.
+  // Live ranking (filtered or cold) needs scalar counts before choosing the
+  // page. Warm unfiltered ranking uses the hourly index instead. Every sort
+  // still scopes its exact twelve-week histogram to the chosen page ids.
   const sortsOnActivity = sort === 'most_active';
   const activityErasure =
     sortsOnActivity || want.has('activity')
@@ -801,10 +872,42 @@ async function listMembersPage(
         ? sql`activity_candidates as ${smallSelection ? sql`materialized` : sql`not materialized`} (
           select m.id from ${members} m left join ${memberProfiles} p on p.member_id = m.id
           where ${where}
-        ), act_all as (${activityCte(sql`(select id from activity_candidates)`, activityErasure, want.has('activity'), smallSelection)}),`
-        : sortsOnActivity
-          ? sql`act_all as (${activityCte(null, activityErasure, want.has('activity'))}),`
+        ), act_all as (${activityCte(sql`(select id from activity_candidates)`, activityErasure, false, smallSelection)}),`
+        : sortsOnActivity && !rollupRank
+          ? sql`act_all as (${activityCte(null, activityErasure, false)}),`
           : sql``;
+
+  const rollupPicked = sql`
+    ranked_page as materialized (
+      select m.id, m.workspace_id, m.last_seen, r.last_seen::text as sort_time,
+             null::text as sort_name, r.n as sort_count
+      from member_activity_ranks r
+      cross join lateral (
+        select m.* from members m
+        where m.workspace_id = r.workspace_id and m.id = r.member_id offset 0
+      ) m
+      where ${where} and ${rankAfter}
+      order by r.n desc nulls last, r.last_seen desc nulls last, r.member_id
+      limit ${offset + limit + 1}
+    ), unranked_page as (
+      select m.id, m.workspace_id, m.last_seen, m.last_seen::text as sort_time,
+             null::text as sort_name, -1::int as sort_count
+      from members m
+      where (select count(*) from ranked_page) < ${offset + limit + 1}
+        and ${where} and ${unrankedAfter}
+        and not exists (select 1 from member_activity_ranks r
+          where r.workspace_id = m.workspace_id and r.member_id = m.id)
+      order by m.last_seen desc nulls last, m.id
+      limit greatest(0, ${offset + limit + 1} - (select count(*) from ranked_page))
+    ), picked as materialized (
+      select chosen.*, row_number() over (
+        order by sort_count desc, sort_time::timestamptz desc nulls last, id
+      ) as ord from (
+        select * from (select * from ranked_page union all select * from unranked_page) candidates
+        order by sort_count desc, sort_time::timestamptz desc nulls last, id
+        limit ${limit + 1} offset ${offset}
+      ) chosen
+    ),`;
 
   // Correction and manual-activity carriers are not linked accounts.
   // The count read the caller's settings; they are restored whatever happens.
@@ -821,9 +924,22 @@ async function listMembersPage(
             sort_count: number | null;
           }
         >(sql`
-      with ${preCtes}
+      with ${
+        rollupRank
+          ? rollupPicked
+          : sql`${preCtes}
       picked as materialized (
-        select m.id, m.workspace_id, m.last_seen, ${sortKey}, row_number() over (order by ${orderBy}) as ord
+        ${
+          // A WindowAgg before LIMIT requires sorting every candidate. Rank
+          // only the chosen rows, allowing the inner sort to use top-N heapsort.
+          sortsOnActivity
+            ? sql`select ranked.*, row_number() over (
+            order by ranked.sort_count desc, ranked.last_seen desc nulls last, ranked.id
+          ) as ord from (`
+            : sql``
+        }
+        select m.id, m.workspace_id, m.last_seen, ${sortKey}
+        ${sortsOnActivity ? sql`` : sql`, row_number() over (order by ${orderBy}) as ord`}
         from ${members} m
         ${pickedProfiles}
         ${scopedActivity ? sql`join activity_candidates ac on ac.id = m.id` : sql``}
@@ -839,7 +955,9 @@ async function listMembersPage(
         where ${sort === 'impact' || scopedActivity ? sql`true` : where} and (${after})
         order by ${orderBy}
         limit ${limit + 1} offset ${offset}
-      ),
+        ${sortsOnActivity ? sql`) ranked` : sql``}
+      ),`
+      }
       page as (
         select m.id as member_id, ${hasAvatarSql(sql`m.id`)} as has_avatar,
                ${accountCountSql()} as identity_count,
@@ -950,7 +1068,7 @@ async function listMembersPage(
           : sql``
       }
       ${
-        want.has('activity') && !sortsOnActivity
+        want.has('activity')
           ? sql`, act as (${activityCte(pageScope, activityErasure, true, true)})`
           : sql``
       }
@@ -995,9 +1113,7 @@ async function listMembersPage(
              ${want.has('custom') ? sql`, cust.custom_values` : sql`, null::jsonb as custom_values`}
              ${
                want.has('activity')
-                 ? sortsOnActivity
-                   ? sql`, act_all.weeks, act_all.n as activity_count`
-                   : sql`, act.weeks, act.n as activity_count`
+                 ? sql`, act.weeks, act.n as activity_count`
                  : sql`, null::int[] as weeks, null::int as activity_count`
 }
       from page
@@ -1008,13 +1124,7 @@ async function listMembersPage(
       ${want.has('organisation') ? sql`left join org on org.member_id = page.member_id` : sql``}
       ${want.has('review') ? sql`left join rev on rev.member_id = page.member_id` : sql``}
       ${want.has('custom') ? sql`left join cust on cust.member_id = page.member_id` : sql``}
-      ${
-        want.has('activity')
-          ? sortsOnActivity
-            ? sql`left join act_all on act_all.member_id = page.member_id`
-            : sql`left join act on act.member_id = page.member_id`
-          : sql``
-      }
+      ${want.has('activity') ? sql`left join act on act.member_id = page.member_id` : sql``}
       order by page.ord
     `)
       ).rows,
@@ -1061,7 +1171,7 @@ async function listMembersPage(
               : encodeMemberSortCursor({
                   sort,
                   count: last.sort_count ?? 0,
-                  time: last.cursor_last_seen,
+                  time: rollupRank ? last.sort_time : last.cursor_last_seen,
                   id: last.member_id,
                 });
   }

@@ -35,7 +35,9 @@ import {
   installPoolFailoverRecovery,
   nameHotStatementsOnPool,
   reconcileJobIndexes,
+  StaleJobAttemptError,
   type TenantDb,
+  withoutJobAttempt,
 } from '@ocmgr/db';
 import {
   activeTraceId,
@@ -55,6 +57,11 @@ import {
   type SendOptions,
 } from 'pg-boss';
 import { ZodError } from 'zod';
+import {
+  fenceBackfillQueueWrites,
+  runBackfillAttempt,
+  startBackfillHeartbeatMonitor,
+} from './backfill-attempt.js';
 import { createBackfillFairShare } from './backfill-fair-share.js';
 import { isBackfillQueue, reconcileBackfillKeys } from './backfill-keys.js';
 import { runTenantJob } from './deferral.js';
@@ -71,6 +78,7 @@ import { createManyEnqueuer, type EnqueueMany } from './enqueue-many.js';
 import { sendGitHubRedelivery } from './github-redelivery-singleton.js';
 import { createInboundFairShare } from './inbound-fair-share.js';
 import { isInboundQueue, liveInboundIds, sendInbound } from './inbound-singleton.js';
+import { installJobNotifier } from './notify.js';
 import { jobLinks, jobPayload, tracedPayload } from './trace-context.js';
 
 /**
@@ -147,6 +155,8 @@ export interface WorkerOptions {
   schema?: string;
   /** Poll interval floor, seconds. Lower makes tests quick. */
   pollingIntervalSeconds?: number;
+  /** Only the backfill heartbeat check; global maintenance/stats keep their cadence. */
+  backfillHeartbeatMonitorSeconds?: number;
 }
 
 export interface Worker {
@@ -372,26 +382,34 @@ export function createWorker(options: WorkerOptions): Worker {
   const work = options.work !== false;
   const schema = options.schema ?? 'pgboss';
   let removePoolMetrics = () => {};
-  const boss = new PgBoss({
-    connectionString: options.connectionString,
-    ...(options.schema !== undefined ? { schema: options.schema } : {}),
-    application_name: 'ocmgr-jobs',
-    // Maintenance and cron belong to whoever is actually working the queues.
-    // An enqueue-only handle that also supervised would mean the API process
-    // archiving jobs it never runs.
-    supervise: work,
-    schedule: work,
-    // The LISTEN half of a queue's `notify`. Only a process that works the
-    // queues has anything to wake, and the listener is a connection held open
-    // for the life of the process — one an ingest or an API process holding an
-    // enqueue-only handle should not pay for. The NOTIFY half is inlined into
-    // the producer's insert whatever this says.
-    useListenNotify: work,
-    // `burstWhenReadyExceeds` reads the ready count from this cache, so a
-    // backlog starts bursting at most this long after it forms. A shorter
-    // interval reduces that delay; the refresh is one read of the queue table.
-    queueCacheIntervalSeconds: 10,
-  });
+  let stopHeartbeatMonitor = async () => {};
+  const boss = withoutJobAttempt(
+    () =>
+      new PgBoss({
+        connectionString: options.connectionString,
+        ...(options.schema !== undefined ? { schema: options.schema } : {}),
+        application_name: 'ocmgr-jobs',
+        onNotify: (queue) => notifier.request(queue),
+        onNotifyDrain: () => notifier.drain(),
+        // Maintenance and cron belong to whoever is actually working the queues.
+        // An enqueue-only handle that also supervised would mean the API process
+        // archiving jobs it never runs.
+        supervise: work,
+        schedule: work,
+        // The LISTEN half of a queue's `notify`. Only a process that works the
+        // queues has anything to wake, and the listener is a connection held open
+        // for the life of the process — one an ingest or an API process holding an
+        // enqueue-only handle should not pay for. Producers request a coalesced
+        // autocommit wake only after their job transaction commits.
+        useListenNotify: work,
+        // `burstWhenReadyExceeds` reads the ready count from this cache, so a
+        // backlog starts bursting at most this long after it forms. A shorter
+        // interval reduces that delay; the refresh is one read of the queue table.
+        queueCacheIntervalSeconds: 10,
+      }),
+  );
+  const notifier = installJobNotifier(boss, options.connectionString, schema, log);
+  fenceBackfillQueueWrites(boss);
   // A pg-boss `error` with no listener is an unhandled 'error' event, which
   // takes the process down. Ours is a log line: the failure is a job's, the
   // supervisor's job is to keep running.
@@ -607,7 +625,11 @@ export function createWorker(options: WorkerOptions): Worker {
       // System jobs with workspace payloads open their own short transactions.
       // Both shapes have released them before reaching this failure boundary.
       const workspaceId = (payload as Partial<TenantPayload> | null)?.workspaceId;
-      if (typeof workspaceId === 'string' && options.onFailure !== undefined) {
+      if (
+        !(error instanceof StaleJobAttemptError) &&
+        typeof workspaceId === 'string' &&
+        options.onFailure !== undefined
+      ) {
         try {
           await options.onFailure(error, { workspaceId, jobId: row.id, jobName: job.name });
         } catch (hookError) {
@@ -624,7 +646,7 @@ export function createWorker(options: WorkerOptions): Worker {
     }
   };
 
-  return {
+  const worker: Worker = {
     boss,
     stopSignal: stopping.signal,
     enqueue,
@@ -701,6 +723,15 @@ export function createWorker(options: WorkerOptions): Worker {
         });
         return;
       }
+      stopHeartbeatMonitor = await startBackfillHeartbeatMonitor(
+        boss,
+        schema,
+        options.jobs
+          .filter((job) => !options.consume || options.consume(job.name))
+          .map((job) => job.name),
+        log,
+        options.backfillHeartbeatMonitorSeconds,
+      );
       for (const name of options.retiredQueues ?? []) {
         if (options.jobs.some((job) => job.name === name))
           throw new Error(`Queue ${name} is both retired and in the catalogue`);
@@ -720,6 +751,9 @@ export function createWorker(options: WorkerOptions): Worker {
           job.name,
           {
             batchSize: w.batchSize ?? 1,
+            ...(isBackfillQueue(job.name)
+              ? { includeMetadata: true, runWithJob: runBackfillAttempt(schema, job.name, log) }
+              : {}),
             ...(job.name === 'ingest.inbound' && inboundFairShare
               ? { fetch: inboundFairShare.fetch }
               : backfillFairShare
@@ -886,11 +920,13 @@ export function createWorker(options: WorkerOptions): Worker {
     },
     beginStop(): void {
       stopping.abort();
+      void stopHeartbeatMonitor();
       inboundFairShare?.stop();
       for (const fair of backfillFairShares.values()) fair.stop();
     },
     async stop(): Promise<void> {
       stopping.abort();
+      await stopHeartbeatMonitor();
       inboundFairShare?.stop();
       for (const fair of backfillFairShares.values()) fair.stop();
       // `graceful` lets a delivery in flight finish rather than being retried
@@ -904,6 +940,12 @@ export function createWorker(options: WorkerOptions): Worker {
       }
     },
   };
+  // Enqueue-only handles can be opened lazily by a page. Their queue cache,
+  // pool/listener and maintenance callbacks belong to the service, not that
+  // first page. Calls made through the handle still inherit their caller.
+  const start = worker.start;
+  worker.start = () => withoutJobAttempt(start);
+  return worker;
 }
 
 /** The receipt keeps the classification and codes; frames stay in the log. */

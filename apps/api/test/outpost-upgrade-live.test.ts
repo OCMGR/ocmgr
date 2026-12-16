@@ -19,7 +19,7 @@ import { type ApiHarness, apiHarness } from './harness.js';
 import { liveStack, NEW_OUTPOST, OLD_OUTPOST, waitFor } from './outpost-live-stack.js';
 
 const live = process.env.OCMGR_OUTPOST_UPGRADE_LIVE === '1';
-describe.skipIf(!live)('Outpost 1.2 → 1.9, real server through OCMGR', () => {
+describe.skipIf(!live)('Outpost 1.2 → 1.11.1, real server through OCMGR', () => {
   let h: ApiHarness;
   let stack: ReturnType<typeof liveStack>;
   let client: EventsClient;
@@ -212,11 +212,14 @@ describe.skipIf(!live)('Outpost 1.2 → 1.9, real server through OCMGR', () => {
     );
     expect(cli.stdout).toContain(failedId);
     expect(cli.stdout.includes(replacement)).toBe(false);
+    const disabled = await call<DestinationView>(`/v1/destinations/${id}/disable`, 'POST', {});
+    expect(disabled.disabledAt).not.toBeNull();
+    // The disable lookback includes the events just published. A positive
+    // candidate count requires an explicit held-event decision on enable.
+    expect(disabled.held?.count).toBeGreaterThan(0);
     expect(
-      (await call<DestinationView>(`/v1/destinations/${id}/disable`, 'POST', {})).disabledAt,
-    ).not.toBeNull();
-    expect(
-      (await call<DestinationView>(`/v1/destinations/${id}/enable`, 'POST', {})).disabledAt,
+      (await call<DestinationView>(`/v1/destinations/${id}/enable`, 'POST', { held: 'skip' }))
+        .disabledAt,
     ).toBeNull();
     await call(`/v1/destinations/${id}`, 'DELETE');
     expect(
@@ -411,7 +414,7 @@ describe.skipIf(!live)('Outpost 1.2 → 1.9, real server through OCMGR', () => {
     expect(stack.serverStartedAt()).toBe(startedAt);
     await call(`/v1/destinations/${created.destination.id}`, 'DELETE');
   });
-  it('keeps private, loopback and metadata refusals as recorded failed attempts on the real 1.9 transport', async () => {
+  it('keeps private, loopback and metadata refusals as recorded failed attempts on the real 1.11.1 transport', async () => {
     stack.stopServer();
     await stack.serve('deny', 'publishmq,deliverymq,logmq,retrymq');
     client = createOutpostClient({ url: stack.url, apiKey: stack.apiKey });

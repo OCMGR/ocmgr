@@ -464,7 +464,7 @@ describe('the connector kinds', () => {
       );
     }
     expect(sentence as string).toContain(
-      `**${['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen', 'Twenty', 'Twenty-one', 'Twenty-two', 'Twenty-three', 'Twenty-four', 'Twenty-five', 'Twenty-six', 'Twenty-seven', 'Twenty-eight', 'Twenty-nine', 'Thirty', 'Thirty-one', 'Thirty-two', 'Thirty-three', 'Thirty-four', 'Thirty-five', 'Thirty-six', 'Thirty-seven', 'Thirty-eight'][kinds.length]} connector kinds exist today**`,
+      `**${['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen', 'Twenty', 'Twenty-one', 'Twenty-two', 'Twenty-three', 'Twenty-four', 'Twenty-five', 'Twenty-six', 'Twenty-seven', 'Twenty-eight', 'Twenty-nine', 'Thirty', 'Thirty-one', 'Thirty-two', 'Thirty-three', 'Thirty-four', 'Thirty-five', 'Thirty-six', 'Thirty-seven', 'Thirty-eight', 'Thirty-nine'][kinds.length]} connector kinds exist today**`,
     );
   });
 
@@ -853,4 +853,19 @@ it('documents scoped reads, reserved staff labels and bounded sandbox admission'
     expect(api).toContain(claim);
   expect(api).toContain('the hosted flag or Polar billing');
   expect(read('packages/mcp/src/explore/config.ts')).toContain('WORKSPACE_PROCESS_SHARE = 4');
+});
+
+it('documents webhook cache expiry, capacity and the receipt fence', () => {
+  const example = read('deploy/.env.example');
+  expect(example).toContain('OCMGR_WEBHOOK_CONNECTION_CACHE_MS=30000');
+  expect(example).toMatch(/1,000/);
+  expect(example).toMatch(/receipt.*(?:fence|rechecks)/);
+});
+
+it('documents the webhook enqueue cap and minute-by-minute receipt recovery', () => {
+  const example = read('deploy/.env.example');
+  expect(example).toContain('OCMGR_WEBHOOK_ENQUEUE_INFLIGHT=32');
+  expect(example).toContain('datum.webhook.enqueue_skipped');
+  expect(example).toMatch(/inbound\.sweep.*every minute/);
+  expect(example).toMatch(/still.*202/);
 });

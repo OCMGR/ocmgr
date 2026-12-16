@@ -84,6 +84,8 @@ it('pins every Prometheus family using the real exporter', async () => {
   const families = [...body.matchAll(/^# TYPE (\S+)/gm)].map((m) => m[1]).sort();
   expect(families).toEqual(
     [
+      'datum_jobs_notify_sent_total',
+      'datum_jobs_notify_coalesced_total',
       'datum_inbound_merge_fallbacks_total',
       'datum_inbound_merge_size',
       'datum_inbound_commit_lag',
@@ -102,6 +104,7 @@ it('pins every Prometheus family using the real exporter', async () => {
       'datum_inbound_fairshare_contended_total',
       'datum_inbound_fairshare_claim_lost_total',
       'datum_webhook_refusals_total',
+      'datum_webhook_enqueue_skipped_total',
       'datum_db_table_size',
       'datum_db_table_dead_tuples',
       'datum_db_table_vacuum_age',

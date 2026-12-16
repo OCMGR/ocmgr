@@ -341,7 +341,10 @@ export function createBackfillFairShare(
             workspace: head.workspace,
             connection: head.connection,
             startedAt,
-            // pg-boss retries an expired page; one second covers the handoff.
+            // This is the native hard handler timeout, NOT heartbeat expiry.
+            // Renewals keep a page alive past heartbeatSeconds but never extend
+            // expireInSeconds; charge that whole lifetime. One second covers
+            // the timeout handoff. Admission still counts live database rows.
             expiresAt: startedAt + (row.expireInSeconds ?? 900) * 1000 + 1000,
           });
         }

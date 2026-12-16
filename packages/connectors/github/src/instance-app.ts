@@ -17,7 +17,12 @@
  * token is ever requested.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { policyFetch, readJsonBounded } from '@ocmgr/egress';
+import {
+  appBrokerConfigured,
+  policyFetch,
+  readJsonBounded,
+  requiresAppBroker,
+} from '@ocmgr/egress';
 import { z } from 'zod';
 import { GitHubAppError } from './errors.js';
 
@@ -26,7 +31,7 @@ export interface GitHubInstanceApp {
   slug: string;
   clientId: string;
   clientSecret: string;
-  pem: string;
+  pem?: string;
   webhookSecret: string;
   /** Derived from `OCMGR_AUTH_SECRET`; signs connection grants. */
   grantKey: Buffer;
@@ -43,15 +48,17 @@ export const GITHUB_INSTANCE_APP_ENV = [
 ] as const;
 
 /**
- * The configured app, or `undefined` when any variable is missing: half an app is
- * no app, and the connect flow then offers the customer-owned manifest flow.
+ * Self-hosted apps sign locally. Hosted cells need a configured broker and
+ * retain only the public app identifiers, webhook secret and grant key.
  */
 export function githubInstanceApp(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): GitHubInstanceApp | undefined {
   const values = GITHUB_INSTANCE_APP_ENV.map((name) => env[name]?.trim() ?? '');
   const authSecret = env.OCMGR_AUTH_SECRET ?? '';
-  if (values.some((v) => v === '') || authSecret.length < 32) return undefined;
+  const hosted = requiresAppBroker(env);
+  if (hosted && (!appBrokerConfigured(env) || env.OCMGR_GITHUB_APP_PRIVATE_KEY)) return undefined;
+  if (authSecret.length < 32) return undefined;
   const [appId, slug, clientId, clientSecret, pem, webhookSecret] = values as [
     string,
     string,
@@ -60,14 +67,15 @@ export function githubInstanceApp(
     string,
     string,
   ];
+  if (!clientId || !webhookSecret || (!hosted && (!clientSecret || !pem))) return undefined;
   if (!/^[0-9]+$/.test(appId) || !/^[a-zA-Z0-9-]+$/.test(slug)) return undefined;
   return {
     appId,
     slug,
     clientId,
-    clientSecret,
+    clientSecret: hosted ? '' : clientSecret,
     // Hosting dashboards often flatten a PEM to one line with literal `\n`.
-    pem: pem.includes('\\n') ? pem.replaceAll('\\n', '\n') : pem,
+    ...(!hosted ? { pem: pem.includes('\\n') ? pem.replaceAll('\\n', '\n') : pem } : {}),
     webhookSecret,
     grantKey: createHmac('sha256', authSecret).update('ocmgr instance app grant v1').digest(),
   };
@@ -110,22 +118,18 @@ export function githubAppCredentials(
     throw new GitHubAppError(
       "This instance's GitHub App is not configured. Reconnect GitHub from Settings → Sources.",
     );
-  const grant = credentials.instance_grant ?? '';
+  const grant = Buffer.from(credentials.instance_grant ?? '');
   const expected = installationId
     ? Buffer.from(githubInstanceGrant(app, connectionId, installationId))
     : undefined;
-  if (
-    !expected ||
-    grant.length !== expected.length ||
-    !timingSafeEqual(Buffer.from(grant), expected)
-  )
+  if (!expected || grant.length !== expected.length || !timingSafeEqual(grant, expected))
     throw new GitHubAppError('Reconnect GitHub from Settings → Sources to install the app again.');
   const out: Record<string, string> = { ...credentials };
   for (const name of GITHUB_APP_CREDENTIAL_NAMES) delete out[name];
   return {
     ...out,
     app_id: app.appId,
-    pem: app.pem,
+    ...(app.pem ? { pem: app.pem } : {}),
     webhook_secret: app.webhookSecret,
     client_id: app.clientId,
     client_secret: app.clientSecret,

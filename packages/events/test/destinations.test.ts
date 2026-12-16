@@ -30,6 +30,54 @@ describe('native destinations through HTTP', () => {
       custom_headers: '{"Authorization":"SECRET-MARKER"}',
     },
   };
+  it('sends explicit header removals only to merging webhook providers', async () => {
+    const { destination } = await client.createDestination('w1', input);
+    const headers = () => {
+      const saved = fake.tenants.get('w1')?.get(destination.id)?.config as {
+        custom_headers: string;
+      };
+      return JSON.parse(saved.custom_headers);
+    };
+    await client.updateDestination('w1', destination.id, {
+      config: { custom_headers: '{"X-Old":"old","X-Keep":"before"}' },
+    });
+    expect(headers()).toEqual({ 'X-Old': 'old', 'X-Keep': 'before' });
+    fake.useWebhookHeaderMerging();
+    await client.updateDestination('w1', destination.id, {
+      config: { custom_headers: '{"X-Keep":"after"}' },
+    });
+    expect(headers()).toEqual({ 'X-Old': null, 'X-Keep': 'after' });
+  });
+  it('clears every saved header for an empty map on a merging webhook provider', async () => {
+    const { destination } = await client.createDestination('w1', {
+      ...input,
+      config: { ...input.config, custom_headers: '{"X-Old":"old","X-Keep":"before"}' },
+    });
+    fake.useWebhookHeaderMerging();
+    // An empty value cleared the map before v1.11; it must not become a USAGE refusal.
+    await client.updateDestination('w1', destination.id, { config: { custom_headers: '' } });
+    const saved = fake.tenants.get('w1')?.get(destination.id)?.config as { custom_headers: string };
+    expect(JSON.parse(saved.custom_headers)).toEqual({ 'X-Old': null, 'X-Keep': null });
+  });
+  it('rejects whitespace instead of clearing saved webhook headers', async () => {
+    const { destination } = await client.createDestination('w1', input);
+    fake.useWebhookHeaderMerging();
+    await expect(
+      client.updateDestination('w1', destination.id, { config: { custom_headers: '   ' } }),
+    ).rejects.toBeInstanceOf(DestinationConfigError);
+    expect(fake.tenants.get('w1')?.get(destination.id)?.config).toMatchObject(input.config);
+  });
+  it('does not advertise or silently accept secret headers the SDK cannot serialize', async () => {
+    fake.useWebhookHeaderMerging();
+    const webhook = (await client.destinationTypes()).find((t) => t.type === 'webhook');
+    expect(webhook?.credentialFields).toEqual([]);
+    await expect(
+      client.createDestination('w1', {
+        ...input,
+        credentials: { custom_headers: '{"X-Key":"test"}' },
+      }),
+    ).rejects.toBeInstanceOf(DestinationConfigError);
+  });
   it('keeps workspace portals available and cleans only legacy agent destinations', async () => {
     const created = await client.createDestination('portal-workspace', input);
     const original = structuredClone(
@@ -245,7 +293,7 @@ describe('native destinations through HTTP', () => {
     ).rejects.toBe(refused);
     expect(fake.calls.slice(before).every((call) => call.method === 'GET')).toBe(true);
   });
-  it('preserves attempt-history errors on destination list and detail reads', async () => {
+  it('degrades attempt-history errors on destination list and detail reads', async () => {
     const { destination } = await client.createDestination('w1', input);
     fake.attempts.unshift({
       id: 'failed',
@@ -265,8 +313,15 @@ describe('native destinations through HTTP', () => {
       () => client.destinations('w1'),
       () => client.destination('w1', destination.id),
       () => destinationsWithStats(client, 'w1'),
-    ])
-      await expect(read()).rejects.toMatchObject({ statusCode: 503 });
+    ]) {
+      const result = await read();
+      for (const row of Array.isArray(result) ? result : [result])
+        expect(row).toMatchObject({
+          recentFailures: null,
+          lastAttemptStatus: null,
+          deliveryDegraded: true,
+        });
+    }
   });
 
   it('redacts schema-sensitive config in reads and production worker log fields', async () => {

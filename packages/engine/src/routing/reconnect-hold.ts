@@ -100,9 +100,9 @@ export async function connectionCanPost(tx: TenantTx, connectionId: string): Pro
 
 /** Why a held or released card is not posted after all, and when. */
 const stalenessReason = (now: Date) =>
-  sql`'held_too_long: not posted: it waited ' || greatest(1, floor(extract(epoch from (${now.toISOString()}::timestamptz - ${schema.deliveries.createdAt})) / 3600))::int || ' hours for the Slack connection to be reconnected, more than a day'`;
+  sql`'held_too_long: not posted: it waited ' || greatest(1, floor(extract(epoch from (${now.toISOString()}::timestamptz - ${schema.deliveries.createdAt})) / 3600))::int || ' hours for the messaging connection to be reconnected, more than a day'`;
 const RULE_STOPPED =
-  'not posted: its rule was switched off or archived while the Slack connection was being reconnected';
+  'not posted: its rule was switched off or archived while the messaging connection was being reconnected';
 
 /** A held or released card: pending, waiting on a reconnect. */
 const waiting = () =>

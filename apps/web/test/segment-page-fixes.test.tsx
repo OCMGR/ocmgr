@@ -49,19 +49,21 @@ it('says why a Use this segment action is disabled, in the item', async () => {
   await user.click(await screen.findByRole('button', { name: 'Use this segment' }));
   const notify = await screen.findByRole('menuitem', { name: 'Notify me' });
   expect(notify).toBeDisabled();
-  expect(notify).toHaveAccessibleDescription(
-    'Connect Slack (the Web API, not an export) to use this action.',
-  );
+  expect(notify).toHaveAccessibleDescription('Connect Slack or Teams to use this action.');
 });
 
-it('says why a card cannot be sent, and links to connecting Slack', async () => {
+it('says why a card cannot be sent, and links to both messaging providers', async () => {
   server.use(http.get('/v1/connections', () => HttpResponse.json({ connections: [] })));
   const { user } = mountAt('/members/mem-1');
   await user.click(await screen.findByRole('button', { name: 'Send to…' }));
-  expect(await screen.findByText(/Connect Slack to send cards\./)).toBeVisible();
+  expect(await screen.findByText(/Connect Slack or Teams to send cards\./)).toBeVisible();
   expect(screen.getByRole('link', { name: 'Connect Slack' })).toHaveAttribute(
     'href',
     '/sources/connect/slack',
+  );
+  expect(screen.getByRole('link', { name: 'Connect Microsoft Teams' })).toHaveAttribute(
+    'href',
+    '/sources/connect/teams',
   );
 });
 

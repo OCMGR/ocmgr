@@ -1,3 +1,4 @@
+import { TEAMS_CHANNEL_ID, TEAMS_DM_PREFIX, TEAMS_USER_ID } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 
 import { eq, sql } from 'drizzle-orm';
@@ -50,7 +51,7 @@ export type CheckDestination = (row: {
 }) => Promise<DestinationCheck>;
 
 /** Kind and existence apply even to a disabled draft; this never asks for a token. */
-export async function assertSlackDestination(tx: TenantTx, connectionId: string) {
+export async function assertRoutingDestination(tx: TenantTx, connectionId: string) {
   const [row] = await tx
     .select({ id: connections.id, kind: connections.kind, config: connections.config })
     .from(connections)
@@ -63,10 +64,10 @@ export async function assertSlackDestination(tx: TenantTx, connectionId: string)
       'Use list_connections to choose a destination connection.',
     );
   }
-  if (row.kind !== 'slack') {
+  if (row.kind !== 'slack' && !(row.kind === 'generic' && row.config.connector === 'teams')) {
     throw new RoutingDestinationError(
       connectionId,
-      `it is a ${row.kind} connection, and only a Slack Web API connection can post`,
+      `it is a ${row.kind} connection, and only a Slack Web API connection or Microsoft Teams can post`,
     );
   }
   if (row.config.connector === 'slack-export')
@@ -91,7 +92,7 @@ export async function assertCanPost(
   check: CheckDestination | undefined,
   kind: 'channel' | 'user' = 'channel',
 ): Promise<void> {
-  const row = await assertSlackDestination(tx, connectionId);
+  const row = await assertRoutingDestination(tx, connectionId);
   if (check === undefined) return;
   const result = await check(row);
   if (result.connector === 'slack-export') {
@@ -104,6 +105,18 @@ export async function assertCanPost(
   // No token is not a missing scope: adding `chat:write` and reinstalling would
   // send somebody to the wrong page. Say what is missing and how to save the rule.
   if (result.tokenMissing === true) throw new RoutingTokenMissingError(connectionId);
+  if (row.config.connector === 'teams') {
+    if (
+      result.connector !== 'teams' ||
+      !result.hasChatWrite ||
+      (kind === 'user' && !result.hasImWrite)
+    )
+      throw new RoutingDestinationError(
+        connectionId,
+        'Reconnect Microsoft Teams with ChannelMessage.Send. Direct messages also require Chat.ReadWrite, User.Read and TeamMember.Read.All.',
+      );
+    return;
+  }
   const held = result.scopes.length === 0 ? 'no scopes we could read' : result.scopes.join(', ');
   if (!result.hasChatWrite) {
     throw new RoutingScopeError(
@@ -137,7 +150,12 @@ export async function assertCanPost(
  * person (`destination_user_id`, `user_id`), where the gate is applied.
  */
 export function namesAPerson(channelId: string): boolean {
-  return /^(?:[UWD][A-Z0-9]{2,}|@.+)$/.test(channelId.trim());
+  return (
+    TEAMS_USER_ID.test(channelId.trim()) ||
+    channelId.trim().startsWith(TEAMS_DM_PREFIX) ||
+    (channelId.trim().startsWith('19:') && !TEAMS_CHANNEL_ID.test(channelId.trim())) ||
+    /^(?:[UWD][A-Z0-9]{2,}|@.+)$/.test(channelId.trim())
+  );
 }
 
 /** Refuse a channel destination that is really somebody's direct messages. */
@@ -170,13 +188,13 @@ export function destinationFrom(input: {
     );
   }
   if (userId !== '') {
-    if (!SLACK_USER_ID.test(userId)) {
+    if (!SLACK_USER_ID.test(userId) && !TEAMS_USER_ID.test(userId)) {
       throw new RequestRefusedError(
         'USAGE',
-        `"${userId}" is not a Slack user id; it is the U… or W… id \`connection discover\` reports beside a person's name (an email address is resolved by the caller, not here)`,
+        `"${userId}" is not a Slack user id or Microsoft Entra object ID. Choose a colleague with \`connection discover\`.`,
       );
     }
-    return { kind: 'user', userId };
+    return { kind: 'user', userId: TEAMS_USER_ID.test(userId) ? userId.toLowerCase() : userId };
   }
   if (channelId === '') {
     throw new RequestRefusedError(
@@ -185,13 +203,39 @@ export function destinationFrom(input: {
     );
   }
   assertChannelIsARoom(channelId);
-  if (!/^[CG][A-Z0-9]+$/.test(channelId))
+  if (!/^[CG][A-Z0-9]+$/.test(channelId) && !TEAMS_CHANNEL_ID.test(channelId))
     throw new RequestRefusedError(
       'USAGE',
-      'destination_channel_id must be a Slack C… or G… channel id.',
+      'destination_channel_id must be a Slack C… or G… channel id or a Teams channel id from discovery.',
     );
   return { kind: 'channel', channelId };
 }
+
+export async function validateRoutingTarget(
+  tx: TenantTx,
+  connectionId: string,
+  target: { kind: 'user'; userId: string } | { kind: 'channel'; channelId: string },
+) {
+  const row = await assertRoutingDestination(tx, connectionId);
+  const teams = row.config.connector === 'teams';
+  if (
+    target.kind === 'user'
+      ? !(teams ? TEAMS_USER_ID : SLACK_USER_ID).test(target.userId)
+      : teams
+        ? !TEAMS_CHANNEL_ID.test(target.channelId)
+        : !/^[CG][A-Z0-9]+$/.test(target.channelId)
+  )
+    throw new RequestRefusedError(
+      'USAGE',
+      'Choose a ' + (teams ? 'Microsoft Teams' : 'Slack') + ' target from connection discovery.',
+    );
+}
+
+// A Teams roster uses generic provenance. Only this selector may give a
+// generic identity access to direct messages, never a generic push source.
+const messagingIdentity = sql`(i.source_kind='slack' or (i.source_kind='generic' and exists (
+ select 1 from connections mc where mc.id=i.connection_id and mc.config->>'connector'='teams'
+)))`;
 
 /**
  * Is this Slack account one of the customer's own staff?
@@ -214,7 +258,7 @@ export async function slackUserTeamStatus(
       select ${isTeamMemberSql(settings, sql`i.member_id`)} as is_team
       from ${identities} i
       where i.connection_id = ${connectionId}::uuid
-        and i.source_kind = 'slack' and ${notErasedIdentitySql(sql`i.id`)}
+        and ${messagingIdentity} and ${notErasedIdentitySql(sql`i.id`)}
         and i.external_id = ${userId}
       limit 1
     `)
@@ -246,7 +290,7 @@ export async function teamSlackUserIds(
     select i.external_id
     from ${identities} i
     where i.connection_id = ${connectionId}::uuid
-      and i.source_kind = 'slack' and ${notErasedIdentitySql(sql`i.id`)}
+      and ${messagingIdentity} and ${notErasedIdentitySql(sql`i.id`)}
       and i.external_id in (${ids})
       and ${isTeamMemberSql(settings, sql`i.member_id`)}
   `);
@@ -310,7 +354,7 @@ export async function slackUserIdForEmail(
       from ${identities} i
       join ${observations} o on o.identity_id = i.id
       where i.connection_id = ${connectionId}::uuid
-        and i.source_kind = 'slack' and ${notErasedIdentitySql(sql`i.id`)}
+        and ${messagingIdentity} and ${notErasedIdentitySql(sql`i.id`)}
         and o.field = 'email'
         and lower(coalesce(o.value_norm, o.value)) = ${normalised}
         and ${isTeamMemberSql(settings, sql`i.member_id`)}

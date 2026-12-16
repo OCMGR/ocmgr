@@ -190,7 +190,8 @@ export function decodeThreadCursor(
  *
  * - `first_seen`: the member's earliest account, newest first (null last).
  * - `name`: the lower-cased name-or-handle the list sorts on.
- * - `most_active`: the twelve-week activity count, then `last_seen`.
+ * - `most_active`: the twelve-week ranking count, then its `last_seen` tie-break.
+ *   The separate unranked tag uses -1 for zero-count or newly missing members.
  *
  * Each is tagged with its sort, so a cursor from one ordering handed to
  * another is refused rather than read as a position in it.
@@ -209,7 +210,12 @@ export function encodeMemberSortCursor(cursor: MemberSortCursor): string {
         ? { k: 'member_first_seen', t: cursor.time, id: cursor.id }
         : cursor.sort === 'name'
           ? { k: 'member_name', v: cursor.name, id: cursor.id }
-          : { k: 'member_most_active', n: cursor.count, t: cursor.time, id: cursor.id };
+          : {
+              k: cursor.count === -1 ? 'member_most_active_unranked' : 'member_most_active',
+              n: cursor.count,
+              t: cursor.time,
+              id: cursor.id,
+            };
   return Buffer.from(JSON.stringify(body)).toString('base64url');
 }
 
@@ -240,9 +246,8 @@ export function decodeMemberSortCursor(
       return { keyset: { sort, name: value.v, id: value.id } };
     if (
       sort === 'most_active' &&
-      value.k === 'member_most_active' &&
-      Number.isSafeInteger(value.n) &&
-      value.n >= 0 &&
+      ((value.k === 'member_most_active' && Number.isSafeInteger(value.n) && value.n >= 0) ||
+        (value.k === 'member_most_active_unranked' && value.n === -1)) &&
       time(value.t)
     )
       return { keyset: { sort, count: value.n, time: value.t, id: value.id } };

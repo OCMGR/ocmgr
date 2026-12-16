@@ -7,9 +7,11 @@ import {
   type Connector,
   type ConnectorContext,
   ConnectorRateLimitError,
+  ConnectorRequestError,
   connectionTrustsEmailVerification,
   type IdentityFragment,
   stripTrailingCharacters,
+  verificationFailure,
   type WebhookRequest,
 } from '@ocmgr/core';
 import { policyFetch, ResponseBodyLimitError, readTextBounded } from '@ocmgr/egress';
@@ -132,7 +134,7 @@ const streams = ['users', 'discussions', 'comments'] as const;
 
 // Bound provider payloads even when Content-Length is absent or misleading.
 async function readJson(response: Response): Promise<unknown> {
-  if (!response.body) throw new Error('Vanilla returned invalid JSON');
+  if (!response.body) throw new ConnectorRequestError('response', 'Vanilla returned invalid JSON');
   let text: string;
   try {
     text = await readTextBounded(response, { maxBytes: 8 * 1024 * 1024 });
@@ -146,7 +148,7 @@ async function readJson(response: Response): Promise<unknown> {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error('Vanilla returned invalid JSON');
+    throw new ConnectorRequestError('response', 'Vanilla returned invalid JSON');
   }
 }
 function parseWebhook(body: string): unknown {
@@ -517,8 +519,13 @@ export function createVanillaConnector(
       },
     },
     async verify(ctx) {
-      await get(ctx, 'users/me');
-      for (const stream of streams) await get(ctx, stream, { limit: '1' });
+      try {
+        await get(ctx, 'users/me');
+        for (const stream of streams) await get(ctx, stream, { limit: '1' });
+      } catch (error) {
+        if (error instanceof ConnectorRateLimitError && ctx.deferRateLimits) throw error;
+        return { ok: false, message: verificationFailure('vanilla', error), details: {} };
+      }
       return {
         ok: true,
         message: 'Vanilla token and core read access verified.',

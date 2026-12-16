@@ -24,6 +24,8 @@ import {
   SHORT_URL_SECRET_MESSAGE,
   urlSecretTooShort,
   type VerifyResult,
+  verificationFailure,
+  verificationGuidance,
 } from '@ocmgr/core';
 import { z } from 'zod';
 import { currentCalendlyEvent } from './calendly-events.js';
@@ -44,6 +46,7 @@ import {
   readRetryAfterSeconds,
   substitute,
 } from './runtime.js';
+import { s3Destination } from './s3.js';
 import {
   TypeformOverrides,
   typeformAllBackfill,
@@ -191,6 +194,12 @@ export function pieceConfigSchema(mapping: PieceMapping) {
   }
   if (mapping.id === 'typeform') shape.form_overrides = TypeformOverrides.optional();
   return z.strictObject(shape).superRefine((config, ctx) => {
+    if (mapping.id === 's3') {
+      const target = s3Destination.safeParse(config);
+      if (!target.success)
+        for (const { path, message } of target.error.issues)
+          ctx.addIssue({ code: 'custom', path, message });
+    }
     // An instance connection exists before consent supplies these IDs. Personal
     // tokens still resolve them before creation or require explicit values.
     if (mapping.id === 'calendly' && config.app !== 'instance')
@@ -1071,9 +1080,7 @@ export function createPieceConnector(
         .split(/\s+/)
         .includes('https://www.googleapis.com/auth/youtube.force-ssl')
     )
-      throw new PieceCredentialError(
-        'Reconnect YouTube with youtube.force-ssl. Google requires this permission to read comments and also grants comment management; Datum only reads.',
-      );
+      throw new PieceCredentialError(verificationGuidance['piece:youtube'].scope);
   };
   /** The pinned piece and the stored credential, probed without importing data. */
   const probe = async (ctx: ConnectorContext<PieceConfig>): Promise<VerifyResult> => {
@@ -1082,13 +1089,9 @@ export function createPieceConnector(
       requireCommentScope(ctx);
       if (mapping.id === 'zoom') requireWebinarInstanceScope(ctx);
       if (mapping.id === 'typeform' && ctx.config.form_mode !== 'all' && !ctx.config.form_id)
-        throw new PieceCredentialError(
-          'Choose a Typeform form before verifying access or importing responses.',
-        );
+        throw new PieceCredentialError(verificationGuidance['piece:typeform'].form);
       if (mapping.id === 'posthog' && !ctx.config.projectId)
-        throw new PieceCredentialError(
-          'Choose a PostHog project before verifying access or importing data.',
-        );
+        throw new PieceCredentialError(verificationGuidance['piece:posthog'].project);
       let salesforceLimitsForbidden = false;
       const validated = await callPiece(mapping, ctx, { kind: 'verify' }, runtime);
       if (record(validated.result).valid === false)
@@ -1134,8 +1137,7 @@ export function createPieceConnector(
         ) {
           return {
             ok: false,
-            message:
-              'Salesforce API access could not be verified. Retry or reconnect this connection.',
+            message: verificationFailure('piece:salesforce', response),
             details: {
               ...(typeof response.status === 'number' ? { status: response.status } : {}),
             },
@@ -1178,7 +1180,9 @@ export function createPieceConnector(
                 ? 'Salesforce API access verified. '
                 : mapping.id === 'snowflake'
                   ? 'Snowflake SQL API credentials and context accepted. '
-                  : 'Pinned piece and credentials accepted. ') +
+                  : mapping.id === 's3'
+                    ? 'AWS accepted the credentials. Send a test delivery to check write access to the S3 prefix. '
+                    : 'Pinned piece and credentials accepted. ') +
             'This is a sink-only connection: nothing ' +
             'ingests from this source, so it has no backfill and no trigger. Write through it ' +
             'with `ocmgr sink create --mapping ' +
@@ -1268,11 +1272,11 @@ export function createPieceConnector(
       // all-forms discovery returns the transport failure directly. Only a
       // definitive authentication refusal warrants reconnect guidance. A 403
       // may instead mean this particular form is no longer accessible.
-      if (mapping.id === 'typeform' && pieceFailureDetails(error)?.status === 401)
+      const failure = pieceFailureDetails(error);
+      if (mapping.id === 'typeform' && failure?.status === 401)
         return {
           ok: false,
-          message:
-            'Typeform rejected the access token. Reconnect Typeform or replace the token, then verify again.',
+          message: verificationGuidance['piece:typeform'].rejected,
           details: { status: 401 },
         };
       if (
@@ -1281,27 +1285,35 @@ export function createPieceConnector(
       ) {
         return {
           ok: false,
-          message:
-            'Salesforce API access could not be verified. Retry or reconnect this connection.',
+          message: verificationFailure('piece:salesforce', error),
           details: { status: error.status },
         };
       }
+      if (mapping.id === 's3')
+        return {
+          ok: false,
+          message:
+            'AWS could not verify these credentials. Check the access key, secret key and region, then retry.',
+          details: error instanceof PieceHttpError ? { status: error.status } : {},
+        };
       if (mapping.id === 'snowflake' && error instanceof PieceHttpError) {
         return {
           ok: false,
           message:
             error.status === 401
-              ? 'Snowflake rejected the programmatic access token. Replace an expired or revoked PAT and verify again.'
+              ? verificationGuidance['piece:snowflake'].rejected
               : error.status === 403
-                ? 'Snowflake denied access. Check the PAT role restriction, SQL grants and account network policy.'
-                : 'Snowflake SQL API verification failed. Check the configured database, warehouse and role, then retry.',
+                ? verificationGuidance['piece:snowflake'].denied
+                : verificationFailure('piece:snowflake', error),
           details: { status: error.status },
         };
       }
       return {
         ok: false,
-        message:
-          'Piece verification failed. Check the installed pin, credentials and required read scopes.',
+        message: verificationFailure(
+          connector.name,
+          failure?.status !== undefined ? failure : error,
+        ),
         details: {},
       };
     }

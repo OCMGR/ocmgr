@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { useConnections, useCreateRoutingRule } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { isMessagingConnection, provider } from '../lib/messaging.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
 import { Control } from './primitives.js';
 import { useToast } from './Toast.js';
@@ -11,9 +13,10 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
   const email = session.data?.user?.email;
   // The Web API connector, as the send-card picker chooses it: an export is a
   // `slack` source too, and a rule pointed at one is refused every time.
-  const slack = (connections.data?.connections ?? []).find(
-    (c) => c.kind === 'slack' && c.connector !== 'slack-export',
-  );
+  const choices = (connections.data?.connections ?? []).filter(isMessagingConnection);
+  const [chosen, setChosen] = useState('');
+  const slack = choices.find((c) => c.id === chosen) ?? choices[0];
+  const service = provider(slack);
   /*
    * Routing rules require `admin` on every surface; a `member` has `write`
    * only. Keep the button disabled with a reason so a member sees the access
@@ -21,14 +24,28 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
    */
   const owner = activeWorkspace(session.data)?.role === 'owner';
   const why = !owner
-    ? 'Only a workspace owner can set up notifications, because they post into Slack.'
+    ? 'Only a workspace owner can set up notifications, because they post into Slack or Teams.'
     : slack === undefined
-      ? 'Connect Slack (the Web API, not an export) to be told when this person contributes.'
+      ? 'Connect Slack or Teams to be told when this person contributes.'
       : email === undefined
         ? 'Sign in with an address on your team to be notified.'
         : undefined;
   return (
     <span title={why} className="inline-flex">
+      {choices.length > 1 && (
+        <select
+          aria-label="Messaging connection"
+          className="rounded-control border border-rule bg-ground p-2 text-base text-ink"
+          value={slack?.id}
+          onChange={(e) => setChosen(e.target.value)}
+        >
+          {choices.map((c) => (
+            <option key={c.id} value={c.id}>
+              {provider(c)} · {c.name}
+            </option>
+          ))}
+        </select>
+      )}
       <Control
         disabled={why !== undefined || create.isPending}
         onClick={() => {
@@ -49,7 +66,7 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
             {
               onSuccess: () =>
                 toast({
-                  message: `You will get a Slack message when “${memberName}” contributes.`,
+                  message: `You will get a ${service} message when “${memberName}” contributes.`,
                 }),
               onError: (e) => toast({ message: uiErrorMessage(e) }),
             },

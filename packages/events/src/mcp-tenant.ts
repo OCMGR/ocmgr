@@ -7,7 +7,7 @@ export function mcpTenantId(workspaceId: string, principal: string) {
   return `mcp_${createHash('sha256').update(`${workspaceId.toLowerCase()}\0${principal}`).digest('hex')}`;
 }
 
-/** Outpost's publish dedupe is global by id, including targeted publishes. */
+/** Outpost deduplicates by tenant and event ID, even across targeted destinations. */
 export function mcpLiveEventId(
   workspaceId: string,
   eventId: string,

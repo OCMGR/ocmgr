@@ -91,7 +91,9 @@ it('distinguishes successful saving from a failed verification and allows retry'
     http.post('/v1/connections/:id/verify', () =>
       refused
         ? HttpResponse.json(
-            { error: { code: 'CONNECTOR', message: 'Reconnect Typeform.' } },
+            {
+              error: { code: 'CONNECTOR', message: 'Reconnect Typeform. private-provider-detail' },
+            },
             { status: 502 },
           )
         : HttpResponse.json({ ok: true, message: 'Verified', details: {} }),
@@ -100,7 +102,10 @@ it('distinguishes successful saving from a failed verification and allows retry'
   const { user } = mountAt('/sources/c1?tab=settings');
   await screen.findByRole('option', { name: 'Contact email' });
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
-  await screen.findByText('Selection saved. Verification failed: Reconnect Typeform.');
+  await screen.findByText(
+    'Selection saved. Verification failed. Check access to the selected Typeform forms and their responses.',
+  );
+  expect(document.body).not.toHaveTextContent('private-provider-detail');
   refused = false;
   await user.click(screen.getByRole('button', { name: 'Save and verify' }));
   await screen.findByText(/Selection saved and access verified/);

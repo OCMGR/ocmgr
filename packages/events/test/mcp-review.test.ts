@@ -135,7 +135,7 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
       createApiKey(tx, { name: 'review', scopes: ['read'], createdBy: { type: 'system' } }),
     );
     await run((tx) => recordEventsDeliverySince(tx, new Date('2000-01-01')));
-    const acks: { eventId: string; destinationId: string; status: string }[] = [];
+    const acks: { eventId: string; destinationId: string; status: string; code?: string }[] = [];
     const attempts = vi.fn(async () => ({ attempts: acks }));
     const publish = vi.fn(async (_: import('../src/outpost.js').PublishInput) => {});
     const verify = vi.fn(async () => {});
@@ -467,6 +467,36 @@ describe.skipIf(databaseUrl() === null)('MCP independent principal delivery', ()
     await s.service().subscribe({ ...input, cursor: sub.cursor });
     expect(s.publish).toHaveBeenCalledTimes(before);
   });
+  it.each(['410', '413'])(
+    'advances past HTTP %s only for the rejecting MCP subscription',
+    async (code) => {
+      const s = await setup();
+      const otherInput = { ...input, arguments: { source: 'github' } };
+      const sub = await s.service().subscribe(input);
+      const other = await s.service().subscribe(otherInput);
+      const e = await s.record();
+      await publishEvent(s.run, s.ws, e.id, s.client);
+      await publishMcpEvent(s.run, s.ws, e.id, s.principal, s.client, 'https://ocmgr.test');
+      for (const [p] of s.publish.mock.calls) {
+        if (!p.destinationId) continue;
+        s.acks.push({
+          eventId: p.id,
+          destinationId: p.destinationId,
+          status: 'failed',
+          code: p.destinationId === sub.id ? code : '503',
+        });
+      }
+      s.publish.mockClear();
+      const refreshed = await s.service().subscribe({ ...input, cursor: sub.cursor });
+      expect(refreshed.cursor).not.toBe(sub.cursor);
+      expect(s.publish).not.toHaveBeenCalled();
+      const pending = await s.service().subscribe({ ...otherInput, cursor: other.cursor });
+      expect(pending.cursor).toBe(other.cursor);
+      expect(s.publish).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ destinationId: other.id, retryFailed: true }),
+      );
+    },
+  );
   it('keeps the live ID when replay beats native publishing and no attempt is logged yet', async () => {
     const s = await setup();
     const sub = await s.service().subscribe(input);

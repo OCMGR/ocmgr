@@ -12,8 +12,10 @@ import {
 } from '../../api/client.js';
 import { useEventSubscriptions } from '../../api/event-subscriptions.js';
 import { useConnections, useDestinations } from '../../api/queries.js';
+import { verifyConnection } from '../../api/verification.js';
 import { docsUrl } from '../../lib/docs.js';
 import { sourceName } from '../../lib/language.js';
+import { messagingLabel, provider } from '../../lib/messaging.js';
 import { connectionHref } from '../../lib/redirect.js';
 import { routingSourceGroups } from '../../lib/routing-sources.js';
 import { ago } from '../../lib/since.js';
@@ -31,7 +33,7 @@ import {
 } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { grouped, usePhone } from '../../ui/Shell.js';
-import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
+import { MessagingConnectionSelect, SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip, tooltipOwnsKey } from '../../ui/Tooltip.js';
@@ -266,7 +268,20 @@ export function plainFailure(reason: string): { text: string; fix?: 'reconnect' 
     case 'org_login_required':
       return { text: 'Slack no longer accepts this connection.', fix: 'reconnect' };
     case 'held_too_long':
-      return { text: 'This card waited over 24 hours for Slack permission.' };
+      return { text: 'This card waited over 24 hours for posting permission.' };
+    case 'teams_reconnect':
+      return { text: 'Reconnect Microsoft Teams.', fix: 'reconnect' };
+    case 'teams_forbidden':
+      return { text: 'Check Microsoft Graph permissions and team access.', fix: 'reconnect' };
+    case 'teams_self_dm':
+      return {
+        text: 'Choose a colleague or connect Teams with a separate sender account.',
+        fix: 'edit',
+      };
+    case 'teams_not_member':
+      return { text: 'This person is no longer on the Microsoft Teams roster.', fix: 'edit' };
+    case 'teams_not_found':
+      return { text: 'This Teams conversation could not be found.', fix: 'edit' };
     case 'not_in_channel':
       return { text: 'The Slack app is not in this channel. Invite it from Slack.' };
     case 'channel_not_found':
@@ -320,7 +335,7 @@ function generatedName(
  *    plain words and the fix beside it. `skipped` deliveries are the number
  *    that matters: a wall of them is a misconfigured rule, and an empty list is
  *    a quiet week.
- * 3. **Only Slack Web API connections are offered as destinations.** A
+ * 3. **Only Slack Web API and Teams connections are offered as destinations.** A
  *    `slack-export` import is a ZIP file with no token; offering it and failing
  *    later would be a form asking a question with a wrong answer on it.
  */
@@ -372,6 +387,7 @@ export function Routing({
       ? agentDestinations.data.destinations.filter((d) => d.type === 'claude_routine').length +
         subscriptions.data.subscriptions.length
       : undefined;
+  const providers = messagingLabel(state.destinations);
   const tabs = (
     <nav aria-label="Routing views" className="flex h-10 gap-7 border-b border-rule text-cell">
       {isOwner && (
@@ -385,7 +401,7 @@ export function Routing({
             !agentsShown ? 'border-accent font-semibold' : 'border-transparent text-muted',
           )}
         >
-          Slack rules{' '}
+          {providers} rules{' '}
           <span className="text-fine font-normal text-muted">
             {rules.data?.rules.length ?? '—'}
           </span>
@@ -466,13 +482,13 @@ export function Routing({
         <div>
           <h2 className="text-title-m font-semibold md:text-section md:tracking-normal">
             <Tooltip
-              content="Post community activity to Slack as it happens."
+              content={`Post community activity to ${providers} as it happens.`}
               docsHref={docsUrl('routing', 'configure')}
             >
               Routing
             </Tooltip>
           </h2>
-          <p className="mt-1 text-base text-muted md:hidden">Cards your team gets in Slack</p>
+          <p className="mt-1 text-base text-muted md:hidden">Cards your team gets in {providers}</p>
         </div>
         <Tooltip
           content="DMs go to your team only."
@@ -491,15 +507,15 @@ export function Routing({
       {tabs}
 
       {connectionQuery?.isPending ? (
-        <LoadingRows label="Checking Slack" rows={1} />
+        <LoadingRows label="Checking messaging connections" rows={1} />
       ) : connectionQuery?.isError ? (
         <div className="flex items-center gap-3 text-cell">
-          Couldn't check Slack.{' '}
+          Couldn't check messaging connections.{' '}
           <Control onClick={() => void connectionQuery.refetch()}>Retry</Control>
         </div>
       ) : readiness.length === 0 ? (
         <div className="flex items-center justify-between rounded-panel border border-rule p-4 text-cell">
-          <span className="text-muted">No Slack connection can post yet</span>
+          <span className="text-muted">No Slack or Teams connection can post yet</span>
           <Link
             to="/sources/connect/$kind"
             params={{ kind: 'slack' }}
@@ -507,11 +523,32 @@ export function Routing({
           >
             Connect Slack
           </Link>
+          <Link to="/sources/connect/$kind" params={{ kind: 'teams' }} className="text-accent-text">
+            Connect Microsoft Teams
+          </Link>
         </div>
       ) : (
         <div className="flex flex-col gap-2">
+          {!state.destinations.some((c) => provider(c) === 'Teams') && (
+            <Link
+              to="/sources/connect/$kind"
+              params={{ kind: 'teams' }}
+              className="text-accent-text"
+            >
+              Connect Microsoft Teams
+            </Link>
+          )}
+          {!state.destinations.some((c) => c.kind === 'slack') && (
+            <Link
+              to="/sources/connect/$kind"
+              params={{ kind: 'slack' }}
+              className="text-accent-text"
+            >
+              Connect Slack
+            </Link>
+          )}
           {readiness.map((r) => (
-            <SlackReadiness
+            <MessagingReadiness
               key={r.connectionId}
               readiness={r}
               primary={primaryId === r.connectionId}
@@ -547,6 +584,7 @@ export function Routing({
               (!ready.canPost || (rule.destination.kind === 'user' && !ready.canDm));
             return (
               <RuleRow
+                service={ready?.auth === 'oauth2' ? 'Teams' : 'Slack'}
                 key={rule.id}
                 rule={rule}
                 last={index === all.length - 1}
@@ -690,6 +728,7 @@ export function Routing({
 // ---------------------------------------------------------------------------
 
 export function RuleRow({
+  service = 'Slack',
   rule,
   busy,
   blocked = false,
@@ -702,6 +741,7 @@ export function RuleRow({
   onSkipped,
 }: {
   rule: RoutingRule;
+  service?: 'Slack' | 'Teams';
   last: boolean;
   busy: boolean;
   blocked?: boolean;
@@ -748,7 +788,7 @@ export function RuleRow({
         <Tooltip
           content={
             blocked
-              ? "Can't be switched on until Slack grants the missing permission."
+              ? `Can't be switched on until ${service} grants the missing permission.`
               : rule.enabled
                 ? 'Stop posting matching cards.'
                 : 'Start posting matching cards.'
@@ -811,13 +851,13 @@ export function RuleRow({
                 postingHeld
                   ? 'Matching cards are held, not lost; those from the last 24 h post when permission is back.'
                   : rule.destination.kind === 'user'
-                    ? 'Skipped DM cards are not replayed when permission returns. Grant Slack permission to send future cards.'
-                    : 'Grant Slack permission to send future cards.'
+                    ? 'Skipped DM cards are not replayed when permission returns. Grant permission to send future cards.'
+                    : 'Grant permission to send future cards.'
               }
               docsHref={docsUrl('routing', 'see-what-it-delivered')}
             >
               <span className="text-danger">
-                <span aria-hidden="true">● </span>Paused: needs Slack permission
+                <span aria-hidden="true">● </span>Paused: needs {service} permission
               </span>
             </Tooltip>
           ) : !rule.enabled ? (
@@ -840,7 +880,9 @@ export function RuleRow({
           ))}
           {rule.filter.not_team === false && <span>· Includes team</span>}
           {draft && blocked && (
-            <span>· needs Slack permission{rule.destination.kind === 'user' ? ' to DM' : ''}</span>
+            <span>
+              · needs {service} permission{rule.destination.kind === 'user' ? ' to DM' : ''}
+            </span>
           )}
         </div>
         {phone && (
@@ -863,7 +905,7 @@ export function RuleRow({
                 ? `${grouped(skipped)} skipped`
                 : !recovered && failed > 0
                   ? `${grouped(failed)} failed`
-                  : 'Needs Slack permission'}
+                  : `Needs ${service} permission`}
               {reason ? ` · ${plainFailure(reason).text}` : ''}
             </span>
             <button
@@ -995,28 +1037,25 @@ function connectionReadiness(c: Connection): Readiness {
     name: c.name,
     canPost: d?.chatWrite === true,
     canDm: d?.imWrite === true,
-    canReadMembers: d?.emailScope === true,
+    canReadMembers: provider(c) === 'Teams' ? d?.canReadMembers === true : d?.emailScope === true,
     checkedAt: c.lastVerify?.checkedAt ?? null,
-    auth: d?.auth === 'manifest' ? 'manifest' : 'token',
+    auth: provider(c) === 'Teams' ? 'oauth2' : d?.auth === 'manifest' ? 'manifest' : 'token',
     ruleCount: 0,
   };
 }
-function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; primary: boolean }) {
+function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; primary: boolean }) {
   const cache = useQueryClient();
+  const teams = r.auth === 'oauth2';
+  const service = teams ? 'Teams' : 'Slack';
   const [url, setUrl] = useState<string>();
   const toast = useToast();
   const verify = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await api.POST('/v1/connections/{id}/verify', {
-          params: { path: { id: r.connectionId } },
-          body: {},
-        }),
-      ),
+    mutationFn: async () => verifyConnection(r.connectionId, teams ? 'teams' : 'slack'),
     onSuccess: (result) => {
       void cache.invalidateQueries({ queryKey: ['routing-rules'] });
       void cache.invalidateQueries({ queryKey: ['connections'] });
-      toast({ message: result.ok ? 'Slack checked.' : result.message });
+      void cache.invalidateQueries({ queryKey: ['discovered-targets', r.connectionId] });
+      toast({ message: result.ok ? `${service} checked.` : result.message });
     },
     onError: (err) => toast({ message: message(err) }),
   });
@@ -1031,7 +1070,7 @@ function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; prima
     onSuccess: (result) => {
       const next = connectionHref(result.human_url);
       if (!next) {
-        toast({ message: 'Invalid Slack consent URL.' });
+        toast({ message: `Invalid ${service} consent URL.` });
         return;
       }
       setUrl(next);
@@ -1057,7 +1096,10 @@ function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; prima
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 text-cell">
         <div className="flex items-center gap-2.5">
           <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-healthy" />
-          <strong>{r.name}</strong>
+          <strong>
+            {teams ? 'Teams · ' : ''}
+            {r.name}
+          </strong>
           <span className="text-muted">Connected</span>
         </div>
         <div className="flex items-center gap-4">
@@ -1087,8 +1129,10 @@ function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; prima
               ●
             </span>
           )}
-          <SourceIcon decorative kind="slack" name={`Slack · ${r.name}`} />{' '}
-          <strong>Slack · {r.name}: </strong>
+          <SourceIcon decorative kind={teams ? 'teams' : 'slack'} name={`${service} · ${r.name}`} />{' '}
+          <strong>
+            {service} · {r.name}:{' '}
+          </strong>
           {!known ? (
             'not checked yet'
           ) : (
@@ -1103,7 +1147,10 @@ function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; prima
               {!r.canPost && (
                 <>
                   {' '}
-                  (<span className="font-mono text-fine">chat:write</span>{' '}
+                  (
+                  <span className="font-mono text-fine">
+                    {teams ? 'ChannelMessage.Send' : 'chat:write'}
+                  </span>{' '}
                   {r.lostAt?.chatWrite ? 'was removed' : 'not granted'})
                 </>
               )}
@@ -1117,7 +1164,11 @@ function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; prima
           <p className="pl-3 text-fine text-muted">
             Can read members {r.canReadMembers ? '✓' : '✗'} ·{' '}
             <Tooltip
-              content="Rules can post to channels; DMs to your team need im:write too."
+              content={
+                teams
+                  ? 'DMs need Chat.ReadWrite and a synced team roster.'
+                  : 'Rules can post to channels; DMs to your team need im:write too.'
+              }
               docsHref={docsUrl('routing', 'configure')}
             >
               <span>can DM your team {r.canDm ? '✓' : '✗'}</span>
@@ -1147,9 +1198,11 @@ function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; prima
         ) : (
           <Tooltip
             content={
-              r.canPost
-                ? 'Grant im:write so rules can DM your team.'
-                : 'Rules can be drafted but not enabled until Slack grants chat:write again.'
+              teams
+                ? 'Reconnect Teams and check the delegated Graph permissions.'
+                : r.canPost
+                  ? 'Grant im:write so rules can DM your team.'
+                  : 'Rules can be drafted but not enabled until Slack grants chat:write again.'
             }
             docsHref={docsUrl('routing', 'configure')}
           >
@@ -1158,14 +1211,14 @@ function SlackReadiness({ readiness: r, primary }: { readiness: Readiness; prima
               disabled={grant.isPending}
               onClick={() => grant.mutate()}
             >
-              Grant Slack permission
+              Grant {service} permission
             </Control>
           </Tooltip>
         ))
       )}
       {url && (
         <a href={url} target="_blank" rel="noreferrer" className="text-accent-text">
-          Continue to Slack ↗
+          Continue to {service} ↗
         </a>
       )}
     </div>
@@ -1393,8 +1446,8 @@ function RuleSheet({
   const [focusKey, setFocusKey] = useState<ConditionKey | null>(null);
   const editing = sheet?.mode === 'edit' ? sheet.rule : undefined;
   const pending = create.isPending || update.isPending;
-  // With no Slack Web API connection there is nowhere to post, so creation waits.
-  const noSlack = destinations.length === 0;
+  // With no messaging connection there is nowhere to post, so creation waits.
+  const noDestination = destinations.length === 0;
   const readiness = state.rules.data?.readiness?.find((r) => r.connectionId === chosen);
   const blocked =
     readiness?.checkedAt != null &&
@@ -1466,12 +1519,14 @@ function RuleSheet({
       return undefined;
     return d.kind === 'user' ? d.userName : d.channelName;
   })();
+  const teams = provider(destinations.find((c) => c.id === chosen)) === 'Teams';
+  const unavailable = teams && !draft.dmMe && !chosenOption && (!editing || destinationChanged);
+  const person = draft.destinationKind === 'user';
+  const fallback = teams ? (person ? 'Saved colleague' : 'Saved channel') : draft.channel;
   const destName =
     draft.channel === ''
       ? undefined
-      : draft.destinationKind === 'user'
-        ? `DM · ${chosenOption?.name ?? heldName ?? draft.channel}`
-        : `#${chosenOption?.name ?? heldName ?? draft.channel}`;
+      : `${person ? 'DM · ' : '#'}${chosenOption?.name ?? heldName ?? fallback}`;
   const generated = generatedName(draft, {
     segmentName: draft.segment ? segmentName(draft.segment) : undefined,
     destination: destName,
@@ -1540,7 +1595,7 @@ function RuleSheet({
   /** Create, switched off. Resolves to the new rule's id. */
   const createRule = async (): Promise<{ id: string } | undefined> => {
     setFailure(null);
-    if ((!draft.dmMe && draft.channel.trim() === '') || chosen === undefined) {
+    if (unavailable || (!draft.dmMe && draft.channel.trim() === '') || chosen === undefined) {
       setFailure('Choose where to post it.');
       return undefined;
     }
@@ -1565,7 +1620,7 @@ function RuleSheet({
   /** Save an edit. Resolves false when the form refused it before asking. */
   const saveEdit = async (rule: RoutingRule): Promise<boolean> => {
     setFailure(null);
-    if (draft.channel.trim() === '') {
+    if (unavailable || draft.channel.trim() === '') {
       setFailure('Choose where to post it.');
       return false;
     }
@@ -1627,7 +1682,7 @@ function RuleSheet({
               result.sent
                 ? {
                     message: 'Rule saved, switched off.',
-                    detail: `Test posted to ${destName ?? 'Slack'}.`,
+                    detail: `Test posted to ${destName ?? messagingLabel(destinations)}.`,
                   }
                 : {
                     message: 'Rule saved, switched off. The test did not go through.',
@@ -1970,28 +2025,43 @@ function RuleSheet({
             <SectionLabel>Post to</SectionLabel>
             {destinations.length === 0 ? (
               <p className="text-base text-muted">
-                No Slack connection yet.{' '}
+                No messaging connection yet.{' '}
                 <Link
                   to="/sources/connect/$kind"
                   params={{ kind: 'slack' }}
                   className="text-accent-text hover:underline"
                 >
                   Connect Slack
+                </Link>{' '}
+                <Link
+                  to="/sources/connect/$kind"
+                  params={{ kind: 'teams' }}
+                  className="text-accent-text"
+                >
+                  Connect Microsoft Teams
                 </Link>
               </p>
             ) : draft.dmMe ? (
-              <Tooltip
-                content="DMs go to your team only."
-                docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
-              >
-                <button
-                  type="button"
-                  onClick={() => set({ dmMe: false })}
-                  className="self-start text-cell text-accent-text"
+              <>
+                <MessagingConnectionSelect
+                  connections={destinations}
+                  connectionId={chosen}
+                  disabled={pending}
+                  onChange={(connectionId) => set({ connectionId, channel: '' })}
+                />
+                <Tooltip
+                  content="DMs go to your team only."
+                  docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
                 >
-                  DM me · Change
-                </button>
-              </Tooltip>
+                  <button
+                    type="button"
+                    onClick={() => set({ dmMe: false })}
+                    className="self-start text-cell text-accent-text"
+                  >
+                    DM me · Change
+                  </button>
+                </Tooltip>
+              </>
             ) : (
               <SlackTargetPicker
                 connections={destinations}
@@ -2106,28 +2176,36 @@ function RuleSheet({
           <div className="flex items-center gap-2">
             <Tooltip
               content={
-                noSlack
-                  ? 'Connect Slack first: a test card needs a Slack connection to post to.'
+                noDestination
+                  ? 'Connect Slack or Teams to post a test card.'
                   : incompatible
                     ? 'Remove the conditions marked in red before sending a test.'
-                    : destinationChanged
-                      ? 'Save destination changes before sending a test.'
-                      : blocked
-                        ? 'Grant Slack permission before sending a test.'
-                        : 'Posts one preview card to this destination.'
+                    : unavailable
+                      ? 'Choose a Teams destination.'
+                      : destinationChanged
+                        ? 'Save destination changes before sending a test.'
+                        : blocked
+                          ? 'Grant posting permission before sending a test.'
+                          : 'Posts one preview card to this destination.'
               }
               docsHref={docsUrl('routing', 'configure')}
               disabledReason={
-                noSlack || destinationChanged || blocked || triggerless || incompatible
+                noDestination ||
+                unavailable ||
+                destinationChanged ||
+                blocked ||
+                triggerless ||
+                incompatible
               }
             >
               <Control
                 disabled={
-                  noSlack ||
+                  noDestination ||
                   pending ||
                   test.isPending ||
                   incompatible ||
                   triggerless ||
+                  unavailable ||
                   destinationChanged ||
                   blocked
                 }
@@ -2139,24 +2217,26 @@ function RuleSheet({
             </Tooltip>
             <Tooltip
               content={
-                noSlack
-                  ? 'Connect Slack first: a rule needs a Slack connection to post to.'
-                  : incompatible
-                    ? `Remove the conditions marked in red before saving: a segment rule takes only Person tag.`
-                    : triggerless
-                      ? isSegment
-                        ? 'Choose a segment to watch.'
-                        : 'Choose a source, or add a member, segment or organization tag.'
-                      : 'Saves this rule. New rules start switched off.'
+                noDestination
+                  ? 'Connect Slack or Teams to create a rule.'
+                  : unavailable
+                    ? 'Choose a Teams destination.'
+                    : incompatible
+                      ? `Remove the conditions marked in red before saving: a segment rule takes only Person tag.`
+                      : triggerless
+                        ? isSegment
+                          ? 'Choose a segment to watch.'
+                          : 'Choose a source, or add a member, segment or organization tag.'
+                        : 'Saves this rule. New rules start switched off.'
               }
               docsHref={docsUrl('routing', 'configure')}
-              disabledReason={noSlack || incompatible || triggerless}
+              disabledReason={noDestination || unavailable || incompatible || triggerless}
             >
               <Control
                 variant="solid"
                 type="submit"
                 form="routing-rule"
-                disabled={noSlack || pending || incompatible || triggerless}
+                disabled={noDestination || unavailable || pending || incompatible || triggerless}
                 aria-describedby={triggerless ? 'routing-trigger-hint' : undefined}
               >
                 {pending

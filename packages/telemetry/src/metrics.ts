@@ -1,5 +1,7 @@
 /** Instrument names are ADR 0052's; exporter names are pinned by the scrape test. */
 export const METRICS = {
+  'datum.jobs.notify_sent': ['counter', '{notification}'],
+  'datum.jobs.notify_coalesced': ['counter', '{notification}'],
   'datum.inbound.merge.fallbacks': ['counter', '{fallback}'],
   'datum.inbound.merge.size': ['histogram', '{receipt}'],
   'datum.inbound.commit.lag': ['histogram', 's'],
@@ -18,6 +20,7 @@ export const METRICS = {
   'datum.inbound.fairshare.contended': ['counter', '{fetch}'],
   'datum.inbound.fairshare.claim_lost': ['counter', '{claim}'],
   'datum.webhook.refusals': ['counter', '{request}'],
+  'datum.webhook.enqueue_skipped': ['counter', '{receipt}'],
   'datum.db.table.size': ['gauge', 'By'],
   'datum.db.table.dead_tuples': ['gauge', '{tuple}'],
   'datum.db.table.vacuum.age': ['gauge', 's'],
@@ -68,6 +71,8 @@ export type MetricName = keyof typeof METRICS;
 
 /** Exact exported series vocabulary; tested against the real exporter. */
 export const PROMETHEUS_SERIES = [
+  'datum_jobs_notify_sent_total',
+  'datum_jobs_notify_coalesced_total',
   'datum_inbound_merge_fallbacks_total',
   'datum_inbound_merge_size',
   'datum_inbound_merge_size_bucket',
@@ -101,6 +106,7 @@ export const PROMETHEUS_SERIES = [
   'datum_inbound_fairshare_contended_total',
   'datum_inbound_fairshare_claim_lost_total',
   'datum_webhook_refusals_total',
+  'datum_webhook_enqueue_skipped_total',
   'datum_db_table_size',
   'datum_db_table_dead_tuples',
   'datum_db_table_vacuum_age',

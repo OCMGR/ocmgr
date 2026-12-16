@@ -106,7 +106,7 @@ export const SearchMembersInput = z.strictObject({
     .enum(MEMBER_SORTS)
     .optional()
     .describe(
-      'last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity; name: alphabetical; first_seen: newest earliest-account timestamp first.',
+      'last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity (unfiltered order refreshes hourly; displayed counts and histograms are live); name: alphabetical; first_seen: newest earliest-account timestamp first.',
     ),
   include: z
     .array(z.enum(MEMBER_INCLUDES))

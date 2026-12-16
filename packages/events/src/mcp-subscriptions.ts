@@ -44,7 +44,7 @@ const identityParams = z
     name: z.string(),
     arguments: z.record(z.string(), z.unknown()).default({}),
     delivery: z.object({
-      mode: z.string(),
+      mode: z.string().optional(),
       url: z.string().max(4096),
       secret: z.string().optional(),
     }),
@@ -93,7 +93,11 @@ function parse(raw: unknown, subscribing: boolean) {
   const parsed = identityParams.safeParse(raw);
   if (!parsed.success) throw new McpEventError(-32602, 'Invalid event subscription parameters');
   const input = parsed.data;
-  if (input.delivery.mode !== 'webhook')
+  // SEP-3415 unsubscribe identifies delivery by URL alone. ChatGPT also
+  // sends mode. Subscribe still requires an explicit webhook mode and secret.
+  if (subscribing && input.delivery.mode === undefined)
+    throw new McpEventError(-32602, 'Missing delivery mode');
+  if (input.delivery.mode !== undefined && input.delivery.mode !== 'webhook')
     throw new McpEventError(-32014, 'Only webhook delivery is supported', {
       feature: 'deliveryMode',
       value: input.delivery.mode,
@@ -276,10 +280,18 @@ export function mcpSubscriptions(options: {
         ...replay,
       };
     },
-    async unsubscribe(raw: unknown) {
+    async unsubscribe(raw: unknown, { requireExisting = false } = {}) {
       const input = parse(raw, false);
       const id = subscriptionId(workspaceId, identity, input.url.href, input.name, input.arguments);
-      await cancelMcpSubscription(run, workspaceId, client, id, principal.principal);
+      const { canceled } = await cancelMcpSubscription(
+        run,
+        workspaceId,
+        client,
+        id,
+        principal.principal,
+      );
+      if (requireExisting && !canceled)
+        throw new McpEventError(-32011, 'Unknown subscription', { kind: 'subscription' });
       return {};
     },
   };

@@ -18,7 +18,7 @@ export const SETUP_GUIDES: Record<
   circle: {
     primary: ['token', 'monthlyRequestBudget'],
     introduction:
-      'Use an Admin API v2 token from Circle’s Developers → Tokens page. Datum finds your community. Choose a request budget below your remaining Circle allowance; daily sync starts off.',
+      'Use an Admin API v2 token from Circle’s Developers → Tokens page. Datum finds your community. Daily sync starts off.',
   },
   github: {
     primary: ['org'],
@@ -50,6 +50,11 @@ export const SETUP_GUIDES: Record<
   'piece:hubspot': {
     primary: ['clientId', 'clientSecret'],
     introduction: 'This server has no Datum HubSpot app. Create your own in 5 steps, then connect.',
+  },
+  teams: {
+    primary: ['tenantId', 'teamId', 'clientId', 'clientSecret'],
+    introduction:
+      'Connect one team with a Microsoft Entra web app. Cards appear under the work account you sign in with. Sync the roster for staff DMs. Datum does not import chat history.',
   },
   meetup: {
     primary: ['urlname', 'clientId', 'clientSecret'],

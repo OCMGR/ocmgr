@@ -57,7 +57,7 @@ export function timestamp(value: unknown): string {
     throw new Error('Circle returned an invalid timestamp');
   return new Date(String(value)).toISOString();
 }
-const WRONG_COMMUNITY =
+export const WRONG_COMMUNITY =
   'Circle response belongs to a different community; check communityId and token.';
 export function assertCommunity(ctx: Ctx, value: unknown): void {
   if (id(value) !== ctx.config.communityId) throw new Error(WRONG_COMMUNITY);

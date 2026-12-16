@@ -133,18 +133,12 @@ describe('the launch sinks', () => {
       if (m.sink.kind === 'crm') {
         expect(m.sink.actions.merge, `${id}: a CRM sink must re-point a merge`).toBeDefined();
       } else {
-        // A warehouse row is keyed by ocmgr's member id, so a merge is the
-        // survivor's row being written and the loser's ceasing to be written to.
-        // Rewriting the key in the one store whose value is that it does not get
-        // rewritten would be the wrong trade.
-        // One exception, and it still rewrites no key: a spreadsheet is read by
-        // people, so the loser's row is blanked and points at the survivor —
-        // the key column keeps the loser's id.
+        // Retirement preserves the original key, including in a spreadsheet.
         if (sinkTransport(m.sink.actions.merge ?? m.sink.actions.upsert) === 'sheet')
           expect(JSON.stringify(m.sink.actions.merge?.body)).not.toMatch(
             /"key"\s*:\s*"\{survivor\}"/,
           );
-        else expect(m.sink.actions.merge, `${id}: warehouses do not re-point`).toBeUndefined();
+        else expect(m.sink.actions.merge).toEqual(m.sink.actions.upsert);
       }
     },
   );

@@ -4,6 +4,7 @@ import { useDestinations, useSendableSubscriptions } from '../../api/queries.js'
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { webHref } from '../../lib/href.js';
+import { messagingLabel } from '../../lib/messaging.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
@@ -132,6 +133,7 @@ export function SendCard({
     failure,
     setFailure,
     targets,
+    options,
   } = useSendCard();
   const [target, setTarget] = useState<'slack' | 'agent'>('slack');
   // Sending to an agent is admin-only on the server; a member would only ever
@@ -149,6 +151,7 @@ export function SendCard({
     >
       {owner && (
         <SendTargetTabs
+          service={messagingLabel(postable)}
           target={target}
           disabled={working}
           onChange={(t) => {
@@ -164,13 +167,20 @@ export function SendCard({
           {postable.length === 0 ? (
             // Use the same "no Slack" message and link wherever a card is sent.
             <p className="text-base text-muted">
-              Connect Slack to send cards.{' '}
+              Connect Slack or Teams to send cards.{' '}
               <Link
                 to="/sources/connect/$kind"
                 params={{ kind: 'slack' }}
                 className="text-accent-text"
               >
                 Connect Slack
+              </Link>{' '}
+              <Link
+                to="/sources/connect/$kind"
+                params={{ kind: 'teams' }}
+                className="text-accent-text"
+              >
+                Connect Microsoft Teams
               </Link>
             </p>
           ) : (
@@ -212,7 +222,7 @@ export function SendCard({
           <div className="flex items-center gap-2">
             <Control
               variant="solid"
-              disabled={busy || chosen === undefined || destination === ''}
+              disabled={busy || chosen === undefined || !options.some((o) => o.id === destination)}
               onClick={() => {
                 setFailure(null);
                 if (chosen === undefined) return;
@@ -239,10 +249,12 @@ export function SendCard({
 
 /** The Slack / Agent choice, for every dialog that sends something somewhere. */
 export function SendTargetTabs({
+  service = 'Slack',
   target,
   disabled,
   onChange,
 }: {
+  service?: string;
   target: 'slack' | 'agent';
   disabled: boolean;
   onChange: (target: 'slack' | 'agent') => void;
@@ -257,7 +269,7 @@ export function SendTargetTabs({
           aria-pressed={t === target}
           onClick={() => onChange(t)}
         >
-          {t === 'slack' ? 'Slack' : 'Agent'}
+          {t === 'slack' ? service : 'Agent'}
         </Control>
       ))}
     </div>

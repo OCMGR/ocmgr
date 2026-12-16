@@ -29,7 +29,7 @@
  *    on the rule, rather than six attempts over an hour ending in a dead letter
  *    that says "ratelimited".
  */
-import type { SourceKind } from '@ocmgr/core';
+import { type SourceKind, TEAMS_CHANNEL_ID, TEAMS_DM_PREFIX, TEAMS_USER_ID } from '@ocmgr/core';
 
 import { schema } from '@ocmgr/db';
 
@@ -501,7 +501,7 @@ export const deliveryConnectionSql = sql`case when d.status = 'sent' then d.post
   when d.destination_connection_id = r.destination_connection_id then d.destination_connection_id end`;
 
 export const ROUTING_DESTINATION_UNCONFIRMED =
-  'not posted: the original Slack connection is unknown or the rule moved to another connection';
+  'not posted: the original messaging connection is unknown or the rule moved to another connection';
 
 // A current label or template belongs only to the matching delivery address.
 export const sameDeliveryDestination = sql`${deliveryConnectionSql} = r.destination_connection_id
@@ -543,7 +543,17 @@ export function deliveryView(row: DeliveryRow): DeliveryView {
     ...(row.destination_user_id !== null ? { userId: row.destination_user_id } : {}),
     ...(row.posted_connection_id != null ? { postedConnectionId: row.posted_connection_id } : {}),
     ...(row.slack_ts !== null ? { slackTs: row.slack_ts } : {}),
-    ...(row.error !== null ? { error: row.error } : {}),
+    ...(row.error !== null
+      ? {
+          error:
+            row.error === ROUTING_RECONNECT_ERROR &&
+            (TEAMS_USER_ID.test(row.destination_user_id ?? '') ||
+              TEAMS_CHANNEL_ID.test(row.channel_id ?? '') ||
+              row.channel_id?.startsWith(TEAMS_DM_PREFIX))
+              ? 'Reconnect Microsoft Teams in Settings → Sources to release this card.'
+              : row.error,
+        }
+      : {}),
     ...(row.posted_at !== null ? { postedAt: iso(row.posted_at) } : {}),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),

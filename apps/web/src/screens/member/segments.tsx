@@ -6,19 +6,21 @@ import { Menu, MenuItem, Tag } from '../../ui/primitives.js';
 import { StatusChip } from '../../ui/StatusChip.js';
 import { useMemberSegments } from './use-segments.js';
 
+const membershipRow = 'flex w-full flex-wrap items-center gap-1';
+
 /** The name, and which half of the segment this membership is. */
 export function SegmentChipLabel({
   segment,
 }: {
   segment: { name: string; kind: string; status?: string };
 }) {
+  const name = segment.status ? `${segment.name} · ${segment.status}` : segment.name;
   return (
-    <span className="inline-flex items-center gap-1">
-      <span className="truncate">
-        {segment.name}
-        {segment.status ? ` · ${segment.status}` : ''}
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+      <span className="truncate" title={name}>
+        {name}
       </span>
-      <span className="text-fine text-muted">
+      <span className="shrink-0 whitespace-nowrap text-fine text-muted">
         {segment.kind === 'both' ? 'manual and filter' : segment.kind}
       </span>
     </span>
@@ -35,8 +37,7 @@ export function SegmentChipLabel({
  * `both` keeps the filter membership. The two reasons share one membership row,
  * distinguished by `kind`.
  *
- * "since <date>" is the title rather than a second line: the date matters when
- * you are looking for it and is noise the rest of the time.
+ * Keep the entry date together, moving it below the chip when space is tight.
  */
 export function MemberSegments({ memberId, value }: { memberId: string; value: unknown }) {
   const canWrite = useCanWrite();
@@ -64,7 +65,12 @@ export function MemberSegments({ memberId, value }: { memberId: string; value: u
           segment.status === undefined ? (
             <span className="text-badge text-muted">Status</span>
           ) : (
-            <StatusChip status={segment.status} vocabulary={vocabulary} />
+            <span
+              className="flex min-w-0 max-w-28"
+              title={vocabulary.find((v) => v.key === segment.status)?.label ?? segment.status}
+            >
+              <StatusChip status={segment.status} vocabulary={vocabulary} />
+            </span>
           )
         }
         align="left"
@@ -116,13 +122,14 @@ export function MemberSegments({ memberId, value }: { memberId: string; value: u
         const menu = statusMenu(segment);
         // With a vocabulary the status is the menu's chip; the label need not say it twice.
         const label = menu === null ? segment : { name: segment.name, kind: segment.kind };
+        const entered = segment.enteredAt && (
+          <span className="ml-auto whitespace-nowrap text-fine text-muted">
+            entered {dayMonthYear(segment.enteredAt)}
+          </span>
+        );
         if (segment.kind === 'explicit' || segment.kind === 'both') {
           return (
-            <span
-              key={`${segment.id}-${segment.name}`}
-              title={since}
-              className="flex w-full items-center gap-1"
-            >
+            <span key={`${segment.id}-${segment.name}`} title={since} className={membershipRow}>
               <Tag
                 removeLabel={`Remove from segment ${segment.name}`}
                 onRemove={
@@ -160,22 +167,18 @@ export function MemberSegments({ memberId, value }: { memberId: string; value: u
                 )}
               </Tag>
               {menu}
-              {segment.enteredAt && (
-                <span className="ml-auto text-fine text-muted">
-                  entered {dayMonthYear(segment.enteredAt)}
-                </span>
-              )}
+              {entered}
             </span>
           );
         }
         return segment.id === '' ? (
-          <span key={segment.name} title={since}>
+          <span key={segment.name} title={since} className="max-w-full">
             <Tag>
               <SegmentChipLabel segment={label} />
             </Tag>
           </span>
         ) : (
-          <span key={segment.id} className="flex w-full items-center gap-1">
+          <span key={segment.id} className={membershipRow}>
             <Link
               to="/segments"
               search={{ open: segment.id, tab: 'filter' }}
@@ -185,11 +188,7 @@ export function MemberSegments({ memberId, value }: { memberId: string; value: u
               <SegmentChipLabel segment={label} />
             </Link>
             {menu}
-            {segment.enteredAt && (
-              <span className="ml-auto text-fine text-muted">
-                entered {dayMonthYear(segment.enteredAt)}
-              </span>
-            )}
+            {entered}
           </span>
         );
       })}
@@ -209,7 +208,7 @@ export function MemberSegments({ memberId, value }: { memberId: string; value: u
               .then(() => toast({ message: `Added to “${name}”.` }), refused);
           }}
           onBlur={() => setAdding(false)}
-          className="rounded-chip border border-rule bg-ground px-[7px] py-[2px] text-badge text-ink"
+          className="max-w-full rounded-chip border border-rule bg-ground px-[7px] py-[2px] text-badge text-ink"
         >
           <option value="">Choose a segment…</option>
           {candidates.map((s) => (

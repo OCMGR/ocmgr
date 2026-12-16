@@ -547,6 +547,100 @@ describe.skipIf(!hasDb)('routing', () => {
       }),
     );
 
+  it('routes Teams cards, validates connection changes and fences DMs to staff on that roster', async () => {
+    const channel = '19:abc_123@thread.tacv2';
+    const user = '00000000-0000-4000-8000-000000000001';
+    const scopes = ['ChannelMessage.Send', 'User.Read', 'TeamMember.Read.All', 'Chat.ReadWrite'];
+    const teams = await dbx.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx, 'generic');
+      await tx
+        .update(schema.connections)
+        .set({ config: { connector: 'teams' } })
+        .where(eq(schema.connections.id, connectionId));
+      await connectionActivated(tx, connectionId, { grantedScopes: scopes });
+      await tx.insert(schema.identities).values({
+        connectionId,
+        sourceKind: 'generic',
+        externalId: user,
+        memberId,
+        firstSeen: new Date(),
+      });
+      return connectionId;
+    });
+    const checkDestination = async () => ({
+      ...(await okDestination()),
+      connector: 'teams',
+      scopes,
+    });
+    const rule = await seedRule({
+      destinationConnectionId: teams,
+      destinationChannelId: channel,
+      checkDestination,
+    });
+    const rules = await dbx.db.tenant(ws, (tx) => listRoutingRules(tx));
+    expect(rules.readiness.find((r) => r.connectionId === teams)).toMatchObject({
+      canPost: true,
+      canDm: true,
+      auth: 'oauth2',
+    });
+    expect(rules.rules[0]?.state).toBe('active');
+    await expect(
+      dbx.db.tenant(ws, (tx) =>
+        updateRoutingRule(tx, {
+          rule: rule.id,
+          destinationConnectionId: destination,
+          enabled: false,
+        }),
+      ),
+    ).rejects.toThrow(/Slack/);
+    await expect(
+      seedRule({
+        destinationConnectionId: teams,
+        destinationChannelId: `teams-dm:${user}:19:fake@unq.gbl.spaces`,
+        enabled: false,
+      }),
+    ).rejects.toThrow(/person/);
+    const activity = await seedActivity();
+    const result = await dbx.db.tenant(ws, (tx) => evaluateActivity(tx, activity));
+    const deliveryId = result.created[0]?.deliveryId;
+    if (!deliveryId) throw new Error('missing Teams delivery');
+    const poster = new RecordedSlack();
+    poster.failures.push(new MessageDeliveryError('teams_reconnect', 'Consent expired', false));
+    expect(await deliver(dbx.db, ws, deliveryId, { poster, connectionId: teams })).toMatchObject({
+      status: 'noop',
+    });
+    const held = await dbx.db.tenant(ws, (tx) => listDeliveries(tx));
+    expect(held.deliveries[0]).toMatchObject({
+      status: 'pending',
+      attempts: 0,
+      error: expect.stringContaining('Microsoft Teams'),
+    });
+    await dbx.db.tenant(ws, (tx) => connectionActivated(tx, teams, { grantedScopes: scopes }));
+    expect(await deliver(dbx.db, ws, deliveryId, { poster, connectionId: teams })).toMatchObject({
+      status: 'sent',
+    });
+    expect(poster.posts[0]?.channelId).toBe(channel);
+    const move = () =>
+      dbx.db.tenant(ws, (tx) =>
+        updateRoutingRule(tx, { rule: rule.id, destinationUserId: user, checkDestination }),
+      );
+    await expect(move()).rejects.toBeInstanceOf(RoutingDestinationNotTeamError);
+    await dbx.db.tenant(ws, (tx) => tagMember(tx, { memberId, tag: TEAM_TAG }));
+    const dm = await move();
+    expect(dm.destination).toMatchObject({ kind: 'user', userId: user });
+    expect(await dbx.db.tenant(ws, (tx) => teamSlackUserIds(tx, teams, [user]))).toEqual(
+      new Set([user]),
+    );
+    await dbx.db.tenant(ws, (tx) => untagMember(tx, { memberId, tag: TEAM_TAG }));
+    await expect(
+      sendRoutingTest(dm, {
+        run: (fn) => dbx.db.tenant(ws, fn),
+        posterFor: async () => ({ poster }),
+      }),
+    ).rejects.toBeInstanceOf(RoutingDestinationNotTeamError);
+    expect(poster.opens).toEqual([]);
+  });
+
   describe('rules', () => {
     it.each([false, true])(
       'keeps tag and activity-tag matches through rename (legacy=%s)',

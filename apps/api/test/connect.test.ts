@@ -134,6 +134,73 @@ describe.skipIf(databaseUrl() === null)('workspace source OAuth security', () =>
       origin: 'https://provider.test',
       headers: { 'sec-fetch-site': 'cross-site', 'x-forwarded-for': '203.0.113.9' },
     });
+  it('uses the selected directory for Teams consent and enables routing with the vaulted grant', async () => {
+    const tenantId = '00000000-0000-4000-8000-000000000001';
+    const teamId = '00000000-0000-4000-8000-000000000002';
+    const row = await h.t.db.tenant(h.workspaceId, (tx) =>
+      createConnection(
+        tx,
+        {
+          kind: 'teams',
+          config: { tenantId, teamId },
+          credentials: { clientId: 'teams-app', clientSecret: 'teams-secret' },
+        },
+        CONNECTORS.teams as Connector,
+      ),
+    );
+    const start = await h.request(`/connect/teams/start?connection=${row.id}`, { cookies: owner });
+    expect(start.status).toBe(302);
+    const url = new URL(start.headers.get('location') as string);
+    const authBase = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0`;
+    expect(url.origin + url.pathname).toBe(`${authBase}/authorize`);
+    expect(url.searchParams.get('redirect_uri')).toMatch(/\/connect\/teams\/callback$/);
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    const scope = url.searchParams.get('scope');
+    expect(scope).toContain('ChannelMessage.Send');
+    provider.mockResolvedValueOnce(
+      Response.json({ access_token: 'teams-token', refresh_token: 'teams-refresh', scope }),
+    );
+    const state = url.searchParams.get('state') as string;
+    const consent = await h.request(
+      `/connect/teams/callback?state=${encodeURIComponent(state)}&code=code`,
+      {
+        cookies: owner,
+        origin: 'https://login.microsoftonline.com',
+        headers: { 'sec-fetch-site': 'cross-site' },
+      },
+    );
+    expect(consent.status).toBe(302);
+    expect(String(provider.mock.calls[0]?.[0])).toBe(`${authBase}/token`);
+    const response = await h.request('/v1/routing-rules', {
+      token: h.adminToken,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Teams channel',
+        source: 'github',
+        destination_connection_id: row.id,
+        destination_channel_id: '19:team-channel@thread.tacv2',
+        enabled: true,
+      }),
+    });
+    expect(response.status).toBe(201);
+    const rule = (await response.json()) as { id: string; enabled: boolean };
+    expect(rule.enabled).toBe(true);
+    const test = (dryRun: boolean) =>
+      h.json(`/v1/routing-rules/${rule.id}/test`, {
+        token: h.adminToken,
+        method: 'POST',
+        body: JSON.stringify({ dryRun }),
+      });
+    expect(await test(true)).toMatchObject({ sent: false, wouldSend: true });
+    expect(provider).toHaveBeenCalledTimes(1);
+    provider.mockResolvedValueOnce(Response.json({ id: '1234567890' }, { status: 201 }));
+    expect(await test(false)).toMatchObject({ sent: true, slackTs: '1234567890' });
+    expect(String(provider.mock.calls[1]?.[0])).toBe(
+      `https://graph.microsoft.com/v1.0/teams/${teamId}/channels/19%3Ateam-channel%40thread.tacv2/messages`,
+    );
+  });
+
   it('requires an admin browser session, never an API key', async () => {
     expect(
       (await h.request(`/connect/fixture-oauth/start?connection=${id}`, { token: h.adminToken }))

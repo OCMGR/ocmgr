@@ -1,10 +1,10 @@
 #!/bin/sh
 # Only the delivery engine's schema, as its own restricted role. No core tables.
-# Reviewed through Outpost 1.10.0: migration 000011 adds only attempts.latency_ms
-# and 1.7 to 1.10 add no Postgres migration; events and attempts (including
+# Reviewed through Outpost 1.11.1: migration 000011 adds only attempts.latency_ms
+# and 1.7 to 1.11.1 add no Postgres migration; events and attempts (including
 # partitions) remain the complete payload inventory.
 # The opt-in API outpost-upgrade-live test runs this script as ocmgr_outpost
-# against populated 1.2 tables migrated by the real 1.9 binary.
+# against populated 1.2 tables migrated by the real 1.11.1 binary.
 #
 # Daily leaves expire by detach/drop. Bounded deletes handle populated defaults,
 # the partial UTC boundary day, and recent retries carrying old event payloads.

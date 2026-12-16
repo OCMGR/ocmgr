@@ -1745,7 +1745,7 @@ note. With `--json`, the CLI still returns the complete JSON object.
 `needs_you.open` counts open **items**, never the sum of their counts. Review,
 unanswered, newcomers, routing and sources appear in that order, open items
 first. Review and newcomers are always present. Unanswered requires a source
-that can carry questions; routing requires a Slack Web API connection; sources
+that can carry questions; routing requires Slack Web API or Microsoft Teams; sources
 requires a non-internal connection. Failed items have `open:false` and an `error`,
 not a zero count or a caught-up claim. Review counts and oldest creation time
 match the review queue. Unanswered shares the activity predicates, excludes
@@ -1821,21 +1821,19 @@ From [Routing rule reference](https://ocmgr.com/docs/routing/rules).
 API contract rather than product:
 
 - **The four writes need `admin`, not `write`.** A routing rule makes OCMGR
-  post into a customer's Slack, and a `member` role — which holds `write` — is
+  post into a customer's Slack or Teams, and a `member` role — which holds `write` — is
   documented as not reaching the settings. Over stdio MCP, which has no admin at
   all, an agent reads the rules and a person creates them; the terminal path is
   `ocmgr routing rule create`.
 - **A rule cannot be *enabled* against a connection that cannot post.** The
-  destination must be a `slack` connection (not `slack-export`, which is a ZIP
-  path with no token) whose token holds `chat:write` — and `im:write` as well
-  when the rule names a person rather than a channel, since opening a
-  conversation with somebody who has never spoken to the app is a separate
-  permission. The refusal names the scope and the reinstall step. A rule created
-  with `enabled: false` skips the check, which is how one is saved before the
-  Slack app exists.
+  Slack app needs `chat:write` for channels and `im:write` for DMs.
+  [Microsoft Teams](connectors.md#microsoft-teams-routing) needs delegated
+  Graph access. Use `list_discovered_targets` on the destination connection
+  for the channel ID or staff member's Entra object ID. A disabled draft
+  skips the permission check. Switching providers requires a new target.
 - **`deliveries` is unique on `(rule_id, activity_id)`**, which is what makes
   the pipeline safe to replay: the same webhook three times produces one row and
-  one message. The window that remains — between `chat.postMessage` returning
+  one message. The window that remains — between the provider accepting the post
   and the row being marked `sent` — is documented and measured in
   [Routing rule reference](https://ocmgr.com/docs/routing/rules), not papered over.
 
@@ -2063,7 +2061,13 @@ payload also matches GitHub's delivery detail. The receipt's unique key still
 prevents duplicate intake after a lost commit acknowledgement or redelivery.
 No payloads or credentials are returned by the recovery capability.
 
-GitHub webhook 5xx responses trigger a coalesced pg-boss recovery job, delayed
+**Shared hosted GitHub App.** Control runs the hourly scan and handles manual
+requests for the calling cell's verified installation. The `scanned` count
+includes only that installation's eligible and skipped failures. Control checks
+relay receipts and records a 14-day intent before requesting redelivery.
+
+**Self-hosted and customer-owned apps.** GitHub webhook 5xx responses
+trigger a coalesced pg-boss recovery job, delayed
 one minute so GitHub can finish recording the failure. The API retries saving
 that marker six times with 31 seconds of backoff, without delaying the response.
 The marker survives API restarts once saved; if the database stays unavailable
@@ -2143,11 +2147,11 @@ complete statistics contract, so `deliveryStats` is null. Their existing
 Rule lists also report `state` (`active`, `paused`, `draft`, `disabled`) and a
 paused `stateReason` (`missing_scope`, `needs_reauth`, `disconnected`). A disabled
 rule without any delivery history is a draft. Top-level `readiness` lists every
-Slack Web API connection, even without rules: posting, DM and member-read
-permissions, verification time, token/manifest auth, rule count and the first
+Slack Web API or Microsoft Teams connection, even without rules: posting, DM and member-read
+permissions, verification time, token, manifest or OAuth 2 auth, rule count and the first
 observed loss of a previously held scope (`lostAt`). Successful verification
 clears restored scopes; unknown or never-granted scopes have no loss timestamp.
-These reads never verify a token or call Slack. If Slack revokes `chat:write`, Datum holds pending cards and continues importing activity. See [how to resume Slack delivery](https://ocmgr.com/docs/routing/rules#when-it-does-not-work).
+These reads never verify a token or contact the provider. If Slack revokes `chat:write`, Datum holds pending cards and continues importing activity. See [how to resume Slack delivery](https://ocmgr.com/docs/routing/rules#when-it-does-not-work).
 
 `list_routing_rules` accepts `member_id` (CLI `--member`) for rules explicitly
 following that member, resolving merged ids on both sides. Delivery rows include
@@ -2822,14 +2826,14 @@ The catalogue has 252 MCP tools. Each one is also a CLI command and a REST route
 | `get_ops_status` | `ocmgr jobs status` | `GET /v1/ops` | admin. Is the pipeline moving? The job queue (depth by queue and state, the oldest runnable job's age, dead letters, and how long ago a worker completed the five-minute canary), every connection's last run, routing counted from the graph, `events` (recorded, pending, failed, the oldest pending event's age, and `events.delivery` — whether delivery is configured and answering), and `backups`: `known`, `last`, `ageHours` and `lastRestoreTest`, read from `ops.backup_runs`, which records skips as well as successes so that "no second copy exists" is a fact this route reports rather than a silence, and `keys`: whether the workspace's stored blocking keys are `behind` the key version this release writes, with `staleKeys` of `totalKeys` left for the `keys.rebuild` job (matching waits while they are). **`admin`**, because the queue belongs to the instance rather than to one workspace — and it returns no job payloads. Hosted deployments (the hosted flag or Polar billing) return workspace figures only: queue, delivery health and instance judgment are null; backups are unknown with null details. Self-hosted output is unchanged. |
 | `get_db_statements` | `ocmgr db statements` | `GET /v1/ops/statements` | admin. **admin**. Unavailable over REST or hosted MCP when `OCMGR_HOSTED=1`; the terminal command remains available. Current-database query statistics; `top` defaults to 20 (max 100), `sort` is `total`, `mean` or `calls`, optional `minCalls`. Stored text is capped at 2,000 characters with `truncated`; no parameters. `trackIoTiming` explains nullable read/write milliseconds. `statsSince` and `dealloc` are cluster-wide extension metadata. Refused on masked/pseudonymous agent channels because SQL can contain inlined literals. Missing extension, preload or statistics privileges returns `CONFIG` with an operator repair. |
 | `reset_db_statements` | `ocmgr db statements reset` | `POST /v1/ops/statements/reset` | admin. **admin**, write scope; unavailable over REST or hosted MCP when `OCMGR_HOSTED=1` (terminal command remains available); body `{ "confirm": true }`, CLI `--yes`. Clears query statistics only for this database; no community data changes. Actor-attributed request/completion audit in the initiating workspace (CLI requires `--workspace` or `OCMGR_WORKSPACE`). Missing EXECUTE privilege returns `CONFIG` with the installed function’s grant signature. |
-| `list_routing_rules` | `ocmgr routing rule list` | `GET /v1/routing-rules` | read. Which activity is sent to which Slack channel — or to which person's DMs — with what each rule has actually delivered. The `skipped` count is the one to read: a wall of them is a misconfigured rule, an empty list is a quiet week. `segment` (id or name) narrows to rules using that audience. |
+| `list_routing_rules` | `ocmgr routing rule list` | `GET /v1/routing-rules` | read. Which activity is sent to which Slack or Teams channel — or to which person's DMs — with what each rule has actually delivered. The `skipped` count is the one to read: a wall of them is a misconfigured rule, an empty list is a quiet week. `segment` (id or name) narrows to rules using that audience. |
 | `list_routing_templates` | `ocmgr routing templates` | `GET /v1/routing-templates` | read. The routing screen's starting points and the fields to supply. |
 | `get_routing_rule` | `ocmgr routing rule show` | `GET /v1/routing-rules/{id}` | read. One rule, including archived rules, with lifetime delivery counts. |
-| `create_routing_rule` | `ocmgr routing rule create` | `POST /v1/routing-rules` | admin. A rule that posts matching activity into a Slack channel (`destination_channel_id`) or as a direct message to one person (`destination_user_id`). Needs **`admin`**: it is the only thing in OCMGR that writes somewhere other people can see. Refused unless the destination is a Slack Web API connection whose token holds `chat:write` — and `im:write` too, for a person — naming the scope and the reinstall step; create it disabled to save one before the app exists. |
-| `update_routing_rule` | `ocmgr routing rule update` | `PATCH /v1/routing-rules/{id}` | admin. Rename, narrow, move, switch on or off. **`admin`**. The filter is replaced whole rather than merged — a partial merge of a negation (`not_team`) is how somebody ends up routing their own team. Switching a rule on re-checks the scope; renaming one asks Slack nothing. |
-| `delete_routing_rule` | `ocmgr routing rule delete` | `POST /v1/routing-rules/{id}/delete` | admin. Stops the rule and hides it. **`admin`**. Soft: the row keeps its id, because the deliveries it made are a record of messages that went into somebody's Slack. |
-| `list_routing_deliveries` | `ocmgr routing deliveries` | `GET /v1/routing-deliveries` | read. One row per (rule, activity event) — that pair is unique, which is what stops a replayed webhook posting twice. Carries the status, the attempts, Slack's message timestamp and the reason for anything that failed. |
-| `send_routing_test` | `ocmgr routing test` | `POST /v1/routing-rules/{id}/test` | admin. One message to the rule's destination — a channel, or the person it DMs — so somebody can see what routing looks like before switching it on. **`admin`**. The rule's filter is not consulted: the question is whether the token, the scope and the bot's channel membership are in order. Reports `sent: false` with a reason rather than throwing. `POST /v1/routing-tests` with `{connection_id, user_id}` is the same tool with no rule at all, for "can this instance reach me in Slack?"; its cooldown is per person. |
+| `create_routing_rule` | `ocmgr routing rule create` | `POST /v1/routing-rules` | admin. A rule that posts matching activity into a Slack or Teams channel (`destination_channel_id`) or as a direct message to one person (`destination_user_id`). Needs **`admin`**: it is the only thing in OCMGR that writes somewhere other people can see. Enabling a rule requires posting permission on its destination connection and DM permission for a person. Save a disabled draft before granting access. |
+| `update_routing_rule` | `ocmgr routing rule update` | `PATCH /v1/routing-rules/{id}` | admin. Rename, narrow, move, switch on or off. **`admin`**. The filter is replaced whole rather than merged — a partial merge of a negation (`not_team`) is how somebody ends up routing their own team. Switching a rule on re-checks the scope; renaming one makes no provider call. |
+| `delete_routing_rule` | `ocmgr routing rule delete` | `POST /v1/routing-rules/{id}/delete` | admin. Stops the rule and hides it. **`admin`**. Soft: the row keeps its id, because the deliveries it made are a record of messages that went into Slack or Teams. |
+| `list_routing_deliveries` | `ocmgr routing deliveries` | `GET /v1/routing-deliveries` | read. One row per (rule, activity event) — that pair is unique, which is what stops a replayed webhook posting twice. Carries the status, the attempts, the Slack timestamp or Graph message ID in `slackTs` and the reason for anything that failed. |
+| `send_routing_test` | `ocmgr routing test` | `POST /v1/routing-rules/{id}/test` | admin. One message to the rule's destination — a channel, or the person it DMs — so somebody can see what routing looks like before switching it on. **`admin`**. The rule's filter is not consulted: the question is whether the token, the scope and the sender’s channel access are in order. Reports `sent: false` with a reason rather than throwing. `POST /v1/routing-tests` with `{connection_id, user_id}` is the same tool with no rule at all, for "can this instance reach me in Slack or Teams?"; its cooldown is per person. |
 | `list_events` | `ocmgr events list` | `GET /v1/events` | read. The outbound event log, with 90 days of history (older rows remain while required readers are outstanding; see [retention](https://ocmgr.com/docs/events/operations#erasure-and-retention)): what Datum has announced about this community, newest first, filterable by topic and status and pageable by cursor, or oldest first after a `position` (`after`), which is how to poll it without skipping a late-recorded event. Answers on **every** install, including one not running the `events` compose profile — the log is ours, and polling it is the supported alternative to running webhooks. Payloads carry ids and a display name; addresses and profile URLs only when `events_include_personal_data` is on, and message text never. `list_events` returns `eventsDeliverySince`, the start time for automatic publication. It can be null. Datum uses the first successful delivery probe or workspace creation, whichever comes later. The `status` filter accepts `unpublished` alongside `pending`, `published` and `failed`. Pending rows recorded before the boundary retain the reason `recorded before delivery was switched on` in `lastError`; explicit admin `publish_events` with `since` is the path to send them, and `retry_event_delivery` refuses them with that hint. Destinations receive events according to their subscriptions at delivery time, including historical replay. |
 | `list_event_topics` | `ocmgr events topics` | `GET /v1/events/topics` | read. Lists each topic with a description and sample payload. The workspace's personal data setting determines which fields appear. |
 | `list_event_triggers` | `ocmgr events subscriptions triggers` | `GET /v1/events/subscriptions/triggers` | read. Agent trigger catalogue, recommended first; every native topic. |
@@ -2855,7 +2859,7 @@ The catalogue has 252 MCP tools. Each one is also a CLI command and a REST route
 | `retry_event_delivery` | `ocmgr events retry` | `POST /v1/events/{eventId}/retry` | admin |
 | `list_destinations` | `ocmgr events destinations` | `GET /v1/destinations` | read. Where this workspace's events are delivered, read from the delivery service: the webhooks, queues and buckets an owner configured, what each subscribes to, and whether the delivery service auto-disabled it. Never a signing secret. `configured: false` means the profile is not running — poll `GET /v1/events` instead. |
 | `create_destinations_portal` | `ocmgr events portal` | `POST /v1/destinations/portal` | admin. Admin, self-host-only operator escape hatch. Hosted instances refuse it; use native destination commands. Workspaces with agent destinations return CONFLICT naming their cancellation paths. Treat the short-lived URL as a credential. |
-| `list_discovered_targets` | `ocmgr connection discover` | `GET /v1/connections/{id}/discover` | read. What a source exposes — Slack's public channels with their `C…` ids and its people with their `U…` ids, a GitHub org's repositories, a Discourse site's categories. Call it before `create_routing_rule`: nobody knows a channel id by heart. `selectable` says which of them a rule can post *to*. The one read that leaves this database, so it carries `openWorldHint`. |
+| `list_discovered_targets` | `ocmgr connection discover` | `GET /v1/connections/{id}/discover` | read. What a source exposes — Teams channels and Entra object IDs, Slack's public channels with their `C…` ids and its people with their `U…` ids, a GitHub org's repositories, a Discourse site's categories. Call it before `create_routing_rule`: nobody knows a channel id by heart. `selectable` says which of them a rule can post *to*. The one read that leaves this database, so it carries `openWorldHint`. |
 | `send_member_card` | `ocmgr members send-card` | `POST /v1/members/{id}/send-card` | admin. This person's card, into a channel or a colleague's DMs, on demand — the real routing card built from the graph, with a footer saying who sent it. No rule, and no `deliveries` row: the record is an audit event, because `deliveries` is unique on (rule, activity) and is what routing did. A person destination must be **team**, the same rule every DM goes through. Give exactly one of `channel_id`, `user_id`, `user_email` (`--channel`, `--user`, `--user-email`); email resolves team on this connection only, with identical refusals for unknown and non-team addresses. Optional `activity_id` (`--activity`) selects the contribution after following member merges; missing, unrelated or other-tenant activity is `USAGE`. Titles and metadata only, with the selected activity id on the audit row. `event_id` and `idempotency_key` still control retries independently of `activity_id`. One card per person per minute. **`admin`**. |
 | `send_organisation_card` | `ocmgr organisations send-card` | `POST /v1/organisations/{id}/send-card` | admin. One organisation's card, by id or key, into a channel or a colleague's DMs, on demand. Built from the graph with the workspace's own staff left out: the name and domain or GitHub org, the community headcount, the most recent activity's title in the last 90 days, the three most active people by name, the enrichment headcount only when enrichment set it, a link to the organisation page and a "sent by" footer. No addresses and no message text. An organisation only staff are in, or one an admin excluded, is `CONFLICT`; one that dissolved is `NOT_FOUND`. Same destinations and team gate as `send_member_card`. One card per organisation per minute, held by claim and release audit rows; a card that went is a `routing.card_sent` audit row naming the organisation. **`admin`**. |
 | `bulk_unmerge` | `ocmgr merge bulk-undo` | `POST /v1/merges:bulk-undo` | admin. Undoes every merge a filter selects — the same filters `list_links` takes — as **one** action with one id. `dry_run` returns the count and a page of what would change, and it is the count the real call removes, because both go through the same selection. Merges somebody pinned are left alone and counted unless `force`. A `reason` is required. **`admin`**: it changes how many people the community has, in one call. |

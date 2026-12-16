@@ -1,4 +1,4 @@
-/** ChatGPT's MCP Events profile. Keep draft protocol changes confined here. */
+/** Hosted MCP Events. ChatGPT uses the earlier webhook draft on both protocol revisions. */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { McpError, type ServerCapabilities } from '@modelcontextprotocol/sdk/types.js';
 import {
@@ -26,7 +26,71 @@ export interface DiscoverIdentity {
   serverInfo: { name: string; title?: string; version: string };
 }
 
-// Outpost gap: it delivers webhooks but does not implement MCP discovery or requests.
+const EVENTS_EXTENSION = 'io.modelcontextprotocol/events';
+const VERSION = '2026-07-28';
+const VERSION_KEY = 'io.modelcontextprotocol/protocolVersion';
+const EXTENSION_ERRORS = new Map([
+  [-32011, -32023], // NotFound
+  [-32012, -32024], // Forbidden
+  [-32013, -32025], // ResourceExhausted
+  [-32014, -32026], // Unsupported
+  [-32015, -32027], // CallbackEndpointError
+]);
+
+function fields(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+// The catalogue repeats the payload on every event. Advertise the field types
+// here and keep exact validation in McpEventData and the full tool schema.
+// Saved filters are recursive. No part of the subscription input is simplified.
+function discoveryPayloadSchema(source: unknown) {
+  const schema = fields(source);
+  const properties = Object.fromEntries(
+    Object.entries(fields(schema.properties)).map(([name, value]) => {
+      const field = fields(value);
+      if (name === 'segment_filter' || name === 'organisation_set_filter')
+        return [name, { type: ['object', 'null'] }];
+      if (name === 'counts')
+        return [name, { type: 'object', additionalProperties: { type: 'integer', minimum: 0 } }];
+      if (field.type === 'array') {
+        const items = fields(field.items);
+        if (items.type)
+          return [name, { type: 'array', items: { type: items.type, format: items.format } }];
+      }
+      if (field.type === 'boolean') return [name, { type: 'boolean' }];
+      if (field.type === 'string') return [name, { type: 'string', format: field.format }];
+      return [name, value];
+    }),
+  );
+  return {
+    type: 'object',
+    properties,
+    required: schema.required,
+    additionalProperties: schema.additionalProperties,
+  };
+}
+
+function declaresEventsExtension(capabilities: Record<string, unknown>) {
+  return Object.hasOwn(fields(capabilities.extensions), EVENTS_EXTENSION);
+}
+
+// Stateless: select the wire format for this request only. The extension
+// declaration is optional on July 28. The version header alone is ambiguous:
+// ChatGPT also sends it with draft requests lacking per-request metadata.
+function usesEventsExtension(params: unknown) {
+  const meta = fields(fields(params)._meta);
+  const capabilities = fields(meta['io.modelcontextprotocol/clientCapabilities']);
+  if (declaresEventsExtension(capabilities)) return true;
+  const client = fields(meta['io.modelcontextprotocol/clientInfo']).name;
+  return (
+    meta[VERSION_KEY] === VERSION &&
+    !Object.hasOwn(capabilities, 'events') &&
+    client !== 'ChatGPT' &&
+    client !== 'OpenAI'
+  );
+}
+
 export function registerEventsProtocol(
   server: McpServer,
   options: HostedEventsOptions,
@@ -42,34 +106,45 @@ export function registerEventsProtocol(
   // with every other cacheable result.
   server.server.setRequestHandler(request('server/discover'), async () => ({
     resultType: 'complete',
-    supportedVersions: ['2026-07-28'],
+    supportedVersions: [VERSION],
     serverInfo: identity.serverInfo,
-    capabilities: { tools: {}, resources: {}, prompts: {}, ...(enabled ? { events: {} } : {}) },
+    capabilities: {
+      tools: {},
+      resources: {},
+      prompts: {},
+      ...(enabled ? { events: {}, extensions: { [EVENTS_EXTENSION]: {} } } : {}),
+    },
     ...(identity.instructions ? { instructions: identity.instructions } : {}),
     _meta: { 'io.modelcontextprotocol/serverInfo': identity.serverInfo },
   }));
   if (!enabled || !options.client) return;
   const subscriptions = mcpSubscriptions({ ...options, client: options.client });
-  const call = async (method: string, fn: () => Promise<object>) => {
-    try {
-      return await fn();
-    } catch (err) {
-      logEventsFailure(method, err);
-      if (err instanceof McpEventError) throw new McpError(err.code, err.message, err.data);
-      throw new McpError(-32603, 'The event subscription could not be processed');
-    }
-  };
-  server.server.setRequestHandler(request('events/list'), async ({ params }) => {
+  const handle = (method: string, fn: (params: unknown, extension: boolean) => Promise<object>) =>
+    server.server.setRequestHandler(request(method), async ({ params }) => {
+      const extension = usesEventsExtension(params);
+      try {
+        return await fn(params, extension);
+      } catch (err) {
+        if (err instanceof McpEventError) {
+          const code = extension ? (EXTENSION_ERRORS.get(err.code) ?? err.code) : err.code;
+          logEventsFailure(method, err, code);
+          throw new McpError(code, err.message, err.data);
+        }
+        logEventsFailure(method, err);
+        throw new McpError(-32603, 'The event subscription could not be processed');
+      }
+    });
+  handle('events/list', async (params, extension) => {
     const parsed = z
       .object({ cursor: z.string().optional(), _meta: z.unknown().optional() })
       .strict()
       .safeParse(params ?? {});
-    if (!parsed.success || parsed.data.cursor)
-      throw new McpError(-32602, 'Invalid catalogue cursor');
-    // The wire shape is exactly the draft's event descriptor. OCMGR's own
-    // additions (recommended, this workspace's 7-day volume) travel in `_meta`,
-    // MCP's extension slot, so a strict client never sees unknown fields; the
-    // same values stay top-level on OCMGR's own `list_event_triggers` tool.
+    if (
+      !parsed.success ||
+      (parsed.data.cursor !== undefined && (extension || parsed.data.cursor !== ''))
+    )
+      throw new McpEventError(-32602, 'Invalid catalogue cursor');
+    // Only list_event_triggers exposes the workspace volume fields at the top level.
     const catalogue = mcpEventCatalogue(
       await mcpWorkspaceVolumes(options.run, options.workspaceId),
     );
@@ -77,6 +152,7 @@ export function registerEventsProtocol(
       events: catalogue.map(
         ({ label, recommended, eventsLast7Days, highVolume, ...descriptor }) => ({
           ...descriptor,
+          payloadSchema: discoveryPayloadSchema(descriptor.payloadSchema),
           _meta: {
             'io.ocmgr/label': label,
             'io.ocmgr/recommended': recommended,
@@ -85,22 +161,115 @@ export function registerEventsProtocol(
           },
         }),
       ),
-      nextCursor: null,
+      ...(extension ? {} : { nextCursor: null }),
     };
   });
-  server.server.setRequestHandler(request('events/subscribe'), ({ params }) =>
-    call('events/subscribe', () => subscriptions.subscribe(params)),
+  handle('events/subscribe', async (params, extension) => {
+    if (extension && fields(params).ttlMs === 0)
+      throw new McpEventError(-32602, 'ttlMs must be positive or null');
+    const result = await subscriptions.subscribe(params);
+    if (!extension) return result;
+    const { eventsLast7Days, highVolume, ...subscription } = result;
+    return {
+      ...subscription,
+      _meta: { 'io.ocmgr/eventsLast7Days': eventsLast7Days, 'io.ocmgr/highVolume': highVolume },
+    };
+  });
+  handle('events/unsubscribe', (params, extension) =>
+    subscriptions.unsubscribe(params, { requireExisting: extension }),
   );
-  server.server.setRequestHandler(request('events/unsubscribe'), ({ params }) =>
-    call('events/unsubscribe', () => subscriptions.unsubscribe(params)),
+  // An enabled extension with an unsupported delivery mode is distinct from
+  // a server without Events (-32601). No poll or push subscription is created.
+  for (const [method, value] of [
+    ['events/poll', 'poll'],
+    ['events/stream', 'push'],
+  ] as const) {
+    handle(method, async (_params, extension) => {
+      if (!extension) throw new McpEventError(-32601, 'Method not found');
+      throw new McpEventError(-32014, 'Only webhook delivery is supported', {
+        feature: 'deliveryMode',
+        value,
+      });
+    });
+  }
+}
+
+const NAMED_METHODS = new Set([
+  'tools/call',
+  'prompts/get',
+  'events/subscribe',
+  'events/unsubscribe',
+  'events/poll',
+  'events/stream',
+]);
+
+// OpenClaw and Hermes send July metadata and Mcp-Method but omit Mcp-Name
+// for webhook operations. Keep July result shapes (notably no null catalogue
+// cursor) and stop making this exception when they explicitly opt into Events.
+function allowsMissingWebhookName(method: string, meta: Record<string, unknown>) {
+  if (method !== 'events/subscribe' && method !== 'events/unsubscribe') return false;
+  const client = fields(meta['io.modelcontextprotocol/clientInfo']).name;
+  return (
+    (client === 'openclaw' || client === 'hermes-agent') &&
+    !declaresEventsExtension(fields(meta['io.modelcontextprotocol/clientCapabilities']))
   );
+}
+
+function matchesName(header: string, value: unknown) {
+  if (typeof value !== 'string') return false;
+  if (!header.startsWith('=?base64?') || !header.endsWith('?='))
+    return header === value && /^[\t -~]+$/.test(header);
+  // Compare the canonical encoding so malformed Base64 cannot silently decode
+  // to the expected name. The transport encodes the UTF-8 bytes.
+  return header === `=?base64?${Buffer.from(value).toString('base64')}?=`;
+}
+
+/** Check mirrored HTTP fields before rewriting the version for SDK 1.x.
+ * Draft requests without per-request metadata may omit routing headers, but
+ * a supplied mirror must still match. Never echo header or argument values. */
+export function hostedHeaderError(request: Request, body: unknown): Response | undefined {
+  const { method, params, id } = fields(body);
+  const input = fields(params);
+  const meta = fields(input._meta);
+  const version = meta[VERSION_KEY];
+  const header = request.headers.get('mcp-protocol-version');
+  if (typeof method !== 'string') return;
+  const eventMethod = method.startsWith('events/');
+  const extension = eventMethod && usesEventsExtension(input);
+  if (!extension && header !== VERSION && version !== VERSION) return;
+  // The draft predates the Events routing headers, including when used
+  // over the July transport. Always reject conflicting values if provided.
+  const requireRouting = eventMethod ? extension : version !== undefined;
+  const route = request.headers.get('mcp-method');
+  const name = request.headers.get('mcp-name');
+  const named = NAMED_METHODS.has(method) || method === 'resources/read';
+  const expected = method === 'resources/read' ? input.uri : input.name;
+  if (
+    (extension && version !== VERSION) ||
+    (version !== undefined && header !== version) ||
+    ((requireRouting || route !== null) && route !== method) ||
+    (extension && method === 'events/list' && name !== null) ||
+    (named &&
+      (name === null
+        ? requireRouting && !allowsMissingWebhookName(method, meta)
+        : !matchesName(name, expected)))
+  ) {
+    return Response.json(
+      {
+        jsonrpc: '2.0',
+        id: typeof id === 'string' || typeof id === 'number' ? id : null,
+        error: { code: -32020, message: 'Missing or mismatched MCP routing header' },
+      },
+      { status: 400 },
+    );
+  }
 }
 
 /** SDK 1.x uses the stateful protocol. The hosted bridge accepts the stateless
  * 2026-07-28 revision while retaining the SDK's tool/resource/prompt handlers
  * and authenticated request context. Local stdio uses the SDK protocol. */
 export function hostedProtocolRequest(request: Request): Request {
-  if (request.headers.get('mcp-protocol-version') !== '2026-07-28') return request;
+  if (request.headers.get('mcp-protocol-version') !== VERSION) return request;
   const headers = new Headers(request.headers);
   headers.set('mcp-protocol-version', '2025-11-25');
   // The authorization guard already consumed the body; the transport receives
@@ -127,7 +296,7 @@ export async function hostedProtocolResponse(
   method?: string,
 ): Promise<Response> {
   if (
-    request.headers.get('mcp-protocol-version') !== '2026-07-28' ||
+    request.headers.get('mcp-protocol-version') !== VERSION ||
     !response.headers.get('content-type')?.includes('application/json')
   )
     return response;
@@ -154,13 +323,17 @@ export async function hostedProtocolResponse(
  * params, the callback URL, the secret or an error message (which can echo
  * them).
  */
-export function logEventsFailure(method: string, err: unknown): void {
+export function logEventsFailure(
+  method: string,
+  err: unknown,
+  code = err instanceof McpEventError ? err.code : -32603,
+): void {
   const data =
     err instanceof McpEventError ? (err.data as Record<string, unknown> | undefined) : undefined;
   const line = {
     event: 'mcp.events.failed',
     method,
-    code: err instanceof McpEventError ? err.code : -32603,
+    code,
     // For the opaque -32603 only: OCMGR's own fixed text naming the failing
     // step. Other codes' messages can carry request values, so they never log.
     ...(err instanceof McpEventError && err.code === -32603 ? { message: err.message } : {}),

@@ -78,7 +78,7 @@ export const list_routing_rules = defineTool({
   privacy: TOOL_PRIVACY.list_routing_rules,
   title: 'List routing rules',
   description:
-    'Includes window_days deliveryStats, state and Slack readiness; member_id selects explicit follows with merges resolved. Every rule that sends community activity into a Slack channel, with what each one has actually delivered. Read this before creating one: rules overlap silently — two rules matching the same event post the same thing twice — and the delivery counts beside each rule are how you tell "nothing has happened" from "this rule cannot post". A rule with skipped deliveries is misconfigured, not quiet, and `lastFailure` says which.',
+    'Includes window_days deliveryStats, state and messaging readiness; member_id selects explicit follows with merges resolved. Every rule that sends community activity into a Slack or Microsoft Teams channel, with what each one has actually delivered. Read this before creating one: rules overlap silently — two rules matching the same event post the same thing twice — and the delivery counts beside each rule are how you tell "nothing has happened" from "this rule cannot post". A rule with skipped deliveries is misconfigured, not quiet, and `lastFailure` says which.',
   input: ListRoutingRulesInput,
   output: ListRoutingRulesOutput,
   annotations: READ('List routing rules'),
@@ -120,7 +120,7 @@ export const create_routing_rule = defineTool({
   privacy: TOOL_PRIVACY.create_routing_rule,
   title: 'Create a routing rule',
   description:
-    'Send matching community activity into a Slack channel, or as a direct message to one person on your team (`destination_user_id`, or `destination_user_email`, instead of `destination_channel_id`). A **segment rule** — event_types `segment.entered` / `segment.left` and `filter.segment`, no source — posts the member card when somebody enters or leaves that segment. This is the one tool in Datum that makes the software *write* somewhere a customer can see, so it needs the admin scope and it checks before it agrees: the destination must be a Slack Web API connection whose token holds `chat:write` — plus `im:write` when the rule names a person — and a rule that cannot post is refused with the scope and the reinstall step named rather than created and left silently broken. Create it with enabled false to save a draft before its token is ready. Disabled drafts still require an existing Slack Web API connection. Two defaults are worth knowing: no event types means every type the source reports, and `not_team` is on, so the workspace’s own staff are left out unless you say otherwise.',
+    'Send matching community activity into a Slack or Microsoft Teams channel, or as a direct message to one person on your team (`destination_user_id`, or `destination_user_email`, instead of `destination_channel_id`). A **segment rule** — event_types `segment.entered` / `segment.left` and `filter.segment`, no source — posts the member card when somebody enters or leaves that segment. An admin must choose a Slack Web API or Microsoft Teams connection. Use list_discovered_targets to get IDs. Teams posts as the consenting work account. Sync its roster before choosing a teammate. Enabled rules require posting permissions. A disabled draft still requires a valid destination. Two defaults are worth knowing: no event types means every type the source reports, and `not_team` is on, so the workspace’s own staff are left out unless you say otherwise.',
   input: CreateRoutingRuleInput,
   output: RoutingRuleView,
   annotations: WRITE('Create a routing rule', false),
@@ -170,7 +170,7 @@ export const update_routing_rule = defineTool({
   privacy: TOOL_PRIVACY.update_routing_rule,
   title: 'Change a routing rule',
   description:
-    'Change a rule: rename it, narrow the filter, move it to another channel or to a person, or switch it on and off. The filter is replaced whole rather than merged — a partial merge of a negation (`not_team`) is exactly how somebody ends up routing their own team by accident. Switching a rule on re-checks that its destination holds `chat:write` — and `im:write` too, when it names a person; renaming one asks Slack nothing.',
+    'Change a rule: rename it, narrow the filter, move it to another channel or to a person, or switch it on and off. The filter is replaced whole rather than merged — a partial merge of a negation (`not_team`) is exactly how somebody ends up routing their own team by accident. Switching a rule on rechecks posting permissions for the selected provider.',
   input: UpdateRoutingRuleInput,
   output: RoutingRuleView,
   annotations: WRITE('Change a routing rule', true),
@@ -234,7 +234,7 @@ export const delete_routing_rule = defineTool({
   privacy: TOOL_PRIVACY.delete_routing_rule,
   title: 'Archive a routing rule',
   description:
-    'Stop a rule and hide it. The row stays, keeping its id, because the deliveries it made are a record of messages that went into somebody’s Slack and that record has to remain legible after the rule is tidied away. Use update_routing_rule with enabled false when you only want to pause it.',
+    'Stop a rule and hide it. The row stays, keeping its id, because the deliveries it made are a record of messages that went into Slack or Teams and that record has to remain legible after the rule is tidied away. Use update_routing_rule with enabled false when you only want to pause it.',
   input: DeleteRoutingRuleInput,
   output: DeleteRoutingRuleOutput,
   annotations: WRITE('Archive a routing rule', true),
@@ -253,7 +253,7 @@ export const list_routing_deliveries = defineTool({
   privacy: TOOL_PRIVACY.list_routing_deliveries,
   title: 'List routing deliveries',
   description:
-    'What each rule actually posted, and what it did not. One row per (rule, activity event) — that pair is unique, which is what stops a replayed webhook posting twice — carrying the status, the attempt count, Slack’s message timestamp and the reason for anything that failed. This is the tool to reach for when somebody says "routing is broken": a wall of `skipped` with `missing_scope` on them is a different problem from an empty list.',
+    'What each rule actually posted, and what it did not. One row per (rule, activity event) — that pair is unique, which is what stops a replayed webhook posting twice — carrying the status, the attempt count, the provider message ID and the reason for anything that failed. This is the tool to reach for when somebody says "routing is broken": a wall of `skipped` with `missing_scope` on them is a different problem from an empty list.',
   input: ListRoutingDeliveriesInput,
   output: ListRoutingDeliveriesOutput,
   annotations: READ('List routing deliveries'),
@@ -280,7 +280,7 @@ export const send_routing_test = defineTool({
   privacy: TOOL_PRIVACY.send_routing_test,
   title: 'Send a test message',
   description:
-    'Post one message to a rule’s destination — a channel, or the person it direct-messages — so somebody can see what routing looks like before switching it on. Give `connection_id` and `user_id` instead of `rule` to send the same card to one person with no rule at all, which is how somebody answers "can this instance reach me in Slack?" before writing anything. It is the real card with invented content, not "Hello from Datum". The rule’s filter is deliberately not consulted: the question is whether the token, the scope and the bot’s membership of the channel are in order, and a test that also had to find a matching event would fail on a quiet workspace for a reason that has nothing to do with what was being tested. It reports `sent: false` with a reason rather than throwing, because every failure here is one somebody can fix. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.',
+    'Post one message to a rule’s destination — a channel, or the person it direct-messages — so somebody can see what routing looks like before switching it on. Give `connection_id` and `user_id` instead of `rule` to send the same card to one person with no rule at all, which is how somebody answers "can this instance reach me in Slack or Teams?" before writing anything. It is the real card with invented content, not "Hello from Datum". The rule’s filter is deliberately not consulted: the question is whether the token, the scope and the bot’s membership of the channel are in order, and a test that also had to find a matching event would fail on a quiet workspace for a reason that has nothing to do with what was being tested. It reports `sent: false` with a reason rather than throwing, because every failure here is one somebody can fix. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.',
   input: SendRoutingTestInput,
   output: SendRoutingTestOutput,
   annotations: WRITE('Send a test message', false),
@@ -310,7 +310,7 @@ export const list_discovered_targets = defineTool({
   privacy: TOOL_PRIVACY.list_discovered_targets,
   title: 'List what a source exposes',
   description:
-    'Ask a connection what it has: Slack’s public channels, a GitHub org’s repositories, a Discourse site’s categories — with the ids a routing rule stores and the names a person reads. This is what you call before create_routing_rule, because a rule takes Slack’s C… id and nobody knows one by heart. `selectable` says which of them a rule can actually post to (live Slack channels, and nothing else — a repository is something to filter on), and `note` says why not. For Typeform, details lists forms; pass resource_id to read that form’s email question references and page to browse more forms. It reads form structure only, never submitted answers. For Luma, pass resource_id as an event ID to read its current guest statuses and source timestamps; pass the returned nextCursor as cursor for the next page. This is current state, not registration history, and omits profile fields and unanswered invitations. It reads from the source over the network and writes nothing.',
+    'List selectable Slack and Microsoft Teams channels and staff, or source filters such as GitHub repositories and Discourse categories. Pass the returned IDs to create_routing_rule. For Typeform, details lists forms; pass resource_id to read that form’s email question references and page to browse more forms. It reads form structure only, never submitted answers. For Luma, pass resource_id as an event ID to read its current guest statuses and source timestamps; pass the returned nextCursor as cursor for the next page. This is current state, not registration history, and omits profile fields and unanswered invitations. It reads from the source over the network and writes nothing.',
   input: ListDiscoveredTargetsInput,
   output: ListDiscoveredTargetsOutput,
   annotations: {
@@ -391,12 +391,12 @@ export const send_member_card = // ---------------------------------------------
   defineTool({
     name: 'send_member_card',
     privacy: TOOL_PRIVACY.send_member_card,
-    title: 'Send one person’s card to Slack',
+    title: 'Send one person’s card to Slack or Teams',
     description:
-      'Post the routing card for one person into a channel, or direct-message it to a colleague — now, because you decided it was worth somebody’s attention, with no rule involved. It is the real card built from the graph: who they are, every account linked to them, when they were first seen, and what they last did — with a footer saying who sent it, because a card that arrives out of nowhere needs to say where it came from. Give exactly one of channel_id, user_id or user_email; user_email resolves only team members on this Slack connection. Pass activity_id to lead with that contribution’s title and metadata instead of the latest activity; `list_discovered_targets` reports both. A person destination must be one of your own team: a message about a community member, to a community member, is outreach, and this refuses it. One card per person per minute, so a retry loop cannot turn into thirty messages. No email address ever reaches the card. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.',
+      'Post the routing card for one person into a channel, or direct-message it to a colleague — now, because you decided it was worth somebody’s attention, with no rule involved. It is the real card built from the graph: who they are, every account linked to them, when they were first seen, and what they last did — with a footer saying who sent it, because a card that arrives out of nowhere needs to say where it came from. Give exactly one of channel_id, user_id or user_email; user_email resolves only team members on this messaging connection. Pass activity_id to lead with that contribution’s title and metadata instead of the latest activity; `list_discovered_targets` reports both. A person destination must be one of your own team: a message about a community member, to a community member, is outreach, and this refuses it. One card per person per minute, so a retry loop cannot turn into thirty messages. No email address ever reaches the card. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.',
     input: SendMemberCardInput,
     output: SendMemberCardOutput,
-    annotations: WRITE('Send one person’s card to Slack', false),
+    annotations: WRITE('Send one person’s card to Slack or Teams', false),
     write: true,
     adminOnly: true,
     cli: 'ocmgr members send-card',
@@ -445,12 +445,12 @@ export const send_member_card = // ---------------------------------------------
 export const send_organisation_card = defineTool({
   name: 'send_organisation_card',
   privacy: TOOL_PRIVACY.send_organisation_card,
-  title: 'Send one organisation’s card to Slack',
+  title: 'Send one organisation’s card to Slack or Teams',
   description:
     'Post one organisation’s card into a channel, or direct-message it to a colleague — now, because you decided it was worth somebody’s attention, with no rule involved. The card is built from the graph with your own staff left out: the name and domain (or GitHub org), how many of the community are in it, the title of the most recent activity by one of them in the last 90 days (titles and metadata only, never message text), the three most active of them by name, the employee count only when BYO enrichment set it, a link to the organisation’s page, and a footer saying who sent it. No email address ever reaches it. Give exactly one of channel_id, user_id or user_email; a person destination must be one of your own team. An organisation only your staff are in, one an admin excluded, or one that dissolved is refused. One card per organisation per minute. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.',
   input: SendOrganisationCardInput,
   output: SendOrganisationCardOutput,
-  annotations: WRITE('Send one organisation’s card to Slack', false),
+  annotations: WRITE('Send one organisation’s card to Slack or Teams', false),
   write: true,
   adminOnly: true,
   cli: 'ocmgr organisations send-card',

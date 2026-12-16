@@ -78,6 +78,7 @@ import {
   createMcpServer,
   directContext,
   feedbackNotifyOption,
+  hostedHeaderError,
   hostedProtocolRequest,
   hostedProtocolResponse,
   parseToolListMode,
@@ -577,6 +578,8 @@ async function serveInternal(
     resource?: string;
   },
 ): Promise<Response> {
+  const headerError = hostedHeaderError(request, body);
+  if (headerError) return headerError;
   /*
    * A lapsed subscription, as this transport says it (ADR 0018).
    *
@@ -598,9 +601,13 @@ async function serveInternal(
       return jsonRpc(402, `${error.message} ${error.hint ?? ''}`.trim());
     }
   }
-  // Only initialization renders instructions; ordinary calls need no extra read.
+  // July clients can skip initialize entirely. Both handshakes need the
+  // workspace name and the caller's agent privacy instructions.
   const workspace =
-    typeof body === 'object' && body !== null && 'method' in body && body.method === 'initialize'
+    typeof body === 'object' &&
+    body !== null &&
+    'method' in body &&
+    (body.method === 'initialize' || body.method === 'server/discover')
       ? await deps.db.tenant(ctx.workspaceId, (tx) => getWorkspaceIdentity(tx, deps.publicUrl))
       : undefined;
   const auth = deps.auth;
@@ -849,6 +856,8 @@ const MCP_LOG_METHODS = new Set([
   'notifications/cancelled',
   'notifications/progress',
   'events/list',
+  'events/poll',
+  'events/stream',
   'events/subscribe',
   'events/unsubscribe',
 ]);
@@ -901,8 +910,15 @@ export function mcpRequestLogFields(body: unknown, request: Request): Record<str
     protocol_version: version && /^\d{4}-\d{2}-\d{2}$/.test(version) ? version : null,
   };
   if (method === 'initialize' || method === 'server/discover') {
-    const params = message.params as { clientInfo?: { name?: unknown } } | undefined;
-    const name = params?.clientInfo?.name;
+    // 2026-07-28 moves clientInfo from initialize's params into per-request _meta.
+    const params = message.params as
+      | {
+          clientInfo?: { name?: unknown };
+          _meta?: { 'io.modelcontextprotocol/clientInfo'?: { name?: unknown } };
+        }
+      | undefined;
+    const name =
+      params?.clientInfo?.name ?? params?._meta?.['io.modelcontextprotocol/clientInfo']?.name;
     fields.client_name = typeof name === 'string' && MCP_LOG_CLIENTS.has(name) ? name : 'other';
   }
   return fields;

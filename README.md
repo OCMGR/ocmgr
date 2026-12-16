@@ -12,7 +12,7 @@ Track member and organization activity, create segments, workflows and reports.
 
 - **Get to know a member across platforms.** Connect Slack, GitHub, Discourse, event tools, CSV or more than 20 other sources. See a person’s activity and organization together. Match identities, or review uncertain ones.
 - **Find the people to reach out to.** Save a segment for newcomers, regular contributors or members who have gone quiet. The same membership list feeds your reports, exports and CRM as people join or leave the group.
-- **Follow up where your team works.** Route member profiles or activity to a colleague or an agent. Send unanswered forum questions to Slack, notify a teammate when someone joins a segment, or send the event to your own webhook.
+- **Follow up where your team works.** Route member profiles or activity to a colleague or an agent. Send unanswered forum questions to Slack or Microsoft Teams, notify a teammate when someone joins a segment, or send the event to your own webhook.
 - **Show what changed.** Report on active members, first-time contributors and questions answered, with your own staff excluded from community counts. Query the graph through the REST API, the CLI or an agent such as Claude or ChatGPT using Datum’s MCP tools.
 
 [Connector coverage](https://ocmgr.com/docs/sources/coverage#sources-and-what-they-can-match-on) · [Workflow examples](https://ocmgr.com/docs/agents/workflows#workflow-recipes) · [Reporting](https://ocmgr.com/docs/reports/queries)
@@ -21,7 +21,7 @@ Track member and organization activity, create segments, workflows and reports.
 
 We run Datum on [Fly.io](https://ocmgr.com/docs/self-hosting/fly) and recommend it for self-hosting. You can also [run it locally with Docker Compose](https://ocmgr.com/docs/self-hosting/install).
 
-The core stack runs on **Node.js 22** (included in the image) and **PostgreSQL 17**. Slack alerts use the built-in worker. Outbound webhooks and queue notifications also need **Redis and RabbitMQ**. [Check host requirements](https://ocmgr.com/docs/self-hosting/fly#what-your-host-needs).
+The core stack runs on **Node.js 22** (included in the image) and **PostgreSQL 17**. Slack and Microsoft Teams alerts use the built-in worker. Outbound webhooks and queue notifications also need **Redis and RabbitMQ**. [Check host requirements](https://ocmgr.com/docs/self-hosting/fly#what-your-host-needs).
 
 ## Contribute
 

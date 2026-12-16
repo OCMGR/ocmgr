@@ -3,6 +3,7 @@ import type { JobContext } from '@ocmgr/jobs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as analytics from '../src/analytics.js';
 import { analyticsRefreshJob } from '../src/analytics-jobs.js';
+import * as defaultReports from '../src/default-reports.js';
 import * as employerCounts from '../src/employer-counts.js';
 import * as keyVersion from '../src/key-version.js';
 import * as memberSizes from '../src/members-list.js';
@@ -39,7 +40,7 @@ describe('employer-count bootstrap failures', () => {
         run({ execute: async () => ({ rows: ids.map((id) => ({ id })) }) }),
       ),
       tenant: vi.fn(async (id: string, run: (tx: TenantTx) => Promise<unknown>) =>
-        run({ workspaceId: id } as TenantTx),
+        run({ workspaceId: id, execute: vi.fn(async () => ({ rows: [] })) } as unknown as TenantTx),
       ),
     } as unknown as TenantDb;
     const log = vi.fn();
@@ -51,11 +52,38 @@ describe('employer-count bootstrap failures', () => {
   beforeEach(() => {
     vi.spyOn(analytics, 'refreshAnalytics').mockResolvedValue(undefined);
     vi.spyOn(memberSizes, 'refreshMemberViewSizes').mockResolvedValue(undefined);
+    vi.spyOn(memberSizes, 'refreshMemberActivityRanks').mockResolvedValue(undefined);
+    vi.spyOn(defaultReports, 'upgradeDefaultReports').mockResolvedValue(0);
     vi.spyOn(employerCounts, 'prepareEmployerCounts').mockResolvedValue(undefined);
     vi.spyOn(keyVersion, 'keysNeedRebuild').mockResolvedValue(false);
     vi.spyOn(organisations, 'sweepOrphanedOrganisations').mockResolvedValue(0);
   });
   afterEach(() => vi.restoreAllMocks());
+
+  it('upgrades every workspace independently even after refresh and report failures', async () => {
+    const { db, ctx, log } = harness();
+    const earlierError = new Error('refresh failed');
+    vi.mocked(analytics.refreshAnalytics).mockRejectedValueOnce(earlierError);
+    vi.mocked(defaultReports.upgradeDefaultReports).mockRejectedValueOnce(bootstrapError);
+    await expect(analyticsRefreshJob(db).run({}, ctx)).rejects.toBe(earlierError);
+    expect(
+      vi.mocked(defaultReports.upgradeDefaultReports).mock.calls.map(([tx]) => tx.workspaceId),
+    ).toEqual(ids);
+    expect(organisations.sweepOrphanedOrganisations).toHaveBeenCalledTimes(ids.length);
+    expect(log).toHaveBeenCalledWith('Default reports upgrade failed', {
+      workspaceId: ids[0],
+      failure: expect.objectContaining({ error_class: 'Error', pg_code: '57014' }),
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/private|params|insert into/);
+  });
+
+  it('fails the job after visiting all workspaces when only a report upgrade fails', async () => {
+    const { db, ctx } = harness();
+    vi.mocked(defaultReports.upgradeDefaultReports).mockRejectedValueOnce(bootstrapError);
+    await expect(analyticsRefreshJob(db).run({}, ctx)).rejects.toBe(bootstrapError);
+    expect(defaultReports.upgradeDefaultReports).toHaveBeenCalledTimes(ids.length);
+    expect(organisations.sweepOrphanedOrganisations).toHaveBeenCalledTimes(ids.length);
+  });
 
   it('refreshes every member view in its own tenant transaction after a failure', async () => {
     const { db, ctx } = harness();
@@ -65,10 +93,26 @@ describe('employer-count bootstrap failures', () => {
     expect(
       vi.mocked(memberSizes.refreshMemberViewSizes).mock.calls.map(([tx]) => tx.workspaceId),
     ).toEqual(ids);
+    expect(
+      vi.mocked(memberSizes.refreshMemberActivityRanks).mock.calls.map(([tx]) => tx.workspaceId),
+    ).toEqual(ids);
     expect(analytics.refreshAnalytics).toHaveBeenCalledWith(
       expect.objectContaining({ workspaceId: ids[0] }),
       { memberViews: false },
     );
+  });
+
+  it('continues other tenants after a rank refresh fails', async () => {
+    const { db, ctx } = harness();
+    const failure = new Error('member ranks failed');
+    vi.mocked(memberSizes.refreshMemberActivityRanks).mockRejectedValueOnce(failure);
+    await expect(analyticsRefreshJob(db).run({}, ctx)).rejects.toBe(failure);
+    expect(
+      vi.mocked(memberSizes.refreshMemberActivityRanks).mock.calls.map(([tx]) => tx.workspaceId),
+    ).toEqual(ids);
+    expect(
+      vi.mocked(memberSizes.refreshMemberViewSizes).mock.calls.map(([tx]) => tx.workspaceId),
+    ).toEqual(ids.slice(1));
   });
 
   it('checks and enqueues later workspaces at startup after a bootstrap fails', async () => {

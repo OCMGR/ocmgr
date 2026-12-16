@@ -37,7 +37,8 @@ overrides:
   # GHSA-22jm-h49p-29qw / GHSA-46jr-4wx8-v453: task isolation and input limits.
   '@hookdeck/outpost-sdk>@modelcontextprotocol/sdk': 1.32.0
   # GHSA-587h-7wmj-h5pm: patched launch-editor, including Vitest's copies.
-  vite: 8.2.4
+  # GHSA-p4f5-76q4-ffq7: network-exposed dev server remote code execution.
+  vite: 8.2.6
   # GHSA-6pq8-jhm2-2vcw: qs.stringify comma arrays can throw on a hostile toString.
   'qs@>=6.7.0 <6.16.1': 6.16.1
   # GHSA-97r2-qh9m-474h / GHSA-wp97-x4hv-qvhp / GHSA-7rv5-mrxv-xcr9: deserialization limits.

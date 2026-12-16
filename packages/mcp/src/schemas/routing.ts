@@ -44,17 +44,13 @@ export const RoutingRuleView = z.object({
     .object({
       kind: z
         .enum(['channel', 'user'])
-        .describe(
-          '`channel` posts in a room; `user` sends the same card as a direct message to one person. A person needs the `im:write` bot scope as well as `chat:write`.',
-        ),
-      connectionId: z.string().describe('The Slack connection that does the posting.'),
+        .describe('Choose a channel or a direct message to one staff member.'),
+      connectionId: z.string().describe('The Slack or Teams connection that does the posting.'),
       connectionName: z.string().optional().describe('That connection’s display name.'),
       channelId: z
         .string()
         .optional()
-        .describe(
-          'Slack’s C… channel id. On a `user` destination this is the D… conversation, present only once one has been opened.',
-        ),
+        .describe('The channel ID, or the private conversation handle once opened.'),
       channelName: z
         .string()
         .optional()
@@ -64,7 +60,7 @@ export const RoutingRuleView = z.object({
       userId: z
         .string()
         .optional()
-        .describe('Slack’s U…/W… id for the person, on a `user` destination.'),
+        .describe('The Slack or Entra ID for the person, on a `user` destination.'),
       userName: z.string().optional().describe('That person’s handle, for the screen.'),
     })
     .describe('Where matching activity is posted: a channel, or one person’s DM.'),
@@ -81,7 +77,7 @@ export const RoutingRuleView = z.object({
       skipped: z.int(),
     })
     .describe(
-      'What this rule has produced. `skipped` is not a failure of Slack’s: it is a delivery this rule could not carry — the scope was missing, the bot is not in the channel — and it is the number to look at when somebody says routing is not working.',
+      'Delivery counts. A skipped card could not be posted. Check the reason before retrying.',
     ),
   lastFailure: z
     .object({ at: z.iso.datetime(), reason: z.string() })
@@ -138,16 +134,12 @@ export const CreateRoutingRuleInput = z.strictObject({
   filter: RoutingFilterSchema.optional(),
   destination_connection_id: z
     .uuid()
-    .describe(
-      'The Slack Web API connection (kind `slack`) that will post. A `slack-export` import is a ZIP file and cannot; `list_connections` shows which is which.',
-    ),
+    .describe('A Slack Web API or Microsoft Teams connection. Slack exports cannot post.'),
   destination_channel_id: z
     .string()
     .min(1)
     .optional()
-    .describe(
-      'The channel to post in, as Slack’s C… id. `list_discovered_targets` on the Slack connection lists the public channels with their ids. Give this or `destination_user_id`, not both.',
-    ),
+    .describe('Use the channel ID from list_discovered_targets. Give this or a person.'),
   destination_channel_name: z
     .string()
     .optional()
@@ -157,15 +149,13 @@ export const CreateRoutingRuleInput = z.strictObject({
     .min(1)
     .optional()
     .describe(
-      'A person to direct-message instead of a channel, as Slack’s U…/W… id — `list_discovered_targets` lists them beside the channels. The connection needs the `im:write` scope, and a rule that would need it is refused at this call rather than at its first delivery.',
+      'A staff member from list_discovered_targets. Use the Slack user ID or Microsoft Entra object ID.',
     ),
   destination_user_email: z
     .string()
     .min(3)
     .optional()
-    .describe(
-      'A person to direct-message, by their address instead of their Slack id: resolved against the graph to a member of **your team** with a Slack account on this connection. An address that is not the team’s resolves to nobody and is refused — a rule never DMs the community.',
-    ),
+    .describe('Resolve a staff member by address on the destination connection.'),
   destination_user_name: z
     .string()
     .optional()
@@ -178,7 +168,7 @@ export const CreateRoutingRuleInput = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      'Defaults to true. A rule created disabled skips the Slack scope check, which is how you save one before the app exists.',
+      'Defaults to true. A rule created disabled skips the permission check, which is how you save one before the app exists.',
     ),
 });
 
@@ -187,7 +177,7 @@ export const UpdateRoutingRuleInput = z.strictObject({
   destination_user_email: z
     .email()
     .optional()
-    .describe('Move to a teammate by email on the destination Slack connection.'),
+    .describe('Move to a teammate by email on the destination Slack or Teams connection.'),
   name: z.string().min(1).optional().describe('Rename it.'),
   event_types: z.array(z.string()).optional().describe('Replaces the list of types.'),
   filter: RoutingFilterSchema.optional().describe(
@@ -208,14 +198,14 @@ export const UpdateRoutingRuleInput = z.strictObject({
     .min(1)
     .optional()
     .describe(
-      'Direct-message this person instead, as Slack’s U…/W… id. Moving a channel rule to a person clears the channel, and re-checks the destination for `im:write`.',
+      'Use the discovered Slack or Teams user ID. This clears the channel and checks DM permission.',
     ),
   destination_user_name: z.string().optional().describe('That person’s handle, for the screen.'),
   template: z.string().nullable().optional().describe('null clears the override.'),
   enabled: z
     .boolean()
     .optional()
-    .describe('Switching a rule on checks that its destination holds chat:write.'),
+    .describe('Switching a rule on checks that its destination can post.'),
 });
 
 export const DeleteRoutingRuleInput = z.strictObject({ rule: routingRuleRef });
@@ -280,14 +270,14 @@ export const SendRoutingTestInput = z
       .uuid()
       .optional()
       .describe(
-        'With `user_id`: send the sample card to a person with no rule at all. The Slack Web API connection that posts it.',
+        'With `user_id`: send the sample card to a person with no rule at all. The Slack or Teams connection that posts it.',
       ),
     user_id: z
       .string()
       .min(1)
       .optional()
       .describe(
-        'With `connection_id`: the person to direct-message, as Slack’s U…/W… id. This is the "can this instance reach me in Slack?" question, asked before any rule exists.',
+        'With connection_id, direct-message a staff member by Slack user ID or Entra object ID.',
       ),
   })
   .refine(
@@ -304,12 +294,10 @@ export const SendRoutingTestOutput = z.object({
   wouldSend: z.boolean().optional(),
   preview: z.object({ text: z.string(), blocks: z.array(z.unknown()).readonly() }).optional(),
   ruleId: z.string().optional().describe('The rule tested; absent for an ad-hoc test.'),
-  channelId: z
-    .string()
-    .describe('The conversation the message went to — a C… channel, or a DM’s D… id.'),
+  channelId: z.string().describe('Channel ID or private conversation handle.'),
   userId: z.string().optional().describe('The person it was sent to, when it was sent to one.'),
   sent: z.boolean().describe('False when it did not go; `reason` says why.'),
-  slackTs: z.string().optional().describe('The message’s timestamp, when it posted.'),
+  slackTs: z.string().optional().describe('Slack timestamp or Teams message ID.'),
   reason: z
     .string()
     .optional()
@@ -340,14 +328,14 @@ export const ListDiscoveredTargetsOutput = z.object({
         kind: z
           .string()
           .describe(
-            '`channel` and `user` (Slack), `repo` (GitHub), `category` (Discourse). A `user` is somebody a rule can direct-message.',
+            '`channel` and `user` (Slack and Teams), `repo` (GitHub), `category` (Discourse). A `user` is somebody a rule can direct-message.',
           ),
         id: z.string().describe('What a rule stores: C0123, U0123, acme/widgets, 7.'),
         name: z.string().describe('What a person reads: support, ada, acme/widgets, How-to.'),
         selectable: z
           .boolean()
           .describe(
-            'Whether a routing rule can *post* here. Live Slack channels and Slack people can; a repository and a category are things to filter on, not places to post.',
+            'Whether a routing rule can post here. Only Slack and Teams channels and staff can be selected.',
           ),
         note: z
           .string()
@@ -387,20 +375,18 @@ export const SendMemberCardInput = z
       .describe('Whose card to send, as search_members or get_member reports the id.'),
     connection_id: z
       .uuid()
-      .describe(
-        'The Slack connection that posts it. `list_connections` names them; only the `slack` Web API connector can post, never a `slack-export`.',
-      ),
+      .describe('The Slack Web API or Microsoft Teams connection that sends this card.'),
     channel_id: z
       .string()
       .optional()
       .describe(
-        'A channel to post into, as `list_discovered_targets` reports it (`C…`). Give exactly one of channel_id, user_id or user_email.',
+        'A channel to post into, as `list_discovered_targets` reports it. Give exactly one of channel_id, user_id or user_email.',
       ),
     user_id: z
       .string()
       .optional()
       .describe(
-        'A person to direct-message, as `list_discovered_targets` reports it (`U…`/`W…`). Only your own team may be direct-messaged: a DM about somebody, to somebody who never installed this app, is outreach and is refused.',
+        'A person to direct-message, as `list_discovered_targets` reports it. Only your own team may be direct-messaged: a DM about somebody, to somebody who never installed this app, is outreach and is refused.',
       ),
     user_email: z
       .string()
@@ -408,7 +394,7 @@ export const SendMemberCardInput = z
       .email()
       .optional()
       .describe(
-        'Resolve an address to a Slack user on this connection, team members only. Unknown and non-team addresses are refused alike; this is not a people search.',
+        'Resolve an address to a Slack or Teams user on this connection, team members only. Unknown and non-team addresses are refused alike; this is not a people search.',
       ),
     activity_id: z
       .uuid()
@@ -437,17 +423,17 @@ export const SendMemberCardOutput = z.object({
   wouldSend: z.boolean().optional(),
   preview: z.object({ text: z.string(), blocks: z.array(z.unknown()).readonly() }).optional(),
   memberId: z.string().describe('Whose card was sent.'),
-  channelId: z.string().describe('The conversation it went to — a `C…`, or the `D…` of a DM.'),
+  channelId: z.string().describe('Channel ID or private conversation handle.'),
   userId: z.string().optional().describe('The person, when it was a direct message.'),
   sent: z
     .boolean()
     .describe('False with a reason rather than an error: every failure here is fixable.'),
-  slackTs: z.string().optional().describe('Slack’s message timestamp, when it went.'),
+  slackTs: z.string().optional().describe('Slack timestamp or Teams message ID.'),
   reason: z
     .string()
     .optional()
     .describe(
-      'Why it did not go, or an audit warning after Slack accepted it. Check sent before retrying.',
+      'Why it did not go, or an audit warning after the provider accepted it. Check sent before retrying.',
     ),
 });
 
@@ -468,20 +454,18 @@ export const SendOrganisationCardInput = z
     ),
     connection_id: z
       .uuid()
-      .describe(
-        'The Slack connection that posts it. `list_connections` names them; only the `slack` Web API connector can post, never a `slack-export`.',
-      ),
+      .describe('The Slack Web API or Microsoft Teams connection that sends this card.'),
     channel_id: z
       .string()
       .optional()
       .describe(
-        'A channel to post into, as `list_discovered_targets` reports it (`C…`). Give exactly one of channel_id, user_id or user_email.',
+        'A channel to post into, as `list_discovered_targets` reports it. Give exactly one of channel_id, user_id or user_email.',
       ),
     user_id: z
       .string()
       .optional()
       .describe(
-        'A person to direct-message, as `list_discovered_targets` reports it (`U…`/`W…`). Only your own team may be direct-messaged; anybody else is refused.',
+        'A person to direct-message, as `list_discovered_targets` reports it. Only your own team may be direct-messaged; anybody else is refused.',
       ),
     user_email: z
       .string()
@@ -489,7 +473,7 @@ export const SendOrganisationCardInput = z
       .email()
       .optional()
       .describe(
-        'Resolve an address to a Slack user on this connection, team members only. Unknown and non-team addresses are refused alike; this is not a people search.',
+        'Resolve an address to a Slack or Teams user on this connection, team members only. Unknown and non-team addresses are refused alike; this is not a people search.',
       ),
     note: z
       .string()
@@ -510,16 +494,16 @@ export const SendOrganisationCardOutput = z.object({
   wouldSend: z.boolean().optional(),
   preview: z.object({ text: z.string(), blocks: z.array(z.unknown()).readonly() }).optional(),
   organisationId: z.string().describe('Whose card was sent, by id.'),
-  channelId: z.string().describe('The conversation it went to — a `C…`, or the `D…` of a DM.'),
+  channelId: z.string().describe('Channel ID or private conversation handle.'),
   userId: z.string().optional().describe('The person, when it was a direct message.'),
   sent: z
     .boolean()
     .describe('False with a reason rather than an error: every failure here is fixable.'),
-  slackTs: z.string().optional().describe('Slack’s message timestamp, when it went.'),
+  slackTs: z.string().optional().describe('Slack timestamp or Teams message ID.'),
   reason: z
     .string()
     .optional()
     .describe(
-      'Why it did not go, or an audit warning after Slack accepted it. Check sent before retrying.',
+      'Why it did not go, or an audit warning after the provider accepted it. Check sent before retrying.',
     ),
 });

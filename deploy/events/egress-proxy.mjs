@@ -16,7 +16,7 @@
 //   through the proxy — is checked again.
 //
 // Refusals are 502s carrying `x-envoy-response-flags`, the vocabulary Outpost
-// v1.10.0's proxy transport classifies: a refused delivery is recorded as a
+// v1.11.1's proxy transport classifies: a refused delivery is recorded as a
 // failed attempt against the destination. A 401/403/407 would instead be read
 // as a proxy fault and redelivered forever.
 //
@@ -568,7 +568,7 @@ const LOOPBACK = new Set(['127.0.0.1', '::1']);
 const CEILING_MARGIN = 64;
 
 /**
- * The most connections Outpost v1.10.0's own delivery clients can hold open
+ * The most connections Outpost v1.11.1's own delivery clients can hold open
  * through this proxy at once, for a delivery pool of `concurrency` workers.
  *
  * A CONNECT tunnel holds its slot until it closes, and Outpost keeps idle

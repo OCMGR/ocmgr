@@ -7,11 +7,13 @@ import {
   invokeSinkAction,
   missingSinkScopes,
   runSinkLiveCheck,
+  type SinkAction,
   SinkLiveCheckOptions,
   type SinkMapping,
   type SinkSubjectKind,
   salesforceKeyFieldIsUsable,
   sinkPropertyProblems,
+  supportsWarehouseMergeMarker,
   validateWarehouseSinkConfig,
 } from '@ocmgr/pieces-host';
 import { lockWorkspace } from '@ocmgr/vault';
@@ -112,15 +114,28 @@ export async function verifySink(
     subjects,
     { provisionable: provision !== undefined },
   );
-  // Check egress before either branch: a warehouse mapping has no key property
-  // to check, but verification must still refuse a piece this process cannot run.
+  // Even a mapping with no remote check must be runnable under this egress policy.
   assertPieceEgress(loaded.piece.piece);
   const details = {
     mapping: loaded.mapping.id,
     piece: loaded.mapping.sink.piece,
     keyProperty: loaded.mapping.sink.key_property,
   };
-  const check = loaded.mapping.sink.key_property_check;
+  const markMerges =
+    supportsWarehouseMergeMarker(loaded.mapping) && loaded.sink.config.mark_merges === true;
+  let check: SinkAction | undefined = loaded.mapping.sink.key_property_check;
+  if (markMerges && loaded.mapping.id === 'snowflake') {
+    const columns = Object.fromEntries(
+      [...loaded.mapping.fields.map((f) => f.to), 'version', 'redacted', 'merged'].map((key) => [
+        key,
+        null,
+      ]),
+    );
+    check = {
+      ...loaded.mapping.sink.actions.upsert,
+      body: { ocmgr_check: true, match_column: 'member_id', table_column_values: columns },
+    };
+  }
   let snapshot: Record<string, string> | undefined;
   const ctx =
     check === undefined
@@ -150,10 +165,20 @@ export async function verifySink(
         throw new SinkConnectionError(
           'The connection changed during verification. Retry sink verify.',
         );
-      await tx
+      const saved = await tx
         .update(sinks)
         .set({ ...patch, updatedAt: now() })
-        .where(eq(sinks.id, sinkId));
+        .where(
+          and(
+            eq(sinks.id, sinkId),
+            supportsWarehouseMergeMarker(loaded.mapping)
+              ? eq(sinks.config, loaded.sink.config)
+              : undefined,
+          ),
+        )
+        .returning({ id: sinks.id });
+      if (!saved.length)
+        throw new SinkConnectionError('The sink changed during verification. Retry sink verify.');
       // A manually recovered file completes an uncertain provisioning attempt
       // only after the grant has actually reached and verified that file.
       if (patch.verifiedAt !== null && provision !== undefined) {
@@ -246,6 +271,13 @@ export async function verifySink(
     // No audit row either: nothing reached the far side, and a trail of calls
     // that were never made is the noise that hides the ones that were.
     await save({ verifiedAt: now(), lastError: null });
+    if (loaded.mapping.sink.piece === '@activepieces/piece-amazon-s3')
+      return {
+        ok: true,
+        message:
+          'S3 bucket name, region format and prefix checked. Write access is untested. Confirm a disposable record arrives in the bucket.',
+        details,
+      };
     return { ok: true, message: 'This mapping declares no key property to check.', details };
   }
   if (ctx === undefined) throw new SinkConnectionError('Missing verification context');
@@ -260,6 +292,7 @@ export async function verifySink(
     sink: loaded.mapping,
     piece: loaded.piece,
     tokens: {},
+    verifyMergeMarker: markMerges,
     runtime,
   };
   /*
@@ -459,7 +492,7 @@ export async function verifySink(
     const hint =
       loaded.mapping.sink.key_property_hint ??
       `Create a text property named ${loaded.mapping.sink.key_property} on the far side, then run verify again.`;
-    const reason = outcome.status === 'skipped' ? outcome.reason : outcome.reason;
+    const reason = outcome.reason;
     await save({ lastError: reason.slice(0, 2000), verifiedAt: null });
     await audit(false, { reason });
     return {
@@ -534,9 +567,11 @@ export async function verifySink(
     message:
       (loaded.mapping.sink.piece === '@activepieces/piece-snowflake'
         ? 'Snowflake target columns and read access verified without writing data. Run a live check against a scratch table to prove write access and NULL handling.'
-        : created
-          ? `Created ${loaded.mapping.sink.key_property} and confirmed it. This sink can be enabled.`
-          : `${loaded.mapping.sink.key_property} is there. This sink can be enabled.`) +
+        : loaded.mapping.sink.piece === '@activepieces/piece-postgres'
+          ? `PostgreSQL table, mapped columns and unique key on ${details.keyProperty} verified without writing data.`
+          : created
+            ? `Created ${loaded.mapping.sink.key_property} and confirmed it. This sink can be enabled.`
+            : `${loaded.mapping.sink.key_property} is there. This sink can be enabled.`) +
       made +
       legacyGrantNote(
         loaded.mapping,
@@ -585,7 +620,7 @@ export function keyFieldIsUsable(response: unknown, mapping: SinkMapping): boole
   if (
     mapping.sink.piece === '@activepieces/piece-snowflake' ||
     mapping.sink.adapter === 'bigquery' ||
-    (mapping.sink.piece === '@activepieces/piece-postgres' && mapping.subject === 'activity')
+    mapping.sink.piece === '@activepieces/piece-postgres'
   )
     return body.targetColumns === 'present';
   if (mapping.sink.piece === '@activepieces/piece-salesforce')

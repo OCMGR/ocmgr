@@ -32,8 +32,8 @@ it('saves only the selected diagnostic with the existing fixed actor and shows u
     http.post('/v1/connections/circle-test/verify', () =>
       HttpResponse.json({
         ok: false,
-        message: 'Circle chat access is unsupported. No chat is imported.',
-        details: {},
+        message: 'synthetic-private-key',
+        details: { chatAccess: { status: 'unsupported', hint: 'synthetic-private-key' } },
       }),
     ),
   );
@@ -49,7 +49,8 @@ it('saves only the selected diagnostic with the existing fixed actor and shows u
     'synthetic-private-key',
   );
   await user.click(screen.getByRole('button', { name: 'Save and check chat access' }));
-  expect(await screen.findByRole('status')).toHaveTextContent('unsupported. No chat is imported.');
+  expect(await screen.findByRole('alert')).toHaveTextContent('unsupported. No chat is imported.');
+  expect(document.body).not.toHaveTextContent('synthetic-private-key');
   expect(requests).toEqual([
     {
       config: {

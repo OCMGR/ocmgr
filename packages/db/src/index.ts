@@ -12,6 +12,7 @@ export * from './api-keys.js';
 export * from './billing.js';
 export { readBillingFamily, readBillingWorkspace, readWorkspaceFacts } from './billing-family.js';
 export * from './cluster.js';
+export { afterTransactionCommit } from './commit-hooks.js';
 export {
   DatabaseDeadlineError,
   withDatabaseDeadline,
@@ -21,6 +22,7 @@ export * from './erasure-labels.js';
 export * from './erasure-subjects.js';
 export { type FenceSite, fenceAcquired, fenceFailed, fenceSavepoint } from './fence-telemetry.js';
 export { IN_SET_LIST_MAX, inSet } from './in-set.js';
+export * from './job-attempt.js';
 export * from './labels.js';
 export {
   applyOutpostPassword,

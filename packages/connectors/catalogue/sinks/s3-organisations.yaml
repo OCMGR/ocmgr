@@ -31,7 +31,7 @@
 # NO PIN OF ITS OWN. `sinks/s3.yaml` carries the digest, the licence
 # review, the auth type and the connection's own props for `@activepieces/piece-amazon-s3`, and one
 # installed copy of that piece serves both mappings. One connection kind per
-# package (`piece:amazon-s3`), one pin per package.
+# package (`piece:s3`), one pin per package.
 id: s3-organisations
 version: 1
 subject: organisation
@@ -55,7 +55,7 @@ sink:
     - organisation.dissolved
 
   key_property_hint: >-
-    Nothing to create: each delivery writes its own private object under
+    Each delivery writes its own object under
     <prefix>/sink=<sink-id>/dt=YYYY-MM-DD/<delivery-id>.jsonl.gz. Select the
     largest delivery_sequence per organisation_id, and drop organisations whose
     latest line carries dissolved: true from whatever you materialise.

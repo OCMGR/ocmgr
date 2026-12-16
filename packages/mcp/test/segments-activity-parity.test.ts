@@ -215,10 +215,32 @@ describe.skipIf(databaseUrl() === null)('segments/activity MCP parity regression
       );
     }
     expect(await call(ws, 'list_routing_rules', {})).toMatchObject({
-      readinessSummary: { ready: false, reason: 'No Slack Web API connection is connected.' },
+      readinessSummary: {
+        ready: false,
+        reason: 'No Slack Web API or Microsoft Teams connection is connected.',
+      },
       total: 0,
     });
+    await t.db.tenant(ws, (tx) =>
+      tx
+        .insert(schema.connections)
+        .values({ name: 'Teams', kind: 'generic', config: { connector: 'teams' } }),
+    );
+    expect(await call(ws, 'list_routing_rules', {})).toMatchObject({
+      readinessSummary: {
+        ready: false,
+        reason: 'No Microsoft Teams connection can post yet.',
+        hint: expect.stringContaining('ChannelMessage.Send'),
+      },
+      readiness: [{ auth: 'oauth2', canPost: false }],
+    });
     const slack = await t.db.tenant(ws, (tx) => seedConnection(tx, 'slack'));
+    expect(await call(ws, 'list_routing_rules', {})).toMatchObject({
+      readinessSummary: {
+        ready: false,
+        hint: expect.stringMatching(/chat:write.*ChannelMessage.Send/),
+      },
+    });
     const rule = await call(ws, 'create_routing_rule', {
       ...input,
       destination_connection_id: slack,

@@ -9,6 +9,8 @@
  *
  * Credentials live only in the current form or a one-time result.
  */
+
+import { isMemberWarehouse } from '@ocmgr/connector-catalogue/browser';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -66,6 +68,7 @@ import {
   SinkPage,
   SinkRow,
   StatusPill,
+  sinkDestination,
   toneText,
   WebhookIcon,
 } from './Sinks.js';
@@ -134,6 +137,11 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
     ? search.destination.slice(ADD_SINK_PREFIX.length)
     : undefined;
   const detail = addThrough === undefined ? search.destination : undefined;
+  const memberWarehouseDetail =
+    detail?.startsWith(SINK_PREFIX) &&
+    sinks.data?.sinks.some(
+      (sink) => detail === sinkDestination(sink.id) && isMemberWarehouse(sink.mapping),
+    );
   const connections = useConnections();
   const navigate = useNavigate();
   useEffect(() => {
@@ -226,36 +234,38 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
   return (
     <section className="plumbing-settings-page flex flex-col gap-6">
       <SettingsLeaveGuard dirty={false} secret={secret !== null || portal.data !== undefined} />
-      <div className="flex flex-wrap items-end justify-between gap-6">
-        <div className="flex flex-col gap-1.5">
-          <h2 className="text-title-m font-semibold md:text-section md:tracking-normal">
-            Destinations
-          </h2>
-          <Tooltip
-            content="Send community events and records to your own tools."
-            docsHref={docsUrl('events/destinations')}
-          >
-            <span>
-              <span className="hidden md:inline text-fine text-muted">Events and records</span>
-              <span className="text-base text-muted md:hidden">
-                Where member and activity changes are sent
+      {!memberWarehouseDetail && (
+        <div className="flex flex-wrap items-end justify-between gap-6">
+          <div className="flex flex-col gap-1.5">
+            <h2 className="text-title-m font-semibold md:text-section md:tracking-normal">
+              Destinations
+            </h2>
+            <Tooltip
+              content="Send community events and records to your own tools."
+              docsHref={docsUrl('events/destinations')}
+            >
+              <span>
+                <span className="hidden md:inline text-fine text-muted">Events and records</span>
+                <span className="text-base text-muted md:hidden">
+                  Where member and activity changes are sent
+                </span>
               </span>
-            </span>
-          </Tooltip>
+            </Tooltip>
+          </div>
+          {isOwner && detail === undefined && (
+            <ActionMenu
+              label={
+                <>
+                  Add destination
+                  <ChevronDown />
+                </>
+              }
+              items={addItems}
+              triggerClassName="pressable inline-flex h-8 min-h-0! items-center gap-1.5 rounded-control bg-accent px-3 text-base font-semibold text-on-accent hover:opacity-90"
+            />
+          )}
         </div>
-        {isOwner && detail === undefined && (
-          <ActionMenu
-            label={
-              <>
-                Add destination
-                <ChevronDown />
-              </>
-            }
-            items={addItems}
-            triggerClassName="pressable inline-flex h-8 min-h-0! items-center gap-1.5 rounded-control bg-accent px-3 text-base font-semibold text-on-accent hover:opacity-90"
-          />
-        )}
-      </div>
+      )}
 
       {portal.data && (
         <a
@@ -442,7 +452,7 @@ const destinationStatus = (d: DestinationDetail): RowStatus =>
     ? 'archived'
     : d.disabledAt !== null
       ? 'off'
-      : d.recentFailures > 0 || d.lastAttemptStatus === 'failed'
+      : (d.recentFailures ?? 0) > 0 || d.lastAttemptStatus === 'failed'
         ? 'failing'
         : 'active';
 
@@ -458,20 +468,22 @@ const destinationLast = (d: DestinationDetail): { text: string; tone: 'muted' | 
         }
       : destinationHealth(d);
 const destinationHealth = (d: DestinationDetail): { text: string; tone: 'muted' | 'danger' } =>
-  d.failureReason
-    ? { text: d.failureReason, tone: 'danger' }
-    : d.lastDeliveredAt
-      ? { text: `Last delivered ${ago(d.lastDeliveredAt)}`, tone: 'muted' }
-      : d.recentFailures > 0
-        ? {
-            text: `${d.recentFailures} recent failure${d.recentFailures === 1 ? '' : 's'}`,
-            tone: 'danger',
-          }
-        : d.lastAttemptStatus === 'failed'
-          ? { text: 'Last attempt failed', tone: 'danger' }
-          : d.lastAttemptStatus === 'success'
-            ? { text: 'Delivering', tone: 'muted' }
-            : { text: 'Awaiting events', tone: 'muted' };
+  d.deliveryDegraded
+    ? { text: 'Delivery history is temporarily unavailable.', tone: 'muted' }
+    : d.failureReason
+      ? { text: d.failureReason, tone: 'danger' }
+      : d.lastDeliveredAt
+        ? { text: `Last delivered ${ago(d.lastDeliveredAt)}`, tone: 'muted' }
+        : (d.recentFailures ?? 0) > 0
+          ? {
+              text: `${d.recentFailures} recent failure${d.recentFailures === 1 ? '' : 's'}`,
+              tone: 'danger',
+            }
+          : d.lastAttemptStatus === 'failed'
+            ? { text: 'Last attempt failed', tone: 'danger' }
+            : d.lastAttemptStatus === 'success'
+              ? { text: 'Delivering', tone: 'muted' }
+              : { text: 'Awaiting events', tone: 'muted' };
 
 /**
  * Enable, disable, rotate and archive — the same four for the row's `···` and
@@ -819,7 +831,11 @@ function DestinationPage({
             {stats ? grouped(stats.counts.delivered) : '—'}
           </KeyFact>
           <KeyFact label={stats ? `Failed, ${stats.windowDays} days` : 'Recent failures'}>
-            {grouped(stats ? stats.counts.failed : d.recentFailures)}
+            {stats
+              ? grouped(stats.counts.failed)
+              : d.recentFailures === null
+                ? '—'
+                : grouped(d.recentFailures)}
           </KeyFact>
           <KeyFact label="Last delivered">
             {d.lastDeliveredAt ? ago(d.lastDeliveredAt) : 'Not yet'}
