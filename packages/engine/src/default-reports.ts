@@ -1,7 +1,7 @@
 import type { Actor } from '@ocmgr/core';
-import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { lockWorkspace, schema, type TenantDb, type TenantTx, tryLockWorkspace } from '@ocmgr/db';
 import { ensureWorkspaceKey } from '@ocmgr/vault';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { createSeededReport, HOME_PINS } from './analytics-reports.js';
 import {
@@ -163,6 +163,89 @@ for (const [key, versions] of [
 ])
   SUPERSEDED[key] = [...(SUPERSEDED[key] ?? []), ...versions];
 
+type DefaultReportRow = Pick<
+  typeof schema.reports.$inferSelect,
+  'id' | 'defaultKey' | 'sql' | 'description' | 'deletedAt'
+>;
+
+/** Restore and background upgrades recognise exactly the same shipped text. */
+function defaultReportUpdate(
+  row: DefaultReportRow,
+  definition: Pick<(typeof DEFAULT_REPORTS)[number], 'key' | 'sql' | 'description'>,
+) {
+  if (row.deletedAt || row.defaultKey !== definition.key) return;
+  const earlier = SUPERSEDED[definition.key]?.find((v) => v.sql === row.sql);
+  const verboseDescription =
+    row.sql === definition.sql && row.description === VERBOSE_HOME_DESCRIPTIONS[definition.key];
+  if (!earlier && !verboseDescription) return;
+  return {
+    sql: definition.sql,
+    ...(verboseDescription || row.description === earlier?.description
+      ? { description: definition.description }
+      : {}),
+  };
+}
+
+async function applyDefaultReportUpdate(
+  tx: TenantTx,
+  id: string,
+  patch: NonNullable<ReturnType<typeof defaultReportUpdate>>,
+  actor: Actor,
+) {
+  // updated_at stays: Home orders pins by it, and nobody changed this one.
+  await tx.update(schema.reports).set(patch).where(eq(schema.reports.id, id));
+  await tx.insert(schema.auditEvents).values({
+    actorType: actor.type,
+    actorId: actor.id ?? null,
+    action: 'report.updated',
+    subjects: { reportId: id },
+    before: { defaultVersion: 'superseded' },
+    after: { defaultVersion: 'current' },
+  });
+}
+
+/** Upgrade only existing, live stock SQL; adding/removing reports belongs to restore. */
+export async function upgradeDefaultReports(tx: TenantTx): Promise<number> {
+  const candidates = async () => {
+    // The unique (workspace_id, default_key) index bounds this to six rows,
+    // regardless of how many custom reports the workspace has saved.
+    const rows = await tx
+      .select({
+        id: schema.reports.id,
+        defaultKey: schema.reports.defaultKey,
+        sql: schema.reports.sql,
+        description: schema.reports.description,
+        deletedAt: schema.reports.deletedAt,
+      })
+      .from(schema.reports)
+      .where(
+        and(
+          inArray(
+            schema.reports.defaultKey,
+            DEFAULT_REPORTS.map((r) => r.key),
+          ),
+          isNull(schema.reports.deletedAt),
+        ),
+      );
+    return DEFAULT_REPORTS.flatMap((definition) => {
+      const row = rows.find((r) => r.defaultKey === definition.key);
+      if (!row || row.sql === definition.sql) return [];
+      const patch = defaultReportUpdate(row, definition);
+      // Explicit restore can preserve custom prose while upgrading SQL. The
+      // automatic path leaves any description edit alone as well as SQL edits.
+      return patch?.description === undefined ? [] : [{ id: row.id, patch }];
+    });
+  };
+  if (!(await candidates()).length) return 0;
+  // Never queue behind an import; the next hourly pass retries a busy tenant.
+  if (!(await tryLockWorkspace(tx, 'exclusive', 'reports.seed'))) return 0;
+  // A user edit, deletion or another upgrade may have committed since the check.
+  const updates = await candidates();
+  for (const { id, patch } of updates)
+    await applyDefaultReportUpdate(tx, id, patch, { type: 'system' });
+  return updates.length;
+}
+
 export const RestoreDefaultReportsInput = z.strictObject({ dry_run: z.boolean().default(false) });
 export const RestoreDefaultReportsOutput = z.object({
   dryRun: z.boolean().describe('True when this was a preview; no reports were changed.'),
@@ -213,32 +296,10 @@ export async function seedDefaultReports(
     if (row) {
       result.reports[key] = { id: row.id, name: row.name };
       result[row.deletedAt ? 'removed' : 'kept'].push(key);
-      const earlier = SUPERSEDED[key]?.find((v) => v.sql === row.sql);
-      // Text-only repairs apply only to untouched SQL and the exact shipped text.
-      const verboseDescription =
-        row.sql === definition.sql && row.description === VERBOSE_HOME_DESCRIPTIONS[key];
-      if (!row.deletedAt && (earlier || verboseDescription)) {
+      const patch = defaultReportUpdate(row, { key, ...definition });
+      if (patch) {
         result.updated.push(key);
-        if (!dryRun) {
-          // updated_at stays: Home orders pins by it, and nobody changed this one.
-          await tx
-            .update(schema.reports)
-            .set({
-              sql: definition.sql,
-              ...(verboseDescription || row.description === earlier?.description
-                ? { description: definition.description }
-                : {}),
-            })
-            .where(eq(schema.reports.id, row.id));
-          await tx.insert(schema.auditEvents).values({
-            actorType: actor.type,
-            actorId: actor.id ?? null,
-            action: 'report.updated',
-            subjects: { reportId: row.id },
-            before: { defaultVersion: 'superseded' },
-            after: { defaultVersion: 'current' },
-          });
-        }
+        if (!dryRun) await applyDefaultReportUpdate(tx, row.id, patch, actor);
       }
       continue;
     }
