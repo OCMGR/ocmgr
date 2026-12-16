@@ -910,8 +910,15 @@ export function mcpRequestLogFields(body: unknown, request: Request): Record<str
     protocol_version: version && /^\d{4}-\d{2}-\d{2}$/.test(version) ? version : null,
   };
   if (method === 'initialize' || method === 'server/discover') {
-    const params = message.params as { clientInfo?: { name?: unknown } } | undefined;
-    const name = params?.clientInfo?.name;
+    // 2026-07-28 moves clientInfo from initialize's params into per-request _meta.
+    const params = message.params as
+      | {
+          clientInfo?: { name?: unknown };
+          _meta?: { 'io.modelcontextprotocol/clientInfo'?: { name?: unknown } };
+        }
+      | undefined;
+    const name =
+      params?.clientInfo?.name ?? params?._meta?.['io.modelcontextprotocol/clientInfo']?.name;
     fields.client_name = typeof name === 'string' && MCP_LOG_CLIENTS.has(name) ? name : 'other';
   }
   return fields;
