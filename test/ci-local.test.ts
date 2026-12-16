@@ -160,7 +160,13 @@ process.kill = (pid, signal) => {
   }
   return kill(pid, signal);
 };
-if (${statusAck}) process.on('SIGINT', () => writeFileSync(process.env.CI_TEST_ACK, 'received'));
+if (${statusAck}) {
+  process.on('SIGINT', () => writeFileSync(process.env.CI_TEST_ACK, 'received'));
+  // Exercise exhausted retries and the final repost without real backoff waits.
+  const timeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) =>
+    timeout(fn, [2000, 5000, 15000, 30000].includes(ms) ? 0 : ms, ...args);
+}
 `,
       );
       driver = spawn(
@@ -239,8 +245,9 @@ if (${statusAck}) process.on('SIGINT', () => writeFileSync(process.env.CI_TEST_A
       if (statusAck) {
         expect(readFileSync(statusObserved, 'utf8')).toBe('signal dispatched before status exit');
         expect(output).toContain('could not post the engine status:');
-        expect(output.length).toBeGreaterThanOrEqual(64 * 1024);
-        expect(output.length).toBeLessThan(70_000);
+        // Each exhausted batch reports one capped diagnostic, including the repost.
+        expect(output.length).toBeGreaterThanOrEqual(2 * 64 * 1024);
+        expect(output.length).toBeLessThan(140_000);
         expect(output).not.toContain('fixture-status-stderr-tail');
       }
       if (stepGroup !== undefined) {

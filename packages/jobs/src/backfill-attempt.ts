@@ -63,7 +63,8 @@ export function fenceBackfillQueueWrites(boss: PgBoss) {
       await client.query('BEGIN');
       attempt.assert((await client.query(attempt.query.sql, attempt.query.params)).rows);
       const result = await client.query(text, values);
-      await client.query('COMMIT');
+      const commit = await client.query('COMMIT');
+      if (commit.command === 'ROLLBACK') throw new Error('Job transaction rolled back');
       clean = true;
       return result;
     } catch (error) {

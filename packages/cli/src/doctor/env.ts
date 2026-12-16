@@ -9,7 +9,7 @@ import {
   hookdeckGroupRateProblem,
   parseEgressHosts,
 } from '@ocmgr/engine';
-import { BackfillMaxShare, InboundMaxShare } from '@ocmgr/jobs';
+import { BackfillMaxShare, InboundMaxShare, JobNotifyCoalesceMs } from '@ocmgr/jobs';
 import { JudgmentCapCalls, JudgmentModel } from '@ocmgr/judgment';
 import { ExploreEnvironment, McpToolsEnvironment } from '@ocmgr/mcp';
 import { MAX_EXPORT_INTERVAL_MS } from '@ocmgr/telemetry/config';
@@ -131,6 +131,7 @@ export const EnvSchema = z.object({
     .optional()
     .describe('Set only while running a previous image on purpose.'),
   OCMGR_DB_POOL_SIZE: DbPoolSize.optional(),
+  OCMGR_JOB_NOTIFY_COALESCE_MS: JobNotifyCoalesceMs.optional(),
   OCMGR_INBOUND_MAX_SHARE: InboundMaxShare.optional(),
   OCMGR_BACKFILL_MAX_SHARE: BackfillMaxShare.optional(),
   OCMGR_WEBHOOK_RECEIVING: z.coerce

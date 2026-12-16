@@ -78,6 +78,7 @@ import { createManyEnqueuer, type EnqueueMany } from './enqueue-many.js';
 import { sendGitHubRedelivery } from './github-redelivery-singleton.js';
 import { createInboundFairShare } from './inbound-fair-share.js';
 import { isInboundQueue, liveInboundIds, sendInbound } from './inbound-singleton.js';
+import { installJobNotifier } from './notify.js';
 import { jobLinks, jobPayload, tracedPayload } from './trace-context.js';
 
 /**
@@ -388,6 +389,8 @@ export function createWorker(options: WorkerOptions): Worker {
         connectionString: options.connectionString,
         ...(options.schema !== undefined ? { schema: options.schema } : {}),
         application_name: 'ocmgr-jobs',
+        onNotify: (queue) => notifier.request(queue),
+        onNotifyDrain: () => notifier.drain(),
         // Maintenance and cron belong to whoever is actually working the queues.
         // An enqueue-only handle that also supervised would mean the API process
         // archiving jobs it never runs.
@@ -396,8 +399,8 @@ export function createWorker(options: WorkerOptions): Worker {
         // The LISTEN half of a queue's `notify`. Only a process that works the
         // queues has anything to wake, and the listener is a connection held open
         // for the life of the process — one an ingest or an API process holding an
-        // enqueue-only handle should not pay for. The NOTIFY half is inlined into
-        // the producer's insert whatever this says.
+        // enqueue-only handle should not pay for. Producers request a coalesced
+        // autocommit wake only after their job transaction commits.
         useListenNotify: work,
         // `burstWhenReadyExceeds` reads the ready count from this cache, so a
         // backlog starts bursting at most this long after it forms. A shorter
@@ -405,6 +408,7 @@ export function createWorker(options: WorkerOptions): Worker {
         queueCacheIntervalSeconds: 10,
       }),
   );
+  const notifier = installJobNotifier(boss, options.connectionString, schema, log);
   fenceBackfillQueueWrites(boss);
   // A pg-boss `error` with no listener is an unhandled 'error' event, which
   // takes the process down. Ours is a log line: the failure is a job's, the
