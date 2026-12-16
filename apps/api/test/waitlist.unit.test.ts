@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normaliseWaitlistEmail, waitlistDelivery } from '../src/waitlist.js';
+import { normaliseWaitlistEmail, waitlistDelivery, waitlistRefusal } from '../src/waitlist.js';
 
 const now = new Date('2026-12-16T00:00:00Z');
 const email = (input: unknown) =>
@@ -33,5 +33,27 @@ describe('waitlist signup addresses', () => {
     const a = waitlistDelivery({ email: 'Ada@Example.com.' }, now, 'secret');
     const b = waitlistDelivery({ email: 'ada@example.com' }, now, 'secret');
     expect(a.providerEventId).toBe(b.providerEventId);
+  });
+
+  it.each([
+    [undefined, { reason: 'not_json' }],
+    [['ada@example.com'], { reason: 'not_object' }],
+    [{ email: 'ada@example.c' }, { reason: 'email' }],
+    [
+      { email: 'ada@example.com', note: 'x', 'ada@example.com': 1 },
+      { reason: 'unknown_field', fields: ['note'] },
+    ],
+    [{ users: [] }, { reason: 'shape', fields: ['users'] }],
+  ])('names why %j was refused, never the address', (input, expected) => {
+    expect(waitlistRefusal(input)).toEqual(expected);
+  });
+
+  it('logs the refusal reason without the address', () => {
+    const lines: Array<[string, Record<string, unknown>]> = [];
+    expect(() =>
+      waitlistDelivery({ email: 'ada@example.c' }, now, 'secret', (m, f) => lines.push([m, f])),
+    ).toThrow();
+    expect(lines).toEqual([['waitlist signup refused', { reason: 'email' }]]);
+    expect(JSON.stringify(lines)).not.toContain('ada@');
   });
 });

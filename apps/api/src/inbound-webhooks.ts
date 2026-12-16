@@ -249,6 +249,7 @@ export function inboundWebhookRouter(deps: ServerDeps): Hono<ApiEnv> {
                 isUtf8(raw) ? payload : undefined,
                 deps.now?.() ?? new Date(),
                 secret,
+                deps.requestLog,
               )
             : undefined;
           const mapping = piece || waitlist ? undefined : genericMapping(loaded.config);

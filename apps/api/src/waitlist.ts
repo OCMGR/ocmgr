@@ -77,13 +77,47 @@ const previousSignup = z
     return { email: user.email, attribution: activity.attribution };
   });
 
-export function waitlistDelivery(input: unknown, now: Date, secret: string) {
+/** Why a signup was refused, without the address: what the request log carries. */
+export type WaitlistRefusal = 'not_json' | 'not_object' | 'email' | 'unknown_field' | 'shape';
+
+export function waitlistRefusal(input: unknown): {
+  reason: WaitlistRefusal;
+  fields?: string[];
+} {
+  if (input === undefined) return { reason: 'not_json' };
+  if (typeof input !== 'object' || input === null || Array.isArray(input))
+    return { reason: 'not_object' };
+  const keys = Object.keys(input);
+  // Field names, never values; capped and without anything address-shaped,
+  // because a sender chooses them.
+  const named = (list: string[]) =>
+    list
+      .filter((key) => !key.includes('@'))
+      .slice(0, 5)
+      .map((key) => key.slice(0, 32));
+  if ('email' in input) {
+    const extra = keys.filter((key) => key !== 'email' && key !== 'attribution');
+    if (extra.length > 0) return { reason: 'unknown_field', fields: named(extra) };
+    if (!signup.shape.email.safeParse((input as { email: unknown }).email).success)
+      return { reason: 'email' };
+  }
+  return { reason: 'shape', fields: named(keys) };
+}
+
+export function waitlistDelivery(
+  input: unknown,
+  now: Date,
+  secret: string,
+  log?: (message: string, fields: Record<string, unknown>) => void,
+) {
   const parsed = z.union([signup, previousSignup]).safeParse(input);
-  if (!parsed.success)
+  if (!parsed.success) {
+    log?.('waitlist signup refused', waitlistRefusal(input));
     throw badRequest(
       'Enter a valid waitlist signup.',
       'Check the email address: it should look like you@yourcommunity.com.',
     );
+  }
   const { email, attribution } = parsed.data;
   const id = `waitlist:${email}`;
   const payload = {
