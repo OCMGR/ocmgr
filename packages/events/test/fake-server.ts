@@ -16,6 +16,7 @@ export async function fakeDeliveryServer() {
   let apiFailure = 0;
   /** Answer an unknown tenant with a plain-text 404, as a proxy's page would. */
   let plainNotFound = false;
+  let mergeHeaders = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname.replace('/api/v1', '');
@@ -49,7 +50,9 @@ export async function fakeDeliveryServer() {
               sensitive: true,
             },
           ],
-          credential_fields: [],
+          credential_fields: mergeHeaders
+            ? [{ key: 'custom_headers', type: 'key_value_map', required: false, sensitive: true }]
+            : [],
         },
         {
           type: 'rabbitmq',
@@ -265,6 +268,9 @@ export async function fakeDeliveryServer() {
     calls,
     attempts,
     tenants,
+    useWebhookHeaderMerging() {
+      mergeHeaders = true;
+    },
     failAttempts: (status: number) => {
       attemptFailure = status;
     },

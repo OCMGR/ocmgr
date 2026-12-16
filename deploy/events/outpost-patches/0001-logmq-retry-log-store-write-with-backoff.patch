@@ -52,7 +52,7 @@ index c6bf21f..03ff86b 100644
  ## Portal
  portal:
 diff --git a/docs/content/self-hosting/configuration.mdoc b/docs/content/self-hosting/configuration.mdoc
-index 53c4ee6..4b2226b 100644
+index 5c5922d..5488992 100644
 --- a/docs/content/self-hosting/configuration.mdoc
 +++ b/docs/content/self-hosting/configuration.mdoc
 @@ -95,6 +95,7 @@ Choose one for event log persistence:
@@ -78,7 +78,7 @@ index 90e531e..5d1090e 100644
  		err := <-errChan
  		// context.Canceled is expected during graceful shutdown
 diff --git a/internal/config/config.go b/internal/config/config.go
-index cf99a7b..07bf284 100644
+index ab64f67..a57ce74 100644
 --- a/internal/config/config.go
 +++ b/internal/config/config.go
 @@ -109,6 +109,7 @@ type Config struct {
@@ -173,7 +173,7 @@ index 0e0f6bd..7c7e92b 100644
  		return fmt.Errorf("config validation error: retry_max_receive_count must be at least 1, got %d", c.RetryMaxReceiveCount)
  	}
 diff --git a/internal/logmq/batchprocessor.go b/internal/logmq/batchprocessor.go
-index eefa8fa..e4d5d34 100644
+index 82eff26..6156e71 100644
 --- a/internal/logmq/batchprocessor.go
 +++ b/internal/logmq/batchprocessor.go
 @@ -4,6 +4,7 @@ import (
@@ -184,7 +184,7 @@ index eefa8fa..e4d5d34 100644
  	"sync"
  	"time"
  
-@@ -27,6 +28,16 @@ var ErrInvalidLogEntry = errors.New("invalid log entry: both event and attempt a
+@@ -28,6 +29,16 @@ var ErrInvalidLogEntry = errors.New("invalid log entry: both event and attempt a
  // slower fails into the nack/redelivery path.
  const emitTimeout = 5 * time.Second
  
@@ -201,7 +201,7 @@ index eefa8fa..e4d5d34 100644
  // LogStore defines the interface for persisting log entries.
  // This is a consumer-defined interface containing only what logmq needs.
  type LogStore interface {
-@@ -99,6 +110,15 @@ type BatchProcessorConfig struct {
+@@ -100,6 +111,15 @@ type BatchProcessorConfig struct {
  	// EmitTimeout is a test-only override for the per-send timeout; zero means
  	// the emitTimeout default. Production always runs the default.
  	EmitTimeout time.Duration
@@ -217,7 +217,7 @@ index eefa8fa..e4d5d34 100644
  }
  
  // BatchProcessor batches log entries and writes them to the log store, then
-@@ -118,6 +138,12 @@ type BatchProcessor struct {
+@@ -119,6 +139,12 @@ type BatchProcessor struct {
  	alerts      AlertPipeline
  	batcher     *batcher.Batcher[*mqs.Message]
  	emitTimeout time.Duration
@@ -230,7 +230,7 @@ index eefa8fa..e4d5d34 100644
  	// alertsEnabled and emitsAttemptEvents are derived once from the pipeline's
  	// static config. alertsEnabled=false skips the replay gate on the failed
  	// path (nothing to protect); both false skips per-entry work entirely.
-@@ -150,6 +176,7 @@ func NewBatchProcessor(ctx context.Context, logger *logging.Logger, logStore Log
+@@ -151,6 +177,7 @@ func NewBatchProcessor(ctx context.Context, logger *logging.Logger, logStore Log
  	if bp.emitTimeout <= 0 {
  		bp.emitTimeout = emitTimeout
  	}
@@ -238,7 +238,7 @@ index eefa8fa..e4d5d34 100644
  	bp.alertsEnabled = alerts.Evaluator.SignalsEnabled()
  	bp.emitsAttemptEvents = alerts.Emitter.Enabled(opevents.TopicAttemptSuccess) ||
  		alerts.Emitter.Enabled(opevents.TopicAttemptFailed)
-@@ -165,6 +192,7 @@ func NewBatchProcessor(ctx context.Context, logger *logging.Logger, logStore Log
+@@ -166,6 +193,7 @@ func NewBatchProcessor(ctx context.Context, logger *logging.Logger, logStore Log
  		return nil, err
  	}
  
@@ -246,7 +246,7 @@ index eefa8fa..e4d5d34 100644
  	bp.batcher = b
  	return bp, nil
  }
-@@ -174,6 +202,16 @@ func (bp *BatchProcessor) Add(ctx context.Context, msg *mqs.Message) error {
+@@ -175,6 +203,16 @@ func (bp *BatchProcessor) Add(ctx context.Context, msg *mqs.Message) error {
  	return bp.batcher.Add(ctx, msg)
  }
  
@@ -263,7 +263,7 @@ index eefa8fa..e4d5d34 100644
  // Shutdown gracefully shuts down the batch processor: the batcher first
  // (flushes pending batches, which may still dispatch entry goroutines), then
  // the in-flight entries drain. Every dispatched message reaches a terminal
-@@ -181,6 +219,7 @@ func (bp *BatchProcessor) Add(ctx context.Context, msg *mqs.Message) error {
+@@ -182,6 +220,7 @@ func (bp *BatchProcessor) Add(ctx context.Context, msg *mqs.Message) error {
  // Idempotent.
  func (bp *BatchProcessor) Shutdown() {
  	bp.shutdownOnce.Do(func() {
@@ -271,7 +271,7 @@ index eefa8fa..e4d5d34 100644
  		bp.batcher.Close()
  		bp.inflight.Wait()
  	})
-@@ -257,14 +296,13 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
+@@ -258,14 +297,13 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
  		return
  	}
  
@@ -289,7 +289,7 @@ index eefa8fa..e4d5d34 100644
  			zap.Int64("insert_duration_ms", time.Since(insertStart).Milliseconds()))
  		for _, msg := range validMsgs {
  			msg.Nack()
-@@ -274,6 +312,7 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
+@@ -275,6 +313,7 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
  
  	logger.Info("batch persisted",
  		zap.Int("count", len(validMsgs)),
@@ -297,7 +297,7 @@ index eefa8fa..e4d5d34 100644
  		zap.Int64("insert_duration_ms", time.Since(insertStart).Milliseconds()))
  
  	// Spawn one goroutine per persisted entry and return — the batch loop
-@@ -305,6 +344,60 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
+@@ -306,6 +345,60 @@ func (bp *BatchProcessor) processBatch(msgs []*mqs.Message) {
  	}
  }
  

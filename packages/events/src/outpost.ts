@@ -379,6 +379,26 @@ function assertBoundaryKind(type: string): void {
   )
     throw new DestinationEgressError('type');
 }
+
+// The pinned SDK serializes config.custom_headers only. Never advertise or
+// accept a credential field it would silently discard.
+function supportedCredentials(schema: DestinationTypeView) {
+  return schema.credentialFields.filter(
+    (f) => schema.type !== 'webhook' || f.key !== 'custom_headers',
+  );
+}
+
+function webhookHeaders(raw: string) {
+  try {
+    return z.record(z.string(), z.string()).parse(JSON.parse(raw));
+  } catch {
+    throw new DestinationConfigError(
+      'Invalid webhook header map.',
+      'Supply custom_headers as a JSON object of header names and string values.',
+    );
+  }
+}
+
 function attemptView(a: Attempt): AttemptView {
   return {
     id: a.id ?? '',
@@ -689,17 +709,22 @@ function createOutpostClientImpl(
         `"${type}" is not a destination type this delivery service offers.`,
         fieldsHint,
       );
+    // The webhook provider introduced header merging and secret headers
+    // together in v1.11. Earlier releases replace the supplied map.
+    const mergesHeaders =
+      type === 'webhook' && schema.credentialFields.some((f) => f.key === 'custom_headers');
+    const credentialFields = supportedCredentials(schema);
     for (const [values, fields, what] of [
       [config, schema.configFields, 'config'],
-      [credentials, schema.credentialFields, 'credentials'],
+      [credentials, credentialFields, 'credentials'],
     ] as const) {
-      // Upstream's form metadata intentionally omits webhook credentials,
+      // Upstream's form metadata omits the webhook signing secret,
       // but its admin update API supports a supplied signing secret. Permit
       // that one write-only field on update; rotation controls stay internal.
       const unknown = Object.keys(values ?? {}).filter(
         (k) =>
           !fields.some((f) => f.key === k) &&
-          !(partial && type === 'webhook' && fields === schema.credentialFields && k === 'secret'),
+          !(partial && type === 'webhook' && fields === credentialFields && k === 'secret'),
       );
       if (unknown.length > 0)
         throw new DestinationConfigError(
@@ -767,6 +792,7 @@ function createOutpostClientImpl(
           throw new DestinationEgressError('address');
         });
     }
+    return { mergesHeaders };
   };
   const attempts = async (
     workspaceId: string,
@@ -1082,7 +1108,12 @@ function createOutpostClientImpl(
       }
       return { destinationIds: published.destinationIds ?? [], duplicate: published.duplicate };
     },
-    destinationTypes,
+    async destinationTypes() {
+      return (await destinationTypes()).map((s) => ({
+        ...s,
+        credentialFields: supportedCredentials(s),
+      }));
+    },
     async attemptMetrics(workspaceId, windowDays, now) {
       workspaceId = tenantId(workspaceId);
       return safe(() =>
@@ -1217,7 +1248,27 @@ function createOutpostClientImpl(
       return safe(async () => {
         const current = requireOrdinary(await sdk.destinations.get(workspaceId, id));
         assertBoundaryKind(current.type);
-        await validateFields(current.type, patch.config, patch.credentials, true);
+        const { mergesHeaders } = await validateFields(
+          current.type,
+          patch.config,
+          patch.credentials,
+          true,
+        );
+        if (
+          mergesHeaders &&
+          current.type === 'webhook' &&
+          current.config.customHeaders &&
+          patch.config?.custom_headers !== undefined
+        ) {
+          // Datum replaces a supplied map. Outpost v1.11 keeps omitted names
+          // unless explicitly cleared, including credentials on an old URL.
+          const saved = webhookHeaders(current.config.customHeaders);
+          const replacement = webhookHeaders(patch.config.custom_headers);
+          patch.config.custom_headers = JSON.stringify({
+            ...Object.fromEntries(Object.keys(saved).map((name) => [name, null])),
+            ...replacement,
+          });
+        }
         const request = DestinationUpdate$inboundSchema.parse({
           type: current.type,
           ...patch,

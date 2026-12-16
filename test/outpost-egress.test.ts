@@ -275,7 +275,7 @@ it('starts the egress proxy before Outpost under deny, and not under allow', asy
 it('ships the boundary for every Outpost process and denies by default', () => {
   const dockerfile = read('deploy/events/Dockerfile.outpost');
   expect(dockerfile).toContain(
-    'FROM hookdeck/outpost:v1.10.0@sha256:dee47e0c67a2ce6eae08748722b7e8357e3fb508e12a88796e27bcf3e6030f9a',
+    'FROM hookdeck/outpost:v1.11.1@sha256:cd14692018913b16860a1b8d3b2c22507d0bb801a033ec726ae405e05ca2764b',
   );
   // Node for the proxy, from a pinned image; no npm package in this image.
   expect(dockerfile).toMatch(
@@ -289,7 +289,7 @@ it('ships the boundary for every Outpost process and denies by default', () => {
     .split('\n')
     .filter((line) => !line.startsWith('#'))
     .join('\n');
-  expect(instructions).toMatch(/^\nFROM hookdeck\/outpost:v1\.10\.0@sha256:/);
+  expect(instructions).toMatch(/^\nFROM hookdeck\/outpost:v1\.11\.1@sha256:/);
   expect(instructions).not.toMatch(/\bnpm\b|node_modules|\bRUN\b/);
   expect(read('deploy/events/egress-proxy.mjs')).not.toMatch(/from '(?!node:)[^']+'/);
   expect(dockerfile).toContain(
@@ -334,7 +334,7 @@ it('ships the boundary for every Outpost process and denies by default', () => {
 /**
  * The self-host assertions in `deploy/events/smoke-image.sh` run with a
  * stand-in `docker` that runs the shipped entrypoint (paths pointed at this
- * checkout) and a stand-in Outpost that answers the way the pinned v1.10.0
+ * checkout) and a stand-in Outpost that answers the way the pinned v1.11.1
  * does with no network and no configuration. `--version` goes straight to
  * Outpost, so it must not require the wrapper's egress mode banner.
  */
@@ -347,9 +347,9 @@ it('passes the self-host smoke script against the shipped entrypoint', async () 
       outpost,
       [
         '#!/bin/sh',
-        // What hookdeck/outpost:v1.10.0 prints: its version, or its refusal to
+        // What hookdeck/outpost:v1.11.1 prints: its version, or its refusal to
         // start without log storage, as its launcher reports it.
-        'if [ "$#" -eq 1 ] && [ "$1" = --version ]; then echo "outpost version 1.10.0"; exit 0; fi',
+        'if [ "$#" -eq 1 ] && [ "$1" = --version ]; then echo "outpost version 1.11.1"; exit 0; fi',
         'if [ "$LOG_WRITE_RETRY_SECONDS" = invalid ]; then echo "env: parse error on field LogWriteRetrySeconds" >&2; exit 1; fi',
         'echo "config validation error: log storage must be provided" >&2',
         'echo "exit status 1" >&2',
@@ -422,7 +422,7 @@ it('passes the self-host smoke script against the shipped entrypoint', async () 
     expect(r.stdout.match(/^ok: /gm)).toHaveLength(17);
     expect(r.stdout).toContain('--- OCMGR_EGRESS_PRIVATE=unset serve (exit 1)');
     expect(r.stdout).toContain('ok: unset: the image denies, and names its mode first');
-    // Stock v1.10.0 reports the same version but ignores the retry setting.
+    // Stock v1.11.1 reports the same version but ignores the retry setting.
     writeFileSync(
       outpost,
       readFileSync(outpost, 'utf8').replace(/^if .*LogWriteRetrySeconds.*$/m, ''),
