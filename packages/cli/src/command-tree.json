@@ -2228,7 +2228,7 @@
         "options": [
           {
             "flags": "--kind <kind>",
-            "description": "One of: enrichment, generic, github, slack-export, slack, csv, commonroom, discourse, vanilla, bevy, gainsight-cc, gradual, bettermode, circle, flarum, verint, stackoverflow, dev, discord, luma, meetup, bigquery, segment, mixpanel, posthog-analytics, amplitude, piece:calendly, piece:hubspot, piece:posthog, piece:reddit, piece:typeform, piece:youtube, piece:zoom, piece:google-sheets, piece:postgres, piece:s3, piece:salesforce, piece:snowflake",
+            "description": "One of: enrichment, generic, github, slack-export, teams, slack, csv, commonroom, discourse, vanilla, bevy, gainsight-cc, gradual, bettermode, circle, flarum, verint, stackoverflow, dev, discord, luma, meetup, bigquery, segment, mixpanel, posthog-analytics, amplitude, piece:calendly, piece:hubspot, piece:posthog, piece:reddit, piece:typeform, piece:youtube, piece:zoom, piece:google-sheets, piece:postgres, piece:s3, piece:salesforce, piece:snowflake",
             "mandatory": true
           },
           {
@@ -2921,7 +2921,7 @@
       },
       {
         "name": "send-card",
-        "description": "Post this person’s card into a Slack channel, or direct-message it to a colleague — now, with no rule involved",
+        "description": "Post this person’s card into a Slack or Microsoft Teams channel, or direct-message it to a colleague — now, with no rule involved",
         "arguments": [
           {
             "name": "<memberId>",
@@ -2939,20 +2939,20 @@
           },
           {
             "flags": "--connection <id>",
-            "description": "The Slack connection that posts it",
+            "description": "The Slack or Teams connection that posts it",
             "mandatory": true
           },
           {
             "flags": "--channel <id>",
-            "description": "A channel, as `connection discover` reports it (C…)"
+            "description": "A channel, as `connection discover` reports it"
           },
           {
             "flags": "--user <id>",
-            "description": "A colleague to direct-message instead (U…). Your own team only"
+            "description": "A colleague to direct-message instead (Slack U… or Entra object ID). Your own team only"
           },
           {
             "flags": "--user-email <address>",
-            "description": "Resolve a colleague on this Slack connection. Team only"
+            "description": "Resolve a colleague on this Slack or Teams connection. Team only"
           },
           {
             "flags": "--activity <id>",
@@ -4871,7 +4871,7 @@
       },
       {
         "name": "send-card",
-        "description": "Post this organisation’s card into a Slack channel, or direct-message it to a colleague — now, with no rule involved",
+        "description": "Post this organisation’s card into a Slack or Microsoft Teams channel, or direct-message it to a colleague — now, with no rule involved",
         "arguments": [
           {
             "name": "<organisation>",
@@ -4889,20 +4889,20 @@
           },
           {
             "flags": "--connection <id>",
-            "description": "The Slack connection that posts it",
+            "description": "The Slack or Teams connection that posts it",
             "mandatory": true
           },
           {
             "flags": "--channel <id>",
-            "description": "A channel, as `connection discover` reports it (C…)"
+            "description": "A channel, as `connection discover` reports it"
           },
           {
             "flags": "--user <id>",
-            "description": "A colleague to direct-message instead (U…). Your own team only"
+            "description": "A colleague to direct-message instead (Slack U… or Entra object ID). Your own team only"
           },
           {
             "flags": "--user-email <address>",
-            "description": "Resolve a colleague on this Slack connection. Team only"
+            "description": "Resolve a colleague on this Slack or Teams connection. Team only"
           },
           {
             "flags": "--note <text>",
@@ -5249,7 +5249,7 @@
   },
   {
     "name": "routing",
-    "description": "Send community activity into Slack: rules, and what they delivered",
+    "description": "Send community activity into Slack or Microsoft Teams: rules, and what they delivered",
     "commands": [
       {
         "name": "rule",
@@ -5311,7 +5311,7 @@
           },
           {
             "name": "create",
-            "description": "Route matching activity — or a segment’s arrivals and departures — into a Slack channel, or to one person’s DMs",
+            "description": "Route matching activity — or a segment’s arrivals and departures — into a Slack or Microsoft Teams channel, or to one person’s DMs",
             "arguments": [
               {
                 "name": "<name>",
@@ -5333,12 +5333,12 @@
               },
               {
                 "flags": "--connection <id>",
-                "description": "The Slack connection that will post",
+                "description": "The Slack or Teams connection that will post",
                 "mandatory": true
               },
               {
                 "flags": "--channel <id>",
-                "description": "The channel to post in (Slack’s C… id)"
+                "description": "The channel to post in (use connection discover)"
               },
               {
                 "flags": "--channel-name <name>",
@@ -5346,7 +5346,7 @@
               },
               {
                 "flags": "--user <id>",
-                "description": "Direct-message this person instead (Slack’s U… id)"
+                "description": "Direct-message this person instead (Slack U… or Entra object ID)"
               },
               {
                 "flags": "--user-email <email>",
@@ -5370,7 +5370,7 @@
               },
               {
                 "flags": "--disabled",
-                "description": "Save it switched off (skips the Slack scope check)"
+                "description": "Save it switched off (skips the posting permission check)"
               }
             ],
             "registration": "registerRouting"
@@ -5411,7 +5411,7 @@
               },
               {
                 "flags": "--user <id>",
-                "description": "Direct-message this person instead (Slack’s U… id)"
+                "description": "Direct-message this person instead (Slack U… or Entra object ID)"
               },
               {
                 "flags": "--user-email <email>",
@@ -5469,7 +5469,7 @@
           },
           {
             "flags": "--user <id>",
-            "description": "Send the sample card to this person instead (Slack’s U… id)"
+            "description": "Send the sample card to this person instead (Slack U… or Entra object ID)"
           },
           {
             "flags": "--user-email <email>",
@@ -5477,7 +5477,7 @@
           },
           {
             "flags": "--connection <id>",
-            "description": "With --user: the Slack connection that posts it"
+            "description": "With --user: the Slack or Teams connection that posts it"
           }
         ],
         "registration": "registerRouting"

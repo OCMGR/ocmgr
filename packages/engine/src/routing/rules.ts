@@ -58,6 +58,36 @@ export interface ListRoutingRulesResult {
   nextCursor?: string;
 }
 
+function readinessSummary(
+  connections: RoutingReadiness[],
+): ListRoutingRulesResult['readinessSummary'] {
+  if (connections.some((r) => r.canPost)) return { ready: true };
+  if (!connections.length)
+    return {
+      ready: false,
+      reason: 'No Slack Web API or Microsoft Teams connection is connected.',
+      hint: 'Use describe_connector with kind slack or teams, then create_connection and connect_connection to connect the app.',
+    };
+  const teams = connections.filter((r) => r.auth === 'oauth2').length;
+  if (!teams)
+    return {
+      ready: false,
+      reason: 'No Slack connection can post yet.',
+      hint: 'Use verify_connection for the listed Slack connection; check its chat:write scope.',
+    };
+  if (teams === connections.length)
+    return {
+      ready: false,
+      reason: 'No Microsoft Teams connection can post yet.',
+      hint: 'Use verify_connection to check the Microsoft Teams connection and its ChannelMessage.Send permission.',
+    };
+  return {
+    ready: false,
+    reason: 'No Slack or Microsoft Teams connection can post yet.',
+    hint: 'Use verify_connection to check chat:write for Slack or ChannelMessage.Send for Microsoft Teams.',
+  };
+}
+
 export async function listRoutingRules(
   tx: TenantTx,
   options: ListRoutingRulesOptions = {},
@@ -132,27 +162,12 @@ export async function listRoutingRules(
     });
   }
   const total = count?.n ?? 0;
-  const ready = readiness.some((r) => r.canPost);
   const result: ListRoutingRulesResult = {
     rules: views,
     readiness,
     total,
     limit,
-    readinessSummary: {
-      ready,
-      ...(!ready
-        ? {
-            reason:
-              readiness.length === 0
-                ? 'No Slack Web API or Microsoft Teams connection is connected.'
-                : 'No Slack or Microsoft Teams connection can post yet.',
-            hint:
-              readiness.length === 0
-                ? 'Use describe_connector with kind slack or teams, then create_connection and connect_connection to connect the app.'
-                : 'Use verify_connection to check the listed connection’s posting permissions.',
-          }
-        : {}),
-    },
+    readinessSummary: readinessSummary(readiness),
   };
   if (offset + rows.length < total && rows.length > 0) {
     result.nextCursor = encodeCursor(offset + rows.length);
