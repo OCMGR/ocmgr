@@ -172,6 +172,7 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
   });
   it('skips zero-page closes in both setup channels and finds a real run at a shared timestamp', async () => {
     const id = await run((tx) => seedConnection(tx));
+    const base = Date.UTC(2001, 0, 1);
     await run((tx) =>
       tx.insert(schema.ingestRuns).values([
         {
@@ -179,28 +180,28 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
           kind: 'webhook',
           status: 'succeeded',
           counts: { pages: 1 },
-          startedAt: new Date('2026-01-01T00:01:00.000Z'),
+          startedAt: new Date(base + 60_000),
         },
         {
           connectionId: id,
           kind: 'import',
           status: 'failed',
           counts: { pages: 0 },
-          startedAt: new Date('2026-01-01T00:02:00.000Z'),
+          startedAt: new Date(base + 2 * 60_000),
         },
         {
           connectionId: id,
           kind: 'webhook',
           status: 'succeeded',
           counts: { pages: 0 },
-          startedAt: new Date('2026-01-01T00:03:00.000Z'),
+          startedAt: new Date(base + 3 * 60_000),
         },
         {
           connectionId: id,
           kind: 'backfill',
           status: 'succeeded',
           counts: { pages: 0 },
-          startedAt: new Date('2026-01-01T00:04:00.000Z'),
+          startedAt: new Date(base + 4 * 60_000),
         },
         // Keep the newest eligible run outside both channels so both use the lookup.
         {
@@ -208,7 +209,7 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
           kind: 'poll',
           status: 'succeeded',
           counts: { pages: 1 },
-          startedAt: new Date('2026-01-01T00:06:00.000Z'),
+          startedAt: new Date(base + 6 * 60_000),
         },
       ]),
     );
@@ -218,12 +219,12 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
     expect(result?.lastDelivery).toMatchObject({
       kind: 'webhook',
       status: 'succeeded',
-      startedAt: '2026-01-01T00:01:00.000Z',
+      startedAt: new Date(base + 60_000).toISOString(),
     });
     expect(result?.lastImport).toMatchObject({
       kind: 'import',
       status: 'failed',
-      startedAt: '2026-01-01T00:02:00.000Z',
+      startedAt: new Date(base + 2 * 60_000).toISOString(),
     });
 
     await run((tx) =>
@@ -233,7 +234,7 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
           kind: 'webhook',
           status: pages === 0 ? 'succeeded' : 'failed',
           counts: { pages },
-          startedAt: new Date('2026-01-01T00:05:00.000Z'),
+          startedAt: new Date(base + 5 * 60_000),
         })),
       ),
     );
@@ -243,7 +244,7 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
     expect(shared?.lastDelivery).toMatchObject({
       kind: 'webhook',
       status: 'failed',
-      startedAt: '2026-01-01T00:05:00.000Z',
+      startedAt: new Date(base + 5 * 60_000).toISOString(),
     });
   });
   it('persists first scope loss on verify, preserves it while missing and clears restoration', async () => {
