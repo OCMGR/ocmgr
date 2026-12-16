@@ -96,7 +96,11 @@ export async function setupStatus(
       : null;
   // Reuse the newest run, then probe only the other channel. Correlating the
   // ordered lookup to its connection keeps stale tenant statistics from choosing
-  // a workspace-only scan. Literal kinds match the partial indexes.
+  // a workspace-only scan. Isolate distinct candidate timestamps so the partial
+  // channel index offers a covering scan; the full index needs heap reads for kind.
+  // OFFSET 0 keeps the payload/zero-page-close filter outside that probe, and the
+  // outer join/order makes PostgreSQL cost it for full retrieval, not LIMIT 1.
+  // Try older timestamps when every run at a timestamp is a zero-page close.
   const latest = async (id: string, webhook: boolean) => {
     const {
       rows: [run],
@@ -109,12 +113,25 @@ export async function setupStatus(
       select setup_latest_run.* from connections setup_connection
       cross join lateral (
         select r.kind, r.status, r.started_at as "startedAt", r.finished_at as "finishedAt"
-        from ingest_runs r
-        where r.workspace_id = setup_connection.workspace_id
-          and r.connection_id = setup_connection.id
-          and ${webhook ? sql`r.kind = 'webhook'` : sql`r.kind in ('backfill', 'import')`}
-          and ${NOT_ZERO_PAGE_CLOSE}
-        order by r.started_at desc limit 1
+        from (
+          select distinct candidate.started_at
+          from ingest_runs candidate
+          where candidate.workspace_id = setup_connection.workspace_id
+            and candidate.connection_id = setup_connection.id
+            and ${webhook ? sql`candidate.kind = 'webhook'` : sql`candidate.kind in ('backfill', 'import')`}
+          order by candidate.started_at desc offset 0
+        ) channel
+        cross join lateral (
+          select r.kind, r.status, r.started_at, r.finished_at
+          from ingest_runs r
+          where r.workspace_id = setup_connection.workspace_id
+            and r.connection_id = setup_connection.id
+            and r.started_at = channel.started_at
+            and ${webhook ? sql`r.kind = 'webhook'` : sql`r.kind in ('backfill', 'import')`}
+            and ${NOT_ZERO_PAGE_CLOSE}
+          limit 1
+        ) r
+        order by channel.started_at desc limit 1
       ) setup_latest_run
       where setup_connection.id = ${id}::uuid`);
     return run
