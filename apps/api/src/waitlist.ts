@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
-import { domainToASCII } from 'node:url';
-import { attributionFrom } from '@ocmgr/core';
+import { domainToASCII, domainToUnicode } from 'node:url';
+import { attributionFrom, stripIdnaIgnored } from '@ocmgr/core';
 import type { MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import { badRequest } from './errors.js';
@@ -27,37 +27,59 @@ export function waitlistAdmission(): MiddlewareHandler<ApiEnv> {
   };
 }
 
-/**
- * What people type into a signup form, made into the address they meant. The site
- * accepts anything shaped like `a@b.c`, so a strict check here silently loses real
- * signups: a trailing dot (`gmail.com.`) and an internationalised domain
- * (`bücher.example`) are both deliverable. The domain is read as a host name and
- * stored in its ASCII form; anything still not an address is refused.
- */
-export function normaliseWaitlistEmail(value: string): string {
-  const trimmed = value.trim().toLowerCase();
-  const at = trimmed.lastIndexOf('@');
-  if (at < 1) return trimmed;
-  const domain = trimmed.slice(at + 1).replace(/\.+$/, '');
-  const ascii = domainToASCII(domain);
-  return `${trimmed.slice(0, at)}@${ascii === '' ? domain : ascii}`;
+// Keep Zod 4's ASCII mailbox spelling, but allow IDNA top-level domains and
+// enforce DNS label lengths and hyphen boundaries after conversion.
+const localPart = /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]$/;
+const mailDomain =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{0,58}[a-z0-9])$/;
+
+export function normaliseWaitlistEmail(value: string): string | null {
+  if (value.length > 320) return null;
+  const trimmed = value.trim();
+  const at = trimmed.indexOf('@');
+  if (at < 1 || at > 64) return null;
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  // Check before case conversion (e.g. Kelvin sign folds to ASCII k).
+  if (!localPart.test(local)) return null;
+
+  // Node parses a URL host and can discard a path, decode escapes or remove
+  // tabs. Reject those spellings before they can become someone else's key.
+  if (!/^(?:[A-Za-z0-9.-]|\P{ASCII})+$/u.test(domain) || stripIdnaIgnored(domain) !== domain)
+    return null;
+  // Node 22 maps capital ẞ to "ss", a different DNS name from ß. Leave
+  // other case mapping to IDNA so JS doesn't introduce a final Greek sigma.
+  const ascii = domainToASCII(domain.replaceAll('ẞ', 'ß')).replace(/\.$/, '');
+  if (!mailDomain.test(ascii)) return null;
+  if (ascii.includes('xn--')) {
+    // Node also accepts noncanonical punycode and hyphens hidden by encoding.
+    const decoded = domainToUnicode(ascii);
+    if (domainToASCII(decoded) !== ascii || /(?:^|\.)-|-(?:$|\.)/.test(decoded)) return null;
+  }
+  const address = `${local.toLowerCase()}@${ascii}`;
+  return address.length <= 254 ? address : null;
 }
 
 const email = z
   .string()
-  .max(320)
   .transform(normaliseWaitlistEmail)
-  .pipe(z.string().max(254).pipe(z.email()));
+  .refine((address) => address !== null);
 const attribution = z.record(z.string(), z.unknown()).optional();
 const signup = z.strictObject({ email, attribution });
-// Cached site bundles submit the one-user, one-activity form.
+// Cached site bundles repeat the address in all three IDs. Compare the same
+// canonical mailbox in each, then rebuild the IDs from the signup email.
+const activityEmail = z
+  .string()
+  .startsWith('waitlist:')
+  .transform((id) => id.slice('waitlist:'.length))
+  .pipe(email);
 const previousSignup = z
   .strictObject({
-    users: z.tuple([z.strictObject({ id: z.string(), email })]),
+    users: z.tuple([z.strictObject({ id: email, email })]),
     activities: z.tuple([
       z.strictObject({
-        id: z.string(),
-        userId: z.string(),
+        id: activityEmail,
+        userId: email,
         type: z.literal('joined_waitlist'),
         occurredAt: z.string(),
         ref: z.string(),
@@ -66,11 +88,7 @@ const previousSignup = z
     ]),
   })
   .transform(({ users: [user], activities: [activity] }, ctx) => {
-    if (
-      user.id !== user.email ||
-      activity.userId !== user.email ||
-      activity.id !== `waitlist:${user.email}`
-    ) {
+    if (user.id !== user.email || activity.userId !== user.email || activity.id !== user.email) {
       ctx.addIssue({ code: 'custom', message: 'Inconsistent signup' });
       return z.NEVER;
     }
