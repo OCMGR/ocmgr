@@ -1,6 +1,6 @@
 {
-  "id": "35fb15ce-8bf6-4518-acfe-7129b52af744",
-  "prevId": "b7f373d8-d280-4b33-b556-d6a5b3663865",
+  "id": "308150b9-b847-4f3b-9176-5e5776d550dd",
+  "prevId": "f4868e54-03a0-457e-a35a-357e9511273b",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4326,34 +4326,6 @@
           ],
           "isUnique": false,
           "where": "topic = 'member.redacted'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "destination_held_deliveries_attempted_idx": {
-          "name": "destination_held_deliveries_attempted_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "destination_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "event_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "state = 'attempted'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -15192,6 +15164,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "activity_refresh": {
+          "name": "activity_refresh",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "sent_fields": {
           "name": "sent_fields",
           "type": "jsonb",
@@ -15929,6 +15908,19 @@
         },
         "swept_position": {
           "name": "swept_position",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "activity_refresh_from": {
+          "name": "activity_refresh_from",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "activity_expiry_position": {
+          "name": "activity_expiry_position",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

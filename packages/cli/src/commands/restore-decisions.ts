@@ -200,6 +200,8 @@ export const PROGRESS_COLUMNS: Readonly<Record<string, readonly string[]>> = {
     'receipts_pruned_through',
     'swept_through_seq',
     'swept_topics',
+    'activity_expiry_position',
+    'activity_refresh_from',
   ],
 };
 const DECISIONS = new Set<string>(DECISION_TABLES);

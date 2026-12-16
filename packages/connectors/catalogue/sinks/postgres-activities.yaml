@@ -43,23 +43,8 @@ sink:
     path: /
     body:
       ocmgr_check: true
-      conflict_target: "{key_property}"
-      columns:
-        activity_id: null
-        member_id: null
-        version: null
-        occurred_at: null
-        type: null
-        event_name: null
-        source: null
-        connection_id: null
-        container: null
-        ref: null
-        url: null
-        tags: null
-        title: null
-        organisation_ids: null
-        redacted: null
+      conflict_target: '{key_property}'
+      columns: '{fields}'
 fields:
   - from: /activity_id
     to: activity_id

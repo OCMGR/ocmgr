@@ -1,5 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { PieceCredentialError } from '@ocmgr/core';
+import { s3Destination, s3Prefix } from './s3.js';
 import { snowflakeRequestId } from './snowflake.js';
 
 export interface SinkDeliveryMetadata {
@@ -34,6 +35,16 @@ export function validateWarehouseSinkConfig(
   subjects?: readonly WarehouseSinkSubject[],
   options: { provisionable?: boolean } = {},
 ): void {
+  // Stored connections can predate setup validation. The renderer alone
+  // needs only the prefix, but verification and claims need the whole target.
+  if (
+    piece === '@activepieces/piece-amazon-s3' &&
+    connectionId !== undefined &&
+    !s3Destination.safeParse(config).success
+  )
+    throw new PieceCredentialError(
+      'Check the S3 bucket name, AWS region and object prefix before sending.',
+    );
   if (
     piece === '@activepieces/piece-snowflake' &&
     (typeof config.database !== 'string' || !config.database.trim())
@@ -181,6 +192,31 @@ const tableFor = (
     : configured;
 };
 
+// Inspect metadata only. Even an INSERT of zero rows could fire a statement trigger.
+// ON CONFLICT (id) needs a valid, unconditional unique index on that key alone.
+// INCLUDE columns don't count. A matching deferrable index also prevents the
+// upsert, even alongside an immediate one, so check every matching arbiter.
+const POSTGRES_CHECK = `
+  SELECT
+    count(a.attnum) = cardinality($4::text[]) AND
+      bool_and(a.attname <> 'merged' OR
+        (a.atttypid = 'pg_catalog.bool'::regtype AND NOT a.attnotnull)) AS columns_ok,
+    pg_catalog.has_schema_privilege(n.oid, 'USAGE') AND
+      bool_and(pg_catalog.has_column_privilege(t.oid, a.attnum, 'INSERT')
+        AND pg_catalog.has_column_privilege(t.oid, a.attnum, 'SELECT')
+        AND (a.attname::text = $3 OR pg_catalog.has_column_privilege(t.oid, a.attnum, 'UPDATE'))) AS access_ok,
+    (SELECT bool_and(i.indimmediate)
+       FROM pg_catalog.pg_index i
+       JOIN pg_catalog.pg_attribute k ON k.attrelid = i.indrelid AND k.attnum = i.indkey[0]
+      WHERE i.indrelid = t.oid AND i.indisunique AND i.indisvalid
+        AND i.indpred IS NULL AND i.indnkeyatts = 1 AND k.attname::text = $3) AS key_ok
+  FROM pg_catalog.pg_class t
+  JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+  LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid
+    AND a.attnum > 0 AND NOT a.attisdropped AND a.attname::text = ANY($4::text[])
+  WHERE n.nspname::text = $1 AND t.relname::text = $2 AND t.relkind IN ('r', 'p')
+  GROUP BY t.oid, n.oid`;
+
 /** Adapters for the exact props of the reviewed warehouse actions. Values never enter SQL. */
 export function warehouseSinkProps(
   piece: string,
@@ -196,6 +232,10 @@ export function warehouseSinkProps(
     const names = Object.keys(columns);
     const key = String(props.conflict_target);
     if (!names.includes(key)) throw new Error('Sink row is missing its member key');
+    const schema = config.schema ?? 'public';
+    const table = tableFor(config, key, 'ocmgr_members', 'ocmgr_organisations');
+    const target = `${identifier(schema)}.${identifier(table)}`;
+    const columnList = names.map(identifier).join(', ');
     const batch = [...new Map((rows ?? [columns]).map((r) => [r[key], r])).values()];
     const updates = names
       .filter((n) => n !== key)
@@ -203,11 +243,11 @@ export function warehouseSinkProps(
     return {
       query:
         props.ocmgr_check === true
-          ? `SELECT ${names.map(identifier).join(', ')} FROM ${identifier(config.schema ?? 'public')}.${identifier(tableFor(config, key, 'ocmgr_members', 'ocmgr_organisations'))} WHERE false`
-          : `INSERT INTO ${identifier(config.schema ?? 'public')}.${identifier(tableFor(config, key, 'ocmgr_members', 'ocmgr_organisations'))} (${names.map(identifier).join(', ')}) VALUES ${batch.map((_, row) => `(${names.map((_, i) => `$${row * names.length + i + 1}`).join(', ')})`).join(', ')} ON CONFLICT (${identifier(key)}) ${updates.length ? `DO UPDATE SET ${updates.join(', ')}` : 'DO NOTHING'}`,
+          ? POSTGRES_CHECK
+          : `INSERT INTO ${target} (${columnList}) VALUES ${batch.map((_, row) => `(${names.map((_, i) => `$${row * names.length + i + 1}`).join(', ')})`).join(', ')} ON CONFLICT (${identifier(key)}) ${updates.length ? `DO UPDATE SET ${updates.join(', ')}` : 'DO NOTHING'}`,
       args:
         props.ocmgr_check === true
-          ? []
+          ? [schema, table, key, names]
           : batch.flatMap((r) =>
               names.map((n) => (Array.isArray(r[n]) ? JSON.stringify(r[n]) : (r[n] ?? null))),
             ),
@@ -264,13 +304,7 @@ export function warehouseSinkProps(
   }
   if (piece === '@activepieces/piece-amazon-s3') {
     if (!delivery) throw new Error('An S3 sink write requires a durable delivery id');
-    const prefix = String(config.prefix ?? 'ocmgr');
-    if (
-      !/^[A-Za-z0-9][A-Za-z0-9_/-]*$/.test(prefix) ||
-      prefix.includes('//') ||
-      prefix.endsWith('/')
-    )
-      throw new Error('Invalid S3 sink prefix');
+    const prefix = s3Prefix(config.prefix);
     const row = {
       ...(props.line as Record<string, unknown>),
       delivery_sequence: delivery.sequence,
@@ -278,7 +312,6 @@ export function warehouseSinkProps(
     return {
       file: { ocmgr_base64: gzipSync(`${JSON.stringify(row)}\n`).toString('base64') },
       fileName: `${prefix}/sink=${delivery.sinkId}/dt=${delivery.createdAt.slice(0, 10)}/${delivery.id}.jsonl.gz`,
-      acl: 'private',
       type: 'application/gzip',
     };
   }

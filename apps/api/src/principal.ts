@@ -169,6 +169,7 @@ export interface ApiEnv {
     compatAgentPrivacy?: 'masked' | 'pseudonymous';
     rateLimit: RateLimitVerdict;
     webhookVerified?: () => void;
+    webhookCommitted?: () => void;
     webhookDatabase?: (retainedBytes: number) => Promise<void>;
     webhookPending?: Promise<unknown>[];
     /** Set for every request, authenticated or not; echoed as `x-request-id`. */

@@ -81,6 +81,26 @@ this flag with more than one workspace.
 Declare an `env:` fallback only when a human will plausibly run that connector
 from a terminal before there is a workspace to store anything in.
 
+## Shared GitHub and Discord apps
+
+Self-hosted instances use their own app credentials. Customer-owned apps use
+the connection vault. On hosted cells, check the connection grant before
+using the shared app, including before returning a cached GitHub token.
+The control service verifies the installation and organisation administrator
+during GitHub Connect. It issues short-lived installation tokens and handles
+shared webhook recovery. Verification reports webhook health as `unknown`
+because cells cannot read the app-wide delivery feed. Manual recovery counts
+only the requested installation's eligible and skipped failures in `scanned`.
+
+For Discord, control exchanges the installation code and checks the guild
+claim on each read. It checks which guild owns a channel before reading its
+messages or threads. Thread owners who left the guild may be missing because
+control resolves users through guild membership.
+
+Run the grant and broker tests with
+`pnpm exec vitest run packages/connectors/{github,discord}/test/instance-app.test.ts`.
+They use simulated responses and require no provider credentials.
+
 ## Provider acceptance checklist
 
 Before describing a connector as Common Room parity, capture redacted sandbox
@@ -177,6 +197,49 @@ person reads it; `packages/connectors/catalogue/test/sinks-mappings.test.ts`
 fails if the two stop agreeing. The image's `preinstall` walks `sinks/` as well
 as `pieces/`, so all five packages are in the image and a self-host instance
 with no outbound npm access still has the whole write direction.
+
+## Check warehouse member merges
+
+The BigQuery, Snowflake, PostgreSQL and S3 member mappings support an optional
+`mark_merges` setting. It defaults to off to keep existing schemas and JSONL
+readers working. Enabling it requires a subscription to `member.merged`.
+Use an isolated test sink subscribed to the default member
+topics, including `member.merged`, `member.updated` and `member.split`.
+
+For an existing SQL table, add a nullable Boolean column called `merged`
+(`MERGED` in Snowflake, type `BOOL` in BigQuery) before opting in. The sink
+does not alter existing tables. BigQuery sink verification creates a missing
+table with the configured columns. PostgreSQL and Snowflake verification
+requires SELECT access and checks column presence. PostgreSQL also checks
+that `merged` accepts a Boolean test. S3 needs no table change.
+
+On a verified, enabled test sink, set `SINK` to its ID. Changing the setting
+pauses ordinary writes until verification succeeds. Erasure remains enabled.
+
+```sh
+ocmgr sink update "$SINK" --config '{"mark_merges":true}' --json
+ocmgr sink verify "$SINK" --json
+ocmgr sink backfill "$SINK" --preview --json
+```
+
+Check the preview before running `ocmgr sink backfill "$SINK" --restart --json`.
+The user count includes retired keys still needing a marker. Backfill uses
+this sink's delivery history, including possible writes without an acknowledgement.
+It can repair missed merges outside the current audience without exporting a
+new profile. A new sink has no evidence of copies written by a different sink.
+
+Check that merging two exported members leaves the original IDs in place.
+The retired row has `merged = true`, `redacted = false` and null profile fields
+and counts. The survivor receives an ordinary update. A split can assign a new
+ID, so the flag carries no permanent link to another person. Historical activity
+keys stay unchanged. Always exclude redacted rows first. SQL erasures leave
+`merged` untouched so they still work if that optional column disappears.
+
+For S3, first take the greatest `delivery_sequence` per member within the sink,
+including tombstones. Treat a missing flag as false. After backfill, count
+current rows with `WHERE redacted = FALSE AND COALESCE(merged, FALSE) = FALSE`.
+The regression in `packages/engine/test/sinks-warehouse-members.test.ts` runs
+this lifecycle against a disposable PostgreSQL table.
 
 ## Check S3 erasure
 

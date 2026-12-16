@@ -22,7 +22,7 @@ export class ApiClient extends HttpClient {
     headers: Record<string, string>,
     options: ClientOptions = {},
     pacing = 0,
-    shared = false,
+    shared: boolean | 'broker' = false,
   ) {
     const key = createHash('sha256')
       .update(headers.Authorization ?? '')
@@ -73,6 +73,16 @@ export class ApiClient extends HttpClient {
       },
       pacing,
       (data, response) => {
+        // Only Discord's own 403/404 can signal a lost guild or a missing channel.
+        // Control also returns 403 for an unverified claim or a bad signature.
+        if (
+          shared === 'broker' &&
+          [403, 404].includes(response.status) &&
+          data.error !== 'Discord request failed'
+        )
+          throw new Error(
+            'Control could not confirm Discord access. Check the shared app configuration.',
+          );
         if (
           budget &&
           response.status === 429 &&

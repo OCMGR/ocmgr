@@ -22,8 +22,8 @@ sink:
     - activity.created
     - member.redacted
   key_property_hint: No table is needed. Set bucket and prefix on the connection
-    and check its credentials can write there with sink verify. Each delivery
-    writes a private gzipped JSONL object with activity_id as its row key and
+    and confirm a disposable activity arrives under that prefix. Each delivery
+    writes a gzipped JSONL object with activity_id as its row key and
     native JSON arrays. Select the latest delivery_sequence per activity_id
     and apply redacted tombstones.
   actions:

@@ -356,6 +356,12 @@ envVarGroups:
       # Optional: OCMGR_WEBHOOK_RECEIVING_PER_CLIENT
       # Optional: OCMGR_WEBHOOK_DB_SLOTS
       # Optional: OCMGR_WEBHOOK_DB_WAIT_MS
+      # Verifier input cache: default 30000 ms, 0 disables; 1,000 connections.
+      # Receipt fences still recheck credentials/config on every delivery.
+      # Optional: OCMGR_WEBHOOK_CONNECTION_CACHE_MS
+      # Post-commit enqueues in flight per process: positive integer, default 32.
+      # At capacity, still return 202; inbound.sweep recovers every minute.
+      # Optional: OCMGR_WEBHOOK_ENQUEUE_INFLIGHT
       # Optional: OCMGR_WEBHOOK_QUEUE
       # Repeated statements are named so Postgres plans them once per
       # connection. Set to off only behind a pooler in transaction mode.

@@ -1,6 +1,6 @@
 {
-  "id": "113acdde-7fb2-493a-8085-833e60234d13",
-  "prevId": "35fb15ce-8bf6-4518-acfe-7129b52af744",
+  "id": "0d1cb0ec-27d7-486d-bc8a-ce9101d82e0c",
+  "prevId": "308150b9-b847-4f3b-9176-5e5776d550dd",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4521,18 +4521,6 @@
         },
         "recorded_through_id": {
           "name": "recorded_through_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recording_seq": {
-          "name": "recording_seq",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recording_id": {
-          "name": "recording_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -15204,6 +15192,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "activity_refresh": {
+          "name": "activity_refresh",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "sent_fields": {
           "name": "sent_fields",
           "type": "jsonb",
@@ -15941,6 +15936,19 @@
         },
         "swept_position": {
           "name": "swept_position",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "activity_refresh_from": {
+          "name": "activity_refresh_from",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "activity_expiry_position": {
+          "name": "activity_expiry_position",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

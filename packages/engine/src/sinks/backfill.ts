@@ -19,7 +19,7 @@ import {
   sinkRow,
   validateAnalyticsConfig,
 } from './configuration.js';
-import { possibleSinkCopy } from './copy-evidence.js';
+import { memberBackfillPredicate, possibleSinkCopy } from './copy-evidence.js';
 import { lockSinkReconciliation, reconcileStaffOnlyCopies } from './organisation-cleanup.js';
 import { sinkAuditRow } from './runtime.js';
 import {
@@ -178,13 +178,11 @@ export async function backfillSinkPage(
               ) p on true`
             : sql`left join member_profiles p on p.member_id = m.id`;
 
-          return tx.execute<{ id: string }>(sql`
-            select m.id from ${members} m
+          return tx.execute<{ id: string; retired: boolean }>(sql`
+            select m.id, m.status = 'tombstone' as retired from ${members} m
             ${profiles}
-            where m.status = 'active'
-              and not exists (select 1 from audit_events a where a.action = 'member.redacted' and a.subjects->>'memberId' = m.id::text)
+            where ${memberBackfillPredicate(sink, predicate)}
               ${cursor === null || cursor === undefined ? sql`` : sql` and m.id > ${cursor}::uuid`}
-              ${predicate === null ? sql`` : sql` and ${predicate}`}
             order by m.id
             limit ${size}
           `);
@@ -200,24 +198,27 @@ export async function backfillSinkPage(
           usageBackfill: true,
         })
       : [];
-  const upserts = ids.filter((id) => !staffOnly.has(id));
+  const writes = rows.rows.filter((row) => !staffOnly.has(row.id));
   const created =
-    upserts.length === 0
+    writes.length === 0
       ? []
       : await tx
           .insert(sinkDeliveries)
           .values(
-            upserts.map((subjectId) => ({
-              sinkId,
-              eventId: backfillEventId(sinkId, subjectId, run),
-              usageBackfill: true,
-              requestProtocol: 0 as const,
-              subjectKind: subject,
-              ...(subject === 'organisation'
-                ? { organisationId: subjectId }
-                : { memberId: subjectId }),
-              action: 'upsert' as const,
-            })),
+            writes.map((row) => {
+              const subjectId = row.id;
+              return {
+                sinkId,
+                eventId: backfillEventId(sinkId, subjectId, run),
+                usageBackfill: true,
+                requestProtocol: 0 as const,
+                subjectKind: subject,
+                ...(subject === 'organisation'
+                  ? { organisationId: subjectId }
+                  : { memberId: subjectId }),
+                action: 'retired' in row && row.retired ? ('merge' as const) : ('upsert' as const),
+              };
+            }),
           )
           .onConflictDoNothing({ target: [sinkDeliveries.sinkId, sinkDeliveries.eventId] })
           .returning({

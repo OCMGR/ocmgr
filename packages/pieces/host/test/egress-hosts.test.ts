@@ -35,7 +35,7 @@ const input = {
 /** The launch as it was before the host map existed, spelled out. */
 const before = {
   args: [
-    '--experimental-permission',
+    '--permission',
     '--disallow-code-generation-from-strings',
     '--allow-fs-read=/pieces/piece-x@1.0.0',
     '--allow-fs-read=/app/runner',

@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomUUID, verify } from 'node:crypto';
-import { sinkMappingById } from '@ocmgr/connector-catalogue';
+import { retiredWarehouseFields, sinkMappingById } from '@ocmgr/connector-catalogue';
 import { describe, expect, it } from 'vitest';
 import {
   BigQueryConnectionConfig,
@@ -374,6 +374,56 @@ describe('BigQuery reviewed transport', () => {
       seconds,
       reason: 'BigQuery rate limit; waiting',
     });
+  });
+  it('verifies the opt-in member schema without altering a legacy table and binds each retirement at the old key', async () => {
+    const members = sinkMappingById('bigquery');
+    const legacy = bigquerySchema(members);
+    const upgraded = bigquerySchema(members, true);
+    expect(upgraded).toEqual([...legacy, { name: 'merged', type: 'BOOL', mode: 'NULLABLE' }]);
+    expect(bigquerySchema(mapping, true)).toEqual(bigquerySchema(mapping));
+    const methods: string[] = [];
+    let fields = legacy;
+    const ctx = {
+      connectionId: randomUUID(),
+      config,
+      credentials,
+      fetch: (async (url, init) => {
+        if (String(url).includes('oauth2')) return token();
+        methods.push(init?.method ?? 'GET');
+        return Response.json({ schema: { fields } });
+      }) as typeof fetch,
+    };
+    const verify = (verifyMergeMarker: boolean) =>
+      invokeBigQuery({ ...ctx, verifyMergeMarker }, members, [], [], true);
+    expect(await verify(false)).toMatchObject({ status: 'ok' });
+    expect(await verify(true)).toMatchObject({ status: 'skipped', code: 422, repairable: true });
+    fields = upgraded;
+    expect(await verify(true)).toMatchObject({ status: 'ok' });
+    expect(await verify(false)).toMatchObject({ status: 'ok' });
+    fields = [...legacy, { name: 'merged', type: 'STRING', mode: 'NULLABLE' }];
+    expect(await verify(true)).toMatchObject({ status: 'skipped', code: 422 });
+    expect(await verify(false)).toMatchObject({ status: 'skipped', code: 422 });
+    expect(methods).toEqual(Array(6).fill('GET'));
+    const active = { member_id: 'b', version: 'v2', redacted: false };
+    expect(bigqueryMerge(config, members, [active]).query).not.toContain('`merged`');
+    const query = bigqueryMerge(config, members, [
+      { ...active, merged: false },
+      { ...retiredWarehouseFields(members, 'a'), version: 'v1' },
+    ]);
+    expect(query.query).toContain('ON t.`member_id` = s.`member_id`');
+    expect(query.query).toContain('`merged` = s.`merged`');
+    expect(query.queryParameters[0]?.parameterValue.arrayValues).toMatchObject([
+      {
+        structValues: {
+          member_id: { value: 'a' },
+          merged: { value: 'true' },
+          redacted: { value: 'false' },
+          email_is_null: { value: 'true' },
+          activity_90d_is_null: { value: 'true' },
+        },
+      },
+      { structValues: { member_id: { value: 'b' }, merged: { value: 'false' } } },
+    ]);
   });
   it('checks existing schemas and creates only on 404', async () => {
     const calls: string[] = [];

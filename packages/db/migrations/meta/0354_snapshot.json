@@ -1,5 +1,5 @@
 {
-  "id": "b7f373d8-d280-4b33-b556-d6a5b3663865",
+  "id": "f4868e54-03a0-457e-a35a-357e9511273b",
   "prevId": "a8d3e0fa-1c55-49be-9b5e-e9af7fc7e64c",
   "version": "7",
   "dialect": "postgresql",
@@ -4290,46 +4290,6 @@
           "method": "btree",
           "with": {}
         },
-        "destination_held_deliveries_erasure_idx": {
-          "name": "destination_held_deliveries_erasure_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "hold_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "topic = 'member.redacted'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "destination_held_deliveries_history_idx": {
           "name": "destination_held_deliveries_history_idx",
           "columns": [
@@ -4494,12 +4454,6 @@
         "recorded_through_id": {
           "name": "recorded_through_id",
           "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recorded_through_created_at": {
-          "name": "recorded_through_created_at",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -15164,6 +15118,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "activity_refresh": {
+          "name": "activity_refresh",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "sent_fields": {
           "name": "sent_fields",
           "type": "jsonb",
@@ -15901,6 +15862,19 @@
         },
         "swept_position": {
           "name": "swept_position",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "activity_refresh_from": {
+          "name": "activity_refresh_from",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "activity_expiry_position": {
+          "name": "activity_expiry_position",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

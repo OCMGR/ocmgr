@@ -25,20 +25,13 @@
 # given credentials. The pin remains catalogue metadata; upsert_row is a
 # reviewed host adapter with bound values and validated qualified identifiers.
 #
-# NO `merge` ACTION, AND THAT IS DELIBERATE. A warehouse row is keyed by ocmgr's
-# member id, so a merge is the survivor's row being written and the loser's
-# ceasing to be written to; the reader joins on the ids it already has, and
-# `GET /v1/members/{old}` still follows the merge. Rewriting the key in the one
-# store whose value is that it is not rewritten would be the wrong trade. The
-# same is true of `postgres.yaml` and `s3.yaml`.
-#
 # ERASURE IS A TOMBSTONE. The redact action writes the same row with every
 # mapped column blank, so the row still says "this member id was known and is
 # now empty". It is not deleted: a reader that saw it vanish could not tell an
 # erasure from a row that never arrived, which is exactly the thing they have to
 # act on.
 id: snowflake
-version: 1
+version: 2
 title: Snowflake members table
 description: >-
   One row per community member, merged on member_id into a Snowflake table.
@@ -159,6 +152,7 @@ sink:
         Then verify the sink to check its target columns; a live check proves write access.
 
   key_property_hint: >-
+    Set mark_merges to true to flag retired IDs and blank their profile fields. Add a nullable Boolean merged column before enabling this on an existing table.
     Create the target table with a MEMBER_ID column (string, unique) and one
     nullable column per non-key field this mapping writes, plus VERSION (string)
     and REDACTED (boolean). Erasure writes NULL to mapped non-key columns. Point the connection at
@@ -198,6 +192,13 @@ sink:
   actions:
     # The host maps these props to a bound SQL API MERGE.
     upsert:
+      action: upsert_row
+      path: /
+      body:
+        match_column: '{key_property}'
+        table_column_values: '{fields}'
+
+    merge:
       action: upsert_row
       path: /
       body:
@@ -393,3 +394,34 @@ samples:
         tags: champion
         segments: ''
         sources: github,slack
+
+  - name: a retired ID with mark_merges enabled
+    action: merge
+    personal_data: false
+    subject:
+      member_id: 018f0000-0000-7000-8000-000000000011
+    expect:
+      properties:
+        member_id: 018f0000-0000-7000-8000-000000000011
+        name: null
+        handle: null
+        company: null
+        title: null
+        location: null
+        location_city: null
+        location_country: null
+        email: null
+        profile_url: null
+        tags: null
+        segments: null
+        sources: null
+        first_seen: null
+        last_seen: null
+        activity_90d: null
+        organisation_name: null
+        organisation_domain: null
+        organisation_github: null
+
+  # There is no merge action; the survivor's row is written like any other.
+        merged: true
+        redacted: false
