@@ -48,6 +48,17 @@ describe('native destinations through HTTP', () => {
     });
     expect(headers()).toEqual({ 'X-Old': null, 'X-Keep': 'after' });
   });
+  it('clears every saved header for an empty map on a merging webhook provider', async () => {
+    const { destination } = await client.createDestination('w1', {
+      ...input,
+      config: { ...input.config, custom_headers: '{"X-Old":"old","X-Keep":"before"}' },
+    });
+    fake.useWebhookHeaderMerging();
+    // An empty value cleared the map before v1.11; it must not become a USAGE refusal.
+    await client.updateDestination('w1', destination.id, { config: { custom_headers: '' } });
+    const saved = fake.tenants.get('w1')?.get(destination.id)?.config as { custom_headers: string };
+    expect(JSON.parse(saved.custom_headers)).toEqual({ 'X-Old': null, 'X-Keep': null });
+  });
   it('does not advertise or silently accept secret headers the SDK cannot serialize', async () => {
     fake.useWebhookHeaderMerging();
     const webhook = (await client.destinationTypes()).find((t) => t.type === 'webhook');
