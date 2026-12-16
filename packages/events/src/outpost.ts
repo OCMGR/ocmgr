@@ -1263,11 +1263,9 @@ function createOutpostClientImpl(
           // Datum replaces a supplied map. Outpost v1.11 keeps omitted names
           // unless explicitly cleared, including credentials on an old URL.
           const saved = webhookHeaders(current.config.customHeaders);
-          // An empty value cleared the map before v1.11 and still does there.
+          // Outpost treats only the empty string as a clear. Whitespace is invalid JSON.
           const replacement =
-            patch.config.custom_headers.trim() === ''
-              ? {}
-              : webhookHeaders(patch.config.custom_headers);
+            patch.config.custom_headers === '' ? {} : webhookHeaders(patch.config.custom_headers);
           patch.config.custom_headers = JSON.stringify({
             ...Object.fromEntries(Object.keys(saved).map((name) => [name, null])),
             ...replacement,

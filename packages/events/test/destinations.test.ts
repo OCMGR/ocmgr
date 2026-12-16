@@ -59,6 +59,14 @@ describe('native destinations through HTTP', () => {
     const saved = fake.tenants.get('w1')?.get(destination.id)?.config as { custom_headers: string };
     expect(JSON.parse(saved.custom_headers)).toEqual({ 'X-Old': null, 'X-Keep': null });
   });
+  it('rejects whitespace instead of clearing saved webhook headers', async () => {
+    const { destination } = await client.createDestination('w1', input);
+    fake.useWebhookHeaderMerging();
+    await expect(
+      client.updateDestination('w1', destination.id, { config: { custom_headers: '   ' } }),
+    ).rejects.toBeInstanceOf(DestinationConfigError);
+    expect(fake.tenants.get('w1')?.get(destination.id)?.config).toMatchObject(input.config);
+  });
   it('does not advertise or silently accept secret headers the SDK cannot serialize', async () => {
     fake.useWebhookHeaderMerging();
     const webhook = (await client.destinationTypes()).find((t) => t.type === 'webhook');

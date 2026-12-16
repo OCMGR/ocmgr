@@ -247,6 +247,22 @@ describe.skipIf(process.env.OCMGR_MCP_EVENTS_LIVE !== '1')(
           const tenant = r.headers['x-tenant'] ?? '';
           new Webhook(migrated.get(tenant)?.signingSecret ?? '').verify(r.body, r.headers);
         }
+
+        // Clearing the migrated map must remove the headers from signed deliveries.
+        for (const [workspaceId, { destination, signingSecret }] of migrated) {
+          await client.updateDestination(workspaceId, destination.id, {
+            config: { custom_headers: '' },
+          });
+          const id = randomUUID();
+          await client.publish({ ...event, workspaceId, id });
+          const cleared = () => deliveries().find((r) => r.headers['webhook-id'] === id);
+          await waitFor(async () => Boolean(cleared()));
+          const delivery = cleared();
+          if (!delivery) throw new Error('Missing delivery after clearing headers');
+          new Webhook(signingSecret ?? '').verify(delivery.body, delivery.headers);
+          expect(delivery.headers['x-old']).toBeUndefined();
+          expect(delivery.headers['x-tenant']).toBeUndefined();
+        }
       },
       120_000,
     );
