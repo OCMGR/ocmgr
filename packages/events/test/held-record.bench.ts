@@ -8,12 +8,14 @@ import type { DestinationView } from '../src/destinations.js';
 import { HELD_PAGE, processHeldPage, setDestinationHeld } from '../src/held.js';
 import { recordEvents } from '../src/log.js';
 import type { EventsClient } from '../src/outpost.js';
+import { analyzeHeld, bulkHeldEvents } from './held-bench-helpers.js';
 import { seedDeliveryWorkspace } from './workspace.js';
 
 it.skipIf(databaseUrl() === null)(
   'records a large held window at a page cost that does not grow with the hold',
   async () => {
-    const n = Number(process.env.HELD_RECORD_EVENTS ?? 100_000);
+    const oneCommit = Number(process.env.HELD_RECORD_ONE_COMMIT ?? 0);
+    const n = oneCommit || Number(process.env.HELD_RECORD_EVENTS ?? 100_000);
     // Events recorded before the window opens, which no page should read.
     const earlier = Number(process.env.HELD_RECORD_EARLIER ?? 0);
     const t = await freshDatabase();
@@ -69,8 +71,9 @@ it.skipIf(databaseUrl() === null)(
         attempts: async () => ({ attempts: [] }),
       } as unknown as EventsClient;
       await setDestinationHeld(run, client, ws, 'one', false, { type: 'system' });
-      await seed(n);
-      await t.superuser.query('analyze');
+      if (oneCommit) await bulkHeldEvents(t, ws, n, n);
+      else await seed(n);
+      await analyzeHeld(t);
       const [hold] = await run((tx) => tx.select().from(schema.destinationHolds));
       if (!hold) throw new Error('No hold');
       const count = async () =>
@@ -84,7 +87,7 @@ it.skipIf(databaseUrl() === null)(
         )[0]?.n ?? 0;
       const pages: number[] = [];
       const started = performance.now();
-      const pageLimit = Math.ceil(n / HELD_PAGE) + 5;
+      const pageLimit = Math.ceil(n / HELD_PAGE);
       while (pages.length < pageLimit) {
         const at = performance.now();
         await processHeldPage(run, client, ws, hold.id, () => new Date());
@@ -99,6 +102,7 @@ it.skipIf(databaseUrl() === null)(
         JSON.stringify({
           events: n,
           earlier,
+          one_commit: oneCommit,
           pages: pages.length,
           elapsed_seconds: Number(elapsed.toFixed(1)),
           first_100_ms_per_page: avg(pages.slice(0, 100)),
