@@ -26491,10 +26491,10 @@
                 "first_seen",
                 "impact"
               ],
-              "description": "last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity; name: alphabetical; first_seen: newest earliest-account timestamp first."
+              "description": "last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity (unfiltered order refreshes hourly; displayed counts and histograms are live); name: alphabetical; first_seen: newest earliest-account timestamp first."
             },
             "required": false,
-            "description": "last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity; name: alphabetical; first_seen: newest earliest-account timestamp first.",
+            "description": "last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity (unfiltered order refreshes hourly; displayed counts and histograms are live); name: alphabetical; first_seen: newest earliest-account timestamp first.",
             "name": "sort",
             "in": "query"
           },

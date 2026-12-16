@@ -1177,6 +1177,7 @@ describe.skipIf(databaseUrl() === null)('migrations', () => {
       'entity_images',
       'ephemeral_refs',
       'mcp_subscription_members',
+      'member_activity_ranks',
     ]);
   });
 
