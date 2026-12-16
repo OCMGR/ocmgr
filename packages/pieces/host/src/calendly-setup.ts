@@ -1,4 +1,4 @@
-import { PieceCredentialError } from '@ocmgr/core';
+import { accountLookupFailure, PieceCredentialError } from '@ocmgr/core';
 import { policyFetch, readJsonBounded } from '@ocmgr/egress';
 import { z } from 'zod';
 
@@ -19,20 +19,27 @@ export async function resolveCalendlySetup(
 ): Promise<Record<string, unknown>> {
   if (config.user && config.organization) return config;
   const token = credentials.apiKey || credentials.access_token;
-  if (!token)
-    throw new PieceCredentialError(
-      'Connect Calendly or add a personal access token to find your user and organisation.',
-    );
+  if (!token) throw new PieceCredentialError(accountLookupFailure('piece:calendly', 'missing'));
+  let response: Response;
   try {
-    const response = await fetch('https://api.calendly.com/users/me', {
+    response = await fetch('https://api.calendly.com/users/me', {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       redirect: 'error',
       signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('Account lookup failed');
-    }
+  } catch (error) {
+    throw new PieceCredentialError(
+      accountLookupFailure(
+        'piece:calendly',
+        error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network',
+      ),
+    );
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new PieceCredentialError(accountLookupFailure('piece:calendly', response.status));
+  }
+  try {
     const user = CurrentUser.parse(
       await readJsonBounded(response, { maxBytes: 256 * 1024, timeoutMs: 15000 }),
     ).resource;
@@ -42,10 +49,7 @@ export async function resolveCalendlySetup(
       organization: config.organization || user.current_organization,
     };
   } catch {
-    // Do not reflect provider bodies, headers or tokens into errors or audit logs.
-    throw new PieceCredentialError(
-      'Could not find your Calendly account. Check the token and users:read permission, then retry. You can also enter the user and organisation URIs in advanced settings.',
-    );
+    throw new PieceCredentialError(accountLookupFailure('piece:calendly', 'response'));
   }
 }
 

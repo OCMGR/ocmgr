@@ -1,3 +1,8 @@
+import {
+  accountLookupFailure,
+  FLARUM_SETUP_MESSAGES as guidance,
+  verificationFailure,
+} from '@ocmgr/core';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -74,6 +79,155 @@ it('starts Flarum with an account token and discovers the user and version', asy
   await user.click(screen.getByRole('button', { name: 'Advanced settings' }));
   expect(screen.getByLabelText(/^version/)).toBeVisible();
   expect(screen.getByLabelText(/^userId/)).toBeVisible();
+});
+
+it('opens and focuses the hidden version field, then clears the notice on retry', async () => {
+  setup('flarum', [
+    input('token', 'secret', true),
+    { ...input('version', 'string'), options: ['1.8', '2.0', '2.1'] },
+  ]);
+  server.use(
+    http.post(
+      '/v1/connections',
+      () =>
+        HttpResponse.json(
+          { error: { code: 'USAGE', message: guidance.hidden, hint: 'private-token' } },
+          { status: 400 },
+        ),
+      { once: true },
+    ),
+  );
+  const { user } = mountAt('/sources/connect/flarum');
+  await user.type(await screen.findByLabelText('token'), 'private-token');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  const alert = await screen.findByRole('alert');
+  expect(within(alert).getByText('This forum hides its version')).toBeVisible();
+  expect(screen.getByText('Connection not saved')).toBeVisible();
+  expect(screen.queryByLabelText(/^version/)).toBeNull();
+  await user.click(within(alert).getByRole('button', { name: 'Choose version' }));
+  const version = screen.getByLabelText(/^version/);
+  await waitFor(() => expect(version).toHaveFocus());
+  await user.selectOptions(version, '2.1');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  await screen.findByText('142 users on the first page');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(document.body).not.toHaveTextContent('private-token');
+});
+
+it.each([
+  [guidance.unsupported, 'unsupported Flarum version'],
+  [guidance.hidden, 'hides its version'],
+  [guidance.unauthorized, 'HTTP 401'],
+  [`${guidance.unsupported} private-token`, 'Could not save the source'],
+] as const)('shows only recognised Flarum setup guidance (%#)', async (message, expected) => {
+  setup('flarum', [input('token', 'secret', true)]);
+  server.use(
+    http.post('/v1/connections', () =>
+      HttpResponse.json(
+        {
+          error: {
+            code: 'USAGE',
+            message,
+            hint: 'private-token',
+            details: { value: 'private-token' },
+          },
+        },
+        { status: 400 },
+      ),
+    ),
+  );
+  const { user, queryClient } = mountAt('/sources/connect/flarum');
+  await user.type(await screen.findByLabelText('token'), 'private-token');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(expected);
+  expect(document.body).not.toHaveTextContent('private-token');
+  expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+});
+
+it.each([
+  [200, guidance.users, 'permission to search users'],
+  [200, 'provider echoed private-token', 'could not verify Flarum access'],
+  [400, 'provider echoed private-token', 'could not verify Flarum access'],
+] as const)(
+  'keeps Flarum verification diagnostics out of the screen and cache (%#)',
+  async (status, message, expected) => {
+    setup('flarum', [input('token', 'secret', true)]);
+    server.use(
+      http.post('/v1/connections/:id/verify', () =>
+        HttpResponse.json(
+          status === 200
+            ? { ok: false, message, details: { diagnostic: 'private-token' } }
+            : { error: { code: 'USAGE', message, hint: 'private-token' } },
+          { status },
+        ),
+      ),
+    );
+    const { user, queryClient } = mountAt('/sources/connect/flarum');
+    await user.type(await screen.findByLabelText('token'), 'private-token');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(document.body).toHaveTextContent(expected));
+    expect(document.body).not.toHaveTextContent('private-token');
+    for (const { state } of queryClient.getMutationCache().getAll()) {
+      expect(JSON.stringify(state)).not.toContain('private-token');
+      expect(String(state.error)).not.toContain('private-token');
+    }
+  },
+);
+
+it('shows the Flarum failure once and clears it when a replacement token works', async () => {
+  setup('flarum', [input('token', 'secret', true)]);
+  const failed = { ok: false, message: guidance.users, details: {} };
+  server.use(
+    http.post('/v1/connections/:id/verify', () => HttpResponse.json(failed), { once: true }),
+    http.get('/v1/setup', () =>
+      HttpResponse.json({
+        connections: [
+          {
+            id: 'created-source',
+            kind: 'flarum',
+            auth: { configured: true },
+            missing: [],
+            lastVerify: { ok: false, result: failed },
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/sources/connect/flarum');
+  await user.type(await screen.findByLabelText('token'), 'private-token');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  await screen.findByText('Check failed');
+  const notice = await screen.findByRole('alert');
+  expect(within(notice).getByText('Flarum denied access to the user list')).toBeVisible();
+  expect(within(notice).getByText('HTTP 403')).toBeVisible();
+  expect(screen.getAllByText(/permission to search users/)).toHaveLength(1);
+  expect(screen.getByText('Connection saved')).toBeVisible();
+  await user.type(screen.getByLabelText('token'), 'replacement-token');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  await screen.findByText('142 users on the first page');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('distinguishes an unsuccessful edit from a saved connection without showing lookup details', async () => {
+  setup('flarum', [input('token', 'secret', true)]);
+  server.use(
+    http.patch('/v1/connections/:id', () =>
+      HttpResponse.json(
+        { error: { code: 'USAGE', message: 'provider echoed private-token' } },
+        { status: 400 },
+      ),
+    ),
+  );
+  const { user } = mountAt('/sources/connect/flarum');
+  await user.type(await screen.findByLabelText('token'), 'private-token');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  await screen.findByText('142 users on the first page');
+  expect(screen.getByLabelText('token')).toHaveValue('');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the source');
+  expect(screen.getByText('Changes not saved')).toBeVisible();
+  expect(document.body).not.toHaveTextContent('private-token');
+  expect(screen.queryByText('142 users on the first page')).toBeNull();
 });
 
 it('starts Circle with token and budget, retaining the community override in advanced settings', async () => {
@@ -184,11 +338,9 @@ it('shows a safe error after a credential-bearing source write fails', async () 
   const { user, queryClient } = mountAt('/sources/connect/piece:calendly');
   await user.type(await screen.findByLabelText('apiKey'), 'synthetic-provider-detail');
   await user.click(screen.getByRole('button', { name: 'Verify' }));
-  expect(
-    await screen.findByText(
-      'Could not save the source. Check the settings and credentials and retry.',
-    ),
-  ).toBeVisible();
+  const notice = await screen.findByRole('alert');
+  expect(notice).toHaveTextContent('Could not save the source');
+  expect(notice).toHaveTextContent('Check the settings and credentials and retry.');
   expect(screen.queryByText('synthetic-provider-detail')).toBeNull();
   expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
 });
@@ -198,14 +350,21 @@ it('lets a failed credential be corrected without creating another connection or
   server.use(
     http.post(
       '/v1/connections/:id/verify',
-      () => HttpResponse.json({ ok: false, message: 'The token was rejected.', details: {} }),
+      () =>
+        HttpResponse.json({
+          ok: false,
+          message: verificationFailure('piece:calendly', { status: 401 }),
+          details: {},
+        }),
       { once: true },
     ),
   );
   const { user, queryClient } = mountAt('/sources/connect/piece:calendly');
   await user.type(await screen.findByLabelText('apiKey'), 'old-private-value');
   await user.click(screen.getByRole('button', { name: 'Verify' }));
-  await screen.findByText('The token was rejected.');
+  const notice = await screen.findByRole('alert');
+  expect(within(notice).getByText('Authentication failed')).toBeVisible();
+  expect(within(notice).getByText('HTTP 401')).toBeVisible();
   await user.type(screen.getByLabelText('apiKey'), 'replacement-private-value');
   await user.click(screen.getByRole('button', { name: 'Verify' }));
   await waitFor(() =>
@@ -289,7 +448,10 @@ it.each(['reconnect', 'replace_token', 'verify'] as const)(
   async (action) => {
     const detail = {
       ok: false,
-      message: action === 'verify' ? 'Form access denied.' : 'Typeform rejected the access token.',
+      message:
+        action === 'verify'
+          ? verificationFailure('piece:typeform', { status: 403 })
+          : 'Typeform rejected the access token. Reconnect Typeform or replace the token, then verify again.',
       details: { status: action === 'verify' ? 403 : 401 },
     };
     server.use(
@@ -319,6 +481,7 @@ it.each(['reconnect', 'replace_token', 'verify'] as const)(
           connections: [
             {
               id: 'c-typeform',
+              kind: 'piece:typeform',
               status: 'active',
               auth: { kind: 'oauth2', configured: true },
               missing: [],
@@ -568,4 +731,138 @@ it('keeps the customer Discord bot form without a consent button', async () => {
   mountAt('/sources/connect/discord');
   expect(await screen.findByLabelText('token')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+});
+
+it.each([
+  ['circle', 'token', 401, 'Admin API v2 token'],
+  ['piece:calendly', 'apiKey', 403, 'users:read'],
+] as const)(
+  'explains a failed %s lookup without showing the server hint',
+  async (kind, field, status, expected) => {
+    setup(kind, [input(field, 'secret', true)]);
+    server.use(
+      http.post('/v1/connections', () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: 'USAGE',
+              message: accountLookupFailure(kind, status),
+              hint: 'private-token',
+              details: { token: 'private-token' },
+            },
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const { user } = mountAt(`/sources/connect/${kind}`);
+    await user.type(await screen.findByLabelText(field), 'private-token');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(expected);
+    expect(alert).toHaveTextContent(String(status));
+    expect(document.body).not.toHaveTextContent('private-token');
+  },
+);
+
+it.each([200, 400])(
+  'discards reflected diagnostics before caching a Calendly failure (HTTP %i)',
+  async (status) => {
+    setup('piece:calendly', [input('apiKey', 'secret', true)]);
+    const message = `${verificationFailure('piece:calendly', { status: 403 })} private-token`;
+    server.use(
+      http.post('/v1/connections/:id/verify', () =>
+        HttpResponse.json(
+          status === 200
+            ? { ok: false, message, details: { diagnostic: 'private-token' } }
+            : { error: { code: 'USAGE', message, hint: 'private-token' } },
+          { status },
+        ),
+      ),
+    );
+    const { user, queryClient } = mountAt('/sources/connect/piece:calendly');
+    await user.type(await screen.findByLabelText('apiKey'), 'private-token');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent('Verification failed');
+    expect(notice).toHaveTextContent(
+      'Check the Calendly token, user and organisation permissions.',
+    );
+    expect(document.body).not.toHaveTextContent('private-token');
+    for (const { state } of queryClient.getMutationCache().getAll()) {
+      expect(JSON.stringify(state)).not.toContain('private-token');
+      expect(String(state.error)).not.toContain('private-token');
+    }
+  },
+);
+
+it('keeps malformed JSON out of the error text', async () => {
+  setup('circle', [
+    input('token', 'secret', true),
+    { ...input('monthlyRequestBudget', 'string', true), kind: 'json' },
+  ]);
+  const { user } = mountAt('/sources/connect/circle');
+  await user.type(await screen.findByLabelText('token'), 'test-token');
+  await user.type(screen.getByLabelText('monthlyRequestBudget'), 'private-value');
+  await user.click(screen.getByRole('button', { name: 'Verify' }));
+  const notice = await screen.findByRole('alert');
+  expect(notice).toHaveTextContent('Invalid JSON');
+  expect(notice).not.toHaveTextContent('private-value');
+  expect(recorded.some((r) => r.method === 'POST' && r.path === '/v1/connections')).toBe(false);
+});
+
+it('filters a reflected failure on Verify now and on both saved result reads', async () => {
+  const detail = {
+    ok: false,
+    message: 'Authorization: private-value',
+    details: { signedUrl: 'https://example.test/?key=private-value' },
+  };
+  const row = {
+    ...SOURCE_FIXTURES[0],
+    id: 'c1',
+    kind: 'flarum',
+    connector: 'flarum',
+    name: 'Flarum',
+    lastVerify: { ...detail, checkedAt: '2026-01-01T00:00:00Z' },
+  };
+  server.use(
+    http.get('/v1/connections', () => HttpResponse.json({ connections: [row] })),
+    http.get('/v1/setup', () =>
+      HttpResponse.json({
+        connections: [
+          {
+            id: 'c1',
+            kind: 'flarum',
+            auth: { configured: true },
+            missing: [],
+            lastVerify: { ok: false, result: detail },
+          },
+        ],
+      }),
+    ),
+    http.post('/v1/connections/c1/verify', () => HttpResponse.json(detail)),
+  );
+  const { user, queryClient } = mountAt('/sources/c1');
+  const checks = await screen.findByRole('list', { name: 'Checks' });
+  await user.click(within(checks).getByRole('button', { name: 'Verify now' }));
+  await waitFor(() =>
+    expect(queryClient.getMutationCache().getAll().at(-1)?.state.data).toEqual({
+      ok: false,
+      message: guidance.unknown,
+      details: {},
+    }),
+  );
+  await user.click(
+    within(screen.getByRole('navigation', { name: 'Source sections' })).getByRole('link', {
+      name: 'Settings',
+    }),
+  );
+  const progress = await screen.findByRole('region', { name: 'Setup progress' });
+  expect(within(progress).getByText(guidance.unknown)).toBeVisible();
+  for (const key of ['connections', 'setup-status']) {
+    const saved = JSON.stringify(queryClient.getQueryData([key]));
+    expect(saved).toContain(guidance.unknown);
+    expect(saved).not.toContain('private-value');
+  }
+  expect(document.body).not.toHaveTextContent('private-value');
 });

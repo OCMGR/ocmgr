@@ -311,6 +311,27 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
     expect(result.stats.members.bySource).toEqual({ generic: 3 });
     expect(result.stats.members.bySource).toEqual(result.listed);
   });
+  it('keeps reflected keys and encoded credentials out of the stored verification result', async () => {
+    const id = await run((tx) => seedConnection(tx));
+    const token = 'private-value/+';
+    check.mockResolvedValueOnce({
+      ok: false,
+      message: 'GET /?key=private-value%2F%2B',
+      details: { nested: { [token]: token } },
+    });
+    const result = await verifyConnection(run, id, {
+      ...runtime,
+      credentialsFor: () => ({ token }),
+    });
+    const [stored] = await run((tx) =>
+      tx
+        .select({ check: schema.connections.lastVerifyDetail })
+        .from(schema.connections)
+        .where(eq(schema.connections.id, id)),
+    );
+    expect(stored?.check).toEqual(result);
+    expect(JSON.stringify(result)).not.toContain('private-value');
+  });
   it('records successful verification and exposes setup state without secrets', async () => {
     const id = await run((tx) => seedConnection(tx));
     check.mockResolvedValue({
@@ -556,6 +577,30 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
     const row = status.connections.find((row) => row.id === id);
     expect(row?.auth.configured).toBe(true);
     expect(row?.missing).toEqual([]);
+  });
+  it.each([
+    [403, 'denied access'],
+    [429, 'limiting requests'],
+    [503, 'unavailable'],
+  ] as const)('persists only safe guidance after a thrown HTTP %i', async (status, expected) => {
+    const id = await run((tx) => seedConnection(tx));
+    check.mockRejectedValueOnce(
+      Object.assign(new Error('Authorization: fixture-secret-value?signature=private-echo'), {
+        status,
+        body: 'private-echo',
+      }),
+    );
+    const result = await verifyConnection(run, id, runtime);
+    expect(result).toMatchObject({
+      ok: false,
+      message: expect.stringContaining(expected),
+      details: {},
+    });
+    const [row] = await run((tx) =>
+      tx.select().from(schema.connections).where(eq(schema.connections.id, id)),
+    );
+    expect(row?.lastVerifyDetail).toEqual(result);
+    expect(JSON.stringify(result)).not.toMatch(/private-echo|fixture-secret-value/);
   });
   it('records failure without persisting a thrown request or its secrets', async () => {
     const id = await run((tx) => seedConnection(tx));

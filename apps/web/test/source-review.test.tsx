@@ -48,13 +48,13 @@ it('shows the persisted verification on both tabs independently of the browser c
   await explanation('Check passed', verified.message);
 
   // A later CLI check is authoritative even if the server clock lags the browser.
-  const message = 'Server check failed';
+  const message = 'Slack rejected the token';
   connection = {
     ...slack,
     lastVerify: {
       ok: false,
-      message,
-      details: { imWrite: true, chatWrite: false },
+      message: 'Slack rejected the token. Reconnect the app or replace the bot token.',
+      details: { imWrite: true, chatWrite: false, hint: 'private-provider-detail' },
       checkedAt: '2026-01-01T00:01:00Z',
     },
   };
@@ -67,6 +67,9 @@ it('shows the persisted verification on both tabs independently of the browser c
   );
   await explanation('Check failed', message);
   expect(screen.getByText('Can post to Slack').closest('li')).toHaveAttribute('data-ok', 'false');
+  expect(JSON.stringify(queryClient.getQueryData(['connections']))).not.toContain(
+    'private-provider-detail',
+  );
   await user.click(
     within(screen.getByRole('navigation', { name: 'Source sections' })).getByRole('link', {
       name: 'Settings',
@@ -89,7 +92,13 @@ it.each(['overview', 'settings', 'runs'])(
       http.post('/v1/connections/:id/verify', async () => {
         await pending;
         return HttpResponse.json(
-          { error: { code: 'FORBIDDEN', message: 'Verification requires admin scope' } },
+          {
+            error: {
+              code: 'FORBIDDEN',
+              message: 'private-provider-detail',
+              hint: 'private-provider-detail',
+            },
+          },
           { status: 403 },
         );
       }),
@@ -110,6 +119,7 @@ it.each(['overview', 'settings', 'runs'])(
         alert.textContent?.includes('Verification requires admin scope'),
       ),
     ).toBe(true);
+    expect(document.body).not.toHaveTextContent('private-provider-detail');
     expect(screen.queryByText('Checking connection…')).toBeNull();
   },
 );

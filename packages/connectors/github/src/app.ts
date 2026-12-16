@@ -94,7 +94,8 @@ async function request(
   } catch {
     throw new GitHubAppError('GitHub App request could not be completed');
   }
-  if (!response.ok) throw new GitHubAppError(`GitHub App request failed (${response.status})`);
+  if (!response.ok)
+    throw new GitHubAppError(`GitHub App request failed (${response.status})`, response.status);
   try {
     return await readJsonBounded(response);
   } catch {

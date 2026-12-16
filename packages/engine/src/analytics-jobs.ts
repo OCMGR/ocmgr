@@ -3,6 +3,7 @@ import { defineSystemJob, type JobContext } from '@ocmgr/jobs';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ANALYTICS_REFRESH_TIMEOUT, refreshAnalytics } from './analytics.js';
+import { upgradeDefaultReports } from './default-reports.js';
 import { prepareEmployerCounts } from './employer-counts.js';
 import { failureIdentity } from './errors.js';
 import { sweepGatewayRotations } from './hookdeck.js';
@@ -122,6 +123,19 @@ export function analyticsRefreshJob(
         } catch (error) {
           failure ??= error;
           ctx.log('Employer counts bootstrap failed', {
+            workspaceId: id,
+            failure: failureIdentity(error),
+          });
+        }
+      }
+      // Existing stock Home reports follow shipped SQL without restoring any
+      // missing reports. Each tenant commits independently and busy ones defer.
+      for (const id of ids) {
+        try {
+          await db.tenant(id, upgradeDefaultReports);
+        } catch (error) {
+          failure ??= error;
+          ctx.log('Default reports upgrade failed', {
             workspaceId: id,
             failure: failureIdentity(error),
           });

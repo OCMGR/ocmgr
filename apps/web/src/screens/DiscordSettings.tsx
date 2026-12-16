@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { verifyConnection } from '../api/verification.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -32,12 +33,7 @@ export function DiscordSettings({
       setSaved(selection);
       setStored(true);
       void client.invalidateQueries({ queryKey: ['connection', connectionId] });
-      return unwrap(
-        await api.POST('/v1/connections/{id}/verify', {
-          params: { path: { id: connectionId } },
-          body: {},
-        }),
-      );
+      return verifyConnection(connectionId, 'discord');
     },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ['connections'] });
@@ -85,7 +81,7 @@ export function DiscordSettings({
         </Control>
         {save.error && (
           <p role="alert">
-            {stored ? 'Settings saved. Verification failed: ' : ''}
+            {stored ? 'Settings saved. ' : ''}
             {save.error.message}
           </p>
         )}
@@ -93,7 +89,7 @@ export function DiscordSettings({
           <p role="status">
             {save.data.ok
               ? 'Settings saved and access verified. Run now to check for updates.'
-              : `Settings saved. Verification failed: ${save.data.message}`}
+              : `Settings saved. ${save.data.message}`}
           </p>
         )}
       </form>
