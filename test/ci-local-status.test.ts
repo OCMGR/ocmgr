@@ -142,14 +142,18 @@ globalThis.setTimeout = (fn, ms, ...args) => {
   }
 }
 
-it.each([1, 2, 3, 4])('retries %i transient failures with the backoff schedule', (failures) => {
-  const result = runFixture({ mode: 'transient', failures });
-  expect(result.code, result.output).toBe(0);
-  expect(result.delays).toEqual(schedule.slice(0, failures));
-  expect(result.calls).toHaveLength(4 + failures);
-  expect(result.output).not.toContain('reposted');
-  expect(result.output).not.toContain('never reached GitHub');
-}, 60_000);
+it.each([1, 2, 3, 4])(
+  'retries %i transient failures with the backoff schedule',
+  (failures) => {
+    const result = runFixture({ mode: 'transient', failures });
+    expect(result.code, result.output).toBe(0);
+    expect(result.delays).toEqual(schedule.slice(0, failures));
+    expect(result.calls).toHaveLength(4 + failures);
+    expect(result.output).not.toContain('reposted');
+    expect(result.output).not.toContain('never reached GitHub');
+  },
+  60_000,
+);
 
 it.each([
   { outcome: 'success', state: 'success', code: 0, description: 'passed in' },
@@ -164,47 +168,59 @@ it.each([
     code: 1,
     description: 'checkout changed during local CI; rerun required',
   },
-])('reposts the recorded final status after $outcome', ({ outcome, state, code, description }) => {
-  const result = runFixture({ mode: 'recover', outcome });
-  expect(result.code, result.output).toBe(code);
-  const failedPost = result.calls.find(
-    (args) => args.includes('context=local / check') && args.includes(`state=${state}`),
-  );
-  expect(failedPost).toContain('repos/fixture/repo/statuses/abc123');
-  expect(failedPost?.find((arg) => arg.startsWith('description='))).toContain(description);
-  expect(result.calls.at(-1)).toEqual(failedPost);
-  expect(
-    result.calls.filter((args) => JSON.stringify(args) === JSON.stringify(failedPost)),
-  ).toHaveLength(6);
-  expect(result.delays).toEqual(schedule);
-  expect(result.output).toContain(
-    `ci:local: reposted the check status (${state}) after an earlier post failed`,
-  );
-  expect(result.output).not.toContain('reposted the zapier');
-}, 60_000);
+])(
+  'reposts the recorded final status after $outcome',
+  ({ outcome, state, code, description }) => {
+    const result = runFixture({ mode: 'recover', outcome });
+    expect(result.code, result.output).toBe(code);
+    const failedPost = result.calls.find(
+      (args) => args.includes('context=local / check') && args.includes(`state=${state}`),
+    );
+    expect(failedPost).toContain('repos/fixture/repo/statuses/abc123');
+    expect(failedPost?.find((arg) => arg.startsWith('description='))).toContain(description);
+    expect(result.calls.at(-1)).toEqual(failedPost);
+    expect(
+      result.calls.filter((args) => JSON.stringify(args) === JSON.stringify(failedPost)),
+    ).toHaveLength(6);
+    expect(result.delays).toEqual(schedule);
+    expect(result.output).toContain(
+      `ci:local: reposted the check status (${state}) after an earlier post failed`,
+    );
+    expect(result.output).not.toContain('reposted the zapier');
+  },
+  60_000,
+);
 
-it.each(['ok', 'pending'])('does not repost when the latest posts succeeded (%s)', (mode) => {
-  const result = runFixture({ mode });
-  expect(result.code, result.output).toBe(0);
-  expect(result.calls).toHaveLength(mode === 'ok' ? 4 : 8);
-  expect(result.delays).toEqual(mode === 'ok' ? [] : schedule);
-  expect(result.output).not.toContain('reposted');
-  expect(result.output).not.toContain('never reached GitHub');
-}, 60_000);
+it.each(['ok', 'pending'])(
+  'does not repost when the latest posts succeeded (%s)',
+  (mode) => {
+    const result = runFixture({ mode });
+    expect(result.code, result.output).toBe(0);
+    expect(result.calls).toHaveLength(mode === 'ok' ? 4 : 8);
+    expect(result.delays).toEqual(mode === 'ok' ? [] : schedule);
+    expect(result.output).not.toContain('reposted');
+    expect(result.output).not.toContain('never reached GitHub');
+  },
+  60_000,
+);
 
 it.each([
   { outcome: 'success', code: 0, state: 'success' },
   { outcome: 'failure', code: 1, state: 'failure' },
   { outcome: 'interrupted', code: 143, state: 'error' },
-])('preserves the exit code for $outcome when no post succeeds', ({ outcome, code, state }) => {
-  const result = runFixture({ mode: 'never', outcome });
-  expect(result.code, result.output).toBe(code);
-  expect(result.calls).toHaveLength(30);
-  expect(result.delays).toEqual(Array.from({ length: 6 }, () => schedule).flat());
-  expect(result.output).toContain(`the check status never reached GitHub (wanted ${state})`);
-  expect(result.output).toContain('the zapier status never reached GitHub');
-  expect(result.output).toContain("status publication does not change the run's exit code");
-}, 60_000);
+])(
+  'preserves the exit code for $outcome when no post succeeds',
+  ({ outcome, code, state }) => {
+    const result = runFixture({ mode: 'never', outcome });
+    expect(result.code, result.output).toBe(code);
+    expect(result.calls).toHaveLength(30);
+    expect(result.delays).toEqual(Array.from({ length: 6 }, () => schedule).flat());
+    expect(result.output).toContain(`the check status never reached GitHub (wanted ${state})`);
+    expect(result.output).toContain('the zapier status never reached GitHub');
+    expect(result.output).toContain("status publication does not change the run's exit code");
+  },
+  60_000,
+);
 
 it('does not post or retry with --no-status', () => {
   const result = runFixture({ mode: 'never', noStatus: true });
