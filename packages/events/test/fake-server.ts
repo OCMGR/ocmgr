@@ -9,6 +9,7 @@ export async function fakeDeliveryServer() {
   const events = new Map<string, Record<string, unknown>>();
   const attempts: Record<string, unknown>[] = [];
   const calls: { method: string; path: string }[] = [];
+  let stall: ((path: string, url: URL) => boolean) | undefined;
   let failure = 0;
   let attemptFailure = 0;
   let retryFailure: { status: number; message: string } | undefined;
@@ -16,10 +17,12 @@ export async function fakeDeliveryServer() {
   let apiFailure = 0;
   /** Answer an unknown tenant with a plain-text 404, as a proxy's page would. */
   let plainNotFound = false;
+  let mergeHeaders = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname.replace('/api/v1', '');
     calls.push({ method: req.method ?? '', path });
+    if (stall?.(path, url)) return; // A slow log store; socket stays open until cancellation.
     const send = (body: unknown, status = 200) => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
@@ -49,7 +52,9 @@ export async function fakeDeliveryServer() {
               sensitive: true,
             },
           ],
-          credential_fields: [],
+          credential_fields: mergeHeaders
+            ? [{ key: 'custom_headers', type: 'key_value_map', required: false, sensitive: true }]
+            : [],
         },
         {
           type: 'rabbitmq',
@@ -258,6 +263,9 @@ export async function fakeDeliveryServer() {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address() as { port: number };
   return {
+    stallReads(predicate?: (path: string, url: URL) => boolean) {
+      stall = predicate;
+    },
     failRetry(status: number, message: string) {
       retryFailure = { status, message };
     },
@@ -265,6 +273,9 @@ export async function fakeDeliveryServer() {
     calls,
     attempts,
     tenants,
+    useWebhookHeaderMerging() {
+      mergeHeaders = true;
+    },
     failAttempts: (status: number) => {
       attemptFailure = status;
     },
@@ -278,8 +289,9 @@ export async function fakeDeliveryServer() {
       plainNotFound = on;
     },
     close: () =>
-      new Promise<void>((resolve, reject) =>
-        server.close((err) => (err ? reject(err) : resolve())),
-      ),
+      new Promise<void>((resolve, reject) => {
+        server.closeAllConnections();
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
   };
 }

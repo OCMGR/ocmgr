@@ -95,12 +95,16 @@ describe('connector catalogue tools', () => {
     expect(lookupConnector('constructor')).toBeUndefined();
   });
 
-  it('lists six categories and all 38 installable kinds including ten write-only sinks', async () => {
+  it('lists six categories and all 39 installable kinds including ten write-only sinks', async () => {
     const tool = TOOLS.find((tool) => tool.name === 'list_connectors');
     const result = (await tool?.handler(context, {})) as {
       connectors: ReturnType<typeof connectorDescriptor>[];
     };
-    expect(result.connectors).toHaveLength(38);
+    expect(result.connectors).toHaveLength(39);
+    expect(result.connectors.find((c) => c.kind === 'teams')).toMatchObject({
+      category: 'community',
+      webhook: false,
+    });
     expect(result.connectors.some((c) => c.kind === 'judgment')).toBe(false);
     expect(
       Object.fromEntries(
@@ -109,7 +113,7 @@ describe('connector catalogue tools', () => {
         ),
       ),
     ).toEqual({
-      community: 18,
+      community: 19,
       developer: 3,
       data: 5,
       enrichment: 1,

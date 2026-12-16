@@ -1,0 +1,102 @@
+Subject: [PATCH] Match destmcp terminal responses for Datum MCP webhooks
+
+Datum uses webhook to preserve its signed envelope, cursor and delivery ID.
+Only its marked principal destinations follow SEP-3415 here. Leave ordinary
+webhooks alone. Remove when the transport supports Datum's envelope and
+retry policy natively.
+
+diff --git a/internal/destregistry/providers/destwebhook/datum_mcp_test.go b/internal/destregistry/providers/destwebhook/datum_mcp_test.go
+new file mode 100644
+index 0000000..9eb098b
+--- /dev/null
++++ b/internal/destregistry/providers/destwebhook/datum_mcp_test.go
+@@ -0,0 +1,51 @@
++package destwebhook_test
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"testing"
++
++	"github.com/hookdeck/outpost/internal/destregistry"
++	"github.com/hookdeck/outpost/internal/models"
++	"github.com/hookdeck/outpost/internal/util/testutil"
++	"github.com/stretchr/testify/require"
++)
++
++func TestDatumMCPWebhookFailures(t *testing.T) {
++	for _, tc := range []struct {
++		name, tenant, marker string
++		status               int
++		terminal             bool
++	}{
++		{"gone", "mcp_agent", "true", 410, true},
++		{"too large", "mcp_agent", "true", 413, true},
++		{"transient", "mcp_agent", "true", 503, false},
++		{"throttled", "mcp_agent", "true", 429, false},
++		{"unmarked", "mcp_agent", "", 410, false},
++		{"workspace", "workspace", "true", 410, false},
++		{"ordinary", "workspace", "", 413, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++				w.WriteHeader(tc.status)
++			}))
++			defer srv.Close()
++			d := standardDestination(map[string]string{"secret": standardSecret})
++			d.Config["url"] = srv.URL
++			d.TenantID = tc.tenant
++			d.Metadata = models.Metadata{"mcp_subscription": tc.marker}
++			publisher, err := newStandardProvider(t).CreatePublisher(t.Context(), &d)
++			require.NoError(t, err)
++			defer publisher.Close()
++			event := testutil.EventFactory.Any()
++			delivery, err := publisher.Publish(t.Context(), &event)
++			var failure *destregistry.ErrDestinationPublishAttempt
++			require.ErrorAs(t, err, &failure)
++			require.Equal(t, "failed", delivery.Status)
++			require.Equal(t, strconv.Itoa(tc.status), delivery.Code)
++			require.Equal(t, tc.terminal, failure.NonRetryable)
++			require.Equal(t, tc.terminal, failure.SkipFailureCount)
++		})
++	}
++}
+diff --git a/internal/destregistry/providers/destwebhook/destwebhook.go b/internal/destregistry/providers/destwebhook/destwebhook.go
+index 226187d..d207c4a 100644
+--- a/internal/destregistry/providers/destwebhook/destwebhook.go
++++ b/internal/destregistry/providers/destwebhook/destwebhook.go
+@@ -654,6 +654,7 @@ func (d *WebhookDestination) CreatePublisher(ctx context.Context, destination *m
+ 		compatSM:             compatSM,
+ 		customHeaders:        config.CustomHeaders,
+ 		credentialHeaders:    config.CredentialHeaders,
++		datumMCP:             strings.HasPrefix(destination.TenantID, "mcp_") && destination.Metadata["mcp_subscription"] == "true",
+ 		maxResponseBodyBytes: d.maxResponseBodyBytes,
+ 	}, nil
+ }
+@@ -1089,6 +1090,7 @@ type WebhookPublisher struct {
+ 	compatSM             *SignatureManager
+ 	customHeaders        map[string]string
+ 	credentialHeaders    map[string]string
++	datumMCP             bool
+ 	maxResponseBodyBytes int
+ }
+ 
+@@ -1109,6 +1111,17 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event *models.Event) (*d
+ 	}
+ 
+ 	result := ExecuteHTTPRequest(ctx, p.httpClient, httpReq, "webhook", p.maxResponseBodyBytes)
++	// Datum supplies its own MCP envelope and cursor via Standard Webhooks.
++	// Match destmcp: reject only this delivery, without penalizing the subscription.
++	if p.datumMCP && result.Response != nil {
++		switch result.Response.StatusCode {
++		case http.StatusGone, http.StatusRequestEntityTooLarge:
++			if failure, ok := result.Error.(*destregistry.ErrDestinationPublishAttempt); ok {
++				failure.NonRetryable = true
++				failure.SkipFailureCount = true
++			}
++		}
++	}
+ 	return result.Delivery, result.Error
+ }
+ 

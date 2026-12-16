@@ -14,7 +14,7 @@ set -eu
 #
 # Under deny the same supervisor also watches Outpost's own /healthz on
 # API_PORT: once it has answered healthy, 60 seconds of unhealthy
-# answers stop Outpost and exit 1, so the platform restarts it. Outpost 1.10
+# answers stop Outpost and exit 1, so the platform restarts it. Outpost 1.11.1
 # reconnects RabbitMQ and optionally recovers workers, but still needs this
 # safeguard for exhausted restart budgets and other permanent worker failures.
 NODE=/opt/ocmgr-egress/node

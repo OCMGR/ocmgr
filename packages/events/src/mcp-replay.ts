@@ -89,7 +89,7 @@ export async function replayMcpEvents(
 ): Promise<{ cursor: string; truncated: boolean }> {
   validateMcpCursor(requestedCursor);
   const tenant = mcpTenantId(subscription.workspaceId, subscription.principal);
-  const successes =
+  const attempts =
     acknowledgements ??
     (await mcpAcknowledgements(
       client,
@@ -97,9 +97,12 @@ export async function replayMcpEvents(
       subscription.id,
       await mcpAcknowledgementSince(run, [requestedCursor], now),
     ));
-  const acknowledged = new Set(
-    successes
-      .filter((a) => a.destinationId === subscription.id && a.status === 'success')
+  // SEP-3415 treats 410 and 413 as abandoned for this delivery. They
+  // remain failed attempts, but a refresh must neither block nor retry them.
+  const forDestination = attempts.filter((a) => a.destinationId === subscription.id);
+  const settled = new Set(
+    forDestination
+      .filter((a) => a.status === 'success' || a.code === '410' || a.code === '413')
       .map((a) => a.eventId),
   );
   const plan = await run(async (tx) => {
@@ -157,9 +160,9 @@ export async function replayMcpEvents(
         tooOld ||
         self ||
         !mcpEventMatches(current.eventName, current.arguments, envelope.data) ||
-        acknowledged.has(envelope.eventId) ||
-        acknowledged.has(mcpLiveEventId(tx.workspaceId, row.id, tenant, current.id)) ||
-        acknowledged.has(`mcp.${tx.workspaceId}.${row.id}.${current.id}`)
+        settled.has(envelope.eventId) ||
+        settled.has(mcpLiveEventId(tx.workspaceId, row.id, tenant, current.id)) ||
+        settled.has(`mcp.${tx.workspaceId}.${row.id}.${current.id}`)
       ) {
         if (!pending) watermark = event.position;
       } else {
@@ -201,7 +204,7 @@ export async function replayMcpEvents(
       publicUrl,
       maxAgeMs,
       now,
-      successes,
+      attempts,
       dispatch,
     );
     return { ...next, truncated: plan.truncated || next.truncated };
@@ -232,7 +235,6 @@ export async function replayMcpEvents(
             return null;
           const liveId = mcpLiveEventId(tx.workspaceId, id, tenant, subscription.id);
           const legacyId = `mcp.${tx.workspaceId}.${id}.${tenant}`;
-          const forDestination = successes.filter((a) => a.destinationId === subscription.id);
           const liveAttempt =
             forDestination.find((a) => a.eventId === liveId) ??
             forDestination.find((a) => a.eventId === legacyId);

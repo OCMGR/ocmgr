@@ -92,7 +92,7 @@ export function targetsOf(source: string, discovery: unknown): DiscoveredTarget[
     string,
     unknown
   >;
-  if (source === 'slack') {
+  if (source === 'slack' || source === 'teams') {
     // People first: `discover` returns them already filtered to humans who are
     // not deactivated, because neither a bot nor a deleted account can be
     // messaged at all and an option whose only outcome is a skipped delivery is
@@ -268,9 +268,12 @@ export async function runDiscover(
           ),
         ) as Record<string, unknown>)
       : {};
-  const all = targetsOf(connection.kind, discovery);
+  const all = targetsOf(connector.name === 'teams' ? 'teams' : connection.kind, discovery);
   const people = all.filter((t) => t.kind === 'user');
-  if (people.length === 0 || options.canDirectMessage === undefined) {
+  if (
+    people.length === 0 ||
+    (connector.name !== 'teams' && options.canDirectMessage === undefined)
+  ) {
     return {
       connectionId,
       kind: connection.kind,
@@ -279,7 +282,7 @@ export async function runDiscover(
       details,
     };
   }
-  const allowed = await options.canDirectMessage(people.map((t) => t.id));
+  const allowed = (await options.canDirectMessage?.(people.map((t) => t.id))) ?? new Set<string>();
   const targets = all.filter((t) => t.kind !== 'user' || allowed.has(t.id));
   return {
     connectionId,

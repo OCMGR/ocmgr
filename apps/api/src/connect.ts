@@ -425,7 +425,11 @@ export function connectRouter(deps: ServerDeps): Hono<ApiEnv> {
         .update(schema.connections)
         .set({ config, status: statusAfterAuthorization, updatedAt: deps.now?.() ?? new Date() })
         .where(eq(schema.connections.id, attempt.connectionId));
-      await connectionActivated(tx, attempt.connectionId);
+      await connectionActivated(
+        tx,
+        attempt.connectionId,
+        kind === 'teams' ? { grantedScopes: tokens.scope?.split(/\s+/) ?? [] } : {},
+      );
       await tx.insert(schema.auditEvents).values({
         actorType: 'user',
         actorId: principal.userId,

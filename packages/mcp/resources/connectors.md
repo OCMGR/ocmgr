@@ -12,6 +12,7 @@ probabilistic tier and the human review queue.
 | | Emails | Profile refs (GitHub, LinkedIn, …) | Avatars | History | Credential |
 |---|---|---|---|---|---|
 | **Slack export** (kind `slack-export`) | **none** | some | every identity | full, any plan, including channels a bot never joined | none: a ZIP path |
+| **Microsoft Teams** (kind `teams`) | directory address, unverified | display name and Entra ID | none | roster only, no chat history | delegated OAuth via vault `clientId` and `clientSecret` |
 | **Slack API** (kind `slack`) | yes, `profile.email` via `users:read.email` | the same profile fields | the same images | only what the bot can see, and opt-in | `SLACK_BOT_TOKEN` |
 | **GitHub** (kind `github`) | public profile email (needs `read:user`; the run continues without it) plus commit author addresses | the login itself, and profile links | yes | public repo activity | `GITHUB_TOKEN` |
 | **Common Room migration** (kind `commonroom`) | unverified; native links require review | independently splittable account claims | source assertions | REST, MCP or completed bundles; reconciliation required | vault token, OAuth or files |
@@ -168,6 +169,7 @@ what each source contributes to that.
 |---|---|---|---|---|
 | `github` | workspace-owned GitHub App or `GITHUB_TOKEN` (`read:user` for profile emails) | org members, their profiles, commit authorship | public profile email (~30% of people), noreply commit addresses | `global` |
 | `slack-export` | none — a ZIP path | full history on any plan, including channels no bot joined | **none** in an ordinary export; a compliance export carries them, verified only for the workspace's own signed-in members | `global` |
+| `teams` | Microsoft Entra delegated OAuth | roster and outbound routing | unverified directory email | `instance` |
 | `slack` | workspace-owned Slack app or `SLACK_BOT_TOKEN` (+ `users:read.email`) | the member list, channel membership, opt-in history | `profile.email` for everyone | `global` |
 | `discourse` | `DISCOURSE_API_KEY` **and** `DISCOURSE_API_USERNAME` (the key impersonates that account) | users, posts, categories, and every login provider a member signed in with | an "All Users" key only; `connection verify` reports `details.adminApi` and `details.emailAccess` | `instance` |
 | `enrichment` | customer PDL or Apollo API key in the vault | capped profile enrichment; [setup and usage](https://ocmgr.com/docs/sources/providers) | lookup input only; returned emails and phones discarded | `instance` |
@@ -183,10 +185,62 @@ what each source contributes to that.
 
 Use `--kind` to select a connector, including the [native community platforms](#native-community-platforms) and supported pieces. `generic` supports push and receive. `enrichment` stores provider credentials for `ocmgr enrich` and has no backfill. Source kinds describe where records came from and can differ from connector kinds.
 
-Only `slack` — the Web API connector, never `slack-export` — can be a **routing
-destination**, because an export is a ZIP path with no token. `verify` reports
-`details.chatWrite`, which is what decides whether a rule may be enabled at all;
-[Routing rule reference](https://ocmgr.com/docs/routing/rules) is the page.
+Run `ocmgr connection kinds --json` for the current list. The Slack Web API and
+Microsoft Teams connectors can be routing destinations. A Slack export is a ZIP
+file and cannot post. For both messaging connectors, `verify` reports posting
+access in `details.chatWrite` and direct messaging access in `details.imWrite`.
+
+### Microsoft Teams routing
+
+Each `teams` connection targets one Microsoft team. Datum sends cards as the
+work or school account that signs in. Choose a dedicated sender with access to
+the destination channels and use the same account when reconnecting so it can
+edit its earlier posts. Use a different account for the recipient of a direct
+message. Datum never joins a channel or imports conversation history.
+
+1. Run `ocmgr connection setup teams --json` or open **Sources → Microsoft
+   Teams**. In [Microsoft Entra](https://entra.microsoft.com/), register a
+   single-tenant web application. Set the Web redirect URI to your public Datum
+   origin followed by `/connect/teams/callback`.
+2. Configure delegated Microsoft Graph permissions. Datum uses `User.Read` to
+   identify the sender, `Channel.ReadBasic.All` for channels and
+   `TeamMember.Read.All` for the [roster](https://learn.microsoft.com/en-us/graph/api/team-list-members?view=graph-rest-1.0).
+   It requests `ChannelMessage.Send` to [post](https://learn.microsoft.com/en-us/graph/api/chatmessage-post?view=graph-rest-1.0),
+   `ChannelMessage.ReadWrite` to [edit](https://learn.microsoft.com/en-us/graph/api/chatmessage-update?view=graph-rest-1.0)
+   and `Chat.ReadWrite` to [open staff chats](https://learn.microsoft.com/en-us/graph/api/chat-post?view=graph-rest-1.0)
+   and send and update their cards. These grants include read access. The
+   `offline_access` scope lets the worker refresh the grant. Obtain administrator
+   consent if your directory requires it.
+3. In Datum enter the directory ID (`tenantId`), the `groupId` from **Copy link
+   to team** (`teamId`), application ID (`clientId`) and secret value
+   (`clientSecret`). Complete consent as the sender. Datum stores app credentials
+   and tokens in the vault. Use a separate connection for another team.
+4. In **Settings → Routing**, choose the Teams connection and select a
+   channel by name. If no channels appear, check the sender's access to the
+   team and retry discovery. For the CLI, set `CONNECTION` to the connection ID,
+   then set `CHANNEL` to a returned channel ID. This example saves a disabled
+   rule and previews a card without posting.
+
+   ```sh
+   ocmgr connection verify "$CONNECTION" --json
+   ocmgr connection discover "$CONNECTION" --json
+   ocmgr routing rule create "Teams test" --connection "$CONNECTION" --channel "$CHANNEL" --source github --disabled --json
+   ocmgr routing test "Teams test" --dry-run --json
+   ```
+
+5. For DMs, run `ocmgr ingest "$CONNECTION" --json` to import the roster.
+   Names and directory emails are unverified. A recipient must also qualify as
+   staff in Datum through a verified team-domain email or the reserved `team`
+   tag. In the routing form, choose **To a colleague** and select a name.
+   For the CLI, use the Entra object ID from discovery. Datum checks
+   live membership again before posting or editing a DM. Guests and accounts
+   that report a different tenant are excluded.
+
+Roster identities use the `generic` source kind and are scoped to the connection.
+Normal observation retention and member erasure apply. Messages already sent
+to Microsoft are subject to the organisation's Teams retention settings.
+A preview checks the card without testing channel access. Use **Send test**
+in Routing for an actual post to the selected destination.
 
 ### Scheduled walks: incremental or full reconciliation
 
@@ -1118,7 +1172,7 @@ unique-ID set to 16 MiB; oversized individual records must be simplified.
 
 | Category | Count | Kinds |
 |---|---:|---|
-| `community` | 18 | Slack app, Slack export, Discourse, Discord, Circle, Bettermode, Higher Logic Vanilla, Flarum, Verint, Bevy, Meetup, Luma, Gainsight Communities, Gradual, Zoom, Calendly, YouTube, Reddit |
+| `community` | 19 | Slack app, Slack export, Microsoft Teams, Discourse, Discord, Circle, Bettermode, Higher Logic Vanilla, Flarum, Verint, Bevy, Meetup, Luma, Gainsight Communities, Gradual, Zoom, Calendly, YouTube, Reddit |
 | `developer` | 3 | GitHub, DEV, Stack Overflow |
 | `data` | 5 | CSV, Webhooks and push (generic), Common Room, Typeform, PostHog |
 | `enrichment` | 1 | BYO enrichment provider |

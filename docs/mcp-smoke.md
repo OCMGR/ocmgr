@@ -353,9 +353,9 @@ $INSPECT --method tools/call --tool-name submit_feedback \
   --tool-arg type=friction --tool-arg impact=worked_around
 $INSPECT --method tools/call --tool-name list_feedback --tool-arg limit=5
 
-# Routing to Slack. The reads work with no Slack app at all; the four writes
-# need `admin`, which stdio MCP does not grant — they are expected to refuse
-# here, naming the scope, and that refusal is the thing to check.
+# Routing to Slack or Teams. For Teams, substitute its connection ID and
+# the channel and user IDs returned by list_discovered_targets below.
+# The four writes need `admin`. Check that stdio MCP refuses them and names the scope.
 $INSPECT --method tools/call --tool-name list_discovered_targets \
   --tool-arg connection_id=<slackConnectionId>
 $INSPECT --method tools/call --tool-name list_routing_rules --tool-arg window_days=7
@@ -900,8 +900,32 @@ $INSPECT --method tools/call --tool-name list_event_subscriptions
 $INSPECT --method tools/call --tool-name cancel_event_subscription --tool-arg id=sub_0000000000000000000000000000000000000000000000000000000000000000
 ```
 
-Hosted MCP Events: run [the lifecycle checks](mcp-events.md#check-delivery-end-to-end),
-including server/discover, verification, refresh, filtering, cancellation and access revocation.
+### Hosted MCP Events
+
+Run the hosted protocol checks with Docker running.
+
+```sh
+OCMGR_REQUIRE_DOCKER=1 pnpm exec vitest run apps/api/test/mcp-events.test.ts packages/mcp/test/hosted-protocol.test.ts
+```
+
+With webhook delivery configured, `server/discover` advertises both
+[`capabilities.events` for ChatGPT](https://developers.openai.com/plugins/build/mcp-events)
+and [the Events extension](https://modelcontextprotocol.io/extensions/events/overview)
+under `capabilities.extensions["io.modelcontextprotocol/events"]`. Both use
+the same webhook subscriptions. The local stdio server offers neither.
+
+For a July 28 request, send `MCP-Protocol-Version: 2026-07-28`, the matching
+protocol version and client capabilities in `params._meta`, and `Mcp-Method`.
+Include `Mcp-Name` with the event name on subscribe and unsubscribe.
+Declaring `io.modelcontextprotocol/events` in the client capability
+extensions explicitly selects SEP-3415. Check that the last catalogue page
+omits `nextCursor` and that unsubscribe accepts `delivery` with just `url`.
+
+The version header alone also occurs on ChatGPT draft requests. Requests
+without per-request version metadata, clients declaring the draft `events`
+capability, and clients identifying as ChatGPT or OpenAI retain the draft
+behaviour unless they explicitly declare the extension. Repeat unsubscribe
+succeeds on the draft path and returns `-32023` on the extension path.
 
 Read a recorded snapshot (source/user fields are untrusted data):
 

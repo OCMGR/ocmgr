@@ -11,6 +11,7 @@ import {
 } from '../../api/queries.js';
 import { useSegments } from '../../api/segments.js';
 import { useSession } from '../../api/session.js';
+import { isMessagingConnection } from '../../lib/messaging.js';
 import { defaultRoutingSource } from '../../lib/routing-sources.js';
 import { useToast } from '../../ui/Toast.js';
 
@@ -216,15 +217,13 @@ export function useRoutingSettings({
     set({ [key]: key === 'activityTag' || key === 'actorTag' ? [] : '' } as Partial<Draft>);
   };
 
-  // Only the Web API connector can post. The export importer is a ZIP path.
-  const destinations = connections.filter(
-    (c) => c.kind === 'slack' && c.connector !== 'slack-export',
-  );
+  // The Slack export importer has no posting credentials.
+  const destinations = connections.filter(isMessagingConnection);
   const chosen = draft.connectionId === '' ? destinations[0]?.id : draft.connectionId;
   /*
    * The channels and people, from the connection's own `discover`. It can
    * fail — a token with no `channels:read`, a Slack having a moment — and the
-   * picker then falls back to an id typed by hand rather than blocking the
+   * Slack picker then falls back to an id typed by hand rather than blocking the
    * form on somebody else's API. People are the customer's own team only:
    * `discover` has already left out everybody a rule may not direct-message.
    */

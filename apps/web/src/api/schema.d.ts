@@ -3495,7 +3495,7 @@ export interface paths {
     };
     /**
      * List what a source exposes
-     * @description Ask a connection what it has: Slack’s public channels, a GitHub org’s repositories, a Discourse site’s categories — with the ids a routing rule stores and the names a person reads. This is what you call before create_routing_rule, because a rule takes Slack’s C… id and nobody knows one by heart. `selectable` says which of them a rule can actually post to (live Slack channels, and nothing else — a repository is something to filter on), and `note` says why not. For Typeform, details lists forms; pass resource_id to read that form’s email question references and page to browse more forms. It reads form structure only, never submitted answers. For Luma, pass resource_id as an event ID to read its current guest statuses and source timestamps; pass the returned nextCursor as cursor for the next page. This is current state, not registration history, and omits profile fields and unanswered invitations. It reads from the source over the network and writes nothing.
+     * @description List selectable Slack and Microsoft Teams channels and staff, or source filters such as GitHub repositories and Discourse categories. Pass the returned IDs to create_routing_rule. For Typeform, details lists forms; pass resource_id to read that form’s email question references and page to browse more forms. It reads form structure only, never submitted answers. For Luma, pass resource_id as an event ID to read its current guest statuses and source timestamps; pass the returned nextCursor as cursor for the next page. This is current state, not registration history, and omits profile fields and unanswered invitations. It reads from the source over the network and writes nothing.
      *
      *     Needs the `read` scope. The same capability is `list_discovered_targets` over MCP and `ocmgr connection discover` at a terminal.
      */
@@ -3699,7 +3699,7 @@ export interface paths {
     };
     /**
      * List routing rules
-     * @description Includes window_days deliveryStats, state and Slack readiness; member_id selects explicit follows with merges resolved. Every rule that sends community activity into a Slack channel, with what each one has actually delivered. Read this before creating one: rules overlap silently — two rules matching the same event post the same thing twice — and the delivery counts beside each rule are how you tell "nothing has happened" from "this rule cannot post". A rule with skipped deliveries is misconfigured, not quiet, and `lastFailure` says which.
+     * @description Includes window_days deliveryStats, state and messaging readiness; member_id selects explicit follows with merges resolved. Every rule that sends community activity into a Slack or Microsoft Teams channel, with what each one has actually delivered. Read this before creating one: rules overlap silently — two rules matching the same event post the same thing twice — and the delivery counts beside each rule are how you tell "nothing has happened" from "this rule cannot post". A rule with skipped deliveries is misconfigured, not quiet, and `lastFailure` says which.
      *
      *     Needs the `read` scope. The same capability is `list_routing_rules` over MCP and `ocmgr routing rule list` at a terminal.
      */
@@ -3707,7 +3707,7 @@ export interface paths {
     put?: never;
     /**
      * Create a routing rule
-     * @description Send matching community activity into a Slack channel, or as a direct message to one person on your team (`destination_user_id`, or `destination_user_email`, instead of `destination_channel_id`). A **segment rule** — event_types `segment.entered` / `segment.left` and `filter.segment`, no source — posts the member card when somebody enters or leaves that segment. This is the one tool in Datum that makes the software *write* somewhere a customer can see, so it needs the admin scope and it checks before it agrees: the destination must be a Slack Web API connection whose token holds `chat:write` — plus `im:write` when the rule names a person — and a rule that cannot post is refused with the scope and the reinstall step named rather than created and left silently broken. Create it with enabled false to save a draft before its token is ready. Disabled drafts still require an existing Slack Web API connection. Two defaults are worth knowing: no event types means every type the source reports, and `not_team` is on, so the workspace’s own staff are left out unless you say otherwise.
+     * @description Send matching community activity into a Slack or Microsoft Teams channel, or as a direct message to one person on your team (`destination_user_id`, or `destination_user_email`, instead of `destination_channel_id`). A **segment rule** — event_types `segment.entered` / `segment.left` and `filter.segment`, no source — posts the member card when somebody enters or leaves that segment. An admin must choose a Slack Web API or Microsoft Teams connection. Use list_discovered_targets to get IDs. Teams posts as the consenting work account. Sync its roster before choosing a teammate. Enabled rules require posting permissions. A disabled draft still requires a valid destination. Two defaults are worth knowing: no event types means every type the source reports, and `not_team` is on, so the workspace’s own staff are left out unless you say otherwise.
      *
      *     Needs the `admin` scope. The same capability is `create_routing_rule` over MCP and `ocmgr routing rule create` at a terminal.
      */
@@ -3736,7 +3736,7 @@ export interface paths {
     post?: never;
     /**
      * Archive a routing rule
-     * @description Stop a rule and hide it. The row stays, keeping its id, because the deliveries it made are a record of messages that went into somebody’s Slack and that record has to remain legible after the rule is tidied away. Use update_routing_rule with enabled false when you only want to pause it.
+     * @description Stop a rule and hide it. The row stays, keeping its id, because the deliveries it made are a record of messages that went into Slack or Teams and that record has to remain legible after the rule is tidied away. Use update_routing_rule with enabled false when you only want to pause it.
      *
      *     Needs the `admin` scope. The same capability is `delete_routing_rule` over MCP and `ocmgr routing rule delete` at a terminal.
      */
@@ -3745,7 +3745,7 @@ export interface paths {
     head?: never;
     /**
      * Change a routing rule
-     * @description Change a rule: rename it, narrow the filter, move it to another channel or to a person, or switch it on and off. The filter is replaced whole rather than merged — a partial merge of a negation (`not_team`) is exactly how somebody ends up routing their own team by accident. Switching a rule on re-checks that its destination holds `chat:write` — and `im:write` too, when it names a person; renaming one asks Slack nothing.
+     * @description Change a rule: rename it, narrow the filter, move it to another channel or to a person, or switch it on and off. The filter is replaced whole rather than merged — a partial merge of a negation (`not_team`) is exactly how somebody ends up routing their own team by accident. Switching a rule on rechecks posting permissions for the selected provider.
      *
      *     Needs the `admin` scope. The same capability is `update_routing_rule` over MCP and `ocmgr routing rule update` at a terminal.
      */
@@ -3785,7 +3785,7 @@ export interface paths {
     put?: never;
     /**
      * Archive a routing rule
-     * @description Stop a rule and hide it. The row stays, keeping its id, because the deliveries it made are a record of messages that went into somebody’s Slack and that record has to remain legible after the rule is tidied away. Use update_routing_rule with enabled false when you only want to pause it.
+     * @description Stop a rule and hide it. The row stays, keeping its id, because the deliveries it made are a record of messages that went into Slack or Teams and that record has to remain legible after the rule is tidied away. Use update_routing_rule with enabled false when you only want to pause it.
      *
      *     Needs the `admin` scope. The same capability is `delete_routing_rule` over MCP and `ocmgr routing rule delete` at a terminal.
      */
@@ -3807,7 +3807,7 @@ export interface paths {
     put?: never;
     /**
      * Send a test message
-     * @description Post one message to a rule’s destination — a channel, or the person it direct-messages — so somebody can see what routing looks like before switching it on. Give `connection_id` and `user_id` instead of `rule` to send the same card to one person with no rule at all, which is how somebody answers "can this instance reach me in Slack?" before writing anything. It is the real card with invented content, not "Hello from Datum". The rule’s filter is deliberately not consulted: the question is whether the token, the scope and the bot’s membership of the channel are in order, and a test that also had to find a matching event would fail on a quiet workspace for a reason that has nothing to do with what was being tested. It reports `sent: false` with a reason rather than throwing, because every failure here is one somebody can fix. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.
+     * @description Post one message to a rule’s destination — a channel, or the person it direct-messages — so somebody can see what routing looks like before switching it on. Give `connection_id` and `user_id` instead of `rule` to send the same card to one person with no rule at all, which is how somebody answers "can this instance reach me in Slack or Teams?" before writing anything. It is the real card with invented content, not "Hello from Datum". The rule’s filter is deliberately not consulted: the question is whether the token, the scope and the bot’s membership of the channel are in order, and a test that also had to find a matching event would fail on a quiet workspace for a reason that has nothing to do with what was being tested. It reports `sent: false` with a reason rather than throwing, because every failure here is one somebody can fix. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.
      *
      *     Needs the `admin` scope. The same capability is `send_routing_test` over MCP and `ocmgr routing test` at a terminal.
      */
@@ -3829,7 +3829,7 @@ export interface paths {
     put?: never;
     /**
      * Send a test message
-     * @description Post one message to a rule’s destination — a channel, or the person it direct-messages — so somebody can see what routing looks like before switching it on. Give `connection_id` and `user_id` instead of `rule` to send the same card to one person with no rule at all, which is how somebody answers "can this instance reach me in Slack?" before writing anything. It is the real card with invented content, not "Hello from Datum". The rule’s filter is deliberately not consulted: the question is whether the token, the scope and the bot’s membership of the channel are in order, and a test that also had to find a matching event would fail on a quiet workspace for a reason that has nothing to do with what was being tested. It reports `sent: false` with a reason rather than throwing, because every failure here is one somebody can fix. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.
+     * @description Post one message to a rule’s destination — a channel, or the person it direct-messages — so somebody can see what routing looks like before switching it on. Give `connection_id` and `user_id` instead of `rule` to send the same card to one person with no rule at all, which is how somebody answers "can this instance reach me in Slack or Teams?" before writing anything. It is the real card with invented content, not "Hello from Datum". The rule’s filter is deliberately not consulted: the question is whether the token, the scope and the bot’s membership of the channel are in order, and a test that also had to find a matching event would fail on a quiet workspace for a reason that has nothing to do with what was being tested. It reports `sent: false` with a reason rather than throwing, because every failure here is one somebody can fix. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.
      *
      *     Needs the `admin` scope. The same capability is `send_routing_test` over MCP and `ocmgr routing test` at a terminal.
      */
@@ -3850,8 +3850,8 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Send one person’s card to Slack
-     * @description Post the routing card for one person into a channel, or direct-message it to a colleague — now, because you decided it was worth somebody’s attention, with no rule involved. It is the real card built from the graph: who they are, every account linked to them, when they were first seen, and what they last did — with a footer saying who sent it, because a card that arrives out of nowhere needs to say where it came from. Give exactly one of channel_id, user_id or user_email; user_email resolves only team members on this Slack connection. Pass activity_id to lead with that contribution’s title and metadata instead of the latest activity; `list_discovered_targets` reports both. A person destination must be one of your own team: a message about a community member, to a community member, is outreach, and this refuses it. One card per person per minute, so a retry loop cannot turn into thirty messages. No email address ever reaches the card. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.
+     * Send one person’s card to Slack or Teams
+     * @description Post the routing card for one person into a channel, or direct-message it to a colleague — now, because you decided it was worth somebody’s attention, with no rule involved. It is the real card built from the graph: who they are, every account linked to them, when they were first seen, and what they last did — with a footer saying who sent it, because a card that arrives out of nowhere needs to say where it came from. Give exactly one of channel_id, user_id or user_email; user_email resolves only team members on this messaging connection. Pass activity_id to lead with that contribution’s title and metadata instead of the latest activity; `list_discovered_targets` reports both. A person destination must be one of your own team: a message about a community member, to a community member, is outreach, and this refuses it. One card per person per minute, so a retry loop cannot turn into thirty messages. No email address ever reaches the card. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.
      *
      *     Needs the `admin` scope. The same capability is `send_member_card` over MCP and `ocmgr members send-card` at a terminal.
      */
@@ -3872,7 +3872,7 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Send one organisation’s card to Slack
+     * Send one organisation’s card to Slack or Teams
      * @description Post one organisation’s card into a channel, or direct-message it to a colleague — now, because you decided it was worth somebody’s attention, with no rule involved. The card is built from the graph with your own staff left out: the name and domain (or GitHub org), how many of the community are in it, the title of the most recent activity by one of them in the last 90 days (titles and metadata only, never message text), the three most active of them by name, the employee count only when BYO enrichment set it, a link to the organisation’s page, and a footer saying who sent it. No email address ever reaches it. Give exactly one of channel_id, user_id or user_email; a person destination must be one of your own team. An organisation only your staff are in, one an admin excluded, or one that dissolved is refused. One card per organisation per minute. Pass the event’s data.event_id as event_id for actions responding to an event; Datum derives the retry key. Add idempotency_key only to separate workflows for the same event/tool. Completed retries return the first result even if text changes, with replayed: true and input_differed: true when different.
      *
      *     Needs the `admin` scope. The same capability is `send_organisation_card` over MCP and `ocmgr organisations send-card` at a terminal.
@@ -5073,7 +5073,7 @@ export interface paths {
     };
     /**
      * List routing deliveries
-     * @description What each rule actually posted, and what it did not. One row per (rule, activity event) — that pair is unique, which is what stops a replayed webhook posting twice — carrying the status, the attempt count, Slack’s message timestamp and the reason for anything that failed. This is the tool to reach for when somebody says "routing is broken": a wall of `skipped` with `missing_scope` on them is a different problem from an empty list.
+     * @description What each rule actually posted, and what it did not. One row per (rule, activity event) — that pair is unique, which is what stops a replayed webhook posting twice — carrying the status, the attempt count, the provider message ID and the reason for anything that failed. This is the tool to reach for when somebody says "routing is broken": a wall of `skipped` with `missing_scope` on them is a different problem from an empty list.
      *
      *     Needs the `read` scope. The same capability is `list_routing_deliveries` over MCP and `ocmgr routing deliveries` at a terminal.
      */
@@ -13935,7 +13935,7 @@ export interface operations {
               kind: string;
               /** @description Identity source (e.g. csv, slack, generic). */
               source?: string;
-              /** @description Connector kind; slack can post messages, slack-export imports ZIPs. */
+              /** @description Connector kind; slack and teams can post messages. slack-export imports ZIPs. */
               connector?: string;
               /** @description The connection’s display name. */
               name: string;
@@ -14475,7 +14475,7 @@ export interface operations {
         show_snoozed?: boolean;
         /** @description With segment, select members having this status key in that segment. Without segment, returns USAGE. */
         segment_status?: string;
-        /** @description last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity; name: alphabetical; first_seen: newest earliest-account timestamp first. */
+        /** @description last_seen (default): newest seen first; impact: 90-day contribution weights, no score returned; most_active: 12-week activity (unfiltered order refreshes hourly; displayed counts and histograms are live); name: alphabetical; first_seen: newest earliest-account timestamp first. */
         sort?: 'last_seen' | 'most_active' | 'name' | 'first_seen' | 'impact';
         /** @description Optional columns: activity (12-week histogram/total), accounts (one per source account), organisation, tags, segments (current membership), review (open account proposals), title (personal job title), status (requires segment), custom (asserted custom-field values by key). Computed together; request only what you need. */
         include?: string;
@@ -22045,13 +22045,13 @@ export interface operations {
             connector: string;
             /** @description What the source exposes, normalised across connectors. */
             targets: {
-              /** @description `channel` and `user` (Slack), `repo` (GitHub), `category` (Discourse). A `user` is somebody a rule can direct-message. */
+              /** @description `channel` and `user` (Slack and Teams), `repo` (GitHub), `category` (Discourse). A `user` is somebody a rule can direct-message. */
               kind: string;
               /** @description What a rule stores: C0123, U0123, acme/widgets, 7. */
               id: string;
               /** @description What a person reads: support, ada, acme/widgets, How-to. */
               name: string;
-              /** @description Whether a routing rule can *post* here. Live Slack channels and Slack people can; a repository and a category are things to filter on, not places to post. */
+              /** @description Whether a routing rule can post here. Only Slack and Teams channels and staff can be selected. */
               selectable: boolean;
               /** @description Why it is not selectable, or something worth saying beside it — "archived", "the bot is not in this channel yet". */
               note?: string;
@@ -23033,7 +23033,7 @@ export interface operations {
               /** Format: date-time */
               checkedAt: string | null;
               /** @enum {string} */
-              auth: 'manifest' | 'token';
+              auth: 'manifest' | 'token' | 'oauth2';
               ruleCount: number;
             }[];
             readinessSummary: {
@@ -23103,19 +23103,19 @@ export interface operations {
               };
               destination: {
                 /**
-                 * @description `channel` posts in a room; `user` sends the same card as a direct message to one person. A person needs the `im:write` bot scope as well as `chat:write`.
+                 * @description Choose a channel or a direct message to one staff member.
                  * @enum {string}
                  */
                 kind: 'channel' | 'user';
-                /** @description The Slack connection that does the posting. */
+                /** @description The Slack or Teams connection that does the posting. */
                 connectionId: string;
                 /** @description That connection’s display name. */
                 connectionName?: string;
-                /** @description Slack’s C… channel id. On a `user` destination this is the D… conversation, present only once one has been opened. */
+                /** @description The channel ID, or the private conversation handle once opened. */
                 channelId?: string;
                 /** @description The channel’s name when it was last discovered. Cosmetic: nothing routes on it. */
                 channelName?: string;
-                /** @description Slack’s U…/W… id for the person, on a `user` destination. */
+                /** @description The Slack or Entra ID for the person, on a `user` destination. */
                 userId?: string;
                 userName?: string;
               };
@@ -23138,7 +23138,7 @@ export interface operations {
                * @description Set when it was archived; it keeps its id.
                */
               deletedAt?: string;
-              /** @description What this rule has produced. `skipped` is not a failure of Slack’s: it is a delivery this rule could not carry — the scope was missing, the bot is not in the channel — and it is the number to look at when somebody says routing is not working. */
+              /** @description Delivery counts. A skipped card could not be posted. Check the reason before retrying. */
               deliveries: {
                 sent: number;
                 pending: number;
@@ -23275,22 +23275,22 @@ export interface operations {
           };
           /**
            * Format: uuid
-           * @description The Slack Web API connection (kind `slack`) that will post. A `slack-export` import is a ZIP file and cannot; `list_connections` shows which is which.
+           * @description A Slack Web API or Microsoft Teams connection. Slack exports cannot post.
            */
           destination_connection_id: string;
-          /** @description The channel to post in, as Slack’s C… id. `list_discovered_targets` on the Slack connection lists the public channels with their ids. Give this or `destination_user_id`, not both. */
+          /** @description Use the channel ID from list_discovered_targets. Give this or a person. */
           destination_channel_id?: string;
           /** @description The channel’s name, for the screen. Nothing routes on it. */
           destination_channel_name?: string;
-          /** @description A person to direct-message instead of a channel, as Slack’s U…/W… id — `list_discovered_targets` lists them beside the channels. The connection needs the `im:write` scope, and a rule that would need it is refused at this call rather than at its first delivery. */
+          /** @description A staff member from list_discovered_targets. Use the Slack user ID or Microsoft Entra object ID. */
           destination_user_id?: string;
-          /** @description A person to direct-message, by their address instead of their Slack id: resolved against the graph to a member of **your team** with a Slack account on this connection. An address that is not the team’s resolves to nobody and is refused — a rule never DMs the community. */
+          /** @description Resolve a staff member by address on the destination connection. */
           destination_user_email?: string;
           /** @description That person’s handle, for the screen. Nothing routes on it. */
           destination_user_name?: string;
           /** @description Replace the message’s headline. The rest of the card is unchanged. */
           template?: string;
-          /** @description Defaults to true. A rule created disabled skips the Slack scope check, which is how you save one before the app exists. */
+          /** @description Defaults to true. A rule created disabled skips the permission check, which is how you save one before the app exists. */
           enabled?: boolean;
         };
       };
@@ -23368,19 +23368,19 @@ export interface operations {
             };
             destination: {
               /**
-               * @description `channel` posts in a room; `user` sends the same card as a direct message to one person. A person needs the `im:write` bot scope as well as `chat:write`.
+               * @description Choose a channel or a direct message to one staff member.
                * @enum {string}
                */
               kind: 'channel' | 'user';
-              /** @description The Slack connection that does the posting. */
+              /** @description The Slack or Teams connection that does the posting. */
               connectionId: string;
               /** @description That connection’s display name. */
               connectionName?: string;
-              /** @description Slack’s C… channel id. On a `user` destination this is the D… conversation, present only once one has been opened. */
+              /** @description The channel ID, or the private conversation handle once opened. */
               channelId?: string;
               /** @description The channel’s name when it was last discovered. Cosmetic: nothing routes on it. */
               channelName?: string;
-              /** @description Slack’s U…/W… id for the person, on a `user` destination. */
+              /** @description The Slack or Entra ID for the person, on a `user` destination. */
               userId?: string;
               userName?: string;
             };
@@ -23403,7 +23403,7 @@ export interface operations {
              * @description Set when it was archived; it keeps its id.
              */
             deletedAt?: string;
-            /** @description What this rule has produced. `skipped` is not a failure of Slack’s: it is a delivery this rule could not carry — the scope was missing, the bot is not in the channel — and it is the number to look at when somebody says routing is not working. */
+            /** @description Delivery counts. A skipped card could not be posted. Check the reason before retrying. */
             deliveries: {
               sent: number;
               pending: number;
@@ -23518,19 +23518,19 @@ export interface operations {
             };
             destination: {
               /**
-               * @description `channel` posts in a room; `user` sends the same card as a direct message to one person. A person needs the `im:write` bot scope as well as `chat:write`.
+               * @description Choose a channel or a direct message to one staff member.
                * @enum {string}
                */
               kind: 'channel' | 'user';
-              /** @description The Slack connection that does the posting. */
+              /** @description The Slack or Teams connection that does the posting. */
               connectionId: string;
               /** @description That connection’s display name. */
               connectionName?: string;
-              /** @description Slack’s C… channel id. On a `user` destination this is the D… conversation, present only once one has been opened. */
+              /** @description The channel ID, or the private conversation handle once opened. */
               channelId?: string;
               /** @description The channel’s name when it was last discovered. Cosmetic: nothing routes on it. */
               channelName?: string;
-              /** @description Slack’s U…/W… id for the person, on a `user` destination. */
+              /** @description The Slack or Entra ID for the person, on a `user` destination. */
               userId?: string;
               userName?: string;
             };
@@ -23553,7 +23553,7 @@ export interface operations {
              * @description Set when it was archived; it keeps its id.
              */
             deletedAt?: string;
-            /** @description What this rule has produced. `skipped` is not a failure of Slack’s: it is a delivery this rule could not carry — the scope was missing, the bot is not in the channel — and it is the number to look at when somebody says routing is not working. */
+            /** @description Delivery counts. A skipped card could not be posted. Check the reason before retrying. */
             deliveries: {
               sent: number;
               pending: number;
@@ -23648,7 +23648,7 @@ export interface operations {
         'application/json': {
           /**
            * Format: email
-           * @description Move to a teammate by email on the destination Slack connection.
+           * @description Move to a teammate by email on the destination Slack or Teams connection.
            */
           destination_user_email?: string;
           /** @description Rename it. */
@@ -23696,13 +23696,13 @@ export interface operations {
           destination_channel_id?: string;
           /** @description The new channel’s name, for the screen. */
           destination_channel_name?: string;
-          /** @description Direct-message this person instead, as Slack’s U…/W… id. Moving a channel rule to a person clears the channel, and re-checks the destination for `im:write`. */
+          /** @description Use the discovered Slack or Teams user ID. This clears the channel and checks DM permission. */
           destination_user_id?: string;
           /** @description That person’s handle, for the screen. */
           destination_user_name?: string;
           /** @description null clears the override. */
           template?: string | null;
-          /** @description Switching a rule on checks that its destination holds chat:write. */
+          /** @description Switching a rule on checks that its destination can post. */
           enabled?: boolean;
         };
       };
@@ -23780,19 +23780,19 @@ export interface operations {
             };
             destination: {
               /**
-               * @description `channel` posts in a room; `user` sends the same card as a direct message to one person. A person needs the `im:write` bot scope as well as `chat:write`.
+               * @description Choose a channel or a direct message to one staff member.
                * @enum {string}
                */
               kind: 'channel' | 'user';
-              /** @description The Slack connection that does the posting. */
+              /** @description The Slack or Teams connection that does the posting. */
               connectionId: string;
               /** @description That connection’s display name. */
               connectionName?: string;
-              /** @description Slack’s C… channel id. On a `user` destination this is the D… conversation, present only once one has been opened. */
+              /** @description The channel ID, or the private conversation handle once opened. */
               channelId?: string;
               /** @description The channel’s name when it was last discovered. Cosmetic: nothing routes on it. */
               channelName?: string;
-              /** @description Slack’s U…/W… id for the person, on a `user` destination. */
+              /** @description The Slack or Entra ID for the person, on a `user` destination. */
               userId?: string;
               userName?: string;
             };
@@ -23815,7 +23815,7 @@ export interface operations {
              * @description Set when it was archived; it keeps its id.
              */
             deletedAt?: string;
-            /** @description What this rule has produced. `skipped` is not a failure of Slack’s: it is a delivery this rule could not carry — the scope was missing, the bot is not in the channel — and it is the number to look at when somebody says routing is not working. */
+            /** @description Delivery counts. A skipped card could not be posted. Check the reason before retrying. */
             deliveries: {
               sent: number;
               pending: number;
@@ -23970,10 +23970,10 @@ export interface operations {
           event_id?: string;
           /**
            * Format: uuid
-           * @description With `user_id`: send the sample card to a person with no rule at all. The Slack Web API connection that posts it.
+           * @description With `user_id`: send the sample card to a person with no rule at all. The Slack or Teams connection that posts it.
            */
           connection_id?: string;
-          /** @description With `connection_id`: the person to direct-message, as Slack’s U…/W… id. This is the "can this instance reach me in Slack?" question, asked before any rule exists. */
+          /** @description With connection_id, direct-message a staff member by Slack user ID or Entra object ID. */
           user_id?: string;
         };
       };
@@ -24004,13 +24004,13 @@ export interface operations {
             };
             /** @description The rule tested; absent for an ad-hoc test. */
             ruleId?: string;
-            /** @description The conversation the message went to — a C… channel, or a DM’s D… id. */
+            /** @description Channel ID or private conversation handle. */
             channelId: string;
             /** @description The person it was sent to, when it was sent to one. */
             userId?: string;
             /** @description False when it did not go; `reason` says why. */
             sent: boolean;
-            /** @description The message’s timestamp, when it posted. */
+            /** @description Slack timestamp or Teams message ID. */
             slackTs?: string;
             /** @description Why it did not go — a missing scope, a channel the bot is not in, a person it cannot DM. */
             reason?: string;
@@ -24055,10 +24055,10 @@ export interface operations {
           rule?: string;
           /**
            * Format: uuid
-           * @description With `user_id`: send the sample card to a person with no rule at all. The Slack Web API connection that posts it.
+           * @description With `user_id`: send the sample card to a person with no rule at all. The Slack or Teams connection that posts it.
            */
           connection_id?: string;
-          /** @description With `connection_id`: the person to direct-message, as Slack’s U…/W… id. This is the "can this instance reach me in Slack?" question, asked before any rule exists. */
+          /** @description With connection_id, direct-message a staff member by Slack user ID or Entra object ID. */
           user_id?: string;
         };
       };
@@ -24089,13 +24089,13 @@ export interface operations {
             };
             /** @description The rule tested; absent for an ad-hoc test. */
             ruleId?: string;
-            /** @description The conversation the message went to — a C… channel, or a DM’s D… id. */
+            /** @description Channel ID or private conversation handle. */
             channelId: string;
             /** @description The person it was sent to, when it was sent to one. */
             userId?: string;
             /** @description False when it did not go; `reason` says why. */
             sent: boolean;
-            /** @description The message’s timestamp, when it posted. */
+            /** @description Slack timestamp or Teams message ID. */
             slackTs?: string;
             /** @description Why it did not go — a missing scope, a channel the bot is not in, a person it cannot DM. */
             reason?: string;
@@ -24141,16 +24141,16 @@ export interface operations {
           event_id?: string;
           /**
            * Format: uuid
-           * @description The Slack connection that posts it. `list_connections` names them; only the `slack` Web API connector can post, never a `slack-export`.
+           * @description The Slack Web API or Microsoft Teams connection that sends this card.
            */
           connection_id: string;
-          /** @description A channel to post into, as `list_discovered_targets` reports it (`C…`). Give exactly one of channel_id, user_id or user_email. */
+          /** @description A channel to post into, as `list_discovered_targets` reports it. Give exactly one of channel_id, user_id or user_email. */
           channel_id?: string;
-          /** @description A person to direct-message, as `list_discovered_targets` reports it (`U…`/`W…`). Only your own team may be direct-messaged: a DM about somebody, to somebody who never installed this app, is outreach and is refused. */
+          /** @description A person to direct-message, as `list_discovered_targets` reports it. Only your own team may be direct-messaged: a DM about somebody, to somebody who never installed this app, is outreach and is refused. */
           user_id?: string;
           /**
            * Format: email
-           * @description Resolve an address to a Slack user on this connection, team members only. Unknown and non-team addresses are refused alike; this is not a people search.
+           * @description Resolve an address to a Slack or Teams user on this connection, team members only. Unknown and non-team addresses are refused alike; this is not a people search.
            */
           user_email?: string;
           /**
@@ -24164,7 +24164,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Send one person’s card to Slack */
+      /** @description Send one person’s card to Slack or Teams */
       200: {
         headers: {
           /** @description Requests allowed per rate-limit window. */
@@ -24189,15 +24189,15 @@ export interface operations {
             };
             /** @description Whose card was sent. */
             memberId: string;
-            /** @description The conversation it went to — a `C…`, or the `D…` of a DM. */
+            /** @description Channel ID or private conversation handle. */
             channelId: string;
             /** @description The person, when it was a direct message. */
             userId?: string;
             /** @description False with a reason rather than an error: every failure here is fixable. */
             sent: boolean;
-            /** @description Slack’s message timestamp, when it went. */
+            /** @description Slack timestamp or Teams message ID. */
             slackTs?: string;
-            /** @description Why it did not go, or an audit warning after Slack accepted it. Check sent before retrying. */
+            /** @description Why it did not go, or an audit warning after the provider accepted it. Check sent before retrying. */
             reason?: string;
             memberRef?: string;
             memberLabel?: string;
@@ -24244,16 +24244,16 @@ export interface operations {
           event_id?: string;
           /**
            * Format: uuid
-           * @description The Slack connection that posts it. `list_connections` names them; only the `slack` Web API connector can post, never a `slack-export`.
+           * @description The Slack Web API or Microsoft Teams connection that sends this card.
            */
           connection_id: string;
-          /** @description A channel to post into, as `list_discovered_targets` reports it (`C…`). Give exactly one of channel_id, user_id or user_email. */
+          /** @description A channel to post into, as `list_discovered_targets` reports it. Give exactly one of channel_id, user_id or user_email. */
           channel_id?: string;
-          /** @description A person to direct-message, as `list_discovered_targets` reports it (`U…`/`W…`). Only your own team may be direct-messaged; anybody else is refused. */
+          /** @description A person to direct-message, as `list_discovered_targets` reports it. Only your own team may be direct-messaged; anybody else is refused. */
           user_id?: string;
           /**
            * Format: email
-           * @description Resolve an address to a Slack user on this connection, team members only. Unknown and non-team addresses are refused alike; this is not a people search.
+           * @description Resolve an address to a Slack or Teams user on this connection, team members only. Unknown and non-team addresses are refused alike; this is not a people search.
            */
           user_email?: string;
           /** @description One short line of your own above the card, e.g. "renewal next month". Escaped. */
@@ -24262,7 +24262,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Send one organisation’s card to Slack */
+      /** @description Send one organisation’s card to Slack or Teams */
       200: {
         headers: {
           /** @description Requests allowed per rate-limit window. */
@@ -24287,15 +24287,15 @@ export interface operations {
             };
             /** @description Whose card was sent, by id. */
             organisationId: string;
-            /** @description The conversation it went to — a `C…`, or the `D…` of a DM. */
+            /** @description Channel ID or private conversation handle. */
             channelId: string;
             /** @description The person, when it was a direct message. */
             userId?: string;
             /** @description False with a reason rather than an error: every failure here is fixable. */
             sent: boolean;
-            /** @description Slack’s message timestamp, when it went. */
+            /** @description Slack timestamp or Teams message ID. */
             slackTs?: string;
-            /** @description Why it did not go, or an audit warning after Slack accepted it. Check sent before retrying. */
+            /** @description Why it did not go, or an audit warning after the provider accepted it. Check sent before retrying. */
             reason?: string;
           };
         };
@@ -27174,6 +27174,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27226,10 +27228,10 @@ export interface operations {
             lastDeliveredAt?: string | null;
             /** @description Safe reason and recovery advice. */
             failureReason?: string | null;
-            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-            recentFailures: number;
+            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+            recentFailures: number | null;
             /**
-             * @description Most recent attempt status, or null when no attempt exists.
+             * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
              * @enum {string|null}
              */
             lastAttemptStatus: 'success' | 'failed' | null;
@@ -27368,6 +27370,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27420,10 +27424,10 @@ export interface operations {
             lastDeliveredAt?: string | null;
             /** @description Safe reason and recovery advice. */
             failureReason?: string | null;
-            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-            recentFailures: number;
+            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+            recentFailures: number | null;
             /**
-             * @description Most recent attempt status, or null when no attempt exists.
+             * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
              * @enum {string|null}
              */
             lastAttemptStatus: 'success' | 'failed' | null;
@@ -27471,6 +27475,8 @@ export interface operations {
             configured: boolean;
             hosted: boolean;
             destinations: {
+              /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+              deliveryDegraded?: boolean;
               /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
               held?: {
                 /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27523,10 +27529,10 @@ export interface operations {
               lastDeliveredAt?: string | null;
               /** @description Safe reason and recovery advice. */
               failureReason?: string | null;
-              /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-              recentFailures: number;
+              /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+              recentFailures: number | null;
               /**
-               * @description Most recent attempt status, or null when no attempt exists.
+               * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
                * @enum {string|null}
                */
               lastAttemptStatus: 'success' | 'failed' | null;
@@ -27666,6 +27672,8 @@ export interface operations {
           'application/json': {
             /** @description The created destination, with sensitive settings withheld. */
             destination: {
+              /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+              deliveryDegraded?: boolean;
               /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
               held?: {
                 /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27718,10 +27726,10 @@ export interface operations {
               lastDeliveredAt?: string | null;
               /** @description Safe reason and recovery advice. */
               failureReason?: string | null;
-              /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-              recentFailures: number;
+              /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+              recentFailures: number | null;
               /**
-               * @description Most recent attempt status, or null when no attempt exists.
+               * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
                * @enum {string|null}
                */
               lastAttemptStatus: 'success' | 'failed' | null;
@@ -27779,6 +27787,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27831,10 +27841,10 @@ export interface operations {
             lastDeliveredAt?: string | null;
             /** @description Safe reason and recovery advice. */
             failureReason?: string | null;
-            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-            recentFailures: number;
+            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+            recentFailures: number | null;
             /**
-             * @description Most recent attempt status, or null when no attempt exists.
+             * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
              * @enum {string|null}
              */
             lastAttemptStatus: 'success' | 'failed' | null;
@@ -27883,6 +27893,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27935,10 +27947,10 @@ export interface operations {
             lastDeliveredAt?: string | null;
             /** @description Safe reason and recovery advice. */
             failureReason?: string | null;
-            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-            recentFailures: number;
+            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+            recentFailures: number | null;
             /**
-             * @description Most recent attempt status, or null when no attempt exists.
+             * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
              * @enum {string|null}
              */
             lastAttemptStatus: 'success' | 'failed' | null;
@@ -29791,10 +29803,10 @@ export interface operations {
               userId?: string;
               /**
                * Format: uuid
-               * @description The Slack connection that recorded the posting receipt. Older receipts may omit it.
+               * @description The Slack or Teams connection that recorded the posting receipt. Older receipts may omit it.
                */
               postedConnectionId?: string;
-              /** @description Slack’s message timestamp, once it has posted. It is also the handle for editing the message later, when the person it names turns out to be somebody we already knew. */
+              /** @description Slack timestamp or Teams message ID after posting. It is also the handle for editing the message later, when the person it names turns out to be somebody we already knew. */
               slackTs?: string;
               /** @description Why the last attempt did not work. */
               error?: string;

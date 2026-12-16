@@ -5,6 +5,7 @@
     "rootDir": "../../..",
     "types": ["node"],
     "paths": {
+      "@ocmgr/egress": ["../../egress/src/index.ts"],
       "@ocmgr/connector-generic": ["../generic/src/index.ts"],
       "@ocmgr/connector-catalogue": ["../catalogue/src/index.ts"],
       "@ocmgr/connector-csv": ["../csv/src/index.ts"],

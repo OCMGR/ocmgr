@@ -6,6 +6,7 @@ import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { errorCopy } from '../../lib/error-copy.js';
 import { dayMonthYear, percent, sourceName } from '../../lib/language.js';
+import { receiptProvider } from '../../lib/messaging.js';
 import { isAuthError, Refused } from '../../ui/Boundary.js';
 import { MergeWith } from '../../ui/MergeWith.js';
 import { Overlay } from '../../ui/Overlay.js';
@@ -217,7 +218,7 @@ function MemberScreen() {
               <NotifyMember memberId={data.memberId} memberName={name} />
               {isOwner && (
                 <Tooltip
-                  content="Posts this person's card to Slack, or starts a Claude routine about them. No emails, no message text."
+                  content="Posts this person's card to Slack or Teams, or starts a Claude routine about them. No emails, no message text."
                   docsHref={docsUrl('routing/member-card', 'send-a-card')}
                 >
                   <Control onClick={() => setSending(true)}>Send to…</Control>
@@ -611,11 +612,11 @@ function MemberScreen() {
             toast(
               result.sent
                 ? {
-                    message: `${name}’s card is in Slack.`,
+                    message: `${name}’s card is in ${receiptProvider(result.channelId)}.`,
                     ...(result.reason ? { detail: result.reason, tone: 'error' as const } : {}),
                   }
                 : {
-                    message: 'Slack would not take it.',
+                    message: 'The card could not be sent.',
                     detail: result.reason ?? 'No reason given.',
                     tone: 'error',
                   },

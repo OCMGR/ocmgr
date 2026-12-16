@@ -84,3 +84,20 @@ it.each(
 it('still accepts the largest safe offset', () => {
   expect(decodeCursor(encodeCursor(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER);
 });
+
+it('pages the unranked tail with a distinct tag and preserves zero-count ranked cursors', () => {
+  for (const count of [-1, 0, 12]) {
+    const cursor = { sort: 'most_active' as const, count, time: null, id };
+    expect(decodeMemberSortCursor(encodeMemberSortCursor(cursor), 'most_active')).toEqual({
+      keyset: cursor,
+    });
+  }
+  for (const [k, n] of [
+    ['member_most_active', -1],
+    ['member_most_active_unranked', 0],
+    ['member_most_active_unranked', -2],
+  ]) {
+    const cursor = Buffer.from(JSON.stringify({ k, n, t: null, id })).toString('base64url');
+    expect(() => decodeMemberSortCursor(cursor, 'most_active')).toThrow(InvalidCursorError);
+  }
+});

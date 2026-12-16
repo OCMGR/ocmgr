@@ -135,7 +135,7 @@ async function resolveUser(
   if (connection === undefined) {
     throw new CliError(
       'USAGE',
-      '--user-email needs --connection: an address is resolved through one Slack workspace’s member list',
+      '--user-email needs --connection: an address is resolved through one connection’s member list',
     );
   }
   const found = await read(workspaceId, (tx) =>
@@ -144,7 +144,7 @@ async function resolveUser(
   if (found === undefined) {
     throw new CliError(
       'NOT_FOUND',
-      `No ingested Slack account on connection ${connection} matches ${opts.userEmail} and is marked as team.`,
+      `No ingested account on connection ${connection} matches ${opts.userEmail} and is marked as team.`,
       'A rule direct-messages your own staff, so this looks up team members only: somebody with a verified address on a team domain, or the reserved `team` tag (`ocmgr tags add <memberId> team`). If they should be on the team, that is the fix. Otherwise: `ocmgr ingest <connectionId>` reads the member list, and only a token with users:read.email sees addresses at all — `ocmgr connection verify` reports whether this one does.',
     );
   }
@@ -154,7 +154,9 @@ async function resolveUser(
 export function registerRouting(program: Command): void {
   const routing = program
     .command('routing')
-    .description('Send community activity into Slack: rules, and what they delivered');
+    .description(
+      'Send community activity into Slack or Microsoft Teams: rules, and what they delivered',
+    );
 
   const rule = routing.command('rule').description('Routing rules — the config, as data');
 
@@ -235,7 +237,7 @@ export function registerRouting(program: Command): void {
   rule
     .command('create <name>')
     .description(
-      'Route matching activity — or a segment’s arrivals and departures — into a Slack channel, or to one person’s DMs',
+      'Route matching activity — or a segment’s arrivals and departures — into a Slack or Microsoft Teams channel, or to one person’s DMs',
     )
     .option(
       '--source <kind>',
@@ -246,16 +248,16 @@ export function registerRouting(program: Command): void {
       'Watch a segment instead of a source: post the member card when somebody enters or leaves it (event types segment.entered,segment.left by default)',
     )
     .option('--member <id>', 'Only this member, across sources unless --source narrows it')
-    .requiredOption('--connection <id>', 'The Slack connection that will post')
-    .option('--channel <id>', 'The channel to post in (Slack’s C… id)')
+    .requiredOption('--connection <id>', 'The Slack or Teams connection that will post')
+    .option('--channel <id>', 'The channel to post in (use connection discover)')
     .option('--channel-name <name>', 'The channel’s name, for the screen')
-    .option('--user <id>', 'Direct-message this person instead (Slack’s U… id)')
+    .option('--user <id>', 'Direct-message this person instead (Slack U… or Entra object ID)')
     .option('--user-email <email>', 'The same, resolved through this connection’s member list')
     .option('--user-name <name>', 'That person’s handle, for the screen')
     .option('--event-types <list>', 'Comma-separated; omit for every type the source reports')
     .option('--filter <json>', 'Narrowing clauses, e.g. \'{"repo_names":["acme/widgets"]}\'')
     .option('--template <text>', 'Replace the message’s headline')
-    .option('--disabled', 'Save it switched off (skips the Slack scope check)')
+    .option('--disabled', 'Save it switched off (skips the posting permission check)')
     .action(
       withOutput(
         async (out, opts: RuleOptions & { segment?: string; member?: string }, name: string) => {
@@ -354,7 +356,7 @@ export function registerRouting(program: Command): void {
     .option('--connection <id>', 'Post through a different connection')
     .option('--channel <id>', 'Post in a different channel')
     .option('--channel-name <name>', 'The new channel’s name, for the screen')
-    .option('--user <id>', 'Direct-message this person instead (Slack’s U… id)')
+    .option('--user <id>', 'Direct-message this person instead (Slack U… or Entra object ID)')
     .option('--user-email <email>', 'The same, resolved through the connection’s member list')
     .option('--user-name <name>', 'That person’s handle, for the screen')
     .option('--template <text>', 'Replace the headline override')
@@ -446,9 +448,12 @@ export function registerRouting(program: Command): void {
       'Optional retry key or workflow discriminator with --event-id (1–200 characters; 30 days)',
     )
     .description('Post one message to a rule’s destination, to see what routing will look like')
-    .option('--user <id>', 'Send the sample card to this person instead (Slack’s U… id)')
+    .option(
+      '--user <id>',
+      'Send the sample card to this person instead (Slack U… or Entra object ID)',
+    )
     .option('--user-email <email>', 'The same, resolved through the connection’s member list')
-    .option('--connection <id>', 'With --user: the Slack connection that posts it')
+    .option('--connection <id>', 'With --user: the Slack or Teams connection that posts it')
     .action(
       withOutput(
         async (
@@ -480,7 +485,7 @@ export function registerRouting(program: Command): void {
                     if (opts.connection === undefined) {
                       throw new CliError(
                         'USAGE',
-                        '--user needs --connection: the Slack connection that posts it',
+                        '--user needs --connection: the Slack or Teams connection that posts it',
                       );
                     }
                     return {

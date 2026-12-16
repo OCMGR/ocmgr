@@ -148,6 +148,7 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/engine/src/idempotency.ts',
       'packages/engine/src/inbound.ts',
       'packages/engine/src/link-redirect.ts',
+      'packages/engine/src/members-list.ts',
       'packages/engine/src/profile-derived.ts',
       'packages/engine/src/sinks/analytics-retarget.ts',
       'packages/engine/src/sinks/bigquery-jobs.ts',
@@ -239,6 +240,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       // One Slack export page commits at a time per connection.
       'SLACK_EXPORT_PAGE_LOCK_CLASS',
       'RECIPIENT_CLICK_LOCK_CLASS',
+      // Hourly member rank refreshes serialize per workspace in their own namespace.
+      '20261216',
       // Derived organisation writers serialize independently of shared ingest/matching.
       '20261204',
       // The analytics owner retarget tries the owner's delivery lock without waiting.

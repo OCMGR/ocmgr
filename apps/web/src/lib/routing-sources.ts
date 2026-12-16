@@ -36,7 +36,7 @@ function labelFor(kind: string, names: readonly string[]): string {
 export function connectedSources(connections: readonly Connection[]): SourceOption[] {
   const byKind = new Map<string, { names: string[]; accounts: number }>();
   for (const c of connections) {
-    if (c.internal || c.direction === 'sink') continue;
+    if (c.internal || c.direction === 'sink' || (c.connector ?? c.kind) === 'teams') continue;
     const kind = connectionActivitySource(c.kind);
     if (!ROUTABLE_SOURCES.includes(kind)) continue;
     const entry = byKind.get(kind) ?? { names: [], accounts: 0 };

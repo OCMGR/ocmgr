@@ -21,6 +21,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ocmgr/egress": "workspace:*",
     "@ocmgr/engine": "workspace:*",
     "zod": "4.6.6",
     "@ocmgr/connector-generic": "workspace:*",

@@ -1,8 +1,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { assertPublicDestination, egressFetch, readJsonBounded } from '@ocmgr/egress';
 
-// ChatGPT's deployed profile uses the design-sketch codes, not SEP-3415's
-// provisional -32023..-32027 assignments. Keep this boundary explicit.
+// Keep the deployed ChatGPT codes internally. The hosted MCP adapter maps
+// them to SEP-3415's assignments for extension clients.
 export class McpEventError extends Error {
   /**
    * For the operator's log only, never the client: the class and HTTP status of

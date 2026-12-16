@@ -40,7 +40,7 @@ describe('employer-count bootstrap failures', () => {
         run({ execute: async () => ({ rows: ids.map((id) => ({ id })) }) }),
       ),
       tenant: vi.fn(async (id: string, run: (tx: TenantTx) => Promise<unknown>) =>
-        run({ workspaceId: id } as TenantTx),
+        run({ workspaceId: id, execute: vi.fn(async () => ({ rows: [] })) } as unknown as TenantTx),
       ),
     } as unknown as TenantDb;
     const log = vi.fn();
@@ -52,6 +52,7 @@ describe('employer-count bootstrap failures', () => {
   beforeEach(() => {
     vi.spyOn(analytics, 'refreshAnalytics').mockResolvedValue(undefined);
     vi.spyOn(memberSizes, 'refreshMemberViewSizes').mockResolvedValue(undefined);
+    vi.spyOn(memberSizes, 'refreshMemberActivityRanks').mockResolvedValue(undefined);
     vi.spyOn(defaultReports, 'upgradeDefaultReports').mockResolvedValue(0);
     vi.spyOn(employerCounts, 'prepareEmployerCounts').mockResolvedValue(undefined);
     vi.spyOn(keyVersion, 'keysNeedRebuild').mockResolvedValue(false);
@@ -92,10 +93,26 @@ describe('employer-count bootstrap failures', () => {
     expect(
       vi.mocked(memberSizes.refreshMemberViewSizes).mock.calls.map(([tx]) => tx.workspaceId),
     ).toEqual(ids);
+    expect(
+      vi.mocked(memberSizes.refreshMemberActivityRanks).mock.calls.map(([tx]) => tx.workspaceId),
+    ).toEqual(ids);
     expect(analytics.refreshAnalytics).toHaveBeenCalledWith(
       expect.objectContaining({ workspaceId: ids[0] }),
       { memberViews: false },
     );
+  });
+
+  it('continues other tenants after a rank refresh fails', async () => {
+    const { db, ctx } = harness();
+    const failure = new Error('member ranks failed');
+    vi.mocked(memberSizes.refreshMemberActivityRanks).mockRejectedValueOnce(failure);
+    await expect(analyticsRefreshJob(db).run({}, ctx)).rejects.toBe(failure);
+    expect(
+      vi.mocked(memberSizes.refreshMemberActivityRanks).mock.calls.map(([tx]) => tx.workspaceId),
+    ).toEqual(ids);
+    expect(
+      vi.mocked(memberSizes.refreshMemberViewSizes).mock.calls.map(([tx]) => tx.workspaceId),
+    ).toEqual(ids.slice(1));
   });
 
   it('checks and enqueues later workspaces at startup after a bootstrap fails', async () => {

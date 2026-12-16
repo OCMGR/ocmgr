@@ -575,12 +575,18 @@ export function registerMembers(program: Command): void {
       'Optional retry key or workflow discriminator with --event-id (1–200 characters; 30 days)',
     )
     .description(
-      'Post this person’s card into a Slack channel, or direct-message it to a colleague — now, with no rule involved',
+      'Post this person’s card into a Slack or Microsoft Teams channel, or direct-message it to a colleague — now, with no rule involved',
     )
-    .requiredOption('--connection <id>', 'The Slack connection that posts it')
-    .option('--channel <id>', 'A channel, as `connection discover` reports it (C…)')
-    .option('--user <id>', 'A colleague to direct-message instead (U…). Your own team only')
-    .option('--user-email <address>', 'Resolve a colleague on this Slack connection. Team only')
+    .requiredOption('--connection <id>', 'The Slack or Teams connection that posts it')
+    .option('--channel <id>', 'A channel, as `connection discover` reports it')
+    .option(
+      '--user <id>',
+      'A colleague to direct-message instead (Slack U… or Entra object ID). Your own team only',
+    )
+    .option(
+      '--user-email <address>',
+      'Resolve a colleague on this Slack or Teams connection. Team only',
+    )
     .option('--activity <id>', 'Lead with this activity, which must belong to the member')
     .option('--note <text>', 'One short line of your own above the “sent by” footer')
     .action(

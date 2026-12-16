@@ -571,7 +571,7 @@ export async function deliver(
         !fromCache ||
         claim.userId === null ||
         !(err instanceof MessageDeliveryError) ||
-        err.code !== 'channel_not_found'
+        (err.code !== 'channel_not_found' && err.code !== 'teams_not_found')
       ) {
         throw err;
       }
@@ -628,7 +628,7 @@ export async function deliver(
       };
     }
     if (err instanceof MessageDeliveryError) {
-      if (err.code === 'missing_scope') {
+      if (err.code === 'missing_scope' || err.code === 'teams_reconnect') {
         // post() can also join a channel. Losing that permission says nothing
         // about posting to channels the bot already belongs to.
         const required =
@@ -639,13 +639,15 @@ export async function deliver(
               ? 'im:write'
               : undefined);
         const lost =
-          required === 'chat:write'
+          err.code === 'teams_reconnect'
             ? 'chatWrite'
-            : required === 'im:write'
-              ? 'imWrite'
-              : err.method === undefined && required === undefined
-                ? scopeBeingUsed
-                : undefined;
+            : required === 'chat:write'
+              ? 'chatWrite'
+              : required === 'im:write'
+                ? 'imWrite'
+                : err.method === undefined && required === undefined
+                  ? scopeBeingUsed
+                  : undefined;
         if (lost) {
           const reason = lost === 'chatWrite' ? ROUTING_RECONNECT_ERROR : safeFailureReason(err);
           if (

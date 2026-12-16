@@ -41,6 +41,7 @@ import { registerSensitiveFields } from './logging.js';
 import { McpEventError } from './mcp-callback.js';
 import { MCP_TOPICS } from './mcp-catalogue.js';
 import { publishStamped, skipFilter, withoutSkipFence } from './publish-stamp.js';
+import { destinationRead } from './read-budget.js';
 
 export type { DestinationView } from './destinations.js';
 
@@ -135,7 +136,11 @@ export interface EventsClient {
   attemptMetrics(workspaceId: string, windowDays: number, now: Date): Promise<MetricsResponse>;
   /** Newest successful delivery across all history; cached and bounded independently. */
   lastDeliveredAt(workspaceId: string, destinationId: string): Promise<string | null>;
-  destination(workspaceId: string, id: string): Promise<DestinationView>;
+  destination(
+    workspaceId: string,
+    id: string,
+    options?: { stateOnly?: boolean },
+  ): Promise<DestinationView>;
   createDestination(
     workspaceId: string,
     input: z.infer<typeof DestinationCreateInput>,
@@ -187,7 +192,7 @@ export interface EventsClient {
   rotateWebhookSecret(workspaceId: string, id: string): Promise<{ signingSecret: string }>;
   /** A signed, short-lived URL into Outpost's portal for this tenant. */
   portalUrl(workspaceId: string, theme?: 'light' | 'dark'): Promise<string>;
-  health(): Promise<{ ok: boolean; detail?: string }>;
+  health(signal?: AbortSignal): Promise<{ ok: boolean; detail?: string }>;
   /**
    * The workspace's enabled destinations of a transport the delivery egress
    * boundary does not cover, disabled first when `disable` is set.
@@ -199,6 +204,14 @@ export interface EventsClient {
     workspaceId: string,
     options: { disable: boolean },
   ): Promise<{ tenant: boolean; uncovered: { id: string; type: string }[] }>;
+}
+
+/** Keep held-state preflight reads free of optional delivery-health requests. */
+export function destinationStateClient(client: EventsClient): EventsClient {
+  return {
+    ...client,
+    destination: (workspaceId, id) => client.destination(workspaceId, id, { stateOnly: true }),
+  };
 }
 
 export interface OutpostConfig {
@@ -379,6 +392,26 @@ function assertBoundaryKind(type: string): void {
   )
     throw new DestinationEgressError('type');
 }
+
+// The pinned SDK serializes config.custom_headers only. Never advertise or
+// accept a credential field it would silently discard.
+function supportedCredentials(schema: DestinationTypeView) {
+  return schema.credentialFields.filter(
+    (f) => schema.type !== 'webhook' || f.key !== 'custom_headers',
+  );
+}
+
+function webhookHeaders(raw: string) {
+  try {
+    return z.record(z.string(), z.string()).parse(JSON.parse(raw));
+  } catch {
+    throw new DestinationConfigError(
+      'Invalid webhook header map.',
+      'Supply custom_headers as a JSON object of header names and string values.',
+    );
+  }
+}
+
 function attemptView(a: Attempt): AttemptView {
   return {
     id: a.id ?? '',
@@ -627,10 +660,12 @@ function createOutpostClientImpl(
     boundaryChecked.set(key, Date.now());
   };
 
-  const destinationTypes = async (): Promise<DestinationTypeView[]> =>
+  const destinationTypes = async (signal?: AbortSignal): Promise<DestinationTypeView[]> =>
     safe(async () => {
       const restricted = !queueDestinationsAllowed();
-      const schemas = await sdk.schemas.listDestinationTypes();
+      const schemas = await sdk.schemas.listDestinationTypes(
+        signal ? { signal, retries: { strategy: 'none' } } : undefined,
+      );
       registerSensitiveFields(
         schemas.flatMap((s) =>
           [...(s.configFields ?? []).filter((f) => f.sensitive), ...(s.credentialFields ?? [])].map(
@@ -689,17 +724,22 @@ function createOutpostClientImpl(
         `"${type}" is not a destination type this delivery service offers.`,
         fieldsHint,
       );
+    // The webhook provider introduced header merging and secret headers
+    // together in v1.11. Earlier releases replace the supplied map.
+    const mergesHeaders =
+      type === 'webhook' && schema.credentialFields.some((f) => f.key === 'custom_headers');
+    const credentialFields = supportedCredentials(schema);
     for (const [values, fields, what] of [
       [config, schema.configFields, 'config'],
-      [credentials, schema.credentialFields, 'credentials'],
+      [credentials, credentialFields, 'credentials'],
     ] as const) {
-      // Upstream's form metadata intentionally omits webhook credentials,
+      // Upstream's form metadata omits the webhook signing secret,
       // but its admin update API supports a supplied signing secret. Permit
       // that one write-only field on update; rotation controls stay internal.
       const unknown = Object.keys(values ?? {}).filter(
         (k) =>
           !fields.some((f) => f.key === k) &&
-          !(partial && type === 'webhook' && fields === schema.credentialFields && k === 'secret'),
+          !(partial && type === 'webhook' && fields === credentialFields && k === 'secret'),
       );
       if (unknown.length > 0)
         throw new DestinationConfigError(
@@ -767,6 +807,7 @@ function createOutpostClientImpl(
           throw new DestinationEgressError('address');
         });
     }
+    return { mergesHeaders };
   };
   const attempts = async (
     workspaceId: string,
@@ -814,8 +855,29 @@ function createOutpostClientImpl(
       };
     });
   };
-  const view = async (workspaceId: string, d: Destination): Promise<DestinationView> => {
-    const type = (await destinationTypes()).find((s) => s.type === d.type);
+  const view = async (
+    workspaceId: string,
+    d: Destination,
+    stateOnly = false,
+  ): Promise<DestinationView> => {
+    // State changes need no schema or history reads. A failed optional read is
+    // unknown, not zero failures. Fetch schema/history together within one budget.
+    const [types, recent] = stateOnly
+      ? [null, null]
+      : await Promise.all([
+          destinationRead((signal) => destinationTypes(signal)).catch(() => null),
+          destinationRead((signal) =>
+            attempts(
+              workspaceId,
+              { destinationId: d.id },
+              {
+                signal,
+                retries: { strategy: 'none' },
+              },
+            ),
+          ).catch(() => null),
+        ]);
+    const type = types?.find((s) => s.type === d.type);
     // Convert SDK camelCase keys back to the schema vocabulary. Only explicitly
     // non-sensitive config survives; credentials and provider summaries never do.
     const config: Record<string, string> = {};
@@ -832,11 +894,8 @@ function createOutpostClientImpl(
       u.hash = '';
       config.url = u.toString();
     }
-    // Both list and detail use this history for their health/unused labels.
-    // Keep a failed read visible instead of inventing an empty history.
-    const recent = await attempts(workspaceId, { destinationId: d.id });
     let failures = 0;
-    for (const a of recent.attempts) {
+    for (const a of recent?.attempts ?? []) {
       if (a.status !== 'failed') break;
       failures++;
     }
@@ -848,8 +907,9 @@ function createOutpostClientImpl(
       createdAt: d.createdAt.toISOString(),
       target: config.url ?? config.queue ?? config.topic ?? null,
       config,
-      recentFailures: failures,
-      lastAttemptStatus: recent.attempts[0]?.status ?? null,
+      recentFailures: recent ? failures : null,
+      lastAttemptStatus: recent?.attempts[0]?.status ?? null,
+      deliveryDegraded: types === null || recent === null,
       archivedAt: d.metadata?.[ARCHIVED_KEY] ?? null,
     });
   };
@@ -1082,7 +1142,12 @@ function createOutpostClientImpl(
       }
       return { destinationIds: published.destinationIds ?? [], duplicate: published.duplicate };
     },
-    destinationTypes,
+    async destinationTypes() {
+      return (await destinationTypes()).map((s) => ({
+        ...s,
+        credentialFields: supportedCredentials(s),
+      }));
+    },
     async attemptMetrics(workspaceId, windowDays, now) {
       workspaceId = tenantId(workspaceId);
       return safe(() =>
@@ -1173,10 +1238,14 @@ function createOutpostClientImpl(
         );
       });
     },
-    async destination(workspaceId, id) {
+    async destination(workspaceId, id, options) {
       workspaceId = tenantId(workspaceId);
       return safe(async () =>
-        view(workspaceId, requireOrdinary(await sdk.destinations.get(workspaceId, id))),
+        view(
+          workspaceId,
+          requireOrdinary(await sdk.destinations.get(workspaceId, id)),
+          options?.stateOnly,
+        ),
       );
     },
     async createDestination(workspaceId, raw) {
@@ -1217,7 +1286,29 @@ function createOutpostClientImpl(
       return safe(async () => {
         const current = requireOrdinary(await sdk.destinations.get(workspaceId, id));
         assertBoundaryKind(current.type);
-        await validateFields(current.type, patch.config, patch.credentials, true);
+        const { mergesHeaders } = await validateFields(
+          current.type,
+          patch.config,
+          patch.credentials,
+          true,
+        );
+        if (
+          mergesHeaders &&
+          current.type === 'webhook' &&
+          current.config.customHeaders &&
+          patch.config?.custom_headers !== undefined
+        ) {
+          // Datum replaces a supplied map. Outpost v1.11 keeps omitted names
+          // unless explicitly cleared, including credentials on an old URL.
+          const saved = webhookHeaders(current.config.customHeaders);
+          // Outpost treats only the empty string as a clear. Whitespace is invalid JSON.
+          const replacement =
+            patch.config.custom_headers === '' ? {} : webhookHeaders(patch.config.custom_headers);
+          patch.config.custom_headers = JSON.stringify({
+            ...Object.fromEntries(Object.keys(saved).map((name) => [name, null])),
+            ...replacement,
+          });
+        }
         const request = DestinationUpdate$inboundSchema.parse({
           type: current.type,
           ...patch,
@@ -1299,6 +1390,7 @@ function createOutpostClientImpl(
           await (enabled
             ? sdk.destinations.enable(workspaceId, id)
             : sdk.destinations.disable(workspaceId, id)),
+          true,
         );
       });
     },
@@ -1363,9 +1455,9 @@ function createOutpostClientImpl(
       if (!redirect.redirectUrl) throw new DestinationError();
       return redirect.redirectUrl;
     },
-    async health(): Promise<{ ok: boolean; detail?: string }> {
+    async health(signal?: AbortSignal): Promise<{ ok: boolean; detail?: string }> {
       try {
-        await sdk.health.check();
+        await sdk.health.check(signal ? { signal, retries: { strategy: 'none' } } : undefined);
         return { ok: true };
       } catch (err) {
         return { ok: false, detail: new DestinationError(statusCode(err)).message };

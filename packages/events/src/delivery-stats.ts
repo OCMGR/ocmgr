@@ -6,6 +6,7 @@ import {
   sortDeliveryReasons,
 } from '@ocmgr/core';
 import type { EventsClient } from './outpost.js';
+import { destinationRead } from './read-budget.js';
 
 const DAY_MS = 86_400_000;
 
@@ -16,7 +17,7 @@ function aggregate(
   windowDays: number,
   now: Date,
 ): Map<string, DeliveryStats> | null {
-  // v1.10.0 limits the raw aggregate to 100,000 rows. Seven rolling days span
+  // v1.11.1 limits the raw aggregate to 100,000 rows. Seven rolling days span
   // up to eight UTC buckets; code cardinality is unbounded, so check truncation
   // even when the usual destination/status/code combinations fit comfortably.
   if (!metrics.data || metrics.metadata?.truncated !== false) return null;
@@ -42,7 +43,7 @@ function aggregate(
       time > lastBucket
     )
       return null;
-    // Outpost v1.10.0 pglogstore/metrics.go timeBucketExpr uses date_trunc
+    // Outpost v1.11.1 pglogstore/metrics.go timeBucketExpr uses date_trunc
     // with AT TIME ZONE 'UTC' for 1d, independently of the range start.
     // The metrics range is [now - windowDays, now), unlike the previous <= now
     // filter. Only attempts exactly at the upper instant differ. Accept UTC
@@ -90,9 +91,14 @@ export async function destinationsWithStats(
   // Both operations run together. Each real client call has its own abort
   // budget and process cache, so a slow success lookup cannot serialize rows.
   const [metrics, latest] = await Promise.all([
-    client.attemptMetrics(workspaceId, windowDays, now).catch(() => null),
+    destinationRead(() => client.attemptMetrics(workspaceId, windowDays, now)).catch(() => null),
     Promise.all(
-      destinations.map((d) => client.lastDeliveredAt(workspaceId, d.id).catch(() => null)),
+      destinations.map((d) =>
+        destinationRead(() => client.lastDeliveredAt(workspaceId, d.id)).then(
+          (value) => ({ value, degraded: false }),
+          () => ({ value: null, degraded: true }),
+        ),
+      ),
     ),
   ]);
   const stats = metrics
@@ -105,7 +111,12 @@ export async function destinationsWithStats(
     : null;
   return destinations.map((destination, index) => {
     const deliveryStats = stats?.get(destination.id) ?? null;
-    if (deliveryStats) deliveryStats.lastDeliveredAt = latest[index] ?? null;
-    return { ...destination, deliveryStats };
+    if (deliveryStats) deliveryStats.lastDeliveredAt = latest[index]?.value ?? null;
+    return {
+      ...destination,
+      deliveryStats,
+      deliveryDegraded:
+        destination.deliveryDegraded === true || stats === null || latest[index]?.degraded === true,
+    };
   });
 }
