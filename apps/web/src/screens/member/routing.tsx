@@ -49,7 +49,7 @@ export function MemberRouting({ memberId }: { memberId: string }) {
               : 'no rule'}
       </span>
       <Tooltip
-        content="Post this person's activity into a Slack channel or your DMs."
+        content="Post this person's activity into a Slack or Teams channel or your DMs."
         docsHref={docsUrl('routing', 'create-a-rule')}
       >
         <Link

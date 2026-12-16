@@ -16,6 +16,7 @@ import {
 import { useSegments } from '../../api/segments.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
+import { isMessagingConnection, provider } from '../../lib/messaging.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { EXPORT_SELECTED_LIMIT, type MemberSelection } from '../../ui/MemberBulk.js';
 import {
@@ -88,14 +89,15 @@ export function MembersBulk({
   const busy = walking || mutation.isPending || cards.isPending || download.isPending;
   const email = session.data?.user?.email;
   const owner = activeWorkspace(session.data)?.role === 'owner';
-  const slack = connections.data?.connections.find(
-    (c) => c.kind === 'slack' && c.connector !== 'slack-export',
-  );
+  const choices = (connections.data?.connections ?? []).filter(isMessagingConnection);
+  const [chosen, setChosen] = useState('');
+  const slack = choices.find((c) => c.id === chosen) ?? choices[0];
+  const service = provider(slack);
   const why =
     !owner || forbidden
-      ? 'Only a workspace owner can send cards, because they post into Slack.'
+      ? 'Only a workspace owner can send cards, because they post into Slack or Teams.'
       : !slack
-        ? 'Connect Slack (the Web API, not an export) to send cards.'
+        ? 'Connect Slack or Teams to send cards.'
         : !email
           ? 'Sign in with an address on your team to send cards.'
           : count > 25
@@ -157,7 +159,7 @@ export function MembersBulk({
           toast({
             message: result.skipped.length
               ? `Sent ${result.sent} of ${ids.length} — ${result.skipped.length} skipped: ${result.reasons.join('; ')}`
-              : `Sent ${result.sent} cards to Slack`,
+              : `Sent ${result.sent} cards to ${service}`,
           });
           if (mounted.current && currentFilter.current === filterKey)
             selection.setPageIfUnchanged(
@@ -234,7 +236,7 @@ export function MembersBulk({
               <SegmentMenu onPick={(s) => apply('segment', s.id, s.name)} />
             )}
             <Tooltip
-              content={why ?? "Sends each selected person's card to your Slack DMs now."}
+              content={why ?? "Sends each selected person's card to your direct messages now."}
               docsHref={
                 !owner || forbidden
                   ? docsUrl('routing/member-card', 'who-you-can-send-to')
@@ -303,7 +305,7 @@ export function MembersBulk({
       )}
       {confirm && (
         <Confirm
-          title={`Send ${confirm.length} member cards to your Slack DMs?`}
+          title={`Send ${confirm.length} member cards to your ${service} DMs?`}
           action="Send cards"
           busy={cards.isPending}
           onClose={() => {
@@ -311,7 +313,20 @@ export function MembersBulk({
           }}
           onConfirm={send}
         >
-          {null}
+          {choices.length > 1 && (
+            <select
+              aria-label="Messaging connection"
+              className="rounded-control border border-rule bg-ground p-2 text-base text-ink"
+              value={slack?.id}
+              onChange={(e) => setChosen(e.target.value)}
+            >
+              {choices.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {provider(c)} · {c.name}
+                </option>
+              ))}
+            </select>
+          )}
         </Confirm>
       )}
     </>

@@ -229,7 +229,7 @@ export function Contributions({ member }: { member: Member }) {
                   {sent.map((d) => (
                     <div key={d.id} className="mt-1">
                       <Tooltip
-                        content="A routing rule posted this to Slack."
+                        content="A routing rule shared this activity."
                         docsHref={docsUrl('routing', 'see-what-it-delivered')}
                       >
                         <a

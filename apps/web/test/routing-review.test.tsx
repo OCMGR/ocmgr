@@ -276,3 +276,138 @@ it.each([
     expect(recorded.find((r) => r.method === 'PATCH')?.body).toMatchObject({ event_types: events }),
   );
 });
+
+it('switches from Slack to Microsoft Teams and posts the discovered Teams channel ID', async () => {
+  const channel = '19:engineering@thread.tacv2';
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [
+          { id: 'conn-2', name: 'Company', kind: 'slack', connector: 'slack' },
+          { id: 'ms-team', name: 'Engineering', kind: 'generic', connector: 'teams' },
+        ],
+      }),
+    ),
+    http.get('/v1/connections/ms-team/discover', () =>
+      HttpResponse.json({
+        targets: [{ kind: 'channel', name: 'feedback', id: channel, selectable: true }],
+        details: {},
+      }),
+    ),
+  );
+  const { user } = mountAt('/settings?section=routing&rule=new');
+  await user.selectOptions(await screen.findByLabelText('Slack or Teams connection'), 'ms-team');
+  const feedback = await screen.findByRole('option', { name: '#feedback' });
+  expect(screen.queryByText(/enter a teams id/i)).toBeNull();
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Channel' }), feedback);
+  await user.click(screen.getByRole('button', { name: 'Create rule' }));
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+    ).toMatchObject({
+      destination_connection_id: 'ms-team',
+      destination_channel_id: channel,
+      destination_channel_name: 'feedback',
+    }),
+  );
+});
+
+const colleague = '01234567-89ab-cdef-0123-456789abcdef';
+function serveTeams() {
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [{ id: 'ms-team', kind: 'generic', connector: 'teams', name: 'Engineering' }],
+      }),
+    ),
+  );
+}
+
+it('creates a segment rule from the named Teams channel dropdown', async () => {
+  serveTeams();
+  const channel = '19:engineering@thread.tacv2';
+  server.use(
+    http.get('/v1/connections/ms-team/discover', () =>
+      HttpResponse.json({
+        targets: [{ kind: 'channel', name: 'feedback', id: channel, selectable: true }],
+        details: {},
+      }),
+    ),
+  );
+  const { user } = mountAt('/segments?open=seg-1');
+  await user.click(await screen.findByRole('button', { name: 'Use this segment' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Post entries to Teams' }));
+  const list = await screen.findByRole('combobox', { name: 'Channel' });
+  const feedback = await within(list).findByRole('option', { name: '#feedback' });
+  expect(list).not.toHaveTextContent(channel);
+  await user.selectOptions(list, feedback);
+  await user.click(screen.getByRole('button', { name: 'Create rule' }));
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+    ).toMatchObject({
+      event_types: ['segment.entered'],
+      filter: { segment: 'seg-1' },
+      destination_connection_id: 'ms-team',
+      destination_channel_id: channel,
+      destination_channel_name: 'feedback',
+    }),
+  );
+});
+
+it('selects a Teams colleague by name, saving the display name and underlying ID', async () => {
+  serveTeams();
+  server.use(
+    http.get('/v1/connections/ms-team/discover', () =>
+      HttpResponse.json({
+        targets: [
+          { id: colleague, name: 'Grace Hopper', kind: 'user', selectable: true },
+          { id: 'inactive', name: 'Unavailable', kind: 'user', selectable: false },
+        ],
+        details: {},
+      }),
+    ),
+  );
+  const { user } = mountAt('/settings?section=routing&rule=new');
+  await user.click(await screen.findByRole('button', { name: 'To a colleague' }));
+  const list = screen.getByRole('combobox', { name: 'Person' });
+  const grace = await within(list).findByRole('option', { name: 'Grace Hopper' });
+  expect(list).not.toHaveTextContent(colleague);
+  expect(list).not.toHaveTextContent('Unavailable');
+  expect(list).not.toHaveTextContent('Enter a Teams id');
+  await user.selectOptions(list, grace);
+  await user.click(screen.getByRole('button', { name: 'Create rule' }));
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+    ).toMatchObject({
+      destination_connection_id: 'ms-team',
+      destination_user_id: colleague,
+      destination_user_name: 'Grace Hopper',
+    }),
+  );
+});
+
+it('keeps Teams pickers name-only on errors and empty rosters, with retry and sync guidance', async () => {
+  serveTeams();
+  server.use(
+    http.get('/v1/connections/ms-team/discover', () =>
+      HttpResponse.json({ error: { code: 'CONNECTOR', message: 'Try later' } }, { status: 503 }),
+    ),
+  );
+  const { user } = mountAt('/settings?section=routing&rule=new');
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  expect(screen.getByRole('combobox', { name: 'Channel' })).toBeDisabled();
+  expect(screen.queryByRole('textbox', { name: 'Channel id' })).toBeNull();
+  server.use(
+    http.get('/v1/connections/ms-team/discover', () =>
+      HttpResponse.json({ targets: [], details: {} }),
+    ),
+  );
+  await user.click(retry);
+  await screen.findByText(/No available channels/);
+  await user.click(screen.getByRole('button', { name: 'To a colleague' }));
+  expect(await screen.findByText(/Sync the Teams roster/)).toBeVisible();
+  expect(screen.getByRole('combobox', { name: 'Person' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Create rule' })).toBeDisabled();
+});

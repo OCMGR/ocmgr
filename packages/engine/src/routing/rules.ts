@@ -14,10 +14,10 @@ import { routingSegmentReference } from '../segment-usage.js';
 import {
   assertCanPost,
   assertDmDestinationIsTeam,
-  assertSlackDestination,
   type CheckDestination,
   destinationFrom,
   slackUserIdForEmail,
+  validateRoutingTarget,
 } from './destinations.js';
 import { type RoutingReadiness, routingReadiness } from './readiness.js';
 import { settleHeldForRule } from './reconnect-hold.js';
@@ -56,6 +56,36 @@ export interface ListRoutingRulesResult {
   total: number;
   limit: number;
   nextCursor?: string;
+}
+
+function readinessSummary(
+  connections: RoutingReadiness[],
+): ListRoutingRulesResult['readinessSummary'] {
+  if (connections.some((r) => r.canPost)) return { ready: true };
+  if (!connections.length)
+    return {
+      ready: false,
+      reason: 'No Slack Web API or Microsoft Teams connection is connected.',
+      hint: 'Use describe_connector with kind slack or teams, then create_connection and connect_connection to connect the app.',
+    };
+  const teams = connections.filter((r) => r.auth === 'oauth2').length;
+  if (!teams)
+    return {
+      ready: false,
+      reason: 'No Slack connection can post yet.',
+      hint: 'Use verify_connection for the listed Slack connection; check its chat:write scope.',
+    };
+  if (teams === connections.length)
+    return {
+      ready: false,
+      reason: 'No Microsoft Teams connection can post yet.',
+      hint: 'Use verify_connection to check the Microsoft Teams connection and its ChannelMessage.Send permission.',
+    };
+  return {
+    ready: false,
+    reason: 'No Slack or Microsoft Teams connection can post yet.',
+    hint: 'Use verify_connection to check chat:write for Slack or ChannelMessage.Send for Microsoft Teams.',
+  };
 }
 
 export async function listRoutingRules(
@@ -132,27 +162,12 @@ export async function listRoutingRules(
     });
   }
   const total = count?.n ?? 0;
-  const ready = readiness.some((r) => r.canPost);
   const result: ListRoutingRulesResult = {
     rules: views,
     readiness,
     total,
     limit,
-    readinessSummary: {
-      ready,
-      ...(!ready
-        ? {
-            reason:
-              readiness.length === 0
-                ? 'No Slack Web API connection is connected.'
-                : 'No Slack connection can post yet.',
-            hint:
-              readiness.length === 0
-                ? 'Use describe_connector with kind slack, then create_connection and connect_connection to connect the Slack app.'
-                : 'Use verify_connection for the listed Slack connection; check its chat:write scope.',
-          }
-        : {}),
-    },
+    readinessSummary: readinessSummary(readiness),
   };
   if (offset + rows.length < total && rows.length > 0) {
     result.nextCursor = encodeCursor(offset + rows.length);
@@ -374,7 +389,7 @@ export async function createRoutingRule(
     if (destinationUserId === undefined) {
       throw new RequestRefusedError(
         'USAGE',
-        `No ingested account on this Slack connection matches ${input.destinationUserEmail} and is marked as team. A rule direct-messages your own staff only.`,
+        `No ingested account on this messaging connection matches ${input.destinationUserEmail} and is marked as team. A rule direct-messages your own staff only.`,
       );
     }
   }
@@ -384,7 +399,7 @@ export async function createRoutingRule(
       : {}),
     ...(destinationUserId !== undefined ? { destinationUserId } : {}),
   });
-  await assertSlackDestination(tx, input.destinationConnectionId);
+  await validateRoutingTarget(tx, input.destinationConnectionId, destination);
   // Before the scope check, and *whether or not the rule is enabled*: a rule
   // saved disabled is a rule one toggle away from delivering, and "we let you
   // save it and refused it later" is how a customer discovers this restriction
@@ -494,7 +509,7 @@ export async function updateRoutingRule(
     if (destinationUserId === undefined)
       throw new RequestRefusedError(
         'USAGE',
-        'No one on your team has that address on this Slack connection.',
+        'No one on your team has that address on this messaging connection.',
       );
   }
   const moved =
@@ -508,7 +523,15 @@ export async function updateRoutingRule(
   // Checked when the result is live and either the switch or the destination
   // moved. Renaming an already-live rule asks Slack nothing.
   const destinationMoved = input.destinationConnectionId !== undefined || moved !== undefined;
-  if (destinationMoved) await assertSlackDestination(tx, connectionId);
+  if (destinationMoved)
+    await validateRoutingTarget(
+      tx,
+      connectionId,
+      moved ??
+        (kind === 'user'
+          ? { kind, userId: row.destination_user_id ?? '' }
+          : { kind, channelId: row.destination_channel_id ?? '' }),
+    );
   // Whoever this rule will DM after this edit has to be on the team — including
   // when the *connection* moved and the person stayed, since a `U…` means
   // something different in another Slack workspace.

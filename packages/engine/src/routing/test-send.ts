@@ -1,4 +1,5 @@
 import type { Actor, MessagePoster, SourceKind } from '@ocmgr/core';
+import { TEAMS_USER_ID } from '@ocmgr/core';
 
 import type { TenantTx } from '@ocmgr/db';
 
@@ -351,10 +352,10 @@ export async function sendUserTest(
   options: SendRoutingTestOptions,
 ): Promise<SendRoutingTestResult> {
   const userId = input.userId.trim();
-  if (!SLACK_USER_ID.test(userId)) {
+  if (!SLACK_USER_ID.test(userId) && !TEAMS_USER_ID.test(userId)) {
     throw new RequestRefusedError(
       'USAGE',
-      `"${userId}" is not a Slack user id; it is the U… or W… id \`connection discover\` reports beside a person's name`,
+      `"${userId}" is not a Slack user id or Microsoft Entra object ID. Choose a colleague with \`connection discover\`.`,
     );
   }
   const poster = await options.posterFor(input.connectionId);

@@ -563,7 +563,7 @@ export function requireRoutingAdmin(ctx: ToolContext, tool: string): void {
   if (ctx.adminEnabled) return;
   throw new ToolAccessError(
     'FORBIDDEN',
-    `${tool} needs the admin scope: a routing rule makes ocmgr post into your Slack, which is the one thing here that writes somewhere other people can see. Use a key or session with admin, or \`ocmgr routing rule …\` at a terminal. Nothing was written.`,
+    `${tool} needs the admin scope: a routing rule makes ocmgr post into Slack or Microsoft Teams, which is the one thing here that writes somewhere other people can see. Use a key or session with admin, or \`ocmgr routing rule …\` at a terminal. Nothing was written.`,
   );
 }
 

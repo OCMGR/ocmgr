@@ -26,6 +26,7 @@ import { docsUrl } from '../lib/docs.js';
 import { errorCopy } from '../lib/error-copy.js';
 import { sourceName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
+import { receiptProvider } from '../lib/messaging.js';
 import { shortAgo } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
@@ -249,7 +250,7 @@ function OrganisationPage() {
             </a>
             {owner && (
               <Tooltip
-                content="Posts this organization's card to Slack, or sends it to an agent. Your own staff are left out; no emails, no message text."
+                content="Posts this organization's card to Slack or Teams, or sends it to an agent. Your own staff are left out; no emails, no message text."
                 docsHref={docsUrl('routing/member-card', 'send-an-organizations-card')}
               >
                 <Control disabled={!o} onClick={() => setSending(true)}>
@@ -671,13 +672,13 @@ function OrganisationPage() {
                   toast(
                     result.sent
                       ? {
-                          message: `${o.name ?? o.id}’s card is in Slack.`,
+                          message: `${o.name ?? o.id}’s card is in ${receiptProvider(result.channelId)}.`,
                           ...(result.reason
                             ? { detail: result.reason, tone: 'error' as const }
                             : {}),
                         }
                       : {
-                          message: 'Slack would not take it.',
+                          message: 'The card could not be sent.',
                           detail: result.reason ?? 'No reason given.',
                           tone: 'error',
                         },

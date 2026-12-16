@@ -6,6 +6,7 @@ export type ConnectorIdScope = z.infer<typeof ConnectorIdScope>;
 export const CONNECTOR_ID_SCOPES = {
   github: 'global',
   slack: 'global',
+  teams: 'instance',
   'slack-export': 'global',
   discord: 'global',
   stackoverflow: 'global',
@@ -99,6 +100,7 @@ export function idNamespaceSelectors(namespace: string): string[] {
  * instance identity in their config, and their namespace stays the connection.
  */
 export const CONNECTOR_INSTANCE_KEYS = {
+  teams: ['tenantId', 'teamId'],
   discourse: ['baseUrl'],
   vanilla: ['baseUrl'],
   flarum: ['baseUrl'],

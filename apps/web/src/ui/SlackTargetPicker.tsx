@@ -1,6 +1,7 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import type { DiscoveredTargets } from '../api/client.js';
+import { messagingLabel, provider } from '../lib/messaging.js';
 import { Control, cx } from './primitives.js';
 import { Tooltip } from './Tooltip.js';
 
@@ -8,10 +9,44 @@ import { Tooltip } from './Tooltip.js';
 export const formFieldClass =
   'rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent';
 
+type MessagingChoice = { id: string; name: string; kind?: string; connector?: string | null };
+export function MessagingConnectionSelect({
+  connections,
+  connectionId,
+  disabled,
+  onChange,
+}: {
+  connections: MessagingChoice[];
+  connectionId: string | undefined;
+  disabled: boolean;
+  onChange: (id: string) => void;
+}) {
+  if (connections.length < 2) return null;
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-base text-muted">From</span>
+      <select
+        aria-label={`${messagingLabel(connections)} connection`}
+        disabled={disabled}
+        value={connectionId ?? ''}
+        onChange={(e) => onChange(e.target.value)}
+        className={formFieldClass}
+      >
+        {connections.map((c) => (
+          <option key={c.id} value={c.id}>
+            {provider(c) === 'Teams' ? 'Teams · ' : ''}
+            {c.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export type SlackTargetKind = 'channel' | 'user';
 
 /**
- * Where a Slack card goes: the connection, a channel or a colleague, chosen
+ * Where a routing card goes: the connection, a channel or a colleague, chosen
  * from the connection's own `discover` answer. The "Send X" dialog and the
  * routing rule form both use it, so they look and behave the same.
  *
@@ -36,7 +71,7 @@ export function SlackTargetPicker({
   docsHref,
   search = '',
 }: {
-  connections: { id: string; name: string }[];
+  connections: MessagingChoice[];
   connectionId: string | undefined;
   onConnectionChange: (id: string) => void;
   kind: SlackTargetKind;
@@ -53,38 +88,29 @@ export function SlackTargetPicker({
   /** Narrows the listed options by name, for a separate search box. */
   search?: string;
 }) {
+  const current = connections.find((c) => c.id === connectionId);
+  const service = provider(current);
   const [typed, setTyped] = useState(false);
   const options = (targets.data?.targets ?? []).filter((t) => t.kind === kind && t.selectable);
   const held = value !== '' && !options.some((t) => t.id === value);
+  // Slack supports pasting legacy targets. Teams always uses the named list.
+  const canType = manualFallback && service === 'Slack';
   const manual =
-    manualFallback && (typed || targets.isError || (targets.isSuccess && options.length === 0));
+    canType && (typed || targets.isError || (targets.isSuccess && options.length === 0));
   const label = kind === 'channel' ? 'Channel' : 'Person';
   const fieldId = useId();
 
   return (
     <>
-      {connections.length > 1 && (
-        <label className="flex flex-col gap-1.5">
-          <span className="text-base text-muted">From</span>
-          <select
-            aria-label="Slack connection"
-            disabled={disabled}
-            value={connectionId ?? ''}
-            onChange={(e) => {
-              setTyped(false);
-              onConnectionChange(e.target.value);
-            }}
-            className={formFieldClass}
-          >
-            {connections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-
+      <MessagingConnectionSelect
+        connections={connections}
+        connectionId={connectionId}
+        disabled={disabled}
+        onChange={(id) => {
+          setTyped(false);
+          onConnectionChange(id);
+        }}
+      />
       <div className="flex items-center gap-2">
         {(['channel', 'user'] as const).map((k) => (
           <Control
@@ -121,22 +147,31 @@ export function SlackTargetPicker({
           <select
             id={fieldId}
             aria-label={label}
-            disabled={disabled}
+            disabled={disabled || (service === 'Teams' && !options.length)}
             value={value}
             onChange={(e) => {
-              if (manualFallback && e.target.value === '__manual') setTyped(true);
+              if (canType && e.target.value === '__manual') setTyped(true);
               else onChange(e.target.value);
             }}
             className={formFieldClass}
           >
             <option value="">
               {targets.isPending
-                ? 'Asking Slack…'
+                ? `Asking ${service}…`
                 : options.length === 0
                   ? 'Nothing to send to'
                   : 'Choose…'}
             </option>
-            {held && <option value={value}>{heldLabel ?? value}</option>}
+            {held && (
+              <option value={value}>
+                {heldLabel ??
+                  (service === 'Teams'
+                    ? kind === 'user'
+                      ? 'Saved colleague'
+                      : 'Saved channel'
+                    : value)}
+              </option>
+            )}
             {options
               .filter((t) => t.name.toLowerCase().includes(search.toLowerCase()))
               .map((t) => (
@@ -145,7 +180,7 @@ export function SlackTargetPicker({
                   {t.note !== undefined ? ` · ${t.note}` : ''}
                 </option>
               ))}
-            {manualFallback && <option value="__manual">Enter a Slack id…</option>}
+            {canType && <option value="__manual">Enter a {service} id…</option>}
           </select>
         )}
         {manual && typed && !targets.isError && options.length > 0 && (
@@ -160,10 +195,24 @@ export function SlackTargetPicker({
         )}
       </div>
 
+      {service === 'Teams' && kind === 'channel' && targets.isSuccess && !options.length && (
+        <p className="text-fine text-muted">
+          No available channels. Check the connected account’s access to this team.
+        </p>
+      )}
+      {service === 'Teams' && kind === 'user' && targets.isSuccess && !options.length && (
+        <p className="text-fine text-muted">
+          Sync the Teams roster and mark colleagues as team in Datum to send direct messages.
+        </p>
+      )}
       {targets.isError && (
         <p role="alert" className="text-base text-ink">
-          Could not read that connection’s channels: {targets.error.message}
-          {manual ? ' Enter a Slack id instead.' : ''}{' '}
+          Could not read{' '}
+          {service === 'Teams' && kind === 'user'
+            ? 'the Teams roster'
+            : 'that connection’s channels'}
+          : {targets.error.message}
+          {manual ? ` Enter a ${service} id instead.` : ''}{' '}
           <button type="button" className="text-accent-text" onClick={() => void targets.refetch()}>
             Try again
           </button>

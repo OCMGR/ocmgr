@@ -53,9 +53,13 @@ export function VerifyFacts({ result }: { result: Verification }) {
               {isBooleanFact(key)
                 ? BOOLEAN_FACTS[key].label
                 : key === 'chatWrite'
-                  ? 'chat:write'
+                  ? result.details.provider === 'teams'
+                    ? 'ChannelMessage.Send'
+                    : 'chat:write'
                   : key === 'imWrite'
-                    ? 'im:write'
+                    ? result.details.provider === 'teams'
+                      ? 'Chat.ReadWrite'
+                      : 'im:write'
                     : key === 'chatAccess'
                       ? FACTS.chatAccess
                       : key}
@@ -190,6 +194,12 @@ export function checkRows(
   );
   for (const key of [...known, ...other]) {
     const check = CHECKS[key];
+    const code =
+      kind === 'teams' && key === 'chatWrite'
+        ? 'ChannelMessage.Send'
+        : kind === 'teams' && key === 'imWrite'
+          ? 'Chat.ReadWrite'
+          : check?.code;
     const value =
       key === 'imWrite'
         ? details.imWrite === true && details.chatWrite === true
@@ -198,7 +208,7 @@ export function checkRows(
       key,
       label: check?.label ?? readableKey(key),
       ok: check?.invert ? !value : value,
-      ...(check?.code ? { code: check.code } : {}),
+      ...(code ? { code } : {}),
     });
   }
   if (typeof details.teamId === 'string')

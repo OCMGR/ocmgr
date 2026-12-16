@@ -1,3 +1,4 @@
+import { teamsPermissions } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -12,14 +13,14 @@ export const RoutingReadiness = z.object({
     .object({ chatWrite: z.iso.datetime().optional(), imWrite: z.iso.datetime().optional() })
     .optional(),
   checkedAt: z.iso.datetime().nullable(),
-  auth: z.enum(['manifest', 'token']),
+  auth: z.enum(['manifest', 'token', 'oauth2']),
   ruleCount: z.int(),
 });
 export type RoutingReadiness = z.infer<typeof RoutingReadiness>;
 const detailsSchema = z.object({
   details: z
     .object({
-      auth: z.enum(['manifest', 'token']).optional(),
+      auth: z.enum(['manifest', 'token', 'oauth2']).optional(),
       chatWrite: z.boolean().optional(),
       imWrite: z.boolean().optional(),
       scopes: z.array(z.string()).optional(),
@@ -97,6 +98,7 @@ export async function routingReadiness(tx: TenantTx): Promise<RoutingReadiness[]
       id: schema.connections.id,
       name: schema.connections.name,
       status: schema.connections.status,
+      teams: sql<boolean>`${schema.connections.config}->>'connector' = 'teams'`,
       manifest: sql<boolean>`${schema.connections.config}->>'app_id' is not null`,
       detail: schema.connections.lastVerifyDetail,
       losses: schema.connections.scopeLostAt,
@@ -105,7 +107,7 @@ export async function routingReadiness(tx: TenantTx): Promise<RoutingReadiness[]
     })
     .from(schema.connections)
     .where(
-      sql`${schema.connections.kind} = 'slack' and coalesce(${schema.connections.config}->>'connector', 'slack') = 'slack'`,
+      sql`(${schema.connections.kind} = 'slack' and coalesce(${schema.connections.config}->>'connector', 'slack') = 'slack') or ${schema.connections.config}->>'connector'='teams'`,
     )
     .orderBy(schema.connections.name, schema.connections.id);
   const result: RoutingReadiness[] = [];
@@ -117,10 +119,12 @@ export async function routingReadiness(tx: TenantTx): Promise<RoutingReadiness[]
       name: row.name,
       canPost: !stopped && details.chatWrite === true && !row.losses?.chatWrite,
       canDm: !stopped && details.imWrite === true && !row.losses?.imWrite,
-      canReadMembers: details.scopes?.includes('users:read') ?? false,
+      canReadMembers: row.teams
+        ? teamsPermissions(details.scopes ?? []).canReadMembers
+        : (details.scopes?.includes('users:read') ?? false),
       ...(row.losses && Object.keys(row.losses).length ? { lostAt: row.losses } : {}),
       checkedAt: row.checkedAt?.toISOString() ?? null,
-      auth: details.auth ?? (row.manifest ? 'manifest' : 'token'),
+      auth: row.teams ? 'oauth2' : (details.auth ?? (row.manifest ? 'manifest' : 'token')),
       ruleCount: row.ruleCount,
     });
   }

@@ -350,13 +350,13 @@ export const DeliveryView = z.object({
     .uuid()
     .optional()
     .describe(
-      'The Slack connection that recorded the posting receipt. Older receipts may omit it.',
+      'The Slack or Teams connection that recorded the posting receipt. Older receipts may omit it.',
     ),
   slackTs: z
     .string()
     .optional()
     .describe(
-      'Slack’s message timestamp, once it has posted. It is also the handle for editing the message later, when the person it names turns out to be somebody we already knew.',
+      'Slack timestamp or Teams message ID after posting. It is also the handle for editing the message later, when the person it names turns out to be somebody we already knew.',
     ),
   error: z.string().optional().describe('Why the last attempt did not work.'),
   postedAt: z.iso.datetime().optional().describe('When it was posted.'),

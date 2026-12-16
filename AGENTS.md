@@ -4,9 +4,9 @@ Instructions for coding agents working in this repository. `CLAUDE.md` points he
 
 ## What this project is
 
-OCMGR is an open-source (Apache-2.0) community identity graph: connectors ingest members and activity, a matcher links identities into members with a human review queue, activity routes to Slack, and the graph is exposed over REST, MCP and outbound events. See [the contributor guides](docs/README.md) for development and testing. ADR numbers refer to the maintainers’ decision records.
+OCMGR is an open-source (Apache-2.0) community identity graph: connectors ingest members and activity, a matcher links identities into members with a human review queue, activity routes to Slack or Microsoft Teams, and the graph is exposed over REST, MCP and outbound events. See [the contributor guides](docs/README.md) for development and testing. ADR numbers refer to the maintainers’ decision records.
 
-**Thirty-eight connector kinds exist today**, grouped as `community`, `developer`, `data`, `enrichment` `crm-warehouse` and `analytics` by the registry: `github`, `slack` (the Web API), `slack-export` (a ZIP), `discourse` (an admin API key), `vanilla`, `bevy`, `gainsight-cc`, `gradual`, `bettermode`, `circle`, `flarum`, `verint` (native community APIs), `dev` (a DEV organization), `stackoverflow` (tags), `meetup` (a group), `luma` (a calendar), `discord` (a server), `enrichment` (BYO PDL, Apollo or a catalogue-mapped provider MCP), `piece:hubspot`, `piece:reddit`, `piece:posthog`, `piece:zoom` (webinar or Zoom Events registrations and attendance, with session attendance), `piece:calendly` (bookings), `piece:youtube` (video comments), `piece:typeform` (form responses) (reviewed Activepieces mappings) and `piece:salesforce`, `piece:snowflake`, `piece:postgres`, `piece:s3`, `piece:google-sheets` (the same, write-only: a sink's credentials live on one of these and nothing ingests from them) and `bigquery` (write-only reviewed warehouse adapter, service account JSON) and `amplitude`, `segment`, `mixpanel`, `posthog-analytics` (write-only product analytics, vault project keys) and `generic` (JSON push or webhook receive) and `commonroom` (reconciled historical migration) and `csv` (a file or a directory, read through a catalogue mapping), plus `fixture-*` stand-ins for the synthetic community. The Slack Web API connector is the outbound *messaging* path: `chat:write`, `im:write` and `packages/connectors/slack/src/chat.ts`. Sinks also write CRM and warehouse records through reviewed piece actions (ADR 0031), and Outpost delivers outbound events (ADR 0017). The generic webhook/push source has durable intake, log inspection and replay. The Activepieces pieces host executes isolated subprocesses, with pins and samples in `packages/connectors/catalogue/{pieces,sinks}` — a piece named by a mapping in *either* directory is an installable kind, and a reviewed release may carry runtime dependencies (ADR 0028); `ocmgr connection create --kind` is the list that is true. Generic pushes use `POST /v1/sources/{id}/push`; Common Room pushes retain their compatibility surface (ADR 0022).
+**Thirty-nine connector kinds exist today**, grouped as `community`, `developer`, `data`, `enrichment` `crm-warehouse` and `analytics` by the registry: `github`, `slack` (the Web API), `teams` (Microsoft Teams roster and routing through delegated Graph access), `slack-export` (a ZIP), `discourse` (an admin API key), `vanilla`, `bevy`, `gainsight-cc`, `gradual`, `bettermode`, `circle`, `flarum`, `verint` (native community APIs), `dev` (a DEV organization), `stackoverflow` (tags), `meetup` (a group), `luma` (a calendar), `discord` (a server), `enrichment` (BYO PDL, Apollo or a catalogue-mapped provider MCP), `piece:hubspot`, `piece:reddit`, `piece:posthog`, `piece:zoom` (webinar or Zoom Events registrations and attendance, with session attendance), `piece:calendly` (bookings), `piece:youtube` (video comments), `piece:typeform` (form responses) (reviewed Activepieces mappings) and `piece:salesforce`, `piece:snowflake`, `piece:postgres`, `piece:s3`, `piece:google-sheets` (the same, write-only: a sink's credentials live on one of these and nothing ingests from them) and `bigquery` (write-only reviewed warehouse adapter, service account JSON) and `amplitude`, `segment`, `mixpanel`, `posthog-analytics` (write-only product analytics, vault project keys) and `generic` (JSON push or webhook receive) and `commonroom` (reconciled historical migration) and `csv` (a file or a directory, read through a catalogue mapping), plus `fixture-*` stand-ins for the synthetic community. The messaging paths are Microsoft Teams (`packages/connectors/registry/src/teams.ts`) and the Slack Web API connector with `chat:write`, `im:write` and `packages/connectors/slack/src/chat.ts`. Sinks also write CRM and warehouse records through reviewed piece actions (ADR 0031), and Outpost delivers outbound events (ADR 0017). The generic webhook/push source has durable intake, log inspection and replay. The Activepieces pieces host executes isolated subprocesses, with pins and samples in `packages/connectors/catalogue/{pieces,sinks}` — a piece named by a mapping in *either* directory is an installable kind, and a reviewed release may carry runtime dependencies (ADR 0028); `ocmgr connection create --kind` is the list that is true. Generic pushes use `POST /v1/sources/{id}/push`; Common Room pushes retain their compatibility surface (ADR 0022).
 
 **Two things on the read side are derived rather than ingested**, and both are
 easy to mistake for facts a source reported. **Organisations** are worked out
@@ -239,7 +239,7 @@ docker compose -f deploy/docker-compose.yml exec -T app ocmgr doctor --json
   | `ingest.backfill_page`, `piece.backfill` | `ocmgr ingest --enqueue`, REST/MCP, scheduled polls | Each queue has four slots across workers and runs at most one page per connection. A short per-queue lock covers selection and the pg-boss claim. Workers count active pages across processes and give each workspace ceil(4 / competing workspaces), minimum one. `OCMGR_BACKFILL_MAX_SHARE=0` is automatic. Values 1..4 can lower that share. Spare slots are borrowed, so a lone workspace keeps all four. Each worker favours the workspace, then connection, that has used the least time on its own slots. |
   | `ingest.inbound` | durable webhook/push intake and `inbound.sweep` recovery | eight local slots; select the least recently served runnable workspace below ceil(8 / workspaces), minimum one, before native fetch. `OCMGR_INBOUND_MAX_SHARE=0` selects the automatic share, 1..8 lowers it; spare slots are borrowed when no runnable contender needs them, so a lone workspace keeps all eight. Subject groups remain serialized; indexed distinct-subject heads skip busy backlogs. No fairness requeues or priority changes; in-flight work finishes |
   | `route.evaluate` | `ocmgr ingest` | which rules match one activity row |
-  | `route.deliver` | `route.evaluate` | one `chat.postMessage`, paced and leased |
+  | `route.deliver` | `route.evaluate` | one Slack or Teams card, paced and leased |
   | `route.relabel` | every merge path, `match.identity` included | edit the cards already posted about a member |
   | `route.reply_sweep` | cron, every five minutes | page unanswered, unhandled community thread roots past each rule’s reply delay into exactly-once activity deliveries |
   | `route.segment_sweep` | cron, every minute | turn segment entries and departures on the event log into deliveries for segment rules (ADR 0036), and enqueue the cards a reconnect released |
@@ -609,7 +609,7 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
 - **admin** (API keys): `create_api_key`, `list_api_keys`, `revoke_api_key` — creation needs an admin session over REST; hosted MCP always refuses it. Local stdio permits these three with `OCMGR_MCP_WRITE=1` under the operator's database access.
 - **admin** (source credentials and encryption): `configure_presence`, `sync_presence`, `export_presence`, `create_connection`,
   `connect_connection`, `prepare_connection_webhook`, `update_connection`, `rotate_workspace_key`
-- **admin** (they post into somebody's Slack): `create_routing_rule`,
+- **admin** (they post into Slack or Microsoft Teams): `create_routing_rule`,
   `update_routing_rule`, `delete_routing_rule`, `send_routing_test`,
   `send_member_card`, `send_organisation_card`
 - **admin** (it decides where a community's events go):
@@ -869,12 +869,9 @@ rather than `false` when those ten were all bots. The message also ends with the
 `connection update` call that pins the connection to the team the token belongs
 to; it is printed with the ids filled in so it can be run as it stands.
 
-Only the `slack` connector can be a **routing destination**: an export is a ZIP
-path with no token, so a rule pointed at one is refused rather than created and
-left silently broken. `verify` reports `details.chatWrite`, which decides
-whether a rule may be enabled at all, and `details.imWrite` beside it, which
-decides whether one may be pointed at a *person* rather than a channel;
-`https://ocmgr.com/docs/routing/rules` is the page.
+The `slack` and `teams` connectors can be **routing destinations**. Slack
+exports have no token and cannot post. Verification reports posting access in
+`details.chatWrite` and DM access in `details.imWrite`.
 
 Both are worth running together on a workspace with real history: the export
 brings years of activity, the API brings the addresses that link it to GitHub.
@@ -917,11 +914,14 @@ reach itself through `contact.segments`, checked when it is saved and again
 when it is compiled. `https://ocmgr.com/docs/segments/language` is the page, with the field table; a
 repo test keeps that table and `SEGMENT_FIELDS` in step.
 
-## Routing to Slack
+## Routing to Slack and Microsoft Teams
 
-The retention hook, and the path that posts activity cards to a customer's
-colleagues in Slack. `https://ocmgr.com/docs/routing/rules` is the page; five things are
-worth knowing before touching it.
+Both providers share the routing worker, delivery receipts and card builders.
+See the [Teams setup instructions](packages/mcp/resources/connectors.md#microsoft-teams-routing).
+Each Teams connection uses delegated Microsoft Graph access for one team.
+Roster observations use connection-scoped generic identities with unverified
+email. Teams rechecks live membership before sending or editing a DM. The
+existing `slack_ts` column holds the Graph message ID for Teams deliveries.
 
 **A rule direct-messages your team, never the community.** A card in a channel
 is a room the customer's colleagues chose to be in; a DM is a notification on
@@ -942,9 +942,9 @@ the same member card under the same team-only DM rule.
 
 **Rules are data.** `routing_rules` holds `{source, event_types[], filter,
 destination}`, where a destination is a channel *or* a person (`destination_kind`);
-a person needs `im:write` as well as `chat:write` and is refused at the call that
-would create the rule, and the `D…` `conversations.open` returns is written down
-once per (connection, person) in `dm_channels`; `RoutingFilter` is `.strict()`, so a rule saved with `channel_id`
+Slack DMs need `im:write` as well as `chat:write`. Teams uses `Chat.ReadWrite`,
+`User.Read` and `TeamMember.Read.All` for staff chats. Both cache the conversation
+in `dm_channels` once per connection and person. `RoutingFilter` is `.strict()`, so a rule saved with `channel_id`
 (singular — the plausible typo) is refused at the call that made it rather than
 matching nothing for a fortnight. `not_team` defaults to **true**: routing is
 about what the community is doing, and a channel that also relays your own
@@ -953,7 +953,7 @@ colleagues is one people mute within a week.
 **Exactly-once is a unique constraint.** `deliveries` is unique on
 `(rule_id, activity_id)`, so a webhook delivered three times, a backfill
 re-reading a page and two workers racing all converge on one row and one post.
-What is left is a window between `chat.postMessage` returning and the row being
+What is left is a window between the provider accepting a post and the row being
 marked `sent` — a crash there re-posts. That is deliberate and measured:
 marking sent *before* posting turns a crash into a message nobody receives, and
 a duplicate is a smaller harm than a silence.
@@ -964,10 +964,11 @@ with the retired `store_message_text` opt-in set does not change what a card can
 subject is assembled attribute by attribute rather than through `getMember`'s
 `profile` group — no email address ever reaches a channel. Everything
 interpolated goes through `escapeMrkdwn` (`&` first, or `<` becomes `&amp;lt;`),
-so an issue titled `<!channel>` notifies nobody.
+so an issue titled `<!channel>` notifies nobody. The Teams renderer escapes
+the visible text again for HTML.
 
-**A failure retrying cannot fix is not retried.** A lost `chat:write` holds
-cards on the routing side only: ingest keeps running, and restoring the scope
+**A failure retrying cannot fix is not retried.** A lost Slack `chat:write` grant
+or a Teams authentication failure holds queued cards. Source ingest keeps running. Restoring access
 releases cards under 24 hours old (older cards are skipped as `held_too_long`).
 An `im:write` `missing_scope`,
 `channel_not_found`, `not_in_channel` and friends mark the delivery `skipped`

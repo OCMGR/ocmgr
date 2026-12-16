@@ -1,3 +1,4 @@
+import { teamsPermissions } from '@ocmgr/core';
 /**
  * What a stopped connection holds back, and the one function that lets it go.
  *
@@ -98,7 +99,11 @@ export async function connectionActivated(
     .where(eq(schema.connections.id, connectionId))
     .for('update');
   // A paused Slack connection can receive new scopes without releasing its deliveries.
-  if (connection?.kind === 'slack' && options.grantedScopes) {
+  if (
+    connection &&
+    (connection.kind === 'slack' || connection.config.connector === 'teams') &&
+    options.grantedScopes
+  ) {
     const detail = {
       ...(typeof connection.detail === 'object' && connection.detail !== null
         ? connection.detail
@@ -106,8 +111,12 @@ export async function connectionActivated(
       details: {
         ...verifyScopes(connection.detail),
         scopes: options.grantedScopes,
-        chatWrite: options.grantedScopes.includes('chat:write'),
-        imWrite: options.grantedScopes.includes('im:write'),
+        ...(connection.config.connector === 'teams'
+          ? teamsPermissions(options.grantedScopes)
+          : {
+              chatWrite: options.grantedScopes.includes('chat:write'),
+              imWrite: options.grantedScopes.includes('im:write'),
+            }),
       },
     };
     await tx

@@ -7,6 +7,12 @@
       "fallback": "code",
       "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
     },
+    "teams": {
+      "name": "Microsoft Teams",
+      "slug": null,
+      "fallback": "community",
+      "reason": "Use the neutral community icon for Microsoft Teams."
+    },
     "slack": {
       "name": "Slack",
       "slug": "slack",

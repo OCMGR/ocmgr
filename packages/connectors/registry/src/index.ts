@@ -39,7 +39,6 @@ import { meetupConnector } from '@ocmgr/connector-meetup';
 import {
   checkChatWrite,
   createSlackPoster,
-  type SlackPoster,
   slackApiConnector,
   slackExportConnector,
 } from '@ocmgr/connector-slack';
@@ -50,6 +49,7 @@ import {
   type Connector,
   ConnectorIdScope,
   ConnectorSetup,
+  type MessagePoster,
   SCHEDULED_WALKS,
   supportsWebhookSetup,
 } from '@ocmgr/core';
@@ -68,6 +68,7 @@ import { mixpanelConnector, posthogAnalyticsConnector, segmentConnector } from '
 import { bigqueryConnector } from './bigquery.js';
 import { commonRoomConnector } from './commonroom.js';
 import { enrichmentConnector } from './enrichment.js';
+import { checkTeamsDestination, createTeamsPoster, teamsConnector } from './teams.js';
 
 const PIECE_MAPPINGS = allPieceMappings();
 const SINK_PIECES = new Set(
@@ -237,6 +238,15 @@ export const REGISTRATIONS: Record<string, Registration> = {
     category: 'community',
     description: 'Import people and public-channel history from a Slack ZIP.',
     credential: 'ZIP upload',
+    direction: 'source',
+  }),
+
+  teams: register(teamsConnector, {
+    idScope: CONNECTOR_ID_SCOPES.teams,
+    name: 'Microsoft Teams',
+    category: 'community',
+    description: 'Team roster and routing cards to channels or staff chats. No message history.',
+    credential: 'Microsoft Entra OAuth',
     direction: 'source',
   }),
 
@@ -788,6 +798,7 @@ export async function checkRoutingDestination(
   const connector = connectorForConnection(row);
   const name = connector?.name ?? row.kind;
   const joinChannels = row.config.joinChannels === true;
+  if (name === 'teams' && connector) return checkTeamsDestination(stored);
   if (connector === undefined || name !== 'slack') {
     return { connector: name, scopes: [], hasChatWrite: false, hasImWrite: false, joinChannels };
   }
@@ -840,13 +851,18 @@ export function posterFor(
   row: ConnectionRow,
   env: CredentialEnv = process.env,
   stored: Readonly<Record<string, string>> = {},
-): { poster: SlackPoster } | { skip: string } {
+): { poster: MessagePoster } | { skip: string } {
   const connector = connectorForConnection(row);
+  if (connector?.name === 'teams') {
+    if (!checkTeamsDestination(stored).hasChatWrite)
+      return { skip: 'Reconnect Microsoft Teams with ChannelMessage.Send.' };
+    return { poster: createTeamsPoster(row.config, stored) };
+  }
   if (connector === undefined || connector.name !== 'slack') {
     return {
       skip:
         `connection ${row.id} is a ${connector?.name ?? row.kind} connection, ` +
-        'and only a Slack Web API connection can post',
+        'and only a Slack Web API connection or Microsoft Teams can post',
     };
   }
   const token =

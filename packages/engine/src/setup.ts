@@ -443,7 +443,7 @@ export async function verifyConnection(
           lastVerifyAt: new Date(),
           lastVerifyOk: result.ok,
           lastVerifyDetail: result,
-          ...(current.kind === 'slack'
+          ...(current.kind === 'slack' || current.config.connector === 'teams'
             ? {
                 routingScopeGeneration: current.routingScopeGeneration + 1,
                 scopeLostAt: scopeLosses(
@@ -456,7 +456,8 @@ export async function verifyConnection(
             : {}),
         })
         .where(eq(schema.connections.id, id));
-      if (current.kind === 'slack') await releaseHeldRoutes(tx, id, new Date());
+      if (current.kind === 'slack' || current.config.connector === 'teams')
+        await releaseHeldRoutes(tx, id, new Date());
     });
   return result;
 }

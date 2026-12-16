@@ -32,6 +32,7 @@ import { docsUrl } from '../lib/docs.js';
 import { activityHref } from '../lib/href.js';
 import { sourceName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
+import { messageLink, messagingLabel, receiptProvider } from '../lib/messaging.js';
 import { activityRoutingDraft } from '../lib/routing-draft.js';
 import { uniformSource } from '../lib/routing-sources.js';
 import { ago, dayKey } from '../lib/since.js';
@@ -402,6 +403,7 @@ function ActivityList({
   const [presenceExport, setPresenceExport] = useState<string>();
   const [presenceControls, setPresenceControls] = useState<HTMLDivElement | null>(null);
   const staffSize = useStaffCount().data;
+  const messaging = messagingLabel(useConnections().data?.connections ?? []);
   const teamExcluded = staffSize?.total ?? 0;
   const draft = activityRoutingDraft({
     ...search,
@@ -445,7 +447,7 @@ function ActivityList({
             disabled={!isOwner}
             onClick={() => void navigate({ to: '/settings', search: draft.search })}
           >
-            Send these to Slack…
+            Send these to {messaging}…
           </Control>
         </Tooltip>
       )}
@@ -1497,7 +1499,7 @@ function Row({
           <Tooltip
             content={
               owner
-                ? "Send this person's card, with this thread, to a Slack channel or a teammate, or send them and this activity to an agent."
+                ? "Send this person's card, with this thread, to a Slack or Teams channel or a teammate, or send them and this activity to an agent."
                 : 'Sending a card needs an owner.'
             }
             docsHref={docsUrl('routing/member-card')}
@@ -1689,18 +1691,15 @@ function RouteActivity({
       return result;
     },
     onSuccess: (result) => {
+      const link = result && messageLink(result, picker.targets.data?.details);
       toast({
         message: `Sent to ${label}`,
-        ...(result?.slackTs
+        ...(result && link
           ? {
               action: {
-                label: 'View in Slack',
+                label: `View in ${receiptProvider(result.channelId)}`,
                 run: () => {
-                  window.open(
-                    `https://slack.com/archives/${encodeURIComponent(result.channelId)}/p${result.slackTs?.replace('.', '')}`,
-                    '_blank',
-                    'noopener,noreferrer',
-                  );
+                  window.open(link, '_blank', 'noopener,noreferrer');
                 },
               },
             }
@@ -1731,6 +1730,7 @@ function RouteActivity({
       </div>
       {canSendToAgent && (
         <SendTargetTabs
+          service={messagingLabel(picker.postable)}
           target={target}
           disabled={send.isPending || sendToAgent.isPending}
           onChange={setTarget}
@@ -1757,22 +1757,29 @@ function RouteActivity({
             <span
               className="block h-8 w-full animate-pulse rounded bg-wash"
               role="status"
-              aria-label="Loading Slack connections"
+              aria-label="Loading messaging connections"
             />
           ) : connections.isError ? (
             <p role="alert">
-              Could not read Slack connections.{' '}
+              Could not read messaging connections.{' '}
               <Control onClick={() => void connections.refetch()}>Try again</Control>
             </p>
           ) : picker.postable.length === 0 ? (
             <>
-              <p>Connect Slack to send cards.</p>
+              <p>Connect Slack or Teams to send cards.</p>
               <Link
                 to="/sources/connect/$kind"
                 params={{ kind: 'slack' }}
                 className="text-accent-text"
               >
                 Connect Slack
+              </Link>{' '}
+              <Link
+                to="/sources/connect/$kind"
+                params={{ kind: 'teams' }}
+                className="text-accent-text"
+              >
+                Connect Microsoft Teams
               </Link>
             </>
           ) : (
@@ -1843,7 +1850,7 @@ function RouteActivity({
             >
               {send.isPending
                 ? 'Sending…'
-                : `Send${events.length > 1 ? ` ${events.length} cards` : ''} to ${label || 'Slack'}`}
+                : `Send${events.length > 1 ? ` ${events.length} cards` : ''} to ${label || messagingLabel(picker.postable)}`}
             </Control>
           </div>
         </>
