@@ -27174,6 +27174,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27226,10 +27228,10 @@ export interface operations {
             lastDeliveredAt?: string | null;
             /** @description Safe reason and recovery advice. */
             failureReason?: string | null;
-            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-            recentFailures: number;
+            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+            recentFailures: number | null;
             /**
-             * @description Most recent attempt status, or null when no attempt exists.
+             * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
              * @enum {string|null}
              */
             lastAttemptStatus: 'success' | 'failed' | null;
@@ -27368,6 +27370,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27420,10 +27424,10 @@ export interface operations {
             lastDeliveredAt?: string | null;
             /** @description Safe reason and recovery advice. */
             failureReason?: string | null;
-            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-            recentFailures: number;
+            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+            recentFailures: number | null;
             /**
-             * @description Most recent attempt status, or null when no attempt exists.
+             * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
              * @enum {string|null}
              */
             lastAttemptStatus: 'success' | 'failed' | null;
@@ -27471,6 +27475,8 @@ export interface operations {
             configured: boolean;
             hosted: boolean;
             destinations: {
+              /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+              deliveryDegraded?: boolean;
               /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
               held?: {
                 /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27523,10 +27529,10 @@ export interface operations {
               lastDeliveredAt?: string | null;
               /** @description Safe reason and recovery advice. */
               failureReason?: string | null;
-              /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-              recentFailures: number;
+              /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+              recentFailures: number | null;
               /**
-               * @description Most recent attempt status, or null when no attempt exists.
+               * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
                * @enum {string|null}
                */
               lastAttemptStatus: 'success' | 'failed' | null;
@@ -27666,6 +27672,8 @@ export interface operations {
           'application/json': {
             /** @description The created destination, with sensitive settings withheld. */
             destination: {
+              /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+              deliveryDegraded?: boolean;
               /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
               held?: {
                 /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27718,10 +27726,10 @@ export interface operations {
               lastDeliveredAt?: string | null;
               /** @description Safe reason and recovery advice. */
               failureReason?: string | null;
-              /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-              recentFailures: number;
+              /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+              recentFailures: number | null;
               /**
-               * @description Most recent attempt status, or null when no attempt exists.
+               * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
                * @enum {string|null}
                */
               lastAttemptStatus: 'success' | 'failed' | null;
@@ -27779,6 +27787,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27831,10 +27841,10 @@ export interface operations {
             lastDeliveredAt?: string | null;
             /** @description Safe reason and recovery advice. */
             failureReason?: string | null;
-            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-            recentFailures: number;
+            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+            recentFailures: number | null;
             /**
-             * @description Most recent attempt status, or null when no attempt exists.
+             * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
              * @enum {string|null}
              */
             lastAttemptStatus: 'success' | 'failed' | null;
@@ -27883,6 +27893,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27935,10 +27947,10 @@ export interface operations {
             lastDeliveredAt?: string | null;
             /** @description Safe reason and recovery advice. */
             failureReason?: string | null;
-            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts. */
-            recentFailures: number;
+            /** @description Consecutive failed attempts in the most recent page of up to twenty attempts; null when history is unavailable or omitted for a state change. */
+            recentFailures: number | null;
             /**
-             * @description Most recent attempt status, or null when no attempt exists.
+             * @description Most recent attempt status, or null when no attempt exists or history is unavailable or omitted.
              * @enum {string|null}
              */
             lastAttemptStatus: 'success' | 'failed' | null;

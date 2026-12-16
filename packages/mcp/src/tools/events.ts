@@ -13,6 +13,7 @@ import {
   DestinationPatch,
   DestinationTypeView,
   DestinationViewSchema,
+  destinationStateClient,
   destinationsWithStats,
   destinationWithHeld,
   EnableDestinationInput,
@@ -399,7 +400,7 @@ export const enable_destination = defineTool({
     if (!client) throw new OutpostNotConfiguredError();
     return setDestinationHeld(
       ctx.run,
-      client,
+      destinationStateClient(client),
       ctx.workspaceId,
       input.id,
       true,
@@ -426,7 +427,14 @@ export const disable_destination = defineTool({
     if (isRoutine(input.id)) return ctx.run((tx) => enableRoutine(tx, input.id, false, ctx.actor));
     const client = ctx.eventsClient?.() ?? null;
     if (!client) throw new OutpostNotConfiguredError();
-    return setDestinationHeld(ctx.run, client, ctx.workspaceId, input.id, false, ctx.actor);
+    return setDestinationHeld(
+      ctx.run,
+      destinationStateClient(client),
+      ctx.workspaceId,
+      input.id,
+      false,
+      ctx.actor,
+    );
   },
 });
 

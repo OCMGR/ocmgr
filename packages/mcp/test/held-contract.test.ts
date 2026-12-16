@@ -4,7 +4,12 @@ import { z } from 'zod';
 import { EnableDestinationInput, HeldSummary } from '../../events/src/destinations.js';
 import { deliveryAttempts } from '../src/delivery-attempts.js';
 import { TOOL_PRIVACY } from '../src/tool-privacy.js';
-import { enable_destination, get_destination, list_destinations } from '../src/tools/events.js';
+import {
+  disable_destination,
+  enable_destination,
+  get_destination,
+  list_destinations,
+} from '../src/tools/events.js';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 describe('held enable contract across surfaces', () => {
@@ -41,6 +46,20 @@ describe('held enable contract across surfaces', () => {
     expect(
       HeldSummary.parse({ count: 7, oldestAt: new Date().toISOString(), keepHours: 72 }),
     ).toHaveProperty('count', 7);
+  });
+  it('shares degraded metadata and nullable history across REST, CLI and MCP views', () => {
+    for (const tool of [
+      get_destination,
+      enable_destination,
+      disable_destination,
+      list_destinations,
+    ]) {
+      const json = JSON.stringify(z.toJSONSchema(tool.output));
+      expect(json).toContain('deliveryDegraded');
+      expect(json).toContain('history is unavailable');
+      expect(tool.cli).toMatch(/^ocmgr events /);
+      expect(tool.route).toContain('/v1/destinations');
+    }
   });
   it('merges held history with remote and routine pages without dropping rows', async () => {
     const now = Date.now();
