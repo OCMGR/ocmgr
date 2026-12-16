@@ -33,6 +33,7 @@
     "@ocmgr/enrichment-mcp",
     "@ocmgr/enrichment-pdl",
     "@ocmgr/fixtures",
+    "@ocmgr/jobs (unit)",
     "@ocmgr/judgment",
     "@ocmgr/mcp (unit)",
     "@ocmgr/pieces-host",
@@ -48,7 +49,7 @@
     "@ocmgr/cli",
     "@ocmgr/mcp (integration)",
     "@ocmgr/auth",
-    "@ocmgr/jobs",
+    "@ocmgr/jobs (integration)",
     "@ocmgr/connector-csv",
     "@ocmgr/vault",
     "@ocmgr/events"

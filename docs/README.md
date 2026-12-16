@@ -27,6 +27,7 @@ run `pnpm ci:local` on the committed changes.
 - [Test the CLI and regenerate its command tree](cli-testing.md)
 - [Run the MCP smoke tests](mcp-smoke.md)
 - [Check which write paths announce events](event-write-paths.md)
+- [Test and benchmark post-commit job notifications](job-notifications.md)
 - [Test the Zapier integration](zapier.md)
 - [Complete the outbound publications migration](deviations/outbound-publications.md)
 

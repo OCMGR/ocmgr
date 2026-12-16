@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { currentJobAttempt } from '@ocmgr/db';
 import type { Job, JobWithMetadata, PgBoss } from 'pg-boss';
 import { getConfig } from 'pg-boss/dist/attorney.js';
+import Database from 'pg-boss/dist/db.js';
 import Manager from 'pg-boss/dist/manager.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -9,10 +10,64 @@ import {
   runBackfillAttempt,
   startBackfillHeartbeatMonitor,
 } from '../src/backfill-attempt.js';
+import { installJobNotifier } from '../src/notify.js';
 
 // Exercise the installed lifecycle patch, including code outside the handler.
 // Only SQL is fake; the actual Manager and Worker own timers and settlement.
 describe('pg-boss backfill attempt scope', () => {
+  it.each(['commit', 'stale', 'write-error', 'commit-error', 'aborted'])(
+    'wakes a fenced send on the autocommit pool only after success (%s)',
+    async (outcome) => {
+      const calls: string[] = [];
+      const query = vi.fn(async (text: string) => {
+        calls.push(text);
+        if (text.includes('for update'))
+          return { rows: outcome === 'stale' ? [] : [{ id: 'parent' }], command: 'SELECT' };
+        if (text === 'COMMIT') {
+          if (outcome === 'commit-error') throw new Error(outcome);
+          return { rows: [], command: outcome === 'aborted' ? 'ROLLBACK' : 'COMMIT' };
+        }
+        if (text.includes('INSERT INTO') && outcome === 'write-error') throw new Error(outcome);
+        return { rows: [{ id: 'child', __pgboss_notify: 'q' }], command: 'SELECT' };
+      });
+      const release = vi.fn();
+      const autocommit = vi.fn(async (text: string) => {
+        expect(currentJobAttempt()).toBeUndefined();
+        expect(calls.at(-1)).toBe('COMMIT');
+        expect(release).toHaveBeenCalledWith(false);
+        expect(text).toBe('select pg_notify($1, $2)');
+        return { rows: [] };
+      });
+      const db = new Database({});
+      Object.assign(db, {
+        opened: true,
+        pool: { connect: async () => ({ query, release }), query: autocommit },
+      });
+      const boss = { getDb: () => db } as unknown as PgBoss;
+      const notifier = installJobNotifier(boss, `fenced-${outcome}`, 'pgboss', vi.fn());
+      fenceBackfillQueueWrites(boss);
+      const manager = new Manager(db, getConfig({ onNotify: notifier.request }));
+      manager.queues = {
+        q: { table: 'job_common', policy: 'short', notify: true },
+      } as unknown as Manager['queues'];
+      const row = {
+        id: randomUUID(),
+        retryCount: 2,
+        attemptStartedOn: '2026-12-15 12:00:00.000123+00',
+      } as JobWithMetadata;
+      const result = runBackfillAttempt(
+        'pgboss',
+        'ingest.backfill_page',
+        vi.fn(),
+      )(row, () => manager.send('q', {}));
+      if (outcome === 'commit' || outcome === 'stale') await result;
+      else await expect(result).rejects.toThrow();
+      await notifier.drain();
+      expect(autocommit).toHaveBeenCalledTimes(outcome === 'commit' ? 1 : 0);
+      expect(calls.every((text) => !text.includes('pg_notify'))).toBe(true);
+    },
+  );
+
   it.each(['completed', 'failed', 'deadletter', 'timeout', 'shutdown'] as const)(
     'carries the fetched token through heartbeat and %s',
     async (outcome) => {

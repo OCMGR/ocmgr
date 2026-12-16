@@ -6,9 +6,10 @@
  * stay on native send. No transaction client or tenant pool escapes here.
  */
 import { randomUUID } from 'node:crypto';
-import type { PgBoss, SendOptions } from 'pg-boss';
+import type { Db, PgBoss, SendOptions } from 'pg-boss';
 import type { JobDefinition, QueueConfig } from './define.js';
 import { isInboundQueue, sendInbound } from './inbound-singleton.js';
+import { notifyInserted } from './notify.js';
 import { tracedPayload } from './trace-context.js';
 
 export interface EnqueueRequest {
@@ -67,7 +68,8 @@ function compatible(request: EnqueueRequest): boolean {
   );
 }
 
-export function createManyEnqueuer(boss: PgBoss, schema: string): EnqueueMany {
+export function createManyEnqueuer(boss: PgBoss, schema: string, executor?: Db): EnqueueMany {
+  const db = executor ?? boss.getDb();
   if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error('unexpected pg-boss schema');
   // Target the partitioned parent, so a queue moved out of job_common still
   // reaches its own indexes. A LEFT JOIN makes a missing queue fail the NOT
@@ -88,16 +90,9 @@ export function createManyEnqueuer(boss: PgBoss, schema: string): EnqueueMany {
       ORDER BY j.name COLLATE "C", j.key COLLATE "C", j.id
       ON CONFLICT DO NOTHING
       RETURNING id, name, start_after
-    ), notified AS (
-      SELECT pg_notify(
-        'pgboss_' || left(encode(sha224('${schema}'::bytea), 'hex'), 24), runnable.name
-      )
-      FROM (
-        SELECT DISTINCT i.name FROM inserted i JOIN ${schema}.queue q ON q.name = i.name
-        WHERE q.notify AND i.start_after <= now()
-      ) runnable
     )
-    SELECT id FROM inserted WHERE (SELECT count(*) FROM notified) >= 0
+    SELECT i.id, CASE WHEN q.notify AND i.start_after <= now() THEN i.name END AS wake_queue
+    FROM inserted i JOIN ${schema}.queue q ON q.name = i.name
   `;
   return async (requests) => {
     const ids: (string | null)[] = [];
@@ -113,7 +108,14 @@ export function createManyEnqueuer(boss: PgBoss, schema: string): EnqueueMany {
       }));
       // Never resend on an ambiguous response. The durable inbound receipt
       // remains undispatched and owns recovery, just as for native sends.
-      const result = await boss.getDb().executeSql(statement, [JSON.stringify(rows)]);
+      const result = await db.executeSql(statement, [JSON.stringify(rows)]);
+      notifyInserted(
+        boss,
+        db,
+        result.rows.flatMap((row: { wake_queue?: string }) =>
+          row.wake_queue ? [row.wake_queue] : [],
+        ),
+      );
       const accepted = new Set(result.rows.map((row: { id: string }) => row.id));
       ids.push(...rows.map((row) => (accepted.has(row.id) ? row.id : null)));
       pending = [];
@@ -138,14 +140,14 @@ export function createManyEnqueuer(boss: PgBoss, schema: string): EnqueueMany {
         keys.clear();
         ids.push(
           await (isInboundQueue(request.name)
-            ? sendInbound(
-                boss,
-                schema,
-                request.name,
-                tracedPayload(request.payload),
-                request.options,
-              )
-            : boss.send(request.name, tracedPayload(request.payload), request.options)),
+            ? sendInbound(boss, schema, request.name, tracedPayload(request.payload), {
+                ...request.options,
+                ...(executor ? { db: executor } : {}),
+              })
+            : boss.send(request.name, tracedPayload(request.payload), {
+                ...request.options,
+                ...(executor ? { db: executor } : {}),
+              })),
         );
       }
     }
