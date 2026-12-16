@@ -4,6 +4,7 @@ import { createApiKey, schema } from '@ocmgr/db';
 import {
   type EventsClient,
   McpEventError,
+  mcpEventCatalogue,
   recordEvent,
   redactOutboundEvents,
   verifyMcpCallback,
@@ -129,6 +130,28 @@ describe.skipIf(databaseUrl() === null)('hosted MCP Events', () => {
     const listed = await rpc('events/list', {}, h.readToken, undefined, headers);
     expect(listed.body.result).toMatchObject({ nextCursor: null });
     expect(listed.body.result).not.toHaveProperty('resultType');
+  });
+
+  it('keeps discovery compact without dropping triggers, input constraints or payload fields', async () => {
+    const full = mcpEventCatalogue();
+    const draft = (await rpc('events/list', {}, h.readToken)).body.result;
+    const july = (await modern('events/list')).body.result;
+    expect(july.events).toEqual(draft.events);
+    // A regression budget based on the successful Work Cloud trial, not a documented client limit.
+    expect(Buffer.byteLength(JSON.stringify(july))).toBeLessThan(128 * 1024);
+    expect(july.events).toHaveLength(full.length);
+    for (const [i, event] of full.entries()) {
+      const descriptor = july.events[i] as unknown as (typeof full)[number];
+      expect(descriptor.name).toBe(event.name);
+      expect(descriptor.inputSchema).toEqual(event.inputSchema);
+      expect(descriptor.delivery).toEqual(event.delivery);
+      expect(descriptor.payloadSchema.required).toEqual(event.payloadSchema.required);
+      expect(Object.keys(descriptor.payloadSchema.properties ?? {})).toEqual(
+        Object.keys(event.payloadSchema.properties ?? {}),
+      );
+      expect(JSON.stringify(descriptor.payloadSchema)).not.toContain('"$ref"');
+    }
+    expect(JSON.stringify(full[0]?.payloadSchema)).toContain('"$defs"');
   });
 
   it('validates SEP-3415 results and shares a single webhook lifecycle with ChatGPT', async () => {
