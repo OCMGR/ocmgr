@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { domainToASCII } from 'node:url';
 import { attributionFrom } from '@ocmgr/core';
 import type { MiddlewareHandler } from 'hono';
 import { z } from 'zod';
@@ -26,7 +27,27 @@ export function waitlistAdmission(): MiddlewareHandler<ApiEnv> {
   };
 }
 
-const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
+/**
+ * What people type into a signup form, made into the address they meant. The site
+ * accepts anything shaped like `a@b.c`, so a strict check here silently loses real
+ * signups: a trailing dot (`gmail.com.`) and an internationalised domain
+ * (`bücher.example`) are both deliverable. The domain is read as a host name and
+ * stored in its ASCII form; anything still not an address is refused.
+ */
+export function normaliseWaitlistEmail(value: string): string {
+  const trimmed = value.trim().toLowerCase();
+  const at = trimmed.lastIndexOf('@');
+  if (at < 1) return trimmed;
+  const domain = trimmed.slice(at + 1).replace(/\.+$/, '');
+  const ascii = domainToASCII(domain);
+  return `${trimmed.slice(0, at)}@${ascii === '' ? domain : ascii}`;
+}
+
+const email = z
+  .string()
+  .max(320)
+  .transform(normaliseWaitlistEmail)
+  .pipe(z.string().max(254).pipe(z.email()));
 const attribution = z.record(z.string(), z.unknown()).optional();
 const signup = z.strictObject({ email, attribution });
 // Cached site bundles submit the one-user, one-activity form.
@@ -58,7 +79,11 @@ const previousSignup = z
 
 export function waitlistDelivery(input: unknown, now: Date, secret: string) {
   const parsed = z.union([signup, previousSignup]).safeParse(input);
-  if (!parsed.success) throw badRequest('Enter a valid waitlist signup.');
+  if (!parsed.success)
+    throw badRequest(
+      'Enter a valid waitlist signup.',
+      'Check the email address: it should look like you@yourcommunity.com.',
+    );
   const { email, attribution } = parsed.data;
   const id = `waitlist:${email}`;
   const payload = {
