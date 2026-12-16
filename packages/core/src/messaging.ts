@@ -1,5 +1,5 @@
 /**
- * The contract for posting a message somewhere — a Slack channel.
+ * The contract for posting a message to Slack or Microsoft Teams.
  *
  * It lives beside `Connector` for the same reason `Connector` does: the engine
  * needs to name the thing it is going to call without depending on the package
@@ -31,7 +31,7 @@ export interface MessagePost {
 
 export interface MessagePostResult {
   channelId: string;
-  /** The message's timestamp, which is also its id for a later edit. */
+  /** Slack timestamp or Graph message ID, retained for later edits. */
   ts: string;
 }
 
@@ -92,4 +92,23 @@ export interface MessagePoster {
    * routing a hundred cards to one person opens the conversation once.
    */
   openDirectMessage?(userId: string): Promise<string>;
+}
+
+/** Graph room IDs and private chat handles are deliberately disjoint. */
+export const TEAMS_CHANNEL_ID = /^19:[a-zA-Z0-9_.-]{1,200}@thread\.(?:tacv2|skype)$/;
+export const TEAMS_USER_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+export const TEAMS_DM_PREFIX = 'teams-dm:';
+
+export function teamsPermissions(scopes: readonly string[]) {
+  const granted = new Set(
+    scopes.map((s) => s.replace(/^https:\/\/graph\.microsoft\.com\//i, '').toLowerCase()),
+  );
+  return {
+    chatWrite: granted.has('channelmessage.send'),
+    canReadMembers: granted.has('teammember.read.all'),
+    imWrite:
+      granted.has('chat.readwrite') &&
+      granted.has('user.read') &&
+      granted.has('teammember.read.all'),
+  };
 }

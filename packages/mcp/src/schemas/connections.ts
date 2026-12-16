@@ -91,7 +91,7 @@ export const ConnectionView = ConnectionHealth.extend({
   connector: z
     .string()
     .optional()
-    .describe('Connector kind; slack can post messages, slack-export imports ZIPs.'),
+    .describe('Connector kind; slack and teams can post messages. slack-export imports ZIPs.'),
   name: z.string().describe('The connection’s display name.'),
   status: z.string().describe('`active`, `paused` or `error`.'),
   hasCredentials: z

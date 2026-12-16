@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { useConnections, useDiscoveredTargets } from '../../api/queries.js';
+import { isMessagingConnection } from '../../lib/messaging.js';
 
 export function useSendCard() {
   const connections = useConnections();
-  // Only the Web API connector can post; an export is a ZIP path with no token.
-  const postable = (connections.data?.connections ?? []).filter(
-    (c) => c.kind === 'slack' && c.connector !== 'slack-export',
-  );
+  // Exports never have a live messaging credential.
+  const postable = (connections.data?.connections ?? []).filter(isMessagingConnection);
   const [connectionId, setConnectionId] = useState('');
   const chosen = connectionId === '' ? postable[0]?.id : connectionId;
   const [kind, setKind] = useState<'channel' | 'user'>('channel');

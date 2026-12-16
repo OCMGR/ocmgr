@@ -755,6 +755,9 @@ importers:
       '@ocmgr/core':
         specifier: workspace:*
         version: link:../../core
+      '@ocmgr/egress':
+        specifier: workspace:*
+        version: link:../../egress
       '@ocmgr/engine':
         specifier: workspace:*
         version: link:../../engine

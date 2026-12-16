@@ -4,6 +4,7 @@
     "generic",
     "github",
     "slack-export",
+    "teams",
     "slack",
     "csv",
     "commonroom",
@@ -105,6 +106,21 @@
         "authKind": "secret",
         "description": "Import people and public-channel history from a Slack ZIP.",
         "credential": "ZIP upload",
+        "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "teams",
+        "idScope": "instance",
+        "name": "Microsoft Teams",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "oauth2",
+        "description": "Team roster and routing cards to channels or staff chats. No message history.",
+        "credential": "Microsoft Entra OAuth",
         "scheduledWalk": null
       },
       {

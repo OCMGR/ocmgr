@@ -216,13 +216,14 @@ export async function getDigest(
     });
     await add('newcomers', () => runtime.run((tx) => digestNewcomers(tx, result.period)));
     await add('routing', async () => {
-      const slack = (await sources()).filter(
-        (c) => !c.internal && (c.connector ?? c.kind) === 'slack',
+      const destinations = (await sources()).filter(
+        (c) => !c.internal && ['slack', 'teams'].includes(c.connector ?? c.kind),
       );
-      if (!slack.length) return null;
+      if (!destinations.length) return null;
       // Deterministic repair target: a missing posting scope first, otherwise the first source.
       const connection =
-        slack.find((c) => c.lastVerify?.details?.chatWrite === false) ?? required(slack[0]);
+        destinations.find((c) => c.lastVerify?.details?.chatWrite === false) ??
+        required(destinations[0]);
       const boolean = (value: unknown) => (typeof value === 'boolean' ? value : null);
       const can_post = boolean(connection.lastVerify?.details?.chatWrite);
       const can_dm = boolean(connection.lastVerify?.details?.imWrite);
@@ -466,7 +467,7 @@ export function digestText(digest: Digest): string {
           break;
         case 'routing':
           lines.push(
-            `Routing: ${item.delivered} cards delivered; ${item.skipped} skipped; ${item.enabled_rules} enabled rules; Slack ${item.can_post === null ? 'posting not checked' : item.can_post ? 'can post' : "can't post"}${state}`,
+            `Routing: ${item.delivered} cards delivered; ${item.skipped} skipped; ${item.enabled_rules} enabled rules; destination ${item.can_post === null ? 'posting not checked' : item.can_post ? 'can post' : "can't post"}${state}`,
           );
           break;
         case 'sources':

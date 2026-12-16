@@ -1,3 +1,4 @@
+import { TEAMS_USER_ID } from '@ocmgr/core';
 import { MISSING_IMPORT_FILE } from './run-error.js';
 /**
  * One classifier for everything the engine and its database can throw, so the
@@ -1610,14 +1611,16 @@ export class RoutingDestinationNotTeamError extends Error {
     readonly known: boolean,
   ) {
     super(
-      known
-        ? `Slack user ${userId} is not on your team, and a routing rule only sends direct ` +
+      TEAMS_USER_ID.test(userId)
+        ? 'This Microsoft Teams account is not on your team. Sync the roster and check the member’s team tag or verified team domain.'
+        : known
+          ? `Slack user ${userId} is not on your team, and a routing rule only sends direct ` +
             'messages to your own staff — never to the community. Someone counts as team when ' +
             'they have a verified email on one of this workspace’s team domains ' +
             '(set_workspace_settings with teamDomains), or the reserved `team` tag ' +
             '(tag_member with member_id and tag: team). If you meant to tell the community ' +
             'about something, point the rule at a channel instead.'
-        : `Slack user ${userId} is not anybody this workspace has ingested, so ocmgr ` +
+          : `Slack user ${userId} is not anybody this workspace has ingested, so ocmgr ` +
             'cannot tell whether they are on your team — and a rule only direct-messages your ' +
             'own staff. Use run_backfill with the Slack connection id so the member list is ' +
             'current, then check the id with list_discovered_targets.',

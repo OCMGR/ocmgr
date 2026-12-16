@@ -1,3 +1,4 @@
+import { TEAMS_USER_ID } from '@ocmgr/core';
 /**
  * The backstop for a routing card nothing will ever post.
  *
@@ -129,7 +130,12 @@ export async function strandedDeliveries(
     const [anchor] = await tx
       .select({ id: schema.connections.id })
       .from(schema.connections)
-      .where(eq(schema.connections.kind, 'slack'))
+      .where(
+        or(
+          eq(schema.connections.kind, 'slack'),
+          sql`${schema.connections.config}->>'connector'='teams'`,
+        ),
+      )
       .orderBy(schema.connections.id)
       .limit(1);
     if (anchor) {
@@ -224,7 +230,7 @@ export async function strandedDeliveries(
       } catch (error) {
         if (!(error instanceof RoutingDestinationNotTeamError)) throw error;
         skip(
-          `not posted: Slack user ${row.destination_user_id} is no longer on your team, and a rule only direct-messages your team`,
+          `not posted: ${TEAMS_USER_ID.test(row.destination_user_id) ? 'Teams' : 'Slack'} user ${row.destination_user_id} is no longer on your team, and a rule only direct-messages your team`,
         );
         continue;
       }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Actor, SourceKind } from '@ocmgr/core';
-import { MessageDeliveryError } from '@ocmgr/core';
+import { MessageDeliveryError, TEAMS_USER_ID } from '@ocmgr/core';
 import { lockWorkspace, type TenantTx } from '@ocmgr/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { ROUTING_TEST_COOLDOWN_SECONDS } from '../constants.js';
@@ -371,9 +371,14 @@ async function sendMemberCardOnce(
       `"${channelId}" is a person or a direct message, not a channel; send to a person with user_id, which only reaches your own team`,
     );
   }
-  if (userId !== undefined && userId !== '' && !SLACK_USER_ID.test(userId)) {
+  if (
+    userId !== undefined &&
+    userId !== '' &&
+    !SLACK_USER_ID.test(userId) &&
+    !TEAMS_USER_ID.test(userId)
+  ) {
     throw new MemberCardDestinationError(
-      `"${userId}" is not a Slack user id; it is the U… or W… id \`connection discover\` reports beside a person's name`,
+      `"${userId}" is not a Slack user id or Microsoft Entra object ID. Choose a colleague with \`connection discover\`.`,
     );
   }
   if (options.run === undefined) {
@@ -384,7 +389,7 @@ async function sendMemberCardOnce(
     userId = await run((tx) => slackUserIdForEmail(tx, input.connectionId, userEmail));
     if (userId === undefined) {
       throw new MemberCardDestinationError(
-        'No one on your team has that address on this Slack connection. A card direct-messages your own staff only; outreach is not supported.',
+        'No one on your team has that address on this messaging connection. A card direct-messages your own staff only; outreach is not supported.',
       );
     }
   }
@@ -582,7 +587,7 @@ async function sendMemberCardOnce(
       ...(auditFailed
         ? {
             reason:
-              'Slack accepted the card, but its audit record could not be written. Do not resend.',
+              'The destination accepted the card, but its audit record could not be written. Do not resend.',
           }
         : {}),
     };

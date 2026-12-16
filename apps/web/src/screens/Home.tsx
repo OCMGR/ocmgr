@@ -23,6 +23,7 @@ import { encodeFilter } from '../lib/filter-url.js';
 import { sourceDisplayName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { QUIET_SEARCH } from '../lib/member-views.js';
+import { provider } from '../lib/messaging.js';
 import { providerHref } from '../lib/redirect.js';
 import { ago } from '../lib/since.js';
 import { isShownSource } from '../lib/source-health.js';
@@ -525,16 +526,14 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
           attention={item.can_post === false}
           title={
             <>
-              {item.can_post === false && (
-                <span className="md:hidden">Routing can’t post to Slack</span>
-              )}
+              {item.can_post === false && <span className="md:hidden">Routing can’t post</span>}
               <span className={item.can_post === false ? 'hidden md:inline' : undefined}>
                 {item.delivered ? 'Cards reached your colleagues' : 'Cards routed to colleagues'}
               </span>
             </>
           }
           detail={[
-            item.can_post === false ? "Slack can't post" : '',
+            item.can_post === false ? "Routing can't post" : '',
             item.enabled_rules
               ? `${item.enabled_rules} ${item.enabled_rules === 1 ? 'rule' : 'rules'}`
               : 'No rules yet',
@@ -547,7 +546,7 @@ function NeedItem({ item, digest }: { item: DigestItem; digest: Digest }) {
               <ConnectionAction id={item.connection_id} slack />
             ) : (
               <Tooltip
-                content="Send new activity to a Slack channel or a colleague. Start from a template."
+                content="Send new activity to a Slack or Teams channel or a colleague. Start from a template."
                 docsHref={docsUrl('routing')}
               >
                 <Link
@@ -607,6 +606,7 @@ function sourceProblemSummary(
 function ConnectionAction({ id, slack = false }: { id: string; slack?: boolean }) {
   const connections = useConnections();
   const connection = connections.data?.connections.find((value) => value.id === id);
+  const service = provider(connection);
   const session = useSession();
   const admin = activeWorkspace(session.data)?.role === 'owner';
   const verify = useVerifyConnection();
@@ -650,7 +650,7 @@ function ConnectionAction({ id, slack = false }: { id: string; slack?: boolean }
     return (
       <Tooltip content="Only a workspace owner can reconnect a source.">
         <span className="text-base text-muted">
-          {slack ? 'Ask an owner to grant Slack permission' : 'Ask an owner to reconnect'}
+          {slack ? `Ask an owner to grant ${service} permission` : 'Ask an owner to reconnect'}
         </span>
       </Tooltip>
     );
@@ -682,11 +682,11 @@ function ConnectionAction({ id, slack = false }: { id: string; slack?: boolean }
           className={linkStyle}
         >
           {verify.isPending
-            ? 'Checking Slack…'
+            ? `Checking ${service}…`
             : pending
               ? 'Connecting…'
               : slack
-                ? 'Grant Slack permission →'
+                ? `Grant ${service} permission →`
                 : 'Reconnect →'}
         </button>
       </Tooltip>
@@ -695,7 +695,7 @@ function ConnectionAction({ id, slack = false }: { id: string; slack?: boolean }
           Continue authorization ↗
         </a>
       )}
-      {stillMissing && <span className="text-fine text-muted">Slack still can’t post</span>}
+      {stillMissing && <span className="text-fine text-muted">{service} still can’t post</span>}
     </div>
   );
 }

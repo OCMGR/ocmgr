@@ -353,9 +353,9 @@ $INSPECT --method tools/call --tool-name submit_feedback \
   --tool-arg type=friction --tool-arg impact=worked_around
 $INSPECT --method tools/call --tool-name list_feedback --tool-arg limit=5
 
-# Routing to Slack. The reads work with no Slack app at all; the four writes
-# need `admin`, which stdio MCP does not grant — they are expected to refuse
-# here, naming the scope, and that refusal is the thing to check.
+# Routing to Slack or Teams. For Teams, substitute its connection ID and
+# the channel and user IDs returned by list_discovered_targets below.
+# The four writes need `admin`. Check that stdio MCP refuses them and names the scope.
 $INSPECT --method tools/call --tool-name list_discovered_targets \
   --tool-arg connection_id=<slackConnectionId>
 $INSPECT --method tools/call --tool-name list_routing_rules --tool-arg window_days=7

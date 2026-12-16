@@ -1,3 +1,4 @@
+import { isMessagingConnection, messagingLabel, provider } from '../lib/messaging.js';
 /**
  * Segment screens: saved audiences, movement and a live filter editor.
  * Headlines describe the community. Previews and the Members tab follow the selected audience.
@@ -1904,7 +1905,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
   const owner = activeWorkspace(session.data)?.role === 'owner';
   const [dialog, setDialog] = useState<'slack' | 'crm' | 'notify' | null>(null);
   const all = connections.data?.connections ?? [];
-  const slack = all.filter((c) => c.kind === 'slack' && c.connector !== 'slack-export');
+  const slack = all.filter(isMessagingConnection);
   const crm = all.filter(
     (c) => c.connector === 'piece:hubspot' || c.connector === 'piece:salesforce',
   );
@@ -1912,7 +1913,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
     !owner
       ? 'Only a workspace owner can set up deliveries.'
       : !(kind === 'crm' ? crm : slack).length
-        ? `Connect ${kind === 'crm' ? 'a CRM' : 'Slack (the Web API, not an export)'} to use this action.`
+        ? `Connect ${kind === 'crm' ? 'a CRM' : 'Slack or Teams'} to use this action.`
         : kind === 'notify' && !session.data?.user?.email
           ? 'Sign in with an address on your team to be notified.'
           : undefined;
@@ -1973,8 +1974,8 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
           <div className="w-[288px] p-1.5">
             {item(
               'slack',
-              'Post entries to Slack',
-              'Creates a rule that posts a card to a Slack channel when someone enters.',
+              `Post entries to ${messagingLabel(slack)}`,
+              'Creates a rule that posts a card to a Slack or Teams channel when someone enters.',
               docsUrl('routing', 'choose-what-a-rule-watches'),
               close,
             )}
@@ -1996,7 +1997,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
             {item(
               'notify',
               'Notify me',
-              'Sends you a Slack DM when someone enters or leaves.',
+              'Sends you a direct message when someone enters or leaves.',
               docsUrl('routing/notify-me', 'follow-a-segment'),
               close,
             )}
@@ -2041,12 +2042,13 @@ function SegmentDeliveryDialog({
   const busy = rule.isPending || create.isPending || verify.isPending || update.isPending;
   const targets = (discover.data?.targets ?? []).filter((t) => t.kind === 'channel');
   const connection = connections.find((c) => c.id === connectionId);
+  const chosen = targets.find((t) => t.selectable && t.id === channel);
   const title =
     kind === 'notify'
-      ? 'Send you a Slack DM when someone enters or leaves?'
+      ? 'Send you a direct message when someone enters or leaves?'
       : kind === 'crm'
         ? 'Sync to CRM'
-        : 'Post entries to Slack';
+        : `Post entries to ${messagingLabel(connections)}`;
   const submit = async () => {
     setError(undefined);
     try {
@@ -2069,7 +2071,7 @@ function SegmentDeliveryDialog({
           toast({ message: 'Sink created, switched off. Verify to start syncing.' });
         }
       } else {
-        const chosen = targets.find((t) => t.id === channel);
+        if (kind === 'slack' && !chosen) return;
         await rule.mutateAsync({
           name:
             kind === 'notify'
@@ -2086,7 +2088,7 @@ function SegmentDeliveryDialog({
         toast({
           message:
             kind === 'notify'
-              ? `You will get a Slack message when somebody enters or leaves “${status.name}”.`
+              ? `You will get a ${provider(connection)} message when somebody enters or leaves “${status.name}”.`
               : `New entries to “${status.name}” will post in #${chosen?.name ?? channel}`,
         });
         onClose();
@@ -2105,9 +2107,11 @@ function SegmentDeliveryDialog({
     >
       {!sinkId && (
         <label className="flex flex-col gap-1 text-fine text-muted">
-          {kind === 'crm' ? 'CRM connection' : 'Slack connection'}
+          {kind === 'crm' ? 'CRM connection' : messagingLabel(connections) + ' connection'}
           <select
-            aria-label={kind === 'crm' ? 'CRM connection' : 'Slack connection'}
+            aria-label={
+              kind === 'crm' ? 'CRM connection' : messagingLabel(connections) + ' connection'
+            }
             disabled={busy}
             value={connectionId}
             onChange={(e) => {
@@ -2118,6 +2122,7 @@ function SegmentDeliveryDialog({
           >
             {connections.map((c) => (
               <option key={c.id} value={c.id}>
+                {provider(c) === 'Teams' ? 'Teams · ' : ''}
                 {c.name ?? c.connector}
               </option>
             ))}
@@ -2185,7 +2190,7 @@ function SegmentDeliveryDialog({
         </Control>
         <Control
           variant="accent"
-          disabled={busy || !connectionId || (kind === 'slack' && !channel)}
+          disabled={busy || !connectionId || (kind === 'slack' && !chosen)}
           onClick={() => void submit()}
         >
           {busy
