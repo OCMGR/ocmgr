@@ -18,7 +18,7 @@ import {
   FLARUM_SETUP_MESSAGES as guidance,
   type IdentityFragment,
   stripTrailingCharacters,
-  FLARUM_SUPPORTED_BETA as supportedBeta,
+  FLARUM_SUPPORTED_BETA as testedBeta,
   transientBody,
 } from '@ocmgr/core';
 import { policyFetch } from '@ocmgr/egress';
@@ -29,14 +29,20 @@ const FlarumFamily = z.enum(['1.8', '2.x']);
 // Preserve legacy values verbatim. Both identity scope and saved cursors include the version.
 const FlarumVersion = z.enum([...FlarumFamily.options, '2.0', '2.1']);
 
-function releaseFamily(reported: string): z.infer<typeof FlarumFamily> {
-  if (reported === supportedBeta) return '2.x';
-  // Stable releases may have build metadata, but no prerelease suffix.
-  const stable =
-    /^(1\.8|2\.(?:0|[1-9]\d*))\.(?:0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-  const match = stable.exec(reported);
-  if (!match) throw new Error(guidance.unsupported);
-  return match[1] === '1.8' ? '1.8' : '2.x';
+function parseRelease(
+  raw: unknown,
+): { version: z.infer<typeof FlarumFamily>; reported: string } | undefined {
+  if (raw == null) return;
+  if (typeof raw !== 'string' || raw.length > 500) throw new Error(guidance.unsupported);
+  const value = raw.trim();
+  if (!value) return;
+
+  // Strip only valid build metadata. Never include provider-defined text in verification details.
+  const reported = value.replace(/\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/, '');
+  if (/^1\.8\.(?:0|[1-9]\d*)$/.test(reported)) return { version: '1.8', reported };
+  if (/^2\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:beta|rc)\.(?:0|[1-9]\d*))?$/.test(reported))
+    return { version: '2.x', reported };
+  throw new Error(guidance.unsupported);
 }
 
 export const FlarumConfig = z
@@ -259,12 +265,11 @@ function event(
   };
 }
 const coverage = {
-  supportedVersion: `Flarum 1.8 and 2.x core JSON:API. Source checked at v1.8.10 and v2.0.2. Tested on v${supportedBeta}.`,
+  supportedVersion: `Flarum 1.8 and 2.x core JSON:API, including numbered 2.x betas and release candidates. Source checked at v1.8.10 and v2.0.2. Tested on v${testedBeta}.`,
   members: 'All visible users, including quiet accounts; requires searchUsers permission',
   activity: 'Timestamped joins, discussions and all visible comment pages',
   polling: 'Opt-in daily full reconciliation; no complete incremental change feed',
   limitations: [
-    `The only supported prerelease is ${supportedBeta}`,
     'Extension reactions, badges and SSO are not mapped',
     'No core outbound webhook contract',
     'Hidden/deleted content and non-comment system posts do not create contributions',
@@ -367,24 +372,21 @@ export function createFlarumConnector(
     if (Array.isArray(forum.data) || forum.data.type !== 'forums')
       throw new Error(guidance.response);
     const actor = related(forum.data, 'actor', 'users');
-    if (!id.safeParse(actor).success) throw new Error(guidance.anonymous);
-    const rawVersion = forum.data.attributes.version;
-    if (rawVersion != null && (typeof rawVersion !== 'string' || rawVersion.length > 500))
-      throw new Error(guidance.unsupported);
-    const reported = rawVersion?.trim() || undefined;
-    const version = reported ? releaseFamily(reported) : undefined;
+    if (!actor) throw new Error(guidance.anonymous);
+    const { version, reported } = parseRelease(forum.data.attributes.version) ?? {};
     const configured =
       config.version === '2.0' || config.version === '2.1' ? '2.x' : config.version;
     if (configured && version && configured !== version) throw new Error(guidance.mismatch);
     if (stripTrailingCharacters(text(forum.data.attributes.baseUrl) ?? '', '/') !== config.baseUrl)
       throw new Error(guidance.root);
-    // Build metadata is free text from the provider and is not needed for compatibility.
-    return { actor: actor as string, reported: reported?.split('+', 1)[0], version };
+    return { actor, reported, version };
   }
   function validateForum(ctx: Ctx, forum: Doc) {
-    const { actor, reported } = forumMetadata(ctx.config, forum);
+    const { actor, reported, version } = forumMetadata(ctx.config, forum);
     if (actor !== ctx.config.userId) throw new Error(guidance.actor);
-    return reported;
+    // Even a syntactically valid release could reflect a numeric token.
+    const token = ctx.credentials.token;
+    return token && reported?.includes(token) ? version : reported;
   }
   const scope = (ctx: Ctx) =>
     JSON.stringify([
@@ -457,6 +459,9 @@ export function createFlarumConnector(
         );
         const metadata = forumMetadata(input, forum);
         if (input.userId && input.userId !== metadata.actor) throw new Error(guidance.actor);
+        // A discovered ID goes into ordinary config, outside the credential vault.
+        if (!input.userId && credentials.token && metadata.actor.includes(credentials.token))
+          throw new Error(guidance.response);
         const version = input.version ?? metadata.version;
         if (!version) throw new Error(guidance.hidden);
         return FlarumConfig.parse({ ...input, authMode, userId: metadata.actor, version });
