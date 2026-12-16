@@ -41,13 +41,17 @@ function fields(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 }
 
+function declaresEventsExtension(capabilities: Record<string, unknown>) {
+  return Object.hasOwn(fields(capabilities.extensions), EVENTS_EXTENSION);
+}
+
 // Stateless: select the wire format for this request only. The extension
 // declaration is optional on July 28. The version header alone is ambiguous:
 // ChatGPT also sends it with draft requests lacking per-request metadata.
 function usesEventsExtension(params: unknown) {
   const meta = fields(fields(params)._meta);
   const capabilities = fields(meta['io.modelcontextprotocol/clientCapabilities']);
-  if (Object.hasOwn(fields(capabilities.extensions), EVENTS_EXTENSION)) return true;
+  if (declaresEventsExtension(capabilities)) return true;
   const client = fields(meta['io.modelcontextprotocol/clientInfo']).name;
   return (
     meta[VERSION_KEY] === VERSION &&
@@ -168,6 +172,18 @@ const NAMED_METHODS = new Set([
   'events/stream',
 ]);
 
+// OpenClaw and Hermes send July metadata and Mcp-Method but omit Mcp-Name
+// for webhook operations. Keep July result shapes (notably no null catalogue
+// cursor) and stop making this exception when they explicitly opt into Events.
+function allowsMissingWebhookName(method: string, meta: Record<string, unknown>) {
+  if (method !== 'events/subscribe' && method !== 'events/unsubscribe') return false;
+  const client = fields(meta['io.modelcontextprotocol/clientInfo']).name;
+  return (
+    (client === 'openclaw' || client === 'hermes-agent') &&
+    !declaresEventsExtension(fields(meta['io.modelcontextprotocol/clientCapabilities']))
+  );
+}
+
 function matchesName(header: string, value: unknown) {
   if (typeof value !== 'string') return false;
   if (!header.startsWith('=?base64?') || !header.endsWith('?='))
@@ -183,7 +199,8 @@ function matchesName(header: string, value: unknown) {
 export function hostedHeaderError(request: Request, body: unknown): Response | undefined {
   const { method, params, id } = fields(body);
   const input = fields(params);
-  const version = fields(input._meta)[VERSION_KEY];
+  const meta = fields(input._meta);
+  const version = meta[VERSION_KEY];
   const header = request.headers.get('mcp-protocol-version');
   if (typeof method !== 'string') return;
   const eventMethod = method.startsWith('events/');
@@ -201,7 +218,10 @@ export function hostedHeaderError(request: Request, body: unknown): Response | u
     (version !== undefined && header !== version) ||
     ((requireRouting || route !== null) && route !== method) ||
     (extension && method === 'events/list' && name !== null) ||
-    (named && (requireRouting || name !== null) && (name === null || !matchesName(name, expected)))
+    (named &&
+      (name === null
+        ? requireRouting && !allowsMissingWebhookName(method, meta)
+        : !matchesName(name, expected)))
   ) {
     return Response.json(
       {

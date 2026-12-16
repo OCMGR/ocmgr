@@ -86,6 +86,7 @@ describe.skipIf(databaseUrl() === null)('hosted MCP Events', () => {
           id: string;
           instructions: string;
           refreshBefore: string;
+          cursor: string;
           events: { recommended: boolean }[];
         };
         error: { code: number };
@@ -178,6 +179,44 @@ describe.skipIf(databaseUrl() === null)('hosted MCP Events', () => {
       resultType: 'complete',
     });
   });
+
+  it.each(['openclaw', 'hermes-agent'])(
+    'supports %s webhook subscriptions without Mcp-Name on the July transport',
+    async (name) => {
+      const meta = {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientInfo': { name },
+        'io.modelcontextprotocol/clientCapabilities': {},
+      };
+      const call = (method: string, input: Record<string, unknown>) =>
+        rpc(method, { _meta: meta, ...input }, h.readToken, undefined, { 'mcp-method': method });
+      // OpenClaw rejects nextCursor: null, even on its webhook-only profile.
+      const listed = await call('events/list', {});
+      expect(listed.body.result.events).toContainEqual(
+        expect.objectContaining({ name: params.name }),
+      );
+      expect(listed.body.result).not.toHaveProperty('nextCursor');
+      const first = await call('events/subscribe', params);
+      expect(first.status).toBe(200);
+      expect(first.body.result.id).toMatch(/^sub_/);
+      expect(first.body.result.cursor).toEqual(expect.any(String));
+      const refresh = await call('events/subscribe', {
+        ...params,
+        cursor: first.body.result.cursor,
+      });
+      expect(refresh.body.result.id).toBe(first.body.result.id);
+      expect(destinations.size).toBe(1);
+      const stop = {
+        name: params.name,
+        arguments: params.arguments,
+        delivery: { url: params.delivery.url },
+      };
+      expect((await call('events/unsubscribe', stop)).body.result).toEqual({
+        resultType: 'complete',
+      });
+      expect(destinations.size).toBe(0);
+    },
+  );
 
   it('validates routing before dispatch and preserves the client request id', async () => {
     const mismatch = await rpc(

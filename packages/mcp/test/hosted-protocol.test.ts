@@ -161,3 +161,45 @@ it('permits omitted draft routing fields but refuses mismatches even on draft re
   req.headers.set('mcp-name', 'activity.created');
   expect(hostedHeaderError(req, body)?.status).toBe(400);
 });
+
+it.each(['openclaw', 'hermes-agent'])('keeps July routing checks for %s', (client) => {
+  const version = '2026-07-28';
+  const check = (
+    method: string,
+    headers: Record<string, string>,
+    name = client,
+    capabilities = {},
+  ) => {
+    const req = request(version);
+    for (const [key, value] of Object.entries(headers)) req.headers.set(key, value);
+    return hostedHeaderError(req, {
+      method,
+      params: {
+        name: 'member.created',
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': version,
+          'io.modelcontextprotocol/clientInfo': { name },
+          'io.modelcontextprotocol/clientCapabilities': capabilities,
+        },
+      },
+    });
+  };
+  for (const method of ['events/subscribe', 'events/unsubscribe']) {
+    const headers = { 'mcp-method': method };
+    expect(check(method, headers)).toBeUndefined();
+    expect(check(method, { ...headers, 'mcp-name': 'member.created' })).toBeUndefined();
+    expect(check(method, { ...headers, 'mcp-name': 'wrong' })?.status).toBe(400);
+    expect(check(method, {})?.status).toBe(400);
+    expect(check(method, { 'mcp-method': 'events/list' })?.status).toBe(400);
+    expect(check(method, { ...headers, 'mcp-protocol-version': '2025-11-25' })?.status).toBe(400);
+    expect(check(method, headers, 'another-client')?.status).toBe(400);
+    expect(
+      check(method, headers, client, {
+        extensions: { 'io.modelcontextprotocol/events': {} },
+      })?.status,
+    ).toBe(400);
+  }
+  for (const method of ['events/poll', 'events/stream', 'tools/call']) {
+    expect(check(method, { 'mcp-method': method })?.status).toBe(400);
+  }
+});
