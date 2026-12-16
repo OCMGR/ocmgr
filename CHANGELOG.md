@@ -20,6 +20,43 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.3.0] - 2026-12-16
+
+### Breaking changes
+
+- **Enable S3 exports with private egress blocked and restore connector startup on Node 24** ([#47](https://github.com/OCMGR/ocmgr/pull/47))
+
+  Existing S3 operators with restrictive policies should check these settings before upgrading.
+
+  - If a bucket policy requires an explicit `x-amz-acl: private` header, allow [PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html) without that header on the dedicated private prefix, including overwrites for erasure. Keep public access blocked. No ACL permission is needed by this adapter.
+  - If outbound traffic is allowlisted, permit the regional STS endpoint for credential verification and the bucket's regional S3 endpoint. Configure the bucket's actual AWS region. The adapter supports standard AWS, China and GovCloud region formats.
+  - To move to a different AWS partition after a possible write, create a new connection. Keep the original connection available for erasure.
+
+  No database migration or new credential is required. The existing `accessKeyId` and `secretAccessKey` stay in the vault. No retention changes. Versioned buckets still need their own noncurrent version expiration policy.
+
+### Added
+
+- **Breaking:** Enable S3 exports with private egress blocked and restore connector startup on Node 24 ([#47](https://github.com/OCMGR/ocmgr/pull/47))
+- Refuse fewer webhooks when the database is busy ([#48](https://github.com/OCMGR/ocmgr/pull/48))
+- The default Members table loads about 2.5 times faster in very large communities ([#53](https://github.com/OCMGR/ocmgr/pull/53))
+- Send job wake-ups after commit, so enqueues stop serialising on Postgres's NOTIFY lock ([#52](https://github.com/OCMGR/ocmgr/pull/52))
+- Keep held-event replay fast on very large holds, and let a destination with a million held events be re-enabled ([#49](https://github.com/OCMGR/ocmgr/pull/49))
+
+### Fixed
+
+- Fix scrolling on Account so Passkeys, Backup codes and Sign out are reachable ([#41](https://github.com/OCMGR/ocmgr/pull/41))
+- Mark retired member IDs after merges in BigQuery, Snowflake, PostgreSQL and S3 ([#32](https://github.com/OCMGR/ocmgr/pull/32))
+- Verify PostgreSQL sink tables and unique keys and clear stale warehouse verification after failed checks ([#54](https://github.com/OCMGR/ocmgr/pull/54))
+- Keep member activity counts and dates current across seven sinks without redundant writes ([#43](https://github.com/OCMGR/ocmgr/pull/43))
+- Keep long segment and destination names from breaking member pages ([#45](https://github.com/OCMGR/ocmgr/pull/45))
+- Existing workspaces' untouched Home reports now move to the current SQL automatically ([#50](https://github.com/OCMGR/ocmgr/pull/50))
+- A crashed worker's backfill page is picked up again within about a minute ([#51](https://github.com/OCMGR/ocmgr/pull/51))
+- Fix Flarum 2.1 connections and explain connector verification failures ([#42](https://github.com/OCMGR/ocmgr/pull/42))
+
+### Security
+
+- Keep shared GitHub App keys and Discord bot tokens off hosted cells ([#46](https://github.com/OCMGR/ocmgr/pull/46))
+
 ## [0.2.0] - 2026-12-15
 
 ### Breaking changes
@@ -90,6 +127,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.3.0]: https://github.com/OCMGR/ocmgr/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/OCMGR/ocmgr/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/OCMGR/ocmgr/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/OCMGR/ocmgr/compare/v0.1.0...v0.1.1
