@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   foreignKey,
@@ -6,6 +7,7 @@ import {
   jsonb,
   pgTable,
   text,
+  timestamp,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -36,14 +38,19 @@ export const destinationHolds = pgTable(
     /** Outcome totals of pruned receipts; updated atomically by the retention trigger. */
     prunedCounts: jsonb('pruned_counts').$type<Record<string, number>>().notNull().default({}),
     nextScanAt: timestamptz('next_scan_at').notNull().defaultNow(),
-    /**
-     * Receipt recording's resume point: every candidate event in a commit
-     * ordered at or before (seq, event id) has a receipt. Null scans from the
-     * window's start. Commit order (event_commits.seq) also covers late
-     * commits, so no page rescans the window.
-     */
+    // The floor understood by UUID-only workers. New workers publish only
+    // complete commits here so a rollback can safely reread a partial commit.
     recordedThroughSeq: bigint('recorded_through_seq', { mode: 'number' }),
     recordedThroughId: uuid('recorded_through_id'),
+    // A partial page resumes inside this commit in (created_at, id) order.
+    // Older workers leave these fields untouched when advancing their floor.
+    recordingSeq: bigint('recording_seq', { mode: 'number' }),
+    recordingId: uuid('recording_id'),
+    // Keep all six fractional digits: a Date would repeat rows within a millisecond.
+    recordedThroughCreatedAt: timestamp('recorded_through_created_at', {
+      withTimezone: true,
+      mode: 'string',
+    }),
     createdAt: writeStamp('created_at'),
   },
   (t) => [
@@ -101,6 +108,14 @@ export const destinationHeldDeliveries = pgTable(
       t.createdAt,
       t.id,
     ),
+    // Capped delivery must reach erasures without walking the ordinary backlog.
+    index('destination_held_deliveries_erasure_idx')
+      .on(t.workspaceId, t.holdId, t.state, t.createdAt, t.id)
+      .where(sql`topic = 'member.redacted'`),
+    // Held counts subtract only attempted events, across all disable windows.
+    index('destination_held_deliveries_attempted_idx')
+      .on(t.workspaceId, t.destinationId, t.eventId)
+      .where(sql`state = 'attempted'`),
     index('destination_held_deliveries_history_idx').on(
       t.workspaceId,
       t.destinationId,

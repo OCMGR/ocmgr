@@ -1,5 +1,7 @@
 /** Instrument names are ADR 0052's; exporter names are pinned by the scrape test. */
 export const METRICS = {
+  'datum.jobs.notify_sent': ['counter', '{notification}'],
+  'datum.jobs.notify_coalesced': ['counter', '{notification}'],
   'datum.inbound.merge.fallbacks': ['counter', '{fallback}'],
   'datum.inbound.merge.size': ['histogram', '{receipt}'],
   'datum.inbound.commit.lag': ['histogram', 's'],
@@ -69,6 +71,8 @@ export type MetricName = keyof typeof METRICS;
 
 /** Exact exported series vocabulary; tested against the real exporter. */
 export const PROMETHEUS_SERIES = [
+  'datum_jobs_notify_sent_total',
+  'datum_jobs_notify_coalesced_total',
   'datum_inbound_merge_fallbacks_total',
   'datum_inbound_merge_size',
   'datum_inbound_merge_size_bucket',

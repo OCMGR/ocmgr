@@ -57,7 +57,9 @@ it.skipIf(databaseUrl() === null)(
       );
       const query = vi.spyOn(worker.boss.getDb(), 'executeSql');
       const ids = await many(requests);
-      expect(query).toHaveBeenCalledOnce();
+      const inserts = query.mock.calls.filter(([text]) => text.includes('WITH inserted AS'));
+      expect(inserts).toHaveLength(1);
+      expect(inserts[0]?.[0]).not.toContain('pg_notify');
       expect(ids.every(Boolean)).toBe(true);
       query.mockRestore();
       const stored = async (selected: (string | null)[]) =>

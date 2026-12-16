@@ -406,3 +406,11 @@ it('copies dependency patches into the Docker install layer', () => {
     expect(read(path)).toContain('diff --git');
   }
 });
+
+it('doctor accepts zero job-wake coalescing and refuses invalid timer bounds', () => {
+  const setting = EnvSchema.shape.OCMGR_JOB_NOTIFY_COALESCE_MS;
+  for (const value of [undefined, '0', '100', '2147483647'])
+    expect(setting.safeParse(value).success).toBe(true);
+  for (const value of ['-1', '1.5', 'NaN', '2147483648'])
+    expect(setting.safeParse(value).success).toBe(false);
+});

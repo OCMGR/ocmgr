@@ -74,8 +74,8 @@ export interface QueueConfig {
   heartbeatSeconds?: number;
   /**
    * Emit a Postgres NOTIFY when a job lands on this queue, so a worker wakes
-   * at once instead of at its next poll. The producer side is inlined into the
-   * insert; the worker side is `useListenNotify`, which the runner turns on for
+   * after commit instead of at its next poll. Producers coalesce wakes outside
+   * the insert transaction; `useListenNotify` is turned on by the runner for
    * every process that works the queues and for none that only enqueue.
    */
   notify?: boolean;

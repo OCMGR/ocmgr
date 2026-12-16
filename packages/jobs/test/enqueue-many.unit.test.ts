@@ -69,7 +69,8 @@ describe('cross-queue dispatch', () => {
       'policy',
     ])
       expect(sql).toContain(`q.${setting}`);
-    expect(sql).toContain('WHERE q.notify AND i.start_after <= now()');
+    expect(sql).toContain('WHEN q.notify AND i.start_after <= now()');
+    expect(sql).not.toContain('pg_notify');
   });
 
   it('aligns coalesced results even when Postgres returns the IDs out of order', async () => {

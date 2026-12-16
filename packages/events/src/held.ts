@@ -124,17 +124,51 @@ export async function destinationWithHeld<T extends DestinationView>(
   if (!d.disabledAt || d.type === 'claude_routine') return { ...d, held: null };
   const held = await run(async (tx) => {
     const window = await windowFor(tx, d, now);
+    const workspace = tx.workspaceId;
+    const since = new Date(Math.max(window.since.getTime(), now.getTime() - HELD_MS));
+    // Read the database clock once, in this statement's snapshot. A volatile
+    // clock_timestamp() beside every event would not bound an index scan.
+    const range = sql`e.workspace_id = ${workspace}::uuid
+      and e.created_at >= ${since} and e.created_at < (select until from bounds)`;
+    const unattempted = sql`not exists (
+      select 1 from destination_held_deliveries h
+      where h.workspace_id = ${workspace}::uuid and h.destination_id = ${d.id}
+        and h.state = 'attempted' and h.event_id = e.id)`;
+    // The sink walk index orders rows by creation time. A separate
+    // first-row probe for each absent topic could walk the entire window
+    // repeatedly. Get the minimum with the count and only seek again if an
+    // attempt in this window could have excluded that event.
+    const topics = topicPredicate(window.topics);
     const row = (
       await tx.execute<{ count: number; oldestAt: string | null }>(sql`
-      select count(*)::integer as count, min(e.created_at)::text as "oldestAt"
-      from outbound_events e where e.created_at >= ${window.since}
-        and e.created_at >= ${new Date(now.getTime() - HELD_MS)}
-        -- created_at is the database clock: an app clock behind it must not
-        -- drop just-created events from the count (and so skip the prompt).
-        and e.created_at < greatest(${now}::timestamptz, clock_timestamp())
-        and ${topicPredicate(window.topics)}
-        and not exists (select 1 from destination_held_deliveries h
-          where h.event_id = e.id and h.destination_id = ${d.id} and h.state = 'attempted')
+      with bounds as materialized (
+        select greatest(${now}::timestamptz, clock_timestamp()) as until
+      ), attempted as materialized (
+        -- A native and compatibility receipt, or two disable windows, must
+        -- subtract the event only once. Published receipts do not subtract it.
+        select distinct h.event_id from destination_held_deliveries h
+        where h.workspace_id = ${workspace}::uuid and h.destination_id = ${d.id}
+          and h.state = 'attempted'
+      ), totals as materialized (
+        select count(*) as candidates, min(e.created_at) as oldest
+        from outbound_events e where ${range} and ${topics}
+      ), excluded as materialized (
+        select count(*) as n, min(matched.created_at) as first_attempted
+        from attempted a cross join lateral (
+          -- Probe the window by attempted ID.
+          select e.created_at from outbound_events e
+          where e.id = a.event_id and ${range} and ${topics}
+          offset 0
+        ) matched
+      )
+      select (candidates - n)::integer as count,
+        case when candidates = n then null
+             when n = 0 or first_attempted > oldest then oldest::text
+             else (select e.created_at::text from outbound_events e
+                   where ${range} and ${topics} and ${unattempted}
+                   order by e.created_at, e.id limit 1)
+        end as "oldestAt"
+      from totals cross join excluded
     `)
     ).rows[0];
     return {
@@ -406,7 +440,7 @@ async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<num
     // skips a late commit, and no page rescans the window from its start.
     const head = (
       await tx.execute<{ head: string | null }>(
-        sql`select max(seq)::text as head from event_commits`,
+        sql`select max(seq)::text as head from event_commits where workspace_id = ${hold.workspaceId}::uuid`,
       )
     ).rows[0]?.head;
     if (head === null || head === undefined) return 0;
@@ -418,30 +452,46 @@ async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<num
       const before = (
         await tx.execute<{ floor: string | null }>(sql`
         select c.seq::text as floor from event_commits c
-        where c.created_at < ${hold.since}::timestamptz - ${FLOOR_MARGIN}::interval
+        where c.workspace_id = ${hold.workspaceId}::uuid
+          and c.created_at < ${hold.since}::timestamptz - ${FLOOR_MARGIN}::interval
         order by c.seq desc limit 1`)
       ).rows[0]?.floor;
       floorSeq = before ? Number(before) : 0;
       floorId = null;
     }
-    const after =
-      floorId === null
-        ? sql`c.seq > ${floorSeq}::bigint`
-        : // The bare seq bound is what the commit index range starts from;
-          // the row comparison alone filters after the join.
-          sql`c.seq >= ${floorSeq}::bigint and (c.seq, e.id) > (${floorSeq}::bigint, ${floorId}::uuid)`;
+    // During a rolling upgrade, the previous worker reads (seq, id) in UUID
+    // order. Its partial commit must be reread from the beginning. Conversely,
+    // if it advanced past our saved page, ignore the stale time-ordered cursor.
+    const firstSeq = floorId === null ? floorSeq + 1 : floorSeq;
+    const within =
+      floorId === null &&
+      hold.recordingSeq === firstSeq &&
+      hold.recordingId &&
+      hold.recordedThroughCreatedAt
+        ? sql`and (e.created_at, e.id) > (
+          case when c.seq = ${firstSeq}::bigint then ${hold.recordedThroughCreatedAt}::timestamptz else '-infinity'::timestamptz end,
+          case when c.seq = ${firstSeq}::bigint then ${hold.recordingId}::uuid else '00000000-0000-0000-0000-000000000000'::uuid end)`
+        : sql``;
     const rows = (
-      await tx.execute<{ id: string; topic: string; seq: string }>(sql`
-      select e.id, e.topic, c.seq::text as seq
+      await tx.execute<{ id: string; topic: string; seq: string; createdAt: string }>(sql`
+      select e.id, e.topic, c.seq::text as seq, e.created_at::text as "createdAt"
       from event_commits c
-      join outbound_events e on e.commit_id = c.id
-      where ${after} and c.seq <= ${head}::bigint
-        and e.created_at >= ${hold.since}
-        -- A JS Date truncates the last fraction of a millisecond before enable.
-        -- A superseded window may have only the synthetic cutoff from the next disable.
-        and e.created_at < ${hold.enabledAt ? sql`coalesce((select enabled_at from destination_holds where id = ${hold.id}), ${hold.enabledAt}::timestamptz)` : sql`greatest(${now}::timestamptz, clock_timestamp())`}
-        and ${topicPredicate(hold.topics)}
-      order by c.seq, e.id limit ${HELD_PAGE}
+      cross join lateral (
+        select e.id, e.topic, e.created_at from outbound_events e
+        where e.workspace_id = ${hold.workspaceId}::uuid and e.commit_id = c.id
+          and e.created_at >= ${hold.since}
+          -- A JS Date truncates the last fraction of a millisecond before enable.
+          -- A superseded window may have only the synthetic cutoff from the next disable.
+          and e.created_at < ${hold.enabledAt ? sql`coalesce((select enabled_at from destination_holds where id = ${hold.id}), ${hold.enabledAt}::timestamptz)` : sql`greatest(${now}::timestamptz, clock_timestamp())`}
+          ${within}
+          and ${topicPredicate(hold.topics)}
+        -- Bound each commit before the outer ordering: even a huge commit
+        -- seeks in commit_created_idx and contributes at most one page.
+        order by e.created_at, e.id limit ${HELD_PAGE}
+      ) e
+      where c.workspace_id = ${hold.workspaceId}::uuid
+        and c.seq >= ${firstSeq}::bigint and c.seq <= ${head}::bigint
+      order by c.seq, e.created_at, e.id limit ${HELD_PAGE}
     `)
     ).rows;
     // A full page resumes after its last row; a short one has seen every
@@ -451,8 +501,22 @@ async function recordPage(run: TenantRunner, hold: Hold, now: Date): Promise<num
       .update(holds)
       .set(
         last
-          ? { recordedThroughSeq: Number(last.seq), recordedThroughId: last.id }
-          : { recordedThroughSeq: Number(head), recordedThroughId: null },
+          ? {
+              // UUID-only workers may take the next job. Expose only the
+              // completed prefix to them, never an ID from creation order.
+              recordedThroughSeq: Number(last.seq) - 1,
+              recordedThroughId: null,
+              recordingSeq: Number(last.seq),
+              recordingId: last.id,
+              recordedThroughCreatedAt: last.createdAt,
+            }
+          : {
+              recordedThroughSeq: Number(head),
+              recordedThroughId: null,
+              recordingSeq: null,
+              recordingId: null,
+              recordedThroughCreatedAt: null,
+            },
       )
       .where(eq(holds.id, hold.id));
     const values = rows.flatMap((row) =>
@@ -852,27 +916,34 @@ export async function processHeldPage(
         tx
           .select()
           .from(deliveries)
-          .where(and(eq(deliveries.holdId, holdId), eq(deliveries.state, state)))
+          .where(
+            and(
+              eq(deliveries.workspaceId, workspaceId),
+              eq(deliveries.holdId, holdId),
+              eq(deliveries.state, state),
+            ),
+          )
           .orderBy(deliveries.createdAt, deliveries.id)
           .limit(HELD_PAGE),
       ),
       // Capped rows stay pending, so oldest-first alone would hide every
       // erasure behind the first full page until the cap lifts.
       ...(capped
-        ? [
+        ? pendingStates.map((state) =>
             tx
               .select()
               .from(deliveries)
               .where(
                 and(
+                  eq(deliveries.workspaceId, workspaceId),
                   eq(deliveries.holdId, holdId),
-                  inArray(deliveries.state, pendingStates),
-                  eq(deliveries.topic, 'member.redacted'),
+                  eq(deliveries.state, state),
+                  sql`${deliveries.topic} = 'member.redacted'`,
                 ),
               )
               .orderBy(deliveries.createdAt, deliveries.id)
               .limit(HELD_PAGE),
-          ]
+          )
         : []),
     ];
     // One connection: one statement at a time.
@@ -891,25 +962,24 @@ export async function processHeldPage(
   });
   // A second disable window must also recognize attempts from earlier catch-ups.
   const aliases = pending.length
-    ? await run((tx) =>
-        tx
-          .select()
-          .from(deliveries)
-          .where(
-            and(
-              // Through this destination's holds, so the (hold, event) index
-              // answers it rather than every receipt the destination has.
-              inArray(
-                deliveries.holdId,
-                tx
-                  .select({ id: holds.id })
-                  .from(holds)
-                  .where(eq(holds.destinationId, hold.destinationId)),
-              ),
-              eq(deliveries.destinationId, hold.destinationId),
-              sql`${deliveries.eventId} = any(${sql.param(pending.map((r) => r.eventId))}::uuid[])`,
-            ),
-          ),
+    ? await run(
+        async (tx) =>
+          // The lateral boundary keeps the event probes inside each hold. A
+          // semi-join can instead read every receipt and filter by event later.
+          (
+            await tx.execute<{ id: string; eventId: string; topic: string }>(sql`
+          select a.id, a.event_id as "eventId", a.topic
+          from destination_holds h
+          cross join lateral (
+            select d.id, d.event_id, d.topic from destination_held_deliveries d
+            where d.workspace_id = ${workspaceId}::uuid and d.hold_id = h.id
+              and d.destination_id = ${hold.destinationId}
+              and d.event_id = any(${sql.param([...new Set(pending.map((r) => r.eventId))])}::uuid[])
+            offset 0
+          ) a
+          where h.workspace_id = ${workspaceId}::uuid and h.destination_id = ${hold.destinationId}
+        `)
+          ).rows,
       )
     : [];
   const seen = pending.length
@@ -994,19 +1064,26 @@ export async function processHeldPage(
   await run(async (tx) => {
     // Serialize resolution with manual recovery and the retention sweeper.
     await tx.select({ id: holds.id }).from(holds).where(eq(holds.id, holdId)).for('update');
-    const unsettled =
-      (
-        await tx
-          .select({ id: deliveries.id })
-          .from(deliveries)
-          .where(
-            and(
-              eq(deliveries.holdId, holdId),
-              sql`${deliveries.state} in ('held', 'sending', 'cancelled')`,
-            ),
-          )
-          .limit(1)
-      ).length > 0;
+    // Separate equality ranges also make the empty check cheap after millions
+    // of receipts have been published. Stop at the first unfinished state.
+    let unsettled = false;
+    for (const state of ['held', 'sending', 'cancelled'] as const) {
+      const rows = await tx
+        .select({ id: deliveries.id })
+        .from(deliveries)
+        .where(
+          and(
+            eq(deliveries.workspaceId, workspaceId),
+            eq(deliveries.holdId, holdId),
+            eq(deliveries.state, state),
+          ),
+        )
+        .limit(1);
+      if (rows.length) {
+        unsettled = true;
+        break;
+      }
+    }
     const resolved =
       !more && !unsettled && hold.enabledAt && now().getTime() - hold.enabledAt.getTime() > HELD_MS;
     await tx

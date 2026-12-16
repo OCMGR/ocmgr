@@ -84,6 +84,8 @@ it('pins every Prometheus family using the real exporter', async () => {
   const families = [...body.matchAll(/^# TYPE (\S+)/gm)].map((m) => m[1]).sort();
   expect(families).toEqual(
     [
+      'datum_jobs_notify_sent_total',
+      'datum_jobs_notify_coalesced_total',
       'datum_inbound_merge_fallbacks_total',
       'datum_inbound_merge_size',
       'datum_inbound_commit_lag',

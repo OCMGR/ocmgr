@@ -10,6 +10,7 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import type { Pool, PoolClient } from 'pg';
+import { hasCommitHooks, withCommitHooks } from './commit-hooks.js';
 import { currentDatabaseDeadline, DatabaseDeadlineError } from './deadline.js';
 import { fenceTransaction } from './fence-telemetry.js';
 import * as schema from './schema/index.js';
@@ -52,20 +53,49 @@ export async function inTransaction<T>(
   fn: (tx: ClientTx) => Promise<T>,
   config?: PgTransactionConfig,
 ): Promise<T> {
+  return withCommitHooks(fn, (body) => runTransaction(pool, leased, body, config));
+}
+
+async function runTransaction<T>(
+  pool: Pool,
+  leased: PoolClient | undefined,
+  fn: (tx: ClientTx) => Promise<T>,
+  config?: PgTransactionConfig,
+): Promise<T> {
+  const begin = async (client: PoolClient, body: typeof fn) => {
+    // Drizzle discards the COMMIT result. PostgreSQL can acknowledge it with
+    // ROLLBACK after a caught statement error. Check the actual command tag
+    // only for transactions with hooks, without another query or round trip.
+    let observed = false;
+    let committed = false;
+    const completed = ({ text }: { text: string }) => {
+      committed = text === 'COMMIT';
+    };
+    try {
+      const result = await onClient(client).transaction(async (tx) => {
+        const value = await body(tx);
+        if (hasCommitHooks(tx)) {
+          observed = true;
+          client.connection.once('commandComplete', completed);
+        }
+        return value;
+      }, config);
+      if (observed && !committed) throw new Error('Database transaction aborted before commit');
+      return result;
+    } finally {
+      if (observed) client.connection.off('commandComplete', completed);
+    }
+  };
   const deadline = currentDatabaseDeadline();
   if (deadline) {
     // Intake never borrows a long-lived lease: destroying it would also end
     // another operation's session. Fail closed if a caller tries to do so.
     if (leased) throw new DatabaseDeadlineError();
-    return deadlineTransaction(
-      pool,
-      (client, body) => onClient(client).transaction(body, config),
-      fn,
-    );
+    return deadlineTransaction(pool, begin, fn);
   }
   return fenceTransaction(() => {
-    if (leased !== undefined) return onClient(leased).transaction(fn, config);
-    return checkedOut(pool, (client, body) => onClient(client).transaction(body, config), fn);
+    if (leased !== undefined) return begin(leased, fn);
+    return checkedOut(pool, begin, fn);
   });
 }
 
