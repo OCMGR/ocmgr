@@ -301,14 +301,28 @@ function html(text: string) {
 function visible(text: string) {
   return html(text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'));
 }
+// Graph renders a shared HTML body, so include a zone wherever the card shows a time.
+const calendarDate = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'UTC',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
 function line(text: string) {
   return text
     .split(/(<[^<>]+>)/g)
     .map((part) => {
       const link = /^<(https?:\/\/[^|<>]+)\|([^<>]*)>$/i.exec(part);
       if (link?.[1]) return `<a href="${html(link[1])}">${visible(link[2] ?? '')}</a>`;
-      const date = /^<!date\^[^|]+\|([^<>]*)>$/.exec(part);
-      if (date) return visible(date[1] ?? '');
+      const date = /^<!date\^([^^|]+)\^([^|]+)\|([^<>]*)>$/.exec(part);
+      if (date) {
+        const at = new Date(Number(date[1]) * 1000);
+        if (!Number.isFinite(at.getTime())) return visible(date[3] ?? '');
+        const day = calendarDate.format(at);
+        return date[2]?.includes('{time}')
+          ? `${day} at ${at.toISOString().slice(11, 16)} UTC`
+          : day;
+      }
       return visible(part)
         .replace(/\*([^*]+)\*/g, '<strong>$1</strong>')
         .replace(/`([^`]+)`/g, '<code>$1</code>');

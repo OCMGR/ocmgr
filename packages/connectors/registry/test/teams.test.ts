@@ -36,7 +36,12 @@ const members = {
   value: [person, { ...person, userId: sender, roles: ['guest'] }, { ...person, tenantId: sender }],
 };
 const message = buildRoutingMessage({
-  member: { id: 'member', name: 'Ada <at>All</at>', identities: [] },
+  member: {
+    id: 'member',
+    name: 'Ada <at>All</at>',
+    firstSeen: '2025-11-11T18:27:44.595Z',
+    identities: [],
+  },
   event: {
     source: 'github',
     type: 'issue_opened',
@@ -132,6 +137,9 @@ describe('Teams routing', () => {
     expect(content).toContain('&lt;at&gt;All&lt;/at&gt;');
     expect(content).toContain('href="https://example.org/?k=one&amp;x=two"');
     expect(content).toContain('Sent by Alex');
+    expect(content).toContain('first seen 11 Nov 2025');
+    expect(content).toContain('15 Sept 2026 at 12:00 UTC');
+    expect(content).not.toContain('T18:27:44');
     expect(content).not.toMatch(/<img|<!date|<at>/);
     await poster.update(receipt, { channelId, ...message });
     expect(request).toHaveBeenLastCalledWith(
