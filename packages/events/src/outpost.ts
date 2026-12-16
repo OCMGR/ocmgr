@@ -883,7 +883,7 @@ function createOutpostClientImpl(
       config,
       recentFailures: recent ? failures : null,
       lastAttemptStatus: recent?.attempts[0]?.status ?? null,
-      outpostDegraded: types === null || recent === null,
+      deliveryDegraded: types === null || recent === null,
       archivedAt: d.metadata?.[ARCHIVED_KEY] ?? null,
     });
   };

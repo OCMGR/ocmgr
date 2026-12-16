@@ -528,22 +528,18 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
                 : String(result.reason),
         });
     }
+    if (database.status === 'rejected')
+      return c.json({ status: 'error', database: 'unreachable', version: VERSION }, 503);
     const queueFailed =
       queue.status === 'rejected' ||
       (queue.value !== undefined &&
         queue.value.status !== 'ok' &&
         queue.value.status !== 'queue_failing');
-    const failed = database.status === 'rejected' || queueFailed;
     return c.json(
       {
         version: VERSION,
-        status:
-          database.status === 'rejected'
-            ? 'error'
-            : queue.status === 'rejected'
-              ? 'queue_stuck'
-              : 'ok',
-        database: database.status === 'fulfilled' ? 'ok' : 'unreachable',
+        status: queue.status === 'rejected' ? 'queue_stuck' : 'ok',
+        database: 'ok',
         latencyMs: Date.now() - startedAt,
         ...(timedOutChecks.length ? { timedOutChecks } : {}),
         ...(outpost.status === 'rejected'
@@ -559,7 +555,7 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
         ...(links.settings().enabled ? { links: links.snapshot() } : {}),
         queue: queue.status === 'rejected' ? 'unreadable' : (queue.value ?? 'not in this process'),
       },
-      failed ? 503 : 200,
+      queueFailed ? 503 : 200,
     );
   };
   let deepHealth: { expiresAt: number; response: Response } | undefined;
@@ -576,10 +572,9 @@ export function createApp(options: AppOptions): Hono<ApiEnv> {
     // whoami contains request-specific client data and is never shared.
     if (c.req.query('whoami') === '1') {
       const response = await deepSnapshot(c);
-      return c.json(
-        { ...((await response.json()) as Record<string, unknown>), client: clientDiagnostics(c) },
-        response.status as 200 | 503,
-      );
+      const body = (await response.json()) as Record<string, unknown>;
+      if (body.database === 'unreachable') return c.json(body, 503);
+      return c.json({ ...body, client: clientDiagnostics(c) }, response.status as 200 | 503);
     }
     const reply = (snapshot: Response) => {
       const response = snapshot.clone();

@@ -55,7 +55,7 @@ describe('held enable contract across surfaces', () => {
       list_destinations,
     ]) {
       const json = JSON.stringify(z.toJSONSchema(tool.output));
-      expect(json).toContain('outpostDegraded');
+      expect(json).toContain('deliveryDegraded');
       expect(json).toContain('history is unavailable');
       expect(tool.cli).toMatch(/^ocmgr events /);
       expect(tool.route).toContain('/v1/destinations');

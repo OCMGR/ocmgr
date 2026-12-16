@@ -102,7 +102,7 @@ describe('slow Outpost destination reads', () => {
     expect(fake.aborted).toContain('/attempts');
     expect(result).toMatchObject({
       id: destination.id,
-      outpostDegraded: true,
+      deliveryDegraded: true,
       recentFailures: null,
       lastAttemptStatus: null,
     });
@@ -119,7 +119,7 @@ describe('slow Outpost destination reads', () => {
     async (path) => {
       fake.failReads((request) => request === path);
       const result = await client.destination('w1', destination.id);
-      expect(result.outpostDegraded).toBe(true);
+      expect(result.deliveryDegraded).toBe(true);
       if (path === '/attempts') expect(result.recentFailures).toBeNull();
       else expect(result).toMatchObject({ config: {}, target: null });
       expect(JSON.stringify(result)).not.toContain('SECRET-MARKER');
@@ -149,7 +149,7 @@ describe('slow Outpost destination reads', () => {
       const result = await state.setDestinationEnabled('w1', destination.id, enabled);
       expect(result.disabledAt === null).toBe(enabled);
       expect(result).toMatchObject({
-        outpostDegraded: true,
+        deliveryDegraded: true,
         recentFailures: null,
         lastAttemptStatus: null,
       });
@@ -177,7 +177,7 @@ describe('slow Outpost destination reads', () => {
       );
       const started = performance.now();
       const [row] = await destinationsWithStats(client, 'w1');
-      expect(row).toMatchObject({ id: destination.id, outpostDegraded: true });
+      expect(row).toMatchObject({ id: destination.id, deliveryDegraded: true });
       if (slow === 'history') expect(row?.recentFailures).toBeNull();
       if (slow === 'metrics') expect(row?.deliveryStats).toBeNull();
       if (slow === 'last-success') expect(row?.deliveryStats?.lastDeliveredAt).toBeNull();

@@ -27175,7 +27175,7 @@ export interface operations {
         content: {
           'application/json': {
             /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
-            outpostDegraded?: boolean;
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27371,7 +27371,7 @@ export interface operations {
         content: {
           'application/json': {
             /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
-            outpostDegraded?: boolean;
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27476,7 +27476,7 @@ export interface operations {
             hosted: boolean;
             destinations: {
               /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
-              outpostDegraded?: boolean;
+              deliveryDegraded?: boolean;
               /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
               held?: {
                 /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27673,7 +27673,7 @@ export interface operations {
             /** @description The created destination, with sensitive settings withheld. */
             destination: {
               /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
-              outpostDegraded?: boolean;
+              deliveryDegraded?: boolean;
               /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
               held?: {
                 /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27788,7 +27788,7 @@ export interface operations {
         content: {
           'application/json': {
             /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
-            outpostDegraded?: boolean;
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */
@@ -27894,7 +27894,7 @@ export interface operations {
         content: {
           'application/json': {
             /** @description True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them. */
-            outpostDegraded?: boolean;
+            deliveryDegraded?: boolean;
             /** @description Held candidates while a webhook or queue destination is off; null while enabled or unsupported. */
             held?: {
               /** @description Upper bound on held events; previously attempted deliveries are excluded before sending. */

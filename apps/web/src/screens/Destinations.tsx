@@ -468,7 +468,7 @@ const destinationLast = (d: DestinationDetail): { text: string; tone: 'muted' | 
         }
       : destinationHealth(d);
 const destinationHealth = (d: DestinationDetail): { text: string; tone: 'muted' | 'danger' } =>
-  d.outpostDegraded
+  d.deliveryDegraded
     ? { text: 'Delivery history is temporarily unavailable.', tone: 'muted' }
     : d.failureReason
       ? { text: d.failureReason, tone: 'danger' }

@@ -4,8 +4,33 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, DEEP_HEALTH_CACHE_MS, DEEP_HEALTH_CHECK_BUDGET_MS } from '../src/app.js';
 import { RateLimiter } from '../src/rate-limit.js';
 import { parseTrustProxy } from '../src/trusted-proxy.js';
+import { VERSION } from '../src/version.js';
 
 afterEach(() => vi.useRealTimers());
+
+it.each(['/healthz', '/healthz?deep=1', '/healthz?whoami=1', '/healthz?deep=1&whoami=1'])(
+  'preserves the database-unreachable response at %s',
+  async (path) => {
+    const app = createApp({
+      db: {
+        keyResolution: async () => {
+          throw new Error('SECRET-MARKER');
+        },
+      } as unknown as TenantDb,
+      eventsClient: () => ({ health: async () => ({ ok: true }) }) as unknown as EventsClient,
+      queueHealth: async () => {
+        throw new Error('queue unavailable');
+      },
+    });
+    const response = await app.request(path);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      status: 'error',
+      database: 'unreachable',
+      version: VERSION,
+    });
+  },
+);
 
 it('coalesces and caches deep health snapshots, including failures', async () => {
   vi.useFakeTimers({ toFake: ['performance'] });
@@ -124,10 +149,13 @@ it.each(['outpost', 'queue', 'database', 'all'] as const)(
       latencyMs: number;
       outpost?: { ok: boolean; detail: string };
     };
-    expect(body.timedOutChecks).toEqual(slow === 'all' ? ['database', 'outpost', 'queue'] : [slow]);
-    expect(body.latencyMs).toBe(DEEP_HEALTH_CHECK_BUDGET_MS);
-    if (slow === 'outpost' || slow === 'all')
-      expect(body.outpost).toEqual({ ok: false, detail: 'timed out' });
+    if (slow === 'database' || slow === 'all') {
+      expect(body).toEqual({ status: 'error', database: 'unreachable', version: VERSION });
+    } else {
+      expect(body.timedOutChecks).toEqual([slow]);
+      expect(body.latencyMs).toBe(DEEP_HEALTH_CHECK_BUDGET_MS);
+      if (slow === 'outpost') expect(body.outpost).toEqual({ ok: false, detail: 'timed out' });
+    }
     expect(vi.getTimerCount()).toBe(0);
     expect((await app.request('/healthz?deep=1')).status).toBe(response.status);
     expect(health).toHaveBeenCalledOnce();
@@ -155,7 +183,8 @@ it('reports a rejected Outpost probe without failing deep health or leaking its 
 it('bounds deep diagnostics with whoami while keeping the caller data request-specific', async () => {
   vi.useFakeTimers();
   const app = createApp({
-    db: { keyResolution: never } as unknown as TenantDb,
+    db: { keyResolution: async () => {} } as unknown as TenantDb,
+    queueHealth: never,
     trustProxy: parseTrustProxy('1'),
   });
   const pending = app.request('/healthz?deep=1&whoami=1', {
@@ -165,7 +194,7 @@ it('bounds deep diagnostics with whoami while keeping the caller data request-sp
   const response = await pending;
   expect(response.status).toBe(503);
   expect(await response.json()).toMatchObject({
-    timedOutChecks: ['database'],
+    timedOutChecks: ['queue'],
     client: { ip: '192.0.2.1' },
   });
 });

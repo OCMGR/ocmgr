@@ -152,7 +152,7 @@ export const HeldSummary = z.object({
     .describe('Held delivery eligibility in hours; older events are not sent automatically.'),
 });
 export const DestinationViewSchema = z.object({
-  outpostDegraded: z
+  deliveryDegraded: z
     .boolean()
     .optional()
     .describe(

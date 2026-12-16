@@ -271,7 +271,7 @@ describe('native destinations through HTTP', () => {
         expect(row).toMatchObject({
           recentFailures: null,
           lastAttemptStatus: null,
-          outpostDegraded: true,
+          deliveryDegraded: true,
         });
     }
   });

@@ -784,7 +784,7 @@ export const TOOL_PRIVACY = {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',
   },
   // held contains only a candidate count, recording timestamp and fixed retention hours.
-  // outpostDegraded is delivery-service availability metadata on every destination view.
+  // deliveryDegraded is delivery-service availability metadata on every destination view.
   get_destination: {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',
   },
@@ -821,7 +821,7 @@ export const TOOL_PRIVACY = {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',
   },
   list_destinations: {
-    // destinations[].held and outpostDegraded: aggregate count/timestamp and service availability only; no member values.
+    // destinations[].held and deliveryDegraded: aggregate count/timestamp and service availability only; no member values.
     freeText: ['destinations[].deliveryStats.byReason[].reason'],
   },
   create_destinations_portal: {

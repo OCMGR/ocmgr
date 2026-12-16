@@ -138,7 +138,7 @@ describe.skipIf(databaseUrl() === null)('native destination REST', () => {
         });
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({
-          outpostDegraded: true,
+          deliveryDegraded: true,
           recentFailures: null,
         });
         expect(
@@ -158,7 +158,7 @@ describe.skipIf(databaseUrl() === null)('native destination REST', () => {
           ? body.destinations.find((d: { id: string }) => d.id === destination.id)
           : body;
         expect(row).toMatchObject({
-          outpostDegraded: true,
+          deliveryDegraded: true,
           recentFailures: null,
           lastAttemptStatus: null,
         });

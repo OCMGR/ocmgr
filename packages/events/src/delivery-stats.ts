@@ -115,8 +115,8 @@ export async function destinationsWithStats(
     return {
       ...destination,
       deliveryStats,
-      outpostDegraded:
-        destination.outpostDegraded === true || stats === null || latest[index]?.degraded === true,
+      deliveryDegraded:
+        destination.deliveryDegraded === true || stats === null || latest[index]?.degraded === true,
     };
   });
 }

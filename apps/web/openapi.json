@@ -60581,7 +60581,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "outpostDegraded": {
+                    "deliveryDegraded": {
                       "type": "boolean",
                       "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
                     },
@@ -60927,7 +60927,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "outpostDegraded": {
+                    "deliveryDegraded": {
                       "type": "boolean",
                       "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
                     },
@@ -61391,7 +61391,7 @@
                     "destination": {
                       "type": "object",
                       "properties": {
-                        "outpostDegraded": {
+                        "deliveryDegraded": {
                           "type": "boolean",
                           "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
                         },
@@ -61673,7 +61673,7 @@
                       "items": {
                         "type": "object",
                         "properties": {
-                          "outpostDegraded": {
+                          "deliveryDegraded": {
                             "type": "boolean",
                             "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
                           },
@@ -62057,7 +62057,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "outpostDegraded": {
+                    "deliveryDegraded": {
                       "type": "boolean",
                       "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
                     },
@@ -62331,7 +62331,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "outpostDegraded": {
+                    "deliveryDegraded": {
                       "type": "boolean",
                       "description": "True when optional delivery-service reads failed, timed out, or were omitted for a state change. Unknown attempt fields are null; unavailable statistics are null. State changes omit configuration details (config is empty and target is null). Read the destination again to refresh them."
                     },

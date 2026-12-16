@@ -787,7 +787,7 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
       disabledAt: null,
       recentFailures: null,
       lastAttemptStatus: null,
-      outpostDegraded: true,
+      deliveryDegraded: true,
     };
     const eventsClient = () =>
       ({
@@ -808,7 +808,7 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
         { ...context(ws, true), eventsClient },
         tool.input.parse(name === 'get_destination' ? { id: degraded.id } : {}),
       );
-      expect(JSON.stringify(result)).toContain('"outpostDegraded":true');
+      expect(JSON.stringify(result)).toContain('"deliveryDegraded":true');
       for (const canary of canaries) expect(JSON.stringify(result)).not.toContain(canary);
     }
     expect(JSON.stringify(await call(ws, 'list_routing_deliveries', {}, false))).toContain(NAME);
