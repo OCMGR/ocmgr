@@ -212,11 +212,14 @@ describe.skipIf(!live)('Outpost 1.2 → 1.11.1, real server through OCMGR', () =
     );
     expect(cli.stdout).toContain(failedId);
     expect(cli.stdout.includes(replacement)).toBe(false);
+    const disabled = await call<DestinationView>(`/v1/destinations/${id}/disable`, 'POST', {});
+    expect(disabled.disabledAt).not.toBeNull();
+    // The disable lookback includes the events just published. A positive
+    // candidate count requires an explicit held-event decision on enable.
+    expect(disabled.held?.count).toBeGreaterThan(0);
     expect(
-      (await call<DestinationView>(`/v1/destinations/${id}/disable`, 'POST', {})).disabledAt,
-    ).not.toBeNull();
-    expect(
-      (await call<DestinationView>(`/v1/destinations/${id}/enable`, 'POST', {})).disabledAt,
+      (await call<DestinationView>(`/v1/destinations/${id}/enable`, 'POST', { held: 'skip' }))
+        .disabledAt,
     ).toBeNull();
     await call(`/v1/destinations/${id}`, 'DELETE');
     expect(
