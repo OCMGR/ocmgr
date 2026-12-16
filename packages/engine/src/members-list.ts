@@ -522,9 +522,8 @@ function activityCte(
 export async function refreshMemberActivityRanks(tx: TenantTx): Promise<void> {
   // Erasure and graph rewrites take exclusive. Ingest can continue under shared.
   await lockWorkspace(tx, 'shared');
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended('member_activity_ranks:' || ${tx.workspaceId}, 0))`,
-  );
+  // A dedicated two-integer namespace serializes rank refreshes per workspace.
+  await tx.execute(sql`select pg_advisory_xact_lock(20261216, hashtext(${tx.workspaceId}))`);
   const erasure = await notErasedActivitySql(tx, {
     memberId: sql`i.member_id`,
     identityId: sql`i.id`,

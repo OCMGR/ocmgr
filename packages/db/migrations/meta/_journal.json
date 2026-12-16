@@ -2486,6 +2486,13 @@
       "when": 1797331097300,
       "tag": "0354_member_sink_activity",
       "breakpoints": true
+    },
+    {
+      "idx": 355,
+      "version": "7",
+      "when": 1797384733869,
+      "tag": "0355_member_activity_ranks",
+      "breakpoints": true
     }
   ]
 }
