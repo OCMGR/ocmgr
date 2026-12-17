@@ -423,6 +423,7 @@ export const send_member_card = // ---------------------------------------------
         {
           run: ctx.run,
           actor: ctx.actor,
+          ...(ctx.cardSenderName ? { senderName: ctx.cardSenderName } : {}),
           // The card links to the member's page on this instance.
           ...(ctx.publicUrl === undefined ? {} : { publicUrl: ctx.publicUrl }),
           posterFor: async (connectionId: string) => {
@@ -472,6 +473,7 @@ export const send_organisation_card = defineTool({
       {
         run: ctx.run,
         actor: ctx.actor,
+        ...(ctx.cardSenderName ? { senderName: ctx.cardSenderName } : {}),
         ...(ctx.publicUrl === undefined ? {} : { publicUrl: ctx.publicUrl }),
         posterFor: async (connectionId: string) => {
           const row = await ctx.run((tx) => connectionForRouting(tx, connectionId));

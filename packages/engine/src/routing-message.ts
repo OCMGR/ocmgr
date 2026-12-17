@@ -128,6 +128,10 @@ export interface IdentityChip {
 
 /** Everything the card shows. Assembled by `routing.ts` from the graph. */
 export interface RoutingMessageSubject {
+  intent?: 'member' | 'activity';
+  noActivity?: boolean;
+  replyHours?: number;
+  sample?: boolean;
   member: {
     id: string;
     name: string;
@@ -233,97 +237,102 @@ export interface RoutingMessage {
   blocks: unknown[];
 }
 
-/**
- * Build the card.
- *
- * Deliberately one `section` with a headline, one `section` with the person,
- * and one `context` with the links — not a `header` block. A `header` is
- * 24-point bold and a channel receiving thirty of them a day is unreadable;
- * routing has to survive being on all the time.
- */
+function section(text: string) {
+  return { type: 'section', text: { type: 'mrkdwn', verbatim: true, text: clipMrkdwn(text) } };
+}
+
+function context(parts: string[]) {
+  return {
+    type: 'context',
+    elements: [{ type: 'mrkdwn', verbatim: true, text: clipMrkdwn(parts.join('  ·  ')) }],
+  };
+}
+
+const labels = new Map([
+  ['github', 'GitHub'],
+  ['slack', 'Slack'],
+  ['discourse', 'Discourse'],
+  ['csv', 'CSV'],
+  ['self', 'Datum'],
+  ['generic', 'Custom source'],
+]);
+function sourceLabel(source: string) {
+  return escapeMrkdwn(clip(labels.get(source) ?? source, MAX_FIELD));
+}
+
+function attribution(footer: string) {
+  return section(escapeMrkdwn(clip(footer.trim(), MAX_TITLE + MAX_FIELD + 16)));
+}
+
+/** Keep the action and its link prominent. Use compact context for supporting facts. */
 export function buildRoutingMessage(subject: RoutingMessageSubject): RoutingMessage {
   const { member, event } = subject;
-  // Clipped raw, then escaped. The other order cuts inside an entity.
   const name = escapeMrkdwn(clip(member.name, MAX_FIELD));
   const verb = escapeMrkdwn(clip(verbFor(event.type), MAX_FIELD));
-  const eventUrl = safeUrl(event.url);
-  const title = event.title === undefined ? undefined : clip(event.title, MAX_TITLE);
-
-  // The headline. A title is the one piece of free text a stranger controls,
-  // so it is escaped and it is the *thing's* title — never anything anybody
-  // typed into a message body (ADR 0007).
-  const titlePart =
-    title === undefined
-      ? ''
-      : eventUrl === undefined
-        ? `: ${escapeMrkdwn(title)}`
-        : `: ${link(eventUrl, title)}`;
-  const headline =
-    subject.template !== undefined && subject.template.trim() !== ''
-      ? escapeMrkdwn(clip(subject.template.trim(), MAX_TITLE))
-      : `*${name}* ${verb}${titlePart}`;
-
-  const facts: string[] = [];
-  if (member.company !== undefined) facts.push(escapeMrkdwn(clip(member.company, MAX_FIELD)));
-  if (member.title !== undefined) facts.push(escapeMrkdwn(clip(member.title, MAX_FIELD)));
-  if (member.firstSeen !== undefined) {
-    facts.push(`first seen ${slackDate(member.firstSeen, '{date_short}', member.firstSeen)}`);
-  }
-  if (subject.firstTimeContributor === true) facts.push('*first time here*');
-
-  const where: string[] = [escapeMrkdwn(clip(event.source, MAX_FIELD))];
-  if (event.place !== undefined) where.push(escapeMrkdwn(clip(event.place, MAX_FIELD)));
-  where.push(slackDate(event.occurredAt, '{date_short_pretty} at {time}', event.occurredAt));
-
-  const blocks: unknown[] = [
-    { type: 'section', text: { type: 'mrkdwn', verbatim: true, text: clipMrkdwn(headline) } },
-  ];
-  if (facts.length > 0) {
-    blocks.push({
-      type: 'context',
-      elements: [{ type: 'mrkdwn', verbatim: true, text: clipMrkdwn(facts.join('  ·  ')) }],
-    });
-  }
-  if (member.identities.length > 0) {
-    const chips = identityChips(member.identities);
-    const more =
-      member.moreIdentities !== undefined && member.moreIdentities > 0
-        ? `  ·  +${member.moreIdentities} more`
-        : '';
-    blocks.push({
-      type: 'context',
-      elements: [{ type: 'mrkdwn', verbatim: true, text: clipMrkdwn(`Also ${chips}${more}`) }],
-    });
-  }
-  const trail: string[] = [where.join('  ·  ')];
+  const url = safeUrl(event.url);
   const memberUrl = safeUrl(subject.memberUrl);
-  if (memberUrl !== undefined) {
-    trail.push(link(memberUrl, `${clip(member.name, MAX_FIELD)} in Datum`));
+  const title = event.title?.trim() ? clip(event.title.trim(), MAX_TITLE) : undefined;
+  const segment = event.type === 'segment.entered' || event.type === 'segment.left';
+  const profile = subject.intent === 'member';
+  const where: string[] = [];
+  if (!segment) where.push(sourceLabel(event.source));
+  if (event.place) where.push(escapeMrkdwn(clip(event.place, MAX_FIELD)));
+  where.push(slackDate(event.occurredAt, '{date_short_pretty} at {time}', event.occurredAt));
+  const action = title ? `${verb}: ${url ? link(url, title) : escapeMrkdwn(title)}` : verb;
+  const headline = subject.template?.trim()
+    ? escapeMrkdwn(clip(subject.template.trim(), MAX_TITLE))
+    : profile
+      ? `*${name}*`
+      : `*${name}* ${action}`;
+  const blocks: unknown[] = [];
+  const reason = [
+    subject.sample ? 'Sample from Datum' : '',
+    subject.replyHours
+      ? `Needs a reply · Unanswered for at least ${subject.replyHours}h`
+      : subject.firstTimeContributor
+        ? 'First contribution'
+        : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (reason) blocks.push(context([`*${reason}*`]));
+  blocks.push(section(headline));
+  if (!profile) blocks.push(context(where));
+  const facts: string[] = [];
+  if (member.title) facts.push(escapeMrkdwn(clip(member.title, MAX_FIELD)));
+  if (member.company) facts.push(escapeMrkdwn(clip(member.company, MAX_FIELD)));
+  if (member.firstSeen && (profile || segment || !subject.firstTimeContributor))
+    facts.push(`first seen ${slackDate(member.firstSeen, '{date_short}', member.firstSeen)}`);
+  if (facts.length) blocks.push(context(facts));
+  if (profile && !subject.noActivity) {
+    blocks.push(section(`*Latest activity*\n${action}`), context(where));
   }
-  blocks.push({
-    type: 'context',
-    elements: [{ type: 'mrkdwn', verbatim: true, text: clipMrkdwn(trail.join('  ·  ')) }],
-  });
-  if (subject.footer !== undefined && subject.footer.trim() !== '') {
-    blocks.push({
-      type: 'context',
-      elements: [
-        {
-          type: 'mrkdwn',
-          verbatim: true,
-          text: clipMrkdwn(escapeMrkdwn(clip(subject.footer.trim(), MAX_TITLE))),
-        },
-      ],
-    });
+  if (member.identities.length && !subject.replyHours) {
+    const more = member.moreIdentities ? `  ·  +${member.moreIdentities} more` : '';
+    blocks.push(
+      context([
+        `${profile || segment ? 'Accounts' : 'Also'}  ${identityChips(member.identities)}${more}`,
+      ]),
+    );
   }
-
-  // The fallback: what a phone notification and a screen reader get. Same
-  // facts, no markup — and escaped for the same reason the blocks are, because
-  // Slack renders mrkdwn in `text` too when there are no blocks to prefer.
+  if (subject.footer?.trim()) blocks.push(attribution(subject.footer));
+  const actions: string[] = [];
+  if (!subject.noActivity && url && (subject.replyHours || !title || subject.template?.trim()))
+    actions.push(
+      link(url, subject.replyHours ? 'Open thread' : segment ? 'View segment' : 'View activity'),
+    );
+  if (memberUrl)
+    actions.push(
+      link(memberUrl, subject.sample ? 'Open Datum' : `${clip(member.name, MAX_FIELD)} in Datum`),
+    );
+  if (actions.length) blocks.push(context(actions));
+  const summary = subject.noActivity
+    ? name
+    : `${name} ${verb}${title ? `: ${escapeMrkdwn(title)}` : ''} (${where.join(' · ')})`;
   const plain = clipMrkdwn(
-    `${name} ${verb}` +
-      (title !== undefined ? `: ${escapeMrkdwn(title)}` : '') +
-      ` (${where.join(' · ')})`,
+    [reason, summary, subject.footer?.trim() ? escapeMrkdwn(subject.footer.trim()) : undefined]
+      .filter(Boolean)
+      .join(' — '),
     MAX_FALLBACK,
   );
   return { text: plain, blocks };
@@ -388,22 +397,18 @@ export function buildOrganisationMessage(subject: OrganisationCardSubject): Rout
       : '') +
     ` — ${people}`;
 
-  const blocks: unknown[] = [
-    { type: 'section', text: { type: 'mrkdwn', verbatim: true, text: clipMrkdwn(headline) } },
-  ];
+  const blocks: unknown[] = [section(headline)];
   if (organisation.employees !== undefined) {
-    blocks.push({
-      type: 'context',
-      elements: [
-        {
-          type: 'mrkdwn',
-          verbatim: true,
-          text: clipMrkdwn(
-            `${organisation.employees.toLocaleString('en-US')} employees, from enrichment`,
-          ),
-        },
-      ],
-    });
+    blocks.push(
+      context([`${organisation.employees.toLocaleString('en-US')} employees, from enrichment`]),
+    );
+  }
+  if (subject.contributors.length) {
+    blocks.push(
+      context([
+        `Top contributors: ${subject.contributors.map((n) => escapeMrkdwn(clip(n, MAX_FIELD))).join(', ')}`,
+      ]),
+    );
   }
   let latestPlain: string | undefined;
   if (latest !== undefined) {
@@ -416,60 +421,17 @@ export function buildOrganisationMessage(subject: OrganisationCardSubject): Rout
         : url === undefined
           ? `: ${escapeMrkdwn(title)}`
           : `: ${link(url, title)}`;
-    const trail: string[] = [escapeMrkdwn(clip(latest.source, MAX_FIELD))];
-    if (latest.place !== undefined) trail.push(escapeMrkdwn(clip(latest.place, MAX_FIELD)));
+    const trail = [sourceLabel(latest.source)];
+    if (latest.place) trail.push(escapeMrkdwn(clip(latest.place, MAX_FIELD)));
     trail.push(slackDate(latest.occurredAt, '{date_short_pretty}', latest.occurredAt));
-    blocks.push({
-      type: 'context',
-      elements: [
-        {
-          type: 'mrkdwn',
-          verbatim: true,
-          text: clipMrkdwn(`Latest: ${verb}${titlePart}  ·  ${trail.join('  ·  ')}`),
-        },
-      ],
-    });
+    if (!title && url) trail.push(link(url, 'View activity'));
+    blocks.push(section(`*Latest activity*\n${verb}${titlePart}`), context(trail));
     latestPlain = `latest: ${verb}${title === undefined ? '' : `: ${escapeMrkdwn(title)}`}`;
   }
-  if (subject.contributors.length > 0) {
-    blocks.push({
-      type: 'context',
-      elements: [
-        {
-          type: 'mrkdwn',
-          verbatim: true,
-          text: clipMrkdwn(
-            `Top contributors: ${subject.contributors.map((n) => escapeMrkdwn(clip(n, MAX_FIELD))).join(', ')}`,
-          ),
-        },
-      ],
-    });
-  }
+  if (subject.footer?.trim()) blocks.push(attribution(subject.footer));
   const pageUrl = safeUrl(subject.organisationUrl);
-  if (pageUrl !== undefined) {
-    blocks.push({
-      type: 'context',
-      elements: [
-        {
-          type: 'mrkdwn',
-          verbatim: true,
-          text: clipMrkdwn(link(pageUrl, `${clip(organisation.name, MAX_FIELD)} in Datum`)),
-        },
-      ],
-    });
-  }
-  if (subject.footer !== undefined && subject.footer.trim() !== '') {
-    blocks.push({
-      type: 'context',
-      elements: [
-        {
-          type: 'mrkdwn',
-          verbatim: true,
-          text: clipMrkdwn(escapeMrkdwn(clip(subject.footer.trim(), MAX_TITLE))),
-        },
-      ],
-    });
-  }
+  if (pageUrl)
+    blocks.push(context([link(pageUrl, `${clip(organisation.name, MAX_FIELD)} in Datum`)]));
   const plain = clipMrkdwn(
     `${name}: ${people}${latestPlain === undefined ? '' : ` (${latestPlain})`}`,
     MAX_FALLBACK,

@@ -75,6 +75,7 @@ import {
   ScrollPage,
   usePhone,
 } from '../ui/Shell.js';
+import { DestinationSummary } from '../ui/SlackTargetPicker.js';
 import { Sparkline } from '../ui/Sparkline.js';
 import { STATUS_TONES, StatusChip } from '../ui/StatusChip.js';
 import { useToast } from '../ui/Toast.js';
@@ -2010,6 +2011,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
           kind={dialog}
           connections={dialog === 'crm' ? crm : slack}
           email={session.data?.user?.email}
+          displayName={session.data?.user?.name}
           onClose={() => setDialog(null)}
         />
       )}
@@ -2021,18 +2023,20 @@ function SegmentDeliveryDialog({
   kind,
   connections,
   email,
+  displayName,
   onClose,
 }: {
   status: SegmentStatus;
   kind: 'slack' | 'crm' | 'notify';
   connections: NonNullable<ReturnType<typeof useConnections>['data']>['connections'];
   email: string | undefined;
+  displayName: string | undefined;
   onClose: () => void;
 }) {
   const [connectionId, setConnectionId] = useState(connections[0]?.id ?? '');
   const [channel, setChannel] = useState('');
   const [sinkId, setSinkId] = useState<string>();
-  const discover = useDiscoveredTargets(kind === 'slack' ? connectionId : undefined);
+  const discover = useDiscoveredTargets(kind !== 'crm' ? connectionId : undefined);
   const rule = useCreateRoutingRule();
   const create = useCreateSink();
   const verify = useVerifySink();
@@ -2081,7 +2085,10 @@ function SegmentDeliveryDialog({
           filter: { segment: status.id },
           destinationConnectionId: connectionId,
           ...(kind === 'notify'
-            ? { destinationUserEmail: email as string }
+            ? {
+                destinationUserEmail: email as string,
+                ...(displayName ? { destinationUserName: displayName } : {}),
+              }
             : { destinationChannelId: channel, destinationChannelName: chosen?.name ?? channel }),
           enabled: true,
         });
@@ -2149,6 +2156,15 @@ function SegmentDeliveryDialog({
             ))}
           </select>
         </label>
+      )}
+      {kind !== 'crm' && (
+        <DestinationSummary
+          connection={connection}
+          details={discover.data?.details}
+          target={
+            kind === 'notify' ? 'Your direct messages' : chosen ? `#${chosen.name}` : undefined
+          }
+        />
       )}
       {discover.isError && (
         <div role="alert" className="text-base text-ink">

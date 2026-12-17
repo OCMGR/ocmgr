@@ -526,7 +526,7 @@ describe('Settings → Routing', () => {
     const toggle = await screen.findByRole('switch', { name: 'Everything → #firehose' });
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
-    await user.click(screen.getByRole('button', { name: 'Switch on' }));
+    await user.click(await screen.findByRole('button', { name: 'Switch on' }));
     await waitFor(() =>
       expect(
         requestsTo('/v1/routing-rules/rule-2').find((r) => r.method === 'PATCH')?.body,
@@ -599,6 +599,11 @@ describe('Settings → Routing', () => {
       await screen.findByRole('button', { name: 'More actions for New issues → #support' }),
     );
     await user.click(await screen.findByRole('menuitem', { name: 'Send a test message' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Send a sample card?' });
+    expect(await within(confirm).findByText('Slack · Lattice')).toBeVisible();
+    expect(confirm).toHaveTextContent('#support');
+    expect(requestsTo('/v1/routing-rules/rule-1/test')).toHaveLength(0);
+    await user.click(await within(confirm).findByRole('button', { name: 'Send sample' }));
     await waitFor(() => expect(requestsTo('/v1/routing-rules/rule-1/test')).toHaveLength(1));
     expect(requestsTo('/v1/routing-rules/rule-1').filter((r) => r.method === 'PATCH')).toHaveLength(
       0,

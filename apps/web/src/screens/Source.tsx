@@ -47,7 +47,12 @@ import {
 import { verifyConnection } from '../api/verification.js';
 import { docsUrl, setupGuideUrl } from '../lib/docs.js';
 import { ago, dayKey } from '../lib/since.js';
-import { isDestinationConnection, sourceHealth, sourceName } from '../lib/source-health.js';
+import {
+  isCompletedCsv,
+  isDestinationConnection,
+  sourceHealth,
+  sourceName,
+} from '../lib/source-health.js';
 import { uiErrorMessage, uiErrorText } from '../lib/ui-error-text.js';
 import { Confirm } from '../ui/Confirm.js';
 import { FactStrip, Fact as KeyFact } from '../ui/Facts.js';
@@ -1120,6 +1125,8 @@ function ConnectionScreen({
                     </div>
                     {c.status === 'disconnected' ? (
                       <span className="text-danger">Disconnected</span>
+                    ) : isCompletedCsv(c) ? (
+                      <span className="text-base">{health.sentence}</span>
                     ) : (
                       <StatusWord family="source" state={health.state} />
                     )}

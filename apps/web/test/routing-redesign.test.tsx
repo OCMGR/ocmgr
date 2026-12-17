@@ -169,7 +169,7 @@ it('joins a public channel and tests only after confirmation', async () => {
   const { user } = mountAt('/settings?section=routing');
   await user.click(await screen.findByRole('button', { name: 'Let the app join #support →' }));
   expect(recorded.filter((r) => r.path.endsWith('/test'))).toHaveLength(0);
-  await user.click(screen.getByRole('button', { name: 'Join and send test' }));
+  await user.click(await screen.findByRole('button', { name: 'Join and send test' }));
   await waitFor(() =>
     expect(
       recorded.find((r) => r.method === 'PATCH' && r.path === '/v1/connections/conn-2')?.body,

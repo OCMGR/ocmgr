@@ -458,6 +458,36 @@ describe('verify', () => {
 });
 
 describe('discover', () => {
+  it('refuses destinations from a token for a different workspace', async () => {
+    const { connector } = harness();
+    await expect(connector.discover(ctxFor({ teamId: 'T0OTHER' }))).rejects.toThrow(
+      /different workspace/,
+    );
+  });
+  it('uses a display name when a username is missing and omits ID-only choices', async () => {
+    const fake = fakeSlack();
+    const connector = createSlackApiConnector({
+      fetch: async (url, init) => {
+        if (String(url).endsWith('/users.list'))
+          return Response.json({
+            ok: true,
+            members: [
+              { id: 'UNAME', profile: { display_name: 'Alex Example' } },
+              { id: 'UEMPTY', name: 'UEMPTY' },
+            ],
+          });
+        if (String(url).endsWith('/conversations.list'))
+          return Response.json({
+            ok: true,
+            channels: [{ id: 'CEMPTY', is_channel: true, is_private: false }],
+          });
+        return fake.fetch(url, init);
+      },
+    });
+    const result = (await connector.discover(ctxFor())) as SlackApiDiscovery;
+    expect(result.users).toEqual([expect.objectContaining({ id: 'UNAME', name: 'Alex Example' })]);
+    expect(result.channels).toEqual([]);
+  });
   it('lists public, unarchived channels and never a private one', async () => {
     const { connector } = harness();
     const d = (await connector.discover(ctxFor())) as SlackApiDiscovery;

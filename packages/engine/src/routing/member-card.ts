@@ -15,6 +15,13 @@ import { identities, memberProfiles } from './shared.js';
 
 export { looksLikeEmail };
 
+const opaque = /^(?:[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}|(?:csv:)?row:[\da-f]+|[\da-f]{32,})$/i;
+
+export function cardSender(displayName?: string) {
+  const name = displayName?.trim();
+  return name && !name.includes('@') && !opaque.test(name) ? name : 'Datum';
+}
+
 /** How many of a member's other accounts the card names before it says "+N more". */
 export const MAX_IDENTITY_CHIPS = 4;
 
@@ -35,9 +42,13 @@ export function placeOf(
       ? `#${candidate.channelName}`
       : (candidate.repoName ??
         candidate.categoryName ??
-        candidate.channelId ??
         (ref !== null && !/^https?:\/\//.test(ref) ? ref : undefined));
-  return place !== undefined && !looksLikeEmail(place) ? place : undefined;
+  return place &&
+    !looksLikeEmail(place) &&
+    !opaque.test(place) &&
+    !/^[CDG][A-Z0-9]{8,}$/.test(place)
+    ? place
+    : undefined;
 }
 
 export const attr = (attrs: Record<string, unknown>, key: string): string | undefined => {
@@ -120,7 +131,7 @@ export async function memberCardOf(
    * member an ad-hoc card is most likely to be about.
    */
   const notAnAddress = (value: string | undefined): string | undefined =>
-    value === undefined || looksLikeEmail(value) ? undefined : value;
+    value === undefined || looksLikeEmail(value) || opaque.test(value) ? undefined : value;
 
   const urlByIdentity = new Map<string, string>();
   const handleByIdentity = new Map<string, string>();
@@ -156,7 +167,11 @@ export async function memberCardOf(
   const shown = identityRows.filter((i) => i.source !== headline);
   const chips: IdentityChip[] = [];
   for (const i of shown) {
-    const handle = notAnAddress(handleByIdentity.get(i.id)) ?? notAnAddress(i.externalId);
+    const handle =
+      notAnAddress(handleByIdentity.get(i.id)) ??
+      (i.source === 'csv' || (i.source === 'slack' && /^[UW][A-Z0-9]+$/.test(i.externalId))
+        ? undefined
+        : notAnAddress(i.externalId));
     if (handle === undefined) continue;
     const url = urlByIdentity.get(i.id);
     chips.push({ source: i.source, handle, ...(url !== undefined ? { url } : {}) });

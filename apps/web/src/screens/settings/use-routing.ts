@@ -220,14 +220,8 @@ export function useRoutingSettings({
   // The Slack export importer has no posting credentials.
   const destinations = connections.filter(isMessagingConnection);
   const chosen = draft.connectionId === '' ? destinations[0]?.id : draft.connectionId;
-  /*
-   * The channels and people, from the connection's own `discover`. It can
-   * fail — a token with no `channels:read`, a Slack having a moment — and the
-   * Slack picker then falls back to an id typed by hand rather than blocking the
-   * form on somebody else's API. People are the customer's own team only:
-   * `discover` has already left out everybody a rule may not direct-message.
-   */
-  const targets = useDiscoveredTargets(chosen);
+  // Never substitute a raw destination ID if provider discovery fails.
+  const targets = useDiscoveredTargets(sheet ? chosen : undefined);
   const channels = (targets.data?.targets ?? []).filter(
     (t) => t.kind === 'channel' && t.selectable,
   );

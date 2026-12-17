@@ -92,6 +92,7 @@ describe.skipIf(databaseUrl() === null)('segment cards after a merge', () => {
       loadDeliverySubject(tx, delivery, { publicUrl: 'https://ocmgr.example' }),
     );
     expect(subject.member.id).toBe(survivor);
+    expect(subject.event.url).toMatch(/^https:\/\/ocmgr\.example\/segments\?open=[a-f0-9-]+$/);
     expect(subject.memberUrl).toBe(`https://ocmgr.example/members/${survivor}`);
     // Both accounts now belong to the survivor, and the card shows them.
     expect(subject.member.identities.length + (subject.member.moreIdentities ?? 0)).toBe(2);

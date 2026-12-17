@@ -272,6 +272,9 @@ describe('phone overlays', () => {
       'Send a test message',
     );
     await user.click(menu.getByRole('menuitem', { name: 'Send a test message' }));
+    expect(await screen.findByText('Slack · Lattice')).toBeVisible();
+    expect(recorded.some((r) => r.path.endsWith('/test'))).toBe(false);
+    await user.click(await screen.findByRole('button', { name: 'Send sample' }));
     expect(screen.queryByRole('menu')).toBeNull();
     await waitFor(() =>
       expect(recorded.some((r) => r.path.includes('/test') && r.method === 'POST')).toBe(true),
@@ -281,7 +284,7 @@ describe('phone overlays', () => {
     const add = within(dialog).getByRole('button', { name: '+ Add condition' });
     await user.click(add);
     await user.click(portal().getByRole('menuitem', { name: 'Member' }));
-    expect(within(dialog).getByRole('textbox', { name: 'Member' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('combobox', { name: 'Member' })).toBeInTheDocument();
     await user.click(add);
     portal();
     await user.keyboard('{Escape}');

@@ -4,6 +4,7 @@ import { api, unwrap } from '../../api/client.js';
 import { useCanWrite } from '../../api/permissions.js';
 import { activeWorkspace, useSession, useWorkspaceMembers } from '../../api/session.js';
 import { dayMonthYear } from '../../lib/language.js';
+import { mentionLabel } from '../../lib/mention-label.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Control } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
@@ -164,7 +165,7 @@ export function MemberNotes({
                   (p) => (p.userId ?? p.user?.id) === event.target.value,
                 );
                 const id = person?.userId ?? person?.user?.id;
-                const label = person?.user?.name || 'Team member';
+                const label = person && mentionLabel(person);
                 if (!id || !label) return;
                 setBody((value) => `${value}${value ? ' ' : ''}@${label} `);
                 setMentions((value) => [...value.filter((m) => m.id !== id), { id, label }]);
@@ -177,7 +178,7 @@ export function MemberNotes({
                   key={person.userId ?? person.user?.id}
                   value={person.userId ?? person.user?.id}
                 >
-                  {person.user?.name || person.user?.email}
+                  {mentionLabel(person)}
                 </option>
               ))}
             </select>

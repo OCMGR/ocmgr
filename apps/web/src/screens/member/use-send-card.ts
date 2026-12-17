@@ -13,7 +13,13 @@ export function useSendCard() {
   const [note, setNote] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
   const targets = useDiscoveredTargets(chosen);
-  const options = (targets.data?.targets ?? []).filter((t) => t.kind === kind && t.selectable);
+  const options =
+    targets.isSuccess &&
+    !targets.isFetching &&
+    targets.data.ok !== false &&
+    postable.some((c) => c.id === chosen)
+      ? targets.data.targets.filter((t) => t.kind === kind && t.selectable)
+      : [];
   return {
     postable,
     connectionId,

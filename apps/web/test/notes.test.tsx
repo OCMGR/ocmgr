@@ -36,6 +36,41 @@ it('shows notes as text and retries a failed save with the same request ID', asy
   await waitFor(() => expect(screen.queryByLabelText('Add a note')).toBeNull());
 });
 
+it('keeps an email-only teammate mention in the text sent on edit', async () => {
+  const email = 'teammate@example.test';
+  const teammate = { userId: 'user-2', user: { id: 'user-2', name: '', email } };
+  const note = {
+    id: 'own',
+    createdAt: new Date().toISOString(),
+    createdBy: { type: 'user', id: 'user-1' },
+    body: '',
+    mentions: [] as string[],
+  };
+  server.use(
+    http.get('/auth/organization/list-members', () => HttpResponse.json({ members: [teammate] })),
+    http.get('/v1/notes', () => HttpResponse.json({ notes: note.body ? [note] : [] })),
+    http.post('/v1/notes', async ({ request }) => {
+      Object.assign(note, await request.json());
+      note.body = note.body.trim();
+      return HttpResponse.json(note);
+    }),
+    http.patch('/v1/notes/own', async ({ request }) => {
+      note.body = ((await request.json()) as { body: string }).body;
+      return HttpResponse.json(note);
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const option = await screen.findByRole('option', { name: email });
+  await user.selectOptions(screen.getByLabelText('Mention a teammate'), option);
+  expect(screen.getByLabelText('Add a note')).toHaveValue(`@${email} `);
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  await user.click(await screen.findByRole('button', { name: 'Edit' }));
+  expect(note.mentions).toEqual([teammate.userId]);
+  await user.type(screen.getByLabelText('Edit note'), ' please review');
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  expect(await screen.findByText(`@${email} please review`)).toBeVisible();
+});
+
 it('shows actions only to the author and edits inline before confirming deletion', async () => {
   let own = {
     id: 'own',

@@ -521,7 +521,10 @@ export async function setSegmentMemberStatus(
 }
 
 export interface NoteMentionService {
-  detect?(body: string): Promise<string[]>;
+  detect?(
+    body: string,
+    previous?: { body: string; mentions: readonly string[]; legacyPlaceholder?: boolean },
+  ): Promise<string[]>;
   validate(ids: string[]): Promise<boolean>;
   notify(input: {
     userId: string;
@@ -725,7 +728,14 @@ export async function updateNoteWithMentions(
 ) {
   const input = UpdateNoteInput.parse(raw);
   const previous = await run((tx) => authoredNote(tx, input.note_id, actor));
-  const mentions = (await service?.detect?.(input.body)) ?? [];
+  // The prior note lets an ambiguous label keep the teammate it already named.
+  // Only the old member profile composer inserted a generic "@Team member".
+  const mentions =
+    (await service?.detect?.(input.body, {
+      body: previous.body ?? '',
+      mentions: previous.mentionUserIds,
+      legacyPlaceholder: Boolean(previous.memberId && previous.createdByType === 'user'),
+    })) ?? [];
   await validateNoteMentions(mentions, service);
   const note = await mutateNote(run, input.dry_run, (tx) => updateNote(tx, input, actor, mentions));
   if (!input.dry_run)

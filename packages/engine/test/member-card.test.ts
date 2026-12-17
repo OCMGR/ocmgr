@@ -142,6 +142,7 @@ describe.skipIf(databaseUrl() === null)('send a member card', () => {
   const wire = (at?: Date) => ({
     run: <T>(fn: Parameters<typeof dbx.db.tenant<T>>[1]): Promise<T> => dbx.db.tenant(ws, fn),
     actor: { type: 'user' as const, id: 'ada@acme.io' },
+    senderName: 'Ada Smith',
     posterFor: async () => ({ poster: slack as MessagePoster }),
     ...(at !== undefined ? { now: () => at } : {}),
   });
@@ -516,13 +517,14 @@ describe.skipIf(databaseUrl() === null)('send a member card', () => {
     const rendered = JSON.stringify(post);
     expect(rendered).toContain('Ada Lovelace');
     expect(rendered).toContain('Lattice');
-    // What the person last did is the headline, not "here is a contact record".
+    expect(rendered).toContain('Latest activity');
     expect(rendered).toContain('Crash on startup');
-    expect(rendered).toContain('worth a reply — sent by ada@acme.io');
+    expect(rendered).toContain('worth a reply — sent by Ada Smith');
     // ADR 0007: the member has an address on the golden record and on an
     // observation, and neither reaches Slack.
     expect(rendered).not.toContain('ada@lattice.example');
     expect(rendered).not.toContain('@lattice');
+    expect(rendered).not.toContain('ada@acme.io');
   });
 
   it('will not use an address as the name, however the graph came by one', async () => {
@@ -559,6 +561,7 @@ describe.skipIf(databaseUrl() === null)('send a member card', () => {
     const rendered = JSON.stringify(slack.posts[0]);
     expect(rendered).not.toContain('grace@lattice.example');
     expect(rendered).toContain('Somebody');
+    expect(rendered).not.toMatch(/row-9|joined|Latest activity/);
   });
 
   it.each([
@@ -744,9 +747,13 @@ describe.skipIf(databaseUrl() === null)('send a member card', () => {
       wire(),
     );
     expect(first.sent).toBe(true);
-    await expect(
-      sendMemberCard({ memberId, connectionId: destination, channelId: 'C0SUPPORT' }, wire()),
-    ).rejects.toBeInstanceOf(RoutingTestCooldownError);
+    const duplicate = sendMemberCard(
+      { memberId, connectionId: destination, channelId: 'COTHER' },
+      wire(),
+    );
+    await expect(duplicate).rejects.toBeInstanceOf(RoutingTestCooldownError);
+    await expect(duplicate).rejects.toThrow(/this member.*Wait \d+s.*different destination/);
+    await expect(duplicate).rejects.not.toThrow(/test|[a-f0-9-]{36}/i);
     expect(slack.posts).toHaveLength(1);
 
     // …and the minute is a minute, not a lock.
