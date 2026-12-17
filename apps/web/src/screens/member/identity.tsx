@@ -6,16 +6,34 @@ import { usePhone } from '../../ui/Shell.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import type { Confirmation } from './confirmation.js';
 import { ConfirmDialog } from './confirmation.js';
-import { Retry, railHeading, railSection, Skeleton, SourceGlyph, textAction } from './parts.js';
+import { linkOrigin } from './link-origin.js';
+import {
+  PanelHeader,
+  PanelRow,
+  panelAction,
+  panelFooter,
+  profileCard,
+  Retry,
+  Skeleton,
+  SourceGlyph,
+} from './parts.js';
 
 function method(link: LinkExplanation | undefined, member: Member) {
   if (!link) return { label: 'anchor account', tip: 'The account the others were linked to.' };
-  if (link.method === 'manual' || link.createdBy.type !== 'system')
+  const origin = linkOrigin(link);
+  // A merge through the API is pinned; undoing it needs the admin scope.
+  const pinned = link.pinned ? ' This link is pinned. The matcher cannot undo it.' : '';
+  if (origin === 'API')
+    return {
+      label: 'API',
+      tip: `An API key or MCP server linked these accounts.${pinned}`,
+    };
+  if (origin === 'import')
+    return { label: 'import', tip: `An import linked these accounts.${pinned}` };
+  if (origin === 'manual')
     return {
       label: 'manual',
-      tip: link.pinned
-        ? 'Linked by a person; pinned, so the matcher will not undo it.'
-        : 'Linked by a person. Explain shows who made the decision and why.',
+      tip: pinned.trim() || 'Select Explain to see the link details.',
     };
   if (link.method === 'probabilistic')
     return {
@@ -77,7 +95,7 @@ export function Identity({
   error: Error | null;
   onRetry: () => void;
   onExplain: () => void;
-  onSplit: () => void;
+  onSplit: (() => void) | undefined;
 }) {
   /*
    * Accounts only. A profile correction or a manual activity is held on a
@@ -87,12 +105,18 @@ export function Identity({
    */
   const phone = usePhone();
   const accounts = member.identities.filter((identity) => identity.carrier !== true);
+  const canSplit = onSplit !== undefined && accounts.length > 1;
   const carried = new Set(
     member.identities.filter((identity) => identity.carrier === true).map((i) => i.identityId),
   );
   const accountLinks = links.filter((l) => !carried.has(l.a) && !carried.has(l.b));
-  const automatic = accountLinks.some((l) => l.createdBy.type === 'system');
-  const manual = accountLinks.some((l) => l.createdBy.type !== 'system');
+  const origins = new Set(accountLinks.map(linkOrigin));
+  const summary =
+    origins.has('automatic') && origins.has('manual')
+      ? 'automatically and by hand'
+      : origins.has('automatic')
+        ? 'automatically'
+        : 'by hand';
   // Links are undirected. Walk from the displayed anchor instead of assuming
   // every account was stored as the second endpoint of its link.
   const attachedLinks = new Map<string, LinkExplanation>();
@@ -101,7 +125,7 @@ export function Identity({
   const queue = anchor ? [anchor] : [];
   if (anchor) visited.add(anchor);
   for (const identityId of queue) {
-    for (const link of links) {
+    for (const link of accountLinks) {
       const other = link.a === identityId ? link.b : link.b === identityId ? link.a : null;
       if (!other || visited.has(other)) continue;
       visited.add(other);
@@ -110,84 +134,77 @@ export function Identity({
     }
   }
   return (
-    <section className={railSection}>
-      <header className="flex items-center justify-between">
-        <h2 className={railHeading}>
-          {phone ? (
-            <span className="text-section-m">
-              Linked accounts{' '}
-              <span className="text-base font-normal text-muted">{member.identityCount}</span>
-            </span>
-          ) : (
-            'Identity'
-          )}
-        </h2>
-        <Tooltip
-          content="Each link's evidence, method, score and who made it."
-          docsHref={docsUrl('members/matching')}
-        >
-          <button type="button" className={textAction} onClick={onExplain}>
-            {phone ? 'Explain or split' : 'Explain'}
-          </button>
-        </Tooltip>
-      </header>
-      <p className="hidden text-base font-semibold md:block">
-        {member.identityCount} {member.identityCount === 1 ? 'account' : 'accounts'}
-        {!pending && !error && accountLinks.length > 0
-          ? ` · linked ${automatic ? (manual ? 'automatically and by hand' : 'automatically') : 'by hand'}`
-          : ''}
-      </p>
+    <section className={`${profileCard} flex flex-col gap-3`}>
+      <div>
+        <PanelHeader title={phone ? `Linked accounts ${member.identityCount}` : 'Identity'}>
+          <Tooltip
+            content="Each link's evidence, method, score and who made it."
+            docsHref={docsUrl('members/matching')}
+          >
+            <button type="button" className={panelAction} onClick={onExplain}>
+              {phone && canSplit ? 'Explain or split' : 'Explain'}
+            </button>
+          </Tooltip>
+        </PanelHeader>
+        <p className="mt-1 hidden text-fine text-muted md:block">
+          {member.identityCount} {member.identityCount === 1 ? 'account' : 'accounts'}
+          {!pending &&
+            !error &&
+            origins.size > 0 &&
+            [...origins].every((o) => o === 'automatic' || o === 'manual') &&
+            ` · linked ${summary}`}
+        </p>
+      </div>
       {pending ? (
         <Skeleton rows={4} label="Loading identity links" />
       ) : (
         accounts.slice(0, 5).map((identity) => {
           const attached = attachedLinks.get(identity.identityId);
-          const description = method(attached, member);
+          const description =
+            attached || identity.identityId === anchor ? method(attached, member) : null;
           return (
-            <div
+            <PanelRow
               key={identity.identityId}
-              className="flex min-h-12 items-center gap-2 border-b border-rule text-fine md:min-h-0 md:border-0"
-            >
-              {/* The kind in words beside its icon: "Push API · Meetup RSVPs (webhook)". */}
-              <span className="inline-flex shrink-0" title={accountSourceTitle(identity)}>
-                <SourceGlyph phoneCode source={identity.source} />
-              </span>
-              <span
-                className="min-w-0 flex-1 truncate font-mono md:w-28 md:flex-none md:shrink-0"
-                title={identity.externalId}
-              >
-                {identity.externalId}
-              </span>
-              {error ? (
-                <span className="text-muted" title={accountSourceTitle(identity)}>
-                  {accountSource(identity)}
+              icon={
+                <span title={accountSourceTitle(identity)}>
+                  <SourceGlyph source={identity.source} />
                 </span>
-              ) : (
-                <Tooltip content={description.tip} docsHref={docsUrl('members/matching')}>
-                  <span className="truncate text-muted">
-                    {accountSource(identity)} · {description.label}
-                  </span>
-                </Tooltip>
+              }
+              title={<span title={accountSourceTitle(identity)}>{accountSource(identity)}</span>}
+            >
+              {identity.externalId}
+              {!error && accounts.length > 1 && description && (
+                <>
+                  {' · '}
+                  <Tooltip content={description.tip} docsHref={docsUrl('members/matching')}>
+                    <span>{description.label}</span>
+                  </Tooltip>
+                </>
               )}
-            </div>
+            </PanelRow>
           );
         })
       )}
       {error && <Retry onRetry={onRetry}>Couldn't load links.</Retry>}
-      {accounts.length > 5 && (
-        <button type="button" className={`${textAction} self-start`} onClick={onExplain}>
-          +{accounts.length - 5} more
-        </button>
-      )}
-      {accounts.length > 1 && (
-        <Tooltip
-          content="Separates one account and records it is a different person. Needs a reason."
-          docsHref={docsUrl('members/matching')}
-        >
-          <button type="button" className={`${textAction} self-start`} onClick={onSplit}>
-            Split an account…
-          </button>
-        </Tooltip>
+      {(canSplit || accounts.length > 5) && (
+        <div className={panelFooter}>
+          {accounts.length > 5 && (
+            <button type="button" className={panelAction} onClick={onExplain}>
+              +{accounts.length - 5} more
+            </button>
+          )}
+
+          {canSplit && (
+            <Tooltip
+              content="Separates one account and records it is a different person. Needs a reason."
+              docsHref={docsUrl('members/matching')}
+            >
+              <button type="button" className={panelAction} onClick={onSplit}>
+                Split an account…
+              </button>
+            </Tooltip>
+          )}
+        </div>
       )}
     </section>
   );
@@ -225,7 +242,10 @@ export function SplitAccount({
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-base text-muted">Account</legend>
         {accounts.map((identity) => (
-          <label key={identity.identityId} className="flex items-center gap-2 text-base">
+          <label
+            key={identity.identityId}
+            className="flex min-w-0 items-center gap-2 text-base [overflow-wrap:anywhere]"
+          >
             <input
               type="radio"
               name="split-account"

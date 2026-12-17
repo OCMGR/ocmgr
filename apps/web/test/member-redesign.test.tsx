@@ -177,7 +177,9 @@ it('renders empty sections without an email reveal or an organization explanatio
   expect(screen.queryByRole('group', { name: 'History sources' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Show addresses' })).toBeNull();
   expect(screen.queryByRole('heading', { name: 'Organization' })).toBeNull();
-  expect(screen.getByText('None')).toBeVisible();
+  expect(
+    within(screen.getByTestId('member-segments')).getByText('No segments or tags yet.'),
+  ).toBeVisible();
 });
 
 it('keeps the rail usable after history or links fail and retries each region', async () => {
@@ -270,7 +272,10 @@ it('shows one anchor when a link stores its endpoints in reverse order', async (
     ),
   );
   mountAt('/members/mem-1');
-  expect(await screen.findByText(/GitHub · probabilistic 0.87/)).toBeVisible();
+  const evidence = await screen.findByText('probabilistic 0.87');
+  const row = evidence.closest('div')?.parentElement as HTMLElement;
+  expect(within(row).getByText('GitHub')).toBeVisible();
+  expect(row).toHaveTextContent('priyar · probabilistic 0.87');
   expect(screen.getAllByText(/anchor account/)).toHaveLength(1);
 });
 
@@ -349,4 +354,133 @@ it('confirms Notify me before creating a team DM rule and disables it for non-ow
   expect(button).toBeDisabled();
   keyboardFocus(button.closest('[tabindex]') as HTMLElement);
   expect(await screen.findByText('Ask an owner to turn this on.')).toBeVisible();
+});
+
+it('lets a viewer inspect links without offering split or undo', async () => {
+  setAuth({ role: 'viewer' });
+  const { user } = mountAt('/members/mem-1');
+  await screen.findByText('probabilistic 0.71');
+  const segments = within(screen.getByTestId('member-segments'));
+  expect(await segments.findByText('Contacted')).toBeVisible();
+  expect(segments.queryByRole('button')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Split an account/ })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Explain' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Explain identity' });
+  expect(within(dialog).getByText('Linked accounts')).toBeVisible();
+  expect(within(dialog).queryByRole('button', { name: /^(Split |Undo )/ })).toBeNull();
+});
+
+it('does not describe disconnected accounts as additional anchors', async () => {
+  server.use(http.get('/v1/members/:id/explain', () => HttpResponse.json({ links: [] })));
+  mountAt('/members/mem-1');
+  expect(await screen.findByText('anchor account')).toBeVisible();
+  expect(screen.getByText('priyar')).toBeVisible();
+});
+
+it.each([
+  ['user-1', 'Linked by you'],
+  ['user-2', 'Linked by a teammate'],
+])('credits a hand-made link by %s to the right person', async (creator, label) => {
+  server.use(
+    http.get('/v1/members/:id/explain', () =>
+      HttpResponse.json({
+        memberId: 'mem-1',
+        identities: MEMBER.identities,
+        openReviewItems: [],
+        links: [
+          {
+            linkId: 'link-1',
+            a: 'id-a',
+            b: 'id-b',
+            aLabel: 'slack:priya.r',
+            bLabel: 'github:priyar',
+            confidence: 1,
+            method: 'review',
+            pinned: true,
+            createdBy: { type: 'user', id: creator },
+            createdAt: '2026-09-02T12:00:00.000Z',
+            evidence: [],
+            signals: [],
+            gate: [],
+            guards: [],
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await screen.findByText('manual');
+  await user.click(screen.getByRole('button', { name: 'Explain' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Explain identity' });
+  // Both accounts touch the one link, and neither says anyone else made it.
+  expect(await within(dialog).findAllByText(new RegExp(`^${label} · `))).toHaveLength(2);
+  expect(within(dialog).queryAllByText(/^Linked by /)).toHaveLength(2);
+});
+
+it('keeps multiple links separate and distinguishes API and import decisions from automatic matches', async () => {
+  const link = {
+    a: 'id-a',
+    aLabel: 'slack:priya.r',
+    method: 'manual',
+    createdAt: '2026-10-01T12:00:00Z',
+    confidence: 1,
+    pinned: true,
+    evidence: [],
+    signals: [],
+    gate: [],
+    guards: [],
+  };
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        identityCount: 3,
+        identities: [
+          ...MEMBER.identities,
+          {
+            identityId: 'id-c',
+            externalId: '1234',
+            source: 'generic',
+            connectionName: 'CRM contacts',
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/members/:id/explain', () =>
+      HttpResponse.json({
+        links: [
+          { ...link, linkId: '1', b: 'id-b', bLabel: 'github:priyar', createdBy: { type: 'api' } },
+          {
+            ...link,
+            linkId: '2',
+            b: 'id-c',
+            bLabel: 'generic:1234',
+            createdBy: { type: 'import' },
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const identity = (await screen.findByRole('heading', { name: 'Identity' })).closest(
+    'section',
+  ) as HTMLElement;
+  expect(await within(identity).findByText('API')).toBeVisible();
+  expect(within(identity).getByText('import')).toBeVisible();
+  expect(within(identity).queryByText(/by hand/)).toBeNull();
+  // merge_members pins its link; the API label must still say so.
+  await user.hover(within(identity).getByText('API'));
+  expect(
+    await screen.findByText(
+      'An API key or MCP server linked these accounts. This link is pinned. The matcher cannot undo it.',
+    ),
+  ).toBeVisible();
+  await user.unhover(within(identity).getByText('API'));
+  await user.click(within(identity).getByRole('button', { name: 'Explain' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Explain identity' }));
+  expect(dialog.getByText('2 links')).toBeVisible();
+  expect(dialog.getByText(/^Linked via API ·/)).toBeVisible();
+  expect(dialog.getByText(/^Linked by import ·/)).toBeVisible();
+  expect(dialog.getByText('CRM contacts')).toBeVisible();
+  expect(dialog.queryByText(/Merged automatically/)).toBeNull();
 });

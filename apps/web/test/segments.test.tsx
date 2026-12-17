@@ -1019,17 +1019,21 @@ describe('history', () => {
 describe('the member page', () => {
   it('shows the segments a person is in, and which half of each they are in', async () => {
     mountAt('/members/mem-1');
-    // The chip row renders before the member does — it holds the "+ segment"
-    // button either way — so the wait is for a chip, not for the container.
     expect(await screen.findByText('Champions')).toBeVisible();
     const chips = screen.getByTestId('member-segments');
     expect(within(chips).getByText('Meetup speakers')).toBeVisible();
-    // A filter membership is not a decision anybody made, so there is nothing
-    // to take back; an explicit one is, and carries the ×. Champions has a
-    // status vocabulary, so its chip is the status menu (ADR 0036): the ×,
-    // that menu and "+ segment" are the three buttons, and no × on Champions.
-    expect(within(chips).getAllByRole('button')).toHaveLength(3);
+    expect(within(chips).getByRole('button', { name: '+ Tag' })).toBeVisible();
+    expect(
+      within(chips).queryByRole('button', { name: 'Remove from segment Champions' }),
+    ).toBeNull();
     expect(within(chips).getAllByRole('button', { name: /^Remove from segment/ })).toHaveLength(1);
+  });
+
+  it('opens tag creation from the member panel', async () => {
+    const { user } = mountAt('/members/mem-1');
+    const panel = await screen.findByTestId('member-segments');
+    await user.click(within(panel).getByRole('button', { name: '+ Tag' }));
+    expect(await screen.findByRole('dialog', { name: 'Add a tag' })).toBeVisible();
   });
 
   it('takes somebody off a segment’s explicit list without touching the filter', async () => {
@@ -1065,7 +1069,7 @@ describe('the member page', () => {
     const { user } = mountAt('/members/mem-1');
     await screen.findByText('Meetup speakers');
     const chips = screen.getByTestId('member-segments');
-    await user.click(within(chips).getByRole('button', { name: '+ segment' }));
+    await user.click(within(chips).getByRole('button', { name: '+ Segment' }));
     await user.selectOptions(await screen.findByLabelText('Add to a segment'), 'seg-3');
     await waitFor(() => expect(requestsTo('/v1/segments/seg-3/members')).toHaveLength(1));
     expect(bodyOf(requestsTo('/v1/segments/seg-3/members')[0])).toEqual({

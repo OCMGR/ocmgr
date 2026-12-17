@@ -8,7 +8,10 @@ import { mentionLabel } from '../../lib/mention-label.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Control } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
-import { railHeading, railSection, textAction } from './parts.js';
+import { UserAvatar } from '../../ui/UserAvatar.js';
+import { PanelHeader, panelAction, profileCard } from './parts.js';
+
+type Author = { name: string; image?: string | null };
 
 export function MemberNotes({
   targetType,
@@ -44,36 +47,44 @@ export function MemberNotes({
       ),
     getNextPageParam: (page) => page.nextCursor,
   });
-  /*
-   * Who wrote a note, by name (ADR 0036, decision 10). The row already carries
-   * its actor — `{type: 'user', id}` for a person signed in — and the people of
-   * this workspace are one read the Members settings page already makes. A
-   * person who has since left the workspace, or an integration, keeps the
-   * generic word; nothing here guesses.
-   */
+  const entries = notes.data?.pages.flatMap((page) => page.notes);
   const session = useSession();
-  const people = useWorkspaceMembers(
-    activeWorkspace(session.data)?.role === 'owner' ? activeWorkspace(session.data)?.id : undefined,
-  );
-  const authorOf = (createdBy: { type: string; id: string | null }): string => {
-    if (createdBy.type === 'operator') return `${createdBy.id ?? 'Operator'} (terminal)`;
-    if (createdBy.type === 'user' && createdBy.id !== null) {
-      const person = (people.data ?? []).find(
-        (m) => m.userId === createdBy.id || m.user?.id === createdBy.id,
-      );
-      const name = person?.user?.name?.trim();
-      if (name) return name;
-    }
-    return (
-      (
-        {
-          user: 'Team member',
-          api: 'Integration',
-          import: 'Import',
-          system: 'Datum',
-        } as Record<string, string>
-      )[createdBy.type] ?? 'Integration'
+  const workspace = activeWorkspace(session.data);
+  // Only resolve people in the active workspace. Viewers cannot list teammates.
+  const needsRoster =
+    composing ||
+    entries?.length === 0 ||
+    entries?.some(
+      ({ createdBy }) =>
+        createdBy.type === 'user' &&
+        createdBy.id !== null &&
+        createdBy.id !== session.data?.user?.id,
     );
+  const people = useWorkspaceMembers(canWrite && needsRoster ? workspace?.id : undefined);
+  const authorOf = (createdBy: { type: string; id: string | null }): Author => {
+    if (createdBy.type === 'operator') return { name: `${createdBy.id ?? 'Operator'} (terminal)` };
+    if (createdBy.type === 'user') {
+      const self = session.data?.user;
+      if (self && createdBy.id === self.id)
+        return { name: self.name.trim() || 'You', image: self.image ?? null };
+      const person = people.data?.find((m) => m.userId === createdBy.id)?.user;
+      // The roster has no photo digest. Request only the protected, same-origin
+      // photo for a known teammate. Never use a provider URL from the roster.
+      if (person && person.id === createdBy.id)
+        return {
+          name: person.name?.trim() || 'Team member',
+          image: `/auth/avatar/${encodeURIComponent(person.id)}`,
+        };
+      return { name: 'Team member' };
+    }
+    return {
+      name:
+        createdBy.type === 'import'
+          ? 'Import'
+          : createdBy.type === 'system'
+            ? 'Datum'
+            : 'Integration',
+    };
   };
   const [body, setBody] = useState('');
   const [mentions, setMentions] = useState<{ id: string; label: string }[]>([]);
@@ -101,15 +112,14 @@ export function MemberNotes({
     },
   });
   return (
-    <section className={railSection}>
-      <header className="flex items-center justify-between">
-        <h2 className={railHeading}>
-          Notes{notes.data ? ` · ${notes.data.pages.flatMap((p) => p.notes).length}` : ''}
-        </h2>
+    <section className={`${profileCard} flex flex-col gap-3`}>
+      <PanelHeader
+        title={entries ? `Notes · ${entries.length}${notes.hasNextPage ? '+' : ''}` : 'Notes'}
+      >
         {canWrite && (
           <button
             type="button"
-            className={textAction}
+            className={panelAction}
             onClick={() => {
               setComposing(true);
               requestAnimationFrame(() => composer.current?.focus());
@@ -118,8 +128,8 @@ export function MemberNotes({
             + Add note
           </button>
         )}
-      </header>
-      {canWrite && (composing || notes.data?.pages[0]?.notes.length === 0) && (
+      </PanelHeader>
+      {canWrite && (composing || entries?.length === 0) && (
         <form
           className="flex flex-col gap-2"
           onSubmit={(e) => {
@@ -189,21 +199,20 @@ export function MemberNotes({
           {notes.error.message}
         </p>
       )}
-      {notes.data?.pages
-        .flatMap((page) => page.notes)
-        .map((note) => (
-          <NoteCard
-            key={note.id}
-            note={note}
-            author={authorOf(note.createdBy)}
-            own={
-              canWrite &&
-              note.createdBy.type === 'user' &&
-              note.createdBy.id === session.data?.user?.id
-            }
-            onChanged={() => client.invalidateQueries({ queryKey: key })}
-          />
-        ))}
+      {!canWrite && entries?.length === 0 && <p className="text-cell text-muted">No notes yet.</p>}
+      {entries?.map((note) => (
+        <NoteCard
+          key={note.id}
+          note={note}
+          author={authorOf(note.createdBy)}
+          own={
+            canWrite &&
+            note.createdBy.type === 'user' &&
+            note.createdBy.id === session.data?.user?.id
+          }
+          onChanged={() => client.invalidateQueries({ queryKey: key })}
+        />
+      ))}
       {notes.hasNextPage && (
         <Control disabled={notes.isFetchingNextPage} onClick={() => void notes.fetchNextPage()}>
           Older notes
@@ -226,7 +235,7 @@ function NoteCard({
     editedAt?: string | null;
     createdBy: { type: string; id: string | null };
   };
-  author: string;
+  author: Author;
   own: boolean;
   onChanged: () => Promise<unknown>;
 }) {
@@ -255,7 +264,48 @@ function NoteCard({
     },
   });
   return (
-    <article id={`note-${note.id}`} className="border-b border-rule pb-3">
+    <article
+      id={`note-${note.id}`}
+      className="min-w-0 [&+article]:border-t [&+article]:border-rule [&+article]:pt-3.5"
+    >
+      <header className="mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <UserAvatar size={28} user={author} />
+        <div className="min-w-[min(100%,8rem)] flex-1">
+          <div
+            className="text-cell font-semibold text-ink [overflow-wrap:anywhere]"
+            data-testid="note-author"
+          >
+            {author.name}
+          </div>
+          <div className="flex flex-wrap gap-x-1 text-fine text-muted">
+            <time className="whitespace-nowrap" dateTime={note.createdAt}>
+              {dayMonthYear(note.createdAt)}
+            </time>
+            {note.editedAt && <span title={note.editedAt}>· edited</span>}
+          </div>
+        </div>
+        {own && !editing && (
+          <div className="ml-auto flex gap-3">
+            <button
+              type="button"
+              className="min-h-7 text-fine text-muted hover:text-ink hover:underline"
+              onClick={() => {
+                setBody(note.body ?? '');
+                setEditing(true);
+              }}
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              className="min-h-7 text-fine text-muted hover:text-ink hover:underline"
+              onClick={() => setDeleting(true)}
+            >
+              Delete
+            </button>
+          </div>
+        )}
+      </header>
       {editing ? (
         <form
           className="surface-enter flex flex-col gap-2"
@@ -283,31 +333,10 @@ function NoteCard({
           </div>
         </form>
       ) : (
-        <p className="whitespace-pre-wrap break-words text-fine text-ink">{note.body}</p>
+        <p className="whitespace-pre-wrap text-cell leading-5 text-ink [overflow-wrap:anywhere]">
+          {note.body}
+        </p>
       )}
-      <div className="mt-1 flex items-center gap-2 text-fine text-muted">
-        <time dateTime={note.createdAt}>{dayMonthYear(note.createdAt)}</time> ·{' '}
-        <span title={note.createdBy.id ?? undefined} data-testid="note-author">
-          {author}
-        </span>
-        {note.editedAt && <span title={note.editedAt}>· edited</span>}
-        {own && !editing && (
-          <>
-            <Control
-              variant="ghost"
-              onClick={() => {
-                setBody(note.body ?? '');
-                setEditing(true);
-              }}
-            >
-              Edit
-            </Control>
-            <Control variant="ghost" onClick={() => setDeleting(true)}>
-              Delete
-            </Control>
-          </>
-        )}
-      </div>
       {(save.error || remove.error) && (
         <p role="alert">{save.error?.message ?? remove.error?.message}</p>
       )}

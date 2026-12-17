@@ -35,6 +35,8 @@ const records = [
   { sinkId: 'other', sink: 'Destination'.repeat(10), farId: 'id'.repeat(50) },
   { sinkId: 'short', sink: 'CRM', farId: '4207' },
 ];
+const longTag = 'fly-test-cloudflare-attribution-20261205';
+const longId = `registrant:${'GNNfS8DUkZrT7M04b2'.repeat(4)}`;
 const responses: Record<string, unknown> = {
   '/auth/context': {
     signedIn: true,
@@ -43,7 +45,22 @@ const responses: Record<string, unknown> = {
     workspaces: [{ id: 'layout', name: 'Layout fixture', slug: 'layout', role: 'owner' }],
     activeWorkspaceId: 'layout',
   },
-  '/v1/members/mem-1': { ...MEMBER, segments },
+  '/v1/members/mem-1': {
+    ...MEMBER,
+    segments,
+    tags: [longTag],
+    tagAssignments: [{ name: longTag, addedAt: enteredAt, addedBy: { name: 'Mira Sen' } }],
+    identities: MEMBER.identities.map((account, index) =>
+      index === 0
+        ? {
+            ...account,
+            connectionName: 'Zoom webinar connector test',
+            source: 'piece:zoom',
+            externalId: longId,
+          }
+        : account,
+    ),
+  },
   '/v1/members/mem-1/review': MEMBER_REVIEW,
   '/v1/members/mem-1/explain': { links: [], identities: MEMBER.identities },
   '/v1/segments': { segments: [filter, candidate] },
@@ -82,7 +99,23 @@ const responses: Record<string, unknown> = {
   '/auth/organization/list-members': { members: [] },
   '/v1/enrichment/usage': { providers: [] },
   '/v1/routing-deliveries': { deliveries: [] },
-  '/v1/notes': { notes: [] },
+  '/v1/notes': {
+    notes: [
+      {
+        id: 'layout',
+        createdAt: enteredAt,
+        editedAt: enteredAt,
+        createdBy: { type: 'user', id: 'layout-user' },
+        body: `Follow up with @${'longhandle'.repeat(10)}`,
+      },
+      {
+        id: 'second',
+        createdAt: enteredAt,
+        createdBy: { type: 'user', id: 'former' },
+        body: 'Send the recording to the team.',
+      },
+    ],
+  },
   '/v1/activity': { events: [], total: 0 },
 };
 const server = await preview({
@@ -100,6 +133,10 @@ try {
   });
   await page.goto(`${server.resolvedUrls?.local[0]}members/mem-1`);
   const memberships = page.getByTestId('member-segments');
+  const account = page.getByText(longId, { exact: false }).first();
+  const note = page.locator('#note-layout');
+  await account.waitFor();
+  await note.waitFor();
   const destinations = page.getByTestId('member-sinks');
   await destinations.waitFor();
   for (const { sink, sentAt, farId } of records) {
@@ -115,6 +152,25 @@ try {
 
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
+    for (const value of [
+      account,
+      memberships.getByText(longTag, { exact: true }),
+      note,
+      note.locator('p'),
+    ]) {
+      const visible = await value.evaluate((el) => {
+        const bounds = el.getBoundingClientRect();
+        const panel = el.closest('section')?.getBoundingClientRect();
+        return (
+          panel &&
+          bounds.left >= panel.left &&
+          bounds.right <= panel.right + 1 &&
+          el.scrollWidth <= el.clientWidth + 1 &&
+          el.scrollHeight <= el.clientHeight + 1
+        );
+      });
+      assert(visible, `${value} clipped at ${width}px`);
+    }
     const dates = await memberships.getByText(/^entered /).evaluateAll((elements) =>
       elements.map((el) => {
         const range = document.createRange();
@@ -131,7 +187,7 @@ try {
     await status.click();
     await page.getByRole('menuitemradio', { name: statusLabel }).waitFor();
     await page.keyboard.press('Escape');
-    await memberships.getByRole('button', { name: '+ segment', exact: true }).click();
+    await memberships.getByRole('button', { name: '+ Segment', exact: true }).click();
     await memberships.getByRole('option', { name: candidate.name }).waitFor({ state: 'attached' });
     for (const panel of [memberships, destinations]) {
       const bounds = await panel.evaluate((el) => ({
@@ -145,6 +201,18 @@ try {
       );
     }
     await memberships.getByRole('combobox').blur();
+    await page.getByRole('button', { name: /^Explain( or split)?$/ }).click();
+    const explanation = page.getByRole('dialog', { name: 'Explain identity' });
+    const accountLabel = explanation.getByText(longId, { exact: true });
+    await accountLabel.waitFor();
+    assert(
+      await accountLabel.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+      ),
+      `Account ID clipped in Explain at ${width}px`,
+    );
+    await page.keyboard.press('Escape');
+    await explanation.waitFor({ state: 'detached' });
     for (const { farId } of records) {
       const fits = await destinations
         .getByText(farId, { exact: true })

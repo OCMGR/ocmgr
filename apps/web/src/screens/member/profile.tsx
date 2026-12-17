@@ -14,6 +14,7 @@ import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { WriteAccess } from '../../ui/WriteAccess.js';
 import { CrmFacts } from '../CrmFacts.js';
+import { profileCard } from './parts.js';
 import { ProfileLink, ProfileRow, Sources } from './profile-row.js';
 
 /** "Staff Engineer at Lattice · Bengaluru, IN · first seen Nov 2019". */
@@ -186,7 +187,7 @@ export function Profile({
   );
   if (!visibleProfile.links && urls.length) visibleProfile.links = urls;
   return (
-    <section className="rounded-sheet bg-raised p-[18px] [box-shadow:var(--shadow-raised)]">
+    <section className={profileCard}>
       <header className="mb-3 flex items-baseline justify-between gap-3">
         <h2 className="text-section font-semibold text-ink">Profile</h2>
         {!addressRows && !rows.some((row) => row.field === 'emails') && revealControl}

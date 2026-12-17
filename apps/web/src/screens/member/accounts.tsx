@@ -1,12 +1,21 @@
 import { Link } from '@tanstack/react-router';
 import type { LinkExplanation, MemberReviewItem, Member as MemberView } from '../../api/client.js';
+import { useCanWrite } from '../../api/permissions.js';
+import { useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
-import { dayMonthYear, externalIdFromLabel, percent, sourceName } from '../../lib/language.js';
+import {
+  accountSource,
+  dayMonthYear,
+  externalIdFromLabel,
+  percent,
+  sourceName,
+} from '../../lib/language.js';
 import { ago } from '../../lib/since.js';
 import { Avatar, Control, Panel, Pill } from '../../ui/primitives.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import type { Confirmation } from './confirmation.js';
 import { LinkRow } from './history.js';
+import { linkCredit } from './link-origin.js';
 
 /**
  * Where a pending item is in the queue. Pending accounts include open and
@@ -31,19 +40,32 @@ export function LinkedAccounts({
   pending: MemberReviewItem[];
   onSplit: (identityId: string, label: string) => void;
 }) {
-  const identities = member?.identities ?? [];
+  const canWrite = useCanWrite();
+  const session = useSession();
+  const identities = member?.identities.filter((identity) => !identity.carrier) ?? [];
   const only = identities.length < 2;
+  // Never pick a single author from an arbitrary edge in a multi-link account.
+  const byAccount = new Map(
+    identities.map(({ identityId }) => [identityId, [] as LinkExplanation[]]),
+  );
+  for (const link of links) {
+    if (!byAccount.has(link.a) || !byAccount.has(link.b)) continue;
+    byAccount.get(link.a)?.push(link);
+    byAccount.get(link.b)?.push(link);
+  }
   return (
     <section className="flex flex-col rounded-panel border border-rule">
       <header className="flex items-baseline gap-3 border-b border-rule px-4 py-3">
         <h2 className="text-base font-semibold text-ink">Linked accounts</h2>
       </header>
       {identities.map((identity) => {
-        // The link that attached this account, if any: it is what "Linked by
-        // you · 2 Sep" is, and the absence of one is "the first account".
-        const attaching = links.find(
-          (l) => l.a === identity.identityId || l.b === identity.identityId,
-        );
+        const attached = byAccount.get(identity.identityId) ?? [];
+        const credit =
+          attached.length > 1
+            ? `${attached.length} links`
+            : attached[0]
+              ? linkCredit(attached[0], session.data?.user?.id)
+              : null;
         return (
           <div
             key={identity.identityId}
@@ -51,12 +73,12 @@ export function LinkedAccounts({
           >
             <Avatar name={identity.externalId ?? identity.identityId} size={28} />
             <div className="flex min-w-0 grow flex-col gap-[2px]">
-              <span className="truncate text-row font-semibold text-ink">
+              <span className="text-row font-semibold text-ink [overflow-wrap:anywhere]">
                 {identity.externalId ?? identity.identityId}
               </span>
-              <span className="truncate text-fine text-muted">
+              <span className="text-fine text-muted [overflow-wrap:anywhere]">
                 {[
-                  sourceName(identity.source),
+                  accountSource(identity),
                   identity.firstSeen === undefined
                     ? undefined
                     : `joined ${dayMonthYear(identity.firstSeen)}`,
@@ -67,6 +89,9 @@ export function LinkedAccounts({
                   .filter((p) => p !== undefined)
                   .join(' · ')}
               </span>
+              {credit && (
+                <span className="text-fine text-muted [overflow-wrap:anywhere]">{credit}</span>
+              )}
               {identity.gamification && (
                 <span className="text-fine text-muted">
                   {identity.gamification.stats
@@ -112,33 +137,26 @@ export function LinkedAccounts({
                 </details>
               )}
             </div>
-            <span className="shrink-0 text-fine text-muted">
-              {attaching === undefined
-                ? 'First account on this member'
-                : attaching.createdBy.type === 'operator'
-                  ? `Linked by ${attaching.createdBy.id ?? 'Operator'} (terminal) · ${dayMonthYear(attaching.createdAt)}`
-                  : attaching.createdBy.type === 'user'
-                    ? `Linked by you · ${dayMonthYear(attaching.createdAt)}`
-                    : `Merged automatically · ${dayMonthYear(attaching.createdAt)}`}
-            </span>
-            <Control
-              variant="ghost"
-              disabled={only}
-              /*
-               * The visible label is one word; the accessible name identifies
-               * the account so a screen reader can distinguish the Split
-               * buttons.
-               */
-              aria-label={`Split ${identity.label ?? identity.identityId} out of this member`}
-              title={
-                only
-                  ? 'This member has one account, so there is nothing to split it from.'
-                  : 'Remove every merge touching this account'
-              }
-              onClick={() => onSplit(identity.identityId, identity.label ?? identity.identityId)}
-            >
-              Split
-            </Control>
+            {canWrite && (
+              <Control
+                variant="ghost"
+                disabled={only}
+                /*
+                 * The visible label is one word; the accessible name identifies
+                 * the account so a screen reader can distinguish the Split
+                 * buttons.
+                 */
+                aria-label={`Split ${identity.label ?? identity.identityId} out of this member`}
+                title={
+                  only
+                    ? 'This member has one account, so there is nothing to split it from.'
+                    : 'Remove every merge touching this account'
+                }
+                onClick={() => onSplit(identity.identityId, identity.label ?? identity.identityId)}
+              >
+                Split
+              </Control>
+            )}
           </div>
         );
       })}
