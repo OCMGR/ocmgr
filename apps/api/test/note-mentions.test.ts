@@ -1,4 +1,6 @@
 import { listWorkspaceMembers } from '@ocmgr/auth';
+import { schema } from '@ocmgr/db';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { seedConnection, seedIdentity } from '../../../packages/db/test/harness.js';
 import { type ApiHarness, apiHarness, databaseUrl, post } from './harness.js';
@@ -16,10 +18,12 @@ describe.skipIf(databaseUrl() === null)('workspace note mentions over REST', () 
   afterAll(async () => {
     await h?.close();
   });
-  it('validates auth membership and sends one notification across retries', async () => {
+  it('validates membership and sends one notification across retries', async () => {
     if (!h.auth || !h.signIn || !h.workspace) throw new Error('auth harness required');
     await h.signIn('mentioned@example.org');
-    const [person] = await listWorkspaceMembers(h.auth, h.workspaceId);
+    const person = (await listWorkspaceMembers(h.auth, h.workspaceId)).find(
+      (p) => p.email === 'mentioned@example.org',
+    );
     if (!person) throw new Error('missing person');
     const other = await h.workspace('Other workspace');
     await h.signIn('outside@example.org', { workspaceId: other });
@@ -42,4 +46,41 @@ describe.skipIf(databaseUrl() === null)('workspace note mentions over REST', () 
     expect(send.mock.calls[0]?.[0].url).toContain(`/members/${member}#note-`);
     send.mockRestore();
   });
+
+  it.each(['@reader@example.org', '@Team member'])(
+    'keeps %s on member note edits without rewriting the text or resending mail',
+    async (label) => {
+      if (!h.auth || !h.signIn) throw new Error('auth harness required');
+      const cookies = await h.signIn('author@example.org');
+      await h.signIn('reader@example.org');
+      const [reader] = await h.auth.db
+        .update(schema.authUser)
+        .set({ name: '' })
+        .where(eq(schema.authUser.email, 'reader@example.org'))
+        .returning({ id: schema.authUser.id });
+      if (!reader) throw new Error('missing recipient');
+      const send = vi.spyOn(h.auth.mailer, 'sendNoteMention').mockResolvedValue();
+      const { id } = await h.json<{ id: string }>('/v1/notes', {
+        ...post({
+          targetType: 'member',
+          targetId: member,
+          body: `${label} follow up`,
+          requestId: `edit-${label}`,
+          mentions: [reader.id],
+        }),
+        cookies,
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'reader@example.org', noteId: id }),
+      );
+      const edit = (body: string) =>
+        h.json(`/v1/notes/${id}`, { method: 'PATCH', cookies, body: JSON.stringify({ body }) });
+      const body = `Please follow up tomorrow, ${label}.`;
+      expect(await edit(body)).toMatchObject({ id, body, mentions: [reader.id] });
+      expect(await edit('Follow up tomorrow')).toMatchObject({ id, mentions: [] });
+      expect(send).toHaveBeenCalledTimes(1);
+      send.mockRestore();
+    },
+  );
 });

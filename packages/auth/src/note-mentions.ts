@@ -5,6 +5,8 @@ import { listWorkspaceMembers } from './session.js';
 
 type Recipient = { userId: string; email: string; name?: string | null };
 
+type PreviousNote = { body: string; mentions: readonly string[] };
+
 /**
  * Who a note body mentions, as `@name` or `@email`, for an edit (which carries
  * no explicit ids the way the composer's `add_note` does).
@@ -15,13 +17,24 @@ type Recipient = { userId: string; email: string; name?: string | null };
  */
 export function detectMentions(
   body: string,
-  people: readonly { userId: string; email: string; name?: string | null }[],
+  people: readonly Recipient[],
+  previous?: PreviousNote,
 ): string[] {
-  const labels = people.flatMap((person) =>
-    [person.name, person.email]
-      .filter((label): label is string => Boolean(label))
-      .map((label) => ({ userId: person.userId, needle: `@${label}` })),
-  );
+  // On equal matches, an exact email wins over another user's display name.
+  const labels = people.map(({ userId, email }) => ({ userId, needle: `@${email}` }));
+  for (const { userId, name } of people) {
+    if (name?.trim()) labels.push({ userId, needle: `@${name}` });
+  }
+  // Old member notes stored the chosen ID but displayed "@Team member".
+  // Keep that binding only on edits with one identifiable unnamed recipient.
+  // Never expand the placeholder into an address in the user's note text.
+  if (previous && /(?:^|\s)@Team member(?=$|[\s.,!?:;])/.test(previous.body)) {
+    const prior = new Set(previous.mentions);
+    const unnamed = people.filter((p) => !p.name?.trim() && prior.has(p.userId));
+    if (unnamed.length === 1 && unnamed[0]) {
+      labels.unshift({ userId: unnamed[0].userId, needle: '@Team member' });
+    }
+  }
   const hits = new Map<number, { userId: string; length: number }>();
   for (const { userId, needle } of labels) {
     let at = body.indexOf(needle);
@@ -46,8 +59,8 @@ function mentionService(
   publicUrl: string,
 ) {
   return {
-    async detect(body: string) {
-      return detectMentions(body, await lookup());
+    async detect(body: string, previous?: PreviousNote) {
+      return detectMentions(body, await lookup(), previous);
     },
     async validate(ids: string[]) {
       const people = await lookup();

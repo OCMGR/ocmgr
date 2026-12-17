@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import type { WorkspaceMember } from '../../api/auth.js';
 import { api, unwrap } from '../../api/client.js';
 import { useCanWrite } from '../../api/permissions.js';
 import { activeWorkspace, useSession, useWorkspaceMembers } from '../../api/session.js';
@@ -8,6 +9,13 @@ import { Confirm } from '../../ui/Confirm.js';
 import { Control } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
 import { railHeading, railSection, textAction } from './parts.js';
+
+// Edits resolve mentions from the text alone. Insert the same address shown in
+// the picker when a teammate has no usable display name.
+function mentionLabel(person: WorkspaceMember) {
+  const name = person.user?.name;
+  return name?.trim() ? name : person.user?.email;
+}
 
 export function MemberNotes({
   targetType,
@@ -154,7 +162,7 @@ export function MemberNotes({
                   (p) => (p.userId ?? p.user?.id) === event.target.value,
                 );
                 const id = person?.userId ?? person?.user?.id;
-                const label = person?.user?.name || 'Team member';
+                const label = person && mentionLabel(person);
                 if (!id || !label) return;
                 setBody((value) => `${value}${value ? ' ' : ''}@${label} `);
                 setMentions((value) => [...value.filter((m) => m.id !== id), { id, label }]);
@@ -167,7 +175,7 @@ export function MemberNotes({
                   key={person.userId ?? person.user?.id}
                   value={person.userId ?? person.user?.id}
                 >
-                  {person.user?.name || person.user?.email}
+                  {mentionLabel(person)}
                 </option>
               ))}
             </select>

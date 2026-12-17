@@ -521,7 +521,10 @@ export async function setSegmentMemberStatus(
 }
 
 export interface NoteMentionService {
-  detect?(body: string): Promise<string[]>;
+  detect?(
+    body: string,
+    previous?: { body: string; mentions: readonly string[] },
+  ): Promise<string[]>;
   validate(ids: string[]): Promise<boolean>;
   notify(input: {
     userId: string;
@@ -725,7 +728,12 @@ export async function updateNoteWithMentions(
 ) {
   const input = UpdateNoteInput.parse(raw);
   const previous = await run((tx) => authoredNote(tx, input.note_id, actor));
-  const mentions = (await service?.detect?.(input.body)) ?? [];
+  // Only the old member profile composer inserted a generic mention label.
+  const priorMemberNote =
+    previous.memberId && previous.createdByType === 'user' && previous.body
+      ? { body: previous.body, mentions: previous.mentionUserIds }
+      : undefined;
+  const mentions = (await service?.detect?.(input.body, priorMemberNote)) ?? [];
   await validateNoteMentions(mentions, service);
   const note = await mutateNote(run, input.dry_run, (tx) => updateNote(tx, input, actor, mentions));
   if (!input.dry_run)
