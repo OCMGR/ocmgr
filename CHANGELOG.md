@@ -20,6 +20,23 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.3.1] - 2026-12-17
+
+### Added
+
+- Support Flarum 2.x stable releases, betas and release candidates without resetting imports ([#69](https://github.com/OCMGR/ocmgr/pull/69))
+- Make linked accounts, segments and tags easier to read and show note author photos on member profiles ([#78](https://github.com/OCMGR/ocmgr/pull/78))
+
+### Fixed
+
+- Prevent PostHog and Mixpanel from using Datum’s server location for members and groups ([#44](https://github.com/OCMGR/ocmgr/pull/44))
+- Accept waitlist sign-ups with a trailing dot or an international domain ([#71](https://github.com/OCMGR/ocmgr/pull/71))
+- Show the last successful CSV import time instead of “No recent data” ([#75](https://github.com/OCMGR/ocmgr/pull/75))
+- Keep teammate mentions when editing member notes for users without display names ([#77](https://github.com/OCMGR/ocmgr/pull/77))
+- Fix blank HubSpot values and make contact and company fields easier to read on member profiles ([#73](https://github.com/OCMGR/ocmgr/pull/73))
+- Show named Slack and Teams destinations and tailor routing cards to each action ([#74](https://github.com/OCMGR/ocmgr/pull/74))
+- Fix partial-month contributor counts and show selected dates on default reports ([#76](https://github.com/OCMGR/ocmgr/pull/76))
+
 ## [0.3.0] - 2026-12-16
 
 ### Breaking changes
@@ -147,6 +164,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.3.1]: https://github.com/OCMGR/ocmgr/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/OCMGR/ocmgr/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/OCMGR/ocmgr/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/OCMGR/ocmgr/compare/v0.1.1...v0.1.2
