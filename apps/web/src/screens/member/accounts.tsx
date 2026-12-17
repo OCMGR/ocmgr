@@ -3,12 +3,19 @@ import type { LinkExplanation, MemberReviewItem, Member as MemberView } from '..
 import { useCanWrite } from '../../api/permissions.js';
 import { useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
-import { dayMonthYear, externalIdFromLabel, percent, sourceName } from '../../lib/language.js';
+import {
+  accountSource,
+  dayMonthYear,
+  externalIdFromLabel,
+  percent,
+  sourceName,
+} from '../../lib/language.js';
 import { ago } from '../../lib/since.js';
 import { Avatar, Control, Panel, Pill } from '../../ui/primitives.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import type { Confirmation } from './confirmation.js';
 import { LinkRow } from './history.js';
+import { linkCredit } from './link-origin.js';
 
 /**
  * Where a pending item is in the queue. Pending accounts include open and
@@ -37,16 +44,28 @@ export function LinkedAccounts({
   const session = useSession();
   const identities = member?.identities.filter((identity) => !identity.carrier) ?? [];
   const only = identities.length < 2;
+  // Never pick a single author from an arbitrary edge in a multi-link account.
+  const byAccount = new Map(
+    identities.map(({ identityId }) => [identityId, [] as LinkExplanation[]]),
+  );
+  for (const link of links) {
+    if (!byAccount.has(link.a) || !byAccount.has(link.b)) continue;
+    byAccount.get(link.a)?.push(link);
+    byAccount.get(link.b)?.push(link);
+  }
   return (
     <section className="flex flex-col rounded-panel border border-rule">
       <header className="flex items-baseline gap-3 border-b border-rule px-4 py-3">
         <h2 className="text-base font-semibold text-ink">Linked accounts</h2>
       </header>
       {identities.map((identity) => {
-        // A missing link can also mean the explanation is still loading.
-        const attaching = links.find(
-          (l) => l.a === identity.identityId || l.b === identity.identityId,
-        );
+        const attached = byAccount.get(identity.identityId) ?? [];
+        const credit =
+          attached.length > 1
+            ? `${attached.length} links`
+            : attached[0]
+              ? linkCredit(attached[0], session.data?.user?.id)
+              : null;
         return (
           <div
             key={identity.identityId}
@@ -57,9 +76,9 @@ export function LinkedAccounts({
               <span className="text-row font-semibold text-ink [overflow-wrap:anywhere]">
                 {identity.externalId ?? identity.identityId}
               </span>
-              <span className="truncate text-fine text-muted">
+              <span className="text-fine text-muted [overflow-wrap:anywhere]">
                 {[
-                  sourceName(identity.source),
+                  accountSource(identity),
                   identity.firstSeen === undefined
                     ? undefined
                     : `joined ${dayMonthYear(identity.firstSeen)}`,
@@ -70,14 +89,8 @@ export function LinkedAccounts({
                   .filter((p) => p !== undefined)
                   .join(' · ')}
               </span>
-              {attaching && (
-                <span className="text-fine text-muted [overflow-wrap:anywhere]">
-                  {attaching.createdBy.type === 'operator'
-                    ? `Linked by ${attaching.createdBy.id ?? 'Operator'} (terminal) · ${dayMonthYear(attaching.createdAt)}`
-                    : attaching.createdBy.type === 'user'
-                      ? `Linked by ${attaching.createdBy.id === session.data?.user?.id ? 'you' : 'a teammate'} · ${dayMonthYear(attaching.createdAt)}`
-                      : `Merged automatically · ${dayMonthYear(attaching.createdAt)}`}
-                </span>
+              {credit && (
+                <span className="text-fine text-muted [overflow-wrap:anywhere]">{credit}</span>
               )}
               {identity.gamification && (
                 <span className="text-fine text-muted">

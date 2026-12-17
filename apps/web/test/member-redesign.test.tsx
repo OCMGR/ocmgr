@@ -416,3 +416,63 @@ it.each([
   expect(await within(dialog).findAllByText(new RegExp(`^${label} · `))).toHaveLength(2);
   expect(within(dialog).queryAllByText(/^Linked by /)).toHaveLength(2);
 });
+
+it('keeps multiple links separate and distinguishes API and import decisions from automatic matches', async () => {
+  const link = {
+    a: 'id-a',
+    aLabel: 'slack:priya.r',
+    method: 'manual',
+    createdAt: '2026-10-01T12:00:00Z',
+    confidence: 1,
+    pinned: true,
+    evidence: [],
+    signals: [],
+    gate: [],
+    guards: [],
+  };
+  server.use(
+    http.get('/v1/members/:id', () =>
+      HttpResponse.json({
+        ...MEMBER,
+        identityCount: 3,
+        identities: [
+          ...MEMBER.identities,
+          {
+            identityId: 'id-c',
+            externalId: '1234',
+            source: 'generic',
+            connectionName: 'CRM contacts',
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/members/:id/explain', () =>
+      HttpResponse.json({
+        links: [
+          { ...link, linkId: '1', b: 'id-b', bLabel: 'github:priyar', createdBy: { type: 'api' } },
+          {
+            ...link,
+            linkId: '2',
+            b: 'id-c',
+            bLabel: 'generic:1234',
+            createdBy: { type: 'import' },
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const identity = (await screen.findByRole('heading', { name: 'Identity' })).closest(
+    'section',
+  ) as HTMLElement;
+  expect(await within(identity).findByText('API')).toBeVisible();
+  expect(within(identity).getByText('import')).toBeVisible();
+  expect(within(identity).queryByText(/by hand/)).toBeNull();
+  await user.click(within(identity).getByRole('button', { name: 'Explain' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Explain identity' }));
+  expect(dialog.getByText('2 links')).toBeVisible();
+  expect(dialog.getByText(/^Linked via API ·/)).toBeVisible();
+  expect(dialog.getByText(/^Linked by import ·/)).toBeVisible();
+  expect(dialog.getByText('CRM contacts')).toBeVisible();
+  expect(dialog.queryByText(/Merged automatically/)).toBeNull();
+});

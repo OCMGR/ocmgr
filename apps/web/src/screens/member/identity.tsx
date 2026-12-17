@@ -6,6 +6,7 @@ import { usePhone } from '../../ui/Shell.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import type { Confirmation } from './confirmation.js';
 import { ConfirmDialog } from './confirmation.js';
+import { linkOrigin } from './link-origin.js';
 import {
   PanelHeader,
   PanelRow,
@@ -19,12 +20,15 @@ import {
 
 function method(link: LinkExplanation | undefined, member: Member) {
   if (!link) return { label: 'anchor account', tip: 'The account the others were linked to.' };
-  if (link.method === 'manual' || link.createdBy.type !== 'system')
+  const origin = linkOrigin(link);
+  if (origin === 'API') return { label: 'API', tip: 'An API key linked these accounts.' };
+  if (origin === 'import') return { label: 'import', tip: 'An import linked these accounts.' };
+  if (origin === 'manual')
     return {
       label: 'manual',
       tip: link.pinned
-        ? 'Linked by a person; pinned, so the matcher will not undo it.'
-        : 'Linked by a person. Explain shows who made the decision and why.',
+        ? 'This link is pinned. The matcher cannot undo it.'
+        : 'Select Explain to see the link details.',
     };
   if (link.method === 'probabilistic')
     return {
@@ -101,8 +105,13 @@ export function Identity({
     member.identities.filter((identity) => identity.carrier === true).map((i) => i.identityId),
   );
   const accountLinks = links.filter((l) => !carried.has(l.a) && !carried.has(l.b));
-  const automatic = accountLinks.some((l) => l.createdBy.type === 'system');
-  const manual = accountLinks.some((l) => l.createdBy.type !== 'system');
+  const origins = new Set(accountLinks.map(linkOrigin));
+  const summary =
+    origins.has('automatic') && origins.has('manual')
+      ? 'automatically and by hand'
+      : origins.has('automatic')
+        ? 'automatically'
+        : 'by hand';
   // Links are undirected. Walk from the displayed anchor instead of assuming
   // every account was stored as the second endpoint of its link.
   const attachedLinks = new Map<string, LinkExplanation>();
@@ -134,9 +143,11 @@ export function Identity({
         </PanelHeader>
         <p className="mt-1 hidden text-fine text-muted md:block">
           {member.identityCount} {member.identityCount === 1 ? 'account' : 'accounts'}
-          {!pending && !error && accountLinks.length > 0
-            ? ` · linked ${automatic ? (manual ? 'automatically and by hand' : 'automatically') : 'by hand'}`
-            : ''}
+          {!pending &&
+            !error &&
+            origins.size > 0 &&
+            [...origins].every((o) => o === 'automatic' || o === 'manual') &&
+            ` · linked ${summary}`}
         </p>
       </div>
       {pending ? (
