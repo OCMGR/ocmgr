@@ -158,15 +158,6 @@ Verification alone does not prove uniqueness: standard Snowflake tables do not
 enforce UNIQUE keys. Datum upserts on its member/organisation ID; do not add rows with
 duplicate IDs by another route.
 
-**Postgres and S3 now load and deliver.** They spent a while pinned to releases
-that could not be described in the sandbox at all — `piece-postgres@0.2.5`
-requires a `src/reserved.js` its own tarball omits, `piece-amazon-s3@0.6.1`
-throws on load — because those were the newest releases of each package with no
-runtime dependencies, and `installPiece` refused a piece that had any. The rule
-was the problem rather than the packages: it chose broken code over working code
-with an MIT package beside it. Pieces may now carry reviewed dependencies, so all five mappings are pinned to a release that loads and all five
-carry an `integrity`.
-
 ## Pinned pieces
 
 The Datum image includes the packages for these mappings. Self-hosted instances can use them without access to npm. To check the versions installed on your instance, run `ocmgr pieces list --json`. HubSpot uses the same package for imports and exports.

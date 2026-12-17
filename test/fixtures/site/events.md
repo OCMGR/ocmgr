@@ -69,9 +69,7 @@ ocmgr events destination types --json
 Creation returns `destination` and a **signingSecret shown once**. Copy it into
 your receiver's secret store. Later reads never return it. Optional custom
 headers use `config.custom_headers`, a JSON-encoded object of header names and
-values. Headers are write-only. Supplying a new map through Datum replaces
-the whole set. Omit the field to keep the existing headers or supply `{}` to
-clear them. Keep credentials out of command-line arguments.
+values; headers are write-only. Keep credentials out of command-line arguments.
 
 `topics` is a non-empty catalogue list or the string `"*"`. Queue and stream
 forms are generated from `destination types`: each config or credential field
@@ -365,7 +363,7 @@ reports the admitted origin under `egress_private`, and the `outpost` check
 says the service was reached through the operator-configured origin.
 
 **Outpost's own traffic goes through a filtering proxy.** As Datum runs it, the
-pinned Outpost v1.11.1 binary has no private-destination restriction of its own:
+pinned Outpost v1.10.0 binary has no private-destination restriction of its own:
 its webhook transport accepts a private URL. Outpost's optional guard covers only webhooks.
 A webhook redirect (3xx) counts as a failed attempt. Use the final URL for the destination.
 The Hookdeck transport follows redirects. The events image built
@@ -434,27 +432,7 @@ them (`--debug serve` migrates too); under that setting any other argument list
 is refused with exit 2 rather than started unmigrated.
 Compose keeps its one-shot `outpost-migrate` service and does not set it.
 
-**Upgrading from Outpost v1.10.0.** Before starting any v1.11.1 process,
-including one that migrates at startup, use the new image to check for Redis
-key moves. With Compose, run these commands from the checkout against the
-existing events stack.
-
-```sh
-docker compose -f deploy/docker-compose.yml --profile events build outpost-migrate
-docker compose -f deploy/docker-compose.yml --profile events run --rm --no-deps outpost-migrate migrate plan
-```
-
-If `004_escape_ids` reports `keys_to_move: 0`, continue with the usual
-upgrade. If any keys must move, pause publishing and stop all old Outpost
-processes before applying migrations. The old processes cannot find moved
-destinations. Start the new processes together and resume publishing after
-checking delivery. Compose runs `migrate apply --yes` via `outpost-migrate`.
-A direct rollback to v1.10 cannot read moved keys. Receivers should deduplicate
-events across cutover because the retry and deduplication keys change. Keep
-`OUTPOST_JWT_SECRET` set for tenant tokens and the portal. See the
-[Outpost v1.11 upgrade guide](https://hookdeck.com/docs/outpost/self-hosting/changelog/upgrade-v1.11).
-
-**A failed worker restarts the process.** Outpost v1.11.1 reconnects RabbitMQ
+**A failed worker restarts the process.** Outpost v1.10.0 reconnects RabbitMQ
 consumers and restarts failed workers. Recovery budgets bound when `/healthz`
 escalates to 503; restarts continue after exhaustion with ±20% jitter.
 The process can therefore remain up while reporting failure. Fly's health checks only report it, and Compose restart policies
@@ -747,7 +725,7 @@ tenants. See [MCP Events](https://ocmgr.com/docs/agents/workflows).
 ### Delivery retention
 
 Outpost's pinned API supports event reads and retries, but no per-event delete
-or expiry operation. Its v1.11.1 TTL setting still only supports ClickHouse; setting
+or expiry operation. Its v1.10.0 TTL setting still only supports ClickHouse; setting
 that variable on our Postgres stack would silently leave bodies forever.
 `deploy/events/retain.sh`, in the optional `outpost-retention` container and
 Fly retention app, explicitly expires `outpost.events` and `outpost.attempts`
