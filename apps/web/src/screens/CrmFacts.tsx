@@ -3,7 +3,6 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { safeHref } from '../lib/href.js';
 import { Control, Lane } from '../ui/primitives.js';
-
 import { MemberHubSpot } from './member/hubspot.js';
 
 type CrmFactsProps = {
@@ -13,52 +12,24 @@ type CrmFactsProps = {
   inline?: boolean;
   profile?: Record<string, string[]>;
   revealControl?: ReactNode;
+  revealError?: string | undefined;
   revealed?: boolean;
   revision?: number;
   onMaskedAddresses?: (present: boolean) => void;
 };
-export function CrmFacts(props: CrmFactsProps) {
-  const [open, setOpen] = useState(false);
-  const [sheet, setSheet] = useState(false);
-  // Each visibility mode mounts its own observer, bound to the right cache.
-  return (
-    <CrmFactsBody
-      key={String(props.revealed ?? false)}
-      {...props}
-      open={open}
-      setOpen={setOpen}
-      sheet={sheet}
-      setSheet={setSheet}
-    />
-  );
-}
-function CrmFactsBody({
-  memberId,
-  connectionId,
-  domain,
-  inline = false,
-  profile,
-  revealControl,
-  sheet,
-  setSheet,
-  revealed = false,
-  revision = 0,
-  onMaskedAddresses,
-  open,
-  setOpen,
-}: CrmFactsProps & {
-  sheet: boolean;
-  setSheet: (open: boolean) => void;
-  open: boolean;
-  setOpen: (open: boolean) => void;
-}) {
-  const sharedClient = useQueryClient();
-  const [privateClient] = useState(() => new QueryClient());
-  useEffect(() => () => privateClient.clear(), [privateClient]);
-  const query = useInfiniteQuery(
+function useCrmFacts(
+  { memberId, connectionId, domain, revision = 0 }: CrmFactsProps,
+  client: QueryClient,
+  enabled: boolean,
+  revealed: boolean,
+) {
+  return useInfiniteQuery(
     {
-      queryKey: ['crm-facts', memberId, connectionId, domain, revealed, revision],
-      enabled: open,
+      queryKey:
+        revealed && !enabled
+          ? ['hidden']
+          : ['crm-facts', memberId, connectionId, domain, revealed, revision],
+      enabled,
       ...(revealed ? { gcTime: 0 } : {}),
       retry: false,
       initialPageParam: undefined as string | undefined,
@@ -81,8 +52,28 @@ function CrmFactsBody({
         ),
       getNextPageParam: (page) => page.nextCursor,
     },
-    revealed ? privateClient : sharedClient,
+    client,
   );
+}
+
+export function CrmFacts(props: CrmFactsProps) {
+  const {
+    memberId,
+    profile,
+    revealControl,
+    inline = false,
+    revealed = false,
+    onMaskedAddresses,
+  } = props;
+  const [open, setOpen] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  // Keep both observers bound to their own clients. Switching the active
+  // read must not remount the dialog or detach its original focus target.
+  const [privateClient] = useState(() => new QueryClient());
+  useEffect(() => () => privateClient.clear(), [privateClient]);
+  const masked = useCrmFacts(props, useQueryClient(), open && !revealed, false);
+  const unmasked = useCrmFacts(props, privateClient, open && revealed, true);
+  const query = revealed ? unmasked : masked;
   // Only the masked read informs the parent: revealing must not remove Hide.
   const hasMasks = JSON.stringify(query.data ?? '').includes('***@');
   useEffect(() => {
@@ -103,6 +94,7 @@ function CrmFactsBody({
         more={query.hasNextPage}
         status={
           <>
+            {sheet && props.revealError && <p role="alert">{props.revealError}</p>}
             {query.isFetching && <p role="status">Loading source facts…</p>}
             {query.error && (
               <p role="alert">

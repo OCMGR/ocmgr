@@ -83,13 +83,17 @@ it('keeps HubSpot addresses under the same reveal and hide control', async () =>
   await user.click(screen.getByRole('button', { name: 'Hide addresses' }));
   expect(screen.queryByText('private@hubspot.com')).toBeNull();
   expect(await screen.findByText('p***@hubspot.com')).toBeVisible();
-  await user.click(screen.getByText('View 1 HubSpot field'));
+  const opener = screen.getByText('View 1 HubSpot field');
+  await user.click(opener);
   const details = () => within(screen.getByRole('dialog', { name: 'HubSpot fields' }));
   await user.click(details().getByRole('button', { name: 'Show addresses' }));
   await waitFor(() => expect(details().getByText('private@hubspot.com')).toBeVisible());
   await user.click(details().getByRole('button', { name: 'Hide addresses' }));
   expect(screen.queryByText('private@hubspot.com')).toBeNull();
   expect(await details().findByText('p***@hubspot.com')).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(opener).toHaveFocus();
   expect(JSON.stringify(queryClient.getQueriesData({ queryKey: ['crm-facts'] }))).not.toContain(
     'private@hubspot.com',
   );

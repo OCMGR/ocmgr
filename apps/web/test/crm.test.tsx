@@ -349,6 +349,13 @@ it('keeps matching facts in the sheet and separates the associated company from 
   expect(detail.getByText('Scotland')).toBeVisible();
   expect(detail.getByText('England')).toBeVisible();
   expect(detail.queryByText('Bio')).toBeNull();
+  const lastSource = detail.getAllByText('Property names and sources').at(-1);
+  const close = detail.getByRole('button', { name: 'Close dialog' });
+  close.focus();
+  await user.tab({ shift: true });
+  expect(lastSource).toHaveFocus();
+  await user.tab();
+  expect(close).toHaveFocus();
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(view).toHaveFocus();

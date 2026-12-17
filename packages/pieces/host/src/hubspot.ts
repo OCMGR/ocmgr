@@ -175,6 +175,7 @@ export function mapHubSpotRecords(
         try {
           const u = new URL(value.includes('://') ? value : `https://${value}`);
           value = u.hostname.toLowerCase().replace(/^www\./, '');
+          if (!value) throw new Error('Missing company hostname.');
         } catch {
           // Null here means the normaliser refused it, which is not a clear.
           value = null;

@@ -108,6 +108,16 @@ describe('HubSpot field states', () => {
     expect(fact?.properties).toMatchObject({ domain: null, employees: '0' });
     expect(fact?.fieldStates?.domain?.state).toBe('CLEARED');
   });
+  it('rejects a URL with no company hostname instead of recording a null VALUE', () => {
+    const record = mapHubSpotRecords(
+      mapping,
+      'company',
+      { ...company, properties: { domain: 'file:///no-host' } },
+      ctx,
+    ).crmAssertions?.[0];
+    expect(record?.properties.domain).toBeNull();
+    expect(record?.fieldStates?.domain).toMatchObject({ state: 'UNAVAILABLE', reason: 'invalid' });
+  });
   it('a property history clear counts even when the current read leaves the property out', () => {
     const { email: _email, ...rest } = contact.properties;
     expect(

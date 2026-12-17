@@ -168,6 +168,16 @@ export function Profile({
       return 'LinkedIn';
     return field.charAt(0).toUpperCase() + field.slice(1).replaceAll('_', ' ');
   };
+  const canCorrect = (row: (typeof rows)[number]) =>
+    member &&
+    row.derived !== true &&
+    editableFields(row.field).length > 0 &&
+    (addressesVisible ||
+      (row.field !== 'email' &&
+        !containsMask([
+          row.value,
+          editableFields(row.field).map((field) => member.profile?.[field]),
+        ])));
   const visibleProfile: Record<string, string[]> = Object.fromEntries(
     rows.map((row) => {
       const correction = corrections[row.field];
@@ -180,7 +190,7 @@ export function Profile({
       <header className="mb-3 flex items-baseline justify-between gap-3">
         <h2 className="text-section font-semibold text-ink">Profile</h2>
         {!addressRows && !rows.some((row) => row.field === 'emails') && revealControl}
-        {canWrite && rows.some((row) => !row.derived && editableFields(row.field).length > 0) && (
+        {canWrite && (editing || rows.some(canCorrect)) && (
           <Control
             variant="bare"
             className="px-0! py-0! text-cell text-accent-text"
@@ -204,14 +214,7 @@ export function Profile({
           action={
             editing &&
             member &&
-            row.derived !== true &&
-            editableFields(row.field).length > 0 &&
-            (addressesVisible ||
-              (row.field !== 'email' &&
-                !containsMask([
-                  row.value,
-                  editableFields(row.field).map((field) => member.profile?.[field]),
-                ]))) && (
+            canCorrect(row) && (
               <WriteAccess>
                 <CorrectValue
                   memberId={member.memberId}
@@ -310,6 +313,7 @@ export function Profile({
           revision={revision}
           profile={visibleProfile}
           revealControl={revealControl}
+          revealError={reveal.error?.message}
         />
       )}
     </section>

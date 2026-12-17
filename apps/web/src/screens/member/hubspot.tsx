@@ -300,7 +300,7 @@ export function MemberHubSpot({
             );
           })}
           {!sheet && status}
-          {!!records.length && (
+          {(!!records.length || sheet) && (
             <button
               type="button"
               className="mt-3 flex w-full items-center justify-between border-t border-rule pt-3 text-nav text-accent-text hover:underline"
