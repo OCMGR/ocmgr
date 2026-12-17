@@ -165,6 +165,9 @@ export async function recordCrmAssertions(
         continue;
       if (previous?.data) {
         const { fetchedAt: _fetched, ...prior } = withoutFieldStates(previous.data);
+        // Old snapshots may store blanks. A change in representation alone
+        // must not append a new snapshot or change the digest chain.
+        prior.properties = CrmAssertion.shape.properties.parse(prior.properties);
         if (canonical(prior) === canonical(stable)) continue;
       }
       const digest = createHash('sha256')

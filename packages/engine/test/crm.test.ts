@@ -236,6 +236,30 @@ describe.skipIf(databaseUrl() === null)('CRM assertions', () => {
     expect(await history(batched.ws)).toEqual(await history(sequential.ws));
     expect(await history(batched.ws)).toHaveLength(5);
   });
+  it('reads legacy blanks as null and deduplicates a fresh read without rewriting history', async () => {
+    const { ws, connectionId } = await setup();
+    const data = { ...assertion('company', '9'), properties: { employees: '', city: '  ' } };
+    await t.db.tenant(ws, async (tx) => {
+      await tx.insert(schema.crmAssertions).values({
+        connectionId,
+        objectType: data.objectType,
+        externalId: data.externalId,
+        digest: 'legacy',
+        data,
+        fetchedAt: new Date(data.fetchedAt),
+        sourceUpdatedAt: data.sourceUpdatedAt ? new Date(data.sourceUpdatedAt) : null,
+      });
+      const properties = { employees: null, city: null };
+      const result = await listCrmAssertions(tx, { connectionId, includeData: true });
+      expect(result.records[0]?.data?.properties).toEqual(properties);
+      await recordCrmAssertions(tx, connectionId, [
+        { ...data, properties, fetchedAt: '2026-09-13T12:00:00.000Z' },
+      ]);
+      expect(await tx.select().from(schema.crmAssertions)).toMatchObject([
+        { digest: 'legacy', data },
+      ]);
+    });
+  });
   it('uses the latest UUID tie-break before deduplicating a batched snapshot', async () => {
     const { ws, connectionId } = await setup();
     const lower = assertion('company', '9', { properties: { employees: '10' } });

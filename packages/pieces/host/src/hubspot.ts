@@ -171,7 +171,7 @@ export function mapHubSpotRecords(
       let value = row.properties[name] ?? null;
       if (value !== null && value.length > 4096)
         throw new Error('HubSpot property exceeds the supported length.');
-      if (key === 'domain' && value) {
+      if (key === 'domain' && value?.trim()) {
         try {
           const u = new URL(value.includes('://') ? value : `https://${value}`);
           value = u.hostname.toLowerCase().replace(/^www\./, '');

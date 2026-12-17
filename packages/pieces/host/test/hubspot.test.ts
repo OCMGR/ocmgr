@@ -76,6 +76,38 @@ describe('HubSpot field states', () => {
         ?.state,
     ).toBe('CLEARED');
   });
+  it('returns null for blank facts without losing the source of a clear or inventing one', () => {
+    const row = {
+      ...contact,
+      ...withProperties({ jobtitle: '', city: '  ', company: ' Fern QA Labs ' }),
+      propertiesWithHistory: {
+        jobtitle: [{ value: '', timestamp: now, sourceType: 'CRM_UI' }],
+      },
+    };
+    const fact = mapHubSpotRecords(mapping, 'contact', row, ctx).crmAssertions?.[0];
+    expect(fact?.properties).toMatchObject({ title: null, city: null, company: ' Fern QA Labs ' });
+    expect(fact?.propertySources.title).toEqual({
+      property: 'jobtitle',
+      updatedAt: now,
+      sourceType: 'CRM_UI',
+    });
+    expect(fact?.fieldStates?.title?.state).toBe('CLEARED');
+    expect(fact?.fieldStates?.city?.reason).toBe('never_set');
+    expect(fact?.missingProperties).not.toContain('jobtitle');
+  });
+  it('keeps blank company domains distinct from invalid URLs', () => {
+    const fact = mapHubSpotRecords(
+      mapping,
+      'company',
+      {
+        ...company,
+        properties: { domain: '  ', numberofemployees: '0' },
+      },
+      ctx,
+    ).crmAssertions?.[0];
+    expect(fact?.properties).toMatchObject({ domain: null, employees: '0' });
+    expect(fact?.fieldStates?.domain?.state).toBe('CLEARED');
+  });
   it('a property history clear counts even when the current read leaves the property out', () => {
     const { email: _email, ...rest } = contact.properties;
     expect(
