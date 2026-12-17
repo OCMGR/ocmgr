@@ -8,7 +8,7 @@ import { useConnectors, useVerifyConnection } from '../api/sources.js';
 import { docsUrl } from '../lib/docs.js';
 import { sourceName as kindName } from '../lib/language.js';
 import { shortAgo } from '../lib/since.js';
-import { isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
+import { isCompletedCsv, isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
 import { Control, cx } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
@@ -158,12 +158,15 @@ export function Sources() {
       ? [
           ['no_recent_data', 'No recent data'],
           ['healthy', 'Healthy'],
+          ['imported', 'Imported'],
           ['ingesting', 'Ingesting'],
           ['paused', 'Paused'],
           ['never', 'Never run'],
         ].map(([state, name]) => ({
           name,
-          rows: rows.filter((c) => sourceHealth(c).state === state),
+          rows: rows.filter(
+            (c) => (isCompletedCsv(c) ? 'imported' : sourceHealth(c).state) === state,
+          ),
         }))
       : [{ name: 'All sources', rows: rows.filter((c) => sourceHealth(c).state !== 'attention') }]),
   ];
@@ -478,7 +481,9 @@ export function Sources() {
                                         {c.health?.reason
                                           ? reasons[c.health.reason]
                                           : health.sentence}
-                                        {c.lastEventAt ? ` · ${shortAgo(c.lastEventAt)}` : ''}
+                                        {c.lastEventAt && !isCompletedCsv(c)
+                                          ? ` · ${shortAgo(c.lastEventAt)}`
+                                          : ''}
                                       </p>
                                     )}
                                     {/* The kind in words, and only when the name does not already say it. */}

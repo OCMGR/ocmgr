@@ -22,6 +22,14 @@ const connection = (
     identityCount: 20,
     ...rest,
   }) as Connection;
+export const completedCsv = connection('c-csv', 'csv', 'Meetup signups', {
+  browserUpload: true,
+  hasCredentials: false,
+  health: { state: 'no_recent_data' },
+  lastSuccessAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+  lastEventAt: '2020-01-01T00:00:00Z',
+});
+
 export const SOURCE_FIXTURES = [
   connection('c1', 'slack', 'Slack', {
     authKind: 'oauth2',

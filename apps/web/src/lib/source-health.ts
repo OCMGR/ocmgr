@@ -1,4 +1,5 @@
 import type { Connection } from '../api/client.js';
+import { ago } from './since.js';
 import { legacySourceHealth } from './source-health-legacy.js';
 
 /**
@@ -39,10 +40,24 @@ export function sourceName(connection: Connection): string {
   return { pdl: 'People Data Labs', apollo: 'Apollo' }[connection.provider];
 }
 
+// For a one-off CSV, this server state means the import finished and no newer file is staged.
+export function isCompletedCsv(connection: Connection): boolean {
+  return (
+    (connection.connector ?? connection.kind) === 'csv' &&
+    connection.health?.state === 'no_recent_data'
+  );
+}
+
 /** Read the server's decision; only old servers use the compatibility interpreter. */
 export function sourceHealth(connection: Connection): { state: SourceState; sentence: string } {
   if (!connection.health) return legacySourceHealth(connection);
   const state = connection.health.state;
+  if (isCompletedCsv(connection)) {
+    const { lastRun, lastSuccessAt } = connection;
+    // Inbound uploads throttle updates to lastSuccessAt. The run records each batch's finish.
+    const at = (lastRun?.status === 'succeeded' ? lastRun.finishedAt : undefined) ?? lastSuccessAt;
+    return { state, sentence: at ? `Last imported ${ago(at)}` : 'Import complete' };
+  }
   const words: Record<SourceState, string> = {
     healthy: 'Healthy',
     no_recent_data: 'No recent data',

@@ -18,7 +18,7 @@ import { useNeedsYou } from '../api/queries/digest.js';
 import { useConnections, useStats, useWorkspaceSettings } from '../api/queries.js';
 import { useReports } from '../api/reports.js';
 import { activeWorkspace, useSession, useSignOut, useSwitchWorkspace } from '../api/session.js';
-import { isShownSource, sourceHealth } from '../lib/source-health.js';
+import { isCompletedCsv, isShownSource, sourceHealth } from '../lib/source-health.js';
 import { NewWorkspace } from './NewWorkspace.js';
 import { Overlay } from './Overlay.js';
 import {
@@ -855,7 +855,9 @@ function SourcesHealth() {
   const unhappy = connections.filter((c) => sourceHealth(c).state === 'attention');
   const healthy =
     connections.length > 0 &&
-    connections.every((c) => ['healthy', 'ingesting'].includes(sourceHealth(c).state));
+    connections.every(
+      (c) => isCompletedCsv(c) || ['healthy', 'ingesting'].includes(sourceHealth(c).state),
+    );
 
   return (
     <NavRow
