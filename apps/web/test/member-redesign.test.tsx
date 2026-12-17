@@ -376,3 +376,43 @@ it('does not describe disconnected accounts as additional anchors', async () => 
   expect(await screen.findByText('anchor account')).toBeVisible();
   expect(screen.getByText('priyar')).toBeVisible();
 });
+
+it.each([
+  ['user-1', 'Linked by you'],
+  ['user-2', 'Linked by a teammate'],
+])('credits a hand-made link by %s to the right person', async (creator, label) => {
+  server.use(
+    http.get('/v1/members/:id/explain', () =>
+      HttpResponse.json({
+        memberId: 'mem-1',
+        identities: MEMBER.identities,
+        openReviewItems: [],
+        links: [
+          {
+            linkId: 'link-1',
+            a: 'id-a',
+            b: 'id-b',
+            aLabel: 'slack:priya.r',
+            bLabel: 'github:priyar',
+            confidence: 1,
+            method: 'review',
+            pinned: true,
+            createdBy: { type: 'user', id: creator },
+            createdAt: '2026-09-02T12:00:00.000Z',
+            evidence: [],
+            signals: [],
+            gate: [],
+            guards: [],
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await screen.findByText('manual');
+  await user.click(screen.getByRole('button', { name: 'Explain' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Explain identity' });
+  // Both accounts touch the one link, and neither says anyone else made it.
+  expect(await within(dialog).findAllByText(new RegExp(`^${label} · `))).toHaveLength(2);
+  expect(within(dialog).queryAllByText(/^Linked by /)).toHaveLength(2);
+});
