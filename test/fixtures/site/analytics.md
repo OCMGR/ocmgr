@@ -58,7 +58,13 @@ Active, contribution, contributor, returning and reactivated metrics count only 
 
 `analytics.daily_activity` and `analytics.member_months` include all activity types, including joins. For current contribution counts, use `analytics.contribution_days`.
 
-First seen is first observed by the connected sources. Retention includes all
+First seen means the earliest observation across connected sources.
+For monthly `new_members`, the first reporting period begins on the selected start date. Later periods begin on the first of each month.
+A contributor counts as new only if a source first saw them during the selected part of that month.
+For example, a person first seen on 14 November contributes on 20 November.
+They count as returning for 15–30 November and new for the full month.
+
+Retention includes all
 people in each cohort, even those without activity; the current month is in
 progress and future cells must stay blank. Reactivation requires a full inactive
 gap, normally a calendar month. Sustained means three distinct active UTC weeks;
@@ -80,9 +86,9 @@ and team classification over historical membership intervals.
 ## Supported SQL vocabulary
 
 The guard accepts a subset of SELECT SQL. It currently refuses `EXCEPT`,
-`INTERSECT`, `= ANY(…)`, jsonb `->` / `->>` operators, and the
-`substring(value from 'pattern')` form. Use joins or EXISTS for membership,
-and `substring(value, start, length)` for positional extraction.
+`INTERSECT`, `EXISTS`, `= ANY(…)`, jsonb `->` / `->>` operators, and the
+`substring(value from 'pattern')` form. Use [joins for membership tests](https://ocmgr.com/docs/reports/sql#limits-and-the-read-only-guard).
+Use `substring(value, start, length)` for positional extraction.
 Unbounded value builders (`concat`, `||`, `array_agg`, `string_agg`, and
 array subqueries) are refused before execution: they can exhaust PostgreSQL
 memory before a result-size check. `ARRAY` accepts scalar literals only.

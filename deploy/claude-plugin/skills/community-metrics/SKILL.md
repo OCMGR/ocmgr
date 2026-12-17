@@ -102,6 +102,16 @@ The MCP equivalents are `describe_analytics`, `run_query`, `create_report`,
 `read`; create/update/delete need `write`. Do not send an exported image to
 Slack or email unless the user asks for that delivery.
 
+Use the top-level `caption` from `run_report` to describe this run when present.
+The saved `report.description` can still name the rolling window after a date
+override. Never write the run caption back to the saved report.
+
+For monthly `new_members`, count a contributor as new only if a connected
+source first saw them in the selected part of that month. For a window starting
+15 November, someone first seen on 14 November who contributes on 20 November
+counts as returning. If the caption flags an earlier definition, use
+`get_metric` to check the current split before quoting it.
+
 ## Diagnose and verify
 
 A timeout or high cost means narrow the period or aggregate through

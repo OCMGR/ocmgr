@@ -4,23 +4,13 @@ import { ensureWorkspaceKey } from '@ocmgr/vault';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { createSeededReport, HOME_PINS } from './analytics-reports.js';
-import {
-  COALESCE_BOUND_HOME_REPORTS,
-  FIRST_SHARED_HOME_REPORTS,
-  LATERAL_START_HOME_REPORTS,
-  LIVE_ACTIVITY_HOME_REPORTS,
-  NUMERIC_TEXT_HOME_REPORTS,
-  PRE_SHARED_HOME_REPORTS,
-  UNBOUNDED_START_HOME_REPORTS,
-  VERBOSE_HOME_DESCRIPTIONS,
-} from './default-report-versions.js';
+import { REPORT_DESCRIPTIONS } from './default-report-descriptions.js';
+import { SUPERSEDED, VERBOSE_HOME_DESCRIPTIONS } from './default-report-versions.js';
 import { HOME_METRICS, metricReportSql } from './metrics/reports.js';
 
 // Null bounds roll forward on every run; operators can override $1 (start) and
 // $2 (exclusive end) without editing SQL.
 const params = { '1': null, '2': null };
-const window = (span: string) =>
-  `bounds as (select coalesce($1::timestamptz, now() - interval '${span}') as lo, coalesce($2::timestamptz, now()) as hi)`;
 const chart = (
   mark: string | Record<string, unknown>,
   x: string | Record<string, unknown>,
@@ -43,8 +33,7 @@ export const DEFAULT_REPORTS = [
     name: 'Active members, weekly',
     pinned: true,
     params,
-    description:
-      'Distinct non-team people with at least one contribution per week; last 12 weeks, including partial boundary weeks. Weeks without contributions are 0; staff and classified bots are excluded.',
+    description: REPORT_DESCRIPTIONS['active-weekly'].rolling,
     columns: ['week', 'members'],
     sql: metricReportSql(HOME_METRICS['active-weekly']),
     chart: chart('line', 'week', 'temporal', 'members', 'quantitative'),
@@ -54,8 +43,7 @@ export const DEFAULT_REPORTS = [
     name: 'New vs returning, monthly',
     pinned: true,
     params,
-    description:
-      'Active non-team people, new when first seen in that month and returning otherwise; last six calendar months, current month in progress.',
+    description: REPORT_DESCRIPTIONS['new-vs-returning'].rolling,
     columns: ['month', 'kind', 'members'],
     sql: metricReportSql(HOME_METRICS['new-vs-returning']),
     // A band per month: on a temporal axis six bars are hairlines.
@@ -75,8 +63,7 @@ export const DEFAULT_REPORTS = [
     name: 'Where the community is active',
     pinned: true,
     params,
-    description:
-      'Distinct active non-team people per source over 90 days; people on multiple sources count in each, so counts are not additive.',
+    description: REPORT_DESCRIPTIONS['source-mix'].rolling,
     columns: ['source', 'members'],
     sql: metricReportSql(HOME_METRICS['source-mix']),
     chart: chart('bar', 'members', 'quantitative', { field: 'source', sort: '-x' }, 'nominal'),
@@ -86,8 +73,7 @@ export const DEFAULT_REPORTS = [
     name: 'Contributor funnel',
     pinned: false,
     params,
-    description:
-      'Non-team contributors with at least one event, two events, or three distinct active weeks over 90 days; sustained means three weeks.',
+    description: REPORT_DESCRIPTIONS['contributor-funnel'].rolling,
     columns: ['stage', 'members'],
     sql: metricReportSql(HOME_METRICS['contributor-funnel']),
     chart: chart('bar', 'stage', 'ordinal', 'members', 'quantitative'),
@@ -97,8 +83,7 @@ export const DEFAULT_REPORTS = [
     name: 'Time to first team reply',
     pinned: false,
     params,
-    description:
-      'Median hours from each known thread’s first non-team event to its first later team reply; weekly over 12 weeks, with known and answered coverage. No answer means null.',
+    description: REPORT_DESCRIPTIONS.responsiveness.rolling,
     columns: ['week', 'known_threads', 'answered_threads', 'median_hours'],
     sql: metricReportSql(HOME_METRICS.responsiveness),
     // Points keep a lone answered week visible.
@@ -122,8 +107,7 @@ export const DEFAULT_REPORTS = [
     name: 'Retention by first-seen month',
     pinned: false,
     params,
-    description:
-      'Cohorts starting in the last six calendar months; whole cohorts include inactive members, excluding staff and bots. Current month is in progress; future cells are blank.',
+    description: REPORT_DESCRIPTIONS['retention-cohorts'].rolling,
     columns: ['cohort', 'month_number', 'cohort_members', 'active_members', 'retained_percent'],
     sql: metricReportSql(HOME_METRICS['retention-cohorts']),
     chart: chart('rect', 'month_number', 'ordinal', 'cohort', 'ordinal', {
@@ -131,37 +115,6 @@ export const DEFAULT_REPORTS = [
     }),
   },
 ];
-
-/**
- * Earlier shipped versions of a default, byte for byte. Restore moves a default
- * still holding one of these to the current definition: nobody edited it, so
- * nobody's work changes. A default whose SQL anybody touched is left alone.
- */
-const SUPERSEDED: Record<string, { sql: string; description: string }[]> = {
-  ...PRE_SHARED_HOME_REPORTS,
-  'active-weekly': [
-    ...PRE_SHARED_HOME_REPORTS['active-weekly'],
-    {
-      // Shipped SQL that omits quiet weeks rather than filling them with 0.
-      sql: `with ${window('12 weeks')}
-select date_trunc('week', occurred_at)::date as week, count(distinct member_id)::int as members
-from analytics.activity cross join bounds
-where not is_team and is_contribution and occurred_at >= lo and occurred_at < hi group by 1 order by 1`,
-      description:
-        'Distinct non-team people with at least one contribution per week; last 12 weeks, including partial boundary weeks.',
-    },
-  ],
-};
-
-for (const [key, versions] of [
-  ...Object.entries(FIRST_SHARED_HOME_REPORTS),
-  ...Object.entries(NUMERIC_TEXT_HOME_REPORTS),
-  ...Object.entries(COALESCE_BOUND_HOME_REPORTS),
-  ...Object.entries(LIVE_ACTIVITY_HOME_REPORTS),
-  ...Object.entries(UNBOUNDED_START_HOME_REPORTS),
-  ...Object.entries(LATERAL_START_HOME_REPORTS),
-])
-  SUPERSEDED[key] = [...(SUPERSEDED[key] ?? []), ...versions];
 
 type DefaultReportRow = Pick<
   typeof schema.reports.$inferSelect,

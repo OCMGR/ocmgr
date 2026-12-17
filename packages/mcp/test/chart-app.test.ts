@@ -72,6 +72,7 @@ function reportContext(
       duration_ms: 1,
       sql: 'select 1',
       report: report(chart),
+      caption: report(chart).description,
       format: input.format ?? 'json',
     }),
     ...extra,
@@ -147,6 +148,32 @@ describe('MCP Apps chart view', { timeout: 30_000 }, () => {
       .map((c) => c.text ?? '');
     expect(texts.join('\n')).not.toContain('<svg');
     expect(texts).toContain(CHART_SHOWN_NOTE);
+  });
+
+  it('captions both themes from the run, not the saved description', async () => {
+    const caption = '2026-09-21 to 2026-12-14 (exclusive), UTC. Run caption.';
+    const base = reportContext(BAR);
+    const { result } = await call(
+      BAR,
+      { format: 'vega' },
+      {
+        reportRun: async (input) =>
+          ({
+            ...(await base.reportRun?.(input)),
+            caption,
+          }) as Awaited<ReturnType<NonNullable<ToolContext['reportRun']>>>,
+      },
+    );
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      caption,
+      report: { description: 'Contributions per source.' },
+    });
+    const meta = (result._meta as Record<string, { svg: Record<string, string> }>)[CHART_META_KEY];
+    for (const svg of [meta?.svg.light, meta?.svg.dark]) {
+      expect(svg).toContain('2026-09-21');
+      expect(svg).not.toContain('Contributions per source.');
+    }
   });
 
   it('delivers a PNG and the structured report in one call without Apps', async () => {

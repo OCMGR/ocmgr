@@ -1800,11 +1800,12 @@ existing tools. No new stored state is introduced.
 From [Analytics with SQL](https://ocmgr.com/docs/reports/sql).
 
 `GET /v1/analytics` describes the views, definitions and personal-data gate.
-`POST /v1/analytics/query` accepts `{sql, params?, limit?}` with read scope.
-Use SQL `$1` placeholders and params `{"1":"2026-01-01"}`. Only one SELECT
-over analytics views is accepted. Maximum 10,000 rows, five seconds and an
-estimated planner cost of 100,000; the result reports truncation, column type
-OIDs, duration and original SQL. Standard metrics filter `is_team=false`.
+`POST /v1/analytics/query` accepts `{sql, params?, limit?, include_non_persons?}` with read scope.
+Use SQL `$1` placeholders and params `{"1":"2026-01-01"}`. Send one SELECT over analytics views.
+
+The limits are 10,000 rows, 4 MB of results, five seconds and an estimated planner cost of 100,000.
+The result reports truncation, SQL type names, duration and the original SQL.
+Standard metrics filter `is_team=false` and exclude classified bots.
 
 Tools: [`get_metric`](https://ocmgr.com/docs/reference/get_metric), [`run_query`](https://ocmgr.com/docs/reference/run_query), [`describe_analytics`](https://ocmgr.com/docs/reference/describe_analytics), [`restore_default_reports`](https://ocmgr.com/docs/reference/restore_default_reports), [`list_reports`](https://ocmgr.com/docs/reference/list_reports), [`get_report`](https://ocmgr.com/docs/reference/get_report), [`create_report`](https://ocmgr.com/docs/reference/create_report), [`update_report`](https://ocmgr.com/docs/reference/update_report), [`delete_report`](https://ocmgr.com/docs/reference/delete_report) and [`run_report`](https://ocmgr.com/docs/reference/run_report). The [tool reference](https://ocmgr.com/docs/reference) gives the CLI command, REST route and scope for each tool.
 

@@ -17840,7 +17840,7 @@
       "get": {
         "operationId": "render_report_png",
         "summary": "Run a saved report",
-        "description": "Run saved SQL with bound parameter overrides; the way to show a chart. MCP Apps clients display Datum's own chart render under the call, so do not redraw it. Return rows, vega (validated spec + named rows side by side; null spec for tables), CSV, SVG or an 800 by 450 PNG image with the shared chart theme. Other clients receive a PNG in the same call. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.\n\nNeeds the `read` scope. The same capability is `run_report` over MCP and `ocmgr reports run` at a terminal.",
+        "description": "Run saved SQL with optional parameter overrides. Display the top-level caption for this run when present. On unedited default reports, it reflects the selected dates. Overrides leave report.description and the saved parameters unchanged. Never save the caption as the description. MCP Apps clients display Datum's chart under the call. Do not redraw it. Other clients receive a PNG in the same call. Choose json, vega, CSV, SVG or an 800 by 450 PNG with the shared chart theme. Vega returns the validated spec beside named rows. Table reports have a null spec. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.\n\nNeeds the `read` scope. The same capability is `run_report` over MCP and `ocmgr reports run` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -17997,7 +17997,7 @@
       "get": {
         "operationId": "render_report_svg",
         "summary": "Run a saved report",
-        "description": "Run saved SQL with bound parameter overrides; the way to show a chart. MCP Apps clients display Datum's own chart render under the call, so do not redraw it. Return rows, vega (validated spec + named rows side by side; null spec for tables), CSV, SVG or an 800 by 450 PNG image with the shared chart theme. Other clients receive a PNG in the same call. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.\n\nNeeds the `read` scope. The same capability is `run_report` over MCP and `ocmgr reports run` at a terminal.",
+        "description": "Run saved SQL with optional parameter overrides. Display the top-level caption for this run when present. On unedited default reports, it reflects the selected dates. Overrides leave report.description and the saved parameters unchanged. Never save the caption as the description. MCP Apps clients display Datum's chart under the call. Do not redraw it. Other clients receive a PNG in the same call. Choose json, vega, CSV, SVG or an 800 by 450 PNG with the shared chart theme. Vega returns the validated spec beside named rows. Table reports have a null spec. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.\n\nNeeds the `read` scope. The same capability is `run_report` over MCP and `ocmgr reports run` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -18770,7 +18770,7 @@
       "post": {
         "operationId": "run_report",
         "summary": "Run a saved report",
-        "description": "Run saved SQL with bound parameter overrides; the way to show a chart. MCP Apps clients display Datum's own chart render under the call, so do not redraw it. Return rows, vega (validated spec + named rows side by side; null spec for tables), CSV, SVG or an 800 by 450 PNG image with the shared chart theme. Other clients receive a PNG in the same call. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.\n\nNeeds the `read` scope. The same capability is `run_report` over MCP and `ocmgr reports run` at a terminal.",
+        "description": "Run saved SQL with optional parameter overrides. Display the top-level caption for this run when present. On unedited default reports, it reflects the selected dates. Overrides leave report.description and the saved parameters unchanged. Never save the caption as the description. MCP Apps clients display Datum's chart under the call. Do not redraw it. Other clients receive a PNG in the same call. Choose json, vega, CSV, SVG or an 800 by 450 PNG with the shared chart theme. Vega returns the validated spec beside named rows. Table reports have a null spec. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.\n\nNeeds the `read` scope. The same capability is `run_report` over MCP and `ocmgr reports run` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -18997,6 +18997,13 @@
                         "updated_at"
                       ]
                     },
+                    "caption": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The chart caption for this run. For an untouched default report run with date bounds it names the selected dates; otherwise it is the saved description. Display only: never save it as the description."
+                    },
                     "format": {
                       "type": "string",
                       "enum": [
@@ -19033,6 +19040,7 @@
                     "duration_ms",
                     "sql",
                     "report",
+                    "caption",
                     "format"
                   ]
                 }
@@ -19340,6 +19348,9 @@
                         "rows": {
                           "type": "number"
                         },
+                        "result_bytes": {
+                          "type": "number"
+                        },
                         "timeout_ms": {
                           "type": "number"
                         },
@@ -19349,6 +19360,7 @@
                       },
                       "required": [
                         "rows",
+                        "result_bytes",
                         "timeout_ms",
                         "estimated_cost"
                       ]

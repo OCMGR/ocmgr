@@ -26,6 +26,7 @@ import {
   FIRST_SHARED_HOME_REPORTS,
   LATERAL_START_HOME_REPORTS,
   LIVE_ACTIVITY_HOME_REPORTS,
+  MONTH_START_HOME_REPORTS,
   PRE_SHARED_HOME_REPORTS,
   UNBOUNDED_START_HOME_REPORTS,
   VERBOSE_HOME_DESCRIPTIONS,
@@ -370,6 +371,7 @@ describe.skipIf(databaseUrl() === null)('restore moves untouched old defaults fo
   it.each([
     ...Object.entries(PRE_SHARED_HOME_REPORTS),
     ...Object.entries(FIRST_SHARED_HOME_REPORTS),
+    ...Object.entries(MONTH_START_HOME_REPORTS),
     // The live-activity SQL every workspace stored before the rollups (P10).
     ...Object.entries(LIVE_ACTIVITY_HOME_REPORTS),
     // The rollup SQL that aggregated every thread's start (P10, before 2026-12-07).

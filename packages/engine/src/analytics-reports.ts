@@ -7,6 +7,7 @@ import { runQuery } from './analytics.js';
 import { boundQuery, QueryInput, QueryResult } from './analytics-guard.js';
 import { renderChart, validateChart } from './charts.js';
 import { csvCell } from './csv.js';
+import { runDescription } from './default-report-descriptions.js';
 import { isCurrentDefaultReport } from './default-report-sql.js';
 import { AnalyticsQueryError, CHART_HINT, ReportNotFoundError } from './errors.js';
 
@@ -86,6 +87,12 @@ export const RunReportInput = ReportId.extend({
 });
 export const RunReportOutput = QueryResult.extend({
   report: ReportOutput,
+  caption: z
+    .string()
+    .nullable()
+    .describe(
+      'The chart caption for this run. For an untouched default report run with date bounds it names the selected dates; otherwise it is the saved description. Display only: never save it as the description.',
+    ),
   format: z.enum(['json', 'csv', 'svg', 'png', 'vega']),
   spec: z.record(z.string(), z.unknown()).nullable().optional(),
   config: z
@@ -339,16 +346,26 @@ export async function runReport(
 ): Promise<z.infer<typeof RunReportOutput>> {
   const input = RunReportInput.parse(raw);
   const report = await db.tenant(workspaceId, (tx) => getReport(tx, input.id));
+  const params = savedParams(report.sql, { ...report.params, ...input.params });
+  // MCP renders alternate themes and the web shows the header from this
+  // caption. `report` stays the saved definition, so a client that copies it
+  // into update_report cannot freeze one run's dates into the description.
+  const caption = runDescription(report, params);
   const result = await runQuery(
     db,
     workspaceId,
     {
       sql: report.sql,
-      params: savedParams(report.sql, { ...report.params, ...input.params }),
+      params,
     },
     { ...privacy, defaultReport: report.default_key },
   );
-  const out: z.infer<typeof RunReportOutput> = { ...result, report, format: input.format };
+  const out: z.infer<typeof RunReportOutput> = {
+    ...result,
+    report,
+    caption,
+    format: input.format,
+  };
   if (input.format === 'vega') {
     // Side-by-side named rows avoid doubling the bounded result. Validate again
     // at read time; old or out-of-band stored specs get no weaker boundary.
@@ -370,7 +387,7 @@ export async function runReport(
       chart: report.chart,
       rows: result.rows,
       name: report.name,
-      description: report.description,
+      description: caption,
       id: report.id,
       truncated: result.truncated,
       format: input.format,

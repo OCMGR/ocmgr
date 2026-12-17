@@ -25,7 +25,7 @@ it('finishes each schema query before using the transaction client again', async
 });
 
 it('reads the type catalogue once for every view, not once per view', async () => {
-  // Nine `select * from analytics.<view> limit 0` and one pg_type read.
+  // One `select * from analytics.<view> limit 0` per view and one pg_type read.
   // The views share their handful of OIDs, so one `= any(...)` resolves
   // all of them without a separate type lookup per view.
   const statements: string[] = [];

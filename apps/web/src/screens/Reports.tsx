@@ -291,6 +291,10 @@ function ReportDetail({ report }: { report: Report }) {
     theme,
     palette,
   });
+  // Show the bounds that produced these rows. The editor still starts from
+  // the saved definition, so saving a title cannot freeze a run's dates.
+  const caption = result.data?.caption ?? report.description;
+  const definition = caption?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report';
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(report.name);
   const [description, setDescription] = useState(report.description ?? '');
@@ -322,9 +326,7 @@ function ReportDetail({ report }: { report: Report }) {
       <header className="report-detail-header">
         <div>
           <h2>{report.name}</h2>
-          <p>
-            {report.description?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report'}
-          </p>
+          <p>{definition}</p>
         </div>
         <div className="report-actions">
           {canWrite && (
@@ -526,9 +528,7 @@ function ReportDetail({ report }: { report: Report }) {
         svg={result.data?.data}
         rows={result.data?.rows.length ?? 0}
         title={report.name}
-        definition={
-          report.description?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report'
-        }
+        definition={definition}
         loading={result.isFetching}
         {...(result.error ? { error: result.error.message } : {})}
         onShowSql={showSql}
@@ -698,12 +698,13 @@ function PinnedReport({
     palette: 'categorical',
     ...(compact || card ? { compact: true } : {}),
   });
+  const description = run.data?.caption ?? report.description;
   // Reports uses the same per-report query and inert renderer as Home, inside its row.
   if (card)
     return (
       <>
         <span className="text-base text-muted">
-          {report.description?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved report'}
+          {description?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved report'}
         </span>
         <SavedReportChart
           compact
@@ -712,7 +713,7 @@ function PinnedReport({
           svg={run.data?.data}
           rows={run.data?.rows.length ?? 0}
           title={report.name}
-          definition={report.description ?? ''}
+          definition={description ?? ''}
           loading={run.isFetching}
           {...(run.error ? { error: run.error.message } : {})}
         />
@@ -758,9 +759,7 @@ function PinnedReport({
         svg={run.data?.data}
         rows={run.data?.rows.length ?? 0}
         title={report.name}
-        definition={
-          report.description?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report'
-        }
+        definition={description?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report'}
         loading={run.isFetching}
         {...(run.error ? { error: run.error.message } : {})}
       />

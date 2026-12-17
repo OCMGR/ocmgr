@@ -129,6 +129,36 @@ describe.skipIf(databaseUrl() === null)('saved reports', () => {
       }
     },
   );
+  it('uses merged bounds in the export without changing the saved definition', async () => {
+    const tenant = await seedWorkspace(t.system, randomUUID(), 'Dates', initializeWorkspace);
+    const report = await t.db.tenant(tenant, async (tx) => {
+      const source = (await listReports(tx)).reports.find((r) => r.default_key === 'source-mix');
+      if (!source) throw new Error('Missing source mix');
+      return updateReport(tx, { id: source.id, params: { 1: '2026-09-21', 2: null } }, actor);
+    });
+    const run = await runReport(t.db, tenant, {
+      id: report.id,
+      format: 'svg',
+      params: { 2: '2026-12-14' },
+    });
+    expect(run.data).toContain('2026-09-21');
+    expect(run.data).toContain('2026-12-14');
+    expect(run.data).toContain('exclusive');
+    expect(run.data).not.toContain('90 days');
+    expect(run.caption).toMatch(/^2026-09-21 to 2026-12-14 \(exclusive\), UTC\. /);
+    // The run's report is the saved definition: copying it back into
+    // update_report must not freeze this run's dates into the description.
+    expect(run.report).toEqual(report);
+    expect(await t.db.tenant(tenant, (tx) => getReport(tx, report.id))).toEqual(report);
+    const rolling = await runReport(t.db, tenant, { id: report.id, params: { 1: '' } });
+    expect(rolling.caption).toBe(report.description);
+    await t.db.tenant(tenant, (tx) =>
+      updateReport(tx, { id: report.id, description: 'Our own caption' }, actor),
+    );
+    const custom = await runReport(t.db, tenant, { id: report.id, format: 'svg' });
+    expect(custom.data).toContain('Our own caption');
+    expect(custom.caption).toBe('Our own caption');
+  });
   it('saves an empty date parameter as null, so the SQL fallback applies (F-reports-13)', async () => {
     const sql =
       "select coalesce($1::timestamptz, now() - interval '90 days') < now() as ok, $2::text as label";

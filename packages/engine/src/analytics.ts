@@ -84,9 +84,7 @@ type ResultField = { name: string; dataTypeID: number };
 
 /**
  * Resolve result OIDs through Postgres itself, including arrays and extension
- * types. One catalogue read answers for as many result sets as the caller has:
- * `describeAnalytics` has nine of them and they share a handful of types, so
- * asking per view would take eighteen round trips where ten will do.
+ * types. One catalogue read covers the shared types of every described view.
  */
 async function typeNames(tx: TenantTx, fields: ResultField[]): Promise<Map<number, string>> {
   const oids = [...new Set(fields.map((field) => field.dataTypeID))];
@@ -231,7 +229,12 @@ export const AnalyticsDescription = z.object({
   ),
   personal_data_enabled: z.boolean(),
   metrics: z.array(z.string()),
-  limits: z.object({ rows: z.number(), timeout_ms: z.number(), estimated_cost: z.number() }),
+  limits: z.object({
+    rows: z.number(),
+    result_bytes: z.number(),
+    timeout_ms: z.number(),
+    estimated_cost: z.number(),
+  }),
   chart_style: ChartStyleOutput,
 });
 export const METRIC_NAMES = [
@@ -245,6 +248,26 @@ export const METRIC_NAMES = [
   'organisation coverage',
   'source mix',
 ];
+// Some views reuse column names for different facts.
+const viewDefinitions: Partial<Record<(typeof ANALYTICS_VIEWS)[number], Record<string, string>>> = {
+  organisations: {
+    first_seen: 'Earliest first-seen time among members of this organisation.',
+    last_seen: 'Latest last-seen time among members of this organisation.',
+  },
+  event_rsvps: {
+    thread_id:
+      'Opaque Circle event identifier scoped to the connection. Join to analytics.events.thread_id.',
+  },
+  usage_days: {
+    day: 'UTC day of the usage metric.',
+    metric: 'Incoming or outgoing events, with separate metrics for backfills.',
+    count: 'Number of events for this usage metric on this UTC day.',
+    billed_at: 'When billing submission completed. Null until recorded.',
+    submitted_count:
+      'Quantity reserved for billing submission and retries. Null before submission starts.',
+    rolled_up_at: 'When Datum last calculated this daily usage count.',
+  },
+};
 const definitions: Record<string, string> = {
   member_id: 'Canonical active person; erased members are excluded.',
   first_seen: 'Earliest identity first-seen time, falling back to member creation.',
@@ -288,7 +311,8 @@ const definitions: Record<string, string> = {
   tag_id: 'Workspace tag ID.',
   origin:
     'Where the source reports a thread root was written: slack or site; null for activity-derived threads.',
-  posted_at: 'When the thread root was posted, as the source reports it.',
+  posted_at:
+    'Source-reported posting time, or the earliest observed activity for an inferred thread.',
   answered:
     'Whether the source says an answer was chosen; null when no answer metadata exists. Does not change needs-reply.',
   day: 'UTC day: an activity day (an hourly snapshot in daily_activity, current in contribution_days), or a day presence was observed.',
@@ -319,9 +343,9 @@ export async function describeAnalytics(
     /*
      * The shapes first, one statement each and one at a time — a transaction
      * client serves one query at a time and a `Promise.all` here would interleave
-     * them — and then *one* catalogue read for every type all nine mention.
+     * them — and then *one* catalogue read for every type the views share.
      */
-    const shapes: { name: string; fields: ResultField[] }[] = [];
+    const shapes: { name: (typeof ANALYTICS_VIEWS)[number]; fields: ResultField[] }[] = [];
     for (const name of ANALYTICS_VIEWS) {
       const r = await tx.execute(sql.raw(`select * from analytics.${name} limit 0`));
       shapes.push({ name, fields: r.fields });
@@ -330,19 +354,27 @@ export async function describeAnalytics(
       tx,
       shapes.flatMap((shape) => shape.fields),
     );
-    return shapes.map((shape) => ({
-      name: `analytics.${shape.name}`,
-      columns: namedColumns(shape.fields, names).map((f) => ({
-        ...f,
-        definition: definitions[f.name] ?? f.name,
-      })),
-    }));
+    return shapes.map((shape) => {
+      const overrides = viewDefinitions[shape.name];
+      return {
+        name: `analytics.${shape.name}`,
+        columns: namedColumns(shape.fields, names).map((f) => ({
+          ...f,
+          definition: overrides?.[f.name] ?? definitions[f.name] ?? f.name,
+        })),
+      };
+    });
   });
   return {
     views,
     personal_data_enabled: personal && !privacy.agentPseudonymous,
     metrics: METRIC_NAMES,
-    limits: { rows: 10000, timeout_ms: 5000, estimated_cost: ANALYTICS_COST_CEILING },
+    limits: {
+      rows: 10000,
+      result_bytes: ANALYTICS_RESULT_BYTES,
+      timeout_ms: 5000,
+      estimated_cost: ANALYTICS_COST_CEILING,
+    },
     chart_style: chartStyle({ vega: true }),
   };
 }

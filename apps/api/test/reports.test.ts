@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
 
@@ -81,6 +82,27 @@ describe.skipIf(databaseUrl() === null)('report REST exports', () => {
       format: 'vega',
       spec: chart,
       rows: [{ n: 4 }],
+      truncated: false,
+    });
+  });
+  it('describes and queries analytics with the SQL guide’s read-only API key', async () => {
+    const guide = readFileSync(
+      new URL('../../../test/fixtures/site/analytics-sql.md', import.meta.url),
+      'utf8',
+    );
+    expect(guide).toContain('curl "$OCMGR_URL/v1/analytics"');
+    expect(guide).toContain('curl -X POST "$OCMGR_URL/v1/analytics/query"');
+    const body = guide.match(/-d '(\{"sql":.+\})'/)?.[1];
+    if (!body) throw new Error('Missing REST query in the SQL guide');
+    const token = h.readToken;
+    expect(await h.json('/v1/analytics', { token })).toMatchObject({
+      views: expect.arrayContaining([expect.objectContaining({ name: 'analytics.members' })]),
+      limits: { rows: 10000, result_bytes: 4_000_000, timeout_ms: 5000, estimated_cost: 100000 },
+    });
+    expect(await h.json('/v1/analytics/query', { method: 'POST', token, body })).toMatchObject({
+      sql: JSON.parse(body).sql,
+      columns: [{ name: 'people', type: 'integer' }],
+      rows: [{ people: 0 }],
       truncated: false,
     });
   });

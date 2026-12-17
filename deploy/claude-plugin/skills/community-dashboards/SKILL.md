@@ -42,6 +42,12 @@ MCP: `run_report({id,format:"vega"})`, then verify the same fields. `spec` and
 `rows` arrive side by side; null spec means a table report. Check its SQL and
 rows are aggregate data before using them. Saved reports can return personal
 data under the workspace gate; that is not permission to chart individuals.
+
+Use the top-level `caption` from `run_report` as plain text under the panel.
+If it is null, omit the caption. Keep any warning about an earlier definition.
+The saved `report.description` can describe a different period after a date
+override. Never save a panel caption as the report description.
+
 For arbitrary saved transforms, use the bounded server renderer:
 
 ```sh
