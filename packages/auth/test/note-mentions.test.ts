@@ -31,6 +31,12 @@ describe('mention detection on a note edit', () => {
     ]);
   });
 
+  it('resolves a newly entered address even if a previous recipient uses it as their name', () => {
+    const other = { userId: 'other', name: 'bob@example.test', email: 'other@example.test' };
+    const previous = { body: 'Ask @other@example.test', mentions: ['other'] };
+    expect(detectMentions('Ask @bob@example.test', [other, ...people], previous)).toEqual(['bob']);
+  });
+
   it('never guesses between teammates who share a display name', () => {
     const twins = [
       { userId: 'alex-1', email: 'a1@example.test', name: 'Alex' },
