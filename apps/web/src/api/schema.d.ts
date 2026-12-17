@@ -1505,7 +1505,7 @@ export interface paths {
     };
     /**
      * Run a saved report
-     * @description Run saved SQL with bound parameter overrides; the way to show a chart. MCP Apps clients display Datum's own chart render under the call, so do not redraw it. Return rows, vega (validated spec + named rows side by side; null spec for tables), CSV, SVG or an 800 by 450 PNG image with the shared chart theme. Other clients receive a PNG in the same call. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.
+     * @description Run saved SQL with optional parameter overrides. Display the top-level caption for this run when present. On unedited default reports, it reflects the selected dates. Overrides leave report.description and the saved parameters unchanged. Never save the caption as the description. MCP Apps clients display Datum's chart under the call. Do not redraw it. Other clients receive a PNG in the same call. Choose json, vega, CSV, SVG or an 800 by 450 PNG with the shared chart theme. Vega returns the validated spec beside named rows. Table reports have a null spec. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.
      *
      *     Needs the `read` scope. The same capability is `run_report` over MCP and `ocmgr reports run` at a terminal.
      */
@@ -1527,7 +1527,7 @@ export interface paths {
     };
     /**
      * Run a saved report
-     * @description Run saved SQL with bound parameter overrides; the way to show a chart. MCP Apps clients display Datum's own chart render under the call, so do not redraw it. Return rows, vega (validated spec + named rows side by side; null spec for tables), CSV, SVG or an 800 by 450 PNG image with the shared chart theme. Other clients receive a PNG in the same call. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.
+     * @description Run saved SQL with optional parameter overrides. Display the top-level caption for this run when present. On unedited default reports, it reflects the selected dates. Overrides leave report.description and the saved parameters unchanged. Never save the caption as the description. MCP Apps clients display Datum's chart under the call. Do not redraw it. Other clients receive a PNG in the same call. Choose json, vega, CSV, SVG or an 800 by 450 PNG with the shared chart theme. Vega returns the validated spec beside named rows. Table reports have a null spec. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.
      *
      *     Needs the `read` scope. The same capability is `run_report` over MCP and `ocmgr reports run` at a terminal.
      */
@@ -1607,7 +1607,7 @@ export interface paths {
     put?: never;
     /**
      * Run a saved report
-     * @description Run saved SQL with bound parameter overrides; the way to show a chart. MCP Apps clients display Datum's own chart render under the call, so do not redraw it. Return rows, vega (validated spec + named rows side by side; null spec for tables), CSV, SVG or an 800 by 450 PNG image with the shared chart theme. Other clients receive a PNG in the same call. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.
+     * @description Run saved SQL with optional parameter overrides. Display the top-level caption for this run when present. On unedited default reports, it reflects the selected dates. Overrides leave report.description and the saved parameters unchanged. Never save the caption as the description. MCP Apps clients display Datum's chart under the call. Do not redraw it. Other clients receive a PNG in the same call. Choose json, vega, CSV, SVG or an 800 by 450 PNG with the shared chart theme. Vega returns the validated spec beside named rows. Table reports have a null spec. Use compact for a 552 by 224 preview with axes and legends, without export framing. Exports have the same 10,000-row cap. Explore permits json and vega only.
      *
      *     Needs the `read` scope. The same capability is `run_report` over MCP and `ocmgr reports run` at a terminal.
      */

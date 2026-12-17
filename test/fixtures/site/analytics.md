@@ -58,7 +58,13 @@ Active, contribution, contributor, returning and reactivated metrics count only 
 
 `analytics.daily_activity` and `analytics.member_months` include all activity types, including joins. For current contribution counts, use `analytics.contribution_days`.
 
-First seen is first observed by the connected sources. Retention includes all
+First seen means the earliest observation across connected sources.
+For monthly `new_members`, the first reporting period begins on the selected start date. Later periods begin on the first of each month.
+A contributor counts as new only if a source first saw them during the selected part of that month.
+For example, a person first seen on 14 November contributes on 20 November.
+They count as returning for 15–30 November and new for the full month.
+
+Retention includes all
 people in each cohort, even those without activity; the current month is in
 progress and future cells must stay blank. Reactivation requires a full inactive
 gap, normally a calendar month. Sustained means three distinct active UTC weeks;
