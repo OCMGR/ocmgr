@@ -170,6 +170,83 @@ describe.skipIf(databaseUrl() === null)('connection setup and verification', () 
       ),
     ).toBe(false);
   });
+  it('skips zero-page closes in both setup channels and finds a real run at a shared timestamp', async () => {
+    const id = await run((tx) => seedConnection(tx));
+    const base = Date.UTC(2001, 0, 1);
+    await run((tx) =>
+      tx.insert(schema.ingestRuns).values([
+        {
+          connectionId: id,
+          kind: 'webhook',
+          status: 'succeeded',
+          counts: { pages: 1 },
+          startedAt: new Date(base + 60_000),
+        },
+        {
+          connectionId: id,
+          kind: 'import',
+          status: 'failed',
+          counts: { pages: 0 },
+          startedAt: new Date(base + 2 * 60_000),
+        },
+        {
+          connectionId: id,
+          kind: 'webhook',
+          status: 'succeeded',
+          counts: { pages: 0 },
+          startedAt: new Date(base + 3 * 60_000),
+        },
+        {
+          connectionId: id,
+          kind: 'backfill',
+          status: 'succeeded',
+          counts: { pages: 0 },
+          startedAt: new Date(base + 4 * 60_000),
+        },
+        // Keep the newest eligible run outside both channels so both use the lookup.
+        {
+          connectionId: id,
+          kind: 'poll',
+          status: 'succeeded',
+          counts: { pages: 1 },
+          startedAt: new Date(base + 6 * 60_000),
+        },
+      ]),
+    );
+    const result = (await run((tx) => setupStatus(tx, runtime))).connections.find(
+      (row) => row.id === id,
+    );
+    expect(result?.lastDelivery).toMatchObject({
+      kind: 'webhook',
+      status: 'succeeded',
+      startedAt: new Date(base + 60_000).toISOString(),
+    });
+    expect(result?.lastImport).toMatchObject({
+      kind: 'import',
+      status: 'failed',
+      startedAt: new Date(base + 2 * 60_000).toISOString(),
+    });
+
+    await run((tx) =>
+      tx.insert(schema.ingestRuns).values(
+        [0, 1].map<typeof schema.ingestRuns.$inferInsert>((pages) => ({
+          connectionId: id,
+          kind: 'webhook',
+          status: pages === 0 ? 'succeeded' : 'failed',
+          counts: { pages },
+          startedAt: new Date(base + 5 * 60_000),
+        })),
+      ),
+    );
+    const shared = (await run((tx) => setupStatus(tx, runtime))).connections.find(
+      (row) => row.id === id,
+    );
+    expect(shared?.lastDelivery).toMatchObject({
+      kind: 'webhook',
+      status: 'failed',
+      startedAt: new Date(base + 5 * 60_000).toISOString(),
+    });
+  });
   it('persists first scope loss on verify, preserves it while missing and clears restoration', async () => {
     const id = await run((tx) => seedConnection(tx, 'slack'));
     check.mockResolvedValue({
