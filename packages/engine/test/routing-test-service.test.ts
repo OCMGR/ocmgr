@@ -1,3 +1,4 @@
+import { RoutingFilter } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { resolveConnectionCredentials } from '../src/oauth.js';
@@ -38,12 +39,17 @@ const run: TenantRunner = async (fn) => {
   return fn(tx);
 };
 const runtime = { actor: { type: 'user' as const }, connectorFor: vi.fn(), posterFor: vi.fn() };
-const rule = {
+const rule: Awaited<ReturnType<typeof getRoutingRule>> = {
   id: 'rule',
-  filter: { not_team: true },
+  name: 'Support',
+  enabled: false,
+  createdAt: '2026-12-01T12:00:00Z',
+  updatedAt: '2026-12-01T12:00:00Z',
+  deliveries: { sent: 0, pending: 0, failed: 0, skipped: 0 },
+  filter: RoutingFilter.parse({ not_team: true }),
   eventTypes: [],
   destination: { kind: 'channel', connectionId: 'connection', channelId: 'C1' },
-} as Awaited<ReturnType<typeof getRoutingRule>>;
+};
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getRoutingRule).mockResolvedValue(rule);
