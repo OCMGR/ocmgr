@@ -619,7 +619,7 @@ describe.skipIf(databaseUrl() === null)('/v1, driven from the tool list', () => 
     expect(Number(second.headers.get('Retry-After'))).toBeGreaterThan(0);
     const body = (await second.json()) as { error: { code: string; message: string } };
     expect(body.error.code).toBe('RATE_LIMITED');
-    expect(body.error.message).toContain('tested');
+    expect(body.error.message).toContain('just sent');
   });
 
   it('GET /v1/export returns the CSV inline', async () => {
