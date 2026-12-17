@@ -73,7 +73,10 @@ export function CrmFacts(props: CrmFactsProps) {
   useEffect(() => () => privateClient.clear(), [privateClient]);
   const masked = useCrmFacts(props, useQueryClient(), open && !revealed, false);
   const unmasked = useCrmFacts(props, privateClient, open && revealed, true);
-  const query = revealed ? unmasked : masked;
+  // Until the unmasked read arrives, keep showing the masked facts. Emptying
+  // the list would unmount the reveal control that has keyboard focus.
+  const holding = revealed && unmasked.isPending && masked.data !== undefined;
+  const query = revealed && !holding ? unmasked : masked;
   // Only the masked read informs the parent: revealing must not remove Hide.
   const hasMasks = JSON.stringify(query.data ?? '').includes('***@');
   useEffect(() => {
@@ -95,7 +98,9 @@ export function CrmFacts(props: CrmFactsProps) {
         status={
           <>
             {sheet && props.revealError && <p role="alert">{props.revealError}</p>}
-            {query.isFetching && <p role="status">Loading source facts…</p>}
+            {(query.isFetching || (holding && unmasked.isFetching)) && (
+              <p role="status">Loading source facts…</p>
+            )}
             {query.error && (
               <p role="alert">
                 {query.error.message}{' '}

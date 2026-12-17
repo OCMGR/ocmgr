@@ -105,7 +105,15 @@ function summary(record: Assertion, all: Field[], profile: Profile): Field[] {
         same(`location_${key}`, value) ||
         profile.location?.some((loc) => loc.split(', ').includes(value))
       );
-    if (key === 'email') return !same('emails', value) && !same('email', value);
+    if (key === 'email') {
+      // A mask keeps only the first character and the domain, so two different
+      // addresses can share one. Only a revealed address can be shown to match.
+      if (value.includes('***@')) return true;
+      const address = value.toLowerCase();
+      return ![...(profile.emails ?? []), ...(profile.email ?? [])].some(
+        (email) => email.toLowerCase() === address,
+      );
+    }
     if (links.has(key))
       return (
         !same(key, value) &&

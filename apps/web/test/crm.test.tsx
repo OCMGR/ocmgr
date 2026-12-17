@@ -328,7 +328,8 @@ it('keeps matching facts in the sheet and separates the associated company from 
   await user.click(load);
   const view = await profile.findByText('View all 21 HubSpot fields');
   expect(profile.getAllByText('Staff Engineer')).toHaveLength(1);
-  expect(profile.getAllByText('p***@lattice.com')).toHaveLength(1);
+  // A masked HubSpot address cannot be shown to match the profile's.
+  expect(profile.getAllByText('p***@lattice.com')).toHaveLength(2);
   expect(profile.queryByText('First name')).toBeNull();
   expect(profile.getByText('Brand marketing')).toBeVisible();
   expect(profile.getByText('Biotechnology')).toBeVisible();
@@ -359,4 +360,44 @@ it('keeps matching facts in the sheet and separates the associated company from 
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(view).toHaveFocus();
+});
+
+it('never treats a masked HubSpot address as matching, and compares revealed ones exactly', async () => {
+  const contact = (id: string, address: string, unmasked: boolean) => ({
+    id,
+    connectionId: 'crm',
+    objectType: 'contact',
+    externalId: id,
+    source: 'hubspot',
+    fetchedAt: '2026-12-17T10:00:00Z',
+    data: {
+      properties: { email: unmasked ? address : `${address[0]}***@lattice.com` },
+      propertySources: {},
+      companyIds: [],
+      missingProperties: [],
+    },
+  });
+  server.use(
+    http.get('/v1/crm', ({ request }) => {
+      const unmasked = new URL(request.url).searchParams.get('unmask') === 'emails';
+      return HttpResponse.json({
+        records: [
+          // Same mask as the profile's address, different person.
+          contact('17', 'pat@lattice.com', unmasked),
+          // The profile's own address, in a different case.
+          contact('18', 'Priya.Raghunathan@lattice.com', unmasked),
+        ],
+      });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const load = await screen.findByText('Show HubSpot fields');
+  const profile = within(load.closest('section') as HTMLElement);
+  await user.click(load);
+  await profile.findByText('Contact 18 collected 17 Dec 2026');
+  expect(profile.getAllByText(/^[pP]\*\*\*@lattice\.com$/)).toHaveLength(3);
+  await user.click(profile.getByRole('button', { name: 'Show addresses' }));
+  expect(await profile.findByText('pat@lattice.com')).toBeVisible();
+  expect(profile.queryByText('Priya.Raghunathan@lattice.com')).toBeNull();
+  expect(profile.getByText('priya.raghunathan@lattice.com')).toBeVisible();
 });

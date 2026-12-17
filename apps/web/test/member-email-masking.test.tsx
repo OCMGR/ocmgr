@@ -242,3 +242,54 @@ it.each(['profile', 'custom'] as const)(
     expect(container.textContent).not.toContain('grace.hopper@navy.mil');
   },
 );
+
+it('keeps keyboard focus on the sheet reveal control while unmasked HubSpot facts load', async () => {
+  let release: () => void = () => {};
+  const unmaskedHeld = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get('/v1/crm', async ({ request }) => {
+      const unmasked = new URL(request.url).searchParams.get('unmask') === 'emails';
+      if (unmasked) await unmaskedHeld;
+      return HttpResponse.json({
+        records: [
+          {
+            id: 'crm-1',
+            objectType: 'contact',
+            externalId: '123',
+            source: 'hubspot',
+            fetchedAt: '2026-10-01T00:00:00Z',
+            data: {
+              properties: {
+                title: 'Director',
+                email: unmasked ? 'private@hubspot.com' : 'p***@hubspot.com',
+              },
+              propertySources: {},
+              companyIds: [],
+              missingProperties: [],
+            },
+          },
+        ],
+      });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByText('Show HubSpot fields'));
+  await user.click(await screen.findByText('View all 2 HubSpot fields'));
+  const details = within(screen.getByRole('dialog', { name: 'HubSpot fields' }));
+  details.getByRole('button', { name: 'Show addresses' }).focus();
+  await user.keyboard('{Enter}');
+  const hide = await details.findByRole('button', { name: 'Hide addresses' });
+  // While the unmasked read is in flight the masked facts stay on screen.
+  expect(details.getByText('p***@hubspot.com')).toBeVisible();
+  expect(details.getByText('Director')).toBeVisible();
+  expect(hide).toHaveFocus();
+  release();
+  expect(await details.findByText('private@hubspot.com')).toBeVisible();
+  expect(details.getByRole('button', { name: 'Hide addresses' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await details.findByText('p***@hubspot.com')).toBeVisible();
+  expect(details.queryByText('private@hubspot.com')).toBeNull();
+  expect(details.getByRole('button', { name: 'Show addresses' })).toHaveFocus();
+});
