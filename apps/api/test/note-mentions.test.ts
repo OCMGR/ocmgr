@@ -1,6 +1,6 @@
 import { listWorkspaceMembers } from '@ocmgr/auth';
 import { schema } from '@ocmgr/db';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { seedConnection, seedIdentity } from '../../../packages/db/test/harness.js';
 import { type ApiHarness, apiHarness, databaseUrl, post } from './harness.js';
@@ -83,4 +83,35 @@ describe.skipIf(databaseUrl() === null)('workspace note mentions over REST', () 
       send.mockRestore();
     },
   );
+
+  it('keeps the teammate an edit named when two share a display name, emailing neither', async () => {
+    if (!h.auth || !h.signIn) throw new Error('auth harness required');
+    const cookies = await h.signIn('author@example.org');
+    await h.signIn('alex-one@example.org');
+    await h.signIn('alex-two@example.org');
+    const twins = await h.auth.db
+      .update(schema.authUser)
+      .set({ name: 'Alex' })
+      .where(inArray(schema.authUser.email, ['alex-one@example.org', 'alex-two@example.org']))
+      .returning({ id: schema.authUser.id, email: schema.authUser.email });
+    const second = twins.find((t) => t.email === 'alex-two@example.org');
+    if (twins.length !== 2 || !second) throw new Error('missing teammates');
+    const send = vi.spyOn(h.auth.mailer, 'sendNoteMention').mockResolvedValue();
+    const { id } = await h.json<{ id: string }>('/v1/notes', {
+      ...post({
+        targetType: 'member',
+        targetId: member,
+        body: '@Alex follow up',
+        requestId: 'edit-twins',
+        mentions: [second.id],
+      }),
+      cookies,
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    const edit = (body: string) =>
+      h.json(`/v1/notes/${id}`, { method: 'PATCH', cookies, body: JSON.stringify({ body }) });
+    expect(await edit('@Alex follow up today')).toMatchObject({ id, mentions: [second.id] });
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockRestore();
+  });
 });

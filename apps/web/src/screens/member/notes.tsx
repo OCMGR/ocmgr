@@ -1,21 +1,14 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import type { WorkspaceMember } from '../../api/auth.js';
 import { api, unwrap } from '../../api/client.js';
 import { useCanWrite } from '../../api/permissions.js';
 import { activeWorkspace, useSession, useWorkspaceMembers } from '../../api/session.js';
 import { dayMonthYear } from '../../lib/language.js';
+import { mentionLabel } from '../../lib/mention-label.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Control } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
 import { railHeading, railSection, textAction } from './parts.js';
-
-// Edits resolve mentions from the text alone. Insert the same address shown in
-// the picker when a teammate has no usable display name.
-function mentionLabel(person: WorkspaceMember) {
-  const name = person.user?.name;
-  return name?.trim() ? name : person.user?.email;
-}
 
 export function MemberNotes({
   targetType,

@@ -5,7 +5,19 @@ import { listWorkspaceMembers } from './session.js';
 
 type Recipient = { userId: string; email: string; name?: string | null };
 
-type PreviousNote = { body: string; mentions: readonly string[] };
+/**
+ * The note as it stood before an edit. `legacyPlaceholder` is set for notes the
+ * old member profile composer may have written, which displayed a teammate with
+ * no name as the literal `@Team member` while storing their id.
+ */
+type PreviousNote = {
+  body: string;
+  mentions: readonly string[];
+  legacyPlaceholder?: boolean;
+};
+
+const LEGACY_PLACEHOLDER = '@Team member';
+type Candidate = { userId: string; byEmail: boolean };
 
 /**
  * Who a note body mentions, as `@name` or `@email`, for an edit (which carries
@@ -14,29 +26,48 @@ type PreviousNote = { body: string; mentions: readonly string[] };
  * The longest label wins at a position: with teammates "Ada" and "Ada
  * Lovelace", `@Ada Lovelace` mentions the second one only — otherwise an edit
  * would email a person nobody named.
+ *
+ * A label several teammates answer to (two people called "Alex", or a display
+ * name that is somebody else's address) keeps whichever of them the note
+ * already mentioned; failing that an exact address wins, and otherwise it
+ * mentions nobody rather than guessing who to email.
  */
 export function detectMentions(
   body: string,
   people: readonly Recipient[],
   previous?: PreviousNote,
 ): string[] {
-  // On equal matches, an exact email wins over another user's display name.
-  const labels = people.map(({ userId, email }) => ({ userId, needle: `@${email}` }));
-  for (const { userId, name } of people) {
-    if (name?.trim()) labels.push({ userId, needle: `@${name}` });
+  const prior = new Set(previous?.mentions ?? []);
+  const labels = new Map<string, Candidate[]>();
+  const add = (needle: string, candidate: Candidate) => {
+    const list = labels.get(needle) ?? [];
+    if (!list.some((c) => c.userId === candidate.userId)) list.push(candidate);
+    labels.set(needle, list);
+  };
+  for (const { userId, email } of people) add(`@${email}`, { userId, byEmail: true });
+  for (const { userId, name } of people)
+    if (name?.trim()) add(`@${name}`, { userId, byEmail: false });
+  // An old member note's "@Team member" stands for the one unnamed teammate it
+  // already mentioned. Keep that binding only when it is unambiguous, never
+  // expand it into an address, and otherwise let it mention nobody: not a
+  // teammate actually named "Team member", nor one named "Team" by prefix.
+  if (previous?.legacyPlaceholder && /(?:^|\s)@Team member(?=$|[\s.,!?:;])/.test(previous.body)) {
+    const named = (labels.get(LEGACY_PLACEHOLDER) ?? []).filter((c) => prior.has(c.userId));
+    const unnamed = people
+      .filter((p) => !p.name?.trim() && prior.has(p.userId))
+      .map((p) => ({ userId: p.userId, byEmail: false }));
+    const candidates = [...named, ...unnamed];
+    labels.set(LEGACY_PLACEHOLDER, candidates.length === 1 ? candidates : []);
   }
-  // Old member notes stored the chosen ID but displayed "@Team member".
-  // Keep that binding only on edits with one identifiable unnamed recipient.
-  // Never expand the placeholder into an address in the user's note text.
-  if (previous && /(?:^|\s)@Team member(?=$|[\s.,!?:;])/.test(previous.body)) {
-    const prior = new Set(previous.mentions);
-    const unnamed = people.filter((p) => !p.name?.trim() && prior.has(p.userId));
-    if (unnamed.length === 1 && unnamed[0]) {
-      labels.unshift({ userId: unnamed[0].userId, needle: '@Team member' });
-    }
-  }
-  const hits = new Map<number, { userId: string; length: number }>();
-  for (const { userId, needle } of labels) {
+  const resolve = (candidates: Candidate[]): string[] => {
+    if (candidates.length <= 1) return candidates.map((c) => c.userId);
+    const kept = candidates.filter((c) => prior.has(c.userId));
+    if (kept.length > 0) return kept.map((c) => c.userId);
+    const email = candidates.find((c) => c.byEmail);
+    return email ? [email.userId] : [];
+  };
+  const hits = new Map<number, { userIds: string[]; length: number }>();
+  for (const [needle, candidates] of labels) {
     let at = body.indexOf(needle);
     while (at >= 0) {
       const after = body[at + needle.length];
@@ -45,11 +76,11 @@ export function detectMentions(
         (after === undefined || /[\s.,!?:;]/.test(after));
       const held = hits.get(at);
       if (bounded && (held === undefined || held.length < needle.length))
-        hits.set(at, { userId, length: needle.length });
+        hits.set(at, { userIds: resolve(candidates), length: needle.length });
       at = body.indexOf(needle, at + needle.length);
     }
   }
-  const mentioned = new Set([...hits.values()].map((hit) => hit.userId));
+  const mentioned = new Set([...hits.values()].flatMap((hit) => hit.userIds));
   return people.filter((person) => mentioned.has(person.userId)).map((person) => person.userId);
 }
 function mentionService(
