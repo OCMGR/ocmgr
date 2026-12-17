@@ -8,13 +8,13 @@ import { useConnections } from '../../api/queries/connections.js';
 import { PEOPLE_CHANGED } from '../../api/queries/shared.js';
 import { invalidate, useSetCustomField } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
-import { displayUrl, profileText, safeHref } from '../../lib/href.js';
+import { profileText } from '../../lib/href.js';
 import { Control, Lane } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { WriteAccess } from '../../ui/WriteAccess.js';
 import { CrmFacts } from '../CrmFacts.js';
-import { railHeading, railSection } from './parts.js';
+import { ProfileLink, ProfileRow, Sources } from './profile-row.js';
 
 /** "Staff Engineer at Lattice · Bengaluru, IN · first seen Nov 2019". */
 export function headline(member: MemberView | undefined): string {
@@ -58,6 +58,7 @@ export function Profile({
   useEffect(() => () => privateClient.clear(), [privateClient]);
   const canWrite = useCanWrite();
   const [revealed, setRevealed] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [crmHasAddresses, setCrmHasAddresses] = useState(false);
   const hubspot = (useConnections().data?.connections ?? []).some(
     (connection) => connection.connector === 'piece:hubspot',
@@ -138,7 +139,7 @@ export function Profile({
       >
         <Control
           variant="bare"
-          className="text-accent-text"
+          className="px-0! py-0! text-accent-text"
           aria-label={revealed ? 'Hide addresses' : 'Show addresses'}
           onClick={() => {
             setCorrections({});
@@ -152,31 +153,92 @@ export function Profile({
         </Control>
       </Tooltip>
     ) : null;
+  // Give the contact methods the full width below the shorter profile rows.
+  const isWide = (field: string) =>
+    ['email', 'emails', 'links', 'url', 'profile_url'].includes(field);
+  rows.sort((a, b) => Number(isWide(a.field)) - Number(isWide(b.field)));
+  const sources = rows.filter((row) => row.sentence !== undefined || corrections[row.field]);
+  const label = (field: string, values: string[]) => {
+    if (field === 'email' || field === 'emails') return values.length === 1 ? 'Email' : 'Emails';
+    if (
+      field === 'links' &&
+      values.length === 1 &&
+      /^(https?:\/\/)?(www\.)?linkedin\.com\//i.test(values[0] ?? '')
+    )
+      return 'LinkedIn';
+    return field.charAt(0).toUpperCase() + field.slice(1).replaceAll('_', ' ');
+  };
+  const canCorrect = (row: (typeof rows)[number]) =>
+    member &&
+    row.derived !== true &&
+    editableFields(row.field).length > 0 &&
+    (addressesVisible ||
+      (row.field !== 'email' &&
+        !containsMask([
+          row.value,
+          editableFields(row.field).map((field) => member.profile?.[field]),
+        ])));
+  const visibleProfile: Record<string, string[]> = Object.fromEntries(
+    rows.map((row) => {
+      const correction = corrections[row.field];
+      return [row.field, !addressesVisible && correction ? [correction.value] : row.value];
+    }),
+  );
+  if (!visibleProfile.links && urls.length) visibleProfile.links = urls;
   return (
-    <section className={railSection}>
-      <header className="flex items-baseline justify-between gap-3">
-        <h2 className={railHeading}>Profile</h2>
-        {!rows.some((row) => row.field === 'email' || row.field === 'emails') && revealControl}
+    <section className="rounded-sheet bg-raised p-[18px] [box-shadow:var(--shadow-raised)]">
+      <header className="mb-3 flex items-baseline justify-between gap-3">
+        <h2 className="text-section font-semibold text-ink">Profile</h2>
+        {!addressRows && !rows.some((row) => row.field === 'emails') && revealControl}
+        {canWrite && (editing || rows.some(canCorrect)) && (
+          <Control
+            variant="bare"
+            className="px-0! py-0! text-cell text-accent-text"
+            aria-pressed={editing}
+            onClick={() => setEditing(!editing)}
+          >
+            {editing ? 'Done' : 'Edit profile'}
+          </Control>
+        )}
       </header>
       {reveal.isError && (
-        <p role="alert" className="px-4 py-3 text-base text-muted">
+        <p role="alert" className="py-3 text-base text-muted">
           {reveal.error.message}
         </p>
       )}
       {rows.map((row) => (
-        <div
-          key={`${row.field}:${addressesVisible}`}
-          // The value's basis is zero, so however long it is the provenance and
-          // the edit control stay on its line; an open editor takes a line of
-          // its own (`basis-full` on the form).
-          className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 py-1"
+        <ProfileRow
+          key={row.field}
+          label={label(row.field, row.value)}
+          wide={isWide(row.field)}
+          action={
+            editing &&
+            member &&
+            canCorrect(row) && (
+              <WriteAccess>
+                {/* Reset sensitive drafts on Hide without replacing the focused reveal button. */}
+                <CorrectValue
+                  key={String(addressesVisible)}
+                  memberId={member.memberId}
+                  field={row.field}
+                  value={row.value}
+                  profile={member.profile ?? {}}
+                  onSaved={(value) => {
+                    // Address-bearing edits must come from the refreshed server
+                    // projection. A pending save can finish after Hide/unmount.
+                    if (value.includes('@') || row.value.some((previous) => previous.includes('@')))
+                      return;
+                    setCorrections((old) => ({
+                      ...old,
+                      [row.field]: { value, previous: old[row.field]?.previous ?? row.value },
+                    }));
+                  }}
+                />
+              </WriteAccess>
+            )
+          }
         >
-          {/* DESIGN.md rule 3: the label sits in a fixed lane, muted and in
-              sentence case; the value is ink and a size up. */}
-          <span className="w-[88px] shrink-0 text-base text-muted first-letter:uppercase">
-            {row.field === 'email' ? 'emails' : row.field.replaceAll('_', ' ')}
-          </span>
-          <span className="min-w-0 flex-1 basis-0 text-base text-ink">
+          <span>
             {row.value.length === 0 && !corrections[row.field] ? (
               <span className="text-muted">Cleared at source</span>
             ) : row.field === 'links' ? (
@@ -203,60 +265,34 @@ export function Profile({
               </span>
             )}
           </span>
-          {(row.field === 'email' || row.field === 'emails') && revealControl}
-          {(row.sentence !== undefined || corrections[row.field]) && (
-            <Tooltip
-              content={
-                corrections[row.field]
-                  ? 'you, just now'
-                  : `${row.sentence}${row.derived ? ' — worked out, not stated' : ''}`
-              }
-              docsHref={docsUrl('members/profiles')}
-            >
-              <span className="shrink-0 text-fine text-muted">
-                {corrections[row.field] ? 'you, just now' : 'Source'}
-              </span>
-            </Tooltip>
+          {(row.field === 'email' || row.field === 'emails') && (
+            <span className="ml-2">{revealControl}</span>
           )}
-          {member &&
-            row.derived !== true &&
-            editableFields(row.field).length > 0 &&
-            (addressesVisible ||
-              (row.field !== 'email' &&
-                !containsMask([
-                  row.value,
-                  editableFields(row.field).map((field) => member.profile?.[field]),
-                ]))) && (
-              <WriteAccess>
-                <CorrectValue
-                  memberId={member.memberId}
-                  field={row.field}
-                  value={row.value}
-                  profile={member.profile ?? {}}
-                  onSaved={(value) => {
-                    // Address-bearing edits must come from the refreshed server
-                    // projection. A pending save can finish after Hide/unmount.
-                    if (value.includes('@') || row.value.some((previous) => previous.includes('@')))
-                      return;
-                    setCorrections((old) => ({
-                      ...old,
-                      [row.field]: { value, previous: old[row.field]?.previous ?? row.value },
-                    }));
-                  }}
-                />
-              </WriteAccess>
-            )}
-        </div>
+          {corrections[row.field] && (
+            <span className="block text-fine text-muted">you, just now</span>
+          )}
+        </ProfileRow>
       ))}
       {rows.every((r) => r.field !== 'links') && urls.length > 0 && (
-        <div className="flex items-start gap-3 border-t border-rule py-1">
-          <Lane>links</Lane>
-          <span className="flex grow flex-col gap-1">
-            {urls.map((url) => (
-              <ProfileLink key={url} url={url} />
-            ))}
-          </span>
-        </div>
+        <ProfileRow label={label('links', urls)} wide>
+          {urls.map((url) => (
+            <ProfileLink key={url} url={url} />
+          ))}
+        </ProfileRow>
+      )}
+      {sources.length > 0 && (
+        <Sources label="Profile sources">
+          {sources.map((row) => (
+            <div key={row.field}>
+              <strong className="font-medium text-ink">{label(row.field, row.value)}</strong>{' '}
+              <span>
+                {corrections[row.field]
+                  ? 'Manual correction'
+                  : row.sentence + (row.derived ? ' — worked out, not stated' : '')}
+              </span>
+            </div>
+          ))}
+        </Sources>
       )}
       {member !== undefined &&
         (member.customFields ?? []).map((field) => (
@@ -277,7 +313,9 @@ export function Profile({
           revealed={addressesVisible}
           onMaskedAddresses={setCrmHasAddresses}
           revision={revision}
-          inline
+          profile={visibleProfile}
+          revealControl={revealControl}
+          revealError={reveal.error?.message}
         />
       )}
     </section>
@@ -383,40 +421,6 @@ function CustomFieldRow({
         </Control>
       )}
     </div>
-  );
-}
-
-/**
- * One URL off a member's profile.
- *
- * These are the least trustworthy strings in the product: a GitHub "blog"
- * field, a Slack profile link, a column of a CSV somebody exported from a tool
- * they no longer run. A scheme this app will not follow is shown as text with
- * the reason next to it, rather than dropped — the operator can still see what
- * the source claimed, which is often the interesting part.
- */
-export function ProfileLink({ url }: { url: string }) {
-  const href = safeHref(url);
-  if (href === undefined) {
-    return (
-      <Tooltip
-        content="Not a web address; shown without a link."
-        docsHref={docsUrl('members/profiles')}
-      >
-        <span className="font-mono text-fine text-ink">{displayUrl(url)}</span>
-      </Tooltip>
-    );
-  }
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      title={displayUrl(url)}
-      className="block max-w-full truncate text-base text-accent-text hover:underline"
-    >
-      {displayUrl(url)}
-    </a>
   );
 }
 

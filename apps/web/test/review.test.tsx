@@ -754,6 +754,7 @@ describe('email addresses', () => {
     const reads = recorded.filter((r) => r.path === '/v1/members/mem-1');
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.at(-1)?.search.get('fields')?.split(',')).toContain('emails');
+    await user.click(screen.getByRole('button', { name: 'Edit profile' }));
     await user.click(screen.getByRole('button', { name: 'Correct email' }));
     expect(screen.getByLabelText('New email')).toHaveValue('priya.raghunathan@lattice.com');
     await user.click(screen.getByRole('button', { name: 'Hide addresses' }));

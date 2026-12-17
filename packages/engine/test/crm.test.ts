@@ -47,7 +47,7 @@ describe.skipIf(databaseUrl() === null)('CRM assertions', () => {
       const connectionId = await seedConnection(tx, 'generic');
       await tx
         .update(schema.connections)
-        .set({ config: { connector: 'piece:hubspot' } })
+        .set({ config: { connector: 'piece:hubspot', hubspotPortalId: '123' } })
         .where(eq(schema.connections.id, connectionId));
       const identity = await seedIdentity(tx, connectionId, { externalId: 'id:1' });
       return { connectionId, identity };
@@ -72,6 +72,7 @@ describe.skipIf(databaseUrl() === null)('CRM assertions', () => {
       expect(compact.records).toHaveLength(2);
       expect(compact.records[0]).not.toHaveProperty('data');
       const details = await listCrmAssertions(tx, { domain: 'acme.com', includeData: true });
+      expect(details.records[0]?.data?.hubspotPortalId).toBe('123');
       expect(details.records[0]?.data?.properties.employees).toBe('50');
       const first = await listCrmAssertions(tx, { limit: 1 });
       expect(first.nextCursor).toBe('1');
@@ -235,6 +236,30 @@ describe.skipIf(databaseUrl() === null)('CRM assertions', () => {
       );
     expect(await history(batched.ws)).toEqual(await history(sequential.ws));
     expect(await history(batched.ws)).toHaveLength(5);
+  });
+  it('reads legacy blanks as null and deduplicates a fresh read without rewriting history', async () => {
+    const { ws, connectionId } = await setup();
+    const data = { ...assertion('company', '9'), properties: { employees: '', city: '  ' } };
+    await t.db.tenant(ws, async (tx) => {
+      await tx.insert(schema.crmAssertions).values({
+        connectionId,
+        objectType: data.objectType,
+        externalId: data.externalId,
+        digest: 'legacy',
+        data,
+        fetchedAt: new Date(data.fetchedAt),
+        sourceUpdatedAt: data.sourceUpdatedAt ? new Date(data.sourceUpdatedAt) : null,
+      });
+      const properties = { employees: null, city: null };
+      const result = await listCrmAssertions(tx, { connectionId, includeData: true });
+      expect(result.records[0]?.data?.properties).toEqual(properties);
+      await recordCrmAssertions(tx, connectionId, [
+        { ...data, properties, fetchedAt: '2026-09-13T12:00:00.000Z' },
+      ]);
+      expect(await tx.select().from(schema.crmAssertions)).toMatchObject([
+        { digest: 'legacy', data },
+      ]);
+    });
   });
   it('uses the latest UUID tie-break before deduplicating a batched snapshot', async () => {
     const { ws, connectionId } = await setup();

@@ -115,7 +115,7 @@ export function Overlay({
       if (e.key !== 'Tab' || panel.current === null) return;
       const focusable = [
         ...panel.current.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          'a[href], summary, button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
         ),
       ].filter((element) => {
         for (let node: HTMLElement | null = element; node; node = node.parentElement) {

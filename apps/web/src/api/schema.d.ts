@@ -12039,6 +12039,7 @@ export interface operations {
                     propertyUpdatedAt: string | null;
                   };
                 };
+                hubspotPortalId?: string;
                 memberRef?: string;
                 memberLabel?: string;
                 memberResolvable?: string[];

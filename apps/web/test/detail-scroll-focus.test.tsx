@@ -31,6 +31,7 @@ it('reserves the sticky tabs and focus outline when scrolling member controls in
   document.head.append(style);
   try {
     const { user } = mountAt('/members/mem-1');
+    await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
     const correct = await screen.findByRole('button', { name: 'Correct title' });
     const scroller = correct.closest('.page-scroll');
     expect(scroller).not.toBeNull();

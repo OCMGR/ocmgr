@@ -27,6 +27,7 @@ it('keeps the correction field bound to the submitted location component', async
     }),
   );
   const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
   await user.click(await screen.findByRole('button', { name: 'Correct location' }));
   await user.selectOptions(screen.getByLabelText('Field to correct'), 'location_country');
   await user.clear(screen.getByLabelText('New location'));
@@ -90,6 +91,8 @@ it.each(['correction', 'custom-field', 'activity'])(
           : 'Activity title';
     const submit =
       kind === 'correction' ? 'Save correction' : kind === 'custom-field' ? 'Save' : 'Add activity';
+    if (kind === 'correction')
+      await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
     await user.click(await screen.findByRole('button', { name: opening }));
     if (opening === '+ Add activity')
       await user.type(screen.getByLabelText('Activity type'), 'talk');
@@ -104,6 +107,8 @@ it.each(['correction', 'custom-field', 'activity'])(
         search: kind === 'activity' ? { tab: 'activity' } : {},
       });
       await screen.findByRole('heading', { name: 'Second person', level: 1 });
+      if (kind === 'correction')
+        await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
       await user.click(screen.getByRole('button', { name: opening }));
       await user.clear(screen.getByRole('textbox', { name: label }));
       await user.type(screen.getByRole('textbox', { name: label }), 'Second unsent draft');
@@ -174,6 +179,8 @@ it.each(['correction', 'custom-field', 'activity'])(
           : 'Activity title';
     const submit =
       kind === 'correction' ? 'Save correction' : kind === 'custom-field' ? 'Save' : 'Add activity';
+    if (kind === 'correction')
+      await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
     await user.click(await screen.findByRole('button', { name: opening }));
     if (opening === '+ Add activity')
       await user.type(screen.getByLabelText('Activity type'), 'talk');

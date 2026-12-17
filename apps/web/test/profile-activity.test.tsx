@@ -16,6 +16,7 @@ it('corrects an observed value with a manual fragment, keeps the old value, and 
   const { user, queryClient } = mountAt('/members/mem-1');
   // The Members table draws this person's title too, so it has to ask again.
   const invalidated = vi.spyOn(queryClient, 'invalidateQueries');
+  await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
   await user.click(await screen.findByRole('button', { name: 'Correct title' }));
   expect(screen.queryByRole('button', { name: 'Correct company' })).toBeNull();
   const input = screen.getByLabelText('New title');
@@ -89,6 +90,7 @@ it('edits only the selected observation in a composite location row', async () =
     }),
   );
   const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
   await user.click(await screen.findByRole('button', { name: 'Correct location' }));
   expect(screen.getByLabelText('New location')).toHaveValue('Bengaluru');
   await user.selectOptions(screen.getByLabelText('Field to correct'), 'location_country');
@@ -119,8 +121,9 @@ it('labels fallback profile fields with spaces while corrections retain the obse
     }),
   );
   const { user } = mountAt('/members/mem-1');
-  expect(await screen.findByText('location city')).toBeVisible();
+  expect(await screen.findByText('Location city')).toBeVisible();
   expect(screen.queryByText('location_city')).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
   await user.click(screen.getByRole('button', { name: 'Correct location_city' }));
   await user.clear(screen.getByLabelText('New location_city'));
   await user.type(screen.getByLabelText('New location_city'), 'London');

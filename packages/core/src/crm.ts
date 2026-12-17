@@ -39,7 +39,16 @@ export const CrmAssertion = z.strictObject({
   sourceUpdatedAt: z.iso.datetime().nullable(),
   fetchedAt: z.iso.datetime(),
   archived: z.boolean().default(false),
-  properties: z.record(z.string().max(128), z.string().max(4096).nullable()),
+  // HubSpot returns both "" and null. Normalize new and previously stored facts
+  // at the same boundary, leaving history and explicit field states untouched.
+  properties: z.record(
+    z.string().max(128),
+    z
+      .string()
+      .max(4096)
+      .nullable()
+      .overwrite((value) => (value?.trim() ? value : null)),
+  ),
   propertySources: z.record(
     z.string().max(128),
     z.strictObject({

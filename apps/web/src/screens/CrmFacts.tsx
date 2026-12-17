@@ -1,43 +1,35 @@
 import { QueryClient, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { safeHref } from '../lib/href.js';
 import { Control, Lane } from '../ui/primitives.js';
+import { MemberHubSpot } from './member/hubspot.js';
 
 type CrmFactsProps = {
   memberId?: string;
   connectionId?: string;
   domain?: string;
   inline?: boolean;
+  profile?: Record<string, string[]>;
+  revealControl?: ReactNode;
+  revealError?: string | undefined;
   revealed?: boolean;
   revision?: number;
   onMaskedAddresses?: (present: boolean) => void;
 };
-export function CrmFacts(props: CrmFactsProps) {
-  const [open, setOpen] = useState(false);
-  // Each visibility mode mounts its own observer, bound to the right cache.
-  return (
-    <CrmFactsBody key={String(props.revealed ?? false)} {...props} open={open} setOpen={setOpen} />
-  );
-}
-function CrmFactsBody({
-  memberId,
-  connectionId,
-  domain,
-  inline = false,
-  revealed = false,
-  revision = 0,
-  onMaskedAddresses,
-  open,
-  setOpen,
-}: CrmFactsProps & { open: boolean; setOpen: (open: boolean) => void }) {
-  const sharedClient = useQueryClient();
-  const [privateClient] = useState(() => new QueryClient());
-  useEffect(() => () => privateClient.clear(), [privateClient]);
-  const query = useInfiniteQuery(
+function useCrmFacts(
+  { memberId, connectionId, domain, revision = 0 }: CrmFactsProps,
+  client: QueryClient,
+  enabled: boolean,
+  revealed: boolean,
+) {
+  return useInfiniteQuery(
     {
-      queryKey: ['crm-facts', memberId, connectionId, domain, revealed, revision],
-      enabled: open,
+      queryKey:
+        revealed && !enabled
+          ? ['hidden']
+          : ['crm-facts', memberId, connectionId, domain, revealed, revision],
+      enabled,
       ...(revealed ? { gcTime: 0 } : {}),
       retry: false,
       initialPageParam: undefined as string | undefined,
@@ -60,25 +52,83 @@ function CrmFactsBody({
         ),
       getNextPageParam: (page) => page.nextCursor,
     },
-    revealed ? privateClient : sharedClient,
+    client,
   );
+}
+
+export function CrmFacts(props: CrmFactsProps) {
+  const {
+    memberId,
+    profile,
+    revealControl,
+    inline = false,
+    revealed = false,
+    onMaskedAddresses,
+  } = props;
+  const [open, setOpen] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  // Keep both observers bound to their own clients. Switching the active
+  // read must not remount the dialog or detach its original focus target.
+  const [privateClient] = useState(() => new QueryClient());
+  useEffect(() => () => privateClient.clear(), [privateClient]);
+  const masked = useCrmFacts(props, useQueryClient(), open && !revealed, false);
+  const unmasked = useCrmFacts(props, privateClient, open && revealed, true);
+  // Until the unmasked read arrives, keep showing the masked facts. Emptying
+  // the list would unmount the reveal control that has keyboard focus.
+  const holding = revealed && unmasked.isPending && masked.data !== undefined;
+  const query = revealed && !holding ? unmasked : masked;
   // Only the masked read informs the parent: revealing must not remove Hide.
   const hasMasks = JSON.stringify(query.data ?? '').includes('***@');
   useEffect(() => {
     if (!revealed && query.data) onMaskedAddresses?.(hasMasks);
   }, [revealed, query.data, hasMasks, onMaskedAddresses]);
   const records = query.data?.pages.flatMap((page) => page.records) ?? [];
+  if (memberId && profile)
+    return (
+      <MemberHubSpot
+        records={open ? records : []}
+        profile={profile}
+        revealControl={revealControl}
+        sheet={sheet}
+        setSheet={setSheet}
+        open={open}
+        onLoad={() => setOpen(true)}
+        pending={query.isPending}
+        more={query.hasNextPage}
+        status={
+          <>
+            {sheet && props.revealError && <p role="alert">{props.revealError}</p>}
+            {(query.isFetching || (holding && unmasked.isFetching)) && (
+              <p role="status">Loading source facts…</p>
+            )}
+            {query.error && (
+              <p role="alert">
+                {query.error.message}{' '}
+                {!query.isFetchNextPageError && (
+                  <Control onClick={() => void query.refetch()}>Try again</Control>
+                )}
+              </p>
+            )}
+            {query.data && !records.length && <p>No imported HubSpot facts for this selection.</p>}
+            {query.hasNextPage && (
+              <Control
+                onClick={() => void query.fetchNextPage()}
+                disabled={query.isFetchingNextPage}
+              >
+                Load more source facts
+              </Control>
+            )}
+          </>
+        }
+      />
+    );
   const fields = records.flatMap((record) =>
     Object.entries(record.data?.properties ?? {})
       .filter(([, value]) => value !== null && value !== '')
       .map(([key, value]) => ({ record, key, value })),
   );
   const modeled = (objectType: string, key: string) => {
-    // Contacts belong to a member; associated company facts must not become
-    // that person's name or bio. Canonical keys come from the connector mapping.
-    if (!inline || (memberId ? objectType !== 'contact' : objectType !== 'company'))
-      return undefined;
-    return (objectType === 'contact' ? CONTACT_FIELDS : COMPANY_FIELDS)[key];
+    return inline && objectType === 'company' ? COMPANY_FIELDS[key] : undefined;
   };
   return (
     <>
@@ -193,20 +243,6 @@ function CrmFactsBody({
     </>
   );
 }
-const CONTACT_FIELDS: Record<string, string> = {
-  firstName: 'first name',
-  lastName: 'last name',
-  name: 'name',
-  email: 'email',
-  title: 'title',
-  company: 'company',
-  city: 'location city',
-  country: 'location country',
-  bio: 'bio',
-  linkedin: 'links',
-  website: 'links',
-  url: 'links',
-};
 const COMPANY_FIELDS: Record<string, string> = {
   name: 'name',
   domain: 'domain',
