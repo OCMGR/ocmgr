@@ -18,14 +18,33 @@ import {
   FLARUM_SETUP_MESSAGES as guidance,
   type IdentityFragment,
   stripTrailingCharacters,
-  FLARUM_SUPPORTED_BETA as supportedBeta,
+  FLARUM_SUPPORTED_BETA as testedBeta,
   transientBody,
 } from '@ocmgr/core';
 import { policyFetch } from '@ocmgr/egress';
 import { z } from 'zod';
 
 const id = z.string().regex(/^[1-9]\d*$/);
-const FlarumVersion = z.enum(['1.8', '2.0', '2.1']);
+const FlarumFamily = z.enum(['1.8', '2.x']);
+// Preserve legacy values verbatim. Both identity scope and saved cursors include the version.
+const FlarumVersion = z.enum([...FlarumFamily.options, '2.0', '2.1']);
+
+function parseRelease(
+  raw: unknown,
+): { version: z.infer<typeof FlarumFamily>; reported: string } | undefined {
+  if (raw == null) return;
+  if (typeof raw !== 'string' || raw.length > 500) throw new Error(guidance.unsupported);
+  const value = raw.trim();
+  if (!value) return;
+
+  // Strip only valid build metadata. Never include provider-defined text in verification details.
+  const reported = value.replace(/\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/, '');
+  if (/^1\.8\.(?:0|[1-9]\d*)$/.test(reported)) return { version: '1.8', reported };
+  if (/^2\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:beta|rc)\.(?:0|[1-9]\d*))?$/.test(reported))
+    return { version: '2.x', reported };
+  throw new Error(guidance.unsupported);
+}
+
 export const FlarumConfig = z
   .object({
     connector: z.literal('flarum').optional(),
@@ -246,12 +265,11 @@ function event(
   };
 }
 const coverage = {
-  supportedVersion: `Flarum 1.8, 2.0 and 2.1 core JSON:API. Source checked at v1.8.10 and v2.0.2. Tested on v${supportedBeta}.`,
+  supportedVersion: `Flarum 1.8 and 2.x core JSON:API, including numbered 2.x betas and release candidates. Source checked at v1.8.10 and v2.0.2. Tested on v${testedBeta}.`,
   members: 'All visible users, including quiet accounts; requires searchUsers permission',
   activity: 'Timestamped joins, discussions and all visible comment pages',
   polling: 'Opt-in daily full reconciliation; no complete incremental change feed',
   limitations: [
-    `The only supported prerelease is ${supportedBeta}`,
     'Extension reactions, badges and SSO are not mapped',
     'No core outbound webhook contract',
     'Hidden/deleted content and non-comment system posts do not create contributions',
@@ -354,31 +372,21 @@ export function createFlarumConnector(
     if (Array.isArray(forum.data) || forum.data.type !== 'forums')
       throw new Error(guidance.response);
     const actor = related(forum.data, 'actor', 'users');
-    if (!id.safeParse(actor).success) throw new Error(guidance.anonymous);
-    const reported = text(forum.data.attributes.version);
-    let version: FlarumConfig['version'] | undefined;
-    if (reported) {
-      const release = FlarumVersion.safeParse(
-        reported === supportedBeta
-          ? '2.1'
-          : /^(\d+\.\d+)\.\d+(?:\+[0-9A-Za-z.-]+)?$/.exec(reported)?.[1],
-      );
-      if (!release.success) throw new Error(guidance.unsupported);
-      version = release.data;
-      // 2.1 keeps the 2.0 API. Preserve a declared 2.0 scope for existing connections and cursors.
-      const configured = config.version;
-      if (configured && configured !== version && !(configured === '2.0' && version === '2.1'))
-        throw new Error(guidance.mismatch);
-    }
+    if (!actor) throw new Error(guidance.anonymous);
+    const { version, reported } = parseRelease(forum.data.attributes.version) ?? {};
+    const configured =
+      config.version === '2.0' || config.version === '2.1' ? '2.x' : config.version;
+    if (configured && version && configured !== version) throw new Error(guidance.mismatch);
     if (stripTrailingCharacters(text(forum.data.attributes.baseUrl) ?? '', '/') !== config.baseUrl)
       throw new Error(guidance.root);
-    // Build metadata is free text from the provider and is not needed for compatibility.
-    return { actor: actor as string, reported: reported?.split('+', 1)[0], version };
+    return { actor, reported, version };
   }
   function validateForum(ctx: Ctx, forum: Doc) {
-    const { actor, reported } = forumMetadata(ctx.config, forum);
+    const { actor, reported, version } = forumMetadata(ctx.config, forum);
     if (actor !== ctx.config.userId) throw new Error(guidance.actor);
-    return reported;
+    // Even a syntactically valid release could reflect a numeric token.
+    const token = ctx.credentials.token;
+    return token && reported?.includes(token) ? version : reported;
   }
   const scope = (ctx: Ctx) =>
     JSON.stringify([
@@ -451,6 +459,9 @@ export function createFlarumConnector(
         );
         const metadata = forumMetadata(input, forum);
         if (input.userId && input.userId !== metadata.actor) throw new Error(guidance.actor);
+        // A discovered ID goes into ordinary config, outside the credential vault.
+        if (!input.userId && credentials.token && metadata.actor.includes(credentials.token))
+          throw new Error(guidance.response);
         const version = input.version ?? metadata.version;
         if (!version) throw new Error(guidance.hidden);
         return FlarumConfig.parse({ ...input, authMode, userId: metadata.actor, version });
@@ -467,15 +478,15 @@ export function createFlarumConnector(
           kind: 'url',
           required: true,
           description:
-            'Supports Flarum 1.8, 2.0 and 2.1. If the forum hides its version, select it in advanced settings.',
+            'Supports Flarum 1.8 and 2.x. If the forum hides its version, select it in advanced settings.',
         },
         {
           name: 'version',
           label: 'Flarum version',
           kind: 'string',
           required: false,
-          options: FlarumVersion.options,
-          description: `Leave blank for automatic detection. For ${supportedBeta}, choose 2.1.`,
+          options: FlarumFamily.options,
+          description: 'Leave blank for automatic detection.',
         },
         {
           name: 'userId',
@@ -506,7 +517,8 @@ export function createFlarumConnector(
       humanSteps: [
         {
           human_url: 'https://docs.flarum.org/rest-api/',
-          what_to_say: `Enter the HTTPS forum root and a token for a dedicated account permitted to search users and read the intended discussions. Datum discovers the authenticated user and release line (1.8, 2.0 or 2.1). Account-settings tokens need no user ID. For an operator-provisioned API key, select api-key and supply the user ID if required. Declare the version only if the server hides it. Choose 2.1 for ${supportedBeta}. Store the token in Datum’s vault.`,
+          what_to_say:
+            'Enter the HTTPS forum root and a token for a dedicated account permitted to search users and read the intended discussions. Datum discovers the authenticated user and version family (1.8 or 2.x). Account-settings tokens need no user ID. For an operator-provisioned API key, select api-key and supply the user ID if required. Declare the version only if the server hides it. Store the token in Datum’s vault.',
         },
       ],
       verify: {
