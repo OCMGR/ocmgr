@@ -55,12 +55,12 @@ new workspace. Open tabs notify one another after sign-out and workspace switche
 The browser also rechecks its session when the tab becomes visible, when restored
 from the back/forward cache, and after an authorization refusal.
 
-The two billable evaluation GETs, `/v1/match/judgment-eval` and
-`/v1/activity/tone-eval`, and Slack discovery GET `/v1/connections/{id}/discover` require `X-OCMGR-Evaluation-Intent: evaluate` on
-cookie-authenticated requests, including dry runs. Send it from a deliberate
-same-origin `fetch`; a portrait or other passive resource request cannot attach
-this header. Existing same-origin and scope checks still apply: evaluations require admin,
-while discovery requires read scope. For example:
+Cookie-authenticated GET requests for billable evaluations and source discovery require `X-OCMGR-Evaluation-Intent: evaluate`, even for dry runs.
+Evaluations (`/v1/match/judgment-eval` and `/v1/activity/tone-eval`) require admin scope.
+Source discovery (`/v1/connections/{id}/discover`) requires read scope.
+
+Send the header in a same-origin `fetch` request.
+Passive requests such as image loads cannot include this header.
 
 ```js
 await fetch('/v1/match/judgment-eval?source=fixture&maxCalls=1', {
@@ -194,7 +194,9 @@ The `hint` explains the corrective action.
 | `UNAUTHENTICATED` | 401 | The key is missing or invalid. |
 | `PAYMENT_REQUIRED` | 402 | The hosted plan no longer permits writes. Reads remain available. |
 | `FORBIDDEN` | 403 | The key lacks permission for the route. |
+| `TWO_FACTOR_REQUIRED` | 403 | Complete two-factor authentication for this session. |
 | `NOT_FOUND` | 404 | The resource does not exist in this workspace. |
+| `REQUEST_TIMEOUT` | 408 | The request body timed out. |
 | `CONFLICT` | 409 | The request conflicts with existing state, such as erasure or a separation decision. |
 | `PAYLOAD_TOO_LARGE` | 413 | The request body exceeds the limit. |
 | `RATE_LIMITED` | 429 | The key exceeded its request limit. |
@@ -212,10 +214,7 @@ same code, message and hint in the text — `CONFLICT: member … was erased on 
 `NOT_FOUND: …`, and `FORBIDDEN: …` for a write tool on a read-only stdio server
 or a tool the token's scope does not reach. Read the hint — it names the fix.
 
-Over HTTP there are five more, because a route has a caller and a command does
-not: `UNAUTHENTICATED` 401, `PAYMENT_REQUIRED` 402, `FORBIDDEN` 403,
-`PAYLOAD_TOO_LARGE` 413 and `RATE_LIMITED` 429. On the hosted service, a lapsed plan returns
-`402 PAYMENT_REQUIRED` for writes. You can still read and export your data.
+On the hosted service, a lapsed plan returns `402 PAYMENT_REQUIRED` for writes. You can still read and export your data.
 
 ## Paging
 
@@ -230,15 +229,12 @@ Connections, reports, destinations, API keys, and custom fields return their ful
 `search_members`, `list_activity`, `get_review_queue`, `list_tags`,
 `list_segments`, `list_organisations`, `get_organisation`,
 `list_routing_rules` and `list_routing_deliveries` take `limit`
-(1–200, default 25) and return `nextCursor` when more rows match. `list_events`
-pages the same way with a larger ceiling — `limit` 1–500, default 50 — because
-the event log is what an integration reads in bulk (and polls it oldest first
-with `after`, [Event delivery reference](https://ocmgr.com/docs/events/operations)), and `segment_history` uses
-the same ceiling for the same reason: it is a feed. Cursors are opaque: pass one
-back unchanged, never construct one — `segment_history`'s is the timestamp of
-the last transition returned, so a page stays stable while the segment goes on
-moving underneath it. `list_sinks` pages on the same opaque `cursor` and
-`nextCursor`, with its own default of 50 (1–200).
+(1–200, default 25) and return `nextCursor` when more rows match.
+
+`list_events` and `segment_history` accept limits of 1–500 and default to 50.
+Use `after` to [poll events](https://ocmgr.com/docs/events/operations) in order from oldest to newest.
+The `segment_history` cursor uses the transition timestamp and tie-breakers to distinguish simultaneous changes.
+`list_sinks` uses `cursor` and `nextCursor` with a default limit of 50 (1–200).
 
 ## Idempotency
 
@@ -991,7 +987,7 @@ The list, detail and organisation export include `activeMembers90d` and
 `activeMembersPrev90d`: distinct members with a contribution in `[now−90d, now)`
 and `[now−180d, now−90d)`. Channel membership and account lifecycle events are
 not contributions (`is_contribution`). Datum excludes erased members.
-In lists and exports, the counts follow the requested scope. The active-member counts in `get_organisation` always exclude staff.
+In lists and exports, the counts follow the requested scope. `get_organisation` always uses community counts, regardless of the people filter.
 `activity90d` counts events.
 
 `engagement` compares current active members **a**, previous active members **p**
@@ -1016,7 +1012,9 @@ team status are applied live, so they do not wait for refresh. It counts each
 member once per week in each organisation they currently belong to.
 
 With `team: false`, `get_organisation` reports the number of staff it excludes from the people list in `teamExcluded`.
-If you omit `team` or set it to `true`, `teamExcluded` is zero.
+Omit `team` to list everyone.
+Set `team: true` to list only staff.
+Both options return `teamExcluded: 0`.
 
 CSV adds `active_members_90d`, `active_members_prev_90d` and `engagement`.
 JSON uses the field names above.
@@ -1079,11 +1077,15 @@ key does not exclude the same company's domain key, and alias references are not
 followed. The decision removes that key's evidence before alias aggregation;
 an excluded canonical key is not derived from its aliases either.
 
-Exclusion retains the organisation id, annotations, observations, members and
-exclusion history. It clears derived memberships and counts, hides the company
-from lists, exports, workspace counts, saved sets and sink upserts, and emits
-`organisation.dissolved` with reason `excluded` so sinks clear the OCMGR key and
-headcount. `get_organisation` still resolves the excluded key or id with zero
+Datum keeps the organisation ID, annotations, observations, members and exclusion history.
+It clears derived memberships and counts.
+It hides the company from lists, exports, workspace counts, saved sets and sink upserts.
+
+Datum emits `organisation.dissolved` with reason `excluded`.
+CRM sinks clear the Datum key and set the member count to zero.
+SQL warehouses keep the key and mark the row as dissolved.
+
+`get_organisation` still resolves the excluded key or ID with zero
 members and `exclusion: {excludedAt, excludedBy: {type, id}, reason}`. Full and
 incremental rebuilds both honour the decision. Repeating exclusion is `CONFLICT`.
 
@@ -1747,23 +1749,30 @@ note. With `--json`, the CLI still returns the complete JSON object.
 
 `needs_you.open` counts open **items**, never the sum of their counts. Review,
 unanswered, newcomers, routing and sources appear in that order, open items
-first. Review and newcomers are always present. Unanswered requires a source
-that can carry questions; routing requires a Slack Web API connection; sources
-requires a non-internal connection. Failed items have `open:false` and an `error`,
-not a zero count or a caught-up claim. Review counts and oldest creation time
+first. Review and newcomers are always present. Unanswered requires a source that can carry questions.
+Routing requires a Slack Web API or Microsoft Teams connection.
+The sources item requires a non-internal connection.
+
+Failed items have `open:false` and an `error`.
+Review counts and oldest creation time
 match the review queue. Unanswered shares the activity predicates, excludes
-`handled`, and ignores the selected period. It counts questions from the last
-`window_days` (currently 90), including the lower boundary at `as_of` minus that
-many days, and stops at 100 qualifying questions, newest first. `capped` is always
-present on successful unanswered items: false through 99, true at 100 or more;
-`count` then stays 100 and Home and digest text show **99+**. `by_source` counts
-only that newest capped set and sums to `count`, not the whole window's total.
-`oldest` identifies the earliest qualifying question in the full window, even
-when capped, and carries a title only. The Activity needs-reply filter still covers all history.
+`handled`, and ignores the selected period. It counts up to 100 questions from the last `window_days` (currently 90), newest first.
+The window includes its lower boundary, `as_of` minus `window_days`.
+
+Successful unanswered items include `capped`.
+With fewer than 100 questions, `capped` is false.
+With 100 or more, `capped` is true, `count` stays at 100 and Home and the digest show **99+**.
+`by_source` counts only the newest questions up to the limit and sums to `count`.
+
+`oldest` identifies the earliest qualifying question in the full window, even at the limit.
+It includes the activity ID, title and time.
+The Activity needs-reply filter still covers all history.
 
 Sources reuse `list_connections.health`: attention and stale polled sources open
-the item; paused sources and completed file imports do not. Routing opens for
-missing `chat:write`, zero enabled rules, or skipped deliveries during the period.
+the item; paused sources and completed file imports do not.
+Routing opens if a connection lacks posting permission (`chatWrite: false`) or the workspace has no enabled rules.
+It also opens if Datum skipped deliveries during the period.
+
 Digest uses date-bounded aggregates of the existing `deliveries` log: sent
 cards by `posted_at`, skips by `created_at`, including archived rules' history.
 The rule-list `deliveryStats` window counts by creation time instead, so a card
@@ -1822,14 +1831,20 @@ Report creates and updates accept `pinned` (maximum six per workspace).
 From [Routing rule reference](https://ocmgr.com/docs/routing/rules).
 
 Creating, changing, archiving and testing rules require `admin` scope.
-Read the rules with `list_routing_rules` and deliveries with `list_routing_deliveries`.
+Use `list_routing_rules` to read rules.
+Use `list_routing_deliveries` to check deliveries.
 Use a rule ID or its case-insensitive name to identify the rule.
+MCP over stdio has no admin scope. Operators can create rules with `ocmgr routing rule create` at the terminal.
 
 A destination requires a `slack` or `teams` connection. A `slack-export` connection cannot post.
-Creating a disabled rule skips the posting permission check. Enabling the rule checks the connection's permissions.
+Datum skips the posting permission check for a disabled draft.
+It checks permissions when you enable a rule or move an enabled rule to another destination.
+
+Slack needs `chat:write` and, for DMs, `im:write`. [Microsoft Teams](https://ocmgr.com/docs/sources/coverage#microsoft-teams-routing) uses delegated Microsoft Graph permissions.
+Select a target from `list_discovered_targets` on the new connection when you switch providers.
 
 The unique pair `(rule_id, activity_id)` prevents duplicate delivery rows.
-See [Why a card can appear twice](#why-a-card-can-appear-twice) for the remaining risk during retries.
+A retry can still duplicate a card if the provider accepts it before Datum records the delivery as sent.
 
 ## Source authorization and encryption
 
@@ -1848,7 +1863,25 @@ Complete authorization in your browser. For admin actions over stdio, follow the
 
 From [Connect a source](https://ocmgr.com/docs/sources/connect).
 
-`run_backfill` returns HTTP 202 with `{status: 'enqueued', job_id}` or `{status: 'no_worker', hint}`. It accepts optional `pages` and connector-validated `cursor`; it never imports inline. `ocmgr ingest` defaults to `--wait`; `--enqueue` uses the same queue path, and `--enqueue --dry-run` validates without refreshing credentials or sending jobs. Each page saves a receipt with its data, so a retried worker recovers downstream jobs and the next page without importing it twice. Rate limits reschedule the page; ordinary failures retry eight times. Setup readiness, verification and API-key administration are available as tools above. API-key and OAuth callers cannot mint keys: use an admin browser session or the terminal bootstrap. Local stdio permits key administration with `OCMGR_MCP_WRITE=1`; it does not grant permission to override pinned merges.
+`run_backfill` accepts optional `pages` (1–100,000) and `cursor` values.
+The connector validates the cursor.
+The REST route returns HTTP 202 with `{status: 'enqueued', job_id}` or `{status: 'no_worker', hint}` for a normal run.
+
+With `dryRun: true`, Datum reads one page by default and rolls back the import.
+It returns `{status: "dry_run", connection_id, report}` without queuing a job.
+`ocmgr ingest` defaults to `--wait`.
+The `--enqueue` option uses the same queue as `run_backfill`.
+The combination `--enqueue --dry-run` validates the request without refreshing credentials or sending jobs.
+
+Datum saves a receipt with each page.
+On retry, the worker uses the receipt to recover subsequent jobs and the next page without importing the same data twice.
+The worker reschedules the page after a rate limit and retries ordinary failures eight times.
+
+Tools can check setup readiness, verify connections and administer API keys.
+API keys and OAuth tokens cannot create keys.
+Use an admin browser session or the terminal to create a key.
+Local stdio permits key administration with `OCMGR_MCP_WRITE=1`.
+This setting does not let you override pinned merges.
 
 ## Source catalogue and screen metadata
 
@@ -2046,7 +2079,12 @@ The CLI equivalent is `ocmgr connection github-redeliver CONNECTION_ID --since T
 Dry-run performs GitHub GET requests and returns counts without writing claims or
 requesting redelivery. Remove `--dry-run` (or set `dryRun` false) to request it.
 
-Each run reads at most five pages of 100 deliveries and claims at most 50 GUIDs.
+**Shared hosted GitHub App.** The control service handles automatic recovery and manual requests for the verified installation.
+The hosted cell does not scan the shared app's delivery feed.
+
+**Self-hosted and customer-owned apps.** Each manual run reads at most five pages of 100 deliveries.
+It claims up to `limit` GUIDs (default 25, maximum 50).
+
 Only this connection's installation and deliveries with `status_code` null,
 429 or 500–599 are eligible. Deliberate 4xx refusals are never retried. Already-received GUIDs and
 previous redelivery intents are skipped. Native receipts retain content-based
@@ -2132,14 +2170,18 @@ remain listed without the optional delivery service; their retained local histor
 complete statistics contract, so `deliveryStats` is null. Their existing
 `lastDeliveredAt`, failure advice and delivery-history reads remain available.
 
-Rule lists also report `state` (`active`, `paused`, `draft`, `disabled`) and a
-paused `stateReason` (`missing_scope`, `needs_reauth`, `disconnected`). A disabled
-rule without any delivery history is a draft. Top-level `readiness` lists every
-Slack Web API connection, even without rules: posting, DM and member-read
-permissions, verification time, token/manifest auth, rule count and the first
-observed loss of a previously held scope (`lostAt`). Successful verification
-clears restored scopes; unknown or never-granted scopes have no loss timestamp.
-These reads never verify a token or call Slack. If Slack revokes `chat:write`, Datum holds pending cards and continues importing activity. See [how to resume Slack delivery](https://ocmgr.com/docs/routing/rules#when-it-does-not-work).
+Rule lists report `state` as `active`, `paused`, `draft` or `disabled`.
+Set `include_deleted: true` to include rules with `state: "archived"`.
+Paused rules include `stateReason` (`missing_scope`, `needs_reauth` or `disconnected`).
+A disabled rule without delivery history is a draft.
+
+Top-level `readiness` lists every Slack Web API and Microsoft Teams connection, even without rules.
+It reports posting, DM and member-read permissions, verification time, authentication method (`token`, `manifest` or `oauth2`) and rule count.
+`lostAt` records when Datum first detected the loss of a permission.
+Successful verification clears the timestamp for each restored permission.
+Unknown permissions and permissions the connection never had have no loss timestamp.
+
+These reads never verify a token or contact either provider. If Slack revokes `chat:write`, Datum holds pending cards and continues importing activity. See [how to resume Slack delivery](https://ocmgr.com/docs/routing/rules#when-it-does-not-work).
 
 `list_routing_rules` accepts `member_id` (CLI `--member`) for rules explicitly
 following that member, resolving merged ids on both sides. Delivery rows include
@@ -2247,6 +2289,16 @@ without starting a backfill. MCP `backfill_sink` takes the same `preview`
 field; CLI `ocmgr sink backfill <sink> --preview --json` exposes the same counts.
 A normal backfill identifies users and optional groups before sending historical
 activities oldest-first. Backfill remains free.
+
+To list analytics erasure requests that Datum sent, use one of these calls.
+
+- REST uses `GET /v1/sink-deliveries?requested_erasures=true`.
+- MCP uses `list_sink_deliveries` with `requested_erasures: true`.
+- The CLI command is `ocmgr sink deliveries --requested-erasures --json`.
+
+Datum applies the filter before `limit` and `offset`.
+The vendor status records the response at the time of the request.
+Check with the vendor to confirm completion.
 
 Every non-`member_id` analytics key, including `verified_email` and
 `custom_field:<key>`, holds erasure for an admin. `member_id` keys remain
@@ -2636,8 +2688,8 @@ The catalogue has 252 MCP tools. Each one is also a CLI command and a REST route
 | `create_tracked_link` | `ocmgr links create` | `POST /v1/tracked-links` | write. A workspace-owned short link with a random 7-character slug (no lookalike characters) on the first pool host, or the instance's own `/l/<slug>`; `slug` sets a custom one on a pool or verified custom host only. On a hosted instance a pool host or the instance host needs a workspace owner with a verified email (`FORBIDDEN` otherwise, with no fallback), and a custom slug on a pool host also needs an active plan where billing is on. Generated UTMs carry the first random slug in `utm_content`. The target is fixed. 201. Off unless `OCMGR_LINKS=on`. |
 | `update_tracked_link` | `ocmgr links update` | `PATCH /v1/tracked-links/{id}` | write. Custom slug, note, channel, labels, UTM policy or event. A new slug becomes current; every earlier slug keeps redirecting to the same link. |
 | `archive_tracked_link` | `ocmgr links archive` | `POST /v1/tracked-links/{id}/archive` | write. Stops redirecting; nothing is deleted and the slugs stay held by this workspace. |
-| `takedown_tracked_link` | `ocmgr links takedown` | `POST /v1/tracked-links/{id}/takedown` | write. Admin. Stop one abusive link for everyone: 410 within a minute, no click recorded, target never named, other links on the host untouched. `reason` goes on the audit row. Nothing can be changed on it afterwards, and only the instance operator can restore it (`restore: true` at a terminal, where `<link>` may be a short URL, found across workspaces). |
-| `clear_link_click_suspect` | `ocmgr links clear-suspect` | `POST /v1/tracked-links/{id}/clicks/{click_id}/clear-suspect` | write. Admin. A token opened from three networks in a UTC day has that day's clicks marked `shared_token`. If it was one person, this counts them as the member's again, re-resolves their conversions and exempts the rest of today. `reason` goes on the audit row. |
+| `takedown_tracked_link` | `ocmgr links takedown` | `POST /v1/tracked-links/{id}/takedown` | admin. Within one minute, the link returns HTTP 410 without recording a click or revealing the target. Other links on the host still work. Datum records `reason` in the audit log and prevents further edits. Only the instance operator can restore the link at a terminal (`restore: true`). The CLI accepts a short URL for `<link>` and searches across workspaces. |
+| `clear_link_click_suspect` | `ocmgr links clear-suspect` | `POST /v1/tracked-links/{id}/clicks/{click_id}/clear-suspect` | admin. If three networks open a token in one UTC day, Datum marks that day's clicks `shared_token`. Clear the mark if one person made those clicks. Datum attributes the clicks to that member again and recalculates conversions. It exempts the token for the rest of that UTC day and records `reason` in the audit log. |
 | `list_tracked_links` | `ocmgr links list` | `GET /v1/tracked-links` | read. Newest first with clicks, unique clicks, scans and conversions. Click counts always exclude bot, preview, scanner and suspect clicks. Set `team=true` to include staff and classified non-person members. Both link counts and attribution reports count unique clicks per link in two groups, anonymous visits and visits through a recipient token. Within each group a browser counts again after a gap over 30 minutes or a change of daily hash. Each unhashed click counts once. Filter `channel`, `campaign`, `event_id`, `query`; `include_archived`; `limit`, `cursor`. |
 | `get_tracked_link` | `ocmgr links show` | `GET /v1/tracked-links/{id}` | read. One link: current and earlier slugs, short and QR URLs, final URL with UTMs, team note, counts, and `hasIcon` (the target's favicon is stored; see "Tracked-link favicons"). |
 | `mint_link_recipients` | `ocmgr links recipients` | `POST /v1/tracked-links/{id}/recipients` | write. One random token per current member of `segment`, returned once as CSV merge fields (`member_id`, `name`, optional `email`, `url`) and stored only as a hash. Datum sends no mail. Requires write scope, including `include_emails`; whole-address reads use the coalesced `member.emails_revealed` audit (one batch, actor/member/surface, 15 minutes). At most `OCMGR_LINK_DAILY_MINT_CAP` (100,000) tokens per workspace per 24 hours. A token opened from three networks in a UTC day stops counting as that member for that day. |
@@ -2747,7 +2799,7 @@ The catalogue has 252 MCP tools. Each one is also a CLI command and a REST route
 | `get_connection` | `ocmgr connection show` | `GET /v1/connections/{id}` | admin. Admin: config, credential names and OAuth scope/expiry/status. Never tokens. |
 | `rotate_workspace_key` | `ocmgr keys rotate-workspace` | `POST /v1/admin/keys/rotate-workspace` | admin. Admin: atomically replace the workspace DEK and re-encrypt vault values, including pending OAuth state. |
 | `search_members` | `ocmgr members search` | `GET /v1/members` | read. Search matches complete email addresses regardless of case or surrounding spaces. It matches parts of names and handles, and whole words in company names. Use `contact.email_domain` for domains. Results include names, handles, sources, first and last observations, account counts and link counts. They omit email addresses and profile URLs. Datum caps totals at 10,000 and sets `totalCapped: true` for larger results. For unfiltered searches above the limit, Datum can also return `estimatedTotal` and `estimatedAt`. The `sort` options are `last_seen` (default), `most_active`, `name`, `first_seen` and `impact`. Use `first_seen` to show the newest members first. Use `impact` to rank members by weighted contributions over 90 days. The `filters` object accepts `source`, `connection`, `company`, `seen_since`, `contributed_since`, `tags`, `organisation`, `has_notes` and `team`. Use `include` to request `activity` (a twelve-week histogram), `accounts`, `organisation`, `tags`, `segments`, `review`, `title`, `status` or `custom`. The `status` column requires `segment`. |
-| `get_member` | `ocmgr members show` | `GET /v1/members/{id}` | read. The same summary plus the member's identities, organisations, activity count and tags. `tagAssignments` follows the same order as `tags`, with `name`, `addedAt` and `addedBy.type` (`user`, `api_key`, `system`; imports map to system). Actor ids are never display names; `addedBy.name` is omitted when unavailable. `fields: ["emails" \| "masked_emails" \| "urls" \| "profile" \| "custom" \| "provenance"]` opts into more. Follows merges. |
+| `get_member` | `ocmgr members show` | `GET /v1/members/{id}` | read. Datum follows merges and returns the member summary, identities, organisations, activity count and tags. `tagAssignments` follows the order of `tags` and includes `name`, `addedAt` and `addedBy.type` (`user`, `api_key` or `system`). Imports use `system`. Datum omits `addedBy.name` when no display name exists. It never uses an actor ID as a display name. `fields` accepts `emails` (write scope), `emails_masked`, `masked_emails`, `urls`, `profile`, `custom`, `provenance`, `enrichment`, `gamification` and `quizResults`. |
 | `list_member_review` | `ocmgr members review` | `GET /v1/members/{id}/review` | read. The matcher's open proposals with one foot in this person, far side named. What the "+1 to review" chip counts. |
 | `list_busy_threads` | `ocmgr activity threads` | `GET /v1/activity/threads` | read. Reply and participant counts per observed thread, its title and answered state, activity filters, staff excluded by default; no text. |
 | `get_activity_summary` | `ocmgr activity summary` | `GET /v1/activity/summary` | read. Complete per-source totals and oldest-first seven-day buckets for one member. `member_id` required; `days` is 1–366 (default 90), `until` defaults to now. The oldest bucket may be shorter. Includes staff and passive events, follows merges and excludes erased activity. No event cap or message text. |
@@ -2768,7 +2820,7 @@ The catalogue has 252 MCP tools. Each one is also a CLI command and a REST route
 | `untag_member` | `ocmgr tags remove` | `POST /v1/members/{id}/tags/remove` | write. Removes the assignment; the tag stays defined and everyone else keeps it. |
 | `tag_members` | `ocmgr tags bulk` | `POST /v1/tags/{id}/members` | write. Apply one tag to up to 10,000 members per call. Set `remove: true` to remove the tag instead. Datum rejects larger selections before it changes any tags. For each selected member, Datum records an audit entry even if the tag assignment stays the same. When you apply a new name, Datum creates the tag. |
 | `list_segments` | `ocmgr segments list` | `GET /v1/segments` | read. Saved audiences: a filter, an explicit list, or both. Every row carries its membership — `memberCount`, `enteredLast7d`, `leftLast7d` and `evaluatedAt` — read off the materialised table in page-scoped queries. Rows also carry `sizeHistory`, `teamExcluded`, `sentence`, `usedBy` and durable `refresh` progress. `explicitCount` is the by-hand half. `owner` is the creator (`kind`, `id`, display `name`), or null without a creation record; never an email. |
-| `create_segment` | `ocmgr segments create` | `POST /v1/segments` | write. A saved audience, with or without a filter. Captures the calling actor as its creator; creating an existing name keeps its original owner. The membership is walked in the same transaction, so the segment is not empty for an hour after you save it. |
+| `create_segment` | `ocmgr segments create` | `POST /v1/segments` | write. Save an audience with or without a filter. Datum records the caller as the creator. An existing segment keeps its original owner. Datum can defer large membership scans. Check `refresh` in `segment_status` for progress. |
 | `update_segment` | `ocmgr segments update` | `PATCH /v1/segments/{id}` | write. A segment's name, description or definition. The definition is **replaced whole**, never merged; `{}` clears the filter. A definition that changed re-walks the membership, so people enter and leave as a result. |
 | `add_to_segment` | `ocmgr segments add` | `POST /v1/segments/{id}/members` | write. Explicit membership, which is never recomputed away. |
 | `archive_custom_field` | `ocmgr custom-fields delete` | `POST /v1/custom-fields/archive` | write |
@@ -2813,15 +2865,15 @@ The catalogue has 252 MCP tools. Each one is also a CLI command and a REST route
 | `create_routing_rule` | `ocmgr routing rule create` | `POST /v1/routing-rules` | admin. Send matching activity to one Slack or Teams channel or colleague. Requires `admin`. Choose a destination with `list_discovered_targets`. Use `destination_channel_id` for channels or `destination_user_id` for staff. Set `enabled: false` to save the rule without posting. |
 | `update_routing_rule` | `ocmgr routing rule update` | `PATCH /v1/routing-rules/{id}` | admin. Rename, move, enable or pause a rule. Requires `admin`. Supply the full filter when changing it. Enabling a rule checks posting permissions on the Slack or Teams connection. |
 | `delete_routing_rule` | `ocmgr routing rule delete` | `POST /v1/routing-rules/{id}/delete` | admin. Archive a rule with `admin` scope. Datum stops sending new cards and keeps the delivery history for Slack or Teams. |
-| `list_routing_deliveries` | `ocmgr routing deliveries` | `GET /v1/routing-deliveries` | read. Shows the status, attempts, message identifier and failure reason for each delivery. Each rule has at most one delivery row for an activity. |
-| `send_routing_test` | `ocmgr routing test` | `POST /v1/routing-rules/{id}/test` | admin. Send a real sample to a Slack or Teams destination, ignoring the rule's filters. Requires `admin`. Use `dryRun: true` for a preview without posting. For a direct test without a rule, use `POST /v1/routing-tests` with `connection_id` and `user_id`. Live tests allow one attempt per rule or recipient per minute. |
-| `list_events` | `ocmgr events list` | `GET /v1/events` | read. The outbound event log, with 90 days of history (older rows remain while required readers are outstanding; see [retention](https://ocmgr.com/docs/events/operations#erasure-and-retention)): what Datum has announced about this community, newest first, filterable by topic and status and pageable by cursor, or oldest first after a `position` (`after`), which is how to poll it without skipping a late-recorded event. Answers on **every** install, including one not running the `events` compose profile — the log is ours, and polling it is the supported alternative to running webhooks. Payloads carry ids and a display name; addresses and profile URLs only when `events_include_personal_data` is on, and message text never. `list_events` returns `eventsDeliverySince`, the start time for automatic publication. It can be null. Datum uses the first successful delivery probe or workspace creation, whichever comes later. The `status` filter accepts `unpublished` alongside `pending`, `published` and `failed`. Pending rows recorded before the boundary retain the reason `recorded before delivery was switched on` in `lastError`; explicit admin `publish_events` with `since` is the path to send them, and `retry_event_delivery` refuses them with that hint. Destinations receive events according to their subscriptions at delivery time, including historical replay. |
+| `list_routing_deliveries` | `ocmgr routing deliveries` | `GET /v1/routing-deliveries` | read. Each delivery shows its status and attempt count. `slackTs` contains the Slack timestamp or Teams message ID. `error` gives the reason for a failure. Each rule has at most one delivery row per activity. |
+| `send_routing_test` | `ocmgr routing test` | `POST /v1/routing-rules/{id}/test` | admin. Send a sample to Slack or Teams without applying the rule's filters. This requires `admin` scope. Use `dryRun: true` to preview the card without posting. For a test without a rule, use `POST /v1/routing-tests` with `connection_id` and `user_id`. Live tests allow one attempt per minute per rule or per connection and recipient pair. If the response includes `sent: false`, check `reason`. |
+| `list_events` | `ocmgr events list` | `GET /v1/events` | read. Every installation supports polling the outbound event log, even without webhooks or the `events` Compose profile. Datum [retains events](https://ocmgr.com/docs/events/operations#erasure-and-retention) for 90 days or longer if required readers still need them. Results start with the newest event and support cursor paging. Pass the last `position` as `after` to poll oldest first without missing events that Datum records late. Filter by topic or `status` (`unpublished`, `pending`, `published` or `failed`). Native event bodies include `specversion`, `event_id`, `workspace_id` and `occurred_at`. Display names depend on the topic. Datum includes addresses and profile URLs only when `events_include_personal_data` is on. It omits message text. `eventsDeliverySince` gives the start of automatic publication and can be null. Datum uses the later of workspace creation and the first successful delivery probe. Earlier pending events have `lastError` set to `recorded before delivery was switched on`. `retry_event_delivery` refuses them with that hint. Admins can send them with `publish_events` and `since`. Subscriptions at delivery time determine which events each destination receives, including during replay. |
 | `list_event_topics` | `ocmgr events topics` | `GET /v1/events/topics` | read. Lists each topic with a description and sample payload. The workspace's personal data setting determines which fields appear. |
 | `list_event_triggers` | `ocmgr events subscriptions triggers` | `GET /v1/events/subscriptions/triggers` | read. Agent trigger catalogue, recommended first; every native topic. |
 | `get_event_context` | `ocmgr events show` | `GET /v1/events/context/{eventId}` | read. One retained event snapshot by native UUID or MCP eventId; read scope, RLS and erasure apply. Pass `<eventId> --json` at the terminal. Source/user fields are grouped under `untrusted_data`. |
-| `list_event_subscriptions` | `ocmgr events subscriptions list` | `GET /v1/events/subscriptions` | read. Read/write callers see only their own user + client or API-key subscriptions, with expiry (`refreshBefore`). Admins see all, including principal; optional `all` requires admin. No callback URLs, verification hashes or secrets. |
+| `list_event_subscriptions` | `ocmgr events subscriptions list` | `GET /v1/events/subscriptions` | read. Callers with read or write scope see only subscriptions for their user and client or their API key. `expiresAt` gives the expiry time. Admins see all subscriptions and their principals. The optional `all` argument requires admin scope. Datum omits callback URLs, verification hashes and secrets. |
 | `cancel_event_subscription` | `ocmgr events subscriptions cancel` | `DELETE /v1/events/subscriptions/{id}` | admin. Owner cancellation; unknown IDs are a no-op. |
-| `publish_events` | `ocmgr events publish` | `POST /v1/events/publish` | admin. Admin recovery of recorded events. `since` (inclusive ISO timestamp) explicitly includes `unpublished` history; `dry_run` counts without writing or sending. `limit` defaults to 100, max 500. Returns `matched`, `unpublished`, `touched`, `published`, `failed`, `alreadyPublished`, `pendingRemaining`, `configured`, `dryRun` and `errors`. Automatic publication starts when delivery first becomes available; a late profile never flushes old history. |
+| `publish_events` | `ocmgr events publish` | `POST /v1/events/publish` | admin. Admins can publish recorded events. Set `since` to an inclusive ISO timestamp to include `unpublished` history. Use `dry_run` to count events without writing or sending them. `limit` defaults to 100 and allows up to 500. Automatic publication starts when delivery first becomes available and skips earlier history. The response includes `matched`, `matchedTotal`, `unpublished`, `touched`, `dryRun`, `published`, `failed`, `alreadyPublished`, `pendingRemaining`, `ownedByJob`, `deferredByCap`, `capped`, `configured` and `errors`. It can also include `hint`. |
 | `start_event_delivery` | `ocmgr events delivery start` | `POST /v1/events/delivery/start` | admin. Admin. Probes delivery and registers the immutable workspace boundary using the same instance registration as the sweep. Returns `configured`, `ok`, `eventsDeliverySince`, and optional safe `detail`. Idempotent; never replays history or starts infrastructure. With no service, returns `configured: false`, `ok: false`; the web offers the setup docs. |
 | `get_destination_volume` | `ocmgr events destination volume` | `POST /v1/destinations/volume` | read |
 | `send_destination_test` | `ocmgr events destination test` | `POST /v1/destinations/{id}/test` | admin |
@@ -2838,28 +2890,28 @@ The catalogue has 252 MCP tools. Each one is also a CLI command and a REST route
 | `list_delivery_attempts` | `ocmgr events attempts` | `GET /v1/events/attempts` | read |
 | `get_delivery_attempt` | `ocmgr events attempt show` | `GET /v1/events/attempts/{id}` | read |
 | `retry_event_delivery` | `ocmgr events retry` | `POST /v1/events/{eventId}/retry` | admin |
-| `list_destinations` | `ocmgr events destinations` | `GET /v1/destinations` | read. Where this workspace's events are delivered, read from the delivery service: the webhooks, queues and buckets an owner configured, what each subscribes to, and whether the delivery service auto-disabled it. Never a signing secret. `configured: false` means the profile is not running — poll `GET /v1/events` instead. |
+| `list_destinations` | `ocmgr events destinations` | `GET /v1/destinations` | read. Datum lists Claude routines and destinations from the delivery service without exposing secrets. `configured: false` means the workspace has no delivery service configuration. Routines and `GET /v1/events` remain available. |
 | `create_destinations_portal` | `ocmgr events portal` | `POST /v1/destinations/portal` | admin. Admin, self-host-only operator escape hatch. Hosted instances refuse it; use native destination commands. Workspaces with agent destinations return CONFLICT naming their cancellation paths. Treat the short-lived URL as a credential. |
 | `list_discovered_targets` | `ocmgr connection discover` | `GET /v1/connections/{id}/discover` | read. Lists channels and eligible colleagues on a Slack or Microsoft Teams connection. Use a target with `selectable: true` from the same connection as your rule. Other sources can return filters such as GitHub repositories or Discourse categories. This call contacts the provider. |
 | `send_member_card` | `ocmgr members send-card` | `POST /v1/members/{id}/send-card` | admin. This person's card, into a channel or a colleague's DMs, on demand — the real routing card built from the graph, with a footer saying who sent it. No rule, and no `deliveries` row: the record is an audit event, because `deliveries` is unique on (rule, activity) and is what routing did. A person destination must be **team**, the same rule every DM goes through. Give exactly one of `channel_id`, `user_id`, `user_email` (`--channel`, `--user`, `--user-email`); email resolves team on this connection only, with identical refusals for unknown and non-team addresses. Optional `activity_id` (`--activity`) selects the contribution after following member merges; missing, unrelated or other-tenant activity is `USAGE`. Titles and metadata only, with the selected activity id on the audit row. `event_id` and `idempotency_key` still control retries independently of `activity_id`. One card per person per minute. **`admin`**. |
 | `send_organisation_card` | `ocmgr organisations send-card` | `POST /v1/organisations/{id}/send-card` | admin. One organisation's card, by id or key, into a channel or a colleague's DMs, on demand. Built from the graph with the workspace's own staff left out: the name and domain or GitHub org, the community headcount, the most recent activity's title in the last 90 days, the three most active people by name, the enrichment headcount only when enrichment set it, a link to the organisation page and a "sent by" footer. No addresses and no message text. An organisation only staff are in, or one an admin excluded, is `CONFLICT`; one that dissolved is `NOT_FOUND`. Same destinations and team gate as `send_member_card`. One card per organisation per minute, held by claim and release audit rows; a card that went is a `routing.card_sent` audit row naming the organisation. **`admin`**. |
-| `bulk_unmerge` | `ocmgr merge bulk-undo` | `POST /v1/merges:bulk-undo` | admin. Undoes every merge a filter selects — the same filters `list_links` takes — as **one** action with one id. `dry_run` returns the count and a page of what would change, and it is the count the real call removes, because both go through the same selection. Merges somebody pinned are left alone and counted unless `force`. A `reason` is required. **`admin`**: it changes how many people the community has, in one call. |
+| `bulk_unmerge` | `ocmgr merge bulk-undo` | `POST /v1/merges:bulk-undo` | admin. Datum undoes up to 5,000 eligible merges in one action and rejects larger selections. Use the `list_links` filters to select merges. `dry_run` uses the same selection and returns the count and a page of proposed changes. Datum counts and skips pinned merges unless you specify `force`. This operation requires `admin` scope and a `reason`. |
 | `undo_bulk_action` | `ocmgr audit undo` | `POST /v1/audit-groups/{id}/undo` | admin. Reverses a bulk action by the `groupId` it returned: revokes the “not the same person” assertions that action wrote — without which the database itself refuses the re-merge — and re-links every pair, skipping any merged again since and saying so. The reversal is one named action of its own, so it can be reversed in turn. **`admin`**. |
 | `classify_non_person_accounts` | `ocmgr members classify-non-persons` | `POST /v1/non-person-accounts/classify` | admin. Takes members whose every account Slack's own user list says is a bot out of community counts and analytics, without making them staff. `dry_run` counts first and writes nothing. Nothing is deleted here. A member with a bot account and any other is flagged in `mixedMemberIds` and not changed. Accounts somebody cleared stay cleared unless `include_cleared`. Applying it can queue a `dissolve` at an organisation sink for a company left with only staff and bots, which changes a record in a customer's CRM or warehouse: `organisationDissolves` counts them, on a dry run too. **`admin`**: it changes how many people the community has, in one call. |
 | `clear_non_person_account` | `ocmgr members clear-non-person` | `POST /v1/members/{id}/clear-non-person` | admin. Counts one member as community again, undoing the classification, with an audit row. A re-run leaves them alone. **`admin`**. |
-| `list_sinks` | `ocmgr sink list` | `GET /v1/sinks` | read. Where this community is being written *into*: a CRM record or a warehouse row per member, or per *derived organisation*. Each sink's `subject`, mapping, audience, topics, whether it has verified and its last failure. A sink with `enabled: false` and no `verifiedAt` is one nobody has finished setting up, not one that is broken. Archived sinks are not listed. `segment` (id or name) narrows to sinks using that audience, including nested filter references. |
+| `list_sinks` | `ocmgr sink list` | `GET /v1/sinks` | read. Datum lists CRM, warehouse and analytics sinks for members, organisations or activities. Each entry includes the `subject`, mapping, audience, topics, verification status and last failure. A sink with `enabled: false` and no `verifiedAt` can still need setup. Set `include_archived: true` to include archived sinks. Use `segment` (ID or name) to find sinks that reference that audience, including in nested filters. |
 | `get_sink` | `ocmgr sink show` | `GET /v1/sinks/{id}` | read. One sink, with how far its filtered keyset walk has got. `backfill.cursor` present and `completedAt` absent is a walk that stopped part-way; `backfill_sink` resumes from exactly there. |
-| `create_sink` | `ocmgr sink create` | `POST /v1/sinks` | admin. This operation requires `admin` scope. Choose a catalogue mapping for your destination. The mapping determines the `subject` (`member`, `organisation` or `activity`). Datum checks that the connection and topics match the mapping. Datum creates the sink with delivery off. Run `verify_sink` before you enable delivery. For a member sink, `filter` accepts a segment ID or a saved filter. An empty `filter` (`{}`) selects the whole community. Organisation sinks accept filters on `organisation.*` fields and reject segment IDs. |
+| `create_sink` | `ocmgr sink create` | `POST /v1/sinks` | admin. This operation requires `admin` scope. Choose a catalogue mapping for your destination. The mapping determines the `subject` (`member`, `organisation` or `activity`). Datum checks that the connection and topics match the mapping. Datum creates the sink with delivery off. Run `verify_sink` before you enable delivery. For a member sink, use `filter.segment_id` (alias `filter.segmentId`) or a saved filter tree in `filter.filter`. An empty filter (`{}`) can include staff and bots. Organisation sinks accept filters on `organisation.*` fields and reject segment IDs. |
 | `update_sink` | `ocmgr sink update` | `PATCH /v1/sinks/{id}` | admin. Rename, change the audience, narrow what travels, switch on or off. **`admin`**. Every list is replaced whole rather than merged. Enabling one that has never verified is refused: without the key property every delivery creates a record instead of updating one. |
 | `delete_sink` | `ocmgr sink delete` | `POST /v1/sinks/{id}/delete` | admin. Stops the sink and hides it. **`admin`**. Soft: the row keeps its id, because the record that copies of these people reached somebody else's system has to stay legible — and because an erasure arriving tomorrow for a member this sink wrote yesterday is still owed to the far side. Nothing is removed from the CRM. |
-| `verify_sink` | `ocmgr sink verify` | `POST /v1/sinks/{id}/verify` | admin. Asks the far side whether the key property exists — `ocmgr_member_id`, or `ocmgr_organisation_id` on an organisation sink — and creates it where the mapping and the account allow — **a schema change in somebody's CRM**, hence `admin`. A refusal is `ok: false` with a hint naming what a person has to click, not an error: "this account will not let the app create properties" is a fact about an account. A warehouse mapping has no property to check. |
+| `verify_sink` | `ocmgr sink verify` | `POST /v1/sinks/{id}/verify` | admin. Datum checks the CRM key property and creates it if the CRM and account permissions allow this. If the result includes `ok: false`, check the hint. For SQL warehouses, Datum checks mapped columns and status columns. These include `merged` for member mappings with `mark_merges` enabled. BigQuery can create missing tables. |
 | `backfill_sink` | `ocmgr sink backfill` | `POST /v1/sinks/{id}/backfill` | admin. This operation requires `admin` scope. Check the sink's `filter` before you start. Datum uses the same mapping as live deliveries. For members and organisations, Datum processes up to 500 records per page. By default, an unfinished backfill resumes from its saved cursor. Set `preview: true` to count users, events and groups without sending data or changing the cursor. A preview always returns `queued: false`. For a live run, `queued: false` means Datum did not queue a backfill job. The flag does not indicate cursor progress. |
-| `list_sink_deliveries` | `ocmgr sink deliveries` | `GET /v1/sink-deliveries` | read. One row per (sink, event) — that pair is unique, which is what makes a replayed event, a re-enqueued job and two workers racing converge on one upsert. Carries the subject it was about (`subjectKind` with `memberId` or `organisationId`, and the organisation's name where it still exists), the action that ran (`upsert`, `redact`, `merge`, `dissolve`), the record's id over there, the attempts and the vendor's own reason. Superseded terminal upserts may disappear after 90 days since their last update once their event is settled; the newest row per subject and far ID, cleanup actions, open deletion work and required erasure evidence remain. The first call when somebody says the CRM is stale: `status=skipped` is a mapping or an account that is wrong and will stay wrong. |
+| `list_sink_deliveries` | `ocmgr sink deliveries` | `GET /v1/sink-deliveries` | read. Datum keeps one row per sink and event, so retries and concurrent workers share the same delivery. The row includes `subjectKind` and the applicable `memberId`, `organisationId` or `activityId`. It includes the organisation name if the organisation still exists. It shows the action (`upsert`, `redact`, `merge` or `dissolve`), destination record ID, attempt count and vendor's reason. For `status=skipped`, check the mapping and destination account. Once the event settles, Datum can remove superseded terminal upserts 90 days after their last update. It keeps the newest row per subject and destination ID, cleanup actions, open deletion work and required erasure evidence. |
 | `retry_sink_delivery` | `ocmgr sink retry` | `POST /v1/sink-deliveries/{id}/retry` | admin. Puts one `failed` delivery back in the queue with its attempts reset, once its cause is fixed; the next sweep sends it through every check a fresh delivery passes. Nothing else re-queues a failed delivery, and a backfill skips erased members, so it is the only way back for an erasure that spent its attempts. Writes to the far side again: `admin`, and audited (`sink.delivery_requeued`). Also accepts a skipped Amplitude erasure whose recorded error is `Amplitude request refused (400)`. |
 | `close_sink_erasure` | `ocmgr sink close-erasure` | `POST /v1/sink-deliveries/{id}/close-erasure` | admin. **Admin.** Previews the selected `action`: `close` (default) sends no deletion and stops a held erasure; `confirm_vendor_deletion` releases an analytics erasure held for email/custom-field keys. Both require `confirm: true` and a non-personal `reason`, are audited and idempotent. Review the returned `hint` and `delivery.deletion.confirmation.userIds`: vendor deletion includes product data Datum never sent. CLI selects the same action with `--action`. |
 | `resolve_hubspot_conflict` | `ocmgr sink resolve-hubspot-conflict` | `POST /v1/sink-deliveries/{id}/resolve-hubspot-conflict` | admin. Admin preview and explicitly confirmed email clear for a proven retired HubSpot contact. Requires same-sink lineage/receipt and matching key/merge marker, preserves the original 409, and never searches or rekeys by email. Confirm with the preview provider version, then send the current member separately. |
 | `send_sink_test` | `ocmgr sink test` | `POST /v1/sinks/{id}/test` | admin. Upserts one named subject now and returns exactly what was sent — `member_id` on a sink about people, `organisation_id` (an id, or a key like `domain:acme.io`) on one about derived organisations. The sink's own subject decides which is read, so naming the wrong one is `NOT_FOUND` rather than a record over there about the wrong thing. **A real record in a real CRM**, so `admin`, and one test per sink per minute. It runs whether or not the sink is enabled — seeing what a sink would send is the reason to send one — but still needs a verified key property. The `properties` it returns have the personal-data gate applied, so an address absent there is one that will never be sent. |
-| `send_to_sink` | `ocmgr sink send` | `POST /v1/sinks/{id}/send` | admin. **Admin.** Queue 1–500 `organisation_ids` (ids or keys) or `member_ids`, exactly one matching the sink subject. Requires enabled and verified (`CONFLICT` otherwise). First inspect `dry_run`, confirm the target and count, then pass `confirm: true`. Returns `sink`, `queued`, `skipped` and `deliveryIds`. The normal sweep submits durable upserts to `sync.deliver`; the live filter, mapping and personal-data gate apply. Supports `event_id` and `idempotency_key`; no test cooldown. |
+| `send_to_sink` | `ocmgr sink send` | `POST /v1/sinks/{id}/send` | admin. Queue 1–500 records for a sink. Datum returns `CONFLICT` if the sink is disabled or unverified. Use `organisation_ids` (IDs or keys) for organisation sinks. Use `member_ids` for member and analytics sinks. Use backfill for warehouse activity rows. Preview the target and count with `dry_run`. Confirm the selection before sending. Pass `confirm: true` to queue the records. The response includes `sink`, `queued`, `skipped` and `deliveryIds`. The regular sweep queues durable upserts for `sync.deliver`. Datum applies the current filter, mapping and personal data settings at delivery. The request supports `event_id` and `idempotency_key`. The test cooldown does not apply. |
 | `tag_activity` | `ocmgr activity tag` | `POST /v1/activity/{event_id}/tags` | write. Label a thread root, using the shared tag vocabulary. No payload is read. |
 | `untag_activity` | `ocmgr activity untag` | `DELETE /v1/activity/{event_id}/tags/{tag}` | write. Reversibly remove a thread label. |
 | `alias_organisation` | `ocmgr organisations alias` | `POST /v1/organisations/aliases` | admin. Admin: link an alternate organisation key. |
