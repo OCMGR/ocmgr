@@ -12,12 +12,12 @@ import {
 } from '../../api/client.js';
 import { useEventSubscriptions } from '../../api/event-subscriptions.js';
 import {
+  useAllTags,
   useConnections,
   useDestinations,
   useDiscoveredTargets,
   useMember,
   useMembers,
-  useTags,
 } from '../../api/queries.js';
 import { verifyConnection } from '../../api/verification.js';
 import { docsUrl } from '../../lib/docs.js';
@@ -1602,9 +1602,16 @@ function RuleSheet({
       return undefined;
     return d.kind === 'user' ? d.userName : d.channelName;
   })();
+  const unverified =
+    !destinations.some((c) => c.id === chosen) ||
+    state.targets.isFetching ||
+    !state.targets.isSuccess ||
+    state.targets.data?.ok === false;
   const memberMissing = shownConditions.includes('member') && !draft.member;
   const unavailable =
-    memberMissing || (!draft.dmMe && !chosenOption && (!editing || destinationChanged));
+    memberMissing ||
+    (unverified && (!editing || destinationChanged)) ||
+    (!draft.dmMe && !chosenOption && (!editing || destinationChanged));
   const person = draft.destinationKind === 'user';
   const fallback = person ? 'Saved colleague' : 'Saved channel';
   const destName =
@@ -1749,7 +1756,7 @@ function RuleSheet({
   };
 
   const sendTest = () => {
-    if (pending || test.isPending || destinationChanged) return;
+    if (pending || test.isPending || destinationChanged || unverified) return;
     if (editing !== undefined) {
       onTest(editing);
       return;
@@ -2259,20 +2266,23 @@ function RuleSheet({
                   ? 'Connect Slack or Teams to post a test card.'
                   : incompatible
                     ? 'Remove the conditions marked in red before sending a test.'
-                    : unavailable
-                      ? memberMissing
-                        ? 'Choose a member for the condition.'
-                        : 'Choose a channel or colleague.'
-                      : destinationChanged
-                        ? 'Save destination changes before sending a test.'
-                        : blocked
-                          ? 'Grant posting permission before sending a test.'
-                          : 'Posts one preview card to this destination.'
+                    : unverified && !destinationChanged
+                      ? 'Verify the messaging connection before sending a test.'
+                      : unavailable
+                        ? memberMissing
+                          ? 'Choose a member for the condition.'
+                          : 'Choose a channel or colleague.'
+                        : destinationChanged
+                          ? 'Save destination changes before sending a test.'
+                          : blocked
+                            ? 'Grant posting permission before sending a test.'
+                            : 'Posts one preview card to this destination.'
               }
               docsHref={docsUrl('routing', 'configure')}
               disabledReason={
                 noDestination ||
                 unavailable ||
+                unverified ||
                 destinationChanged ||
                 blocked ||
                 triggerless ||
@@ -2287,6 +2297,7 @@ function RuleSheet({
                   incompatible ||
                   triggerless ||
                   unavailable ||
+                  unverified ||
                   destinationChanged ||
                   blocked
                 }
@@ -2422,8 +2433,8 @@ function TagConditionField({
   onChange: (v: string) => void;
 }) {
   const listId = useId();
-  const tags = useTags();
-  const options = tags.data?.tags ?? [];
+  const tags = useAllTags();
+  const options = tags.data ?? [];
   const name = labels?.[value] ?? options.find((t) => t.id === value)?.name;
   return (
     <>

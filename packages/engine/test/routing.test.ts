@@ -3044,13 +3044,19 @@ describe.skipIf(!hasDb)('routing', () => {
     });
 
     it('tests a rule that names a person by sending to that person', async () => {
-      const rule = await seedUserRule({ name: 'to ada' });
+      const rule = await seedUserRule({
+        name: 'to ada',
+        destinationUserName: 'Recipient name',
+        filter: { first_time_contributor: true },
+      });
       const slack = new RecordedSlack();
       const result = await sendRoutingTest(rule, {
         run: <T>(fn: Parameters<typeof dbx.db.tenant<T>>[1]) => dbx.db.tenant(ws, fn),
         posterFor: async () => ({ poster: slack }),
       });
       expect(result).toMatchObject({ ruleId: rule.id, sent: true, channelId: 'D0ADA' });
+      expect(slack.posts[0]?.text).toContain('First contribution');
+      expect(JSON.stringify(slack.posts[0]?.blocks)).not.toContain('Recipient name');
       expect(slack.posts[0]?.channelId).toBe('D0ADA');
     });
 

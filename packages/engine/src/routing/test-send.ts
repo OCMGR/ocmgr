@@ -145,12 +145,14 @@ export function testMessage(options: {
   title: string;
   eventType?: string;
   replyHours?: number;
+  firstTimeContributor?: boolean;
   place?: string;
   template?: string;
   publicUrl?: string;
 }): { text: string; blocks: readonly unknown[] } {
   return buildRoutingMessage({
     sample: true,
+    ...(options.firstTimeContributor ? { firstTimeContributor: true } : {}),
     ...(options.replyHours ? { replyHours: options.replyHours } : {}),
     member: {
       id: 'test',
@@ -171,6 +173,25 @@ export function testMessage(options: {
     },
     ...(options.publicUrl !== undefined ? { memberUrl: options.publicUrl } : {}),
     ...(options.template !== undefined ? { template: options.template } : {}),
+  });
+}
+
+/** Use the same sample for previews and sends. The destination is not the event's source. */
+export function ruleTestMessage(rule: RoutingRuleView, now: Date, publicUrl?: string) {
+  const replyHours = rule.filter.needs_reply?.after_hours;
+  return testMessage({
+    now,
+    source: rule.source ?? (rule.segment ? 'segment' : 'github'),
+    ...(rule.eventTypes[0] ? { eventType: rule.eventTypes[0] } : {}),
+    ...(replyHours ? { replyHours } : {}),
+    ...(rule.filter.first_time_contributor ? { firstTimeContributor: true } : {}),
+    title:
+      rule.segment?.name ??
+      (/^Notify \S+ about member [\da-f-]+$/i.test(rule.name)
+        ? 'Member notifications'
+        : `Test message from the routing rule "${rule.name}"`),
+    ...(rule.template ? { template: rule.template } : {}),
+    ...(publicUrl ? { publicUrl } : {}),
   });
 }
 
@@ -241,26 +262,7 @@ export async function sendRoutingTest(
     return { ruleId: rule.id, ...addressed, sent: false, reason: poster.skip };
   }
   const now = (options.now ?? (() => new Date()))();
-  const place =
-    destination.kind === 'channel' && destination.channelName !== undefined
-      ? `#${destination.channelName}`
-      : destination.kind === 'user' && destination.userName !== undefined
-        ? `@${destination.userName}`
-        : undefined;
-  const message = testMessage({
-    now,
-    source: rule.source ?? (rule.segment ? 'segment' : 'member'),
-    ...(rule.eventTypes[0] ? { eventType: rule.eventTypes[0] } : {}),
-    ...(rule.filter.needs_reply ? { replyHours: rule.filter.needs_reply.after_hours } : {}),
-    title:
-      rule.segment?.name ??
-      (/^Notify \S+ about member [\da-f-]+$/i.test(rule.name)
-        ? 'Member notifications'
-        : `Test message from the routing rule "${rule.name}"`),
-    ...(place !== undefined ? { place } : {}),
-    ...(rule.template !== undefined ? { template: rule.template } : {}),
-    ...(options.publicUrl !== undefined ? { publicUrl: options.publicUrl } : {}),
-  });
+  const message = ruleTestMessage(rule, now, options.publicUrl);
   try {
     // A legacy "channel" that is somebody's direct messages is refused exactly
     // as `deliver` skips it: a test is still a message in a person's DMs that

@@ -7,6 +7,7 @@ import type { TenantRunner } from '../src/routing/slack.js';
 import {
   claimRoutingTest,
   claimUserTest,
+  ruleTestMessage,
   sendRoutingTest,
   sendUserTest,
 } from '../src/routing/test-send.js';
@@ -27,6 +28,7 @@ vi.mock('../src/routing/test-send.js', () => ({
   claimUserTest: vi.fn(),
   sendRoutingTest: vi.fn(),
   sendUserTest: vi.fn(),
+  ruleTestMessage: vi.fn(() => ({ text: 'Rule sample', blocks: [] })),
   testMessage: vi.fn(() => ({ text: 'Preview', blocks: [] })),
 }));
 const tx = {} as TenantTx;
@@ -137,5 +139,20 @@ it('runs the shared preview through the team gate and a rolled-back claim withou
     { dryRun: true },
   );
   expect(sendUserTest).not.toHaveBeenCalled();
+  expect(sendRoutingTest).not.toHaveBeenCalled();
+
+  const sample = await runRoutingTest(previewRun, { rule: 'rule' }, { ...runtime, dryRun: true });
+  expect(sample.preview?.text).toBe('Rule sample');
+  expect(ruleTestMessage).toHaveBeenCalledWith(rule, expect.any(Date));
+  expect(rollbacks).toBe(2);
+  vi.mocked(getRoutingRule).mockResolvedValueOnce({
+    ...rule,
+    destination: { kind: 'user', connectionId: 'connection', userId: 'U2' },
+  });
+  vi.mocked(assertDmDestinationIsTeam).mockRejectedValueOnce(new Error('no longer staff'));
+  await expect(
+    runRoutingTest(previewRun, { rule: 'rule' }, { ...runtime, dryRun: true }),
+  ).rejects.toThrow('no longer staff');
+  expect(claimRoutingTest).toHaveBeenCalledTimes(1);
   expect(sendRoutingTest).not.toHaveBeenCalled();
 });

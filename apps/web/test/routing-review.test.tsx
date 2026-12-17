@@ -11,7 +11,7 @@ function rule(overrides: Record<string, unknown> = {}) {
     ...ROUTING_RULES[0],
     destination: {
       kind: 'channel',
-      connectionId: 'conn-2',
+      connectionId: 'c1',
       channelId: 'C0SUPPORT',
       channelName: 'support',
     },
@@ -83,7 +83,7 @@ it.each(['channel', 'teammate', 'connection'])(
     server.use(
       http.get('/v1/connections', () =>
         HttpResponse.json({
-          connections: ['conn-2', 'conn-other'].map((id) => ({
+          connections: ['c1', 'conn-other'].map((id) => ({
             id,
             name: id,
             kind: 'slack',
@@ -95,7 +95,7 @@ it.each(['channel', 'teammate', 'connection'])(
     );
     const { user } = await edit();
     let test = screen.getByRole('button', { name: 'Send a test' });
-    expect(test).toBeEnabled();
+    await waitFor(() => expect(test).toBeEnabled());
     if (change === 'connection') {
       await user.selectOptions(screen.getByLabelText('Slack connection'), 'conn-other');
       await pickSlackTarget(user, 'C0SUPPORT');
@@ -212,6 +212,14 @@ it('returns focus to Add condition on Escape and keeps the sheet open', async ()
   expect(dialog).toContainElement(document.activeElement as HTMLElement);
 });
 
+it('allows editing but blocks a test on a saved rule when discovery fails', async () => {
+  server.use(http.get('/v1/connections/:id/discover', () => HttpResponse.error()));
+  await edit();
+  expect(await screen.findByText(/Could not read the Slack channels/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Send a test' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+});
+
 it('blocks a sample if the workspace cannot be verified', async () => {
   server.use(http.get('/v1/connections/:id/discover', () => HttpResponse.error()));
   const { user } = mountAt('/settings?section=routing');
@@ -315,7 +323,7 @@ it('switches from Slack to Microsoft Teams and posts the discovered Teams channe
     http.get('/v1/connections', () =>
       HttpResponse.json({
         connections: [
-          { id: 'conn-2', name: 'Company', kind: 'slack', connector: 'slack' },
+          { id: 'c1', name: 'Company', kind: 'slack', connector: 'slack' },
           { id: 'ms-team', name: 'Engineering', kind: 'generic', connector: 'teams' },
         ],
       }),
