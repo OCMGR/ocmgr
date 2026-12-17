@@ -11935,6 +11935,7 @@ export interface operations {
             metrics: string[];
             limits: {
               rows: number;
+              result_bytes: number;
               timeout_ms: number;
               estimated_cost: number;
             };

@@ -40,12 +40,18 @@ describe.skipIf(databaseUrl() === null)('reports and analytics CLI', () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
       const connectionId = await seedConnection(tx);
-      for (const at of ['2026-08-01', '2026-09-01']) {
+      // Different populations at the two boundaries catch an accidental (> start, <= end).
+      for (const [externalId, at] of [
+        ['before', '2026-07-31T23:59:59.999Z'],
+        ['start-a', '2026-08-01T00:00:00Z'],
+        ['start-b', '2026-08-01T00:00:00Z'],
+        ['end', '2026-09-01T00:00:00Z'],
+      ] as const) {
         const { id } = await seedIdentity(tx, connectionId);
         await tx.insert(schema.activityEvents).values({
           connectionId,
           identityId: id,
-          externalId: at,
+          externalId,
           type: 'message',
           occurredAt: new Date(at),
         });
@@ -57,8 +63,8 @@ describe.skipIf(databaseUrl() === null)('reports and analytics CLI', () => {
         ws,
       ),
     );
-    expect(total).toMatchObject({ rows: [{ members: 2 }], truncated: false });
-    expect(august).toMatchObject({ rows: [{ source: 'github', members: 1 }], truncated: false });
+    expect(total).toMatchObject({ rows: [{ members: 4 }], truncated: false });
+    expect(august).toMatchObject({ rows: [{ source: 'github', members: 2 }], truncated: false });
   });
   it('creates six reports with three pins and previews missing defaults without writing', async () => {
     const ws = cli(['workspace', 'create', '--name', 'CLI defaults']);

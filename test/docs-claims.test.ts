@@ -722,7 +722,7 @@ describe('the CLI startup page', () => {
 // ---------------------------------------------------------------------------
 
 /**
- * `test/fixtures/site/analytics.md` tells a reader which SQL constructs the guard refuses,
+ * Both analytics guides tell readers which SQL constructs the guard refuses,
  * by name, and what to write instead. The list needs checking against the
  * guard's tests so it stays accurate as the vocabulary changes.
  *
@@ -788,11 +788,8 @@ describe('the analytics SQL vocabulary', () => {
   const PAGE = flat(read('test/fixtures/site/analytics.md'));
 
   /** The backticked names in the page's "It currently refuses …" sentence. */
-  function documented(): string[] {
-    const sentence = sentenceAfter(
-      read('test/fixtures/site/analytics.md'),
-      'It currently refuses ',
-    );
+  function documented(page: string): string[] {
+    const sentence = sentenceAfter(read(page), 'It currently refuses ');
     expect(sentence, 'the refused-construct sentence moved; fix this parser').toBeDefined();
     const names = [...(sentence as string).matchAll(/`([^`]+)`/g)].map((m) => m[1] as string);
     expect(
@@ -814,9 +811,12 @@ describe('the analytics SQL vocabulary', () => {
     return keys;
   }
 
-  it('names the same refused constructs as the test that proves them', () => {
-    expect(asserted().sort()).toEqual(documented().sort());
-  });
+  it.each(['test/fixtures/site/analytics.md', 'test/fixtures/site/analytics-sql.md'])(
+    '%s names the same refused constructs as the test that proves them',
+    (page) => {
+      expect(documented(page).sort()).toEqual(asserted().sort());
+    },
+  );
 
   it('does not claim a dollar sign in a string literal is refused', () => {
     // The binder preserves quoted strings exactly.

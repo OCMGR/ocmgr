@@ -38,6 +38,8 @@ ocmgr analytics query \
 
 Use `not is_team` to exclude your staff. Standard Datum metrics exclude them. Queries also exclude classified bots by default.
 
+To include classified bots, pass `--include-non-persons` in the CLI. In MCP or REST, set `include_non_persons` to `true`.
+
 Use `is_contribution` when counting active members. Contributions exclude channel joins and account events. The `daily_activity` and `member_months` aggregates include all activity, including joins.
 
 For daily contribution totals, sum `contributions` in `analytics.contribution_days`. Count distinct `member_id` values to count people across accounts.
@@ -48,22 +50,24 @@ Times use UTC. Include the start of a time window. Exclude its end.
 
 ## Limits and the read-only guard
 
-Datum validates every query before execution. The CLI, REST, MCP and saved reports share these rules.
+Datum validates each query before execution. These limits apply to custom SQL through the CLI, REST, MCP and saved reports.
 
 | Limit | Result |
 | --- | --- |
 | One `SELECT` over analytics views | Datum rejects other statements |
 | 10,000 rows | Datum truncates the result and reports truncation |
-| 4 MB of results | Datum stops at the last complete row that fits |
+| 4 MB of results | Datum returns complete rows that fit. If the first row alone exceeds the limit, the query fails. |
 | 5 seconds | Datum cancels the query |
 | Estimated planner cost above 100,000 | Datum rejects the query before execution |
 
-The validator supports a restricted SQL subset. It rejects side effects, multiple statements, system catalogues and functions outside its permitted list. It also rejects these forms:
+Named metrics and current, unedited default reports have a higher [planner cost limit](https://ocmgr.com/docs/reports/queries#the-view-contract-and-boundaries) of 10,000,000.
 
-- `EXCEPT`, `INTERSECT`, `EXISTS` and `= ANY(…)`.
-- JSON `->` and `->>` operators.
-- Unbounded builders: `concat`, `||`, `array_agg`, `string_agg` and array subqueries.
-- `ORDER BY`, `LIMIT` or `OFFSET` immediately after `UNION`.
+The validator rejects side effects, multiple statements, system catalogues and functions outside its permitted list.
+It currently refuses `EXCEPT`, `INTERSECT`, `EXISTS`, `= ANY(…)`, JSON operators `->` and `->>`, and `substring(value from 'pattern')`.
+Use `substring(value, start, length)` to extract text by position.
+
+The validator also rejects `concat`, `||`, `array_agg`, `string_agg` and array subqueries.
+It rejects `ORDER BY`, `LIMIT` or `OFFSET` immediately after `UNION`.
 
 Use a join to find members with matching activity. Count distinct members so repeated contributions count each person once.
 
@@ -73,6 +77,8 @@ from analytics.members m
 join analytics.activity a on a.member_id = m.member_id
 where not m.is_team and a.is_contribution
 ```
+
+You can also test membership with `member_id in (select member_id from analytics.activity where is_contribution)`.
 
 Use a left join to find members without contributions. Keep the contribution filter in the join condition.
 
@@ -114,6 +120,9 @@ ocmgr analytics query 'select source, count(distinct member_id)::int as members
 
 ```json
 { "name": "describe_analytics", "arguments": {} }
+```
+
+```json
 { "name": "run_query", "arguments": { "sql": "select count(*)::int as people from analytics.members where not is_team" } }
 ```
 

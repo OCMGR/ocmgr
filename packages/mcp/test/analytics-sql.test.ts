@@ -27,6 +27,10 @@ const guide = readFileSync(
 );
 const views = [...guide.matchAll(/^\| `([a-z_]+)` \|/gm)].map(([, name]) => `analytics.${name}`);
 
+const requests = [...guide.matchAll(/```json\n([\s\S]*?)\n```/g)].map(
+  ([, json]) => JSON.parse(json ?? '') as { name: string; arguments: Record<string, unknown> },
+);
+
 describe.skipIf(databaseUrl() === null)('Analytics with SQL guide over read-only MCP', () => {
   let t: TestDatabase;
   let server: ReturnType<typeof createMcpServer>;
@@ -70,6 +74,16 @@ describe.skipIf(databaseUrl() === null)('Analytics with SQL guide over read-only
       });
       // The same person contributes through a second account and registers for an event.
       const circle = await seedConnection(tx, 'circle');
+      // The event repeats the Circle source in the guide's UNION example.
+      await tx.insert(schema.communityEvents).values({
+        connectionId: circle,
+        externalId: 'meetup',
+        threadRef: 'meetup',
+        title: 'Meetup',
+        startsAt: new Date('2026-08-20T12:00:00Z'),
+        venue: 'online',
+        status: 'scheduled',
+      });
       const [account] = await tx
         .insert(schema.identities)
         .values({
@@ -87,7 +101,7 @@ describe.skipIf(databaseUrl() === null)('Analytics with SQL guide over read-only
         type: 'event_rsvp',
         threadRef: 'meetup',
         payload: { rsvpStatus: 'yes' },
-        occurredAt: new Date(),
+        occurredAt: new Date('2026-08-15T12:00:00Z'),
       });
       await refreshAnalytics(tx);
     });
@@ -103,7 +117,10 @@ describe.skipIf(databaseUrl() === null)('Analytics with SQL guide over read-only
   });
 
   it('lists exactly the documented views and can query every column with the described type', async () => {
-    const description = AnalyticsDescription.parse(await call('describe_analytics'));
+    expect(requests.map((request) => request.name)).toEqual(['describe_analytics', 'run_query']);
+    const description = AnalyticsDescription.parse(
+      await call('describe_analytics', requests[0]?.arguments),
+    );
     expect(description.views.map((v) => v.name).sort()).toEqual([...views].sort());
     for (const view of description.views) {
       const result = await query(`select * from ${view.name} limit 1`);
@@ -112,17 +129,43 @@ describe.skipIf(databaseUrl() === null)('Analytics with SQL guide over read-only
       );
       for (const c of view.columns) expect(c.definition, view.name).not.toBe(c.name);
     }
-    const usage = description.views.find((v) => v.name === 'analytics.usage_days');
-    expect(usage?.columns.find((c) => c.name === 'count')?.definition).toContain('usage metric');
+    const definition = (view: string, column: string) =>
+      description.views
+        .find((v) => v.name === `analytics.${view}`)
+        ?.columns.find((c) => c.name === column)?.definition;
+    expect(definition('usage_days', 'count')).toContain('usage metric');
+    expect(definition('daily_activity', 'count')).toContain('Activity events');
+    expect(definition('organisations', 'first_seen')).toContain('organisation');
+    expect(definition('organisations', 'last_seen')).toContain('organisation');
+    expect(definition('event_rsvps', 'thread_id')).toContain('analytics.events.thread_id');
+    expect(description.limits.result_bytes).toBe(4_000_000);
+  });
+
+  it('links the first observed event to its inferred thread using the opaque thread ID', async () => {
+    const result = await query(
+      'select t.posted_at, t.origin, t.answered, f.first_at from analytics.threads t join analytics.thread_firsts f on f.thread_id = t.thread_id',
+    );
+    expect(result.rows).toEqual([
+      {
+        posted_at: '2026-08-15T12:00:00.000Z',
+        first_at: '2026-08-15T12:00:00.000Z',
+        origin: null,
+        answered: null,
+      },
+    ]);
   });
 
   it('distinguishes presence, current RSVPs and all activity from contributions', async () => {
     expect((await query('select basis from analytics.presence')).rows).toEqual([
       { basis: 'daily_active' },
     ]);
-    expect((await query('select is_registered from analytics.event_rsvps')).rows).toEqual([
-      { is_registered: true },
-    ]);
+    expect(
+      (
+        await query(
+          'select r.is_registered from analytics.event_rsvps r join analytics.events e on e.thread_id = r.thread_id',
+        )
+      ).rows,
+    ).toEqual([{ is_registered: true }]);
     expect(
       (await query('select sum(count)::int as n from analytics.daily_activity where not is_team'))
         .rows,
@@ -137,10 +180,7 @@ describe.skipIf(databaseUrl() === null)('Analytics with SQL guide over read-only
   });
 
   it('runs the published member count, joins and ordered union', async () => {
-    const example = guide.match(/^\{ "name": "run_query".+$/m)?.[0];
-    if (!example) throw new Error('Missing run_query example in the SQL guide');
-    const request = JSON.parse(example);
-    expect(await call(request.name, request.arguments)).toMatchObject({
+    expect(await call('run_query', requests[1]?.arguments)).toMatchObject({
       rows: [{ people: 3 }],
       truncated: false,
     });

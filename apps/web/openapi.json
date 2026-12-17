@@ -19348,6 +19348,9 @@
                         "rows": {
                           "type": "number"
                         },
+                        "result_bytes": {
+                          "type": "number"
+                        },
                         "timeout_ms": {
                           "type": "number"
                         },
@@ -19357,6 +19360,7 @@
                       },
                       "required": [
                         "rows",
+                        "result_bytes",
                         "timeout_ms",
                         "estimated_cost"
                       ]

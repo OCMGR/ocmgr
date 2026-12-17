@@ -90,12 +90,14 @@ describe.skipIf(databaseUrl() === null)('report REST exports', () => {
       new URL('../../../test/fixtures/site/analytics-sql.md', import.meta.url),
       'utf8',
     );
+    expect(guide).toContain('curl "$OCMGR_URL/v1/analytics"');
+    expect(guide).toContain('curl -X POST "$OCMGR_URL/v1/analytics/query"');
     const body = guide.match(/-d '(\{"sql":.+\})'/)?.[1];
     if (!body) throw new Error('Missing REST query in the SQL guide');
     const token = h.readToken;
     expect(await h.json('/v1/analytics', { token })).toMatchObject({
       views: expect.arrayContaining([expect.objectContaining({ name: 'analytics.members' })]),
-      limits: { rows: 10000, timeout_ms: 5000, estimated_cost: 100000 },
+      limits: { rows: 10000, result_bytes: 4_000_000, timeout_ms: 5000, estimated_cost: 100000 },
     });
     expect(await h.json('/v1/analytics/query', { method: 'POST', token, body })).toMatchObject({
       sql: JSON.parse(body).sql,
