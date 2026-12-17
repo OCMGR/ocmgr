@@ -201,6 +201,18 @@ try {
       );
     }
     await memberships.getByRole('combobox').blur();
+    await page.getByRole('button', { name: /^Explain( or split)?$/ }).click();
+    const explanation = page.getByRole('dialog', { name: 'Explain identity' });
+    const accountLabel = explanation.getByText(longId, { exact: true });
+    await accountLabel.waitFor();
+    assert(
+      await accountLabel.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+      ),
+      `Account ID clipped in Explain at ${width}px`,
+    );
+    await page.keyboard.press('Escape');
+    await explanation.waitFor({ state: 'detached' });
     for (const { farId } of records) {
       const fits = await destinations
         .getByText(farId, { exact: true })

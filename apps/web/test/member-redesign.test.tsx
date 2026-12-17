@@ -273,9 +273,9 @@ it('shows one anchor when a link stores its endpoints in reverse order', async (
   );
   mountAt('/members/mem-1');
   const evidence = await screen.findByText('probabilistic 0.87');
-  expect(evidence.closest('div')?.parentElement).toHaveTextContent(
-    'GitHubpriyar · probabilistic 0.87',
-  );
+  const row = evidence.closest('div')?.parentElement as HTMLElement;
+  expect(within(row).getByText('GitHub')).toBeVisible();
+  expect(row).toHaveTextContent('priyar · probabilistic 0.87');
   expect(screen.getAllByText(/anchor account/)).toHaveLength(1);
 });
 
@@ -354,4 +354,25 @@ it('confirms Notify me before creating a team DM rule and disables it for non-ow
   expect(button).toBeDisabled();
   keyboardFocus(button.closest('[tabindex]') as HTMLElement);
   expect(await screen.findByText('Ask an owner to turn this on.')).toBeVisible();
+});
+
+it('lets a viewer inspect links without offering split or undo', async () => {
+  setAuth({ role: 'viewer' });
+  const { user } = mountAt('/members/mem-1');
+  await screen.findByText('probabilistic 0.71');
+  const segments = within(screen.getByTestId('member-segments'));
+  expect(await segments.findByText('Contacted')).toBeVisible();
+  expect(segments.queryByRole('button')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Split an account/ })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Explain' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Explain identity' });
+  expect(within(dialog).getByText('Linked accounts')).toBeVisible();
+  expect(within(dialog).queryByRole('button', { name: /^(Split |Undo )/ })).toBeNull();
+});
+
+it('does not describe disconnected accounts as additional anchors', async () => {
+  server.use(http.get('/v1/members/:id/explain', () => HttpResponse.json({ links: [] })));
+  mountAt('/members/mem-1');
+  expect(await screen.findByText('anchor account')).toBeVisible();
+  expect(screen.getByText('priyar')).toBeVisible();
 });

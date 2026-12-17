@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import type { LinkExplanation } from '../../api/client.js';
+import { useCanWrite } from '../../api/permissions.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { linkProvenance, percent } from '../../lib/language.js';
@@ -19,10 +20,11 @@ export function LinkRow({
   last: boolean;
   onUndo?: () => void;
 }) {
+  const canWrite = useCanWrite();
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
   return (
     <div className={cx('flex items-start gap-3 px-4 py-3', !last && 'border-b border-rule')}>
-      <span className="flex min-w-0 grow flex-col gap-1">
+      <span className="flex min-w-0 grow flex-col gap-1 [overflow-wrap:anywhere]">
         <span className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-cell text-ink">{link.aLabel}</span>
           <span className="text-muted">+</span>
@@ -40,7 +42,7 @@ export function LinkRow({
         )}
         {link.reason !== undefined && <span className="text-fine text-ink">“{link.reason}”</span>}
       </span>
-      {onUndo !== undefined && (
+      {canWrite && onUndo !== undefined && (
         <Tooltip
           content={
             link.pinned && !owner

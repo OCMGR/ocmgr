@@ -1029,6 +1029,13 @@ describe('the member page', () => {
     expect(within(chips).getAllByRole('button', { name: /^Remove from segment/ })).toHaveLength(1);
   });
 
+  it('opens tag creation from the member panel', async () => {
+    const { user } = mountAt('/members/mem-1');
+    const panel = await screen.findByTestId('member-segments');
+    await user.click(within(panel).getByRole('button', { name: '+ Tag' }));
+    expect(await screen.findByRole('dialog', { name: 'Add a tag' })).toBeVisible();
+  });
+
   it('takes somebody off a segment’s explicit list without touching the filter', async () => {
     const { user } = mountAt('/members/mem-1');
     await screen.findByText('Meetup speakers');

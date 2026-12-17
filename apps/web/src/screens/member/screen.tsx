@@ -434,7 +434,7 @@ function MemberScreen() {
                           search: (old) => ({ ...old, tab: 'accounts' }),
                         })
                       }
-                      onSplit={() => setSplitting(true)}
+                      onSplit={canWrite ? () => setSplitting(true) : undefined}
                     />
                     {pending[0] && (
                       <Link
@@ -516,7 +516,7 @@ function MemberScreen() {
           )}
         </Overlay>
       )}
-      {data && splitting && (
+      {canWrite && data && splitting && (
         <SplitAccount
           member={data}
           busy={split.isPending}
@@ -594,7 +594,7 @@ function MemberScreen() {
         />
       )}
 
-      {confirm !== null && (
+      {canWrite && confirm !== null && (
         <ConfirmDialog
           confirmation={confirm}
           busy={unmerge.isPending || split.isPending}

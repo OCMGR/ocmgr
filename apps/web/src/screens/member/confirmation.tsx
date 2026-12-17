@@ -43,7 +43,7 @@ export function ConfirmDialog({
       width="max-w-[560px]"
     >
       {children}
-      <p className="font-mono text-base text-ink">{confirmation.label}</p>
+      <p className="font-mono text-base text-ink [overflow-wrap:anywhere]">{confirmation.label}</p>
       <label className="flex flex-col gap-1.5">
         <span className="text-base text-muted">Reason, stored on the audit row</span>
         <input

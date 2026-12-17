@@ -28,7 +28,9 @@ export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag:
    */
   const statusMenu = (segment: { id: string; name: string; status?: string }) => {
     const vocabulary = segment.id === '' ? [] : vocabularyOf(segment.id);
-    if (!canWrite || vocabulary.length === 0) return null;
+    if (vocabulary.length === 0) return null;
+    if (!canWrite)
+      return segment.status ? <StatusChip status={segment.status} vocabulary={vocabulary} /> : null;
     return (
       <Menu
         label={

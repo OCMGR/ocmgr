@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import type { LinkExplanation, MemberReviewItem, Member as MemberView } from '../../api/client.js';
+import { useCanWrite } from '../../api/permissions.js';
+import { useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { dayMonthYear, externalIdFromLabel, percent, sourceName } from '../../lib/language.js';
 import { ago } from '../../lib/since.js';
@@ -31,7 +33,9 @@ export function LinkedAccounts({
   pending: MemberReviewItem[];
   onSplit: (identityId: string, label: string) => void;
 }) {
-  const identities = member?.identities ?? [];
+  const canWrite = useCanWrite();
+  const session = useSession();
+  const identities = member?.identities.filter((identity) => !identity.carrier) ?? [];
   const only = identities.length < 2;
   return (
     <section className="flex flex-col rounded-panel border border-rule">
@@ -39,8 +43,7 @@ export function LinkedAccounts({
         <h2 className="text-base font-semibold text-ink">Linked accounts</h2>
       </header>
       {identities.map((identity) => {
-        // The link that attached this account, if any: it is what "Linked by
-        // you · 2 Sep" is, and the absence of one is "the first account".
+        // A missing link can also mean the explanation is still loading.
         const attaching = links.find(
           (l) => l.a === identity.identityId || l.b === identity.identityId,
         );
@@ -51,7 +54,7 @@ export function LinkedAccounts({
           >
             <Avatar name={identity.externalId ?? identity.identityId} size={28} />
             <div className="flex min-w-0 grow flex-col gap-[2px]">
-              <span className="truncate text-row font-semibold text-ink">
+              <span className="text-row font-semibold text-ink [overflow-wrap:anywhere]">
                 {identity.externalId ?? identity.identityId}
               </span>
               <span className="truncate text-fine text-muted">
@@ -67,6 +70,15 @@ export function LinkedAccounts({
                   .filter((p) => p !== undefined)
                   .join(' · ')}
               </span>
+              {attaching && (
+                <span className="text-fine text-muted [overflow-wrap:anywhere]">
+                  {attaching.createdBy.type === 'operator'
+                    ? `Linked by ${attaching.createdBy.id ?? 'Operator'} (terminal) · ${dayMonthYear(attaching.createdAt)}`
+                    : attaching.createdBy.type === 'user'
+                      ? `Linked by ${attaching.createdBy.id === session.data?.user?.id ? 'you' : 'a teammate'} · ${dayMonthYear(attaching.createdAt)}`
+                      : `Merged automatically · ${dayMonthYear(attaching.createdAt)}`}
+                </span>
+              )}
               {identity.gamification && (
                 <span className="text-fine text-muted">
                   {identity.gamification.stats
@@ -112,33 +124,26 @@ export function LinkedAccounts({
                 </details>
               )}
             </div>
-            <span className="shrink-0 text-fine text-muted">
-              {attaching === undefined
-                ? 'First account on this member'
-                : attaching.createdBy.type === 'operator'
-                  ? `Linked by ${attaching.createdBy.id ?? 'Operator'} (terminal) · ${dayMonthYear(attaching.createdAt)}`
-                  : attaching.createdBy.type === 'user'
-                    ? `Linked by you · ${dayMonthYear(attaching.createdAt)}`
-                    : `Merged automatically · ${dayMonthYear(attaching.createdAt)}`}
-            </span>
-            <Control
-              variant="ghost"
-              disabled={only}
-              /*
-               * The visible label is one word; the accessible name identifies
-               * the account so a screen reader can distinguish the Split
-               * buttons.
-               */
-              aria-label={`Split ${identity.label ?? identity.identityId} out of this member`}
-              title={
-                only
-                  ? 'This member has one account, so there is nothing to split it from.'
-                  : 'Remove every merge touching this account'
-              }
-              onClick={() => onSplit(identity.identityId, identity.label ?? identity.identityId)}
-            >
-              Split
-            </Control>
+            {canWrite && (
+              <Control
+                variant="ghost"
+                disabled={only}
+                /*
+                 * The visible label is one word; the accessible name identifies
+                 * the account so a screen reader can distinguish the Split
+                 * buttons.
+                 */
+                aria-label={`Split ${identity.label ?? identity.identityId} out of this member`}
+                title={
+                  only
+                    ? 'This member has one account, so there is nothing to split it from.'
+                    : 'Remove every merge touching this account'
+                }
+                onClick={() => onSplit(identity.identityId, identity.label ?? identity.identityId)}
+              >
+                Split
+              </Control>
+            )}
           </div>
         );
       })}

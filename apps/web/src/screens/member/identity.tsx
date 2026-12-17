@@ -86,7 +86,7 @@ export function Identity({
   error: Error | null;
   onRetry: () => void;
   onExplain: () => void;
-  onSplit: () => void;
+  onSplit: (() => void) | undefined;
 }) {
   /*
    * Accounts only. A profile correction or a manual activity is held on a
@@ -96,6 +96,7 @@ export function Identity({
    */
   const phone = usePhone();
   const accounts = member.identities.filter((identity) => identity.carrier !== true);
+  const canSplit = onSplit !== undefined && accounts.length > 1;
   const carried = new Set(
     member.identities.filter((identity) => identity.carrier === true).map((i) => i.identityId),
   );
@@ -110,7 +111,7 @@ export function Identity({
   const queue = anchor ? [anchor] : [];
   if (anchor) visited.add(anchor);
   for (const identityId of queue) {
-    for (const link of links) {
+    for (const link of accountLinks) {
       const other = link.a === identityId ? link.b : link.b === identityId ? link.a : null;
       if (!other || visited.has(other)) continue;
       visited.add(other);
@@ -127,7 +128,7 @@ export function Identity({
             docsHref={docsUrl('members/matching')}
           >
             <button type="button" className={panelAction} onClick={onExplain}>
-              {phone ? 'Explain or split' : 'Explain'}
+              {phone && canSplit ? 'Explain or split' : 'Explain'}
             </button>
           </Tooltip>
         </PanelHeader>
@@ -143,7 +144,8 @@ export function Identity({
       ) : (
         accounts.slice(0, 5).map((identity) => {
           const attached = attachedLinks.get(identity.identityId);
-          const description = method(attached, member);
+          const description =
+            attached || identity.identityId === anchor ? method(attached, member) : null;
           return (
             <PanelRow
               key={identity.identityId}
@@ -155,7 +157,7 @@ export function Identity({
               title={<span title={accountSourceTitle(identity)}>{accountSource(identity)}</span>}
             >
               {identity.externalId}
-              {!error && accounts.length > 1 && (
+              {!error && accounts.length > 1 && description && (
                 <>
                   {' · '}
                   <Tooltip content={description.tip} docsHref={docsUrl('members/matching')}>
@@ -168,7 +170,7 @@ export function Identity({
         })
       )}
       {error && <Retry onRetry={onRetry}>Couldn't load links.</Retry>}
-      {accounts.length > 1 && (
+      {(canSplit || accounts.length > 5) && (
         <div className={panelFooter}>
           {accounts.length > 5 && (
             <button type="button" className={panelAction} onClick={onExplain}>
@@ -176,14 +178,16 @@ export function Identity({
             </button>
           )}
 
-          <Tooltip
-            content="Separates one account and records it is a different person. Needs a reason."
-            docsHref={docsUrl('members/matching')}
-          >
-            <button type="button" className={panelAction} onClick={onSplit}>
-              Split an account…
-            </button>
-          </Tooltip>
+          {canSplit && (
+            <Tooltip
+              content="Separates one account and records it is a different person. Needs a reason."
+              docsHref={docsUrl('members/matching')}
+            >
+              <button type="button" className={panelAction} onClick={onSplit}>
+                Split an account…
+              </button>
+            </Tooltip>
+          )}
         </div>
       )}
     </section>
@@ -222,7 +226,10 @@ export function SplitAccount({
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-base text-muted">Account</legend>
         {accounts.map((identity) => (
-          <label key={identity.identityId} className="flex items-center gap-2 text-base">
+          <label
+            key={identity.identityId}
+            className="flex min-w-0 items-center gap-2 text-base [overflow-wrap:anywhere]"
+          >
             <input
               type="radio"
               name="split-account"
