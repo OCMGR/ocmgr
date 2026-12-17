@@ -1,13 +1,17 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { schema } from '@ocmgr/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  seedConnection,
+  seedIdentity,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
 
-describe.skipIf(databaseUrl() === null)('default reports CLI', () => {
+describe.skipIf(databaseUrl() === null)('reports and analytics CLI', () => {
   let t: TestDatabase;
   const cli = (args: string[], workspace?: string) => {
     const r = spawnSync(process.execPath, ['packages/cli/dist/bin.js', ...args, '--json'], {
@@ -22,6 +26,40 @@ describe.skipIf(databaseUrl() === null)('default reports CLI', () => {
     t = await freshDatabase();
   });
   afterAll(async () => t?.close());
+  it('runs both SQL guide queries and binds the inclusive start and exclusive end', async () => {
+    const guide = readFileSync(
+      new URL('../../../test/fixtures/site/analytics-sql.md', import.meta.url),
+      'utf8',
+    );
+    const examples = [
+      ...guide
+        .replaceAll('\\\n', '')
+        .matchAll(/ocmgr analytics query\s+'([^']+)'\s+(?:--param ([^\n]+) )?--json/g),
+    ];
+    expect(examples).toHaveLength(2);
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      for (const at of ['2026-08-01', '2026-09-01']) {
+        const { id } = await seedIdentity(tx, connectionId);
+        await tx.insert(schema.activityEvents).values({
+          connectionId,
+          identityId: id,
+          externalId: at,
+          type: 'message',
+          occurredAt: new Date(at),
+        });
+      }
+    });
+    const [total, august] = examples.map(([, sql, params]) =>
+      cli(
+        ['analytics', 'query', sql ?? '', ...(params ? ['--param', ...params.split(' ')] : [])],
+        ws,
+      ),
+    );
+    expect(total).toMatchObject({ rows: [{ members: 2 }], truncated: false });
+    expect(august).toMatchObject({ rows: [{ source: 'github', members: 1 }], truncated: false });
+  });
   it('creates six reports with three pins and previews missing defaults without writing', async () => {
     const ws = cli(['workspace', 'create', '--name', 'CLI defaults']);
     const reports = cli(['reports', 'list'], ws.id).reports;

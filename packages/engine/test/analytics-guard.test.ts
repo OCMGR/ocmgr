@@ -62,6 +62,8 @@ it.each(denied)('refuses %s', (source) => expect(() => validateQuery(source)).to
 const DOC_REFUSED: Record<string, string> = {
   EXCEPT: 'select 1 as a from analytics.members except select 2 as a from analytics.members',
   INTERSECT: 'select 1 as a from analytics.members intersect select 2 as a from analytics.members',
+  EXISTS:
+    'select 1 from analytics.members m where exists (select 1 from analytics.activity a where a.member_id = m.member_id)',
   '= ANY(…)': "select member_id from analytics.members where member_id = any(array['x'])",
   '->': "select sources->'0' as a from analytics.members",
   '->>': "select sources->>'0' as a from analytics.members",

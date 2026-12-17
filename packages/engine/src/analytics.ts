@@ -245,6 +245,16 @@ export const METRIC_NAMES = [
   'organisation coverage',
   'source mix',
 ];
+// Usage and activity share column names, but count different things.
+const usageDefinitions: Record<string, string> = {
+  day: 'UTC day of the usage metric.',
+  metric: 'Incoming or outgoing events, with separate metrics for backfills.',
+  count: 'Number of events for this usage metric on this UTC day.',
+  billed_at: 'When billing submission completed. Null until recorded.',
+  submitted_count:
+    'Quantity reserved for billing submission and retries. Null before submission starts.',
+  rolled_up_at: 'When Datum last calculated this daily usage count.',
+};
 const definitions: Record<string, string> = {
   member_id: 'Canonical active person; erased members are excluded.',
   first_seen: 'Earliest identity first-seen time, falling back to member creation.',
@@ -319,7 +329,7 @@ export async function describeAnalytics(
     /*
      * The shapes first, one statement each and one at a time — a transaction
      * client serves one query at a time and a `Promise.all` here would interleave
-     * them — and then *one* catalogue read for every type all nine mention.
+     * them — and then *one* catalogue read for every type the views share.
      */
     const shapes: { name: string; fields: ResultField[] }[] = [];
     for (const name of ANALYTICS_VIEWS) {
@@ -330,13 +340,16 @@ export async function describeAnalytics(
       tx,
       shapes.flatMap((shape) => shape.fields),
     );
-    return shapes.map((shape) => ({
-      name: `analytics.${shape.name}`,
-      columns: namedColumns(shape.fields, names).map((f) => ({
-        ...f,
-        definition: definitions[f.name] ?? f.name,
-      })),
-    }));
+    return shapes.map((shape) => {
+      const overrides = shape.name === 'usage_days' ? usageDefinitions : undefined;
+      return {
+        name: `analytics.${shape.name}`,
+        columns: namedColumns(shape.fields, names).map((f) => ({
+          ...f,
+          definition: overrides?.[f.name] ?? definitions[f.name] ?? f.name,
+        })),
+      };
+    });
   });
   return {
     views,

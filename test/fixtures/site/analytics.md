@@ -86,9 +86,9 @@ and team classification over historical membership intervals.
 ## Supported SQL vocabulary
 
 The guard accepts a subset of SELECT SQL. It currently refuses `EXCEPT`,
-`INTERSECT`, `= ANY(…)`, jsonb `->` / `->>` operators, and the
-`substring(value from 'pattern')` form. Use joins or EXISTS for membership,
-and `substring(value, start, length)` for positional extraction.
+`INTERSECT`, `EXISTS`, `= ANY(…)`, jsonb `->` / `->>` operators, and the
+`substring(value from 'pattern')` form. Use [joins for membership tests](https://ocmgr.com/docs/reports/sql#limits-and-the-read-only-guard).
+Use `substring(value, start, length)` for positional extraction.
 Unbounded value builders (`concat`, `||`, `array_agg`, `string_agg`, and
 array subqueries) are refused before execution: they can exhaust PostgreSQL
 memory before a result-size check. `ARRAY` accepts scalar literals only.
