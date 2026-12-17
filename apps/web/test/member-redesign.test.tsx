@@ -468,6 +468,14 @@ it('keeps multiple links separate and distinguishes API and import decisions fro
   expect(await within(identity).findByText('API')).toBeVisible();
   expect(within(identity).getByText('import')).toBeVisible();
   expect(within(identity).queryByText(/by hand/)).toBeNull();
+  // merge_members pins its link; the API label must still say so.
+  await user.hover(within(identity).getByText('API'));
+  expect(
+    await screen.findByText(
+      'An API key or MCP server linked these accounts. This link is pinned. The matcher cannot undo it.',
+    ),
+  ).toBeVisible();
+  await user.unhover(within(identity).getByText('API'));
   await user.click(within(identity).getByRole('button', { name: 'Explain' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Explain identity' }));
   expect(dialog.getByText('2 links')).toBeVisible();

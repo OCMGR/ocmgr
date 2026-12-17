@@ -21,14 +21,19 @@ import {
 function method(link: LinkExplanation | undefined, member: Member) {
   if (!link) return { label: 'anchor account', tip: 'The account the others were linked to.' };
   const origin = linkOrigin(link);
-  if (origin === 'API') return { label: 'API', tip: 'An API key linked these accounts.' };
-  if (origin === 'import') return { label: 'import', tip: 'An import linked these accounts.' };
+  // A merge through the API is pinned; undoing it needs the admin scope.
+  const pinned = link.pinned ? ' This link is pinned. The matcher cannot undo it.' : '';
+  if (origin === 'API')
+    return {
+      label: 'API',
+      tip: `An API key or MCP server linked these accounts.${pinned}`,
+    };
+  if (origin === 'import')
+    return { label: 'import', tip: `An import linked these accounts.${pinned}` };
   if (origin === 'manual')
     return {
       label: 'manual',
-      tip: link.pinned
-        ? 'This link is pinned. The matcher cannot undo it.'
-        : 'Select Explain to see the link details.',
+      tip: pinned.trim() || 'Select Explain to see the link details.',
     };
   if (link.method === 'probabilistic')
     return {
