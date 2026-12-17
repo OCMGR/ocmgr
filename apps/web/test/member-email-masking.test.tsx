@@ -31,6 +31,18 @@ it('keeps masked data visible when a read-only reveal is refused', async () => {
   expect(screen.queryByText('priya.raghunathan@lattice.com')).toBeNull();
 });
 
+it('keeps the profile reveal control focused through both address reads', async () => {
+  const { user } = mountAt('/members/mem-1');
+  const button = await screen.findByRole('button', { name: 'Show addresses' });
+  button.focus();
+  await user.keyboard('{Enter}');
+  await screen.findByText('priya.raghunathan@lattice.com');
+  expect(screen.getByRole('button', { name: 'Hide addresses' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  await screen.findByText('p***@lattice.com');
+  expect(screen.getByRole('button', { name: 'Show addresses' })).toHaveFocus();
+});
+
 it('drops revealed addresses when navigating away and back, including the shared query cache', async () => {
   const { user, router, queryClient } = mountAt('/members/mem-1');
   await user.click(await screen.findByRole('button', { name: 'Show addresses' }));

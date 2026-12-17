@@ -208,7 +208,7 @@ export function Profile({
       )}
       {rows.map((row) => (
         <ProfileRow
-          key={`${row.field}:${addressesVisible}`}
+          key={row.field}
           label={label(row.field, row.value)}
           wide={isWide(row.field)}
           action={
@@ -216,7 +216,9 @@ export function Profile({
             member &&
             canCorrect(row) && (
               <WriteAccess>
+                {/* Reset sensitive drafts on Hide without replacing the focused reveal button. */}
                 <CorrectValue
+                  key={String(addressesVisible)}
                   memberId={member.memberId}
                   field={row.field}
                   value={row.value}
