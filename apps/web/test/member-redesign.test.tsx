@@ -177,7 +177,9 @@ it('renders empty sections without an email reveal or an organization explanatio
   expect(screen.queryByRole('group', { name: 'History sources' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Show addresses' })).toBeNull();
   expect(screen.queryByRole('heading', { name: 'Organization' })).toBeNull();
-  expect(screen.getByText('None')).toBeVisible();
+  expect(
+    within(screen.getByTestId('member-segments')).getByText('No segments or tags yet.'),
+  ).toBeVisible();
 });
 
 it('keeps the rail usable after history or links fail and retries each region', async () => {
@@ -270,7 +272,10 @@ it('shows one anchor when a link stores its endpoints in reverse order', async (
     ),
   );
   mountAt('/members/mem-1');
-  expect(await screen.findByText(/GitHub · probabilistic 0.87/)).toBeVisible();
+  const evidence = await screen.findByText('probabilistic 0.87');
+  expect(evidence.closest('div')?.parentElement).toHaveTextContent(
+    'GitHubpriyar · probabilistic 0.87',
+  );
   expect(screen.getAllByText(/anchor account/)).toHaveLength(1);
 });
 

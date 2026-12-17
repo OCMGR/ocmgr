@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { expect, it } from 'vitest';
 import { mountAt } from './render.js';
-import { server } from './server.js';
+import { recorded, server, setAuth } from './server.js';
 
 it('shows notes as text and retries a failed save with the same request ID', async () => {
   const bodies: { requestId: string; body: string }[] = [];
@@ -170,4 +170,51 @@ it('does not accept and then discard a mention while adding a note', async () =>
   expect(screen.getByLabelText('Add a note')).toHaveValue('');
   await user.selectOptions(screen.getByLabelText('Mention a teammate'), 'user-2');
   expect(screen.getByLabelText('Add a note')).toHaveValue('@Grace Hopper ');
+});
+
+const noteBy = (id: string, type = 'user') => ({
+  id: `${type}-${id}`,
+  targetType: 'member',
+  targetId: 'mem-1',
+  body: `Note from ${type} ${id}`,
+  createdAt: '2026-09-11T09:00:00.000Z',
+  createdBy: { type, id },
+});
+
+it('uses private photos for known authors, falling back to initials on failure', async () => {
+  setAuth({ role: 'member', image: '/auth/avatar/user-1?v=abc' });
+  server.use(
+    http.get('/v1/notes', () =>
+      HttpResponse.json({
+        notes: [noteBy('user-1'), noteBy('user-2'), noteBy('former'), noteBy('user-2', 'api')],
+      }),
+    ),
+  );
+  mountAt('/members/mem-1');
+  const grace = await screen.findByText('Grace Hopper');
+  const photo = grace.closest('article')?.querySelector('img');
+  expect(photo).toHaveAttribute('src', '/auth/avatar/user-2');
+  expect(
+    screen.getByText('Note from user user-1').closest('article')?.querySelector('img'),
+  ).toHaveAttribute('src', '/auth/avatar/user-1?v=abc');
+  for (const label of ['Team member', 'Integration']) {
+    const author = screen.getAllByTestId('note-author').find((a) => a.textContent === label);
+    expect(author).toBeVisible();
+    expect(author?.closest('article')?.querySelector('img')).toBeNull();
+  }
+  fireEvent.error(photo as HTMLImageElement);
+  expect(grace.closest('article')?.querySelector('img')).toBeNull();
+  expect(within(grace.closest('article') as HTMLElement).getByText('G')).toBeVisible();
+});
+
+it('does not request a teammate roster or photo for a viewer', async () => {
+  setAuth({ role: 'viewer' });
+  server.use(http.get('/v1/notes', () => HttpResponse.json({ notes: [noteBy('user-2')] })));
+  mountAt('/members/mem-1');
+  const author = await screen.findByTestId('note-author');
+  expect(author).toHaveTextContent('Team member');
+  expect(author.closest('article')?.querySelector('img')).toBeNull();
+  expect(recorded.filter((r) => r.path === '/auth/organization/list-members')).toHaveLength(0);
+  expect(screen.queryByRole('button', { name: '+ Segment' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '+ Tag' })).toBeNull();
 });

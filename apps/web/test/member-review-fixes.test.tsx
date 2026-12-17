@@ -207,7 +207,7 @@ it.each([
     ),
   );
   mountAt('/members/mem-1');
-  const text = await screen.findByText(new RegExp(` · ${label}$`));
+  const text = await screen.findByText(label);
   keyboardFocus(text.closest('[tabindex]') as HTMLElement);
   expect(await screen.findByText(tip)).toBeVisible();
   expect(screen.getByRole('link', { name: /Learn more/ })).toHaveAttribute(

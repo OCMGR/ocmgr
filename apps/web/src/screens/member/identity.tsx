@@ -6,7 +6,16 @@ import { usePhone } from '../../ui/Shell.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import type { Confirmation } from './confirmation.js';
 import { ConfirmDialog } from './confirmation.js';
-import { Retry, railHeading, railSection, Skeleton, SourceGlyph, textAction } from './parts.js';
+import {
+  PanelHeader,
+  PanelRow,
+  panelAction,
+  panelFooter,
+  profileCard,
+  Retry,
+  Skeleton,
+  SourceGlyph,
+} from './parts.js';
 
 function method(link: LinkExplanation | undefined, member: Member) {
   if (!link) return { label: 'anchor account', tip: 'The account the others were linked to.' };
@@ -110,33 +119,25 @@ export function Identity({
     }
   }
   return (
-    <section className={railSection}>
-      <header className="flex items-center justify-between">
-        <h2 className={railHeading}>
-          {phone ? (
-            <span className="text-section-m">
-              Linked accounts{' '}
-              <span className="text-base font-normal text-muted">{member.identityCount}</span>
-            </span>
-          ) : (
-            'Identity'
-          )}
-        </h2>
-        <Tooltip
-          content="Each link's evidence, method, score and who made it."
-          docsHref={docsUrl('members/matching')}
-        >
-          <button type="button" className={textAction} onClick={onExplain}>
-            {phone ? 'Explain or split' : 'Explain'}
-          </button>
-        </Tooltip>
-      </header>
-      <p className="hidden text-base font-semibold md:block">
-        {member.identityCount} {member.identityCount === 1 ? 'account' : 'accounts'}
-        {!pending && !error && accountLinks.length > 0
-          ? ` · linked ${automatic ? (manual ? 'automatically and by hand' : 'automatically') : 'by hand'}`
-          : ''}
-      </p>
+    <section className={`${profileCard} flex flex-col gap-3`}>
+      <div>
+        <PanelHeader title={phone ? `Linked accounts ${member.identityCount}` : 'Identity'}>
+          <Tooltip
+            content="Each link's evidence, method, score and who made it."
+            docsHref={docsUrl('members/matching')}
+          >
+            <button type="button" className={panelAction} onClick={onExplain}>
+              {phone ? 'Explain or split' : 'Explain'}
+            </button>
+          </Tooltip>
+        </PanelHeader>
+        <p className="mt-1 hidden text-fine text-muted md:block">
+          {member.identityCount} {member.identityCount === 1 ? 'account' : 'accounts'}
+          {!pending && !error && accountLinks.length > 0
+            ? ` · linked ${automatic ? (manual ? 'automatically and by hand' : 'automatically') : 'by hand'}`
+            : ''}
+        </p>
+      </div>
       {pending ? (
         <Skeleton rows={4} label="Loading identity links" />
       ) : (
@@ -144,50 +145,46 @@ export function Identity({
           const attached = attachedLinks.get(identity.identityId);
           const description = method(attached, member);
           return (
-            <div
+            <PanelRow
               key={identity.identityId}
-              className="flex min-h-12 items-center gap-2 border-b border-rule text-fine md:min-h-0 md:border-0"
-            >
-              {/* The kind in words beside its icon: "Push API · Meetup RSVPs (webhook)". */}
-              <span className="inline-flex shrink-0" title={accountSourceTitle(identity)}>
-                <SourceGlyph phoneCode source={identity.source} />
-              </span>
-              <span
-                className="min-w-0 flex-1 truncate font-mono md:w-28 md:flex-none md:shrink-0"
-                title={identity.externalId}
-              >
-                {identity.externalId}
-              </span>
-              {error ? (
-                <span className="text-muted" title={accountSourceTitle(identity)}>
-                  {accountSource(identity)}
+              icon={
+                <span title={accountSourceTitle(identity)}>
+                  <SourceGlyph source={identity.source} />
                 </span>
-              ) : (
-                <Tooltip content={description.tip} docsHref={docsUrl('members/matching')}>
-                  <span className="truncate text-muted">
-                    {accountSource(identity)} · {description.label}
-                  </span>
-                </Tooltip>
+              }
+              title={<span title={accountSourceTitle(identity)}>{accountSource(identity)}</span>}
+            >
+              {identity.externalId}
+              {!error && accounts.length > 1 && (
+                <>
+                  {' · '}
+                  <Tooltip content={description.tip} docsHref={docsUrl('members/matching')}>
+                    <span>{description.label}</span>
+                  </Tooltip>
+                </>
               )}
-            </div>
+            </PanelRow>
           );
         })
       )}
       {error && <Retry onRetry={onRetry}>Couldn't load links.</Retry>}
-      {accounts.length > 5 && (
-        <button type="button" className={`${textAction} self-start`} onClick={onExplain}>
-          +{accounts.length - 5} more
-        </button>
-      )}
       {accounts.length > 1 && (
-        <Tooltip
-          content="Separates one account and records it is a different person. Needs a reason."
-          docsHref={docsUrl('members/matching')}
-        >
-          <button type="button" className={`${textAction} self-start`} onClick={onSplit}>
-            Split an account…
-          </button>
-        </Tooltip>
+        <div className={panelFooter}>
+          {accounts.length > 5 && (
+            <button type="button" className={panelAction} onClick={onExplain}>
+              +{accounts.length - 5} more
+            </button>
+          )}
+
+          <Tooltip
+            content="Separates one account and records it is a different person. Needs a reason."
+            docsHref={docsUrl('members/matching')}
+          >
+            <button type="button" className={panelAction} onClick={onSplit}>
+              Split an account…
+            </button>
+          </Tooltip>
+        </div>
       )}
     </section>
   );

@@ -3,9 +3,10 @@ import type { AuthContext } from '../api/auth.js';
 import { cx } from './primitives.js';
 
 type User = NonNullable<AuthContext['user']>;
+type AvatarUser = Pick<User, 'name' | 'image'> & Partial<Pick<User, 'email'>>;
 
 /** The first letter of the name the person goes by, or of their address. */
-export function initialOf(user: Pick<User, 'name' | 'email'> | undefined): string {
+export function initialOf(user: AvatarUser | undefined): string {
   const label = user?.name !== undefined && user.name !== '' ? user.name : (user?.email ?? '');
   return label.slice(0, 1).toUpperCase();
 }
@@ -20,7 +21,7 @@ export function UserAvatar({
   size,
   className,
 }: {
-  user: Pick<User, 'name' | 'email' | 'image'> | undefined;
+  user: AvatarUser | undefined;
   size: 28 | 40 | 56;
   className?: string;
 }) {
@@ -29,7 +30,7 @@ export function UserAvatar({
   const photo = user?.image;
   const image =
     photo &&
-    /^\/auth\/avatar\/(?:[\w.!~*'()-]|%[a-f0-9]{2})+\?v=[a-f0-9]+$/i.test(photo) &&
+    /^\/auth\/avatar\/(?:[\w.!~*'()-]|%[a-f0-9]{2})+(?:\?v=[a-f0-9]+)?$/i.test(photo) &&
     new URL(photo, globalThis.location.origin).pathname === photo.split('?')[0]
       ? photo
       : null;

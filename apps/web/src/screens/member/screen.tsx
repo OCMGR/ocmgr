@@ -453,38 +453,7 @@ function MemberScreen() {
                     )}
                   </div>
                   <Organisations member={data} />
-                  <section className={railSection}>
-                    <h2 className={railHeading}>Segments &amp; tags</h2>
-                    <MemberSegments memberId={data.memberId} value={data.segments} />
-                    {data.tags.map((tag) => {
-                      const assignment = data.tagAssignments?.find((a) => a.name === tag);
-                      return (
-                        <div key={tag} className="flex justify-between gap-2 text-fine text-muted">
-                          <span>{tag} · tag</span>
-                          {assignment && (
-                            <span>
-                              added {dayMonthYear(assignment.addedAt)}
-                              {assignment.addedBy?.name ? ` by ${assignment.addedBy.name}` : ''}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                    {data.tags.length === 0 && data.segments.length === 0 && (
-                      <span className="text-fine text-muted">
-                        None{' '}
-                        <WriteAccess>
-                          <button
-                            type="button"
-                            onClick={() => setAddingTag(true)}
-                            className={textAction}
-                          >
-                            + tag
-                          </button>
-                        </WriteAccess>
-                      </span>
-                    )}
-                  </section>
+                  <MemberSegments member={data} onAddTag={() => setAddingTag(true)} />
                   <div className="order-3 md:contents">
                     <MemberNotes
                       key={`notes-${data.memberId}`}

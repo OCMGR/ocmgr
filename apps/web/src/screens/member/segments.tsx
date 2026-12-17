@@ -1,48 +1,18 @@
 import { Link } from '@tanstack/react-router';
+import type { Member } from '../../api/client.js';
 import { useCanWrite } from '../../api/permissions.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { ago } from '../../lib/since.js';
-import { Menu, MenuItem, Tag } from '../../ui/primitives.js';
+import { Menu, MenuItem, SegmentsIcon, TagIcon } from '../../ui/primitives.js';
 import { StatusChip } from '../../ui/StatusChip.js';
+import { PanelHeader, PanelRow, panelAction, panelFooter, profileCard } from './parts.js';
 import { useMemberSegments } from './use-segments.js';
 
-const membershipRow = 'flex w-full flex-wrap items-center gap-1';
-
-/** The name, and which half of the segment this membership is. */
-export function SegmentChipLabel({
-  segment,
-}: {
-  segment: { name: string; kind: string; status?: string };
-}) {
-  const name = segment.status ? `${segment.name} · ${segment.status}` : segment.name;
-  return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-1">
-      <span className="truncate" title={name}>
-        {name}
-      </span>
-      <span className="shrink-0 whitespace-nowrap text-fine text-muted">
-        {segment.kind === 'both' ? 'manual and filter' : segment.kind}
-      </span>
-    </span>
-  );
-}
-
-/**
- * The segments this person is in, under their tags.
- *
- * Each chip distinguishes filter membership from explicit membership. A filter
- * member can only be removed by changing the filter, so its chip links to the
- * segment and has no ×. Explicit membership is a decision a person can undo;
- * both `explicit` and `both` chips carry ×. Removing the manual reason from
- * `both` keeps the filter membership. The two reasons share one membership row,
- * distinguished by `kind`.
- *
- * Keep the entry date together, moving it below the chip when space is tight.
- */
-export function MemberSegments({ memberId, value }: { memberId: string; value: unknown }) {
+export function MemberSegments({ member, onAddTag }: { member: Member; onAddTag: () => void }) {
+  const { memberId, tags, tagAssignments } = member;
   const canWrite = useCanWrite();
   const { segments, membership, toast, adding, setAdding, candidates, setStatus, vocabularyOf } =
-    useMemberSegments({ value });
+    useMemberSegments({ value: member.segments });
   /*
    * Every call reports through its own promise. `mutate`'s per-call callbacks
    * belong to the latest call only, so concurrent removals or status changes
@@ -53,7 +23,7 @@ export function MemberSegments({ memberId, value }: { memberId: string; value: u
 
   /*
    * The chip sets the status (ADR 0036, decision 6): a menu of the segment's
-   * own vocabulary beside the chip, for a segment that has one. A filter member
+   * own vocabulary beside the membership reason, for a segment that has one. A filter member
    * keeps it without being pinned into the segment.
    */
   const statusMenu = (segment: { id: string; name: string; status?: string }) => {
@@ -113,119 +83,155 @@ export function MemberSegments({ memberId, value }: { memberId: string; value: u
   };
 
   return (
-    <div className="flex flex-col items-start gap-1.5" data-testid="member-segments">
+    <section className={`${profileCard} flex flex-col gap-3`} data-testid="member-segments">
+      <PanelHeader title="Segments & tags" />
       {segments.map((segment) => {
-        const since =
-          segment.enteredAt === undefined
-            ? undefined
-            : `In this segment since ${ago(segment.enteredAt)}`;
+        const manual = segment.kind !== 'filter';
+        const reason = segment.kind === 'both' ? 'Manual and filter' : manual ? 'Manual' : 'Filter';
         const menu = statusMenu(segment);
-        // With a vocabulary the status is the menu's chip; the label need not say it twice.
-        const label = menu === null ? segment : { name: segment.name, kind: segment.kind };
-        const entered = segment.enteredAt && (
-          <span className="ml-auto whitespace-nowrap text-fine text-muted">
-            entered {dayMonthYear(segment.enteredAt)}
+        const name = (
+          <span
+            title={
+              segment.enteredAt ? `In this segment since ${ago(segment.enteredAt)}` : undefined
+            }
+          >
+            {segment.name}
           </span>
         );
-        if (segment.kind === 'explicit' || segment.kind === 'both') {
-          return (
-            <span key={`${segment.id}-${segment.name}`} title={since} className={membershipRow}>
-              <Tag
-                removeLabel={`Remove from segment ${segment.name}`}
-                onRemove={
-                  !canWrite
-                    ? undefined
-                    : () =>
-                        membership
-                          .mutateAsync({
-                            segmentId: segment.id === '' ? segment.name : segment.id,
-                            memberIds: [memberId],
-                            remove: true,
-                          })
-                          .then(
-                            () =>
-                              toast({
-                                message:
-                                  segment.kind === 'both'
-                                    ? `Removed manual membership in “${segment.name}”; the filter still matches.`
-                                    : `Removed from “${segment.name}”.`,
-                              }),
-                            refused,
-                          )
-                }
-              >
-                {segment.id === '' ? (
-                  <SegmentChipLabel segment={label} />
-                ) : (
-                  <Link
-                    to="/segments"
-                    search={{ open: segment.id, tab: 'members' }}
-                    className="hover:underline"
-                  >
-                    <SegmentChipLabel segment={label} />
-                  </Link>
-                )}
-              </Tag>
-              {menu}
-              {entered}
-            </span>
-          );
-        }
-        return segment.id === '' ? (
-          <span key={segment.name} title={since} className="max-w-full">
-            <Tag>
-              <SegmentChipLabel segment={label} />
-            </Tag>
-          </span>
-        ) : (
-          <span key={segment.id} className={membershipRow}>
-            <Link
-              to="/segments"
-              search={{ open: segment.id, tab: 'filter' }}
-              title={since}
-              className="inline-flex max-w-full items-center gap-1 rounded-chip bg-wash px-[7px] py-[2px] text-badge text-ink hover:bg-rule"
-            >
-              <SegmentChipLabel segment={label} />
-            </Link>
-            {menu}
-            {entered}
-          </span>
+        return (
+          <PanelRow
+            key={`segment-${segment.id || segment.name}`}
+            icon={
+              <span className="text-muted">
+                <SegmentsIcon />
+              </span>
+            }
+            title={
+              segment.id === '' ? (
+                name
+              ) : (
+                <Link
+                  to="/segments"
+                  search={{ open: segment.id, tab: manual ? 'members' : 'filter' }}
+                  className="hover:underline"
+                >
+                  {name}
+                </Link>
+              )
+            }
+            action={
+              canWrite &&
+              manual && (
+                <button
+                  type="button"
+                  aria-label={`Remove from segment ${segment.name}`}
+                  className="-my-1 flex size-7 shrink-0 items-center justify-center text-section text-muted hover:text-ink"
+                  onClick={() =>
+                    membership
+                      .mutateAsync({
+                        segmentId: segment.id === '' ? segment.name : segment.id,
+                        memberIds: [memberId],
+                        remove: true,
+                      })
+                      .then(
+                        () =>
+                          toast({
+                            message:
+                              segment.kind === 'both'
+                                ? `Removed manual membership in “${segment.name}”; the filter still matches.`
+                                : `Removed from “${segment.name}”.`,
+                          }),
+                        refused,
+                      )
+                  }
+                >
+                  ×
+                </button>
+              )
+            }
+          >
+            <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
+              {reason}
+              {segment.enteredAt && (
+                <>
+                  {' '}
+                  ·{' '}
+                  <time className="whitespace-nowrap" dateTime={segment.enteredAt}>
+                    entered {dayMonthYear(segment.enteredAt)}
+                  </time>
+                </>
+              )}
+              {menu ?? (segment.status && <span>· {segment.status}</span>)}
+            </div>
+          </PanelRow>
         );
       })}
-      {!canWrite ? null : adding ? (
-        <select
-          // biome-ignore lint/a11y/noAutofocus: opened by the button beside it.
-          autoFocus
-          aria-label="Add to a segment"
-          value=""
-          onChange={(e) => {
-            const id = e.target.value;
-            setAdding(false);
-            if (id === '') return;
-            const name = candidates.find((s) => s.id === id)?.name ?? 'the segment';
-            membership
-              .mutateAsync({ segmentId: id, memberIds: [memberId] })
-              .then(() => toast({ message: `Added to “${name}”.` }), refused);
-          }}
-          onBlur={() => setAdding(false)}
-          className="max-w-full rounded-chip border border-rule bg-ground px-[7px] py-[2px] text-badge text-ink"
-        >
-          <option value="">Choose a segment…</option>
-          {candidates.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setAdding(true)}
-          className="pressable rounded-chip border border-dashed border-faint px-[7px] py-[2px] text-badge text-muted hover:text-ink"
-        >
-          + segment
-        </button>
+      {tags.map((tag) => {
+        const assignment = tagAssignments?.find((a) => a.name === tag);
+        return (
+          <PanelRow
+            key={`tag-${tag}`}
+            icon={
+              <span className="text-muted">
+                <TagIcon />
+              </span>
+            }
+            title={tag}
+          >
+            Tag
+            {assignment && (
+              <>
+                {' '}
+                ·{' '}
+                <time className="whitespace-nowrap" dateTime={assignment.addedAt}>
+                  added {dayMonthYear(assignment.addedAt)}
+                </time>
+                {assignment.addedBy?.name ? ` by ${assignment.addedBy.name}` : ''}
+              </>
+            )}
+          </PanelRow>
+        );
+      })}
+      {!segments.length && !tags.length && (
+        <p className="text-cell text-muted">No segments or tags yet.</p>
       )}
-    </div>
+      {canWrite && (
+        <div className={panelFooter}>
+          {adding ? (
+            <select
+              // biome-ignore lint/a11y/noAutofocus: opened by the button beside it.
+              autoFocus
+              aria-label="Add to a segment"
+              value=""
+              onChange={(e) => {
+                const id = e.target.value;
+                setAdding(false);
+                if (id === '') return;
+                const name = candidates.find((s) => s.id === id)?.name ?? 'the segment';
+                membership
+                  .mutateAsync({ segmentId: id, memberIds: [memberId] })
+                  .then(() => toast({ message: `Added to “${name}”.` }), refused);
+              }}
+              onBlur={() => setAdding(false)}
+              className="min-w-0 max-w-full rounded-chip border border-rule bg-ground px-[7px] py-[2px] text-badge text-ink"
+            >
+              <option value="">Choose a segment…</option>
+              {candidates.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <button type="button" onClick={() => setAdding(true)} className={panelAction}>
+              + Segment
+            </button>
+          )}
+          <button type="button" onClick={onAddTag} className={panelAction}>
+            + Tag
+          </button>
+        </div>
+      )}
+    </section>
   );
 }

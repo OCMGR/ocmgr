@@ -14,6 +14,45 @@ export const railHeading = 'text-base font-semibold text-ink';
 /** A fact's label above its value: small and muted, so the value leads. */
 export const factLabel = 'text-fine text-muted';
 export const textAction = 'text-fine text-accent-text hover:underline';
+/** The member sidebar shares the profile card's inset, type and action size. */
+export const profileCard =
+  'min-w-0 rounded-sheet bg-raised p-[18px] [box-shadow:var(--shadow-raised)]';
+export const panelAction = 'text-cell font-medium text-accent-text hover:underline';
+export const panelFooter = 'flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-rule pt-3';
+
+export function PanelHeader({ title, children }: { title: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <h2 className="text-section font-semibold text-ink">{title}</h2>
+      {children}
+    </header>
+  );
+}
+
+/** Put metadata below the name so a long ID or date never competes for its width. */
+export function PanelRow({
+  icon,
+  title,
+  children,
+  action,
+}: {
+  icon: ReactNode;
+  title: ReactNode;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 items-start gap-2.5">
+      <span className="flex h-[18px] w-4 shrink-0 items-center justify-center">{icon}</span>
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <div className="text-cell font-medium text-ink">{title}</div>
+        <div className="mt-0.5 text-fine text-muted">{children}</div>
+      </div>
+      {action}
+    </div>
+  );
+}
+
 export function SourceGlyph({
   source,
   phoneCode = false,
