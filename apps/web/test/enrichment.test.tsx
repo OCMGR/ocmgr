@@ -34,9 +34,9 @@ it('shows actual provider status and dated attribution on a member', async () =>
       }),
     ),
   );
-  mountAt('/members/mem-1');
+  const { user } = mountAt('/members/mem-1');
   expect(await screen.findByRole('button', { name: 'Enrich now' })).toBeInTheDocument();
-  (await screen.findByText('Source', { exact: true })).focus();
+  await user.click(await screen.findByText('Profile sources'));
   expect(await screen.findByText('People Data Labs · 2026-09-11')).toBeInTheDocument();
   expect(screen.queryByText(/No provider connected/)).not.toBeInTheDocument();
 });

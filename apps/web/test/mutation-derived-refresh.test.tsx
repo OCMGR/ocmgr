@@ -198,6 +198,7 @@ it('refreshes a mounted profile report after the actual correction form writes a
     { wrapper },
   );
   await waitFor(() => expect(report.result.current.data?.rows[0]?.title).toBe('Staff Engineer'));
+  await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
   await user.click(await screen.findByRole('button', { name: 'Correct title' }));
   await user.clear(screen.getByLabelText('New title'));
   await user.type(screen.getByLabelText('New title'), 'Principal Engineer');

@@ -73,7 +73,7 @@ it('keeps HubSpot addresses under the same reveal and hide control', async () =>
     ),
   );
   const { user, queryClient } = mountAt('/members/mem-1');
-  await user.click(await screen.findByText('Show all HubSpot fields'));
+  await user.click(await screen.findByText('Show HubSpot fields'));
   expect(await screen.findByText('p***@hubspot.com')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Show addresses' }));
   expect(await screen.findByText('private@hubspot.com')).toBeVisible();
@@ -83,6 +83,16 @@ it('keeps HubSpot addresses under the same reveal and hide control', async () =>
   await user.click(screen.getByRole('button', { name: 'Hide addresses' }));
   expect(screen.queryByText('private@hubspot.com')).toBeNull();
   expect(await screen.findByText('p***@hubspot.com')).toBeVisible();
+  await user.click(screen.getByText('View 1 HubSpot field'));
+  const details = () => within(screen.getByRole('dialog', { name: 'HubSpot fields' }));
+  await user.click(details().getByRole('button', { name: 'Show addresses' }));
+  await waitFor(() => expect(details().getByText('private@hubspot.com')).toBeVisible());
+  await user.click(details().getByRole('button', { name: 'Hide addresses' }));
+  expect(screen.queryByText('private@hubspot.com')).toBeNull();
+  expect(await details().findByText('p***@hubspot.com')).toBeVisible();
+  expect(JSON.stringify(queryClient.getQueriesData({ queryKey: ['crm-facts'] }))).not.toContain(
+    'private@hubspot.com',
+  );
 });
 
 it('requires reveal before editing masked custom values or profile text', async () => {
@@ -108,6 +118,7 @@ it('requires reveal before editing masked custom values or profile text', async 
   await user.click(screen.getByRole('button', { name: 'Show addresses' }));
   await user.click(await screen.findByRole('button', { name: 'Edit Contact' }));
   expect(screen.getByLabelText('Edit Contact')).toHaveValue('grace.hopper@navy.mil');
+  await user.click(await screen.findByRole('button', { name: 'Edit profile' }));
   await user.click(screen.getByRole('button', { name: 'Correct bio' }));
   expect(screen.getByLabelText('New bio')).toHaveValue('Contact grace.hopper@navy.mil');
   await user.click(screen.getByRole('button', { name: 'Hide addresses' }));
@@ -209,6 +220,7 @@ it.each(['profile', 'custom'] as const)(
     const { user, container } = mountAt('/members/mem-1');
     await user.click(await screen.findByRole('button', { name: 'Show addresses' }));
     await screen.findAllByText('Contact grace.hopper@navy.mil');
+    if (kind === 'profile') await user.click(screen.getByRole('button', { name: 'Edit profile' }));
     await user.click(
       screen.getByRole('button', {
         name: kind === 'profile' ? 'Correct bio' : 'Edit grace.hopper@navy.mil',

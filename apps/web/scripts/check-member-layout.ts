@@ -48,7 +48,30 @@ const responses: Record<string, unknown> = {
   '/v1/members/mem-1/explain': { links: [], identities: MEMBER.identities },
   '/v1/segments': { segments: [filter, candidate] },
   '/v1/sink-deliveries': { records, deliveries: [], total: 0 },
-  '/v1/connections': { connections: [] },
+  '/v1/connections': {
+    connections: [{ id: 'crm', connector: 'piece:hubspot', name: 'HubSpot', kind: 'generic' }],
+  },
+  '/v1/crm': {
+    records: [
+      {
+        id: 'contact',
+        objectType: 'contact',
+        externalId: '123',
+        fetchedAt: enteredAt,
+        data: {
+          properties: {
+            title: 'Director of Community',
+            subRole: 'brand_marketing',
+            linkedin: `https://www.linkedin.com/in/${'x'.repeat(90)}`,
+            email: 'p***@long-domain-for-layout.example.com',
+          },
+          propertySources: {},
+          companyIds: [],
+          missingProperties: [],
+        },
+      },
+    ],
+  },
   '/v1/reports': { reports: [] },
   '/v1/stats': STATS,
   '/v1/settings': SETTINGS,
@@ -130,6 +153,29 @@ try {
         );
       assert(fits, `Destination ID clipped at ${width}px`);
     }
+  }
+  const profile = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Profile', exact: true }) })
+    .last();
+  await profile.getByRole('button', { name: 'Show HubSpot fields' }).click();
+  const view = profile.getByRole('button', { name: 'View all 4 HubSpot fields' });
+  await view.waitFor();
+  for (const width of [1440, 1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await view.click();
+    const sheet = page.getByRole('dialog', { name: 'HubSpot fields' });
+    await sheet.getByText('Brand marketing').waitFor();
+    for (const panel of [profile, sheet]) {
+      const fits = await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+      assert(fits, `HubSpot fields overflow at ${width}px`);
+      const valueWidth = await panel
+        .getByText('Director of Community', { exact: true })
+        .evaluate((el) => el.parentElement?.clientWidth ?? 0);
+      assert(valueWidth >= 140, `HubSpot title squeezed to ${valueWidth}px at ${width}px`);
+    }
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'detached' });
   }
 } finally {
   await browser.close();

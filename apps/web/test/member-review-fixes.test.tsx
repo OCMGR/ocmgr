@@ -92,7 +92,7 @@ it.each(['contact', 'company'])(
       }),
     );
     const { user, queryClient, unmount } = mountAt('/members/mem-1');
-    await user.click(await screen.findByText('Show all HubSpot fields'));
+    await user.click(await screen.findByText('Show HubSpot fields'));
     expect(await screen.findByText('p***@example.test')).toBeVisible();
     expect(reads).toEqual([false]);
     await user.click(screen.getByRole('button', { name: 'Show addresses' }));

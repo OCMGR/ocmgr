@@ -47,7 +47,7 @@ describe.skipIf(databaseUrl() === null)('CRM assertions', () => {
       const connectionId = await seedConnection(tx, 'generic');
       await tx
         .update(schema.connections)
-        .set({ config: { connector: 'piece:hubspot' } })
+        .set({ config: { connector: 'piece:hubspot', hubspotPortalId: '123' } })
         .where(eq(schema.connections.id, connectionId));
       const identity = await seedIdentity(tx, connectionId, { externalId: 'id:1' });
       return { connectionId, identity };
@@ -72,6 +72,7 @@ describe.skipIf(databaseUrl() === null)('CRM assertions', () => {
       expect(compact.records).toHaveLength(2);
       expect(compact.records[0]).not.toHaveProperty('data');
       const details = await listCrmAssertions(tx, { domain: 'acme.com', includeData: true });
+      expect(details.records[0]?.data?.hubspotPortalId).toBe('123');
       expect(details.records[0]?.data?.properties.employees).toBe('50');
       const first = await listCrmAssertions(tx, { limit: 1 });
       expect(first.nextCursor).toBe('1');

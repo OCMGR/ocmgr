@@ -22,7 +22,6 @@ import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { decodeFilter } from '../src/lib/filter-url.js';
 import { accountsShown } from '../src/screens/Members.js';
-import { keyboardFocus } from './member-focus.js';
 import { mountAt, pickSlackTarget } from './render.js';
 import { MEMBER, MEMBER_REVIEW, ROUTING_RULES, recorded, reset, server } from './server.js';
 
@@ -239,21 +238,16 @@ describe('Members', () => {
 });
 
 describe('Member detail', () => {
-  it('puts profile provenance and derivation in focused tooltips', async () => {
+  it('groups profile provenance and derivation under profile sources', async () => {
     const { user } = mountAt('/members/mem-1');
-    const sources = await screen.findAllByText('Source', { exact: true });
-    for (const [index, sentence] of [
+    await user.click(await screen.findByText('Profile sources'));
+    for (const sentence of [
       'Slack, agrees with GitHub',
       'GitHub bio, newer than Slack',
       'Email domain — worked out, not stated',
       'Slack, verified',
-    ].entries()) {
-      const trigger = sources[index];
-      if (!trigger) throw new Error('Missing provenance trigger');
-      keyboardFocus(trigger);
-      expect(await screen.findByText(sentence)).toBeVisible();
-      await user.keyboard('{Escape}');
-    }
+    ])
+      expect(screen.getByText(sentence)).toBeVisible();
   });
 
   it('puts the matcher’s candidate in the accounts list, with a link to that pair', async () => {

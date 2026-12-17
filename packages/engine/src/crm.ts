@@ -215,7 +215,13 @@ export const CrmAssertionView = z.strictObject({
   source: z.literal('hubspot'),
   sourceUpdatedAt: z.iso.datetime().nullable(),
   fetchedAt: z.iso.datetime(),
-  data: CrmAssertion.optional(),
+  // Scope the record link to the same personal-data read as its properties.
+  data: CrmAssertion.extend({
+    hubspotPortalId: z
+      .string()
+      .regex(/^[0-9]+$/)
+      .optional(),
+  }).optional(),
 });
 export const ListCrmAssertionsOutput = z.strictObject({
   records: z.array(CrmAssertionView),
@@ -239,7 +245,13 @@ export async function listCrmAssertions(tx: TenantTx, raw: z.input<typeof ListCr
       select a.* from latest a join identities i on i.id=a.identity_id
       where i.member_id=${memberId}::uuid
     )
-    select a.* from latest a where true
+    select a.* ${
+      input.includeData
+        ? sql`, (select c.config->>'hubspotPortalId' from connections c
+      where c.workspace_id=a.workspace_id and c.id=a.connection_id) as portal_id`
+        : sql``
+    }
+    from latest a where true
     ${input.objectType ? sql`and a.object_type=${input.objectType}` : sql``}
     ${input.externalId ? sql`and a.external_id=${input.externalId}` : sql``}
     ${input.domain ? sql`and lower(a.data->'properties'->>'domain')=${input.domain.toLowerCase()}` : sql``}
@@ -253,6 +265,7 @@ export async function listCrmAssertions(tx: TenantTx, raw: z.input<typeof ListCr
     order by a.connection_id,a.object_type,a.external_id limit ${input.limit + 1} offset ${offset}
   `)
   ).rows as unknown as (typeof schema.crmAssertions.$inferSelect & {
+    portal_id?: string | null;
     connection_id: string;
     object_type: 'contact' | 'company';
     external_id: string;
@@ -269,7 +282,14 @@ export async function listCrmAssertions(tx: TenantTx, raw: z.input<typeof ListCr
       sourceUpdatedAt: r.source_updated_at ? new Date(r.source_updated_at).toISOString() : null,
       fetchedAt: new Date(r.fetched_at).toISOString(),
       ...(input.includeData
-        ? { data: input.unmask === 'emails' ? r.data : maskEmailValues(r.data) }
+        ? {
+            data: {
+              ...(input.unmask === 'emails' ? r.data : maskEmailValues(r.data)),
+              ...(r.portal_id && /^[0-9]+$/.test(r.portal_id)
+                ? { hubspotPortalId: r.portal_id }
+                : {}),
+            },
+          }
         : {}),
     })),
     ...(rows.length > input.limit ? { nextCursor: String(offset + input.limit) } : {}),

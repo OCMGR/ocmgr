@@ -1,23 +1,35 @@
 import { QueryClient, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { safeHref } from '../lib/href.js';
 import { Control, Lane } from '../ui/primitives.js';
+
+import { MemberHubSpot } from './member/hubspot.js';
 
 type CrmFactsProps = {
   memberId?: string;
   connectionId?: string;
   domain?: string;
   inline?: boolean;
+  profile?: Record<string, string[]>;
+  revealControl?: ReactNode;
   revealed?: boolean;
   revision?: number;
   onMaskedAddresses?: (present: boolean) => void;
 };
 export function CrmFacts(props: CrmFactsProps) {
   const [open, setOpen] = useState(false);
+  const [sheet, setSheet] = useState(false);
   // Each visibility mode mounts its own observer, bound to the right cache.
   return (
-    <CrmFactsBody key={String(props.revealed ?? false)} {...props} open={open} setOpen={setOpen} />
+    <CrmFactsBody
+      key={String(props.revealed ?? false)}
+      {...props}
+      open={open}
+      setOpen={setOpen}
+      sheet={sheet}
+      setSheet={setSheet}
+    />
   );
 }
 function CrmFactsBody({
@@ -25,12 +37,21 @@ function CrmFactsBody({
   connectionId,
   domain,
   inline = false,
+  profile,
+  revealControl,
+  sheet,
+  setSheet,
   revealed = false,
   revision = 0,
   onMaskedAddresses,
   open,
   setOpen,
-}: CrmFactsProps & { open: boolean; setOpen: (open: boolean) => void }) {
+}: CrmFactsProps & {
+  sheet: boolean;
+  setSheet: (open: boolean) => void;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
   const sharedClient = useQueryClient();
   const [privateClient] = useState(() => new QueryClient());
   useEffect(() => () => privateClient.clear(), [privateClient]);
@@ -68,17 +89,49 @@ function CrmFactsBody({
     if (!revealed && query.data) onMaskedAddresses?.(hasMasks);
   }, [revealed, query.data, hasMasks, onMaskedAddresses]);
   const records = query.data?.pages.flatMap((page) => page.records) ?? [];
+  if (memberId && profile)
+    return (
+      <MemberHubSpot
+        records={open ? records : []}
+        profile={profile}
+        revealControl={revealControl}
+        sheet={sheet}
+        setSheet={setSheet}
+        open={open}
+        onLoad={() => setOpen(true)}
+        pending={query.isPending}
+        more={query.hasNextPage}
+        status={
+          <>
+            {query.isFetching && <p role="status">Loading source facts…</p>}
+            {query.error && (
+              <p role="alert">
+                {query.error.message}{' '}
+                {!query.isFetchNextPageError && (
+                  <Control onClick={() => void query.refetch()}>Try again</Control>
+                )}
+              </p>
+            )}
+            {query.data && !records.length && <p>No imported HubSpot facts for this selection.</p>}
+            {query.hasNextPage && (
+              <Control
+                onClick={() => void query.fetchNextPage()}
+                disabled={query.isFetchingNextPage}
+              >
+                Load more source facts
+              </Control>
+            )}
+          </>
+        }
+      />
+    );
   const fields = records.flatMap((record) =>
     Object.entries(record.data?.properties ?? {})
       .filter(([, value]) => value !== null && value !== '')
       .map(([key, value]) => ({ record, key, value })),
   );
   const modeled = (objectType: string, key: string) => {
-    // Contacts belong to a member; associated company facts must not become
-    // that person's name or bio. Canonical keys come from the connector mapping.
-    if (!inline || (memberId ? objectType !== 'contact' : objectType !== 'company'))
-      return undefined;
-    return (objectType === 'contact' ? CONTACT_FIELDS : COMPANY_FIELDS)[key];
+    return inline && objectType === 'company' ? COMPANY_FIELDS[key] : undefined;
   };
   return (
     <>
@@ -193,20 +246,6 @@ function CrmFactsBody({
     </>
   );
 }
-const CONTACT_FIELDS: Record<string, string> = {
-  firstName: 'first name',
-  lastName: 'last name',
-  name: 'name',
-  email: 'email',
-  title: 'title',
-  company: 'company',
-  city: 'location city',
-  country: 'location country',
-  bio: 'bio',
-  linkedin: 'links',
-  website: 'links',
-  url: 'links',
-};
 const COMPANY_FIELDS: Record<string, string> = {
   name: 'name',
   domain: 'domain',
