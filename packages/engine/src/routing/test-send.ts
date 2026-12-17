@@ -143,11 +143,15 @@ export function testMessage(options: {
   now: Date;
   source: string;
   title: string;
+  eventType?: string;
+  replyHours?: number;
   place?: string;
   template?: string;
   publicUrl?: string;
 }): { text: string; blocks: readonly unknown[] } {
   return buildRoutingMessage({
+    sample: true,
+    ...(options.replyHours ? { replyHours: options.replyHours } : {}),
     member: {
       id: 'test',
       name: 'Ada Lovelace',
@@ -159,7 +163,7 @@ export function testMessage(options: {
       ],
     },
     event: {
-      type: 'issue_opened',
+      type: options.eventType ?? 'issue_opened',
       source: options.source,
       title: options.title,
       ...(options.place !== undefined ? { place: options.place } : {}),
@@ -245,9 +249,14 @@ export async function sendRoutingTest(
         : undefined;
   const message = testMessage({
     now,
-    // A segment rule's test says where its cards come from: the segment.
-    source: rule.source ?? (rule.filter.member === undefined ? 'segment' : 'member'),
-    title: `Test message from the routing rule "${rule.name}"`,
+    source: rule.source ?? (rule.segment ? 'segment' : 'member'),
+    ...(rule.eventTypes[0] ? { eventType: rule.eventTypes[0] } : {}),
+    ...(rule.filter.needs_reply ? { replyHours: rule.filter.needs_reply.after_hours } : {}),
+    title:
+      rule.segment?.name ??
+      (/^Notify \S+ about member [\da-f-]+$/i.test(rule.name)
+        ? 'Member notifications'
+        : `Test message from the routing rule "${rule.name}"`),
     ...(place !== undefined ? { place } : {}),
     ...(rule.template !== undefined ? { template: rule.template } : {}),
     ...(options.publicUrl !== undefined ? { publicUrl: options.publicUrl } : {}),

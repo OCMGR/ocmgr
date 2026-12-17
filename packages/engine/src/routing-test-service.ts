@@ -114,7 +114,16 @@ export async function runRoutingTest(
       ...('skip' in destination ? { reason: destination.skip } : {}),
       preview: testMessage({
         now: new Date(),
-        source: plan.kind === 'rule' ? (plan.rule.source ?? 'segment') : 'github',
+        source:
+          plan.kind === 'rule'
+            ? (plan.rule.source ?? (plan.rule.segment ? 'segment' : 'member'))
+            : 'github',
+        ...(plan.kind === 'rule' && plan.rule.eventTypes[0]
+          ? { eventType: plan.rule.eventTypes[0] }
+          : {}),
+        ...(plan.kind === 'rule' && plan.rule.filter.needs_reply
+          ? { replyHours: plan.rule.filter.needs_reply.after_hours }
+          : {}),
         title: 'Routing preview',
         ...(plan.kind === 'rule' && plan.rule.template ? { template: plan.rule.template } : {}),
       }),

@@ -203,7 +203,7 @@ message. Datum never joins a channel or imports conversation history.
    single-tenant web application. Set the Web redirect URI to your public Datum
    origin followed by `/connect/teams/callback`.
 2. Configure delegated Microsoft Graph permissions. Datum uses `User.Read` to
-   identify the sender, `Channel.ReadBasic.All` for channels and
+   identify the sender, `Team.ReadBasic.All` for the [team name](https://learn.microsoft.com/en-us/graph/api/team-get?view=graph-rest-1.0), `Channel.ReadBasic.All` for channels and
    `TeamMember.Read.All` for the [roster](https://learn.microsoft.com/en-us/graph/api/team-list-members?view=graph-rest-1.0).
    It requests `ChannelMessage.Send` to [post](https://learn.microsoft.com/en-us/graph/api/chatmessage-post?view=graph-rest-1.0),
    `ChannelMessage.ReadWrite` to [edit](https://learn.microsoft.com/en-us/graph/api/chatmessage-update?view=graph-rest-1.0)
@@ -350,6 +350,8 @@ See [GitHub's manifest flow](https://docs.github.com/en/apps/sharing-github-apps
 and [App webhook delivery API](https://docs.github.com/en/rest/apps/webhooks#list-deliveries-for-an-app-webhook).
 
 ### Slack app
+
+To brand the bot, open the installed app in [Your Apps](https://api.slack.com/apps). Under **Basic Information → Display Information**, upload `apps/web/public/ocmgr-slack.png` from the repository. Slack [manifests](https://docs.slack.dev/reference/app-manifest/) do not include an icon field. Check that the workspace and app name match before saving.
 
 At [Slack apps](https://api.slack.com/apps), generate a token under **Your App
 Configuration Tokens** for the target workspace. Supply it once as the

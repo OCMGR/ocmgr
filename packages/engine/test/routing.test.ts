@@ -238,6 +238,17 @@ describe.skipIf(!hasDb)('routing', () => {
       expect(swept.created).toHaveLength(1);
       const listed = await dbx.db.tenant(ws, (tx) => listDeliveries(tx));
       expect(listed.deliveries[0]?.activityId).toBe(root);
+      const delayed = listed.deliveries[0];
+      if (!delayed) throw Error('missing reply delivery');
+      const poster = new RecordedSlack();
+      expect(
+        await deliver(dbx.db, ws, delayed.id, {
+          poster,
+          connectionId: destination,
+          now: () => now,
+        }),
+      ).toMatchObject({ status: 'sent' });
+      expect(poster.posts[0]?.text).toContain('Unanswered for at least 24h');
       expect(
         (await dbx.db.tenant(ws, (tx) => sweepReplyRoutes(tx, rule.id, { now }))).created,
       ).toEqual([]);
@@ -558,12 +569,24 @@ describe.skipIf(!hasDb)('routing', () => {
         .set({ config: { connector: 'teams' } })
         .where(eq(schema.connections.id, connectionId));
       await connectionActivated(tx, connectionId, { grantedScopes: scopes });
-      await tx.insert(schema.identities).values({
-        connectionId,
-        sourceKind: 'generic',
-        externalId: user,
-        memberId,
-        firstSeen: new Date(),
+      const [identity] = await tx
+        .insert(schema.identities)
+        .values({
+          connectionId,
+          sourceKind: 'generic',
+          externalId: user,
+          memberId,
+          firstSeen: new Date(),
+        })
+        .returning({ id: schema.identities.id });
+      if (!identity) throw Error('missing Teams identity');
+      await tx.insert(schema.observations).values({
+        identityId: identity.id,
+        ingestRunId: await seedIngestRun(tx, connectionId),
+        field: 'email',
+        value: 'staff@example.test',
+        verified: false,
+        observedAt: new Date(),
       });
       return connectionId;
     });
@@ -627,6 +650,16 @@ describe.skipIf(!hasDb)('routing', () => {
     await expect(move()).rejects.toBeInstanceOf(RoutingDestinationNotTeamError);
     await dbx.db.tenant(ws, (tx) => tagMember(tx, { memberId, tag: TEAM_TAG }));
     const dm = await move();
+    const following = await dbx.db.tenant(ws, (tx) =>
+      createRoutingRule(tx, {
+        name: 'Teams follow',
+        filter: { member: memberId },
+        destinationConnectionId: teams,
+        destinationUserEmail: 'staff@example.test',
+        checkDestination,
+      }),
+    );
+    expect(following.destination).toMatchObject({ kind: 'user', userId: user });
     expect(dm.destination).toMatchObject({ kind: 'user', userId: user });
     expect(await dbx.db.tenant(ws, (tx) => teamSlackUserIds(tx, teams, [user]))).toEqual(
       new Set([user]),
@@ -2645,6 +2678,32 @@ describe.skipIf(!hasDb)('routing', () => {
       return created.deliveryId;
     };
 
+    it('resolves a personal follow by staff email on this connection and keeps unknown addresses private', async () => {
+      const follow = (email: string) =>
+        dbx.db.tenant(ws, (tx) =>
+          createRoutingRule(tx, {
+            name: 'Member notifications',
+            filter: { member: memberId },
+            destinationConnectionId: destination,
+            destinationUserEmail: email,
+            checkDestination: okDestination,
+            now: new Date('2020-01-01'),
+          }),
+        );
+      await expect(follow('missing@example.com')).rejects.toThrow(/^No matching staff account/);
+      const rule = await follow('ADA@example.com');
+      expect(rule.destination).toMatchObject({ kind: 'user', userId: 'U0ADA' });
+      const activity = await seedActivity();
+      const result = await dbx.db.tenant(ws, (tx) => evaluateActivity(tx, activity));
+      const delivery = result.created[0];
+      if (!delivery) throw Error('missing follow delivery');
+      const poster = new RecordedSlack();
+      await expect(
+        deliver(dbx.db, ws, delivery.deliveryId, { poster, connectionId: destination }),
+      ).resolves.toMatchObject({ status: 'sent' });
+      expect(poster.posts).toHaveLength(1);
+      expect(JSON.stringify(poster.posts)).not.toContain('ada@example.com');
+    });
     it('watches one member across sources and retains the team-only DM gate', async () => {
       const create = (user: string) =>
         dbx.db.tenant(ws, (tx) =>
@@ -3027,7 +3086,7 @@ describe.skipIf(!hasDb)('routing', () => {
         // listed its domains and one that has a contractor on gmail need
         // different halves of the same sentence.
         await expect(attempt).rejects.toThrow(/team domains/);
-        await expect(attempt).rejects.toThrow(/`team` tag/);
+        await expect(attempt).rejects.toThrow(/team tag/);
       });
 
       it('refuses a rule pointed at a Slack id nothing has ingested', async () => {
@@ -3038,7 +3097,7 @@ describe.skipIf(!hasDb)('routing', () => {
         });
         // A different sentence from "they are in your community": one says to
         // ingest, the other says to change who counts as staff.
-        await expect(attempt).rejects.toThrow(/has not anybody|not anybody this workspace/);
+        await expect(attempt).rejects.toThrow(/missing from the synced roster/);
       });
 
       it('refuses even when the rule is saved disabled', async () => {

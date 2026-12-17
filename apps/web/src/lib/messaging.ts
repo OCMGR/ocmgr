@@ -1,3 +1,5 @@
+import type { Delivery, DiscoveredTargets } from '../api/client.js';
+
 type MessagingConnection = { kind?: string; connector?: string | null };
 
 export function isMessagingConnection(c: MessagingConnection) {
@@ -17,6 +19,34 @@ export function messagingLabel(connections: readonly MessagingConnection[]) {
       ? 'Slack or Teams'
       : 'Teams'
     : 'Slack';
+}
+
+/** Always use the provider response for the team, never the connection nickname. */
+export function teamLabel(details?: Record<string, unknown>) {
+  const team = details?.team;
+  if (!team || typeof team !== 'object' || !('name' in team) || typeof team.name !== 'string')
+    return;
+  return team.name.trim() || undefined;
+}
+
+export function deliveryLabel(d: Delivery, discovery?: DiscoveredTargets) {
+  const dm = !!d.userId || /^(?:D[A-Z0-9]+$|teams-dm:)/.test(d.channelId);
+  const target =
+    d.postedConnectionId && discovery?.connectionId === d.postedConnectionId
+      ? discovery.targets.find(
+          (t) => t.kind === (dm ? 'user' : 'channel') && t.id === (dm ? d.userId : d.channelId),
+        )
+      : undefined;
+  const label = d.destinationName ?? d.channelName ?? target?.name;
+  if (label && label !== d.userId && label !== d.channelId && label !== 'me') {
+    return dm ? `DM · ${label}` : `#${label.replace(/^#/, '')}`;
+  }
+  if (!d.channelId) return dm ? 'Direct message' : 'Channel';
+  return `${receiptProvider(d.channelId)} ${dm ? 'direct message' : 'channel'}`;
+}
+
+export function readableRuleName(name: string) {
+  return /^Notify \S+ about member [0-9a-f-]{8,}$/i.test(name) ? 'Member notifications' : name;
 }
 
 /** Private conversation handles are opaque. Never construct Slack links from a Teams receipt. */

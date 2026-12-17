@@ -130,7 +130,7 @@ describe('routing settings', () => {
   it('says what to do in Sources, not which REST route to call, when a rule cannot be switched on', async () => {
     const { user } = mountAt('/settings?section=routing');
     await user.click(await screen.findByRole('switch', { name: 'Everything → #firehose' }));
-    await user.click(screen.getByRole('button', { name: 'Switch on' }));
+    await user.click(await screen.findByRole('button', { name: 'Switch on' }));
     const toast = await screen.findByText(/can't post yet/);
     expect(toast.textContent).toContain('Replace token');
     expect(toast.textContent).not.toMatch(API_WORDING);

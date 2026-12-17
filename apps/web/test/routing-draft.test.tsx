@@ -136,6 +136,7 @@ it('keeps conflicting segment draft fields visible until the author resolves the
   expect(screen.getByRole('button', { name: 'Remove condition: On GitHub' })).toBeVisible();
   expect(screen.getByLabelText('Tone')).toHaveValue('negative');
   await user.type(screen.getByLabelText('Name'), 'Draft');
+  await pickSlackTarget(user, 'C0WINS');
   expect(screen.getByRole('button', { name: 'Create rule' })).toBeDisabled();
   // Choosing an activity trigger instead leaves the segment behind.
   await user.selectOptions(screen.getByLabelText('Event type'), 'does something on a source');
@@ -156,7 +157,8 @@ it('does not offer Create for an all-sources rule with neither a member nor a se
   expect(create).toHaveAccessibleDescription(/needs a member or a segment/);
   await user.click(screen.getByRole('button', { name: '+ Add condition' }));
   await user.click(screen.getByRole('menuitem', { name: 'Member' }));
-  await user.type(screen.getByLabelText('Member'), member);
+  await screen.findByRole('option', { name: /Priya/ });
+  await user.selectOptions(screen.getByLabelText('Member'), 'mem-1');
   expect(screen.getByRole('button', { name: 'Create rule' })).toBeEnabled();
   expect(screen.queryByText(/needs a member or a segment/)).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Remove condition: Member' }));

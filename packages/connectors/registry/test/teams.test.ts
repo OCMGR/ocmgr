@@ -74,6 +74,18 @@ describe('Teams routing', () => {
       false,
     );
   });
+  it('identifies the actual team when the grant permits it', async () => {
+    request.mockReset();
+    reply({ value: [{ id: channelId, displayName: 'General' }] });
+    reply({ displayName: 'Community Inc.' });
+    const result = await runDiscover(row, teamsConnector, {
+      ...credentials,
+      scope: 'Channel.ReadBasic.All Team.ReadBasic.All',
+    });
+    expect(result.details.team).toEqual({ name: 'Community Inc.' });
+    expect(request.mock.calls[1]?.[0]).toBe(`${base}?$select=displayName`);
+  });
+
   it('paginates the roster, excludes guests, and does not expose emails or nonstaff in discovery', async () => {
     request.mockReset();
     const nonStaff = '12345678-1234-4000-9000-000000000016';

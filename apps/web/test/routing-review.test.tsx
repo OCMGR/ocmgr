@@ -34,35 +34,46 @@ async function edit() {
   return view;
 }
 
-it('creates a rule for a typed Slack user id missing from discovery', async () => {
+it('only offers named Slack colleagues and identifies the workspace', async () => {
   const { user } = mountAt('/settings?section=routing&rule=new');
   await user.click(await screen.findByRole('button', { name: 'To a colleague' }));
   await screen.findByRole('option', { name: 'Grace Hopper' });
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Person' }), 'Enter a Slack id…');
-  const input = screen.getByRole('textbox', { name: 'Slack user id' });
-  expect(input).toHaveValue('');
-  await user.type(input, 'U0UNLISTED');
-  await user.click(screen.getByRole('button', { name: 'Create rule' }));
-  await waitFor(() =>
-    expect(
-      recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
-    ).toMatchObject({ destination_user_id: 'U0UNLISTED' }),
-  );
+  expect(screen.queryByText(/Enter a Slack id/i)).toBeNull();
+  expect(screen.queryByRole('textbox', { name: 'Slack user id' })).toBeNull();
 });
 
-it('shows a channel id input when discovery succeeds without targets', async () => {
+it('keeps empty lists name-based and explains staff eligibility', async () => {
   server.use(
     http.get('/v1/connections/:id/discover', () =>
-      HttpResponse.json({
-        targets: [],
-        details: { team: { id: 'T1', name: 'Lattice', domain: 'lattice' } },
-      }),
+      HttpResponse.json({ targets: [], details: { team: { name: 'Lattice' } } }),
     ),
   );
-  mountAt('/settings?section=routing&rule=new');
-  expect(await screen.findByRole('textbox', { name: 'Channel id' })).toBeVisible();
-  expect(screen.queryByRole('combobox', { name: 'Channel' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Choose from the list' })).toBeNull();
+  const { user } = mountAt('/settings?section=routing&rule=new');
+  expect(await screen.findByText('Slack · Lattice')).toBeVisible();
+  expect(screen.getByLabelText('Channel')).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'To a colleague' }));
+  expect(screen.getByLabelText('Person')).toBeDisabled();
+  expect(screen.getByText(/Sync the Slack roster/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Create rule' })).toBeDisabled();
+});
+
+it('shows names in saved conditions and keeps their IDs when saving', async () => {
+  const tag = '11111111-1111-4111-8111-111111111111';
+  const member = '22222222-2222-4222-8222-222222222222';
+  serveRule({
+    filter: { tags: [tag], member },
+    member: { id: member, name: 'Bea Example' },
+    referenceLabels: { [tag]: 'Champions' },
+  });
+  const { user } = await edit();
+  expect(screen.getByLabelText('Person tag')).toHaveValue('Champions');
+  expect(screen.getByLabelText('Member')).toHaveDisplayValue('Bea Example');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() =>
+    expect(
+      recorded.find((r) => r.method === 'PATCH' && r.path.startsWith('/v1/routing-rules/'))?.body,
+    ).toMatchObject({ filter: { member, tags: [tag] } }),
+  );
 });
 
 it.each(['channel', 'teammate', 'connection'])(
@@ -201,6 +212,18 @@ it('returns focus to Add condition on Escape and keeps the sheet open', async ()
   expect(dialog).toContainElement(document.activeElement as HTMLElement);
 });
 
+it('blocks a sample if the workspace cannot be verified', async () => {
+  server.use(http.get('/v1/connections/:id/discover', () => HttpResponse.error()));
+  const { user } = mountAt('/settings?section=routing');
+  await user.click(
+    await screen.findByRole('button', { name: 'More actions for New issues → #support' }),
+  );
+  await user.click(screen.getByRole('menuitem', { name: 'Send a test message' }));
+  expect(await screen.findByText(/Could not verify the destination/)).toBeVisible();
+  expect(screen.getByRole('button', { name: /Send sample/ })).toBeDisabled();
+  expect(recorded.some((r) => r.path.endsWith('/test'))).toBe(false);
+});
+
 it.each(['escape', 'selection'])('restores row menu focus on %s', async (dismiss) => {
   const { user } = mountAt('/settings?section=routing');
   const more = await screen.findByRole('button', {
@@ -211,7 +234,15 @@ it.each(['escape', 'selection'])('restores row menu focus on %s', async (dismiss
   item.focus();
   await user.keyboard(dismiss === 'escape' ? '{Escape}' : '{Enter}');
   expect(screen.queryByRole('menu')).toBeNull();
-  expect(more).toHaveFocus();
+  if (dismiss === 'escape') expect(more).toHaveFocus();
+  else {
+    expect(await screen.findByRole('dialog', { name: 'Send a sample card?' })).toHaveTextContent(
+      '#support',
+    );
+    expect(recorded.some((r) => r.path.endsWith('/test'))).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(more).toHaveFocus());
+  }
 });
 
 it.each([false, true])('recovers outside focus on Tab (shift=%s)', async (shift) => {
@@ -219,6 +250,7 @@ it.each([false, true])('recovers outside focus on Tab (shift=%s)', async (shift)
   const opener = await screen.findByRole('button', { name: 'New rule' });
   await user.click(opener);
   const dialog = await screen.findByRole('dialog', { name: 'New rule' });
+  await pickSlackTarget(user, 'C0WINS');
   opener.focus();
   await user.tab({ shift });
   expect(dialog).toContainElement(document.activeElement as HTMLElement);
@@ -322,6 +354,55 @@ function serveTeams() {
     ),
   );
 }
+
+it.each(['member', 'segment'])(
+  'creates Teams notifications for a signed-in teammate on a %s',
+  async (kind) => {
+    serveTeams();
+    const { user } = mountAt(kind === 'member' ? '/members/mem-1' : '/segments?open=seg-1');
+    if (kind === 'member') {
+      await user.click(await screen.findByRole('button', { name: 'Notify me' }));
+      await user.click(await screen.findByRole('button', { name: 'Follow' }));
+    } else {
+      await user.click(await screen.findByRole('button', { name: 'Use this segment' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Notify me' }));
+      await user.click(await screen.findByRole('button', { name: 'Notify me' }));
+    }
+    await waitFor(() =>
+      expect(
+        recorded.find((r) => r.method === 'POST' && r.path === '/v1/routing-rules')?.body,
+      ).toMatchObject({
+        destination_connection_id: 'ms-team',
+        destination_user_email: 'ada@lattice.com',
+        ...(kind === 'segment'
+          ? { event_types: ['segment.entered', 'segment.left'], filter: { segment: 'seg-1' } }
+          : { filter: { member: 'mem-1' } }),
+      }),
+    );
+  },
+);
+
+it('explains an identity mismatch without asking for extra permissions', async () => {
+  serveTeams();
+  server.use(
+    http.post('/v1/routing-rules', () =>
+      HttpResponse.json(
+        {
+          error: {
+            code: 'USAGE',
+            message: 'No matching staff account on this connection. Sync the roster.',
+          },
+        },
+        { status: 400 },
+      ),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await user.click(await screen.findByRole('button', { name: 'Notify me' }));
+  await user.click(await screen.findByRole('button', { name: 'Follow' }));
+  expect(await screen.findByText(/No matching staff account/)).toBeVisible();
+  expect(screen.queryByText('Grant scope')).toBeNull();
+});
 
 it('creates a segment rule from the named Teams channel dropdown', async () => {
   serveTeams();

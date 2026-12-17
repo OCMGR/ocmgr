@@ -407,45 +407,67 @@ describe('Members redesign bulk actions', () => {
     expect(screen.queryByRole('toolbar', { name: 'Bulk actions' })).toBeNull();
   });
 
-  it('confirms before sending B17 user_email cards and retains only skipped members', async () => {
-    people();
-    slack();
-    server.use(
-      http.post('/v1/members/:id/send-card', async ({ request, params }) => {
-        recorded.push({
-          method: 'POST',
-          path: new URL(request.url).pathname,
-          search: new URLSearchParams(),
-          body: await request.json(),
-        });
-        return HttpResponse.json({
-          memberId: params.id,
-          channelId: 'D123',
-          sent: params.id === 'mem-1',
-          ...(params.id === 'mem-2' ? { reason: 'One card per person per minute' } : {}),
-        });
-      }),
-    );
-    const { user } = mountAt('/members');
-    const bar = await selectAll();
-    expect(bar.closest('.mobile-bottom-bar')).toBeNull();
-    await user.click(within(bar).getByRole('button', { name: 'Notify me' }));
-    expect(recorded.filter((r) => r.path.endsWith('/send-card'))).toHaveLength(0);
-    const dialog = screen.getByRole('dialog', { name: 'Send 2 member cards to your Slack DMs?' });
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(recorded.filter((r) => r.path.endsWith('/send-card'))).toHaveLength(0);
-    await user.click(within(bar).getByRole('button', { name: 'Notify me' }));
-    await user.click(screen.getByRole('button', { name: 'Send cards' }));
-    expect(
-      await screen.findByText('Sent 1 of 2 — 1 skipped: One card per person per minute'),
-    ).toBeVisible();
-    expect(bodyOf(posts('/v1/members/mem-1/send-card')[0])).toEqual({
-      connection_id: 'slack-api',
-      user_email: 'ada@lattice.com',
-    });
-    expect(screen.getByRole('checkbox', { name: 'Select Person 1' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Select Person 2' })).toBeChecked();
-  });
+  it.each(['Slack', 'Teams'])(
+    'confirms before sending %s user_email cards and retains only skipped members',
+    async (service) => {
+      people();
+      const connection = service === 'Teams' ? 'teams-api' : 'slack-api';
+      if (service === 'Slack') slack();
+      else
+        server.use(
+          http.get('/v1/connections', () =>
+            HttpResponse.json({
+              connections: [
+                {
+                  id: connection,
+                  kind: 'generic',
+                  connector: 'teams',
+                  name: 'Engineering',
+                  status: 'ready',
+                },
+              ],
+            }),
+          ),
+        );
+      server.use(
+        http.post('/v1/members/:id/send-card', async ({ request, params }) => {
+          recorded.push({
+            method: 'POST',
+            path: new URL(request.url).pathname,
+            search: new URLSearchParams(),
+            body: await request.json(),
+          });
+          return HttpResponse.json({
+            memberId: params.id,
+            channelId: 'D123',
+            sent: params.id === 'mem-1',
+            ...(params.id === 'mem-2' ? { reason: 'One card per person per minute' } : {}),
+          });
+        }),
+      );
+      const { user } = mountAt('/members');
+      const bar = await selectAll();
+      expect(bar.closest('.mobile-bottom-bar')).toBeNull();
+      await user.click(within(bar).getByRole('button', { name: 'Notify me' }));
+      expect(recorded.filter((r) => r.path.endsWith('/send-card'))).toHaveLength(0);
+      const dialog = screen.getByRole('dialog', {
+        name: `Send 2 member cards to your ${service} DMs?`,
+      });
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(recorded.filter((r) => r.path.endsWith('/send-card'))).toHaveLength(0);
+      await user.click(within(bar).getByRole('button', { name: 'Notify me' }));
+      await user.click(screen.getByRole('button', { name: 'Send cards' }));
+      expect(
+        await screen.findByText('Sent 1 of 2 — 1 skipped: One card per person per minute'),
+      ).toBeVisible();
+      expect(bodyOf(posts('/v1/members/mem-1/send-card')[0])).toEqual({
+        connection_id: connection,
+        user_email: 'ada@lattice.com',
+      });
+      expect(screen.getByRole('checkbox', { name: 'Select Person 1' })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Select Person 2' })).toBeChecked();
+    },
+  );
 
   it.each(['member', 'export-only', 'over-cap'] as const)(
     'explains Notify me disabled for %s on keyboard focus',

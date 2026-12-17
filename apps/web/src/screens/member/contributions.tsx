@@ -7,6 +7,7 @@ import { type SourceKind, useActivityFeed, useDeliveriesFor } from '../../api/qu
 import { docsUrl } from '../../lib/docs.js';
 import { activityHref, webHref } from '../../lib/href.js';
 import { sourceName } from '../../lib/language.js';
+import { deliveryLabel } from '../../lib/messaging.js';
 import { ViaTag } from '../../ui/LinkVia.js';
 import { cx } from '../../ui/primitives.js';
 import { usePhone } from '../../ui/Shell.js';
@@ -236,7 +237,7 @@ export function Contributions({ member }: { member: Member }) {
                           href={`/settings?section=routing&member=${member.memberId}`}
                           className="rounded-chip bg-wash px-1.5 py-0.5 text-fine"
                         >
-                          Routed → {d.destinationName ?? d.ruleName}
+                          Routed → {deliveryLabel(d)}
                           {d.postedAt ? ` · ${shortDate(d.postedAt)}` : ''}
                         </a>
                       </Tooltip>

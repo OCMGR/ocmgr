@@ -245,6 +245,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
          */
         adminEnabled: grants(principal.scopes, 'admin'),
         actor: actorFor(principal),
+        ...(principal.kind === 'session' ? { cardSenderName: principal.name } : {}),
         surface: principal.kind === 'session' ? 'web' : 'rest',
         // So `workspace_stats.billing` can say whether anything is enforcing
         // the plan it reports, rather than only what the plan says (ADR 0018).

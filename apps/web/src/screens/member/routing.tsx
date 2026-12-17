@@ -3,8 +3,10 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api, type Member, unwrap } from '../../api/client.js';
 import { ROUTING_RULES_KEY } from '../../api/queries/keys.js';
-import { useMemberDeliveries } from '../../api/queries.js';
+import { useDiscoveredTargets, useMemberDeliveries } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
+import { deliveryLabel, readableRuleName } from '../../lib/messaging.js';
+import { uiErrorText } from '../../lib/ui-error-text.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
@@ -147,11 +149,29 @@ export function MemberEnrichment({ member }: { member: Member }) {
   );
 }
 
+function HistoricalTarget({
+  delivery,
+  open,
+}: {
+  delivery: import('../../api/client.js').Delivery;
+  open: boolean;
+}) {
+  const discovery = useDiscoveredTargets(
+    open && !delivery.destinationName && !delivery.channelName
+      ? delivery.postedConnectionId
+      : undefined,
+  );
+  const label = deliveryLabel(delivery, discovery.data);
+  const name = readableRuleName(delivery.ruleName);
+  return <>{name.endsWith(` → ${label}`) ? name : `${name} → ${label}`}</>;
+}
+
 /** The full delivery log remains available without occupying the default rail. */
 export function MemberDeliveryHistory({ memberId }: { memberId: string }) {
   const deliveries = useMemberDeliveries(memberId);
+  const [open, setOpen] = useState(false);
   return (
-    <details className="text-fine">
+    <details className="text-fine" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer text-muted">Delivery history</summary>
       {deliveries.isPending ? (
         <span>Loading…</span>
@@ -163,7 +183,7 @@ export function MemberDeliveryHistory({ memberId }: { memberId: string }) {
         <ul>
           {deliveries.data?.deliveries.map((d) => (
             <li key={d.id} className="py-1">
-              {d.ruleName} → {d.destinationName ?? d.channelName ?? d.channelId} · {d.status}
+              <HistoricalTarget delivery={d} open={open} /> · {d.status}
               {d.postedAt && (
                 <>
                   {' · '}
@@ -179,7 +199,7 @@ export function MemberDeliveryHistory({ memberId }: { memberId: string }) {
                   </time>
                 </>
               )}
-              {d.error ? ` · ${d.error}` : ''}
+              {d.error ? ` · ${uiErrorText(d.error)}` : ''}
             </li>
           ))}
         </ul>

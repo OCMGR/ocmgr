@@ -25,6 +25,8 @@
 _metadata:
   major_version: 1
   minor_version: 3
+# Slack sets the bot avatar separately. Upload apps/web/public/ocmgr-slack.png
+# under Basic Information > Display Information in the installed app.
 display_information:
   name: Datum
   description: Community identity graph — reads members and activity, never posts unless you add a routing rule.

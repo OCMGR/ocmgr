@@ -1,8 +1,9 @@
 import type { UseQueryResult } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import type { DiscoveredTargets } from '../api/client.js';
-import { messagingLabel, provider } from '../lib/messaging.js';
-import { Control, cx } from './primitives.js';
+import { messagingLabel, provider, teamLabel } from '../lib/messaging.js';
+import { uiErrorMessage } from '../lib/ui-error-text.js';
+import { Control } from './primitives.js';
 import { Tooltip } from './Tooltip.js';
 
 /** The look of every field in a send or routing form. */
@@ -43,6 +44,38 @@ export function MessagingConnectionSelect({
   );
 }
 
+export function DestinationSummary({
+  connection,
+  details,
+  target,
+}: {
+  connection: MessagingChoice | undefined;
+  details?: Record<string, unknown> | undefined;
+  target?: string | undefined;
+}) {
+  if (!connection) return null;
+  const service = provider(connection);
+  const team = teamLabel(details);
+  return (
+    <span className="block rounded-control bg-wash px-3 py-2 text-cell" aria-live="polite">
+      <strong>
+        {service} · {team ?? connection.name}
+      </strong>
+      {target && <> → {target}</>}
+      {team && team !== connection.name && (
+        <span className="block text-fine text-muted">Via {connection.name}</span>
+      )}
+      {!team && details && (
+        <span className="block text-fine text-muted">
+          {service === 'Teams'
+            ? 'Team name unavailable. Reconnect with permission to read team names.'
+            : 'Workspace name unavailable. Check the Slack connection before posting.'}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export type SlackTargetKind = 'channel' | 'user';
 
 /**
@@ -52,8 +85,6 @@ export type SlackTargetKind = 'channel' | 'user';
  *
  * `discover` has already left out bots, deactivated accounts and everybody
  * who is not on this customer's own team, so "a colleague" can only be staff.
- * With `manualFallback`, a typed Slack id can also reach targets discovery
- * does not list, or stand in when discovery fails or returns no options.
  */
 export function SlackTargetPicker({
   connections,
@@ -66,7 +97,6 @@ export function SlackTargetPicker({
   targets,
   disabled = false,
   heldLabel,
-  manualFallback = false,
   help,
   docsHref,
   search = '',
@@ -82,7 +112,6 @@ export function SlackTargetPicker({
   disabled?: boolean;
   /** What to show for a saved value that `discover` does not list. */
   heldLabel?: string | undefined;
-  manualFallback?: boolean;
   help: string;
   docsHref: string;
   /** Narrows the listed options by name, for a separate search box. */
@@ -90,13 +119,16 @@ export function SlackTargetPicker({
 }) {
   const current = connections.find((c) => c.id === connectionId);
   const service = provider(current);
-  const [typed, setTyped] = useState(false);
   const options = (targets.data?.targets ?? []).filter((t) => t.kind === kind && t.selectable);
   const held = value !== '' && !options.some((t) => t.id === value);
-  // Slack supports pasting legacy targets. Teams always uses the named list.
-  const canType = manualFallback && service === 'Slack';
-  const manual =
-    canType && (typed || targets.isError || (targets.isSuccess && options.length === 0));
+  const selected = options.find((t) => t.id === value);
+  const destination = selected
+    ? kind === 'user'
+      ? `DM · ${selected.name}`
+      : `#${selected.name}`
+    : held
+      ? heldLabel
+      : undefined;
   const label = kind === 'channel' ? 'Channel' : 'Person';
   const fieldId = useId();
 
@@ -106,10 +138,7 @@ export function SlackTargetPicker({
         connections={connections}
         connectionId={connectionId}
         disabled={disabled}
-        onChange={(id) => {
-          setTyped(false);
-          onConnectionChange(id);
-        }}
+        onChange={onConnectionChange}
       />
       <div className="flex items-center gap-2">
         {(['channel', 'user'] as const).map((k) => (
@@ -133,86 +162,52 @@ export function SlackTargetPicker({
             {label}
           </Tooltip>
         </label>
-        {manual ? (
-          <input
-            id={fieldId}
-            aria-label={kind === 'user' ? 'Slack user id' : 'Channel id'}
-            disabled={disabled}
-            value={value}
-            placeholder={kind === 'user' ? 'U0123456' : 'C0123456'}
-            onChange={(e) => onChange(e.target.value.trim())}
-            className={cx(formFieldClass, 'font-mono')}
-          />
-        ) : (
-          <select
-            id={fieldId}
-            aria-label={label}
-            disabled={disabled || (service === 'Teams' && !options.length)}
-            value={value}
-            onChange={(e) => {
-              if (canType && e.target.value === '__manual') setTyped(true);
-              else onChange(e.target.value);
-            }}
-            className={formFieldClass}
-          >
-            <option value="">
-              {targets.isPending
-                ? `Asking ${service}…`
-                : options.length === 0
-                  ? 'Nothing to send to'
-                  : 'Choose…'}
+        <select
+          id={fieldId}
+          aria-label={label}
+          disabled={disabled || !options.length}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className={formFieldClass}
+        >
+          <option value="">
+            {targets.isPending
+              ? `Asking ${service}…`
+              : options.length === 0
+                ? 'Nothing to send to'
+                : 'Choose…'}
+          </option>
+          {held && (
+            <option value={value}>
+              {heldLabel ?? (kind === 'user' ? 'Saved colleague' : 'Saved channel')}
             </option>
-            {held && (
-              <option value={value}>
-                {heldLabel ??
-                  (service === 'Teams'
-                    ? kind === 'user'
-                      ? 'Saved colleague'
-                      : 'Saved channel'
-                    : value)}
+          )}
+          {options
+            .filter((t) => t.id === value || t.name.toLowerCase().includes(search.toLowerCase()))
+            .map((t) => (
+              <option key={t.id} value={t.id}>
+                {kind === 'channel' ? `#${t.name}` : t.name}
+                {t.note !== undefined ? ` · ${t.note}` : ''}
               </option>
-            )}
-            {options
-              .filter((t) => t.name.toLowerCase().includes(search.toLowerCase()))
-              .map((t) => (
-                <option key={t.id} value={t.id}>
-                  {kind === 'channel' ? `#${t.name}` : t.name}
-                  {t.note !== undefined ? ` · ${t.note}` : ''}
-                </option>
-              ))}
-            {canType && <option value="__manual">Enter a {service} id…</option>}
-          </select>
-        )}
-        {manual && typed && !targets.isError && options.length > 0 && (
-          <button
-            type="button"
-            disabled={disabled}
-            className="self-start text-fine text-accent-text"
-            onClick={() => setTyped(false)}
-          >
-            Choose from the list
-          </button>
-        )}
+            ))}
+        </select>
       </div>
-
-      {service === 'Teams' && kind === 'channel' && targets.isSuccess && !options.length && (
+      <DestinationSummary
+        connection={current}
+        details={targets.data?.details}
+        target={destination}
+      />
+      {targets.isSuccess && !options.length && (
         <p className="text-fine text-muted">
-          No available channels. Check the connected account’s access to this team.
-        </p>
-      )}
-      {service === 'Teams' && kind === 'user' && targets.isSuccess && !options.length && (
-        <p className="text-fine text-muted">
-          Sync the Teams roster and mark colleagues as team in Datum to send direct messages.
+          {kind === 'user'
+            ? `Sync the ${service} roster and mark colleagues as team in Datum to send direct messages.${service === 'Teams' ? ' Choose someone other than the connected sender.' : ''}`
+            : `No available channels. Check the connected account’s access to this ${service === 'Teams' ? 'team' : 'workspace'}.`}
         </p>
       )}
       {targets.isError && (
         <p role="alert" className="text-base text-ink">
-          Could not read{' '}
-          {service === 'Teams' && kind === 'user'
-            ? 'the Teams roster'
-            : 'that connection’s channels'}
-          : {targets.error.message}
-          {manual ? ` Enter a ${service} id instead.` : ''}{' '}
+          Could not read the {service} {kind === 'user' ? 'roster' : 'channels'}.{' '}
+          {uiErrorMessage(targets.error)}{' '}
           <button type="button" className="text-accent-text" onClick={() => void targets.refetch()}>
             Try again
           </button>

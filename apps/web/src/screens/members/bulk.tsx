@@ -11,6 +11,7 @@ import {
   membersExportHref,
   selectedExportHref,
   useConnections,
+  useDiscoveredTargets,
   useTags,
 } from '../../api/queries.js';
 import { useSegments } from '../../api/segments.js';
@@ -28,6 +29,7 @@ import {
   TagIcon,
 } from '../../ui/primitives.js';
 import { grouped, MobileActionBar, usePhone } from '../../ui/Shell.js';
+import { DestinationSummary } from '../../ui/SlackTargetPicker.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 
@@ -93,6 +95,7 @@ export function MembersBulk({
   const [chosen, setChosen] = useState('');
   const slack = choices.find((c) => c.id === chosen) ?? choices[0];
   const service = provider(slack);
+  const discovery = useDiscoveredTargets(confirm ? slack?.id : undefined);
   const why =
     !owner || forbidden
       ? 'Only a workspace owner can send cards, because they post into Slack or Teams.'
@@ -313,6 +316,11 @@ export function MembersBulk({
           }}
           onConfirm={send}
         >
+          <DestinationSummary
+            connection={slack}
+            details={discovery.data?.details}
+            target="Your direct messages"
+          />
           {choices.length > 1 && (
             <select
               aria-label="Messaging connection"

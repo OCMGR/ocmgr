@@ -106,6 +106,7 @@ export interface SubjectRow {
   connection_id: string | null;
   /** On a segment delivery: the segment's name and which way the person moved. */
   segment_name: string | null;
+  segment_id: string | null;
   transition: string | null;
 }
 
@@ -120,7 +121,7 @@ async function loadDeliveryRow(tx: TenantTx, deliveryId: string): Promise<Subjec
              coalesce(d.member_id, i.member_id) as member_id, i.source_kind, i.connection_id,
              a.type, a.ref, a.payload, coalesce(a.occurred_at, d.created_at) as occurred_at,
              (${titleWithFactSql('a')} #>> '{}') as fact_title,
-             seg.name as segment_name, d.transition
+             seg.name as segment_name, d.segment_id, d.transition
       ${DELIVERY_FROM}
       left join ${segments} seg on seg.id = d.segment_id
       where d.id = ${deliveryId}::uuid
@@ -170,6 +171,11 @@ export async function loadDeliverySubject(
       event: {
         type: row.transition === 'left' ? 'segment.left' : 'segment.entered',
         source: 'segment',
+        ...(options.publicUrl && row.segment_id
+          ? {
+              url: `${options.publicUrl.replace(/\/+$/, '')}/segments?open=${encodeURIComponent(row.segment_id)}`,
+            }
+          : {}),
         ...(row.segment_name !== null ? { title: row.segment_name } : {}),
         occurredAt: iso(row.occurred_at),
       },
@@ -202,6 +208,7 @@ export async function loadDeliverySubject(
     ...(options.publicUrl !== undefined
       ? { memberUrl: `${options.publicUrl.replace(/\/+$/, '')}/members/${row.member_id}` }
       : {}),
+    ...(filter.needs_reply ? { replyHours: filter.needs_reply.after_hours } : {}),
     ...(filter.first_time_contributor ? { firstTimeContributor: true } : {}),
     ...(row.rule_template !== null ? { template: row.rule_template } : {}),
   };

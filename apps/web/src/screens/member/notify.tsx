@@ -1,12 +1,12 @@
-import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
-import { useConnections, useCreateRoutingRule } from '../../api/queries.js';
+import { useConnections, useCreateRoutingRule, useDiscoveredTargets } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { isMessagingConnection, messagingLabel, provider } from '../../lib/messaging.js';
 import { uiErrorMessage } from '../../lib/ui-error-text.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
+import { DestinationSummary } from '../../ui/SlackTargetPicker.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { useMemberRules } from './routing.js';
@@ -23,6 +23,7 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
   const email = session.data?.user?.email;
   const slack = (connections.data?.connections ?? []).filter(isMessagingConnection);
   const connection = slack.find((c) => c.id === chosen) ?? slack[0];
+  const discovery = useDiscoveredTargets(open ? connection?.id : undefined);
   const owner = activeWorkspace(session.data)?.role === 'owner';
   // The rule name is opaque identity metadata, never the community member's name.
   const ruleName = `Notify ${session.data?.user?.id ?? 'me'} about member ${memberId}`;
@@ -66,7 +67,10 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
               className="rounded-control border border-input-rule bg-ground p-2"
               value={connection.id}
               disabled={create.isPending}
-              onChange={(e) => setChosen(e.target.value)}
+              onChange={(e) => {
+                create.reset();
+                setChosen(e.target.value);
+              }}
             >
               {slack.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -75,13 +79,20 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
               ))}
             </select>
           </label>
-          <p className="text-base">{connection.name} · DMs you when this person contributes.</p>
+          <DestinationSummary
+            connection={connection}
+            details={discovery.data?.details}
+            target="Your direct messages"
+          />
+          <p className="text-base">
+            Follow new contributions using your staff account with the same email as your Datum
+            sign-in.
+            {provider(connection) === 'Teams' &&
+              ' Teams requires a different account to send the notifications.'}
+          </p>
           {create.error && (
             <p role="alert" className="text-base">
-              {uiErrorMessage(create.error)}{' '}
-              <Link to="/sources/$id" params={{ id: connection.id }} className="text-accent-text">
-                Grant scope
-              </Link>
+              {uiErrorMessage(create.error)}
             </p>
           )}
           <div className="flex justify-end gap-2">
@@ -99,6 +110,9 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
                     filter: { member: memberId },
                     destinationConnectionId: connection.id,
                     destinationUserEmail: email,
+                    ...(session.data?.user?.name
+                      ? { destinationUserName: session.data.user.name }
+                      : {}),
                   },
                   {
                     onSuccess: () => {

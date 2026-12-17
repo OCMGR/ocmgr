@@ -11,15 +11,22 @@ import {
   unwrap,
 } from '../../api/client.js';
 import { useEventSubscriptions } from '../../api/event-subscriptions.js';
-import { useConnections, useDestinations } from '../../api/queries.js';
+import {
+  useConnections,
+  useDestinations,
+  useDiscoveredTargets,
+  useMember,
+  useMembers,
+  useTags,
+} from '../../api/queries.js';
 import { verifyConnection } from '../../api/verification.js';
 import { docsUrl } from '../../lib/docs.js';
 import { sourceName } from '../../lib/language.js';
-import { messagingLabel, provider } from '../../lib/messaging.js';
+import { messagingLabel, provider, readableRuleName } from '../../lib/messaging.js';
 import { connectionHref } from '../../lib/redirect.js';
 import { routingSourceGroups } from '../../lib/routing-sources.js';
 import { ago } from '../../lib/since.js';
-import { uiErrorText } from '../../lib/ui-error-text.js';
+import { uiErrorMessage, uiErrorText } from '../../lib/ui-error-text.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Field, inputClass } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
@@ -33,7 +40,11 @@ import {
 } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { grouped, usePhone } from '../../ui/Shell.js';
-import { MessagingConnectionSelect, SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
+import {
+  DestinationSummary,
+  MessagingConnectionSelect,
+  SlackTargetPicker,
+} from '../../ui/SlackTargetPicker.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip, tooltipOwnsKey } from '../../ui/Tooltip.js';
@@ -119,7 +130,8 @@ const pastVerb = (type: string): string => eventVerb(type).replace(/^./, (c) => 
 type SentencePart = { text: string; emphasis: boolean };
 function ruleSentenceParts(rule: RoutingRule): SentencePart[] {
   const f = rule.filter;
-  const label = (id: string) => rule.referenceLabels?.[id] ?? id;
+  const label = (id: string) =>
+    rule.referenceLabels?.[id] ?? (/^[a-f0-9-]{36}$/i.test(id) ? 'Saved condition' : id);
   const parts: SentencePart[] = [];
   const add = (text: string, emphasis = false) => parts.push({ text, emphasis });
   const who =
@@ -195,7 +207,8 @@ export function ruleSentence(rule: RoutingRule): string {
 /** Keep the narrowing conditions visible beside the compact source and trigger. */
 function ruleFilterSummary(rule: RoutingRule): { key: string; text: string }[] {
   const f = rule.filter;
-  const label = (id: string) => rule.referenceLabels?.[id] ?? id;
+  const label = (id: string) =>
+    rule.referenceLabels?.[id] ?? (/^[a-f0-9-]{36}$/i.test(id) ? 'Saved condition' : id);
   return [
     { key: 'member', text: f.member ? (rule.member?.name ?? label(f.member)) : '' },
     { key: 'repo_names', text: orList(f.repo_names ?? []) },
@@ -226,20 +239,20 @@ function ruleFilterSummary(rule: RoutingRule): { key: string; text: string }[] {
 function recipientLabel(rule: RoutingRule): string {
   const d = rule.destination;
   // A legacy viewer-relative label must not claim to identify a different viewer.
-  return (d.userName === 'me' ? undefined : d.userName) ?? d.userId ?? 'somebody';
+  return (d.userName === 'me' ? undefined : d.userName) ?? 'Saved colleague';
 }
 
 /**
  * `#support` or `DM · Ada` — what a rule's destination is called on a screen.
  *
- * The id is the fallback rather than the label: `C0123456` tells somebody
- * nothing, but it is better than an empty space when a saved rule has no label.
  */
 export function destinationLabel(rule: RoutingRule): string {
   const d = rule.destination;
   return d.kind === 'user'
     ? `DM · ${recipientLabel(rule)}`
-    : `#${d.channelName ?? d.channelId ?? ''}`;
+    : d.channelName
+      ? `#${d.channelName}`
+      : 'Saved channel';
 }
 
 /**
@@ -424,6 +437,55 @@ export function Routing({
 
   const [confirmRule, setConfirmRule] = useState<RoutingRule | null>(null);
   const [joinRule, setJoinRule] = useState<RoutingRule | null>(null);
+  const [sampleRule, setSampleRule] = useState<RoutingRule | null>(null);
+  const pendingRule = confirmRule ?? joinRule ?? sampleRule;
+  const pendingConnection = state.destinations.find(
+    (c) => c.id === pendingRule?.destination.connectionId,
+  );
+  const pendingDiscovery = useDiscoveredTargets(pendingConnection?.id);
+  const lookupFailed = pendingDiscovery.isError || pendingDiscovery.data?.ok === false;
+  const verifying =
+    !pendingConnection || pendingDiscovery.isPending || pendingDiscovery.isFetching || lookupFailed;
+  const saved = pendingRule?.destination;
+  const currentTarget = pendingDiscovery.data?.targets.find((t) =>
+    saved?.kind === 'user'
+      ? t.kind === 'user' && t.id === saved.userId
+      : t.kind === 'channel' && t.id === saved?.channelId,
+  );
+  const confirmedLabel = currentTarget
+    ? currentTarget.kind === 'user'
+      ? `DM · ${currentTarget.name}`
+      : `#${currentTarget.name}`
+    : pendingRule
+      ? destinationLabel(pendingRule)
+      : '';
+  const confirmation =
+    pendingRule &&
+    (lookupFailed ? (
+      <span className="block text-cell" role="alert">
+        Could not verify the destination.{' '}
+        {pendingDiscovery.error
+          ? uiErrorMessage(pendingDiscovery.error)
+          : uiErrorText(pendingDiscovery.data?.message ?? '')}{' '}
+        <button
+          type="button"
+          className="text-accent-text"
+          onClick={() => void pendingDiscovery.refetch()}
+        >
+          Try again
+        </button>
+      </span>
+    ) : pendingConnection ? (
+      <DestinationSummary
+        connection={pendingConnection}
+        details={pendingDiscovery.data ? (pendingDiscovery.data.details ?? {}) : undefined}
+        target={confirmedLabel}
+      />
+    ) : (
+      <span className="block text-cell">
+        {destinationLabel(pendingRule)} · Check the messaging connection in Sources.
+      </span>
+    ));
   const [skippedRule, setSkippedRule] = useState<RoutingRule | null>(null);
   const join = useMutation({
     mutationFn: async (rule: RoutingRule) => {
@@ -592,7 +654,7 @@ export function Routing({
                 blocked={blocked || rule.state === 'paused'}
                 postingHeld={ready?.checkedAt != null && !ready.canPost}
                 onEdit={() => openEdit(rule)}
-                onTest={() => sendTest(rule)}
+                onTest={() => setSampleRule(rule)}
                 onToggle={() => (rule.enabled ? toggle(rule) : setConfirmRule(rule))}
                 onDelete={() => setArchiving(rule)}
                 onJoin={() => setJoinRule(rule)}
@@ -664,27 +726,44 @@ export function Routing({
           </div>
         </div>
       )}
+      {sampleRule && (
+        <Confirm
+          title="Send a sample card?"
+          action="Send sample"
+          busy={test.isPending || verifying}
+          onClose={() => setSampleRule(null)}
+          onConfirm={() => {
+            sendTest(sampleRule);
+            setSampleRule(null);
+          }}
+        >
+          {confirmation}
+          This posts one visible message. The rule’s enabled state stays the same.
+        </Confirm>
+      )}
       {confirmRule && (
         <Confirm
-          title={`Start posting to ${destinationLabel(confirmRule)}?`}
+          title={`Start posting to ${confirmedLabel}?`}
           action="Switch on"
-          busy={update.isPending}
+          busy={update.isPending || verifying}
           onClose={() => setConfirmRule(null)}
           onConfirm={() => toggle(confirmRule)}
         >
-          Matching community activity will be posted to {destinationLabel(confirmRule)}.
+          {confirmation}
+          Matching community activity will be posted here.
         </Confirm>
       )}
       {joinRule && (
         <Confirm
-          title={`Let the app join ${destinationLabel(joinRule)}?`}
+          title={`Let the app join ${confirmedLabel}?`}
           action="Join and send test"
-          busy={join.isPending}
+          busy={join.isPending || verifying}
           onClose={() => setJoinRule(null)}
           onConfirm={() => join.mutate(joinRule)}
         >
-          The Slack app will join {destinationLabel(joinRule)} and any other public channel a rule
-          posts to, then post one test card.
+          {confirmation}
+          The Slack app will join {confirmedLabel} and any other public channel a rule posts to,
+          then post one test card.
         </Confirm>
       )}
       {skippedRule && <SkippedCards rule={skippedRule} onClose={() => setSkippedRule(null)} />}
@@ -697,7 +776,7 @@ export function Routing({
 
       {archiving !== null && (
         <Confirm
-          title={`Archive ${archiving.name}?`}
+          title={`Archive ${readableRuleName(archiving.name)}?`}
           action="Archive"
           busy={remove.isPending}
           onClose={() => setArchiving(null)}
@@ -800,7 +879,7 @@ export function RuleRow({
             type="button"
             role="switch"
             aria-checked={rule.enabled}
-            aria-label={rule.name}
+            aria-label={readableRuleName(rule.name)}
             disabled={toggleDisabled}
             onClick={onToggle}
             className={cx(SWITCH_TRACK(rule.enabled), rule.enabled && 'bg-accent!')}
@@ -813,7 +892,7 @@ export function RuleRow({
         <div className={cx('text-row', draft && 'text-muted')}>
           <button
             type="button"
-            aria-label={`Edit ${rule.name}`}
+            aria-label={`Edit ${readableRuleName(rule.name)}`}
             aria-describedby={descriptionId}
             onClick={onEdit}
             className="text-left hover:underline"
@@ -834,7 +913,7 @@ export function RuleRow({
                 <strong className="font-semibold">{destinationLabel(rule)}</strong>
               </span>
             ) : (
-              <span className="font-medium text-ink">{rule.name}</span>
+              <span className="font-medium text-ink">{readableRuleName(rule.name)}</span>
             )}
           </button>
           <span id={descriptionId} className="sr-only">
@@ -981,7 +1060,7 @@ export function RuleRow({
       >
         {stats?.lastDeliveredAt ? ago(stats.lastDeliveredAt) : stats ? 'Not yet' : '—'}
       </div>
-      <RowMenu label={`More actions for ${rule.name}`}>
+      <RowMenu label={`More actions for ${readableRuleName(rule.name)}`}>
         {(close) => (
           <>
             <RowMenuItem
@@ -1243,7 +1322,7 @@ function SkippedCards({ rule, onClose }: { rule: RoutingRule; onClose: () => voi
       ) : (
         deliveries.data.deliveries.map((d) => (
           <div key={d.id} className="border-b border-rule py-2 text-cell">
-            {d.error ?? 'Skipped'}
+            {d.error ? uiErrorText(d.error) : 'Skipped'}
           </div>
         ))
       )}
@@ -1515,14 +1594,19 @@ function RuleSheet({
 
   const heldName = (() => {
     const d = editing?.destination;
-    if (d === undefined || draft.channel !== ((d.kind === 'user' ? d.userId : d.channelId) ?? ''))
+    if (
+      destinationChanged ||
+      d === undefined ||
+      draft.channel !== ((d.kind === 'user' ? d.userId : d.channelId) ?? '')
+    )
       return undefined;
     return d.kind === 'user' ? d.userName : d.channelName;
   })();
-  const teams = provider(destinations.find((c) => c.id === chosen)) === 'Teams';
-  const unavailable = teams && !draft.dmMe && !chosenOption && (!editing || destinationChanged);
+  const memberMissing = shownConditions.includes('member') && !draft.member;
+  const unavailable =
+    memberMissing || (!draft.dmMe && !chosenOption && (!editing || destinationChanged));
   const person = draft.destinationKind === 'user';
-  const fallback = teams ? (person ? 'Saved colleague' : 'Saved channel') : draft.channel;
+  const fallback = person ? 'Saved colleague' : 'Saved channel';
   const destName =
     draft.channel === ''
       ? undefined
@@ -1919,6 +2003,7 @@ function RuleSheet({
                     key={key}
                     kind={key}
                     values={draft[key]}
+                    labels={editing?.referenceLabels}
                     disabled={pending}
                     focus={focusKey === key}
                     conflict={isSegment && key === 'activityTag'}
@@ -1955,23 +2040,11 @@ function RuleSheet({
                         ))}
                       </select>
                     ) : (
-                      <input
-                        aria-label={CONDITIONS[key].aria}
-                        value={draft[key]}
+                      <MemberCondition
+                        value={draft.member}
                         disabled={pending}
-                        // biome-ignore lint/a11y/noAutofocus: the field somebody just asked to add.
-                        autoFocus={focusKey === key}
-                        placeholder={key === 'member' ? 'member id' : 'name'}
-                        title={
-                          key === 'member' && editing?.member?.name !== undefined
-                            ? editing.member.name
-                            : undefined
-                        }
-                        onChange={(e) => set({ [key]: e.target.value } as Partial<Draft>)}
-                        className={cx(
-                          'min-w-[60px] bg-transparent text-base text-ink outline-none [field-sizing:content]',
-                          key === 'member' && 'font-mono',
-                        )}
+                        saved={editing?.member}
+                        onChange={(member) => set({ member })}
                       />
                     )}
                   </ConditionChip>
@@ -2043,6 +2116,11 @@ function RuleSheet({
               </p>
             ) : draft.dmMe ? (
               <>
+                <DestinationSummary
+                  connection={destinations.find((c) => c.id === chosen)}
+                  details={state.targets.data?.details}
+                  target="Your direct messages"
+                />
                 <MessagingConnectionSelect
                   connections={destinations}
                   connectionId={chosen}
@@ -2083,7 +2161,6 @@ function RuleSheet({
                       ? `#${heldName}`
                       : heldName
                 }
-                manualFallback
                 help="Rules post to a channel, or DM someone on your own team."
                 docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
               />
@@ -2095,14 +2172,16 @@ function RuleSheet({
               <Field label="Organization tags" as="div">
                 {(draft.organisationTags.length ? draft.organisationTags : ['']).map(
                   (tag, index) => (
-                    <input
+                    <TagConditionField
                       key={String(index)}
-                      aria-label="Organization tag"
-                      className={cx(inputClass, 'w-full')}
+                      label="Organization tag"
                       value={tag}
-                      onChange={(e) => {
+                      labels={editing?.referenceLabels}
+                      disabled={pending}
+                      focus={false}
+                      onChange={(next) => {
                         const tags = [...draft.organisationTags];
-                        tags[index] = e.target.value;
+                        tags[index] = next;
                         set({ organisationTags: tags });
                       }}
                     />
@@ -2126,7 +2205,7 @@ function RuleSheet({
             <SectionLabel>Name</SectionLabel>
             <input
               aria-label="Name"
-              value={draft.name}
+              value={readableRuleName(draft.name)}
               disabled={pending}
               placeholder={generated}
               onChange={(e) => set({ name: e.target.value })}
@@ -2181,7 +2260,9 @@ function RuleSheet({
                   : incompatible
                     ? 'Remove the conditions marked in red before sending a test.'
                     : unavailable
-                      ? 'Choose a Teams destination.'
+                      ? memberMissing
+                        ? 'Choose a member for the condition.'
+                        : 'Choose a channel or colleague.'
                       : destinationChanged
                         ? 'Save destination changes before sending a test.'
                         : blocked
@@ -2220,7 +2301,9 @@ function RuleSheet({
                 noDestination
                   ? 'Connect Slack or Teams to create a rule.'
                   : unavailable
-                    ? 'Choose a Teams destination.'
+                    ? memberMissing
+                      ? 'Choose a member for the condition.'
+                      : 'Choose a channel or colleague.'
                     : incompatible
                       ? `Remove the conditions marked in red before saving: a segment rule takes only Person tag.`
                       : triggerless
@@ -2257,9 +2340,117 @@ function RuleSheet({
 }
 
 /** Each tag has its own field; punctuation never separates tag values. */
+function MemberCondition({
+  value,
+  saved,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  saved: RoutingRule['member'];
+  disabled: boolean;
+  onChange: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [settled, setSettled] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(query.trim()), 180);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const results = useMembers(settled, {});
+  const people = results.data?.pages.flatMap((page) => page.members) ?? [];
+  const savedName = saved?.id === value ? saved.name : undefined;
+  const held = value && !people.some((m) => m.memberId === value);
+  const profile = useMember(held && !savedName ? value : undefined);
+  return (
+    <>
+      <input
+        type="search"
+        aria-label="Find a member"
+        placeholder="Search names"
+        value={query}
+        disabled={disabled}
+        className="w-32 bg-transparent text-base"
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      <select
+        aria-label="Member"
+        value={value}
+        disabled={disabled || settled !== query.trim()}
+        className="max-w-48 bg-transparent text-base"
+        onChange={(e) => {
+          onChange(e.target.value);
+          setQuery('');
+        }}
+      >
+        <option value="">
+          {results.isError
+            ? 'Search unavailable'
+            : results.isPending
+              ? 'Loading…'
+              : 'Choose a member'}
+        </option>
+        {held && (
+          <option value={value}>
+            {savedName ?? profile.data?.name ?? profile.data?.handle ?? 'Selected member'}
+          </option>
+        )}
+        {people.map((m) => (
+          <option key={m.memberId} value={m.memberId}>
+            {m.name ?? m.handle ?? 'Unnamed member'}
+            {m.handle && m.name && m.name !== m.handle ? ` · ${m.handle}` : ''}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
+
+function TagConditionField({
+  label,
+  value,
+  labels,
+  disabled,
+  focus,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  labels: Record<string, string> | undefined;
+  disabled: boolean;
+  focus: boolean;
+  onChange: (v: string) => void;
+}) {
+  const listId = useId();
+  const tags = useTags();
+  const options = tags.data?.tags ?? [];
+  const name = labels?.[value] ?? options.find((t) => t.id === value)?.name;
+  return (
+    <>
+      <input
+        aria-label={label}
+        value={name ?? (/^[a-f0-9-]{36}$/i.test(value) ? '' : value)}
+        list={listId}
+        disabled={disabled}
+        // biome-ignore lint/a11y/noAutofocus: focus a newly requested condition.
+        autoFocus={focus}
+        placeholder={value && !name ? 'Saved tag' : 'Choose a tag'}
+        onChange={(e) => onChange(e.target.value)}
+        className="min-w-[100px] bg-transparent text-base text-ink outline-none [field-sizing:content]"
+      />
+      <datalist id={listId}>
+        {options.map((t) => (
+          <option key={t.id} value={t.name} />
+        ))}
+      </datalist>
+    </>
+  );
+}
+
 function TagConditions({
   kind,
   values,
+  labels,
   disabled,
   focus,
   conflict,
@@ -2268,6 +2459,7 @@ function TagConditions({
 }: {
   kind: 'activityTag' | 'actorTag';
   values: string[];
+  labels?: Record<string, string> | undefined;
   disabled: boolean;
   focus: boolean;
   conflict: boolean;
@@ -2290,15 +2482,13 @@ function TagConditions({
             else onChange(shown.filter((_, i) => i !== index));
           }}
         >
-          <input
-            aria-label={CONDITIONS[kind].aria}
+          <TagConditionField
+            label={CONDITIONS[kind].aria}
             value={value}
+            labels={labels}
             disabled={disabled}
-            // biome-ignore lint/a11y/noAutofocus: the first field of a newly added condition.
-            autoFocus={focus && index === 0}
-            placeholder="name"
-            onChange={(e) => onChange(shown.map((tag, i) => (i === index ? e.target.value : tag)))}
-            className="min-w-[60px] bg-transparent text-base text-ink outline-none [field-sizing:content]"
+            focus={focus && index === 0}
+            onChange={(next) => onChange(shown.map((tag, i) => (i === index ? next : tag)))}
           />
         </ConditionChip>
       ))}
@@ -2378,6 +2568,11 @@ function CardPreview({
     <div className="flex gap-2.5 rounded-panel border border-rule bg-panel p-3.5">
       <div className="w-1 shrink-0 self-stretch rounded-xs bg-accent-text" aria-hidden="true" />
       <div className="flex min-w-0 flex-col gap-1">
+        {draft.replyHours && (
+          <p className="text-fine font-semibold">
+            Needs a reply · Unanswered for at least {draft.replyHours}h
+          </p>
+        )}
         <p className="text-row leading-5 font-semibold text-ink">
           <Slot>Member name</Slot> {verb ?? <Slot>what they did</Slot>}
           {draft.trigger !== 'segment' && (
@@ -2386,16 +2581,20 @@ function CardPreview({
             </>
           )}
         </p>
-        <p className="text-base leading-[18px] text-ink">
-          <Slot>Company</Slot> · <Slot>Job title</Slot> · first seen <Slot>date</Slot>
-        </p>
         <p className="text-fine text-muted">
-          {draft.trigger === 'segment' || draft.source === '' ? (
-            <Slot>Source</Slot>
-          ) : (
-            sourceName(draft.source)
-          )}{' '}
-          · <Slot>where</Slot> · <Slot>when</Slot>
+          {draft.trigger !== 'segment' && (
+            <>
+              {draft.source ? sourceName(draft.source) : <Slot>Source</Slot>} · <Slot>where</Slot> ·{' '}
+            </>
+          )}
+          <Slot>when</Slot>
+        </p>
+        <p className="text-base leading-[18px] text-ink">
+          <Slot>Job title</Slot> · <Slot>Company</Slot> · first seen <Slot>date</Slot>
+        </p>
+        <p className="text-fine text-accent-text">
+          {draft.replyHours && <>Open thread · </>}
+          {draft.trigger === 'segment' && <>View segment · </>}View member in Datum
         </p>
       </div>
     </div>

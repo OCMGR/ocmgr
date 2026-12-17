@@ -38,6 +38,8 @@ const run: TenantRunner = async (fn) => {
 const runtime = { actor: { type: 'user' as const }, connectorFor: vi.fn(), posterFor: vi.fn() };
 const rule = {
   id: 'rule',
+  filter: { not_team: true },
+  eventTypes: [],
   destination: { kind: 'channel', connectionId: 'connection', channelId: 'C1' },
 } as Awaited<ReturnType<typeof getRoutingRule>>;
 beforeEach(() => {

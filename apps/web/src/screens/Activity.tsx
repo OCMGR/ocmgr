@@ -32,10 +32,11 @@ import { docsUrl } from '../lib/docs.js';
 import { activityHref } from '../lib/href.js';
 import { sourceName } from '../lib/language.js';
 import { memberTotalLabel } from '../lib/member-total.js';
-import { messageLink, messagingLabel, receiptProvider } from '../lib/messaging.js';
+import { deliveryLabel, messageLink, messagingLabel, receiptProvider } from '../lib/messaging.js';
 import { activityRoutingDraft } from '../lib/routing-draft.js';
 import { uniformSource } from '../lib/routing-sources.js';
 import { ago, dayKey } from '../lib/since.js';
+import { uiErrorText } from '../lib/ui-error-text.js';
 import { SearchInput } from '../ui/Field.js';
 import { ViaTag } from '../ui/LinkVia.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -1888,7 +1889,7 @@ function Status({ deliveries }: { deliveries: readonly Delivery[] }) {
   const sent = deliveries.filter((d) => d.status === 'sent');
   const first = sent[0];
   if (first) {
-    const channel = `#${(first.channelName ?? first.channelId).replace(/^#/, '')}`;
+    const channel = deliveryLabel(first);
     return (
       <Tooltip content={`Posted to ${channel} by the routing rule.`} docsHref={docsUrl('routing')}>
         <span className="shrink-0 text-ink">
@@ -1901,7 +1902,10 @@ function Status({ deliveries }: { deliveries: readonly Delivery[] }) {
   const stuck = deliveries.find((d) => d.status === 'skipped' || d.status === 'failed');
   if (stuck)
     return (
-      <Tooltip content={stuck.error ?? 'No reason was recorded.'} docsHref={docsUrl('routing')}>
+      <Tooltip
+        content={stuck.error ? uiErrorText(stuck.error) : 'No reason was recorded.'}
+        docsHref={docsUrl('routing')}
+      >
         <span className="shrink-0 text-ink">· Could not send</span>
       </Tooltip>
     );

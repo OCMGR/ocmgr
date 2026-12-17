@@ -192,6 +192,8 @@ export interface ToolContext extends ApiKeyCapabilities {
     finishPendingRotationOnly?: boolean,
   ): ReturnType<typeof prepareConnectionWebhook>;
   publicUrl?: string;
+  /** Authenticated name for manual routing cards. */
+  cardSenderName?: string;
   enqueueInbound?(id: string): Promise<void>;
   previewBackfill?(input: BackfillRequest): Promise<BackfillSubmission>;
   enqueueBackfill?(input: BackfillRequest): Promise<BackfillSubmission>;
@@ -318,6 +320,8 @@ export interface DirectContextOptions extends ApiKeyCapabilities {
    */
   feedbackNotify?(record: FeedbackRecord, workspaceId: string): Promise<boolean>;
   publicUrl?: string;
+  /** Authenticated name for manual routing cards. */
+  cardSenderName?: string;
   enqueueSinkBackfill?(
     workspaceId: string,
     sinkId: string,
@@ -491,6 +495,7 @@ export function directContext(options: DirectContextOptions): ToolContext {
       ? {}
       : { apiKeyCreatorEmails: options.apiKeyCreatorEmails }),
     ...(options.publicUrl === undefined ? {} : { publicUrl: options.publicUrl }),
+    ...(options.cardSenderName ? { cardSenderName: options.cardSenderName } : {}),
     actor: options.actor ?? { type: 'api', id: 'mcp' },
     surface: options.surface ?? 'mcp',
     writeEnabled: options.writeEnabled ?? false,

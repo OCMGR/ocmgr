@@ -48,13 +48,7 @@ import {
 import { VaultError, VaultWorkspaceNotFoundError } from '@ocmgr/vault';
 import { ZodError, type z } from 'zod';
 import { ChartRendererBusyError } from './chart-worker.js';
-import {
-  MAX_BULK_UNDO,
-  ROUTING_TEST_COOLDOWN_SECONDS,
-  SINK_ORGANISATION_TOPICS,
-  SINK_TOPICS,
-  TEAM_TAG,
-} from './constants.js';
+import { MAX_BULK_UNDO, SINK_ORGANISATION_TOPICS, SINK_TOPICS, TEAM_TAG } from './constants.js';
 /** Raised by `matchIdentities` on a workspace whose stored keys are not at `BLOCKING_KEY_VERSION`. */
 export class KeysBehindError extends Error {
   constructor() {
@@ -1611,19 +1605,9 @@ export class RoutingDestinationNotTeamError extends Error {
     readonly known: boolean,
   ) {
     super(
-      TEAMS_USER_ID.test(userId)
-        ? 'This Microsoft Teams account is not on your team. Sync the roster and check the member’s team tag or verified team domain.'
-        : known
-          ? `Slack user ${userId} is not on your team, and a routing rule only sends direct ` +
-            'messages to your own staff — never to the community. Someone counts as team when ' +
-            'they have a verified email on one of this workspace’s team domains ' +
-            '(set_workspace_settings with teamDomains), or the reserved `team` tag ' +
-            '(tag_member with member_id and tag: team). If you meant to tell the community ' +
-            'about something, point the rule at a channel instead.'
-          : `Slack user ${userId} is not anybody this workspace has ingested, so ocmgr ` +
-            'cannot tell whether they are on your team — and a rule only direct-messages your ' +
-            'own staff. Use run_backfill with the Slack connection id so the member list is ' +
-            'current, then check the id with list_discovered_targets.',
+      known
+        ? `This ${TEAMS_USER_ID.test(userId) ? 'Microsoft Teams' : 'Slack'} account is not on your team. Direct messages are for staff only. Check the team tag on the member’s profile or your verified team domains in Datum.`
+        : 'This account is missing from the synced roster. Sync the connection and choose a staff member.',
     );
     this.name = 'RoutingDestinationNotTeamError';
   }
@@ -1635,14 +1619,15 @@ export class RoutingDestinationNotTeamError extends Error {
  */
 export class RoutingTestCooldownError extends Error {
   constructor(
-    /** The rule, or the Slack user id an ad-hoc test was addressed to. */
+    /** Retained for existing clients reading structured retry details. */
     readonly rule: string,
     readonly retryAfterSeconds: number,
+    subject: 'test' | 'member' = 'test',
   ) {
     super(
-      `${rule} was tested less than ${ROUTING_TEST_COOLDOWN_SECONDS} seconds ago; ` +
-        `it can be tested again in ${retryAfterSeconds}s. A test posts a real message into a ` +
-        'real conversation, so it is rate limited per destination rather than per caller.',
+      subject === 'member'
+        ? `A card about this member was just shared. Wait ${retryAfterSeconds}s before sharing this member or their activity again, even to a different destination.`
+        : `A test message was just sent. Try again in ${retryAfterSeconds}s.`,
     );
     this.name = 'RoutingTestCooldownError';
   }

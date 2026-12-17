@@ -389,7 +389,7 @@ export async function createRoutingRule(
     if (destinationUserId === undefined) {
       throw new RequestRefusedError(
         'USAGE',
-        `No ingested account on this messaging connection matches ${input.destinationUserEmail} and is marked as team. A rule direct-messages your own staff only.`,
+        'No matching staff account on this connection. Sync the roster, check the team tag and use the email you sign in with on that service.',
       );
     }
   }
@@ -509,7 +509,7 @@ export async function updateRoutingRule(
     if (destinationUserId === undefined)
       throw new RequestRefusedError(
         'USAGE',
-        'No one on your team has that address on this messaging connection.',
+        'No matching staff account on this connection. Sync the roster and check the email and team tag.',
       );
   }
   const moved =

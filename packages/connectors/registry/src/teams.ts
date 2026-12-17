@@ -23,6 +23,7 @@ const scopes = [
   'offline_access',
   'User.Read',
   'Channel.ReadBasic.All',
+  'Team.ReadBasic.All',
   'TeamMember.Read.All',
   'ChannelMessage.Send',
   'ChannelMessage.ReadWrite',
@@ -242,7 +243,22 @@ export const teamsConnector: Connector<Config, string> = {
           users.push({ id: u.userId, name });
       }
     }
-    return { channels, users, tenantId: ctx.config.tenantId, teamId: ctx.config.teamId };
+    // Older grants still support routing. Only request the team label with consent.
+    let teamName: string | undefined;
+    if (permissions(ctx.credentials).scopes.some((s) => s.toLowerCase() === 'team.readbasic.all')) {
+      const get = graph(access(ctx.credentials), ctx.signal);
+      const info = z
+        .object({ displayName: z.string() })
+        .safeParse(await get(`${team(ctx.config)}?$select=displayName`));
+      if (info.success) teamName = info.data.displayName.trim();
+    }
+    return {
+      channels,
+      users,
+      ...(teamName ? { team: { name: teamName } } : {}),
+      tenantId: ctx.config.tenantId,
+      teamId: ctx.config.teamId,
+    };
   },
   async backfill(ctx, cursor) {
     const base = `${team(ctx.config)}/members`;
@@ -339,9 +355,18 @@ export function teamsBody(message: Pick<MessagePost, 'text' | 'blocks'>) {
     const parsed = block.safeParse(raw);
     if (!parsed.success) return [];
     const b = parsed.data;
-    return b.type === 'section' ? [line(b.text.text)] : b.elements.map((e) => line(e.text));
+    return b.type === 'section'
+      ? [`<p>${line(b.text.text).replaceAll('\n', '<br>')}</p>`]
+      : [b.elements.map((e) => line(e.text)).join(' · ')];
   });
-  return { body: { contentType: 'html', content: lines.join('<br>') || visible(message.text) } };
+  return {
+    body: {
+      contentType: 'html',
+      content:
+        lines.join('<br>').replaceAll('</p><br>', '</p>').replaceAll('<br><p>', '<p>') ||
+        visible(message.text),
+    },
+  };
 }
 
 const chatId = z.string().regex(/^19:[a-zA-Z0-9_.:-]{1,512}@[a-zA-Z0-9_.-]+$/);

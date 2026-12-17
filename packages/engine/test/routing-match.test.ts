@@ -355,6 +355,21 @@ describe('buildRoutingMessage', () => {
     expect(clipMrkdwn('short', 10)).toBe('short');
   });
 
+  it('distinguishes introductions, selected contributions, samples and unanswered threads', () => {
+    const base = subject('See <status>');
+    const view = (extra: Partial<Parameters<typeof buildRoutingMessage>[0]>) =>
+      JSON.stringify(buildRoutingMessage({ ...base, ...extra }).blocks);
+    expect(view({ intent: 'member' })).toContain('*Latest activity*');
+    expect(view({ intent: 'member', noActivity: true })).not.toMatch(
+      /Latest activity|joined|startup|opened an issue/,
+    );
+    expect(view({ intent: 'activity' })).not.toContain('Latest activity');
+    expect(view({ replyHours: 3 })).toContain('Unanswered for at least 3h');
+    expect(view({ replyHours: 3 })).toContain('Open thread');
+    expect(view({ sample: true })).toContain('Sample from Datum');
+    expect(view({ firstTimeContributor: true })).toContain('First contribution');
+  });
+
   it('is a stable payload — the snapshot is the contract with Slack', () => {
     expect(buildRoutingMessage(subject('Crash on startup'))).toMatchSnapshot();
   });
