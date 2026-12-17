@@ -5,6 +5,46 @@ import type { Connection } from '../src/api/client.js';
 import { sourceHealth } from '../src/lib/source-health.js';
 import { mountAt } from './render.js';
 import { recorded, server } from './server.js';
+import { completedCsv as csv, SOURCE_FIXTURES } from './source-fixtures.js';
+
+it('shows the last successful CSV import in the list, summary and settings', async () => {
+  server.use(http.get('/v1/connections', () => HttpResponse.json({ connections: [csv] })));
+  const { user } = mountAt('/sources');
+  const row = await screen.findByTestId('source-c-csv');
+  expect(row).toHaveTextContent('Last imported 3d ago');
+  expect(row).not.toHaveTextContent('No recent data');
+  expect(screen.getByRole('link', { name: 'Sources' }).querySelector('.bg-healthy')).not.toBeNull();
+  await user.click(within(row).getByRole('link', { name: csv.name }));
+  expect(await screen.findByTestId('source-summary')).toHaveTextContent('Last imported 3d ago');
+  const sections = await screen.findByRole('navigation', { name: 'Source sections' });
+  await user.click(within(sections).getByRole('link', { name: 'Settings' }));
+  const settings = await screen.findByRole('region', { name: 'Connection' });
+  expect(settings).toHaveTextContent('Last imported 3d ago');
+  expect(screen.queryByText('No recent data')).toBeNull();
+});
+
+it('prefers the successful CSV run finish over a stale connection timestamp', () => {
+  const lastRun = {
+    kind: 'import',
+    status: 'succeeded',
+    startedAt: '2020-01-01T00:00:00Z',
+    finishedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  };
+  expect(sourceHealth({ ...csv, lastRun }).sentence).toBe('Last imported 2h ago');
+  const { lastSuccessAt: _success, ...withoutSuccess } = csv;
+  expect(sourceHealth({ ...withoutSuccess, lastRun }).sentence).toBe('Last imported 2h ago');
+  expect(sourceHealth(withoutSuccess).sentence).toBe('Import complete');
+});
+
+it.each([
+  ['never', 'Never run'],
+  ['ingesting', 'Ingesting'],
+  ['paused', 'Paused'],
+  ['attention', 'Needs attention'],
+  ['healthy', 'Healthy'],
+] as const)('preserves the %s CSV status even with a prior success', (state, label) => {
+  expect(sourceHealth({ ...csv, health: { state } }).sentence).toBe(label);
+});
 
 it('keeps server health and import progress accessible', async () => {
   mountAt('/sources');
@@ -47,7 +87,6 @@ it('moves an old source link for a write-only connection to Destinations', async
 });
 
 it('offers a reconnect beside an attention reason', async () => {
-  const { SOURCE_FIXTURES } = await import('./source-fixtures.js');
   server.use(
     http.get('/v1/connections', () =>
       HttpResponse.json({
@@ -67,7 +106,6 @@ it('offers a reconnect beside an attention reason', async () => {
 });
 
 it('opens the intake log for an unresolved delivery failure', async () => {
-  const { SOURCE_FIXTURES } = await import('./source-fixtures.js');
   server.use(
     http.get('/v1/connections', () =>
       HttpResponse.json({
@@ -156,7 +194,6 @@ it.each(['legacy', 'current'])(
   'shows the %s capability checklist with per-row fixes',
   async (response) => {
     if (response === 'current') {
-      const { SOURCE_FIXTURES } = await import('./source-fixtures.js');
       server.use(
         http.get('/v1/connections', () =>
           HttpResponse.json({
@@ -348,7 +385,6 @@ it.each([
 });
 
 it('uses server attention in the Sources row and sidebar', async () => {
-  const { SOURCE_FIXTURES } = await import('./source-fixtures.js');
   server.use(
     http.get('/v1/connections', () =>
       HttpResponse.json({
@@ -378,7 +414,6 @@ it('uses server attention in the Sources row and sidebar', async () => {
 it.each(['email_scope_missing', 'reconnect_required', 'disconnected'] as const)(
   'takes a pasted-token %s repair to Settings instead of OAuth',
   async (reason) => {
-    const { SOURCE_FIXTURES } = await import('./source-fixtures.js');
     server.use(
       http.get('/v1/connections', () =>
         HttpResponse.json({
