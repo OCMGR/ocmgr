@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { ANALYTICS_COST_CEILING, savedReportCostCeiling } from '../src/analytics.js';
 import { boundQuery, validateQuery } from '../src/analytics-guard.js';
+import { wrapDescription } from '../src/charts.js';
+import { runDescription } from '../src/default-report-descriptions.js';
 import { DEFAULT_REPORT_SQL } from '../src/default-report-sql.js';
 import {
   LATERAL_START_HOME_REPORTS,
   LIVE_ACTIVITY_HOME_REPORTS,
+  MONTH_START_HOME_REPORTS,
   UNBOUNDED_START_HOME_REPORTS,
 } from '../src/default-report-versions.js';
 import { DEFAULT_REPORTS } from '../src/default-reports.js';
@@ -47,6 +50,44 @@ it.each(DEFAULT_REPORTS)('$key retains its chart fields and passes the analyst g
   const fields = [...JSON.stringify(report.chart).matchAll(/"field":"([^"]+)"/g)].map((m) => m[1]);
   expect(fields.length).toBeGreaterThan(0);
   for (const field of fields) expect(report.columns).toContain(field);
+});
+
+it.each(DEFAULT_REPORTS)('labels the selected range only for the shipped $key definition', (r) => {
+  const report = { ...r, default_key: r.key };
+  const params = { 1: '2026-09-21', 2: '2026-12-14' };
+  const caption = runDescription(report, params);
+  expect(caption).toContain('2026-09-21 to 2026-12-14 (exclusive), UTC');
+  expect(caption).not.toMatch(/90 days|12 weeks|six calendar months|in progress/i);
+  expect(wrapDescription(caption ?? '').join(' ')).toBe(caption);
+  expect(runDescription(report, r.params)).toBe(r.description);
+  expect(runDescription({ ...report, sql: `${r.sql} ` }, params)).toBe(r.description);
+  expect(runDescription({ ...report, default_key: null }, params)).toBe(r.description);
+  expect(runDescription({ ...report, description: null }, params)).toBeNull();
+});
+
+it('handles partial, offset and relative date bounds without guessing a calendar date', () => {
+  const report = DEFAULT_REPORTS.find((r) => r.key === 'active-weekly');
+  if (!report) throw new Error('Missing default');
+  const caption = (params: Record<string, unknown>) =>
+    runDescription({ ...report, default_key: report.key }, params);
+  expect(caption({ 1: '2026-09-21', 2: null })).toContain('2026-09-21 to now');
+  expect(caption({ 1: null, 2: '2026-12-14T01:00:00+01:00' })).toContain(
+    'rolling start to 2026-12-14T00:00:00.000Z',
+  );
+  expect(caption({ 1: '2026-11-14T23:59:59.999999Z' })).toMatch(/^Selected period\./);
+  expect(caption({ 1: 'yesterday', 2: 'today' })).toMatch(/^Selected period\./);
+});
+
+it('does not describe an older monthly split as if already upgraded', () => {
+  const [legacy] = MONTH_START_HOME_REPORTS['new-vs-returning'];
+  if (!legacy) throw new Error('Missing historical default');
+  const caption = runDescription(
+    { ...legacy, default_key: 'new-vs-returning' },
+    { 1: '2026-11-15', 2: '2026-12-01' },
+  );
+  expect(caption).toContain('2026-11-15');
+  expect(caption).toContain('Earlier report definition');
+  expect(caption).not.toContain('first seen in the selected part');
 });
 
 it('keeps Home windows and presentation as parameters of the shared metrics', () => {

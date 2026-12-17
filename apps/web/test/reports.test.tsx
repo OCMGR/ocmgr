@@ -341,3 +341,35 @@ it('names chart kinds and creators in words in the report list (F-reports-6)', a
   expect(screen.getByText(/^Sam \(terminal\) · /)).toBeVisible();
   expect(screen.queryByText(/system:/)).toBeNull();
 });
+
+it('shows the run caption but edits the saved definition', async () => {
+  const report = pinnedReport({
+    id: 'a1000000-0000-4000-8000-000000000001',
+    description: 'Last 12 weeks',
+    default_key: 'active-weekly',
+    params: { 1: '2026-11-15', 2: '2026-12-01' },
+  });
+  const caption = '2026-11-15 to 2026-12-01 (exclusive), UTC. Weekly contributors.';
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({
+        report: { ...report, description: caption },
+        format: 'svg',
+        data: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+        columns: [{ name: 'members', type: 'integer' }],
+        rows: [{ members: 2 }],
+        truncated: false,
+        duration_ms: 4,
+      }),
+    ),
+  );
+  const { user } = mountAt(`/reports?open=${report.id}`);
+  await screen.findByText('ran in 4 ms · 1 row');
+  expect(
+    screen.getByRole('heading', { name: report.name, level: 2 }).parentElement,
+  ).toHaveTextContent(caption);
+  await user.click(screen.getByRole('button', { name: 'Report actions' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Edit report' }));
+  expect(screen.getByRole('textbox', { name: 'Definition' })).toHaveValue(report.description);
+});

@@ -1,4 +1,4 @@
-/** Frozen shipped SQL, used only to recognize untouched saved reports during restore. */
+/** Frozen shipped SQL, used to recognize untouched saved reports for upgrades and captions. */
 export const PRE_SHARED_HOME_REPORTS = {
   'active-weekly': [
     {
@@ -72,6 +72,17 @@ export const VERBOSE_HOME_DESCRIPTIONS: Record<string, string> = {
     'Median hours from each known thread’s first non-team event to its first later team reply; weekly over 12 weeks, with known and answered coverage. Only answered threads enter the median; quiet weeks have zero thread counts and a null median. Classified bots are excluded.',
   'retention-cohorts':
     'Cohorts starting within the last six calendar months of activity; denominator includes inactive community members, excluding staff and classified bots. Current month is in progress; future cells are blank.',
+};
+
+/** The first zero-filled calendar still classified the partial first month from day one. */
+export const MONTH_START_HOME_REPORTS = {
+  'new-vs-returning': [
+    {
+      sql: "with measured as (with active as (\n select distinct member_id, date_trunc('month', occurred_at)::date as month from analytics.activity\n where not is_team and is_contribution and occurred_at >= coalesce($1::timestamptz, date_trunc('month', now()) - interval '5 months') and occurred_at < coalesce($2::timestamptz, now())\n)\nselect a.month, case when m.first_seen >= a.month then 'new' else 'returning' end as kind,\n count(*)::int as members\nfrom active a join analytics.members m on m.member_id = a.member_id\ngroup by 1, 2 order by 1, 2), bucket_starts as (\n    select generate_series(date_trunc('month', coalesce($1::timestamptz, date_trunc('month', now()) - interval '5 months')), coalesce($2::timestamptz, now()), interval '1 month')::date as month\n  ), buckets as (select month from bucket_starts where month < coalesce($2::timestamptz, now())), kinds as (select 'new' as kind union all select 'returning')\n        select b.month, k.kind, coalesce(m.members, 0)::int as members\n        from buckets b cross join kinds k left join measured m on m.month = b.month and m.kind = k.kind order by 1, 2",
+      description:
+        'Active non-team people, new when first seen in that month and returning otherwise; last six calendar months, current month in progress.',
+    },
+  ],
 };
 
 /** Shipped defaults with COALESCE bounds, which prevent pushdown to the activity index. */
@@ -180,3 +191,38 @@ export const LATERAL_START_HOME_REPORTS = {
     },
   ],
 };
+
+const window = (span: string) =>
+  `bounds as (select coalesce($1::timestamptz, now() - interval '${span}') as lo, coalesce($2::timestamptz, now()) as hi)`;
+
+/**
+ * Earlier shipped versions of a default, byte for byte. Restore moves a default
+ * still holding one of these to the current definition: nobody edited it, so
+ * nobody's work changes. A default whose SQL anybody touched is left alone.
+ */
+export const SUPERSEDED: Record<string, { sql: string; description: string }[]> = {
+  ...PRE_SHARED_HOME_REPORTS,
+  'active-weekly': [
+    ...PRE_SHARED_HOME_REPORTS['active-weekly'],
+    {
+      // Shipped SQL that omits quiet weeks rather than filling them with 0.
+      sql: `with ${window('12 weeks')}
+select date_trunc('week', occurred_at)::date as week, count(distinct member_id)::int as members
+from analytics.activity cross join bounds
+where not is_team and is_contribution and occurred_at >= lo and occurred_at < hi group by 1 order by 1`,
+      description:
+        'Distinct non-team people with at least one contribution per week; last 12 weeks, including partial boundary weeks.',
+    },
+  ],
+};
+
+for (const [key, versions] of [
+  ...Object.entries(FIRST_SHARED_HOME_REPORTS),
+  ...Object.entries(NUMERIC_TEXT_HOME_REPORTS),
+  ...Object.entries(MONTH_START_HOME_REPORTS),
+  ...Object.entries(COALESCE_BOUND_HOME_REPORTS),
+  ...Object.entries(LIVE_ACTIVITY_HOME_REPORTS),
+  ...Object.entries(UNBOUNDED_START_HOME_REPORTS),
+  ...Object.entries(LATERAL_START_HOME_REPORTS),
+])
+  SUPERSEDED[key] = [...(SUPERSEDED[key] ?? []), ...versions];

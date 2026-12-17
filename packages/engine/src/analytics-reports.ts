@@ -7,6 +7,7 @@ import { runQuery } from './analytics.js';
 import { boundQuery, QueryInput, QueryResult } from './analytics-guard.js';
 import { renderChart, validateChart } from './charts.js';
 import { csvCell } from './csv.js';
+import { runDescription } from './default-report-descriptions.js';
 import { isCurrentDefaultReport } from './default-report-sql.js';
 import { AnalyticsQueryError, CHART_HINT, ReportNotFoundError } from './errors.js';
 
@@ -338,13 +339,17 @@ export async function runReport(
   privacy: { agentPseudonymous?: boolean } = {},
 ): Promise<z.infer<typeof RunReportOutput>> {
   const input = RunReportInput.parse(raw);
-  const report = await db.tenant(workspaceId, (tx) => getReport(tx, input.id));
+  const saved = await db.tenant(workspaceId, (tx) => getReport(tx, input.id));
+  const params = savedParams(saved.sql, { ...saved.params, ...input.params });
+  // MCP also renders alternate themes from the run result. Share the same
+  // caption there and in explicit exports without writing back to the report.
+  const report = { ...saved, description: runDescription(saved, params) };
   const result = await runQuery(
     db,
     workspaceId,
     {
       sql: report.sql,
-      params: savedParams(report.sql, { ...report.params, ...input.params }),
+      params,
     },
     { ...privacy, defaultReport: report.default_key },
   );
