@@ -491,7 +491,7 @@ export function Routing({
         {pendingDiscovery.isSuccess && !currentTarget?.selectable && (
           <span className="block text-cell" role="status">
             {saved?.kind === 'user'
-              ? `This colleague is not on the current ${provider(pendingConnection)} staff list, so direct messages will be skipped. Sync the roster or edit the rule.`
+              ? `Datum could not verify this colleague against the current ${provider(pendingConnection)} list. Check the saved recipient before continuing. Only staff can receive direct messages.`
               : `This channel is not in the current ${provider(pendingConnection)} list. It may be private, archived or removed. Edit the rule if it moved.`}
           </span>
         )}

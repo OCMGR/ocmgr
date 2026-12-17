@@ -181,8 +181,8 @@ export function ruleTestMessage(rule: RoutingRuleView, now: Date, publicUrl?: st
   const replyHours = rule.filter.needs_reply?.after_hours;
   return testMessage({
     now,
-    source: rule.source ?? (rule.segment ? 'segment' : 'github'),
-    ...(rule.eventTypes[0] ? { eventType: rule.eventTypes[0] } : {}),
+    source: rule.source ?? (rule.segment ? 'segment' : 'Any source'),
+    eventType: rule.eventTypes[0] ?? (rule.source === 'github' ? 'issue_opened' : 'contributed'),
     ...(replyHours ? { replyHours } : {}),
     ...(rule.filter.first_time_contributor ? { firstTimeContributor: true } : {}),
     title:

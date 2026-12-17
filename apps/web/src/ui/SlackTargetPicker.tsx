@@ -59,7 +59,7 @@ export function DestinationSummary({
   return (
     <span className="block rounded-control bg-wash px-3 py-2 text-cell" aria-live="polite">
       <strong>
-        {service} · {team ?? connection.name}
+        {service} · {team ?? `via ${connection.name}`}
       </strong>
       {target && <> → {target}</>}
       {team && team !== connection.name && (
@@ -68,7 +68,7 @@ export function DestinationSummary({
       {!team && details && (
         <span className="block text-fine text-muted">
           {service === 'Teams'
-            ? 'Team name unavailable. Reconnect with permission to read team names.'
+            ? 'Team name unavailable. Check the connection before posting. If it lacks permission to read team names, reconnect.'
             : 'Workspace name unavailable. Check the Slack connection before posting.'}
         </span>
       )}

@@ -37,6 +37,8 @@ function withoutApiSentences(text: string): string[] {
 
 /** Known refusals with a screen action, matched on the server's wording. */
 function knownRefusal(text: string): string | undefined {
+  if (/^connection \S+ is not in this workspace\.?$/i.test(text.trim()))
+    return 'This connection is no longer available in this workspace. Choose another connection in Sources.';
   const scope = /cannot post to Slack: (.+?)\. Add the `([^`]+)` bot scope/s.exec(text);
   if (scope) {
     const detail = scope[1]?.replace(/^the token holds /, 'its token holds ');

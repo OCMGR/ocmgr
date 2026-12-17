@@ -233,6 +233,21 @@ it('blocks a sample if the workspace cannot be verified', async () => {
   expect(recorded.some((r) => r.path.endsWith('/test'))).toBe(false);
 });
 
+it('distinguishes a saved colleague from a confirmed match on a partial roster', async () => {
+  serveRule({
+    destination: { kind: 'user', connectionId: 'c1', userId: 'U0MISSING', userName: 'Pat Example' },
+  });
+  const { user } = mountAt('/settings?section=routing');
+  await user.click(
+    await screen.findByRole('button', { name: 'More actions for New issues → #support' }),
+  );
+  await user.click(screen.getByRole('menuitem', { name: 'Send a test message' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Send a sample card?' });
+  expect(await within(dialog).findByText(/could not verify this colleague/)).toBeVisible();
+  expect(dialog).toHaveTextContent('DM · Pat Example');
+  expect(dialog).not.toHaveTextContent(/U0MISSING|will be skipped/);
+});
+
 it.each([true, false])(
   'confirms a sample against the current channel list (listed=%s)',
   async (listed) => {
@@ -365,6 +380,8 @@ it('switches from Slack to Microsoft Teams and posts the discovered Teams channe
   const { user } = mountAt('/settings?section=routing&rule=new');
   await user.selectOptions(await screen.findByLabelText('Slack or Teams connection'), 'ms-team');
   const feedback = await screen.findByRole('option', { name: '#feedback' });
+  expect(screen.getByText('Teams · via Engineering')).toBeVisible();
+  expect(screen.getByText(/Team name unavailable/)).toBeVisible();
   expect(screen.queryByText(/enter a teams id/i)).toBeNull();
   await user.selectOptions(screen.getByRole('combobox', { name: 'Channel' }), feedback);
   await user.click(screen.getByRole('button', { name: 'Create rule' }));
