@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it } from 'vitest';
+import { plainFailure } from '../src/screens/settings/routing.js';
 import { mountAt, pickSlackTarget } from './render.js';
 import { ROUTING_RULES, recorded, reset, server } from './server.js';
 
@@ -231,6 +232,32 @@ it('blocks a sample if the workspace cannot be verified', async () => {
   expect(screen.getByRole('button', { name: /Send sample/ })).toBeDisabled();
   expect(recorded.some((r) => r.path.endsWith('/test'))).toBe(false);
 });
+
+it.each([true, false])(
+  'confirms a sample against the current channel list (listed=%s)',
+  async (listed) => {
+    if (!listed)
+      server.use(
+        http.get('/v1/connections/:id/discover', () =>
+          HttpResponse.json({
+            connectionId: 'c1',
+            targets: [{ kind: 'channel', id: 'C0WINS', name: 'wins', selectable: true }],
+            details: { team: { name: 'Lattice' } },
+          }),
+        ),
+      );
+    const { user } = mountAt('/settings?section=routing');
+    await user.click(
+      await screen.findByRole('button', { name: 'More actions for New issues → #support' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Send a test message' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Send a sample card?' });
+    await within(dialog).findByText('Slack · Lattice');
+    expect(dialog).toHaveTextContent('#support');
+    if (listed) expect(dialog).not.toHaveTextContent(/not in the current Slack list/);
+    else expect(dialog).toHaveTextContent(/This channel is not in the current Slack list/);
+  },
+);
 
 it.each(['escape', 'selection'])('restores row menu focus on %s', async (dismiss) => {
   const { user } = mountAt('/settings?section=routing');
@@ -499,4 +526,15 @@ it('keeps Teams pickers name-only on errors and empty rosters, with retry and sy
   expect(await screen.findByText(/Sync the Teams roster/)).toBeVisible();
   expect(screen.getByRole('combobox', { name: 'Person' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Create rule' })).toBeDisabled();
+});
+
+it('offers an edit for a DM skipped because the colleague is no longer in the roster', () => {
+  expect(
+    plainFailure(
+      'This account is missing from the synced roster. Sync the connection and choose a staff member.',
+    ),
+  ).toEqual({ text: expect.stringMatching(/not in the synced roster/), fix: 'edit' });
+  expect(
+    plainFailure('Slack user U0ABC is not anybody this workspace has ingested, so ocmgr cannot'),
+  ).toMatchObject({ fix: 'edit' });
 });

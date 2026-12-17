@@ -86,6 +86,30 @@ describe('Teams routing', () => {
     expect(request.mock.calls[1]?.[0]).toBe(`${base}?$select=displayName`);
   });
 
+  it('still lists channels when the team name lookup is refused', async () => {
+    request.mockReset();
+    reply({ value: [{ id: channelId, displayName: 'General' }] });
+    request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const result = await runDiscover(row, teamsConnector, {
+      ...credentials,
+      scope: 'Channel.ReadBasic.All https://graph.microsoft.com/Team.ReadBasic.All',
+    });
+    expect(request.mock.calls[1]?.[0]).toBe(`${base}?$select=displayName`);
+    expect(result.details.team).toBeUndefined();
+    expect(result.targets).toEqual([expect.objectContaining({ id: channelId, name: 'General' })]);
+  });
+
+  it('does not ask for the team name on a grant from before Team.ReadBasic.All', async () => {
+    request.mockReset();
+    reply({ value: [{ id: channelId, displayName: 'General' }] });
+    const result = await runDiscover(row, teamsConnector, {
+      ...credentials,
+      scope: 'Channel.ReadBasic.All',
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(result.details.team).toBeUndefined();
+  });
+
   it('paginates the roster, excludes guests, and does not expose emails or nonstaff in discovery', async () => {
     request.mockReset();
     const nonStaff = '12345678-1234-4000-9000-000000000016';

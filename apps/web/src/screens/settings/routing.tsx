@@ -265,6 +265,11 @@ export function plainFailure(reason: string): { text: string; fix?: 'reconnect' 
   const needs = /\(needs ([^)]+)\)/.exec(reason)?.[1];
   if (/is not on your team/.test(reason))
     return { text: 'This person is not on your team, so they cannot be messaged.', fix: 'edit' };
+  if (/missing from the synced roster|is not anybody this workspace has ingested/.test(reason))
+    return {
+      text: 'This person is not in the synced roster. Sync the connection, then choose a colleague.',
+      fix: 'edit',
+    };
   switch (code) {
     case 'missing_scope':
       return {
@@ -476,11 +481,21 @@ export function Routing({
         </button>
       </span>
     ) : pendingConnection ? (
-      <DestinationSummary
-        connection={pendingConnection}
-        details={pendingDiscovery.data ? (pendingDiscovery.data.details ?? {}) : undefined}
-        target={confirmedLabel}
-      />
+      <>
+        <DestinationSummary
+          connection={pendingConnection}
+          details={pendingDiscovery.data ? (pendingDiscovery.data.details ?? {}) : undefined}
+          target={confirmedLabel}
+        />
+        {/* A saved name can outlive its target: say so rather than confirm a stale label. */}
+        {pendingDiscovery.isSuccess && !currentTarget?.selectable && (
+          <span className="block text-cell" role="status">
+            {saved?.kind === 'user'
+              ? `This colleague is not on the current ${provider(pendingConnection)} staff list, so direct messages will be skipped. Sync the roster or edit the rule.`
+              : `This channel is not in the current ${provider(pendingConnection)} list. It may be private, archived or removed. Edit the rule if it moved.`}
+          </span>
+        )}
+      </>
     ) : (
       <span className="block text-cell">
         {destinationLabel(pendingRule)} · Check the messaging connection in Sources.

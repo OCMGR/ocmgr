@@ -243,13 +243,21 @@ export const teamsConnector: Connector<Config, string> = {
           users.push({ id: u.userId, name });
       }
     }
-    // Older grants still support routing. Only request the team label with consent.
+    // Older grants still support routing. Only request the team label with consent,
+    // and never let the label decide whether channels and colleagues can be listed:
+    // a refused or failed lookup leaves the name unknown, which the UI says.
     let teamName: string | undefined;
-    if (permissions(ctx.credentials).scopes.some((s) => s.toLowerCase() === 'team.readbasic.all')) {
+    if (
+      permissions(ctx.credentials).scopes.some(
+        (s) =>
+          s.replace(/^https:\/\/graph\.microsoft\.com\//i, '').toLowerCase() ===
+          'team.readbasic.all',
+      )
+    ) {
       const get = graph(access(ctx.credentials), ctx.signal);
       const info = z
         .object({ displayName: z.string() })
-        .safeParse(await get(`${team(ctx.config)}?$select=displayName`));
+        .safeParse(await get(`${team(ctx.config)}?$select=displayName`).catch(() => undefined));
       if (info.success) teamName = info.data.displayName.trim();
     }
     return {
