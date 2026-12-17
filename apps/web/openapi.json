@@ -18997,6 +18997,13 @@
                         "updated_at"
                       ]
                     },
+                    "caption": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The chart caption for this run. For an untouched default report run with date bounds it names the selected dates; otherwise it is the saved description. Display only: never save it as the description."
+                    },
                     "format": {
                       "type": "string",
                       "enum": [
@@ -19033,6 +19040,7 @@
                     "duration_ms",
                     "sql",
                     "report",
+                    "caption",
                     "format"
                   ]
                 }

@@ -11802,6 +11802,8 @@ export interface operations {
               chart_type: string;
               updated_at: string;
             };
+            /** @description The chart caption for this run. For an untouched default report run with date bounds it names the selected dates; otherwise it is the saved description. Display only: never save it as the description. */
+            caption: string | null;
             /** @enum {string} */
             format: 'json' | 'csv' | 'svg' | 'png' | 'vega';
             spec?: {

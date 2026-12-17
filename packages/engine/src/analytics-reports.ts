@@ -87,6 +87,12 @@ export const RunReportInput = ReportId.extend({
 });
 export const RunReportOutput = QueryResult.extend({
   report: ReportOutput,
+  caption: z
+    .string()
+    .nullable()
+    .describe(
+      'The chart caption for this run. For an untouched default report run with date bounds it names the selected dates; otherwise it is the saved description. Display only: never save it as the description.',
+    ),
   format: z.enum(['json', 'csv', 'svg', 'png', 'vega']),
   spec: z.record(z.string(), z.unknown()).nullable().optional(),
   config: z
@@ -339,11 +345,12 @@ export async function runReport(
   privacy: { agentPseudonymous?: boolean } = {},
 ): Promise<z.infer<typeof RunReportOutput>> {
   const input = RunReportInput.parse(raw);
-  const saved = await db.tenant(workspaceId, (tx) => getReport(tx, input.id));
-  const params = savedParams(saved.sql, { ...saved.params, ...input.params });
-  // MCP also renders alternate themes from the run result. Share the same
-  // caption there and in explicit exports without writing back to the report.
-  const report = { ...saved, description: runDescription(saved, params) };
+  const report = await db.tenant(workspaceId, (tx) => getReport(tx, input.id));
+  const params = savedParams(report.sql, { ...report.params, ...input.params });
+  // MCP renders alternate themes and the web shows the header from this
+  // caption. `report` stays the saved definition, so a client that copies it
+  // into update_report cannot freeze one run's dates into the description.
+  const caption = runDescription(report, params);
   const result = await runQuery(
     db,
     workspaceId,
@@ -353,7 +360,12 @@ export async function runReport(
     },
     { ...privacy, defaultReport: report.default_key },
   );
-  const out: z.infer<typeof RunReportOutput> = { ...result, report, format: input.format };
+  const out: z.infer<typeof RunReportOutput> = {
+    ...result,
+    report,
+    caption,
+    format: input.format,
+  };
   if (input.format === 'vega') {
     // Side-by-side named rows avoid doubling the bounded result. Validate again
     // at read time; old or out-of-band stored specs get no weaker boundary.
@@ -375,7 +387,7 @@ export async function runReport(
       chart: report.chart,
       rows: result.rows,
       name: report.name,
-      description: report.description,
+      description: caption,
       id: report.id,
       truncated: result.truncated,
       format: input.format,

@@ -96,6 +96,8 @@ describe.skipIf(databaseUrl() === null)('MCP restore defaults', () => {
       expect(output.rows).toEqual(rows.map(({ period: month, ...row }) => ({ month, ...row })));
       expect(output.data).toContain('2026-11-15');
       expect(output.data).not.toContain('current month in progress');
+      expect(output.caption).toContain('2026-11-15 to 2026-12-01 (exclusive), UTC');
+      expect(output.report.description).toBe(monthly.description);
       const chart = await call('run_report', {
         id: funnel.id,
         params: { 1: '2026-09-21', 2: '2026-12-14' },

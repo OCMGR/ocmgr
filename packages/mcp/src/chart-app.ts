@@ -25,6 +25,7 @@ type ReportResult = {
   data?: unknown;
   rows?: Record<string, unknown>[];
   truncated?: boolean;
+  caption?: string | null;
   report?: { id: string; name: string; description: string | null; chart: unknown };
 };
 
@@ -58,7 +59,7 @@ export async function presentReportChart(
     chart: report.chart as Record<string, unknown>,
     rows: result.rows ?? [],
     name: report.name,
-    description: report.description,
+    description: result.caption ?? report.description,
     id: report.id,
     truncated: result.truncated ?? false,
     palette: args.palette ?? 'categorical',

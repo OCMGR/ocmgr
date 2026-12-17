@@ -293,9 +293,8 @@ function ReportDetail({ report }: { report: Report }) {
   });
   // Show the bounds that produced these rows. The editor still starts from
   // the saved definition, so saving a title cannot freeze a run's dates.
-  const definition =
-    (result.data?.report ?? report).description?.replace(/UTC (day|week|month)/g, '$1') ??
-    'Saved community report';
+  const caption = result.data?.caption ?? report.description;
+  const definition = caption?.replace(/UTC (day|week|month)/g, '$1') ?? 'Saved community report';
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(report.name);
   const [description, setDescription] = useState(report.description ?? '');
@@ -699,7 +698,7 @@ function PinnedReport({
     palette: 'categorical',
     ...(compact || card ? { compact: true } : {}),
   });
-  const description = (run.data?.report ?? report).description;
+  const description = run.data?.caption ?? report.description;
   // Reports uses the same per-report query and inert renderer as Home, inside its row.
   if (card)
     return (

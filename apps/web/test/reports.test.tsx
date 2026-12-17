@@ -354,7 +354,8 @@ it('shows the run caption but edits the saved definition', async () => {
     http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
     http.post('/v1/reports/:id/run', () =>
       HttpResponse.json({
-        report: { ...report, description: caption },
+        report,
+        caption,
         format: 'svg',
         data: '<svg xmlns="http://www.w3.org/2000/svg"/>',
         columns: [{ name: 'members', type: 'integer' }],
