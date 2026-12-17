@@ -97,6 +97,49 @@ describe('reviewed analytics adapters', () => {
     else expect(payload(fetch).api_key).toBe('secret-capture');
     expect(fetch.mock.calls[0]?.[1]?.redirect).toBe('error');
   });
+  it.each([false, true])('keeps sender IP out of analytics events (backfill=%s)', async (batch) => {
+    const posthog = capture('posthog');
+    const mixpanel = capture('mixpanel');
+    const segment = capture('segment');
+    const amplitude = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ code: 200, events_ingested: 1 }));
+    const original = event({ properties: { source: 'github', $geoip_disable: false } });
+    await analyticsAdapter('posthog').track(context(posthog), [original, event()], { batch });
+    expect(payload(posthog).batch.map((row: { properties: unknown }) => row.properties)).toEqual([
+      { source: 'github', $geoip_disable: true },
+      { source: 'github', $geoip_disable: true },
+    ]);
+    expect(original.properties?.$geoip_disable).toBe(false);
+    await analyticsAdapter('mixpanel').track(
+      context(mixpanel),
+      [event(), event({ properties: { ip: '192.0.2.1' } })],
+      { batch },
+    );
+    expect(payload(mixpanel)).toMatchObject([
+      { properties: { source: 'github', ip: 0 } },
+      { properties: { ip: 0 } },
+    ]);
+    // Segment server calls omit context.ip. Amplitude only uses the uploader
+    // address when explicitly asked for ip: '$remote'.
+    await analyticsAdapter('segment').track(context(segment), [event()], { batch });
+    expect(payload(segment).batch[0].context).not.toHaveProperty('ip');
+    const ctx = context(amplitude);
+    await analyticsAdapter('amplitude').track(
+      { ...ctx, credentials: { apiKey: 'fixture' } },
+      [event()],
+      { batch },
+    );
+    expect(payload(amplitude).events[0]).not.toHaveProperty('ip');
+  });
+  it('disables request IP lookup for Mixpanel group sets and unsets', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ status: 1 }));
+    await analyticsAdapter('mixpanel').group(context(fetch), [
+      { type: 'organisation', key: 'test-group', set: { name: 'Test' }, unset: ['old'] },
+    ]);
+    expect(String(fetch.mock.calls[0]?.[0])).toBe('https://api.mixpanel.com/groups?strict=1&ip=0');
+    expect(payload(fetch)).toMatchObject([{ $set: { name: 'Test' } }, { $unset: ['old'] }]);
+  });
   it('uses HTTPS-only custom PostHog origins and rejects paths, queries and credentials', async () => {
     const fetch = capture('posthog');
     await analyticsAdapter('posthog').track(
@@ -390,7 +433,11 @@ describe('reviewed analytics adapters', () => {
     expect(payload(fetch).batch[0]).toEqual({
       event: '$identify',
       distinct_id: 'user-123',
-      properties: { $set: { ocmgr_segments: ['Champions'] }, $unset: ['old'] },
+      properties: {
+        $geoip_disable: true,
+        $set: { ocmgr_segments: ['Champions'] },
+        $unset: ['old'],
+      },
     });
     await adapter.group(ctx, [
       { type: 'ocmgr_organisation', key: 'org-1', set: { name: 'Acme', members: 2 } },
@@ -398,7 +445,7 @@ describe('reviewed analytics adapters', () => {
     expect(payload(fetch, 1).batch[0]).toMatchObject({
       event: '$groupidentify',
       distinct_id: 'ocmgr_group_setup',
-      properties: { $group_key: 'org-1', $group_set: { name: 'Acme' } },
+      properties: { $geoip_disable: true, $group_key: 'org-1', $group_set: { name: 'Acme' } },
     });
     await adapter.track(ctx, [event({ groups: { ocmgr_organisation: ['org-1', 'org-2'] } })], {
       batch: true,

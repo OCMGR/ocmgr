@@ -247,6 +247,8 @@ const mixpanelTrack = (ctx: AnalyticsContext, events: readonly AnalyticsEvent[])
     const properties = {
       ...record(truncate(e.properties ?? {})),
       ...groupKeys(e.groups),
+      // /import uses the sender's address unless every event opts out.
+      ip: 0,
       time: e.time,
       distinct_id: e.userId,
       $insert_id: e.insertId,
@@ -322,7 +324,7 @@ async function mixpanelProfiles(
         ctx,
         'Mixpanel',
         'projectToken',
-        `${mixpanelHost(ctx)}/${groups ? 'groups?strict=1' : 'engage?strict=1&ip=0'}`,
+        `${mixpanelHost(ctx)}/${groups ? 'groups' : 'engage'}?strict=1&ip=0`,
         undefined,
         body,
       ),
@@ -344,6 +346,12 @@ async function mixpanelProfiles(
   });
 }
 const posthogUser = (v: unknown): v is string => present(v) && v.length <= 200;
+// PostHog geolocates the sender by default. Apply this to each event's
+// properties (outside $set/$group_set) before sizing or splitting a batch.
+const posthogProperties = (properties: Record<string, unknown>) => ({
+  ...properties,
+  $geoip_disable: true,
+});
 const posthogItems = (ctx: AnalyticsContext, items: WireItem[], batch = false) =>
   sendAnalyticsItems({
     ctx,
@@ -392,7 +400,10 @@ const posthogTrack = (
       body: {
         event: e.name,
         distinct_id: e.userId,
-        properties: { ...e.properties, ...(e.groups ? { $groups: groupKeys(e.groups) } : {}) },
+        properties: posthogProperties({
+          ...e.properties,
+          ...(e.groups ? { $groups: groupKeys(e.groups) } : {}),
+        }),
         timestamp: timestamp(e.time),
         uuid: e.insertId,
       },
@@ -410,7 +421,10 @@ const posthogIdentify = (ctx: AnalyticsContext, items: readonly AnalyticsIdentif
         ...(i.insertId ? { uuid: i.insertId } : {}),
         ...(i.time !== undefined ? { timestamp: timestamp(i.time) } : {}),
         distinct_id: i.userId,
-        properties: { $set: i.set, ...(i.unset?.length ? { $unset: i.unset } : {}) },
+        properties: posthogProperties({
+          $set: i.set,
+          ...(i.unset?.length ? { $unset: i.unset } : {}),
+        }),
       },
     })),
     ctx.backfill === true,
@@ -426,7 +440,7 @@ const posthogGroup = (ctx: AnalyticsContext, items: readonly AnalyticsGroup[]) =
         ...(i.insertId ? { uuid: i.insertId } : {}),
         ...(i.time !== undefined ? { timestamp: timestamp(i.time) } : {}),
         distinct_id: 'ocmgr_group_setup',
-        properties: {
+        properties: posthogProperties({
           $group_type: i.type,
           $group_key: i.key,
           $group_set: {
@@ -434,7 +448,7 @@ const posthogGroup = (ctx: AnalyticsContext, items: readonly AnalyticsGroup[]) =
             ...Object.fromEntries((i.unset ?? []).map((k) => [k, null])),
             name: typeof i.set.name === 'string' && i.set.name.trim() ? i.set.name : i.key,
           },
-        },
+        }),
       },
     })),
     ctx.backfill === true,
