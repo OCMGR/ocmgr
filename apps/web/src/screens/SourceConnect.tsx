@@ -950,6 +950,25 @@ function SetupForm({
 
   return (
     <div className="flex flex-col">
+      {setup.kind === 'slack' && (
+        <p className="border-b border-rule p-5 text-base">
+          To use the OCMGR logo for Slack posts,{' '}
+          <a href="/ocmgr-slack.png" download className="text-accent-text">
+            download the app icon
+          </a>
+          . In{' '}
+          <a
+            href="https://api.slack.com/apps"
+            target="_blank"
+            rel="noreferrer"
+            className="text-accent-text"
+          >
+            Your Apps
+          </a>
+          , choose the app for this workspace and upload it under Basic Information → Display
+          Information.
+        </p>
+      )}
       {!guide && !setup.ownApp && (
         <section className="border-b border-rule p-5">
           <h2 className="mb-5 text-section font-semibold">What to do</h2>

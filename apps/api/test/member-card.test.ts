@@ -1,6 +1,7 @@
 import { schema } from '@ocmgr/db';
 import { tagMember } from '@ocmgr/engine';
 import { directContext, TOOL_DEFINITIONS } from '@ocmgr/mcp';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { seedIngestRun } from '../../../packages/db/test/harness.js';
 import { type ApiHarness, apiHarness, databaseUrl } from './harness.js';
@@ -19,7 +20,7 @@ describe.skipIf(databaseUrl() === null)(
     let connection: string;
     let activity: string;
     beforeAll(async () => {
-      h = await apiHarness();
+      h = await apiHarness({ auth: true });
       slack.post.mockResolvedValue({ channelId: 'DTEAM', ts: '123.456' });
       slack.openDirectMessage.mockResolvedValue('DTEAM');
       await h.t.db.tenant(h.workspaceId, async (tx) => {
@@ -146,6 +147,29 @@ describe.skipIf(databaseUrl() === null)(
       expect(slack.post).not.toHaveBeenCalled();
     });
 
+    it('previews the signed-in sender by name and never exposes their account identifier', async () => {
+      const email = 'router@example.test';
+      const cookies = await h.signIn?.(email);
+      if (!cookies) throw new Error('no session');
+      const [sender] = await h.t.system
+        .update(schema.authUser)
+        .set({ name: 'Riley Sender' })
+        .where(eq(schema.authUser.email, email))
+        .returning({ id: schema.authUser.id });
+      if (!sender) throw new Error('missing sender');
+      const response = await h.json<{ preview: unknown }>(`/v1/members/${member}/send-card`, {
+        method: 'POST',
+        cookies,
+        body: JSON.stringify({ dryRun: true, connection_id: connection, channel_id: 'CGENERAL' }),
+      });
+      expect(response).toMatchObject({ sent: false, dryRun: true, wouldSend: true });
+      const preview = JSON.stringify(response.preview);
+      expect(preview).toContain('Sent by Riley Sender');
+      expect(preview).not.toContain(sender.id);
+      expect(preview).not.toContain(email);
+      expect(slack.post).not.toHaveBeenCalled();
+    });
+
     it('sends and replays the selected activity through REST and refuses non-team email through MCP', async () => {
       const input = {
         member_id: member,
@@ -188,6 +212,7 @@ describe.skipIf(databaseUrl() === null)(
       ).rejects.toThrow(/your team/);
       expect(slack.post).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(slack.post.mock.calls)).toContain('Selected activity');
+      expect(JSON.stringify(slack.post.mock.calls)).toContain('Sent by Datum');
       expect(JSON.stringify(slack.post.mock.calls)).not.toContain('PRIVATE BODY');
     });
   },

@@ -497,7 +497,7 @@ export function createSlackApiConnector(
    *
    * A missing `users:read` degrades to an empty list rather than failing the
    * whole call: a workspace that can list channels and not people should still
-   * get a channel picker, and the id can always be pasted.
+   * get a channel picker. Never use the opaque account ID as a display name.
    */
   const listUsers = async (
     client: SlackClient,
@@ -513,11 +513,17 @@ export function createSlackApiConnector(
         });
         for (const user of res.data.members ?? []) {
           if (!isPerson(user) || user.deleted === true) continue;
-          const display = user.profile?.display_name;
+          const usable = (value: unknown) =>
+            typeof value === 'string' && value.trim() && value.trim() !== user.id
+              ? value.trim()
+              : undefined;
+          const display = usable(user.profile?.display_name);
+          const name = usable(user.name) ?? display ?? usable(user.real_name);
+          if (!name) continue;
           out.push({
             id: user.id,
-            name: user.name ?? user.id,
-            displayName: typeof display === 'string' && display !== '' ? display : null,
+            name,
+            displayName: display ?? null,
           });
         }
         cursor = nextCursor(res.data);
@@ -536,7 +542,13 @@ export function createSlackApiConnector(
     const team = await client.call<{ team: { id: string; name?: string; domain?: string } }>(
       'team.info',
     );
-    const channels = await listChannels(client, ctx);
+    if (ctx.config.teamId && ctx.config.teamId !== team.data.team?.id)
+      throw new Error(
+        'Slack returned a different workspace from the one configured. Verify the connection before choosing a destination.',
+      );
+    const channels = (await listChannels(client, ctx)).filter(
+      (c) => c.name.trim() && c.name.trim() !== c.id,
+    );
     const users = await listUsers(client, ctx);
     return {
       users,

@@ -18,13 +18,10 @@ import { resolveMemberId } from '../member-resolution.js';
 import { previewTransaction } from '../preview.js';
 
 import { locationOf } from '../routing-match.js';
-
 import { buildRoutingMessage, type RoutingMessageSubject } from '../routing-message.js';
-
 import { titleWithFactSql } from '../thread-facts.js';
-
 import { assertDmDestinationIsTeam, namesAPerson, slackUserIdForEmail } from './destinations.js';
-import { memberCardOf, placeOf, titleOf } from './member-card.js';
+import { cardSender, memberCardOf, placeOf, titleOf } from './member-card.js';
 import {
   activityEvents,
   auditEvents,
@@ -69,7 +66,7 @@ export interface SendMemberCardResult {
 }
 
 export interface SendMemberCardOptions extends SendRoutingTestOptions {
-  /** What the footer calls the sender. Defaults to the actor's id, then "Datum". */
+  /** What the footer calls the sender. Use only a display name, never the audit identifier. */
   senderName?: string;
 }
 
@@ -159,7 +156,7 @@ export async function claimMemberCard(
     row?.at === null || row?.at === undefined
       ? 0
       : Math.floor((now.getTime() - row.at.getTime()) / 1000);
-  throw new RoutingTestCooldownError(resolved, Math.max(1, cooldownSeconds - elapsed));
+  throw new RoutingTestCooldownError(resolved, Math.max(1, cooldownSeconds - elapsed), 'member');
 }
 
 /**
@@ -198,12 +195,9 @@ export async function releaseMemberCard(
 /**
  * The card for one member, with no delivery and no rule behind it.
  *
- * The headline is the person's most recent activity, because that is what makes
- * this a *card* rather than a contact record: "**Ada Lovelace** opened an issue
- * — also github/ada, first seen 14 months ago" is the thing a channel can act
- * on. A member with no activity at all still gets a card, headlined `join` at
- * the earliest moment the graph saw them, which is the honest version of "here
- * is who this is" and invents nothing.
+ * A member introduction leads with the profile. A selected contribution
+ * leads with the event. The legacy join fallback still carries source metadata
+ * for callers, but noActivity keeps it out of the rendered card.
  *
  * It reads the same way `loadDeliverySubject` does and for the same reason:
  * attribute by attribute, never through `getMember`'s profile group, so no
@@ -243,7 +237,11 @@ export async function loadMemberCard(
   if (options.activityId !== undefined && event === undefined) {
     throw new RequestRefusedError('USAGE', 'activity_id must belong to this member after merges');
   }
-  const person = await memberCardOf(tx, resolved, event?.source_kind);
+  const person = await memberCardOf(
+    tx,
+    resolved,
+    options.activityId ? event?.source_kind : undefined,
+  );
   const [fallback] = await tx
     .select({ source: identities.sourceKind, firstSeen: identities.firstSeen })
     .from(identities)
@@ -264,6 +262,8 @@ export async function loadMemberCard(
 
   return {
     member: person,
+    intent: options.activityId ? 'activity' : 'member',
+    ...(event ? {} : { noActivity: true }),
     event:
       event === undefined
         ? {
@@ -389,7 +389,7 @@ async function sendMemberCardOnce(
     userId = await run((tx) => slackUserIdForEmail(tx, input.connectionId, userEmail));
     if (userId === undefined) {
       throw new MemberCardDestinationError(
-        'No one on your team has that address on this messaging connection. A card direct-messages your own staff only; outreach is not supported.',
+        'No one on your team has that address on this connection. Sync the roster and check that your sign-in email matches a staff account.',
       );
     }
   }
@@ -398,7 +398,7 @@ async function sendMemberCardOnce(
     const preview = await previewTransaction(run, async (tx) => {
       await claimMemberCard(tx, input.memberId, now);
       if (userId !== undefined) await assertDmDestinationIsTeam(tx, input.connectionId, userId);
-      const sender = options.senderName ?? options.actor?.id ?? 'Datum';
+      const sender = cardSender(options.senderName);
       const footer = input.note ? `${input.note} — sent by ${sender}` : `Sent by ${sender}`;
       const subject = await loadMemberCard(tx, input.memberId, {
         footer,
@@ -506,7 +506,7 @@ async function sendMemberCardOnce(
     };
   }
   const actor: Actor = options.actor ?? { type: 'user' };
-  const sender = options.senderName ?? actor.id ?? 'Datum';
+  const sender = cardSender(options.senderName);
   const note = input.note;
   const footer =
     note === undefined || note === '' ? `Sent by ${sender}` : `${note} — sent by ${sender}`;

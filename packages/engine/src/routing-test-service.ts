@@ -11,6 +11,7 @@ import type { TenantRunner } from './routing/slack.js';
 import {
   claimRoutingTest,
   claimUserTest,
+  ruleTestMessage,
   type SendRoutingTestOptions,
   type SendRoutingTestResult,
   sendRoutingTest,
@@ -89,11 +90,13 @@ export async function runRoutingTest(
       : { connectionId: request.connectionId, userId: request.userId.trim() };
   if (runtime.dryRun) {
     const plan = await prepareRoutingTest(run, input);
-    await previewTransaction(run, (tx) =>
-      plan.kind === 'rule'
-        ? claimRoutingTest(tx, plan.rule.id)
-        : claimUserTest(tx, plan.connectionId, plan.userId),
-    );
+    await previewTransaction(run, async (tx) => {
+      if (plan.kind === 'user') return claimUserTest(tx, plan.connectionId, plan.userId);
+      const destination = plan.rule.destination;
+      if (destination.kind === 'user')
+        await assertDmDestinationIsTeam(tx, destination.connectionId, destination.userId);
+      return claimRoutingTest(tx, plan.rule.id);
+    });
     const connectionId =
       plan.kind === 'rule' ? plan.rule.destination.connectionId : plan.connectionId;
     const row = await run((tx) => connectionForRouting(tx, connectionId));
@@ -112,12 +115,15 @@ export async function runRoutingTest(
       dryRun: true,
       wouldSend: !('skip' in destination),
       ...('skip' in destination ? { reason: destination.skip } : {}),
-      preview: testMessage({
-        now: new Date(),
-        source: plan.kind === 'rule' ? (plan.rule.source ?? 'segment') : 'github',
-        title: 'Routing preview',
-        ...(plan.kind === 'rule' && plan.rule.template ? { template: plan.rule.template } : {}),
-      }),
+      preview:
+        plan.kind === 'rule'
+          ? ruleTestMessage(plan.rule, new Date())
+          : testMessage({
+              now: new Date(),
+              source: 'github',
+              title: 'Test message from Datum',
+              place: 'a direct message',
+            }),
     };
   }
   let retryable = false;

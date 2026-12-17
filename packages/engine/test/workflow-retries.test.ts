@@ -67,7 +67,7 @@ describe.skipIf(databaseUrl() === null)('outward workflow retries', () => {
       const first = await sendMemberCard(input, options);
       expect(first.sent).toBe(false);
       healthy = true;
-      await expect(sendMemberCard(input, options)).rejects.toThrow(/less than/);
+      await expect(sendMemberCard(input, options)).rejects.toThrow(/just shared/);
       expect(calls).toBe(1);
       const second = await sendMemberCard(input, {
         ...options,
@@ -121,7 +121,7 @@ describe.skipIf(databaseUrl() === null)('outward workflow retries', () => {
       };
       expect((await runRoutingTest(run, { rule: rule.id }, runtime)).sent).toBe(false);
       if (retryable)
-        await expect(runRoutingTest(run, { rule: rule.id }, runtime)).rejects.toThrow(/less than/);
+        await expect(runRoutingTest(run, { rule: rule.id }, runtime)).rejects.toThrow(/just sent/);
       await run((tx) =>
         tx
           .update(schema.routingRules)

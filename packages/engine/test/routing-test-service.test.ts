@@ -1,3 +1,4 @@
+import { RoutingFilter } from '@ocmgr/core';
 import type { TenantTx } from '@ocmgr/db';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { resolveConnectionCredentials } from '../src/oauth.js';
@@ -7,6 +8,7 @@ import type { TenantRunner } from '../src/routing/slack.js';
 import {
   claimRoutingTest,
   claimUserTest,
+  ruleTestMessage,
   sendRoutingTest,
   sendUserTest,
 } from '../src/routing/test-send.js';
@@ -27,6 +29,7 @@ vi.mock('../src/routing/test-send.js', () => ({
   claimUserTest: vi.fn(),
   sendRoutingTest: vi.fn(),
   sendUserTest: vi.fn(),
+  ruleTestMessage: vi.fn(() => ({ text: 'Rule sample', blocks: [] })),
   testMessage: vi.fn(() => ({ text: 'Preview', blocks: [] })),
 }));
 const tx = {} as TenantTx;
@@ -36,10 +39,17 @@ const run: TenantRunner = async (fn) => {
   return fn(tx);
 };
 const runtime = { actor: { type: 'user' as const }, connectorFor: vi.fn(), posterFor: vi.fn() };
-const rule = {
+const rule: Awaited<ReturnType<typeof getRoutingRule>> = {
   id: 'rule',
+  name: 'Support',
+  enabled: false,
+  createdAt: '2026-12-01T12:00:00Z',
+  updatedAt: '2026-12-01T12:00:00Z',
+  deliveries: { sent: 0, pending: 0, failed: 0, skipped: 0 },
+  filter: RoutingFilter.parse({ not_team: true }),
+  eventTypes: [],
   destination: { kind: 'channel', connectionId: 'connection', channelId: 'C1' },
-} as Awaited<ReturnType<typeof getRoutingRule>>;
+};
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getRoutingRule).mockResolvedValue(rule);
@@ -135,5 +145,20 @@ it('runs the shared preview through the team gate and a rolled-back claim withou
     { dryRun: true },
   );
   expect(sendUserTest).not.toHaveBeenCalled();
+  expect(sendRoutingTest).not.toHaveBeenCalled();
+
+  const sample = await runRoutingTest(previewRun, { rule: 'rule' }, { ...runtime, dryRun: true });
+  expect(sample.preview?.text).toBe('Rule sample');
+  expect(ruleTestMessage).toHaveBeenCalledWith(rule, expect.any(Date));
+  expect(rollbacks).toBe(2);
+  vi.mocked(getRoutingRule).mockResolvedValueOnce({
+    ...rule,
+    destination: { kind: 'user', connectionId: 'connection', userId: 'U2' },
+  });
+  vi.mocked(assertDmDestinationIsTeam).mockRejectedValueOnce(new Error('no longer staff'));
+  await expect(
+    runRoutingTest(previewRun, { rule: 'rule' }, { ...runtime, dryRun: true }),
+  ).rejects.toThrow('no longer staff');
+  expect(claimRoutingTest).toHaveBeenCalledTimes(1);
   expect(sendRoutingTest).not.toHaveBeenCalled();
 });

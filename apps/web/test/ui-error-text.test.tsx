@@ -28,6 +28,14 @@ describe('uiErrorText', () => {
     expect(text).toContain('keep the rule switched off');
   });
 
+  it('keeps a missing connection identifier out of a routing error', () => {
+    const text = uiErrorText(
+      'connection 94f069e8-cee7-4fa9-8401-39d1557d3eb2 is not in this workspace',
+    );
+    expect(text).not.toContain('94f069e8');
+    expect(text).toContain('Choose another connection');
+  });
+
   it('names Reconnect Slack when no bot token is stored at all', () => {
     const text = uiErrorText(
       'connection 94f069e8-cee7-4fa9-8401-39d1557d3eb2 has no Slack bot token stored, so a live rule cannot post through it. ' +
@@ -130,7 +138,7 @@ describe('routing settings', () => {
   it('says what to do in Sources, not which REST route to call, when a rule cannot be switched on', async () => {
     const { user } = mountAt('/settings?section=routing');
     await user.click(await screen.findByRole('switch', { name: 'Everything → #firehose' }));
-    await user.click(screen.getByRole('button', { name: 'Switch on' }));
+    await user.click(await screen.findByRole('button', { name: 'Switch on' }));
     const toast = await screen.findByText(/can't post yet/);
     expect(toast.textContent).toContain('Replace token');
     expect(toast.textContent).not.toMatch(API_WORDING);

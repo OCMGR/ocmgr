@@ -37,6 +37,8 @@ function withoutApiSentences(text: string): string[] {
 
 /** Known refusals with a screen action, matched on the server's wording. */
 function knownRefusal(text: string): string | undefined {
+  if (/^connection \S+ is not in this workspace\.?$/i.test(text.trim()))
+    return 'This connection is no longer available in this workspace. Choose another connection in Sources.';
   const scope = /cannot post to Slack: (.+?)\. Add the `([^`]+)` bot scope/s.exec(text);
   if (scope) {
     const detail = scope[1]?.replace(/^the token holds /, 'its token holds ');
@@ -60,18 +62,18 @@ function knownRefusal(text: string): string | undefined {
     );
   const kind = /cannot be a routing destination: it is an? ([\w:-]+) connection/.exec(text);
   if (kind)
-    return `Only a Slack connection can post routing cards, and this is a ${kind[1]} connection. Choose a Slack connection instead.`;
+    return `This is a ${kind[1]} connection. Choose Slack or Microsoft Teams to post routing cards.`;
   const user = /^Slack user (\S+) is not on your team\b/.exec(text);
   if (user)
     return (
-      `Slack user ${user[1]} isn't on your team, and a rule only direct-messages your own staff, never the community. ` +
+      `This Slack account isn't on your team, and a rule only direct-messages your own staff, never the community. ` +
       'Add your team’s email domain under Settings → Workspace, or give them the team tag on their member page. ' +
       'To tell the community about something, post to a channel instead.'
     );
   const unknown = /^Slack user (\S+) is not anybody this workspace has ingested\b/.exec(text);
   if (unknown)
     return (
-      `Datum hasn't read Slack user ${unknown[1]} yet, so it can't tell whether they are on your team. ` +
+      `Datum hasn't synced this Slack account yet, so it can't tell whether they are on your team. ` +
       'Open the Slack connection in Sources and run an import to refresh its member list, then pick them again.'
     );
   return undefined;

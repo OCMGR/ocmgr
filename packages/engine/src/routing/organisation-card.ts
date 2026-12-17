@@ -25,7 +25,7 @@ import { buildOrganisationMessage, type OrganisationCardSubject } from '../routi
 import { getWorkspaceSettings, isOutsideCommunitySetSql } from '../team-state.js';
 import { titleWithFactSql } from '../thread-facts.js';
 import { assertDmDestinationIsTeam, namesAPerson, slackUserIdForEmail } from './destinations.js';
-import { looksLikeEmail, placeOf, titleOf } from './member-card.js';
+import { cardSender, looksLikeEmail, placeOf, titleOf } from './member-card.js';
 import {
   activityEvents,
   auditEvents,
@@ -76,7 +76,7 @@ export interface SendOrganisationCardResult {
 }
 
 export interface SendOrganisationCardOptions extends SendRoutingTestOptions {
-  /** What the footer calls the sender. Defaults to the actor's id, then "Datum". */
+  /** What the footer calls the sender. Use only a display name, never the audit identifier. */
   senderName?: string;
 }
 
@@ -438,7 +438,7 @@ async function sendOrganisationCardOnce(
     userId = await run((tx) => slackUserIdForEmail(tx, input.connectionId, userEmail));
     if (userId === undefined) {
       throw new MemberCardDestinationError(
-        'No one on your team has that address on this messaging connection. A card direct-messages your own staff only; outreach is not supported.',
+        'No one on your team has that address on this connection. Sync the roster and check that your sign-in email matches a staff account.',
       );
     }
   }
@@ -447,7 +447,7 @@ async function sendOrganisationCardOnce(
     const preview = await previewTransaction(run, async (tx) => {
       await claimOrganisationCard(tx, input.organisation, options.actor ?? { type: 'user' }, now);
       if (userId !== undefined) await assertDmDestinationIsTeam(tx, input.connectionId, userId);
-      const sender = options.senderName ?? options.actor?.id ?? 'Datum';
+      const sender = cardSender(options.senderName);
       const footer = input.note ? `${input.note} — sent by ${sender}` : `Sent by ${sender}`;
       const subject = await loadOrganisationCard(async (fn) => fn(tx), input.organisation, {
         footer,
@@ -499,7 +499,7 @@ async function sendOrganisationCardOnce(
     await giveBack();
     return { organisationId, channelId: channelId ?? '', sent: false, reason: poster.skip };
   }
-  const sender = options.senderName ?? actor.id ?? 'Datum';
+  const sender = cardSender(options.senderName);
   const footer =
     input.note === undefined || input.note === ''
       ? `Sent by ${sender}`

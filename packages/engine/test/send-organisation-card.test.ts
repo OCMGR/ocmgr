@@ -218,7 +218,7 @@ describe.skipIf(databaseUrl() === null)('send an organisation card', () => {
     expect(posted).toContain('Acme &lt;Corp&gt;');
     expect(posted).toContain('1,200 employees, from enrichment');
     expect(posted).toContain('https://ocmgr.example/organisations/domain%3Aacme.test');
-    expect(posted).toContain('renewal &lt;soon&gt; — sent by ada@acme.io');
+    expect(posted).toContain('renewal &lt;soon&gt; — sent by Datum');
     // Never an address a member typed or holds, never message text.
     expect(posted).toContain('ivy-dev');
     expect(posted).not.toContain('@acme.test');

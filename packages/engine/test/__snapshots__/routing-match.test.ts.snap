@@ -14,6 +14,16 @@ exports[`buildRoutingMessage > is a stable payload — the snapshot is the contr
     {
       "elements": [
         {
+          "text": "GitHub  ·  acme/widgets  ·  <!date^1788859800^{date_short_pretty} at {time}|2026-09-08T09:30:00.000Z>",
+          "type": "mrkdwn",
+          "verbatim": true,
+        },
+      ],
+      "type": "context",
+    },
+    {
+      "elements": [
+        {
           "text": "Lattice  ·  first seen <!date^1717200000^{date_short}|2024-06-01T00:00:00.000Z>",
           "type": "mrkdwn",
           "verbatim": true,
@@ -24,7 +34,7 @@ exports[`buildRoutingMessage > is a stable payload — the snapshot is the contr
     {
       "elements": [
         {
-          "text": "Also <https://acme.slack.com/team/U1|slack:ada>  ·  \`github:ada-l\`",
+          "text": "Also  <https://acme.slack.com/team/U1|slack:ada>  ·  \`github:ada-l\`",
           "type": "mrkdwn",
           "verbatim": true,
         },
@@ -34,7 +44,7 @@ exports[`buildRoutingMessage > is a stable payload — the snapshot is the contr
     {
       "elements": [
         {
-          "text": "github  ·  acme/widgets  ·  <!date^1788859800^{date_short_pretty} at {time}|2026-09-08T09:30:00.000Z>  ·  <https://cf.example/members/m-1|Ada Lovelace in Datum>",
+          "text": "<https://cf.example/members/m-1|Ada Lovelace in Datum>",
           "type": "mrkdwn",
           "verbatim": true,
         },
@@ -42,6 +52,6 @@ exports[`buildRoutingMessage > is a stable payload — the snapshot is the contr
       "type": "context",
     },
   ],
-  "text": "Ada Lovelace opened an issue: Crash on startup (github · acme/widgets · <!date^1788859800^{date_short_pretty} at {time}|2026-09-08T09:30:00.000Z>)",
+  "text": "Ada Lovelace opened an issue: Crash on startup (GitHub · acme/widgets · <!date^1788859800^{date_short_pretty} at {time}|2026-09-08T09:30:00.000Z>)",
 }
 `;
