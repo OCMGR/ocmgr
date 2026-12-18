@@ -157,6 +157,14 @@ describe.skipIf(databaseUrl() === null)('complete member activity summaries', ()
     }
   });
 
+  it('allows the first valid calendar date without admitting a window before year one', async () => {
+    const path = `/v1/activity/summary?member_id=${member}&granularity=day&until=0001-01-01T12:00:00Z`;
+    expect(ActivitySummaryOutput.parse(await h.json(`${path}&days=1`)).since).toBe(
+      '0001-01-01T00:00:00.000Z',
+    );
+    expect((await h.request(`${path}&days=2`)).status).toBe(400);
+  });
+
   it('validates the bounded window and refuses foreign members', async () => {
     for (const suffix of [
       'granularity=month',

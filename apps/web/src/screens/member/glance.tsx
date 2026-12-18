@@ -1,5 +1,6 @@
 import { contributionColours } from '@ocmgr/chart-theme';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { memo, useEffect, useRef, useState } from 'react';
 import { api, type Member, unwrap } from '../../api/client.js';
 import { useActivitySummary, useConnections } from '../../api/queries.js';
@@ -112,10 +113,15 @@ function Calendar({ member, source, phone, days }: Props & { days: number }) {
     granularity: 'day',
     ...(until && { until }),
   });
-  const [selected, setSelected] = useState<number>();
+  const [selectedDate, setSelectedDate] = useState<number>();
   const data = summary.data;
   const last = data ? Date.parse(data.until.slice(0, 10)) : 0;
   const first = last - (days - 1) * DAY;
+  // A refresh across UTC midnight moves every bucket one position.
+  const selected =
+    selectedDate !== undefined && selectedDate >= first && selectedDate <= last
+      ? (selectedDate - first) / DAY
+      : undefined;
   const active = (data?.sources ?? []).filter((s) => !source || s.source === source);
   const counts = Array.from({ length: days }, (_, i) =>
     active.reduce((total, s) => total + (s.buckets.at(i - days) ?? 0), 0),
@@ -129,7 +135,7 @@ function Calendar({ member, source, phone, days }: Props & { days: number }) {
   function page(direction: number) {
     if (!offset) setAnchor(last);
     setOffset(offset + direction * days);
-    setSelected(undefined);
+    setSelectedDate(undefined);
   }
   const loaded = data && !summary.isError;
   return (
@@ -141,12 +147,23 @@ function Calendar({ member, source, phone, days }: Props & { days: number }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <h3 className="text-section-m font-semibold md:text-row">
-            {phone && !offset
-              ? 'Contributions'
-              : loaded
+            {phone && source
+              ? sourceName(source)
+              : loaded && (!phone || offset)
                 ? contributions(sum(counts))
                 : 'Contributions'}
           </h3>
+          {phone && source && (
+            <Link
+              from="/members/$id"
+              to="/members/$id"
+              params={{ id: member.memberId }}
+              search={(old) => ({ ...old, source: undefined })}
+              className="text-accent-text"
+            >
+              All sources
+            </Link>
+          )}
           {!compact && loaded && (
             <span className="text-muted">
               on {busyDays} {busyDays === 1 ? 'day' : 'days'}
@@ -196,7 +213,7 @@ function Calendar({ member, source, phone, days }: Props & { days: number }) {
             first={first}
             counts={counts}
             selected={selected}
-            select={setSelected}
+            select={(i) => setSelectedDate(i === undefined ? undefined : first + i * DAY)}
           />
           <div className="flex flex-wrap items-center justify-between gap-3 text-muted">
             {!phone && (

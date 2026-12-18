@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { expect, it, vi } from 'vitest';
 import { keyboardFocus } from './member-focus.js';
@@ -251,6 +251,36 @@ it('shares one daily read with key facts and shows exact counts independently of
   expect(recorded.some((r) => r.path === '/v1/activity')).toBe(true);
 });
 
+it('keeps a selected UTC date when refreshing the profile after midnight', async () => {
+  let tomorrow = false;
+  server.use(
+    http.get('/v1/activity/summary', () =>
+      HttpResponse.json({
+        until: tomorrow ? '2026-10-21T00:00:01Z' : '2026-10-20T23:59:59Z',
+        sources: [
+          {
+            source: 'slack',
+            total: 2,
+            buckets: [...Array<number>(tomorrow ? 363 : 364).fill(0), 2, ...(tomorrow ? [0] : [])],
+          },
+        ],
+      }),
+    ),
+  );
+  const { user, queryClient } = mountAt('/members/mem-1');
+  const calendar = within(await screen.findByRole('region', { name: 'Daily contributions' }));
+  await user.click(await calendar.findByLabelText(/20 Oct 2026 UTC, 2 contributions/));
+  tomorrow = true;
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['activity', 'mem-1'] });
+  });
+  expect(await calendar.findByLabelText(/21 Oct 2026 UTC/)).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  expect(calendar.getByLabelText(/20 Oct 2026 UTC/)).toHaveAttribute('aria-pressed', 'true');
+});
+
 it('pages phones by 84 UTC dates and leaves the current comparison in place', async ({
   onTestFinished,
 }) => {
@@ -280,8 +310,10 @@ it('pages phones by 84 UTC dates and leaves the current comparison in place', as
       });
     }),
   );
-  const { user } = mountAt('/members/mem-1');
+  const { user } = mountAt('/members/mem-1?source=github');
   const view = within(await screen.findByRole('region', { name: 'Daily contributions' }));
+  expect(await view.findByLabelText(/5 Jan 2026 UTC, 0 contributions/)).toBeVisible();
+  await user.click(view.getByRole('link', { name: 'All sources' }));
   const today = await view.findByLabelText(/5 Jan 2026 UTC, 3 contributions/);
   expect(view.getAllByLabelText(/ UTC,/)).toHaveLength(84);
   expect(view.getByLabelText(/14 Oct 2025 UTC/)).toBeVisible();

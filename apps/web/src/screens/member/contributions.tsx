@@ -1,5 +1,5 @@
 import { useQueries } from '@tanstack/react-query';
-import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import type { Member } from '../../api/client.js';
 import { api, unwrap } from '../../api/client.js';
@@ -53,13 +53,15 @@ export const monthYear = (value: string) =>
  * rail on an ordinary profile.
  */
 const HISTORY_PAGE = 25;
-export function Contributions({ member }: { member: Member }) {
+export function Contributions({
+  member,
+  source,
+}: {
+  member: Member;
+  source: SourceKind | undefined;
+}) {
   const phone = usePhone();
   const navigate = useNavigate();
-  const rawSource = useRouterState({ select: (s) => s.location.search.source });
-  const source = member.identities.some((i) => i.source === rawSource)
-    ? (rawSource as SourceKind)
-    : undefined;
   const query = useActivityFeed({ memberId: member.memberId, source });
   const [visible, setVisible] = useState(HISTORY_PAGE);
   const events = query.data?.pages.flatMap((p) => p.events) ?? [];
@@ -141,7 +143,9 @@ export function Contributions({ member }: { member: Member }) {
           </fieldset>
         )}
       </div>
-      {!phone && <Glance key={member.memberId} member={member} source={source} />}
+      {!phone && !member.erasedAt && (
+        <Glance key={member.memberId} member={member} source={source} />
+      )}
       <div className="hidden flex-wrap items-start gap-3 md:flex">
         <AddActivity memberId={member.memberId} />
         <Link

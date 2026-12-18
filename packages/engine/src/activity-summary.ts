@@ -6,6 +6,9 @@ import { resolveMemberId } from './member-resolution.js';
 import { activityFrom, activityWhere, underestimatedActivityRelations } from './query.js';
 import { getWorkspaceSettings } from './team-state.js';
 
+// The current date is the final calendar bucket, even for a partial day.
+const daysBack = (days: number, granularity?: string) => (granularity === 'day' ? days - 1 : days);
+
 export const ActivitySummaryInput = z
   .strictObject({
     member_id: z.uuid().describe('Member to count, following merged ids to the survivor.'),
@@ -22,9 +25,10 @@ export const ActivitySummaryInput = z
       .describe('Inclusive window end; defaults to the server time.'),
   })
   .refine(
-    ({ until, days }) =>
+    ({ until, days, granularity }) =>
       until === undefined ||
-      Date.parse(until) - days * 86_400_000 >= Date.parse('0001-01-01T00:00:00Z'),
+      Date.parse(until) - daysBack(days, granularity) * 86_400_000 >=
+        Date.parse('0001-01-01T00:00:00Z'),
     { path: ['until'], message: 'The activity window must not begin before year 0001.' },
   );
 export const ActivitySummaryOutput = z.object({
@@ -62,7 +66,7 @@ export async function activitySummary(
   // finer than a PostgreSQL timestamp. Keep at least six fractional digits.
   const daily = input.granularity === 'day';
   const start = new Date(
-    Date.parse(until) - (input.days - (daily ? 1 : 0)) * 86_400_000,
+    Date.parse(until) - daysBack(input.days, input.granularity) * 86_400_000,
   ).toISOString();
   const fraction = (/\.(\d+)Z$/.exec(until)?.[1] ?? '').padEnd(6, '0');
   const since = daily
