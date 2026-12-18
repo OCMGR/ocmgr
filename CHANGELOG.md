@@ -20,6 +20,13 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.3.2] - 2026-12-18
+
+### Added
+
+- Show daily contributions across platforms on member profiles ([#82](https://github.com/OCMGR/ocmgr/pull/82))
+- Track agent events, webhooks and sink deliveries together in Outbox ([#83](https://github.com/OCMGR/ocmgr/pull/83))
+
 ## [0.3.1] - 2026-12-17
 
 ### Added
@@ -164,6 +171,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.3.2]: https://github.com/OCMGR/ocmgr/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/OCMGR/ocmgr/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/OCMGR/ocmgr/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/OCMGR/ocmgr/compare/v0.1.2...v0.2.0
