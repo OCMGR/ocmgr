@@ -2,6 +2,7 @@ import { type TenantDb, usageWorkspaces } from '@ocmgr/db';
 import { defineSystemJob } from '@ocmgr/jobs';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { DestinationError } from './destinations.js';
 import { heldOriginalId } from './held.js';
 import { mcpTenantId } from './mcp-tenant.js';
 import type { EventsClient } from './outpost.js';
@@ -41,8 +42,7 @@ export async function syncOutboxPage(
     pageLimit: 500,
     ...(scan?.cursor ? { cursor: scan.cursor } : {}),
   });
-  if (page.nextCursor && page.nextCursor === scan?.cursor)
-    throw new Error('Non-advancing delivery cursor');
+  if (page.nextCursor && page.nextCursor === scan?.cursor) throw new DestinationError(400);
   const agent = tenant !== workspace;
   const rows = page.attempts.flatMap((a) => {
     if (
@@ -163,12 +163,15 @@ export function outboxJob(getClient: () => EventsClient | undefined | null) {
         const { workspace, tenant } = target;
         try {
           if (await syncOutboxPage(db, client, workspace, tenant, new Date())) targets.push(target);
-        } catch {
+        } catch (error) {
           failed++;
+          const reset = error instanceof DestinationError && error.statusCode === 400;
           // Discard an invalid cursor, but never advance the last complete window.
           await db.tenant(workspace, (tx) =>
             tx.execute(sql`insert into outbox_scans(tenant,checked_at) values(${tenant},now())
- on conflict(workspace_id,tenant) do update set checked_at=now(),"cursor"=null,until=null`),
+ on conflict(workspace_id,tenant) do update set checked_at=now(),
+ "cursor"=case when ${reset} then null else outbox_scans."cursor" end,
+ until=case when ${reset} then null else outbox_scans.until end`),
           );
         }
       }

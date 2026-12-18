@@ -564,7 +564,7 @@ Client configuration is the same JSON everywhere:
 - **Claude Code**: `claude mcp add datum --env DATABASE_URL=… --env OCMGR_WORKSPACE=… -- node /absolute/path/to/packages/cli/dist/bin.js mcp`, then `/mcp`.
 - **Cursor**: `.cursor/mcp.json` in the project, same shape.
 
-Full catalogue — all two hundred and fifty-two of them. Capability parity
+Full catalogue — all two hundred and fifty-three of them. Capability parity
 covers this complete catalogue; compact discovery selects a smaller initial
 list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS`:
 
@@ -635,7 +635,7 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
 Resources `ocmgr://docs/{setup,connectors,api}`, prompt
 `setup_ocmgr` and the five `workflow_*` recipes documented in `https://ocmgr.com/docs/agents/workflows`. `https://ocmgr.com/docs/reference` is the full table with each tool's CLI command
 and its REST route; `docs/mcp-smoke.md` is the checklist, with an
-`@modelcontextprotocol/inspector --cli` line for every one of the two hundred and fifty-two
+`@modelcontextprotocol/inspector --cli` line for every one of the two hundred and fifty-three
 tools (a test asserts the count in the doc matches `TOOLS.length`, so it cannot
 go stale again).
 

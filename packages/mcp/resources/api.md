@@ -2212,6 +2212,21 @@ From [Event destinations](https://ocmgr.com/docs/events/destinations).
 for a literal prefix; combining it with `topic` returns `USAGE`. Pagination and
 opt-in workspace backlog `summary` retain their existing semantics.
 
+Use `list_outbox_deliveries` to check a delivery across destinations. For
+example, `ocmgr events outbox --status attention --limit 20 --json` returns
+up to twenty problem deliveries from the last seven days. Pass `nextCursor`
+as `--cursor` with the same filters for the next page. Use `--event` for an
+event, `--id` for one receipt or `--destination` to narrow the list. Use
+`--since` and `--until` for an inclusive start and exclusive end in ISO time.
+
+`remoteThrough` is the last completed scan shared by visible remote targets.
+It is null until they have all been checked. Local sink and routine records
+are available even without the delivery service. A waiting delivery has no
+confirmed receipt. For an agent, received means the endpoint accepted the
+event. Datum cannot see whether the agent ran or the chat updated. Use
+`list_delivery_attempts` with the destination and transport event ID to
+inspect attempts. Remote receipts expire after 14 days.
+
 `list_delivery_attempts` accepts inclusive ISO `since` (`ocmgr events attempts
 --since 2026-10-01T00:00:00Z`), passed to the delivery service's time filter before
 pagination. Both attempt reads return `topic` from the workspace event log,
@@ -2636,7 +2651,7 @@ for populated-default conversion, sweep bounds and operator checks.
 
 ## Tool index
 
-The catalogue has 252 MCP tools. Each one is also a CLI command and a REST route.
+The catalogue has 253 MCP tools. Each one is also a CLI command and a REST route.
 
 | Tool | CLI | Route | Scope and notes |
 |---|---|---|---|
@@ -2855,6 +2870,7 @@ The catalogue has 252 MCP tools. Each one is also a CLI command and a REST route
 | `enable_destination` | `ocmgr events destination enable` | `POST /v1/destinations/{id}/enable` | admin |
 | `disable_destination` | `ocmgr events destination disable` | `POST /v1/destinations/{id}/disable` | admin |
 | `rotate_destination_secret` | `ocmgr events destination rotate-secret` | `POST /v1/destinations/{id}/rotate-secret` | admin |
+| `list_outbox_deliveries` | `ocmgr events outbox` | `GET /v1/events/outbox` | read |
 | `list_delivery_attempts` | `ocmgr events attempts` | `GET /v1/events/attempts` | read |
 | `get_delivery_attempt` | `ocmgr events attempt show` | `GET /v1/events/attempts/{id}` | read |
 | `retry_event_delivery` | `ocmgr events retry` | `POST /v1/events/{eventId}/retry` | admin |

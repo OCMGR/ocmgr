@@ -185,7 +185,7 @@ function Deliveries({
   const [comfortable, setComfortable] = useState(false);
   const [more, setMore] = useState(false);
   const [selected, setSelected] = useState<string>();
-  const [days, setDays] = useState(7);
+  const [days, setDays] = useState(search.event ? 14 : 7);
   const [now, setNow] = useState(Date.now);
   const since = new Date(now - days * 86400000).toISOString();
   const [query, setQuery] = useState<Query>(() => ({
@@ -225,7 +225,12 @@ function Deliveries({
     );
   for (const s of subscriptions.data?.subscriptions ?? []) {
     const name =
-      subscriptionConnector(s, connectors.data?.connectors ?? [])?.name ?? s.clientId ?? 'Agent';
+      subscriptionConnector(s, connectors.data?.connectors ?? [])?.name ??
+      (/chatgpt|openai/i.test(s.clientId ?? '')
+        ? 'ChatGPT'
+        : /claude/i.test(s.clientId ?? '')
+          ? 'Claude'
+          : (s.clientId ?? 'Agent'));
     targets.set(s.id, {
       name,
       purpose: s.purpose || s.triggerLabel,
@@ -253,7 +258,10 @@ function Deliveries({
   const attention = query.status === 'attention';
   const through = list.data?.remoteThrough;
   const lagging =
-    (destinations.data?.configured || subscriptions.data?.subscriptions.length) &&
+    (destinations.data?.configured ||
+      !!subscriptions.data?.subscriptions.length ||
+      destinations.isError ||
+      subscriptions.isError) &&
     (!through || Date.now() - Date.parse(through) > 180000);
   const allTopics = new Set([
     ...Object.keys(topics),
@@ -450,7 +458,7 @@ function Deliveries({
         <p role="status" className="px-5 pb-2 text-fine text-muted">
           {through
             ? `Remote history is up to date through ${stamp(through)}.`
-            : 'Remote delivery history is still syncing.'}{' '}
+            : 'Remote delivery history has not finished syncing.'}{' '}
           Some receipts may be missing.
         </p>
       )}

@@ -446,7 +446,7 @@ $WRITE --method tools/call --tool-name create_destinations_portal
 
 What to look at, not just that it exits 0:
 
-- [ ] The full catalogue contains **252** tools. Set `OCMGR_MCP_TOOLS=full`
+- [ ] The full catalogue contains **253** tools. Set `OCMGR_MCP_TOOLS=full`
       and verify `tools/list`, including the analytics, saved-report
       and native-destination tools below. Each has a description, an input
       **and** an output schema. `redact_member` and `resolve_hubspot_conflict`
@@ -588,9 +588,9 @@ without schemas; direct `list_activity` still succeeds. Scope-withheld admin
 calls retain FORBIDDEN, and writes without write scope retain the HTTP 403
 challenge. Demote the person or reduce consent and list again.
 
-Repeat with `?tools=full`: the scope-allowed lists have 91/143/247 tools. Empty,
+Repeat with `?tools=full`: the scope-allowed lists have 92/144/248 tools. Empty,
 misspelled and repeated `tools` parameters fail with a clear connection error.
-For stdio the default has 172 tools; `OCMGR_MCP_TOOLS=full` lists the full 252.
+For stdio the default has 172 tools; `OCMGR_MCP_TOOLS=full` lists the full 253.
 Use `?tools=act` or `OCMGR_MCP_TOOLS=act` for the lean profile: 13 tools for read,
 14 with write access. Verify that only explore, `submit_feedback`, the eleven essential reads and
 (write-enabled) act are listed. Compact and act listings omit output schemas;
@@ -726,7 +726,7 @@ claude   # then /mcp
    ```
 
 2. Restart Claude Desktop. Check:
-   - [ ] The server defaults to compact discovery; full mode lists 252 tools
+   - [ ] The server defaults to compact discovery; full mode lists 253 tools
          with `OCMGR_MCP_TOOLS=full`. Neither list is truncated or
          marked in error.
    - [ ] "Who from Acme is in the community?" calls `search_members` with a
@@ -838,6 +838,10 @@ npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --me
 ```
 
 ```sh
+npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_outbox_deliveries
+```
+
+```sh
 npx @modelcontextprotocol/inspector --cli node packages/cli/dist/bin.js mcp --method tools/call --tool-name list_delivery_attempts
 ```
 
@@ -892,7 +896,7 @@ pass exactly one `segment` or `organisation`, and optionally `days` (default 30)
 `evaluate_tone` mirrors `ocmgr tone eval` and admin `GET /v1/activity/tone-eval`:
 pass `connection`, `labels: [{event_id,label}]` and `dryRun: true` first. Confirm
 zero calls, then omit dryRun only for an authorised provider-spending run.
-Both tools are in the 252-tool count. See [tone.md](tone.md).
+Both tools are in the 253-tool count. See [tone.md](tone.md).
 
 ```sh
 $INSPECT --method tools/call --tool-name list_event_triggers
@@ -1192,7 +1196,7 @@ next call and reconnects after an SSO sign-in,
 an owner can still receive an email link, and an affected member receives an SSO
 invitation. Public lookup returns `required: true`. Set `--no-require-sso` and
 confirm `requireSso: false`; disabling the provider also clears it. The MCP tool
-count remains 252 and `set_sso_provider` still refuses agent-channel calls.
+count remains 253 and `set_sso_provider` still refuses agent-channel calls.
 
 ### SCIM owner administration
 

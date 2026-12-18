@@ -28,6 +28,7 @@ it('names the queues each partition actually consumes', () => {
       'profile.derived',
       'events.sweep',
       'events.retention',
+      'events.outbox',
       'events.publications_backfill',
       'events.held',
       'events.publish_batch',

@@ -138,18 +138,29 @@ const branches = {
 type Branch = (typeof branches)[Source] &
   Partial<{ eventText: SQL; transport: SQL; next: SQL; manual: SQL; attemptId: SQL; code: SQL }>;
 
+const possibleStates: Record<Source, readonly string[]> = {
+  remote: ['received', 'waiting', 'failed', 'rejected', 'attention'],
+  sink: ['saved', 'waiting', 'held', 'failed', 'skipped', 'attention'],
+  routine: ['received', 'waiting', 'failed', 'skipped', 'attention'],
+  hold: ['waiting', 'held', 'skipped', 'uncertain', 'attention'],
+};
+
 // Each stream seeks on its own native (workspace, time, id) index. The outer
 // sort and all personal-data lookups are bounded by four small pages.
 export function outboxStatement(query: Query, scope: Scope) {
   const limit = (query.limit ?? 50) + 1;
   const cursor = query.cursor ? decode(query.cursor) : null;
   const streams: SQL[] = [];
+  const since = query.since ?? new Date(Date.now() - 7 * 86400000).toISOString();
   for (const source of Object.keys(branches) as Source[]) {
     const b: Branch = branches[source];
     const remote = source === 'remote';
     const sink = source === 'sink';
     const named = source === 'routine' || sink;
     const uuidKey = remote || sink;
+    // Don't scan unrelated native tables for a sparse or impossible match.
+    if (query.topic && sink !== query.topic.startsWith('sink.')) continue;
+    if (query.status && !possibleStates[source].includes(query.status)) continue;
     if (
       query.channel &&
       (remote ? !['destination', 'agent'].includes(query.channel) : query.channel !== source)
@@ -157,7 +168,7 @@ export function outboxStatement(query: Query, scope: Scope) {
       continue;
     const checks: SQL[] = [
       sql`d.workspace_id=${scope.workspace}::uuid`,
-      sql`${b.at}>=${query.since ?? new Date(Date.now() - 7 * 86400000).toISOString()}::timestamptz`,
+      sql`${b.at}>=${since}::timestamptz`,
     ];
     if (query.until) checks.push(sql`${b.at}<${query.until}::timestamptz`);
     const key = (value: string) => (uuidKey ? sql`${value}::uuid` : sql`${value}::text`);
@@ -207,6 +218,7 @@ export function outboxStatement(query: Query, scope: Scope) {
             ? sql`d.status='failed'`
             : sql`d.state='uncertain'`,
       );
+    else if (query.status === 'failed' && named) checks.push(sql`d.status='failed'`);
     else if (query.status) checks.push(sql`${b.state}=${query.status}`);
     streams.push(sql`(select d.id::text as id,${source}::text as source,${b.at} as created,
  ${b.channel} as channel,
