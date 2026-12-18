@@ -39,8 +39,9 @@ keeps its existing minimal response and does not run the aggregates.
 `pending` includes failed and stopped events still awaiting service acceptance.
 `failedRetrying` counts failed attempts owned by an automatic job still within
 its retry and heartbeat limits. `stopped` counts permanent refusals, exhausted
-attempts, and attempted events without a live owner. It needs explicit recovery
-with `POST /v1/events/publish` or `ocmgr events publish --json`.
+attempts, and attempted events without a live owner.
+For explicit recovery, use `POST /v1/events/publish` or `ocmgr events publish --json`.
+
 `configured` reports configuration, not service health or worker liveness.
 Published events are excluded; `unpublished` history is counted separately and
 requires the [explicit since replay](#inspect-retry-and-rotate).
@@ -67,17 +68,26 @@ ocmgr events destination types --json
 ```
 
 Creation returns `destination` and a **signingSecret shown once**. Copy it into
-your receiver's secret store. Later reads never return it. Optional custom
-headers use `config.custom_headers`, a JSON-encoded object of header names and
-values. Headers are write-only. Supplying a new map through Datum replaces
-the whole set. Omit the field to keep the existing headers or supply `{}` to
-clear them. Keep credentials out of command-line arguments.
+your receiver's secret store. Later reads never return it.
+Keep credentials out of command-line arguments.
 
-`topics` is a non-empty catalogue list or the string `"*"`. Queue and stream
-forms are generated from `destination types`: each config or credential field
-has a label, type, required flag and sensitive flag. A RabbitMQ `server_url` is
-`host:port` with no scheme — the delivery service adds `amqp://` and the
-credentials itself, and a value with a scheme is refused at save. Self-host Settings offers
+The optional field `config.custom_headers` accepts a JSON object of header names and string values or a JSON-encoded string of that object.
+Custom headers are write-only.
+A new object replaces all existing headers.
+Omit the field to keep the existing headers.
+Supply `{}` to clear them.
+
+For webhooks, `topics` accepts a non-empty list of catalogue topics or the string `"*"`.
+The wildcard selects native topics only.
+Subscribe to Common Room topics explicitly.
+
+Datum uses `destination types` to generate queue and stream forms.
+Each configuration or credential field has a label, type, required flag and sensitive flag.
+
+Set the RabbitMQ `server_url` to `host:port` without a scheme.
+The delivery service adds `amqp://` and the credentials.
+Datum rejects a value with a scheme when you save it.
+Self-host Settings offers
 these under **Queues and streams**. The hosted launch UI offers webhooks;
 REST, CLI and MCP support every advertised type.
 
@@ -215,33 +225,40 @@ Destination mutations invalidate the tenant's cached statistics. The cheap
 20-attempt health read and its existing error behaviour are unchanged.
 See [delivery statistics](https://ocmgr.com/docs/events/destinations#delivery-statistics-and-readiness).
 
-Publication to the delivery service is limited to nine automatic attempts
-(one initial call and eight retries), including attempts interrupted by a worker
-restart. A permanent refusal stops automatic publication immediately.
-`events.sweep` probes delivery availability, records each workspace's boundary,
-and relabels pending events recorded before it in batches of 1,000 per workspace;
-it visits only workspaces with no boundary yet or with such events, so a steady
-state opens no tenant transaction. A full history batch schedules another sweep. The sweep queues only
-unowned, never-attempted events at or after the boundary. `events.publish`
-rechecks the cutoff before claiming an event and before spending an attempt,
-so an old queued job cannot publish excluded history. A job claims its event
-before checking the spending cap, so capped events cannot block other tenants
-or later erasures. The owner retains control across cap deferrals and retry
-backoff; cap waits do not spend publication attempts. `ocmgr jobs retry --queue
-events.publish --json` preserves that owner when retrying a dead letter, including
-one that failed before its first publication attempt. Every run of the owner
-refreshes its claim. If an owner has never attempted its event and has not
-claimed it for three hours, well beyond the retry window above, the sweep
-treats the owner as dead-lettered, releases the event and publishes it again
-without an operator. A claim is exclusive, so an owner that was only late
-cannot publish the event a second time. If delivery is switched
-off before any attempt, the event becomes sweepable again when delivery returns.
-An event already attempted when delivery is switched off still needs explicit
-publication to recover after its queued job completes without a delivery service;
-that job lets go of the event as it completes, so explicit publication does not
-count it in `ownedByJob`.
-Inspect these failures with `ocmgr events list --status failed --json`; after fixing the
-cause, explicitly recover an event with `ocmgr events publish --id EVENT_ID --json`.
+Datum makes up to nine automatic attempts to publish an event, including the initial call and eight retries.
+Datum counts attempts even if the worker restarts during publication.
+A permanent refusal stops automatic publication immediately.
+
+`events.sweep` checks delivery availability and records each workspace's boundary.
+It relabels earlier pending events in batches of 1,000 per workspace.
+This check opens a tenant transaction only for workspaces without a boundary or with earlier pending events.
+A full batch schedules another sweep.
+
+The sweep schedules workspace jobs (`events.publish_drain`) to claim new events and resume unfinished work when a previous claim expires.
+Individual retries use `events.publish`.
+The worker checks the cutoff before claiming an event and again before each attempt.
+This prevents an older job from publishing excluded history.
+
+A job claims its event before checking the spending cap.
+This lets other workspaces and later erasures proceed.
+The job keeps its claim while it waits for a retry or for the cap to reset.
+Waiting for the cap does not count as an attempt.
+`ocmgr jobs retry --queue events.publish --json` preserves ownership even if the job failed before its first publication attempt.
+
+Each run renews the job's claim.
+After three hours without renewal, the sweep releases unfinished events that still have attempts left.
+It preserves the attempt count.
+Only one job can hold the claim, so a late job cannot publish the same event again.
+Permanent refusals and exhausted retries require explicit recovery.
+
+If you turn off delivery, a job that finishes without a delivery service releases its claim.
+The sweep can claim events with no previous attempts when delivery resumes.
+Events with previous attempts require explicit publication in this case.
+`ownedByJob` excludes these events.
+
+Inspect failures with `ocmgr events list --status failed --json`.
+Fix the cause of the failure.
+Recover the event with `ocmgr events publish --id EVENT_ID --json`.
 Confirm its `status` is `published` with `ocmgr events list --status published --json`.
 
 Rotation returns a new secret once. Delivery workers switch keys within one
@@ -319,7 +336,7 @@ disable <id>`) to stop the service's own retries to it.
 | Erase a member | Datum sends `member.redacted` on erasure. Repeating the request sends no new event. |
 | Rebuild organizations | Datum reports organizations that it creates, changes or dissolves. |
 | Import presence | Visits do not trigger contribution events. |
-| Migrate historical data | Historical imports do not trigger events. New activity triggers events after cutover. |
+| Migrate Common Room history | Historical migration imports do not trigger events. New activity triggers events after cutover. |
 
 ## Running the events profile
 
@@ -434,40 +451,48 @@ them (`--debug serve` migrates too); under that setting any other argument list
 is refused with exit 2 rather than started unmigrated.
 Compose keeps its one-shot `outpost-migrate` service and does not set it.
 
-**Upgrading from Outpost v1.10.0.** Before starting any v1.11.1 process,
-including one that migrates at startup, use the new image to check for Redis
-key moves. With Compose, run these commands from the checkout against the
-existing events stack.
+**Upgrading from Outpost v1.10.0.** Check for Redis key moves before starting any v1.11.1 process, including processes that migrate on startup.
+For Compose, run these commands from the checkout against the existing events stack.
+They use the new image to check the migration plan.
 
 ```sh
 docker compose -f deploy/docker-compose.yml --profile events build outpost-migrate
 docker compose -f deploy/docker-compose.yml --profile events run --rm --no-deps outpost-migrate migrate plan
 ```
 
-If `004_escape_ids` reports `keys_to_move: 0`, continue with the usual
-upgrade. If any keys must move, pause publishing and stop all old Outpost
-processes before applying migrations. The old processes cannot find moved
-destinations. Start the new processes together and resume publishing after
-checking delivery. Compose runs `migrate apply --yes` via `outpost-migrate`.
-A direct rollback to v1.10 cannot read moved keys. Receivers should deduplicate
-events across cutover because the retry and deduplication keys change. Keep
-`OUTPOST_JWT_SECRET` set for tenant tokens and the portal. See the
+If `004_escape_ids` reports `keys_to_move: 0`, continue with the usual upgrade.
+If keys must move, follow these steps.
+
+1. Stop publishing temporarily.
+2. Stop all old Outpost processes.
+3. Apply the migrations.
+4. Start the new processes together.
+5. Verify delivery.
+6. Restart publishing.
+
+Compose runs `migrate apply --yes` through `outpost-migrate`.
+Old processes cannot find destinations after the keys move.
+A direct rollback to v1.10 cannot read the moved keys.
+
+Receivers should deduplicate events during the upgrade because the retry and deduplication keys change.
+Keep `OUTPOST_JWT_SECRET` set for tenant tokens and the portal. See the
 [Outpost v1.11 upgrade guide](https://hookdeck.com/docs/outpost/self-hosting/changelog/upgrade-v1.11).
 
-**A failed worker restarts the process.** Outpost v1.11.1 reconnects RabbitMQ
-consumers and restarts failed workers. Recovery budgets bound when `/healthz`
-escalates to 503; restarts continue after exhaustion with ±20% jitter.
-The process can therefore remain up while reporting failure. Fly's health checks only report it, and Compose restart policies
-act on process exit. So under deny the same supervisor also asks
-Outpost's `/healthz` on `API_PORT` every 10 seconds. Once it has
-answered healthy, 60 seconds of unhealthy answers (a 503, a refused connection
-or no answer) stop Outpost with SIGTERM, and the supervisor exits 1. The restart
-policy then restarts it: `always` on Fly, and `unless-stopped` in Compose. A
-process still starting is not unhealthy, for up to five minutes: one that has
-not answered healthy at all by then is stopped the same way, since a worker
-that fails in its first seconds would otherwise never be watched. A stop the
-platform asks for is passed to Outpost as before. The supervisor's log says when the
-watch is armed and why it stopped Outpost:
+**Worker recovery.** Outpost v1.11.1 reconnects RabbitMQ consumers and can restart failed workers.
+When a worker exhausts its restart budget, `/healthz` returns 503.
+Restarts continue with ±20% jitter.
+Fly health checks report the failure.
+Compose restart policies take effect when the process exits.
+
+In `deny` mode, the supervisor checks Outpost's `/healthz` on `API_PORT` every 10 seconds.
+It allows up to five minutes for the first healthy response.
+After that response, it allows up to 60 seconds of continuous failure.
+A 503, a refused connection or no response counts as a failure.
+
+If either limit expires, the supervisor sends SIGTERM to Outpost and exits with code 1.
+The platform restarts the process under `always` on Fly or `unless-stopped` in Compose.
+The supervisor also forwards stop requests from the platform to Outpost.
+Its log shows when monitoring starts and why the supervisor stopped Outpost.
 
 ```sh
 docker compose -f deploy/docker-compose.yml --profile events logs outpost-delivery | grep 'ocmgr-egress-proxy: health:'

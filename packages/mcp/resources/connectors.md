@@ -11,9 +11,9 @@ probabilistic tier and the human review queue.
 
 | | Emails | Profile refs (GitHub, LinkedIn, …) | Avatars | History | Credential |
 |---|---|---|---|---|---|
-| **Slack export** (kind `slack-export`) | **none** | some | every identity | full, any plan, including channels a bot never joined | none: a ZIP path |
-| **Microsoft Teams** (kind `teams`) | directory address, unverified | display name and Entra ID | none | roster only, no chat history | delegated OAuth via vault `clientId` and `clientSecret` |
-| **Slack API** (kind `slack`) | yes, `profile.email` via `users:read.email` | the same profile fields | the same images | only what the bot can see, and opt-in | `SLACK_BOT_TOKEN` |
+| **Slack export** (kind `slack-export`) | none in ordinary exports, possible in compliance exports | some | when present | history included in the ZIP, even for channels a bot never joined | none: a ZIP path |
+| [**Microsoft Teams**](https://ocmgr.com/docs/routing/teams) (kind `teams`) | unverified directory address | display name and Entra ID | none | roster only | Entra app with delegated OAuth |
+| **Slack API** (kind `slack`) | `profile.email` when available with `users:read.email` | the same profile fields | the same images | only what the bot can see, and opt-in | `SLACK_BOT_TOKEN` |
 | **GitHub** (kind `github`) | public profile email (needs `read:user`; the run continues without it) plus commit author addresses | the login itself, and profile links | yes | public repo activity | `GITHUB_TOKEN` |
 | **Common Room migration** (kind `commonroom`) | unverified; native links require review | independently splittable account claims | source assertions | REST, MCP or completed bundles; reconciliation required | vault token, OAuth or files |
 | **CSV** (kind `csv`) | whatever the spreadsheet holds, and never *verified*: a pasted address is a claim, so it can only ever match an address a source proved | whatever columns the catalogue mapping names | the `Avatar URL` column, if there is one | one snapshot; a file has no history | none: a file or a directory path |
@@ -26,24 +26,24 @@ probabilistic tier and the human review queue.
 | **Calendly piece** (kind `piece:calendly`) | unverified invitee addresses | none | none | bookings and cancellations by webhook, backfill walk, one event per scheduled event; no answers | personal access token |
 | **YouTube piece** (kind `piece:youtube`) | none — YouTube exposes no address | commenter channel URLs | channel avatars | comments and inline replies on the channel's uploads; backfill and hourly polling; words never stored | customer OAuth app |
 | **Typeform piece** (kind `piece:typeform`) | the one email answer the operator names, unverified | none | none | one activity per response by webhook and backfill; no answer text stored | customer OAuth app |
-| **Salesforce piece** (kind `piece:salesforce`) | none: sink-only | none | none | none — it writes Contacts, and nothing ingests from it | customer connected app |
+| **Salesforce piece** (kind `piece:salesforce`) | none: sink-only | none | none | writes Contacts and Accounts | customer connected app |
 | **Segment** (kind `segment`) | none: sink-only | none | none | none — community events and user properties | source write key and Public API token |
 | **Mixpanel** (kind `mixpanel`) | none: sink-only | none | none | none — community events and user properties | project token and GDPR OAuth token |
 | **PostHog Analytics** (kind `posthog-analytics`) | none: sink-only | none | none | none — community events and user properties | project API key and personal API key |
 | **BigQuery** (kind `bigquery`) | none: sink-only | none | none | none — it writes members, organisations and activity tables for BI | service account JSON (vault only) |
 | **Amplitude** (kind `amplitude`) | none: sink-only | none | none | none — it sends community activity and user properties | project API key and secret key |
-| **Snowflake piece** (kind `piece:snowflake`) | none: sink-only | none | none | none — it writes member, organisation and activity tables | programmatic access token |
-| **Postgres piece** (kind `piece:postgres`) | none: sink-only | none | none | none — it writes a members table, and nothing ingests from it | role and password |
+| **Snowflake piece** (kind `piece:snowflake`) | none: sink-only | none | none | writes member, organisation and activity tables | programmatic access token |
+| **Postgres piece** (kind `piece:postgres`) | none: sink-only | none | none | writes member, organisation and activity tables | role and password |
 | **S3 piece** (kind `piece:s3`) | none: sink-only | none | none | none — it writes gzipped JSONL, and nothing ingests from it | AWS access key |
 | **Google Sheets piece** (kind `piece:google-sheets`) | none: sink-only | none | none | none — it writes member and organisation rows keyed on our id, and nothing ingests from it | customer OAuth app |
-| **Enrichment** (kind `enrichment`) | verified email or LinkedIn is input only; returned addresses and phones discarded | optional LinkedIn URL | none | capped, cached PDL/Apollo lookups | customer provider API key in the vault |
+| **Enrichment** (kind `enrichment`) | verified email or LinkedIn is input only; returned addresses and phones discarded | optional LinkedIn URL | none | capped, cached PDL, Apollo or mapped MCP lookups | provider credentials in the vault |
 | **Generic** (kind `generic`) | unverified by default; admin trust dial | mapped profile URLs | mapped URL | push or receive JSON | HMAC or secret URL |
 | **Meetup** (kind `meetup`) | none | none | available photos | group events/RSVPs; live API unverified | OAuth or `MEETUP_ACCESS_TOKEN` |
 | **Luma** (kind `luma`) | unverified by default; opt-in self-registration trust | none | none | calendar events, registrations and attendance proxies | calendar API key in vault (Luma Plus) |
 | **Discord** (kind `discord`) | none | none | yes | joins, text/announcement message metadata, active/archived thread messages and creation | `DISCORD_BOT_TOKEN` |
 | **Discourse** (kind `discourse`) | the whole member list, with an admin key — `verified` when the account is activated and not staged | the website slot, the bio, custom user fields, and — uniquely — every login provider the member signed in with, so a "Sign in with GitHub" member links to their GitHub identity **without an address at all** | yes | topics and posts, forum-wide | `DISCOURSE_API_KEY` + `DISCOURSE_API_USERNAME` |
 | **Higher Logic Vanilla** (kind `vanilla`) | users and confirmed emails | source profile URLs | yes | discussions, comments and reactions | `VANILLA_API_TOKEN` |
-| **Bevy** (kind `bevy`) | unverified addresses when provided | source profiles and scoped SSO | available photos | gated tenant API walker; authenticated webhooks | vault API key and webhook secret |
+| **Bevy** (kind `bevy`) | unverified addresses when provided | source profiles and scoped SSO | available photos | gated tenant API walker; authenticated webhooks | vault API key and optional webhook secret |
 | **Gainsight Customer Communities** (kind `gainsight-cc`) | unverified user emails | source profiles and scoped SSO | available photos | five topic families, replies and answers | vault client credentials |
 | **Gradual** (kind `gradual`) | unverified member emails | source profiles | available photos | four change feeds; 20 documented webhook semantics | vault client credentials |
 | **Bettermode** (kind `bettermode`) | members and explicit verification status | source profiles | available photos | GraphQL history and signed live events; historical reaction dates unavailable | vault app credentials |
@@ -57,22 +57,21 @@ The read-only `idScope` in `ocmgr connection kinds --json`, `list_connectors`
 and `describe_connector` controls erasure tombstones. `global` means one
 tombstone across every connection of the same id namespace within one
 workspace; `instance` means `(connection_id, external_id)`. Two forums can each
-have user `42` without one person's erasure suppressing the other. Slack API and
-export share the namespace `slack`. `piece:reddit` is global in a namespace of
-its own, because a Reddit username is the same person in every subreddit while
-its source kind, `generic`, is shared with every other mapping; `piece:youtube`
-is global for the same reason, keyed on a commenter's YouTube channel id.
+have user `42` without one person's erasure suppressing the other.
+
+Slack API and
+export share the namespace `slack`. `piece:reddit` uses its own global namespace because a Reddit username identifies the same person across subreddits.
+Other mappings also use its source kind, `generic`.
+`piece:youtube` uses a global namespace for each commenter's YouTube channel ID.
+
 `piece:zoom` (registrant ids), `piece:calendly` (invitee uuids) and
 `piece:typeform` (a hidden field, an email answer or a response token) are
-instance-scoped. CSV, Common
-Room and every other catalogue piece (sink-only kinds included) are
-instance-scoped. Bevy, enrichment
-and judgment conservatively use instance scope. Scope is connector metadata, not an
-editable connection setting. An instance tombstone holds on every connection
-of its kind that reads the same instance (the same forum URL, Circle community
-or Bettermode network), so a second connection to the same forum inherits it;
-CSV, generic, Common Room and piece connections name no instance, and theirs
-stays on the connection.
+instance-scoped. CSV, Common Room and all remaining catalogue pieces, including sink-only kinds, also use instance scope.
+Bevy and enrichment use instance scope.
+The connector defines the scope. You cannot change it in connection settings.
+
+An instance tombstone applies to every connection of that kind that reads the same forum URL, Circle community or Bettermode network.
+CSV, generic, Common Room and piece connections name no instance, so their tombstones apply only to the connection.
 
 ## Pieces
 
@@ -105,8 +104,8 @@ changed source names and other profile fields without waiting for matching.
 Unchanged profiles emit no additional `member.updated` event.
 
 [Pieces setup](https://ocmgr.com/docs/sources/pieces) covers callbacks, HubSpot subscriptions, scopes, imports, runtime isolation and installation.
-Every imported identity field is unverified. No piece write
-action is exposed as an outbound integration.
+Piece imports mark identity fields unverified. Reviewed sink mappings can write records.
+The `hubspot-contacts` gateway mapping also exposes `create_contact` with `crm.objects.contacts.write`.
 
 ### Sink-only pieces
 
@@ -114,9 +113,9 @@ These connections store credentials for [sinks](https://ocmgr.com/docs/sinks/map
 
 | Kind | Pinned package | Writes | Auth | ID scope |
 |---|---|---|---|---|
-| `piece:salesforce` | `@activepieces/piece-salesforce@0.7.8` | Contacts, upserted by external id | customer connected app (production orgs) | `instance` |
-| `piece:snowflake` | `@activepieces/piece-snowflake@0.3.5` | one row per member, `MERGE INTO` | service user and password | `instance` |
-| `piece:postgres` | `@activepieces/piece-postgres@0.3.1` | one row per member, `INSERT … ON CONFLICT` | role and password, TLS always on | `instance` |
+| `piece:salesforce` | `@activepieces/piece-salesforce@0.7.8` | Contacts and Accounts, upserted by external ID | customer connected app (production orgs) | `instance` |
+| `piece:snowflake` | `@activepieces/piece-snowflake@0.3.5` | member, organisation and activity tables, `MERGE INTO` | service-user programmatic access token | `instance` |
+| `piece:postgres` | `@activepieces/piece-postgres@0.3.1` | member, organisation and activity tables, `INSERT … ON CONFLICT` | role and password, TLS always on | `instance` |
 | `piece:s3` | `@activepieces/piece-amazon-s3@0.7.0` | gzipped JSONL, one object per delivery, grouped by sink and day | AWS access key with `s3:PutObject` on a dedicated private prefix, including overwrites | `instance` |
 | `piece:google-sheets` | `@activepieces/piece-google-sheets@0.17.0` | one row per member and per organisation in named tabs, found by our id in column A | customer OAuth app, `spreadsheets` scope | `instance` |
 
@@ -129,11 +128,10 @@ Common Room migration uses OAuth discovery with a public client metadata documen
 `/connect/commonroom/client-metadata.json` and callback `/connect/commonroom/callback`;
 loopback installations use provider-supported client registration. No shared client secret is shipped.
 
-For the other OAuth connectors, each workspace uses its customer's own OAuth app. Datum does not supply shared
-client credentials. The connector declares its endpoints, scopes, PKCE and token
-client-auth method. Run `ocmgr connection setup meetup --json` to see the inputs
-and the exact redirect URI to register with the provider:
-`<OCMGR_PUBLIC_URL>/connect/meetup/callback`.
+Some connectors support an OAuth app for the whole instance.
+Each connector specifies its endpoints, scopes, PKCE and method for client authentication.
+For a customer-owned app, start with the setup command for your connector.
+For example, `ocmgr connection setup meetup --json` lists the inputs and redirect URI (`<OCMGR_PUBLIC_URL>/connect/meetup/callback`).
 
 1. Register your provider app with the redirect URI printed by setup.
 2. Create the connection with its ordinary non-secret config and store the app
@@ -145,15 +143,19 @@ and the exact redirect URI to register with the provider:
    `ocmgr connection show <connectionId> --json` reports scope, expiry and status,
    with credential names only.
 
-An expired refresh grant sets `needs_reauth`; choose **Reconnect** in Settings →
-Sources. If the source was paused before revocation or you pause it during
-consent, it stays paused after authorization. Choose **Resume** when you want
-scheduled collection to start again. Normal verification and ingestion refresh
-tokens before expiry. A dry run never refreshes or changes credentials: verify normally first if its token
-needs refreshing. Client IDs and secrets are per connection, not instance env
-variables. To change one, use `ocmgr connection update <id> --secret clientSecret=<new>`.
-Both config changes and credential changes need admin over REST/MCP, because a
-connector's endpoint determines where its stored credentials are sent.
+An expired refresh grant sets `needs_reauth`.
+Choose **Reconnect** on the **Sources** page.
+If you pause the source before revocation or during consent, it stays paused after authorization.
+Choose **Resume** to start scheduled collection again.
+
+Normal verification and ingestion refresh tokens before expiry.
+A dry run never refreshes or changes credentials.
+Verify the connection normally first if the token needs a refresh.
+
+Datum stores credentials for a customer-owned app with the connection.
+Use `ocmgr connection update <id> --secret clientSecret=<new>` to change the client secret.
+REST and MCP require admin scope to change the configuration or credentials.
+The connector's endpoint determines where Datum sends the credentials.
 
 State expires after ten minutes and is bound to the exact workspace, session,
 connector and app configuration. The callback accepts the provider's cross-site
@@ -168,12 +170,11 @@ what each source contributes to that.
 | Kind | Credential | Brings | Emails | ID scope |
 |---|---|---|---|---|
 | `github` | workspace-owned GitHub App or `GITHUB_TOKEN` (`read:user` for profile emails) | org members, their profiles, commit authorship | public profile email (~30% of people), noreply commit addresses | `global` |
-| `slack-export` | none — a ZIP path | full history on any plan, including channels no bot joined | **none** in an ordinary export; a compliance export carries them, verified only for the workspace's own signed-in members | `global` |
-| `teams` | Microsoft Entra delegated OAuth | roster and outbound routing | unverified directory email | `instance` |
-| `slack` | workspace-owned Slack app or `SLACK_BOT_TOKEN` (+ `users:read.email`) | the member list, channel membership, opt-in history | `profile.email` for everyone | `global` |
+| `slack-export` | none (ZIP path) | history in the ZIP, including channels no bot joined | **none** in an ordinary export. Compliance exports can include addresses. Datum verifies them only for the workspace's own signed-in members. | `global` |
+| `slack` | workspace-owned Slack app or `SLACK_BOT_TOKEN` (+ `users:read.email`) | the member list, channel membership, opt-in history | `profile.email` when available | `global` |
+| [`teams`](https://ocmgr.com/docs/routing/teams) | Microsoft Entra app and delegated sign-in | one team's roster for routing | unverified | `instance` |
 | `discourse` | `DISCOURSE_API_KEY` **and** `DISCOURSE_API_USERNAME` (the key impersonates that account) | users, posts, categories, and every login provider a member signed in with | an "All Users" key only; `connection verify` reports `details.adminApi` and `details.emailAccess` | `instance` |
-| `enrichment` | customer PDL or Apollo API key in the vault | capped profile enrichment; [setup and usage](https://ocmgr.com/docs/sources/providers) | lookup input only; returned emails and phones discarded | `instance` |
-| `judgment` | customer TypeSafe API key in the vault | a measured second opinion on a pair the matcher is unsure about; ingests nothing; [setup and calibration](https://ocmgr.com/docs/members/matching-rules) | never sent: a state carries domains, handles, names, bios, titles, companies, locations and URLs only | `instance` |
+| `enrichment` | PDL, Apollo or mapped MCP provider credentials in the vault | capped profile enrichment; [setup and usage](https://ocmgr.com/docs/sources/providers) | lookup input only; returned emails and phones discarded | `instance` |
 | `commonroom` | REST token, MCP OAuth or customer-operated export bundle | reconciled history through `ocmgr migration`; [runbook](https://ocmgr.com/docs/getting-started/migration) | imported unverified | `instance` |
 | `csv` | none — a file or a directory path | whatever a spreadsheet holds | often, and often wrong | `instance` |
 | `dev` | `DEV_API_KEY` | organization members, articles and comments | none | `global` |
@@ -185,62 +186,46 @@ what each source contributes to that.
 
 Use `--kind` to select a connector, including the [native community platforms](#native-community-platforms) and supported pieces. `generic` supports push and receive. `enrichment` stores provider credentials for `ocmgr enrich` and has no backfill. Source kinds describe where records came from and can differ from connector kinds.
 
-Run `ocmgr connection kinds --json` for the current list. The Slack Web API and
-Microsoft Teams connectors can be routing destinations. A Slack export is a ZIP
-file and cannot post. For both messaging connectors, `verify` reports posting
-access in `details.chatWrite` and direct messaging access in `details.imWrite`.
+The [Slack app](https://ocmgr.com/docs/sources/slack) and [Microsoft Teams](https://ocmgr.com/docs/routing/teams) can send [routing cards](https://ocmgr.com/docs/routing).
+Slack exports cannot post. Check `details.chatWrite` for channel posts and `details.imWrite` for direct messages when you verify a connection.
 
 ### Microsoft Teams routing
 
-Each `teams` connection targets one Microsoft team. Datum sends cards as the
-work or school account that signs in. Choose a dedicated sender with access to
-the destination channels and use the same account when reconnecting so it can
-edit its earlier posts. Use a different account for the recipient of a direct
-message. Datum never joins a channel or imports conversation history.
+Each `teams` connection targets one team.
 
-1. Run `ocmgr connection setup teams --json` or open **Sources → Microsoft
-   Teams**. In [Microsoft Entra](https://entra.microsoft.com/), register a
-   single-tenant web application. Set the Web redirect URI to your public Datum
-   origin followed by `/connect/teams/callback`.
-2. Configure delegated Microsoft Graph permissions. Datum uses `User.Read` to
-   identify the sender, `Team.ReadBasic.All` for the [team name](https://learn.microsoft.com/en-us/graph/api/team-get?view=graph-rest-1.0), `Channel.ReadBasic.All` for channels and
-   `TeamMember.Read.All` for the [roster](https://learn.microsoft.com/en-us/graph/api/team-list-members?view=graph-rest-1.0).
-   It requests `ChannelMessage.Send` to [post](https://learn.microsoft.com/en-us/graph/api/chatmessage-post?view=graph-rest-1.0),
-   `ChannelMessage.ReadWrite` to [edit](https://learn.microsoft.com/en-us/graph/api/chatmessage-update?view=graph-rest-1.0)
-   and `Chat.ReadWrite` to [open staff chats](https://learn.microsoft.com/en-us/graph/api/chat-post?view=graph-rest-1.0)
-   and send and update their cards. These grants include read access. The
-   `offline_access` scope lets the worker refresh the grant. Obtain administrator
-   consent if your directory requires it.
-3. In Datum enter the directory ID (`tenantId`), the `groupId` from **Copy link
-   to team** (`teamId`), application ID (`clientId`) and secret value
-   (`clientSecret`). Complete consent as the sender. Datum stores app credentials
-   and tokens in the vault. Use a separate connection for another team.
-4. In **Settings → Routing**, choose the Teams connection and select a
-   channel by name. If no channels appear, check the sender's access to the
-   team and retry discovery. For the CLI, set `CONNECTION` to the connection ID,
-   then set `CHANNEL` to a returned channel ID. This example saves a disabled
-   rule and previews a card without posting.
+1. Run `ocmgr connection setup teams --json`.
+2. Register a Microsoft Entra web app.
+3. Set the redirect URI to your public Datum origin followed by `/connect/teams/callback`.
+4. Set `tenantId` to the Entra directory ID.
+5. Set `teamId` to the `groupId` in the Teams link.
+6. Store `clientId` and `clientSecret` in the vault.
+7. Authorize the connection with the work account that will post cards.
 
-   ```sh
-   ocmgr connection verify "$CONNECTION" --json
-   ocmgr connection discover "$CONNECTION" --json
-   ocmgr routing rule create "Teams test" --connection "$CONNECTION" --channel "$CHANNEL" --source github --disabled --json
-   ocmgr routing test "Teams test" --dry-run --json
-   ```
+Reconnect with the same sender to edit earlier posts.
+Datum requests delegated Microsoft Graph permissions `User.Read`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `TeamMember.Read.All`, `ChannelMessage.Send`, `ChannelMessage.ReadWrite`, `Chat.ReadWrite` and `offline_access`.
+Datum imports the roster as `generic` identities for this connection with unverified email addresses.
+It does not import chats.
 
-5. For DMs, run `ocmgr ingest "$CONNECTION" --json` to import the roster.
-   Names and directory emails are unverified. A recipient must also qualify as
-   staff in Datum through a verified team-domain email or the reserved `team`
-   tag. In the routing form, choose **To a colleague** and select a name.
-   For the CLI, use the Entra object ID from discovery. Datum checks
-   live membership again before posting or editing a DM. Guests and accounts
-   that report a different tenant are excluded.
+For direct messages, import the roster first.
+Mark recipients as staff through a verified address on a team domain or the `team` tag.
+Select another person's Entra object ID from the discovery results.
+Datum checks membership again before sending or editing a direct message.
+It excludes guests and accounts that report a different tenant.
 
-Roster identities use the `generic` source kind and are scoped to the connection.
-Normal observation retention and member erasure apply. Messages already sent
-to Microsoft are subject to the organisation's Teams retention settings.
-A preview checks the card without testing channel access. Use **Send test**
-in Routing for an actual post to the selected destination.
+Set `CONNECTION` to the connection ID.
+
+```sh
+ocmgr connection verify "$CONNECTION" --json
+ocmgr connection discover "$CONNECTION" --json
+```
+
+Set `CHANNEL` to a channel ID from discovery.
+The dry run previews the card without posting or confirming channel access.
+
+```sh
+ocmgr routing rule create "Teams test" --connection "$CONNECTION" --channel "$CHANNEL" --source github --disabled --json
+ocmgr routing test "Teams test" --dry-run --json
+```
 
 ### Scheduled walks: incremental or full reconciliation
 
@@ -252,15 +237,15 @@ kinds --json`, `GET /v1/connectors`) reports it as `scheduledWalk`:
   Gainsight CC, Gradual, Stack Overflow, Discord, Luma and Slack (opt-in; see
   [Slack polling](#slack-polling)). Its runs are `poll` runs, and a
   tag-filtered routing rule treats what they bring as live.
-- `reconciliation` — the walk re-reads the whole source every cycle: GitHub, Discourse,
-  Flarum, Verint and Circle (daily), and Bevy (every 15 minutes, from page one).
-  Its runs are `backfill` runs, history to routing: an old reply first seen on
-  such a walk, in a category newly readable or one missed earlier, is not
-  announced as new. The connector's
-  webhooks are its live path. Bevy's `webhookSecret` is optional, but an install
-  without it has no authenticated webhook receiver and therefore no live path:
-  its scheduled walks remain history. Configure the webhook secret and the
-  provider's webhook delivery to enable live routing.
+- `reconciliation` reads the whole source each time.
+  GitHub, Discourse, Flarum, Verint and Circle run daily.
+  DEV also runs daily if you enable polling.
+  Bevy starts from page one every 15 minutes.
+  Routing treats these `backfill` runs as history, even if a run finds an old reply for the first time.
+
+For live routing from Bevy, configure the optional `webhookSecret`.
+Enable webhook delivery at the provider.
+Without the secret, Bevy has no authenticated webhook receiver and scheduled imports remain historical.
 
 GitHub reconciliation includes a complete member list by default. See [organization membership](https://ocmgr.com/docs/members/organisations#organisations-are-derived-not-declared).
 Set its `enabled` config to `false` to disable recurring collection. GitHub checkpoints
@@ -279,9 +264,9 @@ default) re-reads everything on that one cycle and is still labelled a poll.
 
 An instance needs `OCMGR_MASTER_KEYS`, browser sign-in and a public HTTPS
 `OCMGR_PUBLIC_URL` reachable by both vendors. Sign in as a workspace owner.
-These source apps are separate from the apps used by "Sign in with GitHub/Slack":
-their routes begin `/connect/`, not `/auth/callback/`. Each community owns its
-app; Datum supplies no shared source OAuth client.
+Source apps use `/connect/` routes.
+The separate apps for GitHub and Slack sign-in use `/auth/callback/` routes.
+You can use a customer-owned app or a shared instance app.
 
 ### GitHub App
 
@@ -294,45 +279,53 @@ ocmgr connection create --kind github --config '{"org":"<org>"}' --json
 ocmgr connection connect <connectionId> --json
 ```
 
-Open the returned `human_url` while signed in. The page submits the shipped
-manifest to GitHub; create the app named **OCMGR for your organisation**, then install it in that organisation.
-GitHub redirects to `/connect/github/manifest`; OCMGR converts the code and
-encrypts the app ID, client credentials, webhook secret and private key in the
-connection's workspace vault. The installation webhook verifies that GitHub still
-reports an active installation for this organisation before pinning its ID.
-If that webhook has not arrived, verification discovers the matching installation.
+Open the returned `human_url` while signed in.
 
-**With a shared GitHub App**, the same `human_url` sends the owner to install
-the public app. Self-hosted operators configure all six `OCMGR_GITHUB_APP_*`
-variables. Hosted cells use the control service for authorization and signing.
-GitHub returns the owner to `/connect/github/setup`, then asks them to
-sign in to GitHub so Datum can check, at `/connect/github/callback`, that they
-have an active administrator membership in the GitHub organisation that owns the
-installation and that it is the organisation this connection names.
+**Customer-owned GitHub App.** Datum sends the manifest to GitHub.
+Create the app named **OCMGR for your organisation**.
+Install the app in that organisation.
+GitHub redirects to `/connect/github/manifest`.
+Datum exchanges the code and encrypts the app ID, client credentials, webhook secret and private key in the workspace vault.
+
+The installation webhook checks that the organisation still has an active installation before Datum saves its ID.
+If the webhook has yet to arrive, verification finds the matching installation.
+
+**Shared GitHub App.** The same `human_url` sends the owner to install the public app.
+Self-hosted operators configure all six `OCMGR_GITHUB_APP_*` variables and an `OCMGR_AUTH_SECRET` of at least 32 characters.
+Hosted cells use the control service for authorization and signing.
+
+GitHub returns the owner to `/connect/github/setup` and asks them to sign in.
+At `/connect/github/callback`, Datum checks that the owner has active administrator membership in the organisation that owns the installation.
+It also checks that the connection names that organisation.
 GitHub reports installation visibility and the caller's role separately.
 [Installation access](https://docs.github.com/en/rest/apps/installations#list-app-installations-accessible-to-the-user-access-token).
 [Organisation membership](https://docs.github.com/en/rest/orgs/members#get-an-organization-membership-for-the-authenticated-user).
-The workspace vault then holds a grant bound to this connection and that
-installation, never the app's keys. Events arrive at the shared
-`/webhooks/github/app` and are routed by installation ID; one installation
-belongs to one workspace at a time, and uninstalling the app marks the
-connection `needs_reauth`. To use a customer-owned app on such an instance,
-create the connection with `"app": "customer"` in its config.
+
+The workspace vault stores a grant for this connection and installation.
+The app keys stay outside the workspace vault.
+Datum routes events from `/webhooks/github/app` by installation ID.
+Each installation belongs to one workspace at a time.
+When you uninstall the app, Datum marks the connection `needs_reauth`.
+To use a customer-owned app on this instance, create the connection with `"app": "customer"` in its configuration.
 
 ```sh
 ocmgr connection verify <connectionId> --json
 ocmgr ingest <connectionId> --json
 ```
 
-Check `ok:true` and `details.auth:"app"`. Verification checks the installation
-and granted permissions. For the shared hosted app, control verifies the
-installation and issues short-lived installation tokens. Cells cannot inspect
-the app-wide delivery feed, so `details.webhookDelivery` is `unknown`.
-With local signing, verification also checks the App JWT and reports `recent`,
-`quiet`, `failing` or `unknown`. Quiet means no delivery in the last day.
-A failed delivery probe does not invalidate working backfill access. Tokens
-are cached only in memory, separately for each connection, organisation,
-installation and credential source. Personal access tokens remain supported.
+Check `ok:true` and `details.auth:"app"`.
+Verification checks the installation and its permissions.
+
+For the shared hosted app, the control service verifies the installation and issues short-lived installation tokens.
+Hosted cells cannot read the app-wide delivery feed, so `details.webhookDelivery` is `unknown`.
+
+With local signing, Datum also checks the app JWT.
+`details.webhookDelivery` can be `recent`, `quiet`, `failing` or `unknown`.
+`quiet` means the latest 100 app deliveries include no delivery for this installation in the last 24 hours.
+A failed delivery check does not invalidate working backfill access.
+
+Datum caches installation tokens only in memory, separately for each connection, organisation, installation and credential source.
+You can still use personal access tokens.
 
 Owners can check **Sources → GitHub → Settings → Check repository access** to
 list repositories the stored credential can discover, including public/private
@@ -351,7 +344,8 @@ and [App webhook delivery API](https://docs.github.com/en/rest/apps/webhooks#lis
 
 ### Slack app
 
-To brand the bot, open the installed app in [Your Apps](https://api.slack.com/apps). Under **Basic Information → Display Information**, upload `apps/web/public/ocmgr-slack.png` from the repository. Slack [manifests](https://docs.slack.dev/reference/app-manifest/) do not include an icon field. Check that the workspace and app name match before saving.
+Open **Basic Information → Display Information** in the installed Slack app.
+Upload `apps/web/public/ocmgr-slack.png` as the bot icon.
 
 At [Slack apps](https://api.slack.com/apps), generate a token under **Your App
 Configuration Tokens** for the target workspace. Supply it once as the
@@ -761,22 +755,27 @@ ocmgr ingest <connectionId> --json
 ocmgr members search --source discord --json
 ```
 
-**Shared hosted bot.** Control exchanges the installation code, checks server
-ownership on each read and verifies that a channel belongs to the server
-before reading messages or threads. It looks up thread owners through server membership, so former
-members' threads may be omitted. A refusal from control stops the read and
-preserves the server claim.
+**Shared hosted bot.** The control service exchanges the installation code and reads Discord data for the selected server.
+If the control service cannot confirm access, Datum stops the read and keeps the server claim.
+The hosted cell never holds the shared bot token.
 
-**Self-hosted setup.** Create an application in the Developer Portal, add a bot
-with **Public Bot** and **Server Members Intent** on, and leave **Message Content
-Intent** off. Register `${OCMGR_PUBLIC_URL}/connect/discord/callback` on its OAuth2
-page. Set `OCMGR_DISCORD_APP_ID` to the numeric application ID,
-`OCMGR_DISCORD_APP_CLIENT_SECRET` to its client secret and
-`OCMGR_DISCORD_APP_BOT_TOKEN` to its bot token. All three are required, alongside
-an `OCMGR_AUTH_SECRET` of at least 32 characters. Restart the service and run
-`ocmgr doctor --json`. The shared token stays in the instance environment;
-the workspace vault stores only installation ownership and a grant bound to
-its connection and server. A server can belong to one live connection.
+**Self-hosted setup.** Create an application in the Developer Portal.
+Add a bot.
+Turn on **Public Bot**.
+Turn on **Server Members Intent**.
+Leave **Message Content Intent** off.
+
+Register `${OCMGR_PUBLIC_URL}/connect/discord/callback` on the app's OAuth2 page.
+Set `OCMGR_DISCORD_APP_ID` to the numeric application ID.
+Set `OCMGR_DISCORD_APP_CLIENT_SECRET` to the client secret.
+Set `OCMGR_DISCORD_APP_BOT_TOKEN` to the bot token.
+The instance needs all three values and an `OCMGR_AUTH_SECRET` of at least 32 characters.
+
+Restart the service.
+Run `ocmgr doctor --json`.
+The shared token stays in the instance environment.
+The workspace vault stores only installation ownership and a grant for the connection and server.
+A server can belong to one live connection.
 
 An unverified bot cannot join more than 100 servers. At that scale Discord
 verification and approval of the privileged Server Members Intent are required.

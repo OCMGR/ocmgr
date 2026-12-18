@@ -3,7 +3,7 @@
 
 ### The field vocabulary
 
-Use only the pointers in this table for `from`. Datum rejects a mapping that uses an unknown pointer.
+For member mappings, use only the pointers in this table for `from`. Datum rejects a mapping that uses an unknown pointer.
 
 "Gate" says what it takes for the value to leave the instance at all. `personal
 data` means it is withheld unless the workspace has turned
@@ -16,7 +16,7 @@ would clear the far side's own copy.
 | `member_id` | The graph's own id. The key every CRM sink upserts on. | — |
 | `name` | Display name. | — |
 | `handle` | The handle the golden record settled on. | — |
-| `company` | Derived from a corporate domain or a GitHub org. | — |
+| `company` | The company in the member profile. Derived organisations have separate fields. | — |
 | `title` | Job title, where a source reported one. | — |
 | `location` | Combined location string. | personal data |
 | `location_city` | City half of the location. | personal data |
@@ -112,6 +112,8 @@ CREATE TABLE IF NOT EXISTS OCMGR_TEST.PUBLIC.OCMGR_ORGANISATIONS (
 );
 ```
 
+For a member sink with `mark_merges` enabled, add a nullable `MERGED BOOLEAN` column before verification.
+
 Dates remain ISO 8601 strings as supplied by the mapping; cast them in downstream
 queries if needed. All non-key columns are nullable: a member erasure writes SQL
 NULLs, while an organisation dissolution preserves its key and sets `MEMBERS = 0`
@@ -143,7 +145,9 @@ Keep the member and organisation tables separate. Then use these checks in order
 | Destination **Verify** | The role can read every required column of that destination's table. | Compare the table columns with the SQL above and check SELECT/USAGE grants. Verify each table separately. |
 | Scratch destination `sink live-check` | A synthetic write completed, including nullable fields. | Check INSERT/UPDATE grants and column types; inspect the result in Snowflake. |
 
-The terminal equivalents use the same checks as REST and MCP:
+You can verify the connection and the sink with REST, MCP or the CLI.
+Only the CLI supports `live-check`.
+For Snowflake, this check requires the `snowflake` member mapping.
 
 ```sh
 ocmgr connection verify <connectionId> --json
@@ -158,15 +162,6 @@ Verification alone does not prove uniqueness: standard Snowflake tables do not
 enforce UNIQUE keys. Datum upserts on its member/organisation ID; do not add rows with
 duplicate IDs by another route.
 
-**Postgres and S3 now load and deliver.** They spent a while pinned to releases
-that could not be described in the sandbox at all — `piece-postgres@0.2.5`
-requires a `src/reserved.js` its own tarball omits, `piece-amazon-s3@0.6.1`
-throws on load — because those were the newest releases of each package with no
-runtime dependencies, and `installPiece` refused a piece that had any. The rule
-was the problem rather than the packages: it chose broken code over working code
-with an MIT package beside it. Pieces may now carry reviewed dependencies, so all five mappings are pinned to a release that loads and all five
-carry an `integrity`.
-
 ## Pinned pieces
 
-The Datum image includes the packages for these mappings. Self-hosted instances can use them without access to npm. To check the versions installed on your instance, run `ocmgr pieces list --json`. HubSpot uses the same package for imports and exports.
+The Datum image includes the pinned pieces and their reviewed runtime dependencies, including those for Postgres and S3. Self-hosted instances can use them without access to npm. Run `ocmgr pieces list --json` to check the versions on your instance. HubSpot uses the same package for imports and exports.
