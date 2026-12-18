@@ -32,18 +32,28 @@ const clock = (iso: string): string => {
 type Attempt = Json200<'list_delivery_attempts'>['attempts'][number];
 // Local routine and hold receipts keep a legacy binary status even while a
 // delivery is pending or skipped. Only a confirmed failure is a bulk candidate.
-const outcome = (a: Attempt) =>
+export const attemptOutcome = (a: Attempt) =>
   a.code === 'held_uncertain' ? 'unconfirmed' : (a.deliveryStatus ?? a.status);
 type Live = { disabledAt?: string | null; archivedAt?: string | null };
 // Disabled and archived destinations take no retries: a routine refuses one,
 // and sending again would contradict the owner who switched delivery off.
-const live = (d: Live | undefined): boolean => !!d && !d.disabledAt && !d.archivedAt;
+export const destinationEnabled = (d: Live | undefined): boolean =>
+  !!d && !d.disabledAt && !d.archivedAt;
+// Even an archived sink still owes erasures and organization cleanup.
+export function sinkAcceptsRetry(
+  sink: { enabled: boolean; archivedAt?: string | null } | undefined,
+  action: string | undefined,
+) {
+  return (
+    !!sink && ((sink.enabled && !sink.archivedAt) || action === 'redact' || action === 'dissolve')
+  );
+}
 function mayRetryEvent(a: Attempt, destination: Live | undefined, recoverHeld = false) {
   if (a.destinationId.startsWith('sub_') || a.memberId || a.organisationId) return false;
-  if (!live(destination)) return false;
+  if (!destinationEnabled(destination)) return false;
   if (a.id.startsWith('held_'))
     return recoverHeld && (a.code === 'held_uncertain' || a.code === 'cancelled_by_disable');
-  return outcome(a) === 'failed';
+  return attemptOutcome(a) === 'failed';
 }
 const tries = (n: number | null | undefined) => `${n ?? '—'} ${n === 1 ? 'attempt' : 'attempts'}`;
 export function DestinationAttempts({ id, isOwner }: { id: string; isOwner: boolean }) {
@@ -63,7 +73,7 @@ export function DestinationAttempts({ id, isOwner }: { id: string; isOwner: bool
   const [failedOnly, setFailedOnly] = useState(false);
   const [open, setOpen] = useState<string>();
   const rows = (attempts.data?.attempts ?? []).filter(
-    (a) => !failedOnly || outcome(a) === 'failed',
+    (a) => !failedOnly || attemptOutcome(a) === 'failed',
   );
   const opened = attempts.data?.attempts.find((a) => a.id === open);
   const retryButton = (a: Attempt, sheet = false) =>
@@ -196,7 +206,7 @@ export function DestinationAttempts({ id, isOwner }: { id: string; isOwner: bool
           }
         >
           {rows.map((a) => {
-            const status = outcome(a);
+            const status = attemptOutcome(a);
             if (phone)
               return (
                 <LogRow key={a.id} selected={open === a.id} onOpen={() => setOpen(a.id)}>
@@ -281,7 +291,7 @@ export function DestinationAttempts({ id, isOwner }: { id: string; isOwner: bool
           })}
         </LogTable>
       </section>
-      {retry && (
+      {retry && isOwner && mayRetryEvent(retry, d, true) && (
         <Confirm
           title={`Send ${retry.topic ?? 'this event'} to ${d?.target ?? id} again?`}
           action="Retry"
@@ -323,7 +333,7 @@ export function DestinationAttempts({ id, isOwner }: { id: string; isOwner: bool
                 </p>
               </div>
             )}
-            {outcome(opened) === 'failed' && (
+            {attemptOutcome(opened) === 'failed' && (
               <div className="flex flex-col gap-1 rounded-sheet md:rounded-panel border border-rule bg-accent-wash md:bg-panel px-4 py-3">
                 <span className="text-base font-medium text-ink">This attempt failed</span>
                 <span className="text-base text-muted">
@@ -334,7 +344,7 @@ export function DestinationAttempts({ id, isOwner }: { id: string; isOwner: bool
                 </span>
               </div>
             )}
-            {outcome(opened) !== 'failed' && opened.reason && (
+            {attemptOutcome(opened) !== 'failed' && opened.reason && (
               <p className="text-base text-muted">{opened.reason}</p>
             )}
             {phone && (
@@ -359,7 +369,7 @@ export function DestinationAttempts({ id, isOwner }: { id: string; isOwner: bool
                 </>
               )}
               <dt className="text-fine text-muted">Result</dt>
-              <dd>{capital(outcome(opened))}</dd>
+              <dd>{capital(attemptOutcome(opened))}</dd>
               <dt className="text-fine text-muted">Time</dt>
               <dd>{opened.time ? new Date(opened.time).toLocaleString('en-GB') : 'Pending'}</dd>
               <dt className="text-fine text-muted">Response</dt>
@@ -484,7 +494,7 @@ export function FailedAttempts({
     (eventsEnabled && (failures.isPending || failures.isError)) ||
     (sinks.length > 0 && (sinkFailures.isPending || sinkFailures.isError));
   const count =
-    (failures.data?.attempts.filter((a) => outcome(a) === 'failed').length ?? 0) +
+    (failures.data?.attempts.filter((a) => attemptOutcome(a) === 'failed').length ?? 0) +
     (sinkFailures.data?.deliveries.length ?? 0);
   const countLabel = countUnknown
     ? '—'
@@ -495,7 +505,7 @@ export function FailedAttempts({
       : String(count);
   const rows: AttemptRow[] = [
     ...(attempts.data?.attempts ?? [])
-      .filter((a) => !failed || outcome(a) === 'failed')
+      .filter((a) => !failed || attemptOutcome(a) === 'failed')
       .map((value) => ({ kind: 'event' as const, value })),
     ...(sinkAttempts.data?.deliveries ?? []).map((value) => ({ kind: 'sink' as const, value })),
   ];
@@ -523,8 +533,6 @@ export function FailedAttempts({
   const [confirmedRows, setConfirmedRows] = useState<AttemptRow[]>();
   // Member and organization IDs identify ordinary sink writes. Only event
   // attempts use them to flag a hand-sent routine that cannot be replayed.
-  // A sink that is off or archived turns a retried write into a skip; only an
-  // erasure or a dissolve is still owed to it, so only those are offered.
   const retryable = (row: AttemptRow) => {
     if (row.kind === 'event')
       return mayRetryEvent(
@@ -532,13 +540,7 @@ export function FailedAttempts({
         destinations.find((d) => d.id === row.value.destinationId),
       );
     const sink = sinks.find((s) => s.id === row.value.sinkId);
-    return (
-      row.value.status === 'failed' &&
-      !!sink &&
-      ((sink.enabled && !sink.archivedAt) ||
-        row.value.action === 'redact' ||
-        row.value.action === 'dissolve')
-    );
+    return row.value.status === 'failed' && sinkAcceptsRetry(sink, row.value.action);
   };
   const eligible = visibleRows.filter(retryable);
   const retryRows = [
@@ -730,7 +732,7 @@ export function FailedAttempts({
           retry={retryButton(selected, true)}
         />
       )}
-      {isOwner && confirmedRows && (
+      {isOwner && confirmedRows?.every(retryable) && (
         <Confirm
           title={`Retry ${confirmedRows.length} failed ${confirmedRows.length === 1 ? 'delivery' : 'deliveries'}?`}
           action={partial ? 'Retry shown' : 'Retry all'}
@@ -741,7 +743,7 @@ export function FailedAttempts({
           Each event is sent once per destination. Earlier attempts stay in the log.
         </Confirm>
       )}
-      {retry && (
+      {retry && isOwner && retryable(retry) && (
         <Confirm
           title={
             retry.kind === 'event'
@@ -807,7 +809,7 @@ function AttemptDetail({
   const attempt = row.kind === 'event' ? detail.data : row.value;
   const topic = row.kind === 'event' ? (row.value.topic ?? 'Event') : row.value.action;
   const at = row.kind === 'event' ? row.value.time : row.value.updatedAt;
-  const status = row.kind === 'event' ? outcome(row.value) : row.value.status;
+  const status = row.kind === 'event' ? attemptOutcome(row.value) : row.value.status;
   const response = attempt && ('code' in attempt ? attempt.code : attempt.lastError);
 
   return (

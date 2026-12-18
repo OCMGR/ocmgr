@@ -24,11 +24,14 @@ import {
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import {
+  attemptOutcome,
   DestinationAttempts,
+  destinationEnabled,
   EVENT_STATUS,
   eventSummary,
   FailedAttempts,
   SkippedDeliveries,
+  sinkAcceptsRetry,
 } from './OutboxHistory.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
 import './outbox.css';
@@ -323,7 +326,20 @@ function Deliveries({
       key={active.id}
       row={active}
       target={target(active)}
-      owner={owner}
+      canRetry={
+        owner &&
+        active.status === 'failed' &&
+        (active.channel === 'sink'
+          ? sinkAcceptsRetry(
+              sinks.data?.sinks.find((s) => s.id === active.destinationId),
+              active.topic?.split('.').at(-1),
+            )
+          : (active.channel === 'destination' || active.channel === 'routine') &&
+            destinationEnabled(
+              destinations.data?.destinations.find((d) => d.id === active.destinationId),
+            ) &&
+            !(active.channel === 'routine' && /^(member|organisation)_/.test(active.eventId)))
+      }
       close={() => setSelected(undefined)}
     />
   );
@@ -627,15 +643,19 @@ function Deliveries({
   );
 }
 
+function attemptLabel(a: Parameters<typeof attemptOutcome>[0]) {
+  const status = attemptOutcome(a);
+  return status === 'success' ? 'Received' : status.charAt(0).toUpperCase() + status.slice(1);
+}
 function Receipt({
   row,
   target,
-  owner,
+  canRetry,
   close,
 }: {
   row: Delivery;
   target: Target;
-  owner: boolean;
+  canRetry: boolean;
   close: () => void;
 }) {
   const cache = useQueryClient();
@@ -673,12 +693,6 @@ function Receipt({
     onError: () => setConfirm(false),
   });
   const received = row.status === 'received';
-  const canRetry =
-    owner &&
-    row.status === 'failed' &&
-    row.channel !== 'agent' &&
-    row.channel !== 'hold' &&
-    !(row.channel === 'routine' && /^(member|organisation)_/.test(row.eventId));
   const note = received
     ? row.channel === 'agent'
       ? `${target.name} confirmed receipt. It may group several events into a single task. Datum can’t see whether a task ran or the chat updated.`
@@ -790,8 +804,7 @@ function Receipt({
           ) : (
             attempts.data.attempts.map((a) => (
               <p key={a.id}>
-                {a.time ? stamp(a.time) : 'Pending'} ·{' '}
-                {a.status === 'success' ? 'Received' : 'Failed'} {a.code}
+                {a.time ? stamp(a.time) : 'Pending'} · {attemptLabel(a)} {a.code}
               </p>
             ))
           ))}
@@ -807,7 +820,7 @@ function Receipt({
           search={{
             section: 'destinations',
             ...(row.channel === 'agent'
-              ? {}
+              ? { subscription: row.destinationId }
               : {
                   destination:
                     row.channel === 'sink' ? sinkDestination(row.destinationId) : row.destinationId,
@@ -819,7 +832,7 @@ function Receipt({
       </div>
       {retry.isError && <p role="alert">{retry.error.message}</p>}
       {retry.isSuccess && <p role="status">Retry requested. Refresh to check for a new receipt.</p>}
-      {confirm && (
+      {canRetry && confirm && (
         <Confirm
           title={`Send ${eventName(row.topic)} to ${target.name} again?`}
           action="Retry delivery"

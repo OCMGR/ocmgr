@@ -65,6 +65,74 @@ it('requires explicit confirmation before retrying one sink delivery', async () 
   await user.click(within(screen.getByRole('dialog')).getByText('Retry delivery'));
   await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
 });
+it.each([
+  ['sink.member.upsert', false],
+  ['sink.member.redact', true],
+  ['sink.organisation.dissolve', true],
+] as const)('checks the receipt retry for %s on an archived sink', async (topic, allowed) => {
+  server.use(
+    http.get('/v1/sinks', () =>
+      HttpResponse.json({
+        sinks: [
+          {
+            id: 'sink-1',
+            mapping: 'hubspot',
+            name: 'Archived contacts',
+            enabled: false,
+            archivedAt: at,
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [{ ...failed, topic }] })),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Archived contacts/ }));
+  expect(!!screen.queryByText('Retry delivery')).toBe(allowed);
+});
+
+it('omits receipt retry for disabled webhooks and shows the durable attempt status', async () => {
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [{ id: 'wh', target: 'https://hooks.test', type: 'webhook', disabledAt: at }],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [
+          {
+            ...failed,
+            channel: 'destination',
+            destinationId: 'wh',
+            transportId: 'e1',
+            topic: 'member.created',
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/events/attempts', () =>
+      HttpResponse.json({
+        attempts: [
+          {
+            id: 'held_pending',
+            status: 'failed',
+            deliveryStatus: 'pending',
+            time: at,
+            code: 'held_published',
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /hooks.test/ }));
+  expect(screen.queryByText('Retry delivery')).toBeNull();
+  await user.click(screen.getByText('Technical details'));
+  expect(await screen.findByText(/Pending held_published/)).toBeVisible();
+});
+
 it('uses phone rows and a sheet, with no retry for a member', async () => {
   setAuth({ role: 'member' });
   vi.stubGlobal('matchMedia', (media: string) => ({
