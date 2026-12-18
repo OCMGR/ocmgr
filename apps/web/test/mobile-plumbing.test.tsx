@@ -236,6 +236,64 @@ it('leaves skipped and pending held events out of retry-all', async () => {
   );
 });
 
+it('restricts a combined retry to the 100 rows actually shown', async () => {
+  serveDeliveries(
+    Array.from({ length: 99 }, (_, i) => ({ ...attempt, id: `a-${i}`, eventId: `event-${i}` })),
+  );
+  server.use(
+    http.get('/v1/sinks', () => HttpResponse.json({ sinks: [{ id: 'sink-1', name: 'Contacts' }] })),
+    http.get('/v1/sink-deliveries', () =>
+      HttpResponse.json({
+        deliveries: [
+          {
+            id: 'old',
+            sinkId: 'sink-1',
+            action: 'upsert',
+            memberId: 'member-1',
+            status: 'failed',
+            updatedAt: '2020-01-01T00:00:00Z',
+          },
+        ],
+        total: 1,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox?view=attempts');
+  await user.click(await screen.findByRole('button', { name: 'Retry shown' }));
+  expect(await screen.findByRole('dialog', { name: 'Retry 100 failed deliveries?' })).toBeVisible();
+});
+
+it('reports pending and skipped attempts accurately and leaves them out of individual retries', async () => {
+  serveDeliveries([
+    {
+      ...attempt,
+      id: 'held_published',
+      eventId: 'published',
+      topic: 'member.created',
+      deliveryStatus: 'pending',
+      code: 'held_published',
+    },
+    {
+      ...attempt,
+      id: 'rd_skipped',
+      eventId: 'skipped',
+      topic: 'member.tagged',
+      deliveryStatus: 'skipped',
+    },
+  ]);
+  const { user } = mountAt('/outbox?view=attempts');
+  await screen.findByRole('button', { name: 'Inspect member.updated attempt' });
+  expect(screen.queryByRole('button', { name: 'Inspect member.created attempt' })).toBeNull();
+  expect(screen.getByText('1 failed in 7 days')).toBeVisible();
+  await user.click(screen.getByText('All'));
+  await screen.findByRole('button', { name: 'Inspect member.created attempt' });
+  expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: 'Inspect member.created attempt' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('Pending')).toBeVisible();
+  expect(within(dialog).queryByText('This attempt failed')).toBeNull();
+});
+
 it('does not offer retries or editing to a non-owner', async () => {
   setAuth({ role: 'member' });
   serveDeliveries();

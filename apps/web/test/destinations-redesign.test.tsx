@@ -201,6 +201,7 @@ it('merges failed sink deliveries and calls their retry endpoint', async () => {
         deliveries: [
           {
             id: 'sd-failed',
+            memberId: 'member-1',
             sinkId: 'sink-1',
             eventId: 'event-1',
             action: 'upsert',
