@@ -15374,7 +15374,48 @@
     "route": "GET /v1/events/outbox",
     "readOnly": true,
     "cliArguments": [],
-    "cliOptions": [],
+    "cliOptions": [
+      {
+        "flags": "--id <id>",
+        "description": ""
+      },
+      {
+        "flags": "--destination <id>",
+        "description": ""
+      },
+      {
+        "flags": "--event <id>",
+        "description": ""
+      },
+      {
+        "flags": "--topic <topic>",
+        "description": ""
+      },
+      {
+        "flags": "--channel <kind>",
+        "description": "agent, destination, routine, sink or hold"
+      },
+      {
+        "flags": "--status <result>",
+        "description": "attention, waiting, held, failed, rejected, uncertain, skipped, saved or received"
+      },
+      {
+        "flags": "--since <iso>",
+        "description": ""
+      },
+      {
+        "flags": "--until <iso>",
+        "description": ""
+      },
+      {
+        "flags": "--limit <count>",
+        "description": ""
+      },
+      {
+        "flags": "--cursor <cursor>",
+        "description": ""
+      }
+    ],
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
