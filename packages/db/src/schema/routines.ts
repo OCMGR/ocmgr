@@ -99,6 +99,10 @@ export const routineDeliveries = pgTable(
       columns: [t.workspaceId, t.destinationId],
       foreignColumns: [routineDestinations.workspaceId, routineDestinations.id],
     }),
+    index('routine_deliveries_outbox_idx').on(t.workspaceId, t.createdAt, t.id),
+    index('routine_deliveries_outbox_failed_idx')
+      .on(t.workspaceId, t.createdAt, t.id)
+      .where(sql`status = 'failed'`),
     index('routine_deliveries_pending_idx')
       .on(t.workspaceId, t.nextAttemptAt)
       .where(sql`${t.status} = 'pending'`),

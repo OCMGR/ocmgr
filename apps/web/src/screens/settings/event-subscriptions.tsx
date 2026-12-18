@@ -278,8 +278,8 @@ export function EventSubscriptions({
               </details>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
                 <Link
-                  to="/settings"
-                  search={{ section: 'destinations', subscription: subscription.id }}
+                  to="/outbox"
+                  search={{ destination: subscription.id }}
                   className="text-accent-text"
                 >
                   Delivery history →

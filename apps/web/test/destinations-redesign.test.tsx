@@ -94,7 +94,7 @@ it('counts pending plus unpublished, uses oldest waiting and shows seven-day pai
   expect(screen.getByRole('img', { name: /Delivered and failed/ })).toHaveAccessibleName(
     /2026-10-15: 0 delivered, 0 failed/,
   );
-  expect(screen.getByText('HTTP 503 · 3 attempts')).toBeVisible();
+  expect(screen.getByRole('link', { name: /View delivery history in Outbox/ })).toBeVisible();
 });
 it('starts delivery only after confirming and calls the start endpoint', async () => {
   status(false);
@@ -180,7 +180,7 @@ it('retries one webhook event and opens the full attempt without response bodies
     }),
     http.get('/v1/events/attempts/attempt-1', () => HttpResponse.json(attempt)),
   );
-  const { user } = mountAt('/settings?section=destinations');
+  const { user } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
   expect(await screen.findByText('event-1')).toBeVisible();
   await user.keyboard('{Escape}');
@@ -225,7 +225,7 @@ it('merges failed sink deliveries and calls their retry endpoint', async () => {
       return HttpResponse.json({ queued: true });
     }),
   );
-  const { user } = mountAt('/settings?section=destinations');
+  const { user } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Retry' }));
   await user.click(
     within(screen.getByRole('dialog', { name: /Write this record/ })).getByRole('button', {
@@ -295,7 +295,7 @@ it('renders empty, loading and error states independently', async () => {
   );
   const empty = mountAt('/settings?section=destinations');
   expect(await screen.findByText('No destinations yet.')).toBeVisible();
-  expect(screen.getByText('No events recorded yet.')).toBeVisible();
+  expect(screen.queryByText('No events recorded yet.')).toBeNull();
   empty.unmount();
   server.use(
     http.get('/v1/destinations', () =>
@@ -307,7 +307,7 @@ it('renders empty, loading and error states independently', async () => {
   );
   mountAt('/settings?section=destinations');
   expect(await screen.findByText('Delivery unavailable')).toBeVisible();
-  expect(screen.getByRole('heading', { name: 'Recent events' })).toBeVisible();
+  expect(screen.getByRole('link', { name: /View delivery history in Outbox/ })).toBeVisible();
 });
 
 it('previews all waiting using occurrence time, including failed-only publications', async () => {
@@ -382,7 +382,7 @@ it('sends the seven-day cutoff to the sink API before limiting results', async (
       return HttpResponse.json({ deliveries: [], total: 0 });
     }),
   );
-  mountAt('/settings?section=destinations');
+  mountAt('/outbox?view=attempts');
   await waitFor(() =>
     expect(
       recorded.some(

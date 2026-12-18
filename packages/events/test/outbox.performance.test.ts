@@ -1,0 +1,200 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedConnection,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import { mcpLiveEventId, mcpTenantId } from '../src/mcp-tenant.js';
+import { listOutbox, OutboxQuery, outboxStatement } from '../src/outbox.js';
+import { publishTracked } from '../src/outbox-publish.js';
+import { expireOutbox, syncOutboxPage } from '../src/outbox-sync.js';
+import type { EventsClient } from '../src/outpost.js';
+
+const perf = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
+describe.skipIf(databaseUrl() === null)('Outbox', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+  it('shows native sink writes during outages and never treats a matched publication as an acknowledgement', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const scope = { workspace, agents: [], names: true };
+    const sink = randomUUID(),
+      event = randomUUID(),
+      member = randomUUID();
+    const connection = await t.db.tenant(workspace, (tx) => seedConnection(tx));
+    await t.superuser.query(
+      `insert into sinks(id,workspace_id,name,kind,mapping,connection_id) values ($1,$2,'Contacts','crm','hubspot',$3)`,
+      [sink, workspace, connection],
+    );
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [
+      member,
+      workspace,
+    ]);
+    await t.superuser.query(
+      `insert into sink_deliveries(workspace_id,sink_id,event_id,member_id,status,sent_at,attempts) values ($1,$2,$3,$4,'sent',now(),1)`,
+      [workspace, sink, event, member],
+    );
+    const read = () => t.db.tenant(workspace, (tx) => listOutbox(tx, { eventId: event }, scope));
+    expect((await read()).deliveries).toMatchObject([
+      { channel: 'sink', status: 'saved', destinationId: sink },
+    ]);
+    const client = {
+      publish: async () => ({ destinationIds: ['webhook', 'webhook'], duplicate: false }),
+    } as unknown as EventsClient;
+    await publishTracked(
+      (fn) => t.db.tenant(workspace, fn),
+      client,
+      workspace,
+      async () => ({
+        id: event,
+        topic: 'member.created',
+        workspaceId: workspace,
+        data: {},
+        occurredAt: new Date(),
+        createdAt: new Date().toISOString(),
+      }),
+    );
+    expect((await read()).deliveries).toMatchObject([
+      { channel: 'destination', status: 'waiting', attempts: 0 },
+      { channel: 'sink', status: 'saved' },
+    ]);
+  });
+  it('groups successes across pages, isolates subscriptions and never exposes a callback body', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const tenant = mcpTenantId(workspace, 'user:one');
+    const event = randomUUID();
+    const destination = 'sub_one';
+    const now = new Date();
+    const attempt = {
+      eventId: mcpLiveEventId(workspace, event, tenant, destination),
+      destinationId: destination,
+      time: now.toISOString(),
+      manual: false,
+      attemptNumber: 2,
+      topic: null,
+    };
+    const client = {
+      attempts: async (_: string, { cursor }: { cursor?: string }) =>
+        cursor
+          ? {
+              attempts: [
+                {
+                  ...attempt,
+                  id: 'a',
+                  attemptNumber: 1,
+                  time: new Date(now.getTime() - 2000).toISOString(),
+                  status: 'failed',
+                  code: '500',
+                },
+              ],
+            }
+          : {
+              attempts: [
+                { ...attempt, id: 'b', status: 'success', code: '202', response: 'sensitive' },
+              ],
+              nextCursor: 'more',
+            },
+    } as unknown as EventsClient;
+    const scope = { workspace, agents: [{ tenant, destination }], names: true };
+    const read = () => t.db.tenant(workspace, (tx) => listOutbox(tx, {}, scope));
+    expect(await syncOutboxPage(t.db, client, workspace, tenant, now)).toBe(true);
+    expect((await read()).remoteThrough).toBeNull();
+    expect(await syncOutboxPage(t.db, client, workspace, tenant, now)).toBe(false);
+    const result = await read();
+    expect(result.deliveries).toEqual([
+      expect.objectContaining({
+        eventId: event,
+        status: 'received',
+        code: '202',
+        attemptId: 'b',
+        attempts: 2,
+        channel: 'agent',
+      }),
+    ]);
+    expect(JSON.stringify(result)).not.toContain('sensitive');
+    for (const agents of [
+      [],
+      [{ tenant, destination: 'sub_else' }],
+      [{ tenant: 'other', destination }],
+    ]) {
+      expect(
+        (await t.db.tenant(workspace, (tx) => listOutbox(tx, {}, { ...scope, agents }))).deliveries,
+      ).toEqual([]);
+    }
+    const other = await seedWorkspace(t.system);
+    expect((await t.db.tenant(other, (tx) => listOutbox(tx, {}, scope))).deliveries).toEqual([]);
+    await expireOutbox(t.db);
+    expect((await read()).deliveries).toHaveLength(1);
+    await t.superuser.query(
+      "update outbox_deliveries set first_at=now()-interval '15 days' where workspace_id=$1",
+      [workspace],
+    );
+    await expireOutbox(t.db);
+    expect(
+      (
+        await t.superuser.query('select id from outbox_deliveries where workspace_id=$1', [
+          workspace,
+        ])
+      ).rows,
+    ).toEqual([]);
+  });
+  it('uses bounded index walks for a deep cursor, destination, topic and sparse failures', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const scope = { workspace, agents: [], names: true };
+    const count = perf ? 100000 : 2000;
+    await t.superuser.query(
+      `insert into outbox_deliveries(workspace_id,tenant,destination_id,event_key,transport_id,first_at,last_at,state,topic)
+ select $1::uuid,$1::uuid::text,'dest_'||(n%10),n::text,n::text,now()-(n/100)*interval '1 second',now(),
+ case when n%1000=0 then 'failed' else 'received' end,'topic.'||(n%20)
+ from generate_series(1,$2::int) n`,
+      [workspace, count],
+    );
+    await t.superuser.query('analyze outbox_deliveries');
+    const first = await t.db.tenant(workspace, (tx) => listOutbox(tx, { limit: 50 }, scope));
+    const second = await t.db.tenant(workspace, (tx) =>
+      listOutbox(tx, { limit: 50, cursor: first.nextCursor }, scope),
+    );
+    expect(new Set([...first.deliveries, ...second.deliveries].map((d) => d.id)).size).toBe(100);
+    expect(OutboxQuery.safeParse({ cursor: 'bad' }).success).toBe(false);
+    const [deep] = (
+      await t.superuser.query(
+        `select id,first_at from outbox_deliveries where workspace_id=$1 order by first_at desc,id desc offset $2 limit 1`,
+        [workspace, count - 300],
+      )
+    ).rows;
+    const cursor = Buffer.from(
+      JSON.stringify({ at: deep.first_at.toISOString(), source: 'remote', key: deep.id }),
+    ).toString('base64url');
+    for (const q of [
+      { cursor },
+      { status: 'attention' as const },
+      { destinationId: 'dest_5' },
+      { topic: 'topic.3' },
+    ]) {
+      const statement = outboxStatement(q, scope);
+      if (!statement) throw Error('Expected query');
+      const result = await t.db.tenant(workspace, (tx) =>
+        tx.execute<{ 'QUERY PLAN': { Plan: Record<string, number> }[] }>(
+          sql`explain(analyze,buffers,format json) ${statement}`,
+        ),
+      );
+      const plan = result.rows[0]?.['QUERY PLAN'][0]?.Plan;
+      expect(plan).toBeDefined();
+      if (perf && plan) {
+        expect(JSON.stringify(plan)).toContain('outbox_');
+        expect((plan['Shared Hit Blocks'] ?? 0) + (plan['Shared Read Blocks'] ?? 0)).toBeLessThan(
+          3000,
+        );
+        expect(plan['Actual Total Time']).toBeLessThan(300);
+      }
+    }
+  });
+});

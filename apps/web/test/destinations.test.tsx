@@ -319,12 +319,12 @@ it('summarises recent events from what their payloads carry', async () => {
       }),
     ),
   );
-  mountAt('/settings?section=destinations');
+  mountAt('/outbox?view=events');
   expect(await screen.findByText('Entered Champions')).toBeVisible();
-  expect(screen.getByText('segment.member_entered')).toBeVisible();
+  expect(screen.getByRole('link', { name: /Joined a segment/ })).toBeVisible();
   expect(screen.queryByText('Not sent · delivery not switched on')).toBeNull();
   // The log's status, in the words the docs use.
-  expect(screen.getByText('Not sent')).toBeVisible();
+  expect(screen.getByText(/Not sent ›/)).toBeVisible();
 });
 
 it('keeps archived destinations apart, marked Archived, with no second archive (F-events-8)', async () => {
@@ -715,7 +715,9 @@ it('omits publication status from recent events, keeping attempt failures separa
     ),
   );
   mountAt('/settings?section=destinations');
-  expect(await screen.findByRole('heading', { name: 'Recent events' })).toBeVisible();
+  expect(
+    await screen.findByRole('link', { name: /View delivery history in Outbox/ }),
+  ).toBeVisible();
   expect(screen.queryByText('Published')).toBeNull();
   expect(screen.queryByText('Sent')).toBeNull();
 });

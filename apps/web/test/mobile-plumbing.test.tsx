@@ -150,7 +150,7 @@ function serveDeliveries(extra: object[] = []) {
 }
 it('opens the phone failure sheet with the recorded response, retry and edit actions', async () => {
   serveDeliveries();
-  const { user } = mountAt('/settings?section=destinations');
+  const { user } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
   const sheet = await screen.findByRole('dialog', { name: 'Delivery attempt' });
   expect(within(sheet).getByRole('heading', { name: 'member.updated' })).toBeInTheDocument();
@@ -165,7 +165,7 @@ it('deduplicates retry-all events and keeps retries behind the existing confirma
   serveDeliveries([{ ...attempt, id: 'attempt-older' }]);
   const retry = vi.fn(() => HttpResponse.json({ ok: true }));
   server.use(http.post('/v1/events/:id/retry', retry));
-  const { user, queryClient } = mountAt('/settings?section=destinations');
+  const { user, queryClient } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Retry all' }));
   expect(retry).not.toHaveBeenCalled();
   const confirmation = screen.getByRole('dialog', { name: 'Retry 1 failed delivery?' });
@@ -206,7 +206,7 @@ it('leaves skipped and pending held events out of retry-all', async () => {
   ]);
   const retry = vi.fn(() => HttpResponse.json({ ok: true }));
   server.use(http.post('/v1/events/:id/retry', retry));
-  const { user } = mountAt('/settings?section=destinations');
+  const { user } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Retry all' }));
   const confirmation = screen.getByRole('dialog', { name: 'Retry 1 failed delivery?' });
   await user.click(within(confirmation).getByRole('button', { name: 'Retry all' }));
@@ -219,7 +219,7 @@ it('leaves skipped and pending held events out of retry-all', async () => {
 it('does not offer retries or editing to a non-owner', async () => {
   setAuth({ role: 'member' });
   serveDeliveries();
-  const { user } = mountAt('/settings?section=destinations');
+  const { user } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
   const sheet = await screen.findByRole('dialog', { name: 'Delivery attempt' });
   expect(within(sheet).queryByRole('button', { name: /Retry|Edit address/ })).toBeNull();

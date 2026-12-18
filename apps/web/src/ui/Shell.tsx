@@ -318,6 +318,7 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
     { label: 'Segments', to: '/segments', icon: <SegmentsIcon /> },
     { label: 'Tags', to: '/tags', icon: <TagIcon /> },
     { label: 'Reports', to: '/reports', icon: <ReportsIcon /> },
+    { label: 'Outbox', to: '/outbox', icon: <DestinationsIcon /> },
     { label: 'Network', to: '/network', icon: <NetworkIcon /> },
     ...(links.enabled ? [{ label: 'Links', to: '/links', icon: <LinksIcon /> }] : []),
     {
@@ -495,6 +496,7 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
           label="Reports"
           count={reports.data?.reports.length}
         />
+        <NavItem to="/outbox" icon={<DestinationsIcon />} label="Outbox" />
       </nav>
 
       <div className="grow" />

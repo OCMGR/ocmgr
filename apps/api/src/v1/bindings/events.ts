@@ -99,6 +99,24 @@ export const binding114 = bindTool(TOOL_DEFINITIONS.rotate_destination_secret, {
   input: (c) => ({ id: c.req.param('id') }),
 });
 
+export const outboxBinding = bindTool(TOOL_DEFINITIONS.list_outbox_deliveries, {
+  method: 'GET',
+  path: '/events/outbox',
+  input: (c) =>
+    only({
+      id: str(c, 'id'),
+      destinationId: str(c, 'destinationId'),
+      channel: str(c, 'channel'),
+      eventId: str(c, 'eventId'),
+      topic: str(c, 'topic'),
+      status: str(c, 'status'),
+      since: str(c, 'since'),
+      until: str(c, 'until'),
+      cursor: str(c, 'cursor'),
+      limit: int(c, 'limit'),
+    }),
+});
+
 export const binding115 = bindTool(TOOL_DEFINITIONS.list_delivery_attempts, {
   method: 'GET',
   path: '/events/attempts',

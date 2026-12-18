@@ -95,6 +95,7 @@ import {
   bindingSendMemberToAgent,
   bindingSendOrganisationToAgent,
   bindingStartEventDelivery,
+  outboxBinding,
 } from './events.js';
 import {
   binding35,
@@ -415,6 +416,7 @@ const registry = [
   binding112,
   binding113,
   binding114,
+  outboxBinding,
   binding115,
   binding116,
   binding117,

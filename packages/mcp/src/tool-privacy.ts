@@ -809,6 +809,7 @@ export const TOOL_PRIVACY = {
   rotate_destination_secret: {
     none: 'Configuration, operational metadata or aggregate counts; no community member values.',
   },
+  list_outbox_deliveries: { members: ['deliveries[]'], freeText: ['deliveries[].subject'] },
   list_delivery_attempts: {
     members: ['attempts[]'],
     freeText: ['attempts[].reason'],

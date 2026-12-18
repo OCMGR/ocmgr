@@ -61,10 +61,10 @@ it('keeps the list compact and reveals identity, purpose, filters and delivery h
   expect(screen.getByText('Source: GitHub · Skip the agent’s own changes')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   expect(screen.queryByRole('switch')).toBeNull();
-  await user.click(screen.getByRole('link', { name: 'Delivery history →' }));
-  const table = within(await screen.findByRole('table', { name: 'Agent subscriptions' }));
-  expect(table.getByText('Claude')).toBeVisible();
-  expect(table.getByText('Active')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Delivery history →' })).toHaveAttribute(
+    'href',
+    `/outbox?destination=${subscription.id}`,
+  );
 });
 
 it('uses a trigger fallback for missing purpose and hides member cancellation', async () => {

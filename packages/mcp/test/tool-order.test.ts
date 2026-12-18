@@ -218,6 +218,7 @@ test('tool listing order stays stable', () => {
     'enable_destination',
     'disable_destination',
     'rotate_destination_secret',
+    'list_outbox_deliveries',
     'list_delivery_attempts',
     'get_delivery_attempt',
     'retry_event_delivery',

@@ -568,7 +568,7 @@ const topicsFor = (subject: 'member' | 'organisation' | 'activity', mapping?: st
         ? ORGANISATION_TOPICS
         : MEMBER_TOPICS;
 
-const sinkSourceKind = (mapping: string): string =>
+export const sinkSourceKind = (mapping: string): string =>
   mapping.startsWith('bigquery')
     ? 'bigquery'
     : mapping.endsWith('-activities')
@@ -583,7 +583,7 @@ const mappingLabel = (id: string): string => MAPPINGS[id as SinkMappingId]?.labe
 const mappingSubject = (id: string): 'member' | 'organisation' | 'activity' =>
   MAPPINGS[id as SinkMappingId]?.subject ?? 'member';
 /** "Snowflake" for `snowflake-organisations`: the subject has its own slot. */
-const vendorOf = (id: string): string =>
+export const vendorOf = (id: string): string =>
   mappingLabel(id).replace(/ (organizations|organisations|companies|accounts|activities)$/, '');
 const mappingsIn = (family: SinkFamily) =>
   (Object.keys(MAPPINGS) as SinkMappingId[]).filter((id) => MAPPINGS[id].family === family);
@@ -1691,6 +1691,9 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       )}
       {sink.kind === 'analytics' && <RequestedAnalyticsErasures key={sink.id} sinkId={sink.id} />}
       <HeldErasures sinkId={sink.id} isOwner={isOwner} />
+      <Link to="/outbox" search={{ destination: sink.id }} className="text-accent-text">
+        View in Outbox →
+      </Link>
       <SkippedDeliveries sinkId={sink.id} />
       {isOwner && !sink.archivedAt && <SinkForm sink={sink} onClose={back} />}
       {warehouse && (

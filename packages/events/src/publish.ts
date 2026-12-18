@@ -37,7 +37,8 @@ import {
   markPublishedChunk,
   positionAfter,
 } from './log.js';
-import { type EventsClient, OutpostPublishError, publishCurrent } from './outpost.js';
+import { publishTracked } from './outbox-publish.js';
+import { type EventsClient, OutpostPublishError } from './outpost.js';
 import { redactedEventPayload } from './redaction.js';
 
 export type PublishOutcome =
@@ -178,7 +179,7 @@ async function publishEventInSlot(
   if (row.redactedAt !== null) row.payload = redactedEventPayload(row.payload, row.redactedAt);
   try {
     const currentEvent = () => run((tx) => getEvent(tx, row.id, { lockForDelivery: true }));
-    await publishCurrent(client, workspaceId, async () => {
+    await publishTracked(run, client, workspaceId, async () => {
       const latest = await currentEvent();
       return latest
         ? {
@@ -319,7 +320,8 @@ async function publishCommonRoom(
     !(await client.hasCommonRoomDestination(workspaceId))
   )
     return;
-  await publishCurrent(
+  await publishTracked(
+    run,
     client,
     workspaceId,
     async () => {
@@ -389,7 +391,7 @@ async function runPublishChunk(
     const arrived = new Set<string>();
     const native = ids.map(async (id, index): Promise<PublishOutcome> => {
       try {
-        await publishCurrent(client, workspaceId, async () => {
+        await publishTracked(run, client, workspaceId, async () => {
           arrived.add(id);
           ready[index]?.resolve();
           const row = (await reads.promise).get(id);

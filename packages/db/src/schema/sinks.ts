@@ -339,6 +339,10 @@ export const sinkDeliveries = pgTable(
           or (subject_kind = 'organisation' and organisation_id is not null and member_id is null)`,
     ),
     /** A sink's own history, newest first, and its failures. */
+    index('sink_deliveries_outbox_idx').on(t.workspaceId, t.createdAt, t.id),
+    index('sink_deliveries_outbox_failed_idx')
+      .on(t.workspaceId, t.createdAt, t.id)
+      .where(sql`status = 'failed'`),
     index('sink_deliveries_pending_walk_idx')
       .on(t.workspaceId, t.createdAt, t.id)
       .where(sql`status = 'pending'`),

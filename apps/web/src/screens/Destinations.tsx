@@ -32,7 +32,6 @@ import {
 import {
   useConnections,
   useDestinations,
-  useEvents,
   useSetWorkspaceSettings,
   useSinks,
   useWorkspaceSettings,
@@ -82,7 +81,6 @@ const inputClass =
 const EVENTS_DOCS = docsUrl('self-hosting/profiles', 'event-delivery');
 
 type Destination = NonNullable<ReturnType<typeof useDestinations>['data']>['destinations'][number];
-type CatalogueTopic = NonNullable<Parameters<typeof useDeliveryEvents>[0]['topic']>;
 type Adding =
   | { kind: 'event'; type: string }
   | { kind: 'sink'; family: SinkFamily; mapping?: SinkMappingId; connectionId?: string }
@@ -93,16 +91,7 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
   const destinations = useDestinations();
   const agentSubscriptions = useEventSubscriptions();
   const sinks = useSinks(true);
-  const [topic, setTopic] = useState('');
-  const events = useDeliveryEvents({
-    limit: 5,
-    ...(topic.endsWith('.*')
-      ? { topic_prefix: topic.slice(0, -1) }
-      : topic
-        ? { topic: topic as CatalogueTopic }
-        : {}),
-  });
-  const topics = useEvents(5);
+  const events = useDeliveryEvents({ limit: 5 });
   const search = useSearch({ from: '/settings' });
   const [adding, setAdding] = useState<Adding>(null);
   const [secret, setSecret] = useState<string | null>(null);
@@ -409,22 +398,10 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
               </details>
             )}
           </div>
-          {(configured || rows.length > 0) && (
-            <FailedAttempts
-              since={attemptsSince}
-              isOwner={isOwner}
-              destinations={destinations.data?.destinations ?? []}
-              sinks={sinks.data?.sinks ?? []}
-              configured={configured}
-            />
-          )}
+          <Link className="text-cell text-accent-text" to="/outbox">
+            View delivery history in Outbox →
+          </Link>
           <EventSubscriptions owner={isOwner} view="destinations" />
-          <RecentEvents
-            events={events}
-            topics={topics.data?.events.map((e) => e.topic) ?? []}
-            topic={topic}
-            onTopic={setTopic}
-          />
           <PersonalData isOwner={isOwner} />
         </>
       )}
@@ -864,6 +841,9 @@ function DestinationPage({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <h3 className="text-section font-semibold text-ink">Deliveries</h3>
+            <Link to="/outbox" search={{ destination: id }} className="text-accent-text">
+              View in Outbox →
+            </Link>
             <Segmented
               label="Show"
               value={failedOnly ? 'failed' : 'all'}
@@ -1671,7 +1651,7 @@ type Attempt = Json200<'list_delivery_attempts'>['attempts'][number];
 const tries = (n: number | null | undefined) => `${n ?? '—'} ${n === 1 ? 'attempt' : 'attempts'}`;
 type SinkAttempt = Json200<'list_sink_deliveries'>['deliveries'][number];
 type AttemptRow = { kind: 'event'; value: Attempt } | { kind: 'sink'; value: SinkAttempt };
-function FailedAttempts({
+export function FailedAttempts({
   isOwner,
   destinations,
   sinks,
@@ -2078,87 +2058,12 @@ function AttemptDetail({
   );
 }
 /** The log's status words, as **Recent events** shows them. */
-const EVENT_STATUS: Record<string, string> = {
-  published: 'Sent',
+export const EVENT_STATUS: Record<string, string> = {
+  published: 'Published',
   pending: 'Waiting',
   failed: 'Failed',
   unpublished: 'Not sent',
 };
-
-function RecentEvents({
-  events,
-  topics,
-  topic,
-  onTopic,
-}: {
-  events: ReturnType<typeof useDeliveryEvents>;
-  topics: string[];
-  topic: string;
-  onTopic: (topic: string) => void;
-}) {
-  const unique = [...new Set(topics)]
-    .sort((a, b) => topics.filter((t) => t === b).length - topics.filter((t) => t === a).length)
-    .slice(0, 3)
-    .map((t) => (t.startsWith('segment.') ? 'segment.*' : t));
-  return (
-    <section className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-section font-semibold">Recent events</h3>
-        <div className="flex gap-1.5">
-          {['', ...new Set(unique)].map((t) => (
-            <button
-              type="button"
-              key={t}
-              aria-pressed={topic === t}
-              onClick={() => onTopic(t)}
-              className={cx(
-                'pressable rounded-chip px-2 py-1 font-mono text-cap',
-                topic === t ? 'bg-accent-wash text-accent-text' : 'border border-rule',
-              )}
-            >
-              {t || 'All topics'}
-            </button>
-          ))}
-        </div>
-      </div>
-      {events.isPending ? (
-        <div role="status" aria-label="Loading events" className="h-24 bg-wash" />
-      ) : events.isError ? (
-        <div className="text-cell">
-          Could not read the event log.{' '}
-          <Control onClick={() => void events.refetch()}>Try again</Control>
-        </div>
-      ) : !events.data.events.length ? (
-        <p className="text-cell text-muted">No events recorded yet.</p>
-      ) : (
-        events.data.events.map((e) => (
-          <div
-            key={e.id}
-            className="flex max-md:flex-wrap items-center gap-2 md:gap-4 border-t border-rule py-2"
-          >
-            <span className="max-md:order-2 max-md:ml-auto w-20 shrink-0 font-mono text-fine text-muted">
-              {clock(e.occurredAt)}
-            </span>
-            <span className="min-w-0 max-md:grow md:w-44 shrink-0 truncate font-mono text-fine">
-              {e.topic}
-            </span>
-            <span className="min-w-0 grow truncate text-cell max-md:order-3 max-md:w-full">
-              {eventSummary(e.topic, e.payload) ?? ''}
-            </span>
-            <span
-              className={cx(
-                'shrink-0 text-fine max-md:order-1',
-                toneText(e.status === 'failed' ? 'danger' : 'muted'),
-              )}
-            >
-              {EVENT_STATUS[e.status] ?? e.status}
-            </span>
-          </div>
-        ))
-      )}
-    </section>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Personal data

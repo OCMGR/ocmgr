@@ -15364,6 +15364,95 @@
     }
   },
   {
+    "name": "list_outbox_deliveries",
+    "title": "List Outbox deliveries",
+    "description": "Read outbound delivery receipts, newest first. Filter by destination, event, topic, channel, status, time or delivery ID. Defaults to seven days. Remote history can lag. Received confirms transport receipt only, never that an agent ran or updated a chat.",
+    "group": "events",
+    "write": false,
+    "scope": "read",
+    "cli": "ocmgr events outbox",
+    "route": "GET /v1/events/outbox",
+    "readOnly": true,
+    "cliArguments": [],
+    "cliOptions": [],
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "destinationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "destination",
+            "sink",
+            "routine",
+            "hold"
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "received",
+                "saved",
+                "waiting",
+                "held",
+                "failed",
+                "rejected",
+                "skipped",
+                "uncertain"
+              ]
+            },
+            {
+              "type": "string",
+              "const": "attention"
+            }
+          ]
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "until": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 2048
+        }
+      }
+    }
+  },
+  {
     "name": "list_delivery_attempts",
     "title": "List delivery attempts",
     "description": "List delivery attempts, including local Claude routines without a destination filter. Pages combine local and delivery-service history newest first, respecting principal visibility. Returns metadata without credentials or response bodies.",

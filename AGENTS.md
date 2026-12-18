@@ -577,7 +577,7 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
   `get_workspace_settings`, `list_organisations`, `get_organisation`,
   `export_organisations`, `list_organisation_aliases`, `list_organisation_exclusions`, `list_routing_rules`, `get_routing_rule`, `list_routing_templates`, `list_routing_deliveries`,
   `workspace_stats`, `list_events`, `list_event_topics`, `list_event_triggers`, `list_event_subscriptions`, `get_event_context`, `list_destinations`,
-  `list_sinks`, `get_sink`, `list_sink_deliveries`, `list_judgments`, `get_destination_volume`, `list_destination_types`, `get_destination`, `list_delivery_attempts`, `get_delivery_attempt`,
+  `list_sinks`, `get_sink`, `list_sink_deliveries`, `list_judgments`, `get_destination_volume`, `list_destination_types`, `get_destination`, `list_outbox_deliveries`, `list_delivery_attempts`, `get_delivery_attempt`,
   `list_tracked_links`, `get_tracked_link`, `list_link_clicks`, `check_link_slug`, `get_tracked_link_qr`,
   `get_attribution_report`, `list_conversion_attributions`, `explain_attribution`, `list_member_link_clicks`
 - **feedback** (read scope is enough, so any connected agent can report a problem): `submit_feedback` stores feedback about Datum with emails masked, then emails it to `OCMGR_FEEDBACK_EMAIL` when that and `SMTP_URL` are set, naming a signed-in sender and replying to their address. Hosted instances set it to OCMGR; a self-hosted instance stores it only.
@@ -704,7 +704,7 @@ and Claude.ai treat an unlisted tool as absent). `run_report` carries
 dark SVGs the server adds to result `_meta` for other formats (standard agent
 privacy only), so the agent neither redraws the chart nor explains how it was drawn. The same compact selection applies to stdio;
 its write/admin tools keep their existing permission refusals. All handlers remain
-registered, including unlisted reads, so ground rule 1 still covers all 252
+registered, including unlisted reads, so ground rule 1 still covers all 253
 capabilities. Compact listing does not change REST, CLI or direct calls. Compact
 and act listings omit output schemas; full listings and explore's `ocmgr.help`
 retain them. Registered output schemas still validate results in MCP SDK 1.32.0;
@@ -1065,7 +1065,7 @@ policy in one tenant transaction with a value-free `member.fields_resolved` audi
 committed before bounded pinned upstream I/O. Responses apply injected-value and
 graph-email redaction, encrypted 24-hour same-server ephemeral references and binary withholding. `embed: true` permits embedded references with preview/plan positions. `phone` is ephemeral-only. `ephemeral_refs` is vault-encrypted with a keyed per-server deduplication hash; rotation refreshes hashes. A `kind: piece` gateway names an existing piece connection and reviewed `catalogue/actions` mapping; props need their own field allowlist as well as policy. HubSpot create_contact uses the existing pinned custom_api_call through the isolated action runner. `tools/list` needs
 read; all upstream calls need write. Admin configuration/preview and read-only
-resolution history have CLI/REST/MCP parity (252 tools).
+resolution history have CLI/REST/MCP parity (253 tools).
 See `https://ocmgr.com/docs/agents/client-setup#gateway-servers` for the policy and setup.
 
 **Act** (ADR 0047 Phase 3): `act` / `ocmgr act --code <js>|--file <path> --json` /

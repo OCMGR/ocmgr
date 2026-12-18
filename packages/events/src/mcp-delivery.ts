@@ -11,7 +11,8 @@ import {
 } from './mcp-once.js';
 import { mcpCreationState } from './mcp-settlement.js';
 import { mcpLiveEventId, mcpTenantId } from './mcp-tenant.js';
-import { type EventsClient, publishCurrent } from './outpost.js';
+import { publishTracked } from './outbox-publish.js';
+import type { EventsClient } from './outpost.js';
 import type { TenantRunner } from './publish.js';
 import { agentPseudonymous } from './settings.js';
 
@@ -98,7 +99,7 @@ export async function publishMcpEvent(
         // A previous destination may have taken time. Check this subscription and
         // erasure immediately before handing its event to the delivery service.
         const id = mcpLiveEventId(workspaceId, eventId, tenant, subscription.id);
-        const sent = await publishCurrent(client, tenant, () =>
+        const sent = await publishTracked(run, client, tenant, () =>
           run(async (tx) => {
             // Reservation and erasure both take the graph fence before the event row.
             if (reserveMember) await lockWorkspace(tx, 'exclusive', 'mcp.publish');
