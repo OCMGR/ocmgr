@@ -7,7 +7,8 @@
  * Everything a reference page renders comes from here: each tool's input
  * schema, its CLI command, arguments and flags, its REST route, and the scope
  * it actually needs, which is the REST binding's when it names one, admin when
- * the handler checks for an admin itself, and otherwise write or read.
+ * the tool is `adminOnly` or the handler checks for an admin itself, and
+ * otherwise write or read.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -93,7 +94,11 @@ export async function docsReference(): Promise<string> {
     const cli = command(tree, tool.cli);
     const scope =
       restScope.get(tool.name) ??
-      (CHECKS_ADMIN.test(tool.handler.toString()) ? 'admin' : tool.write ? 'write' : 'read');
+      (tool.adminOnly || CHECKS_ADMIN.test(tool.handler.toString())
+        ? 'admin'
+        : tool.write
+          ? 'write'
+          : 'read');
     return {
       name: tool.name,
       title: tool.title,
