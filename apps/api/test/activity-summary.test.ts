@@ -85,6 +85,40 @@ describe.skipIf(databaseUrl() === null)('complete member activity summaries', ()
     });
   });
 
+  it('counts UTC dates across merged accounts, including quiet days and a partial final day', async () => {
+    const summary = ActivitySummaryOutput.parse(
+      await h.json(`/v1/activity/summary?member_id=${alias}&days=3&granularity=day&until=${until}`),
+    );
+    expect(summary.since).toBe('2026-09-29T00:00:00.000Z');
+    expect(summary.sources).toEqual([
+      { source: 'slack', total: 6000, buckets: [0, 6000, 0] },
+      { source: 'github', total: 1, buckets: [0, 0, 1] },
+    ]);
+    expect(
+      await TOOL_DEFINITIONS.get_activity_summary.handler(
+        directContext({ db: h.t.db, workspaceId: h.workspaceId }),
+        { member_id: member, days: 3, granularity: 'day', until },
+      ),
+    ).toEqual(summary);
+  });
+
+  it('includes the first midnight and splits events a microsecond apart across leap day', async () => {
+    const id = await h.t.db.tenant(h.workspaceId, async (tx) => {
+      const i = await seedIdentity(tx, await seedConnection(tx));
+      await tx.execute(sql`insert into activity_events (connection_id,identity_id,external_id,type,occurred_at)
+        select ${i.connectionId}::uuid,${i.id}::uuid,at_time,'issue',at_time::timestamptz from unnest(array[
+          '2024-02-28T23:59:59.999999Z','2024-02-29T00:00:00Z','2024-02-29T23:59:59.999999Z',
+          '2024-03-01T00:00:00Z','2024-03-01T00:00:00.000001Z']) at_time`);
+      return i.memberId;
+    });
+    const summary = ActivitySummaryOutput.parse(
+      await h.json(
+        `/v1/activity/summary?member_id=${id}&days=2&granularity=day&until=2024-03-01T00:00:00Z`,
+      ),
+    );
+    expect(summary.sources).toEqual([{ source: 'github', total: 3, buckets: [2, 1] }]);
+  });
+
   it('preserves microseconds when deriving the inclusive window start', async () => {
     const preciseUntil = '2026-10-01T12:00:00.000001Z';
     const summary = ActivitySummaryOutput.parse(
@@ -125,6 +159,7 @@ describe.skipIf(databaseUrl() === null)('complete member activity summaries', ()
 
   it('validates the bounded window and refuses foreign members', async () => {
     for (const suffix of [
+      'granularity=month',
       'days=0',
       'days=367',
       'days=1.5',

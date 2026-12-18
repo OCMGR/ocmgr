@@ -10,6 +10,12 @@ export const ActivitySummaryInput = z
   .strictObject({
     member_id: z.uuid().describe('Member to count, following merged ids to the survivor.'),
     days: z.int().min(1).max(366).default(90).describe('Complete window in days, ending at until.'),
+    granularity: z
+      .enum(['week', 'day'])
+      .optional()
+      .describe(
+        'Default week uses rolling seven-day buckets. Day counts UTC calendar dates including the date of until, starting at midnight on the first date.',
+      ),
     until: z.iso
       .datetime()
       .optional()
@@ -26,7 +32,7 @@ export const ActivitySummaryOutput = z.object({
     .uuid()
     .describe('The surviving member counted; permits invalidating cached aliases after a merge.'),
   since: z.iso.datetime().describe('Inclusive window start.'),
-  until: z.iso.datetime().describe('Inclusive window end and anchor for seven-day buckets.'),
+  until: z.iso.datetime().describe('Inclusive window end and bucket anchor.'),
   sources: z
     .array(
       z.object({
@@ -37,7 +43,7 @@ export const ActivitySummaryOutput = z.object({
         buckets: z
           .array(z.int().nonnegative())
           .describe(
-            'Oldest first, ceil(days / 7) buckets. Each spans seven days back from until; the oldest may be shorter. Empty weeks are zero.',
+            'Oldest first, zero-filled. By default ceil(days / 7) rolling weeks ending at until, oldest possibly shorter. With granularity day, one bucket per UTC date.',
           ),
       }),
     )
@@ -54,11 +60,21 @@ export async function activitySummary(
   const until = input.until ?? new Date().toISOString();
   // Moving whole UTC days preserves the fractional second, including digits
   // finer than a PostgreSQL timestamp. Keep at least six fractional digits.
-  const start = new Date(Date.parse(until) - input.days * 86_400_000).toISOString();
+  const daily = input.granularity === 'day';
+  const start = new Date(
+    Date.parse(until) - (input.days - (daily ? 1 : 0)) * 86_400_000,
+  ).toISOString();
   const fraction = (/\.(\d+)Z$/.exec(until)?.[1] ?? '').padEnd(6, '0');
-  const since = `${start.slice(0, 19)}.${fraction}Z`;
+  const since = daily
+    ? `${start.slice(0, 10)}T00:00:00.000Z`
+    : `${start.slice(0, 19)}.${fraction}Z`;
   const bucketEnd = postgresMicrosecondBound(until, 'floor');
-  const count = Math.ceil(input.days / 7);
+  const count = daily ? input.days : Math.ceil(input.days / 7);
+  // Both expressions count backwards from the final bucket. Keep timestamp
+  // bounds in the WHERE clause indexable, even for calendar dates.
+  const bucket = daily
+    ? sql`${until.slice(0, 10)}::date - (a.occurred_at at time zone 'UTC')::date`
+    : sql`least(${count - 1}, floor(extract(epoch from (${bucketEnd}::timestamptz - a.occurred_at)) / 604800)::int)`;
   const where = await activityWhere(
     tx,
     { memberId, since, until, untilInclusive: true },
@@ -67,7 +83,7 @@ export async function activitySummary(
   const rows = (
     await tx.execute<{ source: string; bucket: number; count: number }>(sql`
     select i.source_kind as source,
-      least(${count - 1}, floor(extract(epoch from (${bucketEnd}::timestamptz - a.occurred_at)) / 604800)::int) as bucket,
+      ${bucket} as bucket,
       count(*)::int as count
     ${activityFrom(await underestimatedActivityRelations(tx), true, where)}
     where ${where}

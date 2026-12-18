@@ -141,6 +141,7 @@ export function Contributions({ member }: { member: Member }) {
           </fieldset>
         )}
       </div>
+      {!phone && <Glance key={member.memberId} member={member} source={source} />}
       <div className="hidden flex-wrap items-start gap-3 md:flex">
         <AddActivity memberId={member.memberId} />
         <Link
@@ -151,9 +152,6 @@ export function Contributions({ member }: { member: Member }) {
         >
           Activity filters
         </Link>
-      </div>
-      <div className="hidden md:contents">
-        <Glance member={member} latest={events[0]?.occurredAt} />
       </div>
       {query.isPending && <Skeleton />}
       {query.isError && !query.isFetchNextPageError && (

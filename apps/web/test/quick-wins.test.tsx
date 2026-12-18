@@ -1,6 +1,6 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { keyboardFocus } from './member-focus.js';
 import { mountAt } from './render.js';
 import { recorded, server, setAuth } from './server.js';
@@ -48,9 +48,10 @@ it('says the member’s activity could not be read, not that there was none', as
 it('says the member’s activity is being read, not that there was none, while it is', async () => {
   server.use(http.get('/v1/activity/summary', () => new Promise<never>(() => {})));
   mountAt('/members/mem-1');
-  expect(
-    (await screen.findByRole('img', { name: /^Contributions per week/ })).closest('[aria-busy]'),
-  ).toHaveAttribute('aria-busy', 'true');
+  expect(await screen.findByRole('region', { name: 'Daily contributions' })).toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
   expect(screen.queryByText(/Nothing in the last twelve weeks/)).toBeNull();
 });
 
@@ -200,35 +201,95 @@ it('offers Export CSV on Activity to an owner only', async () => {
   expect(screen.queryByRole('link', { name: 'Export CSV' })).toBeNull();
 });
 
-it('shows combined weekly totals independently of the paged contribution history', async () => {
-  let requests = 0;
+it('shares one daily read with key facts and shows exact counts independently of paged history', async () => {
+  const requests: URLSearchParams[] = [];
   server.use(
     http.get('/v1/activity/summary', ({ request }) => {
-      requests++;
-      expect(new URL(request.url).searchParams.get('days')).toBe('168');
+      const query = new URL(request.url).searchParams;
+      requests.push(query);
       return HttpResponse.json({
-        until: new Date().toISOString(),
+        until: query.get('until') ?? '2026-10-20T12:00:00Z',
+        sources: query.has('until')
+          ? []
+          : [
+              {
+                source: 'slack',
+                total: 6001,
+                buckets: [...Array<number>(281).fill(0), 1001, ...Array<number>(82).fill(0), 5000],
+              },
+              { source: 'github', total: 7, buckets: [...Array<number>(364).fill(0), 7] },
+            ],
+      });
+    }),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const calendar = within(await screen.findByRole('region', { name: 'Daily contributions' }));
+  expect(await calendar.findByText('6,008 contributions')).toBeVisible();
+  expect(screen.getByText('6,008')).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.get('days')).toBe('365');
+  expect(requests[0]?.get('granularity')).toBe('day');
+  const today = calendar.getByLabelText('Tue, 20 Oct 2026 UTC, 5,007 contributions');
+  await user.click(today);
+  expect(calendar.getByText('5,000')).toBeVisible();
+  expect(calendar.getByText('GitHub')).toHaveTextContent('GitHub 7');
+  await user.keyboard('{ArrowLeft}');
+  expect(calendar.getByLabelText(/13 Oct 2026 UTC/)).toHaveFocus();
+  expect(calendar.getByText('0 contributions')).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(calendar.queryByText('0 contributions')).toBeNull();
+  await user.click(screen.getByRole('button', { name: /^GitHub 58,504/ }));
+  expect(await calendar.findByText('7 contributions')).toBeVisible();
+  expect(requests).toHaveLength(1);
+  await user.click(calendar.getByLabelText('Previous period'));
+  expect(await calendar.findByText('0 contributions')).toBeVisible();
+  expect(requests[1]?.get('until')).toBe('2025-10-20T23:59:59.999999Z');
+  expect(screen.getByText('6,008')).toBeVisible();
+  await user.click(calendar.getByLabelText('Next period'));
+  expect(await calendar.findByText('7 contributions')).toBeVisible();
+  expect(calendar.getByLabelText('Next period')).toBeDisabled();
+  expect(recorded.some((r) => r.path === '/v1/activity')).toBe(true);
+});
+
+it('pages phones by 84 UTC dates and leaves the current comparison in place', async ({
+  onTestFinished,
+}) => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const periods: URLSearchParams[] = [];
+  server.use(
+    http.get('/v1/activity/summary', ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      periods.push(query);
+      return HttpResponse.json({
+        until: query.get('until') ?? '2026-01-05T12:00:00Z',
         sources: [
           {
             source: 'slack',
-            total: 6001,
-            buckets: [...Array<number>(12).fill(0), 1001, ...Array<number>(10).fill(0), 5000],
-          },
-          {
-            source: 'github',
-            total: 7,
-            buckets: [...Array<number>(12).fill(0), 7, ...Array<number>(11).fill(0)],
+            total: 3,
+            buckets: [...Array<number>(Number(query.get('days')) - 1).fill(0), 3],
           },
         ],
       });
     }),
   );
-  mountAt('/members/mem-1');
-  expect(
-    await screen.findByRole('img', {
-      name: 'Contributions per week: 1008, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5000',
-    }),
-  ).toBeVisible();
-  expect(requests).toBe(1);
-  expect(recorded.some((request) => request.path === '/v1/activity')).toBe(true);
+  const { user } = mountAt('/members/mem-1');
+  const view = within(await screen.findByRole('region', { name: 'Daily contributions' }));
+  const today = await view.findByLabelText(/5 Jan 2026 UTC, 3 contributions/);
+  expect(view.getAllByLabelText(/ UTC,/)).toHaveLength(84);
+  expect(view.getByLabelText(/14 Oct 2025 UTC/)).toBeVisible();
+  await user.click(today);
+  expect(view.getByText('Slack')).toHaveTextContent('Slack 3');
+  await user.click(view.getByLabelText('Previous period'));
+  expect(await view.findByLabelText(/13 Oct 2025 UTC, 3 contributions/)).toBeVisible();
+  expect(view.queryByText('Slack')).toBeNull();
+  expect(periods.map((p) => p.get('days'))).toEqual(['365', '84']);
+  expect(periods[1]?.get('until')).toBe('2025-10-13T23:59:59.999999Z');
 });

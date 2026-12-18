@@ -3171,8 +3171,12 @@
       },
       {
         "name": "summary",
-        "description": "Complete per-source weekly counts for one member, without event pages",
+        "description": "Complete per-source counts for one member, without event pages",
         "options": [
+          {
+            "flags": "--granularity <unit>",
+            "description": "Rolling weeks (week, default) or UTC calendar dates (day)"
+          },
           {
             "flags": "--days <n>",
             "description": "Window in days (1–366; default 90)"

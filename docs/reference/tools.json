@@ -8640,7 +8640,7 @@
   {
     "name": "get_activity_summary",
     "title": "Summarise member activity",
-    "description": "Complete per-source counts and weekly buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.",
+    "description": "Complete per-source counts and weekly or UTC daily buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.",
     "group": "members",
     "write": false,
     "scope": "read",
@@ -8649,6 +8649,10 @@
     "readOnly": true,
     "cliArguments": [],
     "cliOptions": [
+      {
+        "flags": "--granularity <unit>",
+        "description": "Rolling weeks (week, default) or UTC calendar dates (day)"
+      },
       {
         "flags": "--days <n>",
         "description": "Window in days (1–366; default 90)"
@@ -8674,6 +8678,14 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 366
+        },
+        "granularity": {
+          "description": "Default week uses rolling seven-day buckets. Day counts UTC calendar dates including the date of until, starting at midnight on the first date.",
+          "type": "string",
+          "enum": [
+            "week",
+            "day"
+          ]
         },
         "until": {
           "description": "Inclusive window end; defaults to the server time.",

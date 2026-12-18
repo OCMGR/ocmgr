@@ -20,6 +20,7 @@ import { AddTag } from './add-tag.js';
 import { ConfirmDialog } from './confirmation.js';
 import { Contributions } from './contributions.js';
 import { EraseMember } from './erase.js';
+import { Glance } from './glance.js';
 import { HistoryTab } from './history.js';
 import { Identity, SplitAccount } from './identity.js';
 import { KeyFacts } from './key-facts.js';
@@ -387,6 +388,9 @@ function MemberScreen() {
                 </div>
               )}
               {!erased && <KeyFacts member={data} pending={pending.length} />}
+              {!erased && phone && tab !== 'activity' && (
+                <Glance key={data.memberId} member={data} phone />
+              )}
             </div>
             {data.requestedMemberId && (
               <p className="border-b border-rule bg-wash px-6 py-3 text-base">

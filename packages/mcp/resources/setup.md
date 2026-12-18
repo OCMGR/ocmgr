@@ -737,17 +737,19 @@ purpose. Zero sends nothing. Never combine a real key with `OCMGR_JUDGMENT_FAKE=
 
 ## Activity charts in the web app
 
-The review comparison’s 90-day strip and member overview’s twelve-week Glance
-read complete per-source weekly counts in one request per member. Counts have
-no event cap; older bars include every contribution in the window. A review
-merge refreshes both members’ counts; unrelated members’ cached summaries stay
-warm. The Activity tab still pages through individual contributions.
+The review comparison uses weekly counts over 90 days. The member profile uses
+UTC dates, with a year of daily contributions on wide screens and 12 weeks in
+narrow columns. Select a day for counts by source. From the keyboard, use
+the arrow keys to move by day or week and Escape to clear the selection.
+The calendar and the 12-week comparison share a single summary request.
+Counts include every recorded event in the window, even when only the first
+page of history has loaded. Visits are separate.
 
-To inspect the same counts outside the browser, run
-`ocmgr activity summary --member <memberId> --days 90 --json`.
-For a reproducible window, add `--until 2026-10-01T12:00:00Z`. The response names
-the window bounds and returns oldest-first seven-day buckets per source; the
-oldest bucket may be shorter than a week.
+Run `ocmgr activity summary --member <memberId> --days 365 --granularity day --json`
+for the profile counts. Add `--until 2026-10-01T12:00:00Z` for a reproducible
+window ending at noon UTC on that date. Each source has one count per UTC
+date, oldest first, including zeroes. Omit `--granularity` to get rolling
+seven-day buckets with a possibly shorter first week.
 
 ## Enterprise SSO (OIDC or SAML)
 

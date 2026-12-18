@@ -33,6 +33,16 @@ export { CHART_STYLE_RULES, type ChartStyle, chartStyle } from './style.js';
 export { appColours, appFonts, appRadii, appText, rasterFonts } from './tokens.js';
 export type ChartTheme = 'light' | 'dark';
 export type ChartPalette = 'categorical' | 'sequential' | 'diverging';
+// Discrete daily contribution levels from the profile design, zero first.
+// Dark mode increases lightness with volume so the busiest days stand out.
+export const contributionColours = [
+  'light-dark(#EBEBEB, #333333)',
+  'light-dark(#FFD3E6, #68334D)',
+  'light-dark(#FF9CC9, #A63D6B)',
+  'light-dark(#FF63A9, #ED438C)',
+  'light-dark(#FF2485, #FF95C6)',
+] as const;
+
 /** The team's hatch, a neutral texture and never a series. */
 export const TEAM_FILL = '#D4D4D4';
 /**

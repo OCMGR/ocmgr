@@ -99,7 +99,12 @@ export const bindingActivitySummary = bindTool(TOOL_DEFINITIONS.get_activity_sum
   method: 'GET',
   path: '/activity/summary',
   input: (c) =>
-    only({ member_id: str(c, 'member_id'), days: int(c, 'days'), until: str(c, 'until') }),
+    only({
+      member_id: str(c, 'member_id'),
+      days: int(c, 'days'),
+      until: str(c, 'until'),
+      granularity: str(c, 'granularity'),
+    }),
 });
 
 export const binding33 = bindTool(TOOL_DEFINITIONS.list_activity, {

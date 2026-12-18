@@ -87,15 +87,27 @@ export function useExplain(id: string | undefined) {
   });
 }
 
-/** Complete weekly counts in one request, with a stable cache key per window. */
-export function useActivitySummary(memberId: string | undefined, days = 90) {
+/** Complete source counts in one request, with a stable cache key per window. */
+export function useActivitySummary(
+  memberId: string | undefined,
+  days = 90,
+  calendar?: { granularity: 'day'; until?: string },
+) {
   return useQuery<ActivitySummary, Error>({
-    queryKey: ['activity', memberId, days],
+    queryKey: calendar
+      ? ['activity', memberId, days, 'day', calendar.until]
+      : ['activity', memberId, days],
     enabled: memberId !== undefined,
     queryFn: async ({ signal }) =>
       unwrap(
         await api.GET('/v1/activity/summary', {
-          params: { query: { member_id: memberId ?? '', days } },
+          params: {
+            query: {
+              member_id: memberId ?? '',
+              days,
+              ...calendar,
+            },
+          },
           signal,
         }),
       ),
