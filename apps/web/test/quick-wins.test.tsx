@@ -238,6 +238,11 @@ it('shares one daily read with key facts and shows exact counts independently of
   expect(calendar.getByText('0 contributions')).toBeVisible();
   await user.keyboard('{Escape}');
   expect(calendar.queryByText('0 contributions')).toBeNull();
+  await user.keyboard('{Home}');
+  expect(calendar.getByLabelText(/^Tue, 21 Oct 2025 UTC/)).toHaveFocus();
+  await user.keyboard('{End}');
+  expect(today).toHaveFocus();
+  await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: /^GitHub 58,504/ }));
   expect(await calendar.findByText('7 contributions')).toBeVisible();
   expect(requests).toHaveLength(1);

@@ -48,3 +48,25 @@ it('pushes manual metadata without requiring admin connection creation', async (
     'type',
   ]);
 });
+
+it('refreshes the daily calendar and key facts after adding activity', async () => {
+  let summaries = 0;
+  server.use(
+    http.get('/v1/activity/summary', () => {
+      summaries++;
+      return HttpResponse.json({ until: '2026-10-20T12:00:00Z', sources: [] });
+    }),
+    http.post('/v1/sources/manual/push', () =>
+      HttpResponse.json({ inbound_event_id: 'receipt', duplicate: false }),
+    ),
+  );
+  const { user } = mountAt('/members/mem-1');
+  await screen.findByRole('region', { name: 'Daily contributions' });
+  await waitFor(() => expect(summaries).toBe(1));
+  await user.click(await screen.findByRole('button', { name: '+ Add activity' }));
+  await user.type(screen.getByLabelText('Activity type'), 'talk');
+  await user.type(screen.getByLabelText('Activity title'), 'Meetup talk');
+  await user.click(screen.getByRole('button', { name: 'Add activity' }));
+  await screen.findByRole('status');
+  await waitFor(() => expect(summaries).toBe(2));
+});

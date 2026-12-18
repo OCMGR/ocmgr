@@ -42,6 +42,8 @@ export function AddActivity({ memberId }: { memberId: string }) {
       submission.current = null;
       setReceipt(true);
       await client.invalidateQueries({ queryKey: ['activity-feed'] });
+      // The daily calendar and key facts count the same events.
+      await client.invalidateQueries({ queryKey: ['activity', memberId] });
       await client.invalidateQueries({ queryKey: ['connections'] });
     },
   });

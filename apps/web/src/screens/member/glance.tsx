@@ -284,13 +284,14 @@ function Days({
   const columns = Math.ceil((pad + counts.length) / 7);
   const compact = counts.length === 84;
   const columnsStyle = { gridTemplateColumns: `repeat(${columns}, minmax(0,1fr))` };
-  const moves: Record<string, number> = {
-    ArrowRight: 7,
-    ArrowLeft: -7,
-    ArrowUp: -1,
-    ArrowDown: 1,
-    Home: -cursor,
-    End: counts.length - 1 - cursor,
+  // Targets relative to the focused date, which a pointer may have moved.
+  const moves: Record<string, (i: number) => number> = {
+    ArrowRight: (i) => i + 7,
+    ArrowLeft: (i) => i - 7,
+    ArrowUp: (i) => i - 1,
+    ArrowDown: (i) => i + 1,
+    Home: () => 0,
+    End: () => counts.length - 1,
   };
   return (
     <div className="calendar-grid text-muted" data-compact={compact}>
@@ -331,6 +332,7 @@ function Days({
               title={label}
               aria-pressed={selected === i}
               tabIndex={cursor === i ? 0 : -1}
+              onFocus={() => setCursor(i)}
               onClick={() => {
                 setCursor(i);
                 select(selected === i ? undefined : i);
@@ -340,10 +342,10 @@ function Days({
                   select(undefined);
                   return;
                 }
-                const delta = moves[event.key];
-                if (delta === undefined) return;
+                const move = moves[event.key];
+                if (move === undefined) return;
                 event.preventDefault();
-                const next = Math.max(0, Math.min(counts.length - 1, i + delta));
+                const next = Math.max(0, Math.min(counts.length - 1, move(i)));
                 const target = event.currentTarget.parentElement?.children[next];
                 if (target instanceof HTMLButtonElement) {
                   setCursor(next);
