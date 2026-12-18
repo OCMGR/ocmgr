@@ -152,6 +152,12 @@
 .ob-count {
   text-align: center;
 }
+.ob-app {
+  min-width: 0;
+}
+.ob-purpose {
+  flex: 1;
+}
 .ob-app svg,
 .ob-app img {
   flex: none;

@@ -260,7 +260,9 @@ function Deliveries({
   const sinks = useSinks(true);
   const catalogue = useEventTopics();
   const targets = new Map<string, Target>();
-  const logo = (src: string) => <img alt="" src={src} width={15} height={15} />;
+  const logo = (src: string) => (
+    <img alt="" src={src} width={15} height={15} className="shrink-0 dark:invert" />
+  );
   for (const s of sinks.data?.sinks ?? [])
     targets.set(s.id, {
       name: vendorOf(s.mapping),
