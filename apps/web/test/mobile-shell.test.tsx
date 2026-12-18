@@ -101,6 +101,7 @@ describe('phone shell', () => {
       'Segments',
       'Tags',
       'Reports',
+      'Outbox',
       'Network',
       'Routing',
       'Sources',

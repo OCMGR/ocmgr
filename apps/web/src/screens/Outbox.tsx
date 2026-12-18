@@ -120,7 +120,7 @@ export function Outbox() {
       <Link
         to="/settings"
         search={{ section: 'destinations' }}
-        className="rounded-control border border-rule px-2.5 py-1.5"
+        className="pressable rounded-control border border-rule px-2.5 py-1.5"
       >
         Manage destinations
       </Link>

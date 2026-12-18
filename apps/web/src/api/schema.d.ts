@@ -4702,7 +4702,7 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List Outbox deliveries
+     * Inspect Outbox receipts
      * @description Read outbound delivery receipts, newest first. Filter by destination, event, topic, channel, status, time or delivery ID. Defaults to the seven days before until (or now); a window spans at most 31 days. Remote history can lag. Received confirms transport receipt only, never that an agent ran or updated a chat.
      *
      *     Needs the `read` scope. The same capability is `list_outbox_deliveries` over MCP and `ocmgr events outbox` at a terminal.
@@ -28076,7 +28076,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description List Outbox deliveries */
+      /** @description Inspect Outbox receipts */
       200: {
         headers: {
           /** @description Requests allowed per rate-limit window. */

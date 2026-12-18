@@ -69,6 +69,7 @@ describe('the sidebar', () => {
       '/segments',
       '/tags',
       '/reports',
+      '/outbox',
     ]);
     expect(within(nav).queryByText('Import CSV')).toBeNull();
     expect(within(nav).getByText('Review & merge')).toHaveClass('text-nav');

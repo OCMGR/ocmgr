@@ -2,7 +2,6 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   api,
   type Destinations,
-  type EventLog,
   type MemberSentToAgent,
   type OrganisationSentToAgent,
   unwrap,
@@ -11,21 +10,6 @@ import {
 // ---------------------------------------------------------------------------
 // Outbound events (ADR 0017)
 // ---------------------------------------------------------------------------
-
-/** The most recent events, so the screen can show that something is happening. */
-export function useEvents(limit = 10, summary = false) {
-  return useQuery<EventLog, Error>({
-    queryKey: ['events', limit, summary],
-    staleTime: 10_000,
-    refetchInterval: summary ? 30_000 : false,
-    queryFn: async () =>
-      unwrap(
-        await api.GET('/v1/events', {
-          params: { query: { limit, ...(summary ? { summary: true } : {}) } },
-        }),
-      ),
-  });
-}
 
 /**
  * The destinations, read from the delivery service.

@@ -178,6 +178,7 @@ describe('explore explicit policy', () => {
     { query: 'member', names: ['search_members', 'get_member'] },
     { query: 'activ', names: ['list_activity', 'get_activity_summary'] },
     { query: 'organisation sets', names: ['list_organisation_sets', 'get_organisation_set'] },
+    { query: 'outbox deliveries', names: ['list_outbox_deliveries'] },
     { query: 'routing deliveries', names: ['list_routing_deliveries', 'list_routing_rules'] },
   ])('ranks useful reads for $query', async ({ query, names }) => {
     const found = (await exploreDispatch(ctx, { id: 1, op: 'search', name: query })) as {
