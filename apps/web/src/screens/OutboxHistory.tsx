@@ -34,8 +34,13 @@ type Attempt = Json200<'list_delivery_attempts'>['attempts'][number];
 // delivery is pending or skipped. Only a confirmed failure is a bulk candidate.
 const outcome = (a: Attempt) =>
   a.code === 'held_uncertain' ? 'unconfirmed' : (a.deliveryStatus ?? a.status);
-function mayRetryEvent(a: Attempt, recoverHeld = false) {
+type Live = { disabledAt?: string | null; archivedAt?: string | null };
+// Disabled and archived destinations take no retries: a routine refuses one,
+// and sending again would contradict the owner who switched delivery off.
+const live = (d: Live | undefined): boolean => !!d && !d.disabledAt && !d.archivedAt;
+function mayRetryEvent(a: Attempt, destination: Live | undefined, recoverHeld = false) {
   if (a.destinationId.startsWith('sub_') || a.memberId || a.organisationId) return false;
+  if (!live(destination)) return false;
   if (a.id.startsWith('held_'))
     return recoverHeld && (a.code === 'held_uncertain' || a.code === 'cancelled_by_disable');
   return outcome(a) === 'failed';
@@ -64,7 +69,7 @@ export function DestinationAttempts({ id, isOwner }: { id: string; isOwner: bool
   const retryButton = (a: Attempt, sheet = false) =>
     isOwner &&
     a.destinationId === id &&
-    mayRetryEvent(a, d?.disabledAt === null) && (
+    mayRetryEvent(a, d, true) && (
       <Control
         variant={phone && sheet ? 'accent' : 'outline'}
         className={
@@ -518,8 +523,23 @@ export function FailedAttempts({
   const [confirmedRows, setConfirmedRows] = useState<AttemptRow[]>();
   // Member and organization IDs identify ordinary sink writes. Only event
   // attempts use them to flag a hand-sent routine that cannot be replayed.
-  const retryable = (row: AttemptRow) =>
-    row.kind === 'event' ? mayRetryEvent(row.value) : row.value.status === 'failed';
+  // A sink that is off or archived turns a retried write into a skip; only an
+  // erasure or a dissolve is still owed to it, so only those are offered.
+  const retryable = (row: AttemptRow) => {
+    if (row.kind === 'event')
+      return mayRetryEvent(
+        row.value,
+        destinations.find((d) => d.id === row.value.destinationId),
+      );
+    const sink = sinks.find((s) => s.id === row.value.sinkId);
+    return (
+      row.value.status === 'failed' &&
+      !!sink &&
+      ((sink.enabled && !sink.archivedAt) ||
+        row.value.action === 'redact' ||
+        row.value.action === 'dissolve')
+    );
+  };
   const eligible = visibleRows.filter(retryable);
   const retryRows = [
     ...new Map(

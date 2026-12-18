@@ -236,7 +236,10 @@ export function EventSubscriptions({
                 {failures.length > 0 && (
                   <p>
                     {failures.length} publishing {failures.length === 1 ? 'failure' : 'failures'} ·{' '}
-                    {failures.reduce((sum, failure) => sum + failure.attempts, 0)} attempts
+                    {(() => {
+                      const attempts = failures.reduce((sum, failure) => sum + failure.attempts, 0);
+                      return `${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}`;
+                    })()}
                   </p>
                 )}
               </div>

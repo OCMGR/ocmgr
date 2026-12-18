@@ -1263,6 +1263,40 @@ it('shows routine history without Outpost, safe failure advice and retries only 
   expect(screen.getByRole('link', { name: 'Open run ↗' })).toBeVisible();
 });
 
+it('offers no retry from a disabled routine’s attempt log, which the server would refuse', async () => {
+  server.use(
+    http.get('/v1/destinations/cr_off', () =>
+      HttpResponse.json({
+        ...destination,
+        id: 'cr_off',
+        type: 'claude_routine',
+        disabledAt: '2026-10-19T12:00:00Z',
+      }),
+    ),
+    http.get('/v1/events/attempts', () =>
+      HttpResponse.json({
+        attempts: [
+          {
+            id: 'rd_off',
+            destinationId: 'cr_off',
+            eventId: 'off-event',
+            topic: 'member.updated',
+            status: 'failed',
+            deliveryStatus: 'failed',
+            time: null,
+            code: 'http_500',
+            attemptNumber: 6,
+            manual: false,
+          },
+        ],
+      }),
+    ),
+  );
+  mountAt('/outbox?view=attempts&destination=cr_off');
+  expect(await screen.findByRole('button', { name: 'Inspect attempt off-event' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+});
+
 // A failed history read must not turn a previously failing destination into an unused one.
 it.each([false, true])('shows attempt-history read failures (detail=%s)', async (detail) => {
   const failure = () =>

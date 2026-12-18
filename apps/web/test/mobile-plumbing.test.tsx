@@ -303,3 +303,49 @@ it('does not offer retries or editing to a non-owner', async () => {
   expect(within(sheet).queryByRole('button', { name: /Retry|Edit address/ })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Retry all' })).toBeNull();
 });
+
+it('leaves disabled destinations and switched-off sink writes out of retries, but not erasures', async () => {
+  const off = { ...destination, id: 'webhook-off', disabledAt: at };
+  serveDeliveries([{ ...attempt, id: 'off-attempt', eventId: 'off-event', destinationId: off.id }]);
+  const failure = { status: 'failed', attempts: 6, updatedAt: at, lastError: 'HTTP 500' };
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, destinations: [destination, off] }),
+    ),
+    http.get('/v1/sinks', () =>
+      HttpResponse.json({
+        sinks: [
+          { id: 'sink-off', name: 'Contacts', enabled: false, archivedAt: null },
+          { id: 'sink-gone', name: 'Warehouse', enabled: false, archivedAt: at },
+        ],
+      }),
+    ),
+    http.get('/v1/sink-deliveries', () =>
+      HttpResponse.json({
+        deliveries: [
+          { ...failure, id: 'write', sinkId: 'sink-off', action: 'upsert', memberId: 'm-1' },
+          { ...failure, id: 'erase', sinkId: 'sink-gone', action: 'redact', memberId: 'm-2' },
+        ],
+        total: 2,
+      }),
+    ),
+  );
+  const retry = vi.fn(() => HttpResponse.json({ ok: true }));
+  const sinkRetry = vi.fn(() => HttpResponse.json({ id: 'erase', status: 'pending' }));
+  server.use(
+    http.post('/v1/events/:id/retry', retry),
+    http.post('/v1/sink-deliveries/:id/retry', sinkRetry),
+  );
+  const { user } = mountAt('/outbox?view=attempts');
+  await user.click(await screen.findByRole('button', { name: 'Retry all' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Retry 2 failed deliveries?' });
+  await user.click(within(confirmation).getByRole('button', { name: 'Retry all' }));
+  await waitFor(() => expect(sinkRetry).toHaveBeenCalledTimes(1));
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveBeenCalledWith(
+    expect.objectContaining({ params: expect.objectContaining({ id: attempt.eventId }) }),
+  );
+  expect(sinkRetry).toHaveBeenCalledWith(
+    expect.objectContaining({ params: expect.objectContaining({ id: 'erase' }) }),
+  );
+});
