@@ -102,6 +102,19 @@ try {
   await app.click();
   await page.getByLabel('Receipt').getByText(purpose).waitFor();
   await checkWidth();
+  const logos = page.locator('.ob-app img, .ob-receipt h2 img');
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme });
+    const filters = await logos.evaluateAll((images) =>
+      images.map((img) => getComputedStyle(img).filter),
+    );
+    const expected = colorScheme === 'dark' ? 'invert(1)' : 'none';
+    assert.deepEqual(
+      filters,
+      [expected, expected],
+      `ChatGPT row and receipt logos in ${colorScheme} mode`,
+    );
+  }
   await page.getByLabel('Close receipt').click();
   await page.setViewportSize({ width: 1024, height: 800 });
   await checkWidth();
