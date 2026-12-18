@@ -9,7 +9,8 @@ import {
   ORGANISATION_SENT_EVENT,
 } from './mcp-catalogue.js';
 import { mcpLiveEventId, mcpTenantId } from './mcp-tenant.js';
-import { type EventsClient, publishCurrent } from './outpost.js';
+import { publishTracked } from './outbox-publish.js';
+import type { EventsClient } from './outpost.js';
 
 export const isMcpSubscription = (id: string) => id.startsWith('sub_');
 
@@ -94,6 +95,7 @@ export async function publishMcpSent(
   client: EventsClient,
   input: {
     agentPseudonymous?: boolean;
+    run: import('./publish.js').TenantRunner;
     authorize: () => Promise<void>;
     workspaceId: string;
     subscription: { id: string; principal: string; replayCursor: string | null };
@@ -138,7 +140,7 @@ export async function publishMcpSent(
     ...(input.hasNote ? { has_note: true } : {}),
   });
   const id = mcpLiveEventId(input.workspaceId, input.eventId, tenant, input.subscription.id);
-  const published = await publishCurrent(client, tenant, async () => {
+  const published = await publishTracked(input.run, client, tenant, async () => {
     await input.authorize();
     return {
       id,

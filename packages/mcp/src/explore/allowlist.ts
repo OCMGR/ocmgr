@@ -127,6 +127,7 @@ export const EXPLORE_EXCLUSIONS: Readonly<Record<string, string>> = Object.freez
   list_destinations: 'Calls the external delivery service.',
   list_destination_types: 'Calls the external delivery service.',
   get_destination: 'Calls the external delivery service.',
+  list_outbox_deliveries: 'Operational history scoped to the current subscription principal.',
   list_delivery_attempts: 'Calls the external delivery service.',
   get_delivery_attempt: 'Calls the external delivery service.',
   evaluate_judgment: 'Admin-only; calls a provider and can spend money.',

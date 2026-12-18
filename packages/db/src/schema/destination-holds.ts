@@ -101,6 +101,7 @@ export const destinationHeldDeliveries = pgTable(
       t.eventId,
       t.topic,
     ),
+    index('destination_held_deliveries_outbox_idx').on(t.workspaceId, t.createdAt, t.id),
     index('destination_held_deliveries_pending_idx').on(
       t.workspaceId,
       t.holdId,

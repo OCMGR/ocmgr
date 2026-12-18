@@ -21,7 +21,7 @@ import { message } from './shared.js';
 
 type Routine = Destinations['destinations'][number];
 
-/** Rules describe the reaction; Destinations keeps its delivery history. */
+/** Rules describe the reaction. Outbox shows delivery history. */
 export function AgentRules({ owner, navigation }: { owner: boolean; navigation: ReactNode }) {
   const destinations = useDestinations();
   const search = useSearch({ from: '/settings' });
@@ -239,8 +239,8 @@ function RoutineRule({
         {d.failureReason && <p className="text-fine text-danger">{d.failureReason}</p>}
         <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-4">
           <Link
-            to="/settings"
-            search={{ section: 'destinations', destination: d.id }}
+            to="/outbox"
+            search={{ destination: d.id }}
             className="text-base text-accent-text hover:underline"
           >
             Delivery history →

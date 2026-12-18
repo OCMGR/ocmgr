@@ -301,6 +301,19 @@ describe.skipIf(databaseUrl() === null)('native destination REST', () => {
     expect(test.status).toBe(200);
     const { eventId } = (await test.json()) as { eventId: string };
     expect(fake.calls).toHaveLength(before);
+    const outbox = await h.request(
+      `/v1/events/outbox?channel=routine&status=waiting&destinationId=${result.destination.id}&limit=1`,
+      { token: h.readToken },
+    );
+    expect(outbox.status).toBe(200);
+    expect(await outbox.json()).toMatchObject({
+      deliveries: [
+        { destinationId: result.destination.id, eventId, status: 'waiting', channel: 'routine' },
+      ],
+    });
+    expect(
+      (await h.request('/v1/events/outbox?cursor=not-a-cursor', { token: h.readToken })).status,
+    ).toBe(400);
     const history = await h.request(`/v1/events/attempts?destinationId=${result.destination.id}`, {
       token: h.readToken,
     });

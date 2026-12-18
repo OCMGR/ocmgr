@@ -148,9 +148,29 @@ function serveDeliveries(extra: object[] = []) {
     http.get('/v1/sinks', () => HttpResponse.json({ sinks: [] })),
   );
 }
+it('opens only the selected destination’s attempts from phone settings', async () => {
+  serveDeliveries();
+  const { user } = mountAt('/settings?section=destinations&destination=webhook-phone');
+  const history = await screen.findByRole('link', { name: /View in Outbox/ });
+  expect(screen.queryByRole('table', { name: 'Delivery attempts' })).toBeNull();
+  await user.click(history);
+  await user.click(await screen.findByRole('link', { name: /Attempt log/ }));
+  await user.click(await screen.findByRole('button', { name: 'Inspect attempt event-phone' }));
+  const sheet = await screen.findByRole('dialog');
+  expect(within(sheet).getByRole('button', { name: 'Retry now' })).toBeVisible();
+  expect(within(sheet).getByRole('link', { name: 'Destination settings →' })).toHaveAttribute(
+    'href',
+    '/settings?section=destinations&destination=webhook-phone',
+  );
+  await user.click(within(sheet).getByRole('button', { name: 'Retry now' }));
+  const confirm = await screen.findByRole('dialog', { name: /Send member.updated to/ });
+  await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+  expect(within(sheet).getByRole('button', { name: 'Retry now' })).toBeVisible();
+});
+
 it('opens the phone failure sheet with the recorded response, retry and edit actions', async () => {
   serveDeliveries();
-  const { user } = mountAt('/settings?section=destinations');
+  const { user } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
   const sheet = await screen.findByRole('dialog', { name: 'Delivery attempt' });
   expect(within(sheet).getByRole('heading', { name: 'member.updated' })).toBeInTheDocument();
@@ -165,7 +185,7 @@ it('deduplicates retry-all events and keeps retries behind the existing confirma
   serveDeliveries([{ ...attempt, id: 'attempt-older' }]);
   const retry = vi.fn(() => HttpResponse.json({ ok: true }));
   server.use(http.post('/v1/events/:id/retry', retry));
-  const { user, queryClient } = mountAt('/settings?section=destinations');
+  const { user, queryClient } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Retry all' }));
   expect(retry).not.toHaveBeenCalled();
   const confirmation = screen.getByRole('dialog', { name: 'Retry 1 failed delivery?' });
@@ -206,7 +226,7 @@ it('leaves skipped and pending held events out of retry-all', async () => {
   ]);
   const retry = vi.fn(() => HttpResponse.json({ ok: true }));
   server.use(http.post('/v1/events/:id/retry', retry));
-  const { user } = mountAt('/settings?section=destinations');
+  const { user } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Retry all' }));
   const confirmation = screen.getByRole('dialog', { name: 'Retry 1 failed delivery?' });
   await user.click(within(confirmation).getByRole('button', { name: 'Retry all' }));
@@ -216,12 +236,116 @@ it('leaves skipped and pending held events out of retry-all', async () => {
   );
 });
 
+it('restricts a combined retry to the 100 rows actually shown', async () => {
+  serveDeliveries(
+    Array.from({ length: 99 }, (_, i) => ({ ...attempt, id: `a-${i}`, eventId: `event-${i}` })),
+  );
+  server.use(
+    http.get('/v1/sinks', () => HttpResponse.json({ sinks: [{ id: 'sink-1', name: 'Contacts' }] })),
+    http.get('/v1/sink-deliveries', () =>
+      HttpResponse.json({
+        deliveries: [
+          {
+            id: 'old',
+            sinkId: 'sink-1',
+            action: 'upsert',
+            memberId: 'member-1',
+            status: 'failed',
+            updatedAt: '2020-01-01T00:00:00Z',
+          },
+        ],
+        total: 1,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox?view=attempts');
+  await user.click(await screen.findByRole('button', { name: 'Retry shown' }));
+  expect(await screen.findByRole('dialog', { name: 'Retry 100 failed deliveries?' })).toBeVisible();
+});
+
+it('reports pending and skipped attempts accurately and leaves them out of individual retries', async () => {
+  serveDeliveries([
+    {
+      ...attempt,
+      id: 'held_published',
+      eventId: 'published',
+      topic: 'member.created',
+      deliveryStatus: 'pending',
+      code: 'held_published',
+    },
+    {
+      ...attempt,
+      id: 'rd_skipped',
+      eventId: 'skipped',
+      topic: 'member.tagged',
+      deliveryStatus: 'skipped',
+    },
+  ]);
+  const { user } = mountAt('/outbox?view=attempts');
+  await screen.findByRole('button', { name: 'Inspect member.updated attempt' });
+  expect(screen.queryByRole('button', { name: 'Inspect member.created attempt' })).toBeNull();
+  expect(screen.getByText('1 failed in 7 days')).toBeVisible();
+  await user.click(screen.getByText('All'));
+  await screen.findByRole('button', { name: 'Inspect member.created attempt' });
+  expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: 'Inspect member.created attempt' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('Pending')).toBeVisible();
+  expect(within(dialog).queryByText('This attempt failed')).toBeNull();
+});
+
 it('does not offer retries or editing to a non-owner', async () => {
   setAuth({ role: 'member' });
   serveDeliveries();
-  const { user } = mountAt('/settings?section=destinations');
+  const { user } = mountAt('/outbox?view=attempts');
   await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
   const sheet = await screen.findByRole('dialog', { name: 'Delivery attempt' });
   expect(within(sheet).queryByRole('button', { name: /Retry|Edit address/ })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Retry all' })).toBeNull();
+});
+
+it('leaves disabled destinations and switched-off sink writes out of retries, but not erasures', async () => {
+  const off = { ...destination, id: 'webhook-off', disabledAt: at };
+  serveDeliveries([{ ...attempt, id: 'off-attempt', eventId: 'off-event', destinationId: off.id }]);
+  const failure = { status: 'failed', attempts: 6, updatedAt: at, lastError: 'HTTP 500' };
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, destinations: [destination, off] }),
+    ),
+    http.get('/v1/sinks', () =>
+      HttpResponse.json({
+        sinks: [
+          { id: 'sink-off', name: 'Contacts', enabled: false, archivedAt: null },
+          { id: 'sink-gone', name: 'Warehouse', enabled: false, archivedAt: at },
+        ],
+      }),
+    ),
+    http.get('/v1/sink-deliveries', () =>
+      HttpResponse.json({
+        deliveries: [
+          { ...failure, id: 'write', sinkId: 'sink-off', action: 'upsert', memberId: 'm-1' },
+          { ...failure, id: 'erase', sinkId: 'sink-gone', action: 'redact', memberId: 'm-2' },
+        ],
+        total: 2,
+      }),
+    ),
+  );
+  const retry = vi.fn(() => HttpResponse.json({ ok: true }));
+  const sinkRetry = vi.fn(() => HttpResponse.json({ id: 'erase', status: 'pending' }));
+  server.use(
+    http.post('/v1/events/:id/retry', retry),
+    http.post('/v1/sink-deliveries/:id/retry', sinkRetry),
+  );
+  const { user } = mountAt('/outbox?view=attempts');
+  await user.click(await screen.findByRole('button', { name: 'Retry all' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Retry 2 failed deliveries?' });
+  await user.click(within(confirmation).getByRole('button', { name: 'Retry all' }));
+  await waitFor(() => expect(sinkRetry).toHaveBeenCalledTimes(1));
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveBeenCalledWith(
+    expect.objectContaining({ params: expect.objectContaining({ id: attempt.eventId }) }),
+  );
+  expect(sinkRetry).toHaveBeenCalledWith(
+    expect.objectContaining({ params: expect.objectContaining({ id: 'erase' }) }),
+  );
 });

@@ -100,6 +100,7 @@ import {
   EVENTS_SWEEP_SEND_OPTIONS,
   enqueuePublicationsBackfill,
   ledgerRetentionJob,
+  outboxJob,
   ROUTINE_SWEEP_CRON,
   routineJobs,
 } from '@ocmgr/events';
@@ -120,7 +121,7 @@ import { eq, sql } from 'drizzle-orm';
 import { BILLING_RECONCILE_CRON, type BillingHandles, billingReconcileJob } from './billing.js';
 import { BACKUP_CRON, BACKUP_DECISIONS_CRON, backupJobs } from './commands/backup-jobs.js';
 import { ExportTtlHours, resolveEgressConfig } from './doctor/env.js';
-import { eventsJobsFromEnv } from './events.js';
+import { eventsClientFromEnv, eventsJobsFromEnv } from './events.js';
 import { Output } from './output.js';
 import { withResources } from './resources.js';
 import { USAGE_ROLLUP_CRON, USAGE_SYNC_CRON, usageRollupJob, usageSyncJob } from './usage.js';
@@ -512,6 +513,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
       credentialsFor: (connector, stored) => credentialsFor(connector, credentialEnv, stored),
     },
   });
+  const outbox = outboxJob(() => eventsClientFromEnv(env));
   const usageRollup = usageRollupJob({ ...options, env });
   const usageSync = options.billing?.usageClient
     ? usageSyncJob({
@@ -559,6 +561,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     events.publishDrain,
     events.held,
     events.sweep,
+    outbox,
     ledgerRetentionJob,
     events.publicationsBackfill,
     events.mcpPublish,
@@ -640,6 +643,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
        * backlog moves, and the handler's first line returns on an instance with
        * no `OUTPOST_URL` after checking publication-copy progress.
        */
+      { job: outbox as unknown as JobDefinition<never>, cron: '* * * * *' },
       { job: ledgerRetentionJob as unknown as JobDefinition<never>, cron: EVENTS_RETENTION_CRON },
       { job: routines.sweep as unknown as JobDefinition<never>, cron: ROUTINE_SWEEP_CRON },
       {

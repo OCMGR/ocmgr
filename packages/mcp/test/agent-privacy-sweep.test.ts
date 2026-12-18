@@ -160,6 +160,7 @@ function sweep(ids: Ids): Record<string, Entry> {
     list_conversion_attributions: {},
     list_crm_assertions: {},
     list_custom_fields: {},
+    list_outbox_deliveries: {},
     list_delivery_attempts: {},
     list_destination_types: {},
     list_destinations: {},

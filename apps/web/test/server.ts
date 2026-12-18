@@ -2308,6 +2308,14 @@ export const handlers = [
    * The shell reads both routes on its own. Empty handlers keep unmatched
    * request warnings reserved for requests a test actually needs to inspect.
    */
+  http.get('/v1/events/outbox', ({ request }) => {
+    recorded.push({
+      method: 'GET',
+      path: '/v1/events/outbox',
+      search: new URL(request.url).searchParams,
+    });
+    return HttpResponse.json({ deliveries: [] });
+  }),
   http.get('/v1/destinations', async ({ request }) => {
     await record(request);
     return HttpResponse.json({ configured: false, destinations: [] });

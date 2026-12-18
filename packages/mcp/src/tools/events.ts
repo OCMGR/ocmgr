@@ -24,7 +24,10 @@ import {
   isHostedDelivery,
   isRoutine,
   isRoutineAttempt,
+  listOutbox,
   listRoutineDestinations,
+  OutboxPage,
+  OutboxQuery,
   queueDestinationsAllowed,
   ROUTINE_TYPE,
   RoutineSelection,
@@ -541,6 +544,29 @@ async function attemptSubscription(ctx: ToolContext, id: string) {
   }
   throw new ToolAccessError('NOT_FOUND', 'Subscription not found.');
 }
+
+export const list_outbox_deliveries = defineTool({
+  name: 'list_outbox_deliveries',
+  privacy: TOOL_PRIVACY.list_outbox_deliveries,
+  title: 'Inspect Outbox receipts',
+  description:
+    'Read outbound delivery receipts, newest first. Filter by destination, event, topic, channel, status, time or delivery ID. Defaults to the seven days before until (or now); a window spans at most 31 days. Remote history can lag. Received confirms transport receipt only, never that an agent ran or updated a chat.',
+  input: OutboxQuery,
+  output: OutboxPage,
+  annotations: READ('Inspect Outbox receipts'),
+  write: false,
+  cli: 'ocmgr events outbox',
+  route: 'GET /v1/events/outbox',
+  handler: async (ctx, input) => {
+    const agents = (await visibleMcpSubscriptions(ctx)).map((row) => ({
+      tenant: mcpTenantId(ctx.workspaceId, row.principal),
+      destination: row.id,
+    }));
+    return ctx.run((tx) =>
+      listOutbox(tx, input, { workspace: ctx.workspaceId, agents, names: ctx.surface === 'web' }),
+    );
+  },
+});
 
 export const list_delivery_attempts = defineTool({
   name: 'list_delivery_attempts',

@@ -836,6 +836,7 @@ async function sendToSubscription(
   let internal: unknown;
   try {
     await publishMcpSent(client, {
+      run: options.run,
       authorize: () =>
         options.run(async (tx) => {
           await lockWorkspace(tx, 'exclusive', 'agent.send.receipt');

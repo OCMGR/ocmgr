@@ -173,6 +173,7 @@ export interface EventsClient {
     workspaceId: string,
     options: Omit<AttemptQuery, 'since'> & {
       since?: Date | string | undefined;
+      until?: Date;
       pageLimit?: number;
       eventIds?: string[];
     },
@@ -813,6 +814,7 @@ function createOutpostClientImpl(
     workspaceId: string,
     options: Omit<AttemptQuery, 'since'> & {
       since?: Date | string | undefined;
+      until?: Date;
       pageLimit?: number;
       eventIds?: string[];
     },
@@ -843,7 +845,14 @@ function createOutpostClientImpl(
           // Callers read attempts[0] as the latest, so ask for that order explicitly.
           orderBy: 'time',
           dir: 'desc',
-          ...(options.since ? { time: { gte: new Date(options.since) } } : {}),
+          ...(options.since
+            ? {
+                time: {
+                  gte: new Date(options.since),
+                  ...(options.until ? { lte: options.until } : {}),
+                },
+              }
+            : {}),
           next: options.cursor,
           limit: limit.data,
         },

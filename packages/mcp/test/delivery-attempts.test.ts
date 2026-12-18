@@ -15,7 +15,11 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { directContext } from '../src/context.js';
-import { get_delivery_attempt, list_delivery_attempts } from '../src/tools/events.js';
+import {
+  get_delivery_attempt,
+  list_delivery_attempts,
+  list_outbox_deliveries,
+} from '../src/tools/events.js';
 
 const day = new Date();
 day.setUTCHours(12, 0, 0, 0);
@@ -191,6 +195,26 @@ describe.skipIf(databaseUrl() === null)('combined delivery history', () => {
       attempt: vi.fn(async (_tenant: string, id: string) => rows.find((r) => r.id === id)),
     } as unknown as EventsClient;
     const ctx = { ...context(remote, false, ws), actor: { ...actor, clientId: 'oauth:chat' } };
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.outboxDeliveries).values(
+        ['sub_calendar', 'sub_chat'].map((destinationId) => ({
+          tenant: mcpTenantId(ws, `user:${actor.id}`),
+          destinationId,
+          eventKey: 'event',
+          transportId: 'event',
+          firstAt: new Date(),
+          lastAt: new Date(),
+          state: 'received',
+        })),
+      ),
+    );
+    const visible = await list_outbox_deliveries.handler(ctx, { limit: 1 });
+    expect(visible.deliveries.map((d) => d.destinationId)).toEqual(['sub_chat']);
+    expect(visible.nextCursor).toBeUndefined();
+    expect(
+      (await list_outbox_deliveries.handler(ctx, { destinationId: 'sub_calendar' })).deliveries,
+    ).toEqual([]);
+    expect(remote.attempts).not.toHaveBeenCalled();
     const first = await list_delivery_attempts.handler(ctx, {});
     expect(first.attempts).toEqual([]);
     expect(first.nextCursor).toBeDefined();

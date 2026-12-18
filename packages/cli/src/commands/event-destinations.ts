@@ -14,6 +14,7 @@ import {
   EnableDestinationInput,
   type EventsClient,
   isRoutine,
+  OutboxQuery,
   OutpostNotConfiguredError,
   outpostConfig,
   queueDestinationsAllowed,
@@ -317,6 +318,69 @@ export function registerEventDestinations(events: Command): void {
       }),
     );
   }
+  events
+    .command('outbox')
+    .description('Read outbound delivery receipts, newest first')
+    .option('--id <id>')
+    .option('--destination <id>')
+    .option('--event <id>')
+    .option('--topic <topic>')
+    .option('--channel <kind>', 'agent, destination, routine, sink or hold')
+    .option(
+      '--status <result>',
+      'attention, waiting, held, failed, rejected, uncertain, skipped, saved or received',
+    )
+    .option('--since <iso>')
+    .option('--until <iso>')
+    .option('--limit <count>')
+    .option('--cursor <cursor>')
+    .action(
+      withOutput(
+        async (
+          out,
+          opts: GlobalOptions & {
+            id?: string;
+            destination?: string;
+            event?: string;
+            channel?: string;
+            status?: string;
+            since?: string;
+            until?: string;
+            cursor?: string;
+            topic?: string;
+            limit?: string;
+          },
+        ) => {
+          const h = openHandles();
+          try {
+            out.result(
+              await TOOL_DEFINITIONS.list_outbox_deliveries.handler(
+                directContext({
+                  db: h.db,
+                  workspaceId: requireWorkspace(opts.workspace),
+                  adminEnabled: true,
+                  actor: terminalActor(),
+                }),
+                OutboxQuery.parse({
+                  id: opts.id,
+                  destinationId: opts.destination,
+                  eventId: opts.event,
+                  channel: opts.channel,
+                  status: opts.status,
+                  since: opts.since,
+                  until: opts.until,
+                  cursor: opts.cursor,
+                  topic: opts.topic,
+                  limit: opts.limit === undefined ? undefined : Number(opts.limit),
+                }),
+              ),
+            );
+          } finally {
+            await h.close();
+          }
+        },
+      ),
+    );
   events
     .command('attempts')
     .description('Delivery attempts, by destination, event or status')

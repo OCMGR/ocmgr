@@ -42,6 +42,7 @@ const ALLOWED: Record<string, string> = {
     'a routing rule that needs attention — its skipped count and the dot beside the reason, as Sources marks a source — and a condition a segment rule cannot hold',
   'screens/Organisations.tsx': 'negative change in active community members over 90 days',
   'screens/Organisation.tsx': 'failed or skipped downstream CRM deliveries (screen 13)',
+  'screens/outbox.css': 'the attention indicator for failed, rejected or unconfirmed deliveries',
   'screens/Destinations.tsx': 'delivery service unreachable (approved screen 11 status strip)',
   'screens/Sinks.tsx':
     'a destination whose deliveries are failing: the Failing dot, the last-delivery words and the vendor’s refusal, for Destinations.tsx too',

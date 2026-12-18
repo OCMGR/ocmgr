@@ -1,0 +1,905 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useSearch } from '@tanstack/react-router';
+import { type ReactNode, useState } from 'react';
+import { api, type Json200, unwrap } from '../api/client.js';
+import { retryDelivery, useEventTopics } from '../api/destinations.js';
+import { subscriptionConnector, useEventSubscriptions } from '../api/event-subscriptions.js';
+import { useDeliveryEvents } from '../api/queries/delivery-screen.js';
+import { useDestinations, useSinks } from '../api/queries.js';
+import type { operations } from '../api/schema.js';
+import { activeWorkspace, useConnectors, useSession } from '../api/session.js';
+import claudeLogo from '../assets/agents/claude.svg';
+import openaiLogo from '../assets/agents/openai.svg';
+import { useCopyText } from '../lib/clipboard.js';
+import { Confirm } from '../ui/Confirm.js';
+import { Overlay } from '../ui/Overlay.js';
+import {
+  Control,
+  CrossIcon,
+  cx,
+  DestinationsIcon,
+  FilterIcon,
+  SearchIcon,
+} from '../ui/primitives.js';
+import { PageHeader, usePhone } from '../ui/Shell.js';
+import { SourceIcon } from '../ui/SourceIcon.js';
+import {
+  attemptOutcome,
+  DestinationAttempts,
+  destinationEnabled,
+  EVENT_STATUS,
+  eventSummary,
+  FailedAttempts,
+  SkippedDeliveries,
+  sinkAcceptsRetry,
+} from './OutboxHistory.js';
+import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
+import './outbox.css';
+
+type Delivery = Json200<'list_outbox_deliveries'>['deliveries'][number];
+type Query = NonNullable<operations['list_outbox_deliveries']['parameters']['query']>;
+type Target = { name: string; purpose?: string | null | undefined; icon: ReactNode };
+const labels: Record<Delivery['status'], string> = {
+  received: 'Received',
+  saved: 'Saved',
+  held: 'On hold',
+  waiting: 'Waiting',
+  skipped: 'Skipped',
+  failed: 'Needs attention',
+  rejected: 'Rejected',
+  uncertain: 'Unconfirmed',
+};
+const topics: Record<string, string> = {
+  'member.created': 'New member',
+  'member.updated': 'Member updated',
+  'activity.created': 'Activity recorded',
+  'organisation.created': 'New organization',
+  'organisation.updated': 'Organization updated',
+  'segment.member_entered': 'Joined a segment',
+  'segment.member_left': 'Left a segment',
+  'sink.member.upsert': 'Contact updated',
+  'sink.organisation.upsert': 'Organization updated',
+  'sink.activity.upsert': 'Activity recorded',
+};
+function eventName(topic: string | null) {
+  if (!topic) return 'Direct send';
+  const words = topic
+    .replace(/^sink\./, '')
+    .replaceAll(/[._]/g, ' ')
+    .replace('organisation', 'organization');
+  return topics[topic] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
+function time(iso: string, seconds = true) {
+  return new Date(iso).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(seconds ? { second: '2-digit' } : {}),
+  });
+}
+const date = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const stamp = (iso: string) => `${date(iso)} ${time(iso)}`;
+
+function Result({ status }: { status: Delivery['status'] }) {
+  return (
+    <span className="ob-result" data-result={status}>
+      {labels[status]}
+    </span>
+  );
+}
+
+function usePages() {
+  const [pages, setPages] = useState<string[]>([]);
+  return {
+    cursor: pages.at(-1),
+    reset: () => setPages([]),
+    controls: (next?: string) => (
+      <footer className="ob-footer">
+        <span>{Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ')}</span>
+        {pages.length > 0 && (
+          <button type="button" onClick={() => setPages(pages.slice(0, -1))}>
+            ‹ Newer
+          </button>
+        )}
+        {next && (
+          <button type="button" onClick={() => setPages([...pages, next])}>
+            Older deliveries ›
+          </button>
+        )}
+      </footer>
+    ),
+  };
+}
+export function Outbox() {
+  const search = useSearch({ from: '/outbox' });
+  const phone = usePhone();
+  const owner = activeWorkspace(useSession().data)?.role === 'owner';
+  const [filters, setFilters] = useState(false);
+  const history = search.view === 'events';
+  const skipped = search.view === 'skipped';
+  const attempts = search.view === 'attempts' || skipped;
+  const back =
+    attempts && search.destination ? (
+      <Link to="/outbox" search={{ destination: search.destination }}>
+        ← Deliveries
+      </Link>
+    ) : (
+      <Link to="/outbox">All deliveries</Link>
+    );
+  const actions = (
+    <>
+      {history || attempts ? (
+        back
+      ) : (
+        <Link to="/outbox" search={{ view: 'events' }}>
+          Event history
+        </Link>
+      )}
+      <Link
+        to="/settings"
+        search={{ section: 'destinations' }}
+        className="pressable rounded-control border border-rule px-2.5 py-1.5"
+      >
+        Manage destinations
+      </Link>
+    </>
+  );
+  return (
+    <>
+      <PageHeader
+        inlinePhoneActions
+        phoneSummary={null}
+        title={
+          history
+            ? 'Event history'
+            : skipped
+              ? 'Skipped deliveries'
+              : attempts
+                ? 'Delivery attempts'
+                : 'Outbox'
+        }
+        summary={
+          history
+            ? 'Events recorded by Datum, including events with no destination'
+            : 'What Datum sends to your connected apps'
+        }
+        actions={<div className="flex items-center gap-4 text-cell">{actions}</div>}
+        phoneActions={
+          history || attempts ? (
+            back
+          ) : (
+            <button
+              type="button"
+              className="flex h-9 items-center gap-1.5 px-2 text-cell"
+              aria-label="Filter deliveries"
+              aria-expanded={filters}
+              onClick={() => setFilters(!filters)}
+            >
+              <FilterIcon /> Filter
+            </button>
+          )
+        }
+      />
+      {history ? (
+        <History />
+      ) : attempts ? (
+        <div className="overflow-auto p-4 md:p-6" key={JSON.stringify(search)}>
+          {search.destination ? (
+            skipped ? (
+              <SkippedDeliveries sinkId={search.destination} />
+            ) : (
+              <DestinationAttempts id={search.destination} isOwner={owner} />
+            )
+          ) : (
+            <WorkspaceAttempts owner={owner} />
+          )}
+        </div>
+      ) : (
+        <Deliveries
+          key={JSON.stringify(search)}
+          phone={phone}
+          owner={owner}
+          filters={filters}
+          actions={actions}
+        />
+      )}
+    </>
+  );
+}
+function WorkspaceAttempts({ owner }: { owner: boolean }) {
+  const [since] = useState(() => new Date(Date.now() - 7 * 86400000).toISOString());
+  const destinations = useDestinations();
+  const sinks = useSinks(true);
+  return (
+    <FailedAttempts
+      since={since}
+      isOwner={owner}
+      destinations={destinations.data?.destinations ?? []}
+      sinks={sinks.data?.sinks ?? []}
+      configured={!!destinations.data?.configured}
+    />
+  );
+}
+function Deliveries({
+  phone,
+  owner,
+  filters,
+  actions,
+}: {
+  phone: boolean;
+  owner: boolean;
+  filters: boolean;
+  actions: ReactNode;
+}) {
+  const search = useSearch({ from: '/outbox' });
+  const pages = usePages();
+  const [comfortable, setComfortable] = useState(false);
+  const [more, setMore] = useState(false);
+  const [selected, setSelected] = useState<string>();
+  const [days, setDays] = useState(search.event ? 14 : 7);
+  const [now, setNow] = useState(Date.now);
+  const since = new Date(now - days * 86400000).toISOString();
+  const [query, setQuery] = useState<Query>(() => ({
+    ...(search.destination ? { destinationId: search.destination } : {}),
+    ...(search.event ? { eventId: search.event } : {}),
+    ...(search.view === 'attention' ? { status: 'attention' } : {}),
+  }));
+  const [find, setFind] = useState(search.event ?? '');
+  function filter(change: { [K in keyof Query]?: Query[K] | undefined }) {
+    setQuery(
+      Object.fromEntries(
+        Object.entries({ ...query, ...change }).filter(([, v]) => v !== undefined),
+      ),
+    );
+    pages.reset();
+    setSelected(undefined);
+  }
+  const destinations = useDestinations();
+  const subscriptions = useEventSubscriptions();
+  const connectors = useConnectors();
+  const sinks = useSinks(true);
+  const catalogue = useEventTopics();
+  const targets = new Map<string, Target>();
+  const logo = (src: string) => <img alt="" src={src} width={15} height={15} />;
+  for (const s of sinks.data?.sinks ?? [])
+    targets.set(s.id, {
+      name: vendorOf(s.mapping),
+      purpose: s.name,
+      icon: <SourceIcon decorative kind={sinkSourceKind(s.mapping)} size={15} />,
+    });
+  for (const d of destinations.data?.destinations ?? [])
+    targets.set(
+      d.id,
+      d.type === 'claude_routine'
+        ? { name: 'Claude', purpose: d.target, icon: logo(claudeLogo) }
+        : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
+    );
+  for (const s of subscriptions.data?.subscriptions ?? []) {
+    const name =
+      subscriptionConnector(s, connectors.data?.connectors ?? [])?.name ??
+      (/chatgpt|openai/i.test(s.clientId ?? '')
+        ? 'ChatGPT'
+        : /claude/i.test(s.clientId ?? '')
+          ? 'Claude'
+          : (s.clientId ?? 'Agent'));
+    targets.set(s.id, {
+      name,
+      purpose: s.purpose || s.triggerLabel,
+      icon: /chatgpt|openai/i.test(name) ? (
+        logo(openaiLogo)
+      ) : /claude/i.test(name) ? (
+        logo(claudeLogo)
+      ) : (
+        <DestinationsIcon />
+      ),
+    });
+  }
+  const target = (row: Delivery): Target =>
+    targets.get(row.destinationId) ?? { name: row.destinationId, icon: <DestinationsIcon /> };
+  const params = { ...query, since, limit: 50, ...(pages.cursor ? { cursor: pages.cursor } : {}) };
+  const list = useQuery({
+    queryKey: ['outbox', params],
+    refetchInterval: pages.cursor || selected ? false : 60000,
+    retry: false,
+    queryFn: async () => unwrap(await api.GET('/v1/events/outbox', { params: { query: params } })),
+  });
+  const rows = list.data?.deliveries ?? [];
+  const active = rows.find((d) => d.id === selected);
+  const attention = query.status === 'attention';
+  const through = list.data?.remoteThrough;
+  const lagging =
+    (destinations.data?.configured ||
+      !!subscriptions.data?.subscriptions.length ||
+      destinations.isError ||
+      subscriptions.isError) &&
+    (!through || Date.now() - Date.parse(through) > 180000);
+  const allTopics = new Set([
+    ...Object.keys(topics),
+    ...(catalogue.data?.topics.map((t) => t.topic) ?? []),
+    ...rows.flatMap((d) => (d.topic ? [d.topic] : [])),
+    ...(query.topic ? [query.topic] : []),
+  ]);
+  const sink = sinks.data?.sinks.find((s) => s.id === query.destinationId);
+  const destination = destinations.data?.destinations.find((d) => d.id === query.destinationId);
+  const detail = active && (
+    <Receipt
+      key={active.id}
+      row={active}
+      target={target(active)}
+      canRetry={
+        owner &&
+        active.status === 'failed' &&
+        (active.channel === 'sink'
+          ? sinkAcceptsRetry(
+              sinks.data?.sinks.find((s) => s.id === active.destinationId),
+              active.topic?.split('.').at(-1),
+            )
+          : (active.channel === 'destination' || active.channel === 'routine') &&
+            destinationEnabled(
+              destinations.data?.destinations.find((d) => d.id === active.destinationId),
+            ) &&
+            !(active.channel === 'routine' && /^(member|organisation)_/.test(active.eventId)))
+      }
+      close={() => setSelected(undefined)}
+    />
+  );
+  const controls = (
+    <>
+      <form
+        className="ob-find"
+        onSubmit={(e) => {
+          e.preventDefault();
+          filter({ eventId: find.trim() || undefined });
+        }}
+      >
+        <SearchIcon />
+        <input
+          type="search"
+          aria-label="Find by event ID"
+          placeholder="Find by event ID"
+          value={find}
+          onChange={(e) => {
+            setFind(e.target.value);
+            if (!e.target.value) filter({ eventId: undefined });
+          }}
+        />
+      </form>
+      <select
+        aria-label="Destination"
+        value={query.destinationId ?? ''}
+        onChange={(e) => filter({ destinationId: e.target.value || undefined })}
+      >
+        <option value="">Destination</option>
+        {query.destinationId && !targets.has(query.destinationId) && (
+          <option>{query.destinationId}</option>
+        )}
+        {[...targets].map(([key, t]) => (
+          <option key={key} value={key}>
+            {t.name}
+            {t.purpose ? ` · ${t.purpose}` : ''}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Event"
+        value={query.topic ?? ''}
+        onChange={(e) => filter({ topic: e.target.value || undefined })}
+      >
+        <option value="">Event</option>
+        {[...allTopics].map((t) => (
+          <option value={t} key={t}>
+            {eventName(t)}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+  return (
+    <div className="ob">
+      <div className="ob-tools" data-expanded={more}>
+        <div className="ob-tabs">
+          <button
+            type="button"
+            aria-pressed={!attention}
+            onClick={() => filter({ status: undefined })}
+          >
+            All deliveries
+          </button>
+          <button
+            type="button"
+            aria-pressed={attention}
+            onClick={() => filter({ status: 'attention' })}
+          >
+            Needs attention
+          </button>
+        </div>
+        <select
+          aria-label="Time range"
+          value={days}
+          onChange={(e) => {
+            setDays(Number(e.target.value));
+            filter({});
+          }}
+        >
+          {[1, 7, 14].map((d) => (
+            <option key={d} value={d}>
+              {d === 1 ? '24 hours' : `${d} days`}
+            </option>
+          ))}
+        </select>
+        {!phone && (
+          <>
+            {controls}
+            <button
+              type="button"
+              className="ob-btn"
+              aria-expanded={more}
+              onClick={() => setMore(!more)}
+            >
+              <FilterIcon />
+              Filter
+              {query.channel ||
+              query.destinationId ||
+              query.eventId ||
+              query.topic ||
+              (query.status && !attention)
+                ? ' •'
+                : ''}
+            </button>
+            <select
+              aria-label="Row spacing"
+              value={comfortable ? 'Comfortable' : 'Compact'}
+              onChange={(e) => setComfortable(e.target.value === 'Comfortable')}
+            >
+              <option>Compact</option>
+              <option>Comfortable</option>
+            </select>
+          </>
+        )}
+        <button
+          type="button"
+          className="ob-refresh"
+          aria-label="Refresh deliveries"
+          onClick={() => {
+            setNow(Date.now());
+            filter({});
+          }}
+        >
+          ↻
+        </button>
+      </div>
+      {(phone ? filters : more) && (
+        <div className="ob-tools ob-more">
+          {phone && controls}
+          <select
+            aria-label="Channel"
+            value={query.channel ?? ''}
+            onChange={(e) => filter({ channel: (e.target.value as Query['channel']) || undefined })}
+          >
+            <option value="">All channels</option>
+            <option value="agent">Agents</option>
+            <option value="routine">Claude routines</option>
+            <option value="destination">Webhooks and queues</option>
+            <option value="sink">Record syncs</option>
+            <option value="hold">Paused destinations</option>
+          </select>
+          <select
+            aria-label="Result"
+            value={query.status ?? ''}
+            onChange={(e) => filter({ status: (e.target.value as Query['status']) || undefined })}
+          >
+            <option value="">All results</option>
+            <option value="attention">Needs attention</option>
+            {Object.entries(labels).map(([key, v]) => (
+              <option key={key} value={key}>
+                {key === 'failed' ? 'Failed' : v}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              setFind('');
+              setQuery({});
+              pages.reset();
+              setSelected(undefined);
+              setDays(7);
+            }}
+          >
+            Clear filters
+          </button>
+          {!query.destinationId && (
+            <Link to="/outbox" search={{ view: 'attempts' }}>
+              Attempt log
+            </Link>
+          )}
+          {phone && actions}
+        </div>
+      )}
+      {query.destinationId && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2 text-cell">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="min-w-0 truncate">
+              {sink?.name ??
+                destination?.target ??
+                targets.get(query.destinationId)?.purpose ??
+                targets.get(query.destinationId)?.name ??
+                query.destinationId}
+            </span>
+            <button
+              type="button"
+              aria-label="Clear destination filter"
+              className="shrink-0 text-muted hover:text-ink"
+              onClick={() => filter({ destinationId: undefined })}
+            >
+              <CrossIcon />
+            </button>
+          </div>
+          {(sink || destination) && (
+            <Link
+              className="shrink-0 text-accent-text hover:underline"
+              to="/outbox"
+              search={{ destination: query.destinationId, view: sink ? 'skipped' : 'attempts' }}
+            >
+              {sink ? 'Skipped deliveries →' : 'Attempt log →'}
+            </Link>
+          )}
+        </div>
+      )}
+      {lagging && (
+        <p role="status" className="px-5 pb-2 text-fine text-muted">
+          {through
+            ? `Remote history is up to date through ${stamp(through)}.`
+            : 'Remote delivery history has not finished syncing.'}{' '}
+          Some receipts may be missing.
+        </p>
+      )}
+      <div className={cx('ob-main', active && 'ob-split')}>
+        <section className={cx('ob-list', comfortable && 'ob-roomy')} aria-label="Deliveries">
+          <div className="ob-scroll" key={JSON.stringify(params)}>
+            {!phone && (
+              <div className="ob-grid ob-head">
+                <span>Time ↓</span>
+                <span>Result</span>
+                <span>Event</span>
+                <span>Subject</span>
+                <span>Destination</span>
+                <span className="ob-count">Attempts</span>
+              </div>
+            )}
+            {list.isError ? (
+              <div className="p-5">
+                Couldn’t load deliveries.{' '}
+                <Control onClick={() => void list.refetch()}>Try again</Control>
+              </div>
+            ) : list.isPending ? (
+              <p className="p-5" role="status">
+                Loading deliveries…
+              </p>
+            ) : !rows.length ? (
+              <p className="p-5">
+                No deliveries in this view. Try another time range or clear the filters.
+              </p>
+            ) : (
+              rows.map((d, i) => {
+                const t = target(d);
+                const app = (
+                  <span className="ob-app">
+                    {t.icon}
+                    <span>{t.name}</span>
+                    {t.purpose && <span className="ob-purpose">· {t.purpose}</span>}
+                  </span>
+                );
+                const event = <strong>{eventName(d.topic)}</strong>;
+                const subject = <span className="text-muted">{d.subject ?? '—'}</span>;
+                return (
+                  <div key={d.id}>
+                    {phone &&
+                      date(rows[i - 1]?.createdAt ?? new Date(0).toISOString()) !==
+                        date(d.createdAt) && <div className="ob-day">{date(d.createdAt)}</div>}
+                    <button
+                      type="button"
+                      className="ob-grid ob-row"
+                      aria-pressed={selected === d.id}
+                      onClick={() => setSelected(d.id === selected ? undefined : d.id)}
+                    >
+                      {phone ? (
+                        <>
+                          {app}
+                          <span className="text-muted">{time(d.createdAt, false)}</span>
+                          {event}
+                          <Result status={d.status} />
+                          {subject}
+                        </>
+                      ) : (
+                        <>
+                          <span className="ob-time">{stamp(d.createdAt)}</span>
+                          <Result status={d.status} />
+                          {event}
+                          {subject}
+                          {app}
+                          <span className="ob-count">{d.attempts ?? '—'}</span>
+                          <span aria-hidden="true">›</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          {pages.controls(list.data?.nextCursor)}
+        </section>
+        {detail &&
+          (phone ? (
+            <Overlay title="Delivery receipt" onClose={() => setSelected(undefined)}>
+              {detail}
+            </Overlay>
+          ) : (
+            detail
+          ))}
+      </div>
+    </div>
+  );
+}
+
+function attemptLabel(a: Parameters<typeof attemptOutcome>[0]) {
+  const status = attemptOutcome(a);
+  return status === 'success' ? 'Received' : status.charAt(0).toUpperCase() + status.slice(1);
+}
+function Receipt({
+  row,
+  target,
+  canRetry,
+  close,
+}: {
+  row: Delivery;
+  target: Target;
+  canRetry: boolean;
+  close: () => void;
+}) {
+  const cache = useQueryClient();
+  const copy = useCopyText();
+  const [confirm, setConfirm] = useState(false);
+  const [open, setOpen] = useState(false);
+  const attempts = useQuery({
+    queryKey: ['outbox-attempts', row.destinationId, row.transportId],
+    enabled: open && !!row.transportId,
+    retry: false,
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/v1/events/attempts', {
+          params: {
+            query: { destinationId: row.destinationId, eventId: row.transportId ?? row.eventId },
+          },
+        }),
+      ),
+  });
+  const retry = useMutation({
+    mutationFn: async () => {
+      if (row.channel === 'sink')
+        unwrap(
+          await api.POST('/v1/sink-deliveries/{id}/retry', {
+            params: { path: { id: row.id } },
+            body: {},
+          }),
+        );
+      else await retryDelivery(row.transportId ?? row.eventId, row.destinationId);
+    },
+    onSuccess: () => {
+      setConfirm(false);
+      void cache.invalidateQueries({ queryKey: ['outbox'] });
+    },
+    onError: () => setConfirm(false),
+  });
+  const received = row.status === 'received';
+  const note = received
+    ? row.channel === 'agent'
+      ? `${target.name} confirmed receipt. It may group several events into a single task. Datum can’t see whether a task ran or the chat updated.`
+      : 'The destination confirmed receipt. Processing can continue there.'
+    : row.status === 'saved'
+      ? 'The destination confirmed the write.'
+      : row.status === 'held'
+        ? row.channel === 'sink'
+          ? 'Reconnect the account in Settings to resume deliveries.'
+          : 'Delivery is paused. Review this destination in Settings.'
+        : row.status === 'rejected'
+          ? row.code === '410'
+            ? 'This subscription is no longer active. Create a new subscription in the app.'
+            : 'The receiving app rejected the size of the event.'
+          : row.status === 'failed'
+            ? row.channel === 'agent'
+              ? 'No receipt was confirmed. Check the agent subscription before requesting a replay.'
+              : 'The last attempt failed. Check the connection before trying again.'
+            : row.status === 'uncertain'
+              ? 'Check the destination before sending again. Datum could not verify delivery.'
+              : row.status === 'waiting'
+                ? 'Datum is waiting for delivery confirmation.'
+                : 'This delivery was skipped.';
+  const text = [
+    target.name,
+    eventName(row.topic),
+    labels[row.status],
+    row.updatedAt,
+    `Event ${row.eventId}`,
+    `Destination ${row.destinationId}`,
+    row.attemptId && `Attempt ${row.attemptId}`,
+    row.code && `Code ${row.code}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return (
+    <aside className="ob-receipt" aria-label="Receipt">
+      <header className="hidden md:flex items-center justify-between">
+        <strong>Delivery receipt</strong>
+        <button type="button" aria-label="Close receipt" onClick={close}>
+          <CrossIcon />
+        </button>
+      </header>
+      <h2 className="flex gap-2 items-center">
+        {target.icon}
+        {target.name}
+      </h2>
+      <Result status={row.status} />
+      <p>{note}</p>
+      <dl>
+        <dt>Event</dt>
+        <dd>{eventName(row.topic)}</dd>
+        {row.subject && (
+          <>
+            <dt>Subject</dt>
+            <dd>{row.subject}</dd>
+          </>
+        )}
+        {target.purpose && (
+          <>
+            <dt>Destination</dt>
+            <dd>{target.purpose}</dd>
+          </>
+        )}
+        <dt>First recorded</dt>
+        <dd>{stamp(row.createdAt)}</dd>
+        <dt>Last update</dt>
+        <dd>{stamp(row.updatedAt)}</dd>
+        {row.attempts !== null && (
+          <>
+            <dt>Attempts</dt>
+            <dd>{row.attempts}</dd>
+          </>
+        )}
+        {row.nextAttemptAt && (
+          <>
+            <dt>Next attempt</dt>
+            <dd>{stamp(row.nextAttemptAt)}</dd>
+          </>
+        )}
+        {row.code && (
+          <>
+            <dt>Response code</dt>
+            <dd>{row.code}</dd>
+          </>
+        )}
+      </dl>
+      <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary>Technical details</summary>
+        <dl>
+          <dt>Event ID</dt>
+          <dd>{row.eventId}</dd>
+          <dt>Destination ID</dt>
+          <dd>{row.destinationId}</dd>
+          <dt>Delivery ID</dt>
+          <dd>{row.id}</dd>
+          {row.attemptId && (
+            <>
+              <dt>Attempt ID</dt>
+              <dd>{row.attemptId}</dd>
+            </>
+          )}
+        </dl>
+        {row.transportId &&
+          (attempts.isError ? (
+            <p>Attempt history unavailable.</p>
+          ) : attempts.isPending ? (
+            <p>Checking attempts…</p>
+          ) : (
+            attempts.data.attempts.map((a) => (
+              <p key={a.id}>
+                {a.time ? stamp(a.time) : 'Pending'} · {attemptLabel(a)} {a.code}
+              </p>
+            ))
+          ))}
+      </details>
+      <div className="flex flex-wrap gap-3 items-center">
+        <Control onClick={() => copy(text, 'Could not copy receipt.')}>Copy receipt</Control>
+        {canRetry && !retry.isSuccess && (
+          <Control onClick={() => setConfirm(true)}>Retry delivery</Control>
+        )}
+        <Link
+          className="text-accent-text"
+          to="/settings"
+          search={{
+            section: 'destinations',
+            ...(row.channel === 'agent'
+              ? { subscription: row.destinationId }
+              : {
+                  destination:
+                    row.channel === 'sink' ? sinkDestination(row.destinationId) : row.destinationId,
+                }),
+          }}
+        >
+          Destination settings
+        </Link>
+      </div>
+      {retry.isError && <p role="alert">{retry.error.message}</p>}
+      {retry.isSuccess && <p role="status">Retry requested. Refresh to check for a new receipt.</p>}
+      {canRetry && confirm && (
+        <Confirm
+          title={`Send ${eventName(row.topic)} to ${target.name} again?`}
+          action="Retry delivery"
+          busy={retry.isPending}
+          onClose={() => setConfirm(false)}
+          onConfirm={() => retry.mutate()}
+        >
+          This sends one delivery again. If the first attempt went through, the destination may
+          process it twice.
+        </Confirm>
+      )}
+    </aside>
+  );
+}
+
+function History() {
+  const pages = usePages();
+  const [topic, setTopic] = useState('');
+  const catalogue = useEventTopics();
+  const log = useDeliveryEvents({
+    limit: 50,
+    ...(pages.cursor ? { cursor: pages.cursor } : {}),
+    ...(topic
+      ? { topic: topic as NonNullable<Parameters<typeof useDeliveryEvents>[0]['topic']> }
+      : {}),
+  });
+  return (
+    <section className="ob" aria-label="Event history">
+      <div className="ob-tools">
+        <select
+          value={topic}
+          aria-label="Filter event history"
+          onChange={(e) => {
+            pages.reset();
+            setTopic(e.target.value);
+          }}
+        >
+          <option value="">All events</option>
+          {catalogue.data?.topics.map((t) => (
+            <option key={t.topic} value={t.topic}>
+              {eventName(t.topic)}
+            </option>
+          ))}
+        </select>
+        <span className="text-muted">
+          Published means ready for delivery. Open an event to check individual receipts.
+        </span>
+      </div>
+      <div className="ob-scroll">
+        {log.isError ? (
+          <Control onClick={() => void log.refetch()}>Try again</Control>
+        ) : log.isPending ? (
+          <p className="p-5">Loading events…</p>
+        ) : !log.data.events.length ? (
+          <p className="p-5">No events recorded yet.</p>
+        ) : (
+          log.data.events.map((e) => (
+            <Link to="/outbox" key={e.id} search={{ event: e.id }} className="ob-event">
+              <span className="ob-time">{stamp(e.occurredAt)}</span>
+              <strong>{eventName(e.topic)}</strong>
+              <span className="truncate">{eventSummary(e.topic, e.payload)}</span>
+              <span>{EVENT_STATUS[e.status] ?? e.status} ›</span>
+            </Link>
+          ))
+        )}
+      </div>
+      {pages.controls(log.data?.nextCursor)}
+    </section>
+  );
+}

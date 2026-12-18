@@ -2514,6 +2514,20 @@
       "when": 1797416576538,
       "tag": "0358_member_activity_ranks",
       "breakpoints": true
+    },
+    {
+      "idx": 359,
+      "version": "7",
+      "when": 1797554482996,
+      "tag": "0359_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 360,
+      "version": "7",
+      "when": 1797554629309,
+      "tag": "0360_outbox_history",
+      "breakpoints": true
     }
   ]
 }

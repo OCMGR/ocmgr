@@ -297,6 +297,7 @@ describe('route ↔ tool', () => {
       'enable_destination | ocmgr events destination enable | POST /v1/destinations/{id}/enable | write',
       'disable_destination | ocmgr events destination disable | POST /v1/destinations/{id}/disable | write',
       'rotate_destination_secret | ocmgr events destination rotate-secret | POST /v1/destinations/{id}/rotate-secret | write',
+      'list_outbox_deliveries | ocmgr events outbox | GET /v1/events/outbox | read',
       'list_delivery_attempts | ocmgr events attempts | GET /v1/events/attempts | read',
       'get_delivery_attempt | ocmgr events attempt show | GET /v1/events/attempts/{id} | read',
       'retry_event_delivery | ocmgr events retry | POST /v1/events/{eventId}/retry | write',

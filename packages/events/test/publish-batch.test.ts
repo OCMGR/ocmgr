@@ -431,6 +431,34 @@ describe.skipIf(databaseUrl() === null)('workspace publication batches', () => {
     );
   });
 
+  it("writes a chunk's Outbox receipts in one transaction after its results", async () => {
+    const ws = await seedDeliveryWorkspace(t);
+    const ids = [];
+    for (let i = 0; i < 4; i++) ids.push((await record(ws)).id);
+    const publish = vi.fn(async () => ({ destinationIds: ['des_a', 'des_b', 'sub_x'] }));
+    const run = vi.fn<TenantRunner>((fn) => t.db.tenant(ws, fn)) as TenantRunner;
+    await publishChunk(run, ws, ids, { publish } as unknown as EventsClient, {
+      automaticJobId: randomUUID(),
+    });
+    // Read, results and one receipt write: never one transaction per event.
+    expect(run).toHaveBeenCalledTimes(3);
+    const receipts = await t.db.tenant(ws, (tx) =>
+      tx
+        .select({
+          destination: schema.outboxDeliveries.destinationId,
+          key: schema.outboxDeliveries.eventKey,
+          state: schema.outboxDeliveries.state,
+          topic: schema.outboxDeliveries.topic,
+        })
+        .from(schema.outboxDeliveries),
+    );
+    // Agent subscriptions never match a workspace publication's receipts.
+    expect(receipts).toHaveLength(ids.length * 2);
+    expect(new Set(receipts.map((r) => r.destination))).toEqual(new Set(['des_a', 'des_b']));
+    expect(new Set(receipts.map((r) => r.key))).toEqual(new Set(ids));
+    expect(receipts.every((r) => r.state === 'waiting' && r.topic === 'member.merged')).toBe(true);
+  });
+
   it('publishes overlapping chunks once even with reversed input order and the same owner', async () => {
     const ws = await seedDeliveryWorkspace(t);
     const ids = [];

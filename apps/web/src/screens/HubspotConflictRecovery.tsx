@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { useSendSinkTest } from '../api/queries.js';
@@ -77,8 +78,15 @@ export function HubspotConflictRecovery({ sinkId }: { sinkId: string }) {
       </summary>
       <div className="mt-3 flex flex-col gap-3">
         <p className="text-fine text-muted">
-          Use the original skipped delivery and retired contact IDs from its conflict details.
-          Preview checks the account lineage and current HubSpot record before any change.
+          Find the original delivery and retired contact IDs in{' '}
+          <Link
+            to="/outbox"
+            search={{ view: 'skipped', destination: sinkId }}
+            className="text-accent-text hover:underline"
+          >
+            skipped deliveries in Outbox
+          </Link>
+          . Preview checks the account lineage and current HubSpot record before any change.
         </p>
         <label className="flex flex-col gap-1.5">
           Skipped delivery ID

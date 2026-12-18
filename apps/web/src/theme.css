@@ -29,7 +29,7 @@
  *                     emphasis: a green that means "good" and a pink that means
  *                     "here" can sit in the same row without competing.
  *   --color-danger    a number that is negative, and a query that failed on the
- *                     Reports screen; a source that needs attention, a
+ *                     Reports screen; a source or delivery that needs attention, a
  *                     filter control with a validation error, and a segment
  *                     status its owner gave the danger tone (ADR 0036). These
  *                     report somebody's data back to them and red is the

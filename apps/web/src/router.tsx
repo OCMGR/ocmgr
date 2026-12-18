@@ -39,6 +39,7 @@ import { Merges } from './screens/Merges.js';
 import { Network } from './screens/Network.js';
 import { Organisation } from './screens/Organisation.js';
 import { Organisations } from './screens/Organisations.js';
+import { Outbox } from './screens/Outbox.js';
 import { Reports } from './screens/Reports.js';
 import { Segments } from './screens/Segments.js';
 import { Settings } from './screens/Settings.js';
@@ -234,6 +235,24 @@ function uuidReference(value: string): string {
     : value;
 }
 
+const outboxRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/outbox',
+  component: Outbox,
+  validateSearch: discarding(
+    ['destination', 'view', 'event'],
+    (search: Record<string, unknown>) => ({
+      ...(text(search.destination) ? { destination: text(search.destination) } : {}),
+      ...(text(search.event) ? { event: text(search.event) } : {}),
+      ...(search.view === 'events' ||
+      search.view === 'attempts' ||
+      (search.view === 'skipped' && text(search.destination)) ||
+      search.view === 'attention'
+        ? { view: String(search.view) }
+        : {}),
+    }),
+  ),
+});
 const reportsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/reports',
@@ -864,6 +883,7 @@ export const routeTree = rootRoute.addChildren([
   factorSetupRoute,
   homeRoute,
   reportsRoute,
+  outboxRoute,
   reviewRoute,
   membersRoute,
   memberRoute,

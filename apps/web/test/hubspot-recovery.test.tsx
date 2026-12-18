@@ -37,7 +37,7 @@ async function prepare() {
   return user;
 }
 
-it('lists each skipped delivery with its IDs, for the form below', async () => {
+it('opens skipped deliveries with recovery IDs in Outbox', async () => {
   server.use(
     http.get('/v1/sink-deliveries', ({ request }) => {
       const query = new URL(request.url).searchParams;
@@ -61,12 +61,22 @@ it('lists each skipped delivery with its IDs, for the form below', async () => {
       });
     }),
   );
-  mountAt('/settings?section=destinations&destination=sink%3Asink-1');
+  const { user } = mountAt('/settings?section=destinations&destination=sink%3Asink-1');
+  const link = await screen.findByRole('link', { name: /View in Outbox/ });
+  expect(link).toHaveAttribute('href', '/outbox?destination=sink-1');
+  expect(screen.queryByRole('region', { name: 'Skipped deliveries' })).toBeNull();
+  await user.click(link);
+  await user.click(await screen.findByRole('link', { name: /Skipped deliveries/ }));
+  expect(
+    recorded.some(
+      (r) => r.path === '/v1/events/outbox' && r.search.get('destinationId') === 'sink-1',
+    ),
+  ).toBe(true);
   const list = await screen.findByRole('region', { name: 'Skipped deliveries' });
   expect(within(list).getByText('delivery-409')).toBeVisible();
   expect(within(list).getByText('member-409')).toBeVisible();
   expect(within(list).getByText('409 [CONFLICT]: record conflict')).toBeVisible();
-  expect(within(list).getByText('The latest 1 of 3.')).toBeVisible();
+  expect(within(list).getByText('1 of 3')).toBeVisible();
 });
 
 it('lets an owner close a held erasure, saying what closing does not do', async () => {
@@ -131,6 +141,9 @@ it('lets an owner close a held erasure, saying what closing does not do', async 
     { id: 'delivery-held', confirm: false, action: 'close' },
     { id: 'delivery-held', confirm: true, reason: 'TICKET-1', action: 'close' },
   ]);
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Held erasures' })).toBeNull());
+  await user.click(screen.getByRole('link', { name: /View in Outbox/ }));
+  await user.click(await screen.findByRole('link', { name: /Skipped deliveries/ }));
   const skipped = await screen.findByRole('region', { name: 'Skipped deliveries' });
   expect(within(skipped).getByText('Closed')).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Held erasures' })).toBeNull();

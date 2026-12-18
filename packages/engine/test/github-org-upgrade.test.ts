@@ -195,7 +195,12 @@ describe.skipIf(databaseUrl() === null)('documented GitHub organisation upgrade'
       },
     } as unknown as SinkRuntime;
     const drain = async () => {
-      const pending = await t.db.tenant(ws, (tx) => tx.select().from(schema.sinkDeliveries));
+      // One subject may have several pending writes. deliverSink defers a
+      // later sequence until the earlier one is terminal, regardless of the
+      // index Postgres chooses for this fixture's workspace read.
+      const pending = await t.db.tenant(ws, (tx) =>
+        tx.select().from(schema.sinkDeliveries).orderBy(schema.sinkDeliveries.sequence),
+      );
       for (const delivery of pending.filter((d) => d.status === 'pending')) {
         expect((await deliverSink(t.db, ws, delivery.id, runtime)).status).toBe('sent');
       }

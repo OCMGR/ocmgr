@@ -45,7 +45,8 @@ export function useScreenAttempts(since: string, failed: boolean, enabled: boole
         );
         attempts.push(...page.attempts);
         const next = page.nextCursor;
-        if (!page.attempts.length || !next || next === cursor) return { attempts, more: false };
+        if (attempts.length > 100) return { attempts: attempts.slice(0, 100), more: true };
+        if (!page.attempts.length || !next || next === cursor) return { attempts, more: !!next };
         cursor = next;
       } while (attempts.length < 100);
       return { attempts: attempts.slice(0, 100), more: true };

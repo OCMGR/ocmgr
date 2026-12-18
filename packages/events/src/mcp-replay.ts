@@ -7,7 +7,8 @@ import { acceptMcpOnce, mcpOnceAllowed, usesMemberReservation } from './mcp-once
 import { mcpCreationState } from './mcp-settlement.js';
 import { mcpSubscriptionAuthorized } from './mcp-subscriptions.js';
 import { mcpAcknowledgements, mcpLiveEventId, mcpTenantId } from './mcp-tenant.js';
-import { type EventsClient, publishCurrent } from './outpost.js';
+import { publishTracked } from './outbox-publish.js';
+import type { EventsClient } from './outpost.js';
 import type { TenantRunner } from './publish.js';
 import { agentPseudonymous } from './settings.js';
 
@@ -211,7 +212,7 @@ export async function replayMcpEvents(
   }
   if (dispatch)
     for (const { id, reserveMember } of plan.events) {
-      const sent = await publishCurrent(client, tenant, () =>
+      const sent = await publishTracked(run, client, tenant, () =>
         run(async (tx) => {
           // Once-per-member is part of the immutable subscription ID. Take its
           // graph fence before the event row, in erasure order, then commit before I/O.

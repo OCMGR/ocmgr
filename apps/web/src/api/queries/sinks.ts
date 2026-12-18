@@ -68,9 +68,10 @@ export function useSinkDeliveries(
   status?: 'pending' | 'sent' | 'skipped' | 'failed',
   limit = 1,
   since?: string,
+  offset = 0,
 ) {
   return useQuery<SinkDeliveryList, Error>({
-    queryKey: ['sink-deliveries', sinkId, status ?? null, limit, since ?? null],
+    queryKey: ['sink-deliveries', sinkId, status ?? null, limit, since ?? null, offset],
     enabled: sinkId !== undefined,
     staleTime: 10_000,
     queryFn: async () =>
@@ -80,6 +81,7 @@ export function useSinkDeliveries(
             query: {
               sink_id: sinkId as string,
               limit,
+              ...(offset ? { offset } : {}),
               ...(status ? { status } : {}),
               ...(since ? { since } : {}),
             },

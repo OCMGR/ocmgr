@@ -133,10 +133,10 @@ it('switches between Slack and agents and expands routine details without fetchi
   expect(screen.getByText(/Last delivered:.*2 recent failures/)).toHaveTextContent('27 Oct 2026');
   expect(screen.getByRole('link', { name: 'Delivery history →' })).toHaveAttribute(
     'href',
-    '/settings?section=destinations&destination=cr_welcome',
+    '/outbox?destination=cr_welcome',
   );
   await user.click(screen.getByRole('link', { name: 'Delivery history →' }));
-  expect(await screen.findByRole('link', { name: '← Destinations' })).toBeVisible();
+  expect(await screen.findByLabelText('Destination')).toHaveValue('cr_welcome');
 });
 
 it('keeps on-demand routines accurate when instructions are missing', async () => {

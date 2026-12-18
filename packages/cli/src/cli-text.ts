@@ -3,6 +3,7 @@ const COMMANDS: Record<string, string> = {
   tag_members: 'ocmgr tags bulk',
   list_custom_fields: 'ocmgr custom-fields list',
   list_events: 'ocmgr events list',
+  list_outbox_deliveries: 'ocmgr events outbox',
   list_delivery_attempts: 'ocmgr events attempts',
   set_workspace_settings: 'ocmgr workspace settings set',
   tag_member: 'ocmgr tags add',

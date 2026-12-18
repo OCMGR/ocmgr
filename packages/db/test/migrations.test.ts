@@ -51,6 +51,10 @@ import { databaseUrl, freshDatabase, seedWorkspace, type TestDatabase } from './
  */
 const WIDE_POLICIES = new Map<string, string>([
   // Bounded outbound ledger retention; restrictive policies enforce age.
+  ['outbox_deliveries.outbox_deliveries_expired', '{ocmgr_sweeper}'],
+  ['outbox_deliveries.outbox_deliveries_prune', '{ocmgr_sweeper}'],
+  ['outbox_scans.outbox_scans_expired', '{ocmgr_sweeper}'],
+  ['outbox_scans.outbox_scans_prune', '{ocmgr_sweeper}'],
   ['event_commits.ledger_retention_read', '{ocmgr_sweeper}'],
   ['routine_deliveries.ledger_retention_read', '{ocmgr_sweeper}'],
   ['deliveries.ledger_retention_read', '{ocmgr_sweeper}'],
@@ -230,6 +234,10 @@ const journal = JSON.parse(
 it('widens the tenant boundary only in the explicitly named places', () => {
   expect(WIDE_POLICIES).toEqual(
     new Map([
+      ['outbox_deliveries.outbox_deliveries_expired', '{ocmgr_sweeper}'],
+      ['outbox_deliveries.outbox_deliveries_prune', '{ocmgr_sweeper}'],
+      ['outbox_scans.outbox_scans_expired', '{ocmgr_sweeper}'],
+      ['outbox_scans.outbox_scans_prune', '{ocmgr_sweeper}'],
       ['event_commits.ledger_retention_read', '{ocmgr_sweeper}'],
       ['routine_deliveries.ledger_retention_read', '{ocmgr_sweeper}'],
       ['deliveries.ledger_retention_read', '{ocmgr_sweeper}'],

@@ -633,6 +633,19 @@ async function populate(tx: TenantTx, rnd: () => number): Promise<{ identityIds:
     .returning({ id: schema.outboundEvents.id });
   if (!outbound) throw new Error('Missing outbound fixture');
   const destinationId = `destination_${tx.workspaceId}`;
+  const checkedAt = new Date();
+  await tx.insert(schema.outboxScans).values({ tenant: tx.workspaceId, checkedAt });
+  await tx.insert(schema.outboxDeliveries).values({
+    tenant: tx.workspaceId,
+    destinationId,
+    eventKey: outbound.id,
+    originalId: outbound.id,
+    transportId: outbound.id,
+    topic: 'member.updated',
+    firstAt: checkedAt,
+    lastAt: checkedAt,
+    state: 'waiting',
+  });
   const [hold] = await tx
     .insert(schema.destinationHolds)
     .values({

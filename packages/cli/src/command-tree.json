@@ -6061,6 +6061,53 @@
         ]
       },
       {
+        "name": "outbox",
+        "description": "Read outbound delivery receipts, newest first",
+        "options": [
+          {
+            "flags": "--id <id>",
+            "description": ""
+          },
+          {
+            "flags": "--destination <id>",
+            "description": ""
+          },
+          {
+            "flags": "--event <id>",
+            "description": ""
+          },
+          {
+            "flags": "--topic <topic>",
+            "description": ""
+          },
+          {
+            "flags": "--channel <kind>",
+            "description": "agent, destination, routine, sink or hold"
+          },
+          {
+            "flags": "--status <result>",
+            "description": "attention, waiting, held, failed, rejected, uncertain, skipped, saved or received"
+          },
+          {
+            "flags": "--since <iso>",
+            "description": ""
+          },
+          {
+            "flags": "--until <iso>",
+            "description": ""
+          },
+          {
+            "flags": "--limit <count>",
+            "description": ""
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": ""
+          }
+        ],
+        "registration": "registerEvents"
+      },
+      {
         "name": "attempts",
         "description": "Delivery attempts, by destination, event or status",
         "options": [

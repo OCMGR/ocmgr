@@ -4694,6 +4694,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/events/outbox': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Inspect Outbox receipts
+     * @description Read outbound delivery receipts, newest first. Filter by destination, event, topic, channel, status, time or delivery ID. Defaults to the seven days before until (or now); a window spans at most 31 days. Remote history can lag. Received confirms transport receipt only, never that an agent ran or updated a chat.
+     *
+     *     Needs the `read` scope. The same capability is `list_outbox_deliveries` over MCP and `ocmgr events outbox` at a terminal.
+     */
+    get: operations['list_outbox_deliveries'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/events/attempts': {
     parameters: {
       query?: never;
@@ -28018,6 +28040,100 @@ export interface operations {
       408: components['responses']['Error408'];
       409: components['responses']['Error409'];
       413: components['responses']['Error413'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  list_outbox_deliveries: {
+    parameters: {
+      query?: {
+        id?: string;
+        destinationId?: string;
+        eventId?: string;
+        topic?: string;
+        channel?: 'agent' | 'destination' | 'sink' | 'routine' | 'hold';
+        status?:
+          | (
+              | 'received'
+              | 'saved'
+              | 'waiting'
+              | 'held'
+              | 'failed'
+              | 'rejected'
+              | 'skipped'
+              | 'uncertain'
+            )
+          | 'attention';
+        since?: string;
+        until?: string;
+        limit?: number | null;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Inspect Outbox receipts */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            deliveries: {
+              id: string;
+              /** @enum {string} */
+              channel: 'agent' | 'destination' | 'sink' | 'routine' | 'hold';
+              destinationId: string;
+              eventId: string;
+              transportId: string | null;
+              topic: string | null;
+              /** @enum {string} */
+              status:
+                | 'received'
+                | 'saved'
+                | 'waiting'
+                | 'held'
+                | 'failed'
+                | 'rejected'
+                | 'skipped'
+                | 'uncertain';
+              subject: string | null;
+              /** Format: date-time */
+              createdAt: string;
+              /** Format: date-time */
+              updatedAt: string;
+              attempts: number | null;
+              attemptId: string | null;
+              code: string | null;
+              manual: boolean;
+              /** Format: date-time */
+              nextAttemptAt: string | null;
+              memberRef?: string;
+              memberLabel?: string;
+              memberResolvable?: string[];
+            }[];
+            nextCursor?: string;
+            /** Format: date-time */
+            remoteThrough: string | null;
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
       429: components['responses']['Error429'];
       500: components['responses']['Error500'];
       501: components['responses']['Error501'];
