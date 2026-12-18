@@ -92,12 +92,14 @@ export async function syncOutboxPage(
  from batch order by dest,key,(state='received') desc,at desc,attempt desc
  on conflict (workspace_id,tenant,destination_id,event_key) do update
  set topic=coalesce(d.topic,excluded.topic),
+ -- Pages run newest first, so an older attempt can arrive after the row exists.
+ first_at=least(d.first_at,excluded.first_at),
  (transport_id,last_at,attempt_id,attempts,code,manual,state)=(
  select transport_id,last_at,attempt_id,attempts,code,manual,state from (
  select d.transport_id,d.last_at,d.attempt_id,d.attempts,d.code,d.manual,d.state
  union all select excluded.transport_id,excluded.last_at,excluded.attempt_id,excluded.attempts,excluded.code,excluded.manual,excluded.state
  ) x order by (state='received') desc,(state<>'waiting') desc,last_at desc,attempt_id desc limit 1)
- where d.state='waiting' or
+ where d.state='waiting' or excluded.first_at<d.first_at or (d.topic is null and excluded.topic is not null) or
  (excluded.state='received',excluded.last_at,excluded.attempt_id)>(d.state='received',d.last_at,d.attempt_id)`);
     await tx.execute(sql`insert into outbox_scans(tenant,through,until,"cursor",checked_at)
  values (${tenant},${page.nextCursor ? (scan?.through ?? null) : until},${page.nextCursor ? until : null},${page.nextCursor ?? null},${now})

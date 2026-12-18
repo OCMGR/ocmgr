@@ -119,6 +119,8 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
         channel: 'agent',
       }),
     ]);
+    // The older failed attempt arrived on the second page.
+    expect(Date.parse(result.deliveries[0]?.createdAt ?? '')).toBe(now.getTime() - 2000);
     expect(JSON.stringify(result)).not.toContain('sensitive');
     for (const agents of [
       [],
@@ -145,6 +147,25 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
         ])
       ).rows,
     ).toEqual([]);
+  });
+  it('refuses unknown filters and unbounded windows, and reads older history with until alone', async () => {
+    expect(OutboxQuery.safeParse({ destination: 'typo' }).success).toBe(false);
+    const day = 86400000;
+    const old = (days: number) => new Date(Date.now() - days * day).toISOString();
+    expect(OutboxQuery.safeParse({ since: old(40) }).success).toBe(false);
+    expect(OutboxQuery.safeParse({ since: old(40), until: old(10) }).success).toBe(true);
+    expect(OutboxQuery.safeParse({ since: old(30) }).success).toBe(true);
+    const workspace = await seedWorkspace(t.system);
+    const scope = { workspace, agents: [], names: false };
+    await t.superuser.query(
+      `insert into outbox_deliveries(workspace_id,tenant,destination_id,event_key,transport_id,first_at,last_at,state)
+ values ($1::uuid,$1::uuid::text,'des_old','old','old',now()-interval '10 days',now()-interval '10 days','received')`,
+      [workspace],
+    );
+    const read = (query: Parameters<typeof listOutbox>[1]) =>
+      t.db.tenant(workspace, (tx) => listOutbox(tx, query, scope));
+    expect((await read({})).deliveries).toEqual([]);
+    expect((await read({ until: old(9) })).deliveries).toMatchObject([{ eventId: 'old' }]);
   });
   it('uses bounded index walks for a deep cursor, destination, topic and sparse failures', async () => {
     const workspace = await seedWorkspace(t.system);

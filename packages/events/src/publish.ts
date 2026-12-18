@@ -37,7 +37,7 @@ import {
   markPublishedChunk,
   positionAfter,
 } from './log.js';
-import { publishTracked } from './outbox-publish.js';
+import { type OutboxReceipt, publishTracked, recordOutboxReceipts } from './outbox-publish.js';
 import { type EventsClient, OutpostPublishError } from './outpost.js';
 import { redactedEventPayload } from './redaction.js';
 
@@ -353,7 +353,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-/** At most {@link PUBLICATION_CHUNK} first attempts, with one attempt/read and one result transaction. */
+/** At most {@link PUBLICATION_CHUNK} first attempts, with one attempt/read and one result transaction (plus one Outbox receipt write when anything matched). */
 export function publishChunk(
   run: TenantRunner,
   workspaceId: string,
@@ -379,6 +379,8 @@ async function runPublishChunk(
   if (ids.length === 0) return new Map();
   const outcomes = new Map<string, PublishOutcome>();
   const alone = new Set<string>();
+  // Outbox receipts are written once for the chunk, after its results and slots.
+  const receipts: OutboxReceipt[] = [];
   // Reserve all slots before transport setup or reading payloads, as one atomic FIFO
   // request: nothing is held while waiting, and no chunk holds a payload meanwhile.
   await acquirePublicationSlots(ids.length);
@@ -391,23 +393,30 @@ async function runPublishChunk(
     const arrived = new Set<string>();
     const native = ids.map(async (id, index): Promise<PublishOutcome> => {
       try {
-        await publishTracked(run, client, workspaceId, async () => {
-          arrived.add(id);
-          ready[index]?.resolve();
-          const row = (await reads.promise).get(id);
-          return row
-            ? {
-                id,
-                workspaceId,
-                topic: row.topic,
-                occurredAt: row.occurredAt,
-                createdAt: row.createdAtIso,
-                data: row.redactedAt
-                  ? redactedEventPayload(row.payload, row.redactedAt)
-                  : row.payload,
-              }
-            : null;
-        });
+        await publishTracked(
+          run,
+          client,
+          workspaceId,
+          async () => {
+            arrived.add(id);
+            ready[index]?.resolve();
+            const row = (await reads.promise).get(id);
+            return row
+              ? {
+                  id,
+                  workspaceId,
+                  topic: row.topic,
+                  occurredAt: row.occurredAt,
+                  createdAt: row.createdAtIso,
+                  data: row.redactedAt
+                    ? redactedEventPayload(row.payload, row.redactedAt)
+                    : row.payload,
+                }
+              : null;
+          },
+          undefined,
+          (r) => receipts.push(...r),
+        );
         return { status: 'published' };
       } catch (error) {
         return publicationFailure(error);
@@ -526,6 +535,7 @@ async function runPublishChunk(
   } finally {
     releasePublicationSlots(ids.length);
   }
+  await recordOutboxReceipts(run, receipts);
   for (const id of alone) {
     try {
       outcomes.set(

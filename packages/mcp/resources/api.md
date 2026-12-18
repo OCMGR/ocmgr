@@ -2218,6 +2218,8 @@ up to twenty problem deliveries from the last seven days. Pass `nextCursor`
 as `--cursor` with the same filters for the next page. Use `--event` for an
 event, `--id` for one receipt or `--destination` to narrow the list. Use
 `--since` and `--until` for an inclusive start and exclusive end in ISO time.
+Without `--since`, the window starts seven days before `--until` (or now). A
+window may span at most 31 days; read older history one window at a time.
 
 `remoteThrough` is the last completed scan shared by visible remote targets.
 It is null until they have all been checked. Local sink and routine records

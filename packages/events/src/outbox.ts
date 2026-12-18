@@ -27,22 +27,31 @@ function decode(value: string) {
     return null;
   }
 }
-export const OutboxQuery = z.object({
-  id: id.optional(),
-  destinationId: id.optional(),
-  eventId: id.optional(),
-  topic: id.optional(),
-  channel: channel.optional(),
-  status: z.union([result, z.literal('attention')]).optional(),
-  since: instant.optional(),
-  until: instant.optional(),
-  limit: z.number().int().min(1).max(100).optional(),
-  cursor: z
-    .string()
-    .max(2048)
-    .refine((v) => !!decode(v), 'Invalid Outbox cursor')
-    .optional(),
-});
+const maxWindow = 31 * 86400000;
+export const OutboxQuery = z
+  .strictObject({
+    id: id.optional(),
+    destinationId: id.optional(),
+    eventId: id.optional(),
+    topic: id.optional(),
+    channel: channel.optional(),
+    status: z.union([result, z.literal('attention')]).optional(),
+    since: instant.optional(),
+    until: instant.optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z
+      .string()
+      .max(2048)
+      .refine((v) => !!decode(v), 'Invalid Outbox cursor')
+      .optional(),
+  })
+  // Native streams are retained far longer than remote receipts. Keep every
+  // read's index walk to a bounded window; page older history window by window.
+  .refine(
+    (q) =>
+      !q.since || (q.until ? Date.parse(q.until) : Date.now()) - Date.parse(q.since) <= maxWindow,
+    { message: 'since must be at most 31 days before until (or now)', path: ['since'] },
+  );
 export const OutboxDelivery = z.object({
   id,
   channel,
@@ -151,7 +160,10 @@ export function outboxStatement(query: Query, scope: Scope) {
   const limit = (query.limit ?? 50) + 1;
   const cursor = query.cursor ? decode(query.cursor) : null;
   const streams: SQL[] = [];
-  const since = query.since ?? new Date(Date.now() - 7 * 86400000).toISOString();
+  // Seven days before the end of the window, so `until` alone reads older history.
+  const since =
+    query.since ??
+    new Date((query.until ? Date.parse(query.until) : Date.now()) - 7 * 86400000).toISOString();
   for (const source of Object.keys(branches) as Source[]) {
     const b: Branch = branches[source];
     const remote = source === 'remote';
