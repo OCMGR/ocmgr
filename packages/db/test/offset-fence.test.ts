@@ -10,7 +10,7 @@
  * template; this keeps it that way.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -54,9 +54,10 @@ describe('OFFSET 0 fences', () => {
     const offenders: string[] = [];
     for (const top of ['packages', 'apps']) {
       for (const file of walk(join(ROOT, top))) {
-        if (!file.includes('/src/')) continue;
-        if (/\.offset\(\s*0\s*\)/.test(readFileSync(file, 'utf8')))
-          offenders.push(relative(ROOT, file));
+        // A checkout under ~/src must not bring test files into the scan.
+        const path = relative(ROOT, file);
+        if (!path.split(sep).includes('src')) continue;
+        if (/\.offset\(\s*0\s*\)/.test(readFileSync(file, 'utf8'))) offenders.push(path);
       }
     }
     expect(offenders).toEqual([]);
