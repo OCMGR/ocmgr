@@ -15,12 +15,14 @@ import { monthYear } from './contributions.js';
  * this costs no extra request.
  */
 export function KeyFacts({ member, pending }: { member: Member; pending: number }) {
-  const summary = useActivitySummary(member.memberId, 168);
-  const buckets = Array.from({ length: 24 }, (_, i) =>
-    (summary.data?.sources ?? []).reduce((sum, source) => sum + (source.buckets[i] ?? 0), 0),
-  );
-  const total = buckets.slice(-12).reduce((a, b) => a + b, 0);
-  const delta = total - buckets.slice(0, 12).reduce((a, b) => a + b, 0);
+  const summary = useActivitySummary(member.memberId, 365, { granularity: 'day' });
+  const twelveWeeks = (start: number, end?: number) =>
+    (summary.data?.sources ?? []).reduce(
+      (sum, s) => sum + s.buckets.slice(start, end).reduce((a, b) => a + b, 0),
+      0,
+    );
+  const total = twelveWeeks(-84);
+  const delta = total - twelveWeeks(-168, -84);
   const years = member.firstSeen
     ? Math.floor((Date.now() - Date.parse(member.firstSeen)) / (365.25 * 86400000))
     : undefined;

@@ -28219,7 +28219,7 @@
       "get": {
         "operationId": "get_activity_summary",
         "summary": "Summarise member activity",
-        "description": "Complete per-source counts and weekly buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.\n\nNeeds the `read` scope. The same capability is `get_activity_summary` over MCP and `ocmgr activity summary` at a terminal.",
+        "description": "Complete per-source counts and weekly or UTC daily buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.\n\nNeeds the `read` scope. The same capability is `get_activity_summary` over MCP and `ocmgr activity summary` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -28251,6 +28251,20 @@
             "required": false,
             "description": "Complete window in days, ending at until.",
             "name": "days",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "week",
+                "day"
+              ],
+              "description": "Default week uses rolling seven-day buckets. Day counts UTC calendar dates including the date of until, starting at midnight on the first date."
+            },
+            "required": false,
+            "description": "Default week uses rolling seven-day buckets. Day counts UTC calendar dates including the date of until, starting at midnight on the first date.",
+            "name": "granularity",
             "in": "query"
           },
           {
@@ -28300,7 +28314,7 @@
                     "until": {
                       "type": "string",
                       "format": "date-time",
-                      "description": "Inclusive window end and anchor for seven-day buckets."
+                      "description": "Inclusive window end and bucket anchor."
                     },
                     "sources": {
                       "type": "array",
@@ -28322,7 +28336,7 @@
                               "type": "integer",
                               "minimum": 0
                             },
-                            "description": "Oldest first, ceil(days / 7) buckets. Each spans seven days back from until; the oldest may be shorter. Empty weeks are zero."
+                            "description": "Oldest first, zero-filled. By default ceil(days / 7) rolling weeks ending at until, oldest possibly shorter. With granularity day, one bucket per UTC date."
                           }
                         },
                         "required": [

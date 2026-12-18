@@ -257,7 +257,7 @@ export const get_activity_summary = defineTool({
   privacy: TOOL_PRIVACY.get_activity_summary,
   title: 'Summarise member activity',
   description:
-    'Complete per-source counts and weekly buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.',
+    'Complete per-source counts and weekly or UTC daily buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.',
   input: ActivitySummaryInput,
   output: ActivitySummaryOutput,
   annotations: READ('Summarise member activity'),

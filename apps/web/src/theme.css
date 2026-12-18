@@ -1842,3 +1842,71 @@ select:not([multiple]):not(.appearance-none):disabled {
     white-space: normal;
   }
 }
+
+/* Member calendar. Keep the thresholds identical across people and sources. */
+.calendar-grid {
+  display: grid;
+  grid-template-columns: 37px minmax(0, 1fr);
+  row-gap: 7px;
+}
+
+.calendar-grid[data-compact="true"] {
+  width: min(100%, 400px);
+  align-self: center;
+}
+
+.calendar-step {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--color-rule);
+  border-radius: 7px;
+}
+
+.calendar-step:enabled:hover {
+  background: var(--color-wash);
+}
+
+.calendar-step:disabled {
+  color: var(--color-faint);
+}
+
+.calendar-day {
+  display: grid;
+  aspect-ratio: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 1px;
+}
+
+.calendar-square {
+  border-radius: 2.5px;
+}
+
+.calendar-grid[data-compact="true"] .calendar-day {
+  padding: 2px;
+}
+
+.calendar-grid[data-compact="true"] .calendar-square {
+  border-radius: 4px;
+}
+
+.calendar-day:hover .calendar-square {
+  outline: 1px solid var(--color-muted);
+}
+
+.calendar-day[aria-pressed="true"] .calendar-square {
+  outline: none;
+  box-shadow:
+    0 0 0 1px var(--color-ground),
+    0 0 0 2.5px var(--color-ink);
+  z-index: 1;
+}
+
+@media (max-width: 767px) {
+  .calendar-step {
+    width: 34px;
+    height: 34px;
+  }
+}

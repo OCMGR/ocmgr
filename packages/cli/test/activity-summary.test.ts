@@ -97,13 +97,14 @@ describe.skipIf(databaseUrl() === null)('activity summary CLI', () => {
   afterAll(async () => {
     await t?.close();
   });
-  it('routes the lazy subcommand, inherited member flag, window and JSON output', () => {
+  it.each(['week', 'day'])('routes the lazy subcommand and returns %s buckets', (unit) => {
     const result = spawnSync(
       process.execPath,
       [
         bin,
         'activity',
         'summary',
+        ...(unit === 'day' ? ['--granularity', 'day'] : []),
         '--member',
         member,
         '--days',
@@ -120,7 +121,11 @@ describe.skipIf(databaseUrl() === null)('activity summary CLI', () => {
     expect(result.status, result.stderr).toBe(0);
     const output = ActivitySummaryOutput.parse(JSON.parse(result.stdout));
     expect(output.sources).toEqual([
-      { source: 'github', total: 1, buckets: [1, ...Array<number>(12).fill(0)] },
+      {
+        source: 'github',
+        total: 1,
+        buckets: [1, ...Array<number>(unit === 'day' ? 89 : 12).fill(0)],
+      },
     ]);
   });
 });

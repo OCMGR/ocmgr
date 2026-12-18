@@ -1014,24 +1014,31 @@ export function registerMembers(program: Command): void {
     );
   activity
     .command('summary')
-    .description('Complete per-source weekly counts for one member, without event pages')
+    .description('Complete per-source counts for one member, without event pages')
+    .option('--granularity <unit>', 'Rolling weeks (week, default) or UTC calendar dates (day)')
     .option('--days <n>', 'Window in days (1–366; default 90)')
     .option('--until <date>', 'Inclusive window end (default now)')
     .action(
-      withOutput(async (out, opts: GlobalOptions & { days?: string; until?: string }) => {
-        const input = ActivitySummaryInput.parse({
-          member_id: activity.opts().member,
-          ...(opts.days === undefined ? {} : { days: Number(opts.days) }),
-          ...(opts.until === undefined ? {} : { until: isoDate(opts.until, '--until') }),
-        });
-        const ws = requireWorkspace(opts.workspace);
-        const h = openHandles();
-        try {
-          out.result(await h.db.tenant(ws, (tx) => activitySummary(tx, input)));
-        } finally {
-          await h.close();
-        }
-      }),
+      withOutput(
+        async (
+          out,
+          opts: GlobalOptions & { days?: string; until?: string; granularity?: string },
+        ) => {
+          const input = ActivitySummaryInput.parse({
+            granularity: opts.granularity,
+            member_id: activity.opts().member,
+            ...(opts.days === undefined ? {} : { days: Number(opts.days) }),
+            ...(opts.until === undefined ? {} : { until: isoDate(opts.until, '--until') }),
+          });
+          const ws = requireWorkspace(opts.workspace);
+          const h = openHandles();
+          try {
+            out.result(await h.db.tenant(ws, (tx) => activitySummary(tx, input)));
+          } finally {
+            await h.close();
+          }
+        },
+      ),
     );
   activity
     .command('threads')

@@ -1631,22 +1631,26 @@ const ROUTES: Record<string, (url: URL) => unknown> = {
   }),
   '/v1/activity/summary': (url) => {
     const days = Number(url.searchParams.get('days') ?? 90);
-    const until = new Date(fixtureNow);
-    const since = new Date(until.getTime() - days * 86_400_000);
-    const count = Math.ceil(days / 7);
+    const daily = url.searchParams.get('granularity') === 'day';
+    const until = new Date(url.searchParams.get('until') ?? fixtureNow);
+    const since = new Date(until.getTime() - (daily ? days - 1 : days) * 86_400_000);
+    if (daily) since.setUTCHours(0, 0, 0, 0);
+    const count = daily ? days : Math.ceil(days / 7);
     const page = ROUTES['/v1/activity']?.(url) as {
       events: { source: string; occurredAt: string }[];
     };
     const sources = new Map<string, { source: string; total: number; buckets: number[] }>();
     for (const event of page.events) {
       const age = until.getTime() - Date.parse(event.occurredAt);
-      if (age < 0 || age > days * 86_400_000) continue;
+      if (age < 0 || Date.parse(event.occurredAt) < since.getTime()) continue;
       const row = sources.get(event.source) ?? {
         source: event.source,
         total: 0,
         buckets: Array<number>(count).fill(0),
       };
-      const bucket = count - 1 - Math.min(count - 1, Math.floor(age / 604_800_000));
+      const bucket = daily
+        ? Math.floor((Date.parse(event.occurredAt) - since.getTime()) / 86_400_000)
+        : count - 1 - Math.min(count - 1, Math.floor(age / 604_800_000));
       row.buckets[bucket] = (row.buckets[bucket] ?? 0) + 1;
       row.total++;
       sources.set(event.source, row);

@@ -2309,7 +2309,7 @@ export interface paths {
     };
     /**
      * Summarise member activity
-     * @description Complete per-source counts and weekly buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.
+     * @description Complete per-source counts and weekly or UTC daily buckets for one member, without fetching event pages or message text. Merged ids are followed and erased activity is excluded. Includes every source and event type, including staff activity.
      *
      *     Needs the `read` scope. The same capability is `get_activity_summary` over MCP and `ocmgr activity summary` at a terminal.
      */
@@ -15170,6 +15170,8 @@ export interface operations {
         member_id: string;
         /** @description Complete window in days, ending at until. */
         days?: number | null;
+        /** @description Default week uses rolling seven-day buckets. Day counts UTC calendar dates including the date of until, starting at midnight on the first date. */
+        granularity?: 'week' | 'day';
         /** @description Inclusive window end; defaults to the server time. */
         until?: string;
       };
@@ -15202,7 +15204,7 @@ export interface operations {
             since: string;
             /**
              * Format: date-time
-             * @description Inclusive window end and anchor for seven-day buckets.
+             * @description Inclusive window end and bucket anchor.
              */
             until: string;
             /** @description Sources with activity, ordered by total descending then source. */
@@ -15211,7 +15213,7 @@ export interface operations {
               source: string;
               /** @description Every event in the window, without a row cap. */
               total: number;
-              /** @description Oldest first, ceil(days / 7) buckets. Each spans seven days back from until; the oldest may be shorter. Empty weeks are zero. */
+              /** @description Oldest first, zero-filled. By default ceil(days / 7) rolling weeks ending at until, oldest possibly shorter. With granularity day, one bucket per UTC date. */
               buckets: number[];
             }[];
             memberRef?: string;

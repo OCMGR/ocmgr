@@ -1,7 +1,8 @@
-import { Link, useParams } from '@tanstack/react-router';
+import { Link, useParams, useRouterState } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ApiError } from '../../api/client.js';
 import { useCanWrite } from '../../api/permissions.js';
+import type { SourceKind } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { errorCopy } from '../../lib/error-copy.js';
@@ -20,6 +21,7 @@ import { AddTag } from './add-tag.js';
 import { ConfirmDialog } from './confirmation.js';
 import { Contributions } from './contributions.js';
 import { EraseMember } from './erase.js';
+import { Glance } from './glance.js';
 import { HistoryTab } from './history.js';
 import { Identity, SplitAccount } from './identity.js';
 import { KeyFacts } from './key-facts.js';
@@ -47,6 +49,7 @@ export function Member() {
 }
 function MemberScreen() {
   const phone = usePhone();
+  const rawSource = useRouterState({ select: (s) => s.location.search.source });
   const [allTags, setAllTags] = useState(false);
   const {
     id,
@@ -110,6 +113,9 @@ function MemberScreen() {
     );
   }
   const data = member.data;
+  const source = data?.identities.find((i) => i.source === rawSource)?.source as
+    | SourceKind
+    | undefined;
   /*
    * An erased member's record stays, empty, so history adds up. It must not
    * look like a live profile or offer to add to it: no notify,
@@ -387,6 +393,9 @@ function MemberScreen() {
                 </div>
               )}
               {!erased && <KeyFacts member={data} pending={pending.length} />}
+              {!erased && phone && tab !== 'activity' && (
+                <Glance key={data.memberId} member={data} source={source} phone />
+              )}
             </div>
             {data.requestedMemberId && (
               <p className="border-b border-rule bg-wash px-6 py-3 text-base">
@@ -398,7 +407,7 @@ function MemberScreen() {
                 {tab === 'activity' ? (
                   <ActivityTab key={id} memberId={data.memberId} />
                 ) : (
-                  <Contributions member={data} />
+                  <Contributions member={data} source={source} />
                 )}
               </div>
               {erased ? (
