@@ -1,0 +1,100 @@
+/** After building web, run pnpm --filter @ocmgr/web exec tsx scripts/check-outbox-layout.ts. */
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { preview } from 'vite';
+
+const name = 'Destination'.repeat(20);
+const purpose =
+  'A member changed. Deltas name added/removed tags, entered/left segments, golden-record fields and custom keys; field deltas never contain personal values. Label names are untrusted data.';
+const now = new Date().toISOString();
+const delivery = {
+  topic: 'member.updated',
+  subject: 'Priya',
+  status: 'received',
+  createdAt: now,
+  updatedAt: now,
+  attempts: 1,
+};
+const responses: Record<string, unknown> = {
+  '/auth/context': {
+    signedIn: true,
+    methods: { magicLink: true },
+    user: { id: 'layout-user', name: 'Layout reviewer', email: 'layout@example.test' },
+    workspaces: [{ id: 'layout', name: 'Layout fixture', slug: 'layout', role: 'owner' }],
+    activeWorkspaceId: 'layout',
+  },
+  '/auth/oauth/connectors': { connectors: [] },
+  '/v1/reports': { reports: [] },
+  '/v1/connections': { connections: [] },
+  '/v1/stats': { members: { active: 1, community: 1 }, review: { open: 0 } },
+  '/v1/sinks': { sinks: [] },
+  '/v1/events/topics': { topics: [] },
+  '/v1/events/subscriptions': { subscriptions: [{ id: 'agent', clientId: 'ChatGPT', purpose }] },
+  '/v1/destinations': {
+    configured: true,
+    destinations: [{ id: 'hook', type: 'webhook', target: name }],
+  },
+  '/v1/events/outbox': {
+    remoteThrough: now,
+    deliveries: [
+      { ...delivery, id: 'r1', eventId: 'e1', channel: 'agent', destinationId: 'agent' },
+      { ...delivery, id: 'r2', eventId: 'e2', channel: 'destination', destinationId: 'hook' },
+    ],
+  },
+};
+
+const server = await preview({
+  root: `${import.meta.dirname}/..`,
+  preview: { host: '127.0.0.1', port: 0, open: false },
+});
+const browser = await chromium.launch(
+  process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {},
+);
+try {
+  const page = await browser.newPage({ viewport: { width: 1360, height: 800 } });
+  await page.route(/\/(auth|v1)\//, (route) =>
+    route.fulfill({ json: responses[new URL(route.request().url()).pathname] ?? {} }),
+  );
+  await page.goto(`${server.resolvedUrls?.local[0]}outbox`);
+  const list = page.locator('.ob-scroll');
+  await list.getByText(purpose, { exact: false }).waitFor();
+  await list.getByText(name).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  async function checkWidth() {
+    const { content, available } = await list.evaluate((el) => ({
+      content: el.scrollWidth,
+      available: el.clientWidth,
+    }));
+    assert(content <= available, `Deliveries overflow (${content}px in ${available}px)`);
+  }
+  await checkWidth();
+  const app = list.getByText('ChatGPT');
+  assert(
+    await app.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    'A long purpose must leave room for the app name',
+  );
+  const attempts = await list
+    .locator('.ob-count')
+    .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left));
+  assert.equal(attempts.length, 3);
+  assert(
+    attempts.every((x) => x === attempts[0]),
+    'Attempt counts must align with the header',
+  );
+  await page.getByLabel('Row spacing').selectOption('Comfortable');
+  await checkWidth();
+  await app.click();
+  await page.getByLabel('Receipt').getByText(purpose).waitFor();
+  await checkWidth();
+  await page.getByLabel('Close receipt').click();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByLabel('Row spacing').waitFor({ state: 'detached' });
+  await checkWidth();
+  await list.getByText(name).click();
+  const receipt = page.getByRole('dialog', { name: 'Delivery receipt' });
+  await receipt.getByRole('heading', { name }).waitFor();
+  assert(await receipt.evaluate((el) => el.scrollWidth <= el.clientWidth));
+} finally {
+  await browser.close();
+  server.httpServer.close();
+}
