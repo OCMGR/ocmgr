@@ -327,3 +327,28 @@
     flex: auto;
   }
 }
+
+@media (min-width: 768px) and (max-width: 1240px) {
+  .ob-tools[data-expanded="false"]
+    > :is(.ob-find, select[aria-label="Destination"], select[aria-label="Event"]) {
+    display: none;
+  }
+  .ob-tools[data-expanded="true"]
+    > :is(.ob-find, select[aria-label="Destination"], select[aria-label="Event"]) {
+    order: 2;
+  }
+}
+@media (min-width: 768px) and (max-width: 900px) {
+  .ob-tools {
+    padding-inline: 10px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .ob-tools select,
+  .ob-btn {
+    padding-inline: 5px;
+  }
+  .ob-tabs button {
+    padding-inline: 6px;
+  }
+}

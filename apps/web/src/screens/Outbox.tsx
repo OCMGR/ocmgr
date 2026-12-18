@@ -129,6 +129,8 @@ export function Outbox() {
   return (
     <>
       <PageHeader
+        inlinePhoneActions
+        phoneSummary={null}
         title={history ? 'Event history' : attempts ? 'Delivery attempts' : 'Outbox'}
         summary={
           history
@@ -142,12 +144,12 @@ export function Outbox() {
           ) : (
             <button
               type="button"
-              className="p-3"
+              className="flex h-9 items-center gap-1.5 px-2 text-cell"
               aria-label="Filter deliveries"
               aria-expanded={filters}
               onClick={() => setFilters(!filters)}
             >
-              <FilterIcon />
+              <FilterIcon /> Filter
             </button>
           )
         }
@@ -343,7 +345,7 @@ function Deliveries({
   );
   return (
     <div className="ob">
-      <div className="ob-tools">
+      <div className="ob-tools" data-expanded={more}>
         <div className="ob-tabs">
           <button
             type="button"
@@ -384,7 +386,14 @@ function Deliveries({
               onClick={() => setMore(!more)}
             >
               <FilterIcon />
-              Filter{query.channel || (query.status && !attention) ? ' •' : ''}
+              Filter
+              {query.channel ||
+              query.destinationId ||
+              query.eventId ||
+              query.topic ||
+              (query.status && !attention)
+                ? ' •'
+                : ''}
             </button>
             <select
               aria-label="Row spacing"
