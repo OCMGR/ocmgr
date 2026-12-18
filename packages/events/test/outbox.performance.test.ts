@@ -199,6 +199,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
       { status: 'attention' as const },
       { destinationId: 'dest_5' },
       { topic: 'topic.3' },
+      { channel: 'destination' as const, status: 'attention' as const },
     ]) {
       const statement = outboxStatement(q, scope);
       if (!statement) throw Error('Expected query');

@@ -243,7 +243,7 @@ export function outboxStatement(query: Query, scope: Scope) {
  order by ${b.at} desc,d.id desc limit ${limit})`);
   }
   if (!streams.length) return null;
-  return sql`with page as materialized (${sql.join(streams, sql` union all `)}
+  return sql`with page as materialized (select * from (${sql.join(streams, sql` union all `)}) as combined
  order by created desc,source desc,id desc limit ${limit})
  select p.*,to_char(p.created at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as stamp,
  ${scope.names ? sql`coalesce(m.attrs->>'name',m.attrs->>'handle',o.name)` : empty} as subject

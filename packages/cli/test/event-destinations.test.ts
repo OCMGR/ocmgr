@@ -300,6 +300,11 @@ it.skipIf(databaseUrl() === null)(
             .stdout,
         );
       const before = fake.calls.length;
+      // Publication history alone is not a receipt. Listing is local, even with a live client.
+      expect(await command(['outbox', '--event', event.id, '--limit', '1'])).toMatchObject({
+        deliveries: [],
+      });
+      expect(fake.calls).toHaveLength(before);
       expect(await command(['publish', '--since', since, '--dry-run'])).toMatchObject({
         matched: 1,
         unpublished: 1,
