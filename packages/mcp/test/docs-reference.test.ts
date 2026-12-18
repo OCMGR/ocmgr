@@ -12,7 +12,7 @@ import { OrganisationSetPreviewInput } from '@ocmgr/engine';
 import { readFileSync } from 'node:fs';
 import { SEGMENT_FIELDS } from '@ocmgr/core';
 import { describe, expect, it } from 'vitest';
-import { ACCESS_NOTES, docsReference } from '../../../scripts/docs-reference.js';
+import { ACCESS_NOTES, docsReference, referenceScope } from '../../../scripts/docs-reference.js';
 import { ExportMembersInput, SearchMembersInput } from '../src/schemas/members.js';
 import { TOOLS } from '../src/tools/index.js';
 
@@ -28,6 +28,16 @@ describe('docs tool reference', () => {
       'run `pnpm exec tsx scripts/generate-docs-reference.ts` and commit docs/reference/tools.json',
     ).toBe(true);
   }, 60_000);
+
+  it('lists every adminOnly tool as admin even with a weaker REST binding', () => {
+    const entries: { name: string; scope: string }[] = JSON.parse(committed);
+    const scopes = new Map(entries.map(({ name, scope }) => [name, scope]));
+    for (const tool of TOOLS) {
+      if (!tool.adminOnly) continue;
+      expect(scopes.get(tool.name), tool.name).toBe('admin');
+      expect(referenceScope(tool, tool.write ? 'write' : 'read'), tool.name).toBe('admin');
+    }
+  });
 
   it('describes last seen as profile/activity timestamps, excluding presence-only visits', () => {
     const descriptions = [

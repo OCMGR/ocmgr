@@ -6,12 +6,12 @@
  *
  * Everything a reference page renders comes from here: each tool's input
  * schema, its CLI command, arguments and flags, its REST route, and the scope
- * it actually needs, which is the REST binding's when it names one, admin when
- * the handler checks for an admin itself, and otherwise write or read.
+ * it actually needs. The REST scope check runs before the handler, so a
+ * binding cannot lower a tool's own admin requirement.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { BINDINGS } from '../apps/api/src/v1/bindings/index.js';
+import { BINDINGS, type RouteBinding } from '../apps/api/src/v1/bindings/index.js';
 import { TOOLS } from '../packages/mcp/src/tools/index.js';
 
 type Tool = (typeof TOOLS)[number];
@@ -58,6 +58,11 @@ function command(tree: CliNode[], cli: string): CliNode | undefined {
  */
 const CHECKS_ADMIN = /\brequire[A-Za-z]*Admin\(|if\s*\(\s*!ctx\.adminEnabled\s*\)\s*\{?\s*throw/;
 
+export function referenceScope(tool: Tool, bindingScope: RouteBinding['scope']) {
+  if (tool.adminOnly || CHECKS_ADMIN.test(tool.handler.toString())) return 'admin';
+  return bindingScope ?? (tool.write ? 'write' : 'read');
+}
+
 /**
  * Who may call a tool, where the scope's usual rule does not say it. Keyed by tool name;
  * every entry must name a tool that exists, which the test checks.
@@ -91,16 +96,13 @@ export async function docsReference(): Promise<string> {
   const byGroup = await groups();
   const tools = TOOLS.map((tool) => {
     const cli = command(tree, tool.cli);
-    const scope =
-      restScope.get(tool.name) ??
-      (CHECKS_ADMIN.test(tool.handler.toString()) ? 'admin' : tool.write ? 'write' : 'read');
     return {
       name: tool.name,
       title: tool.title,
       description: tool.description,
       group: byGroup.get(tool.name) ?? 'workspace',
       write: tool.write,
-      scope,
+      scope: referenceScope(tool, restScope.get(tool.name)),
       ...(ACCESS_NOTES[tool.name] !== undefined ? { access: ACCESS_NOTES[tool.name] } : {}),
       cli: tool.cli,
       route: tool.route,
