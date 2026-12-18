@@ -441,7 +441,32 @@ export function createWorker(options: WorkerOptions): Worker {
         ...defaults,
         ...sendOptions,
       });
-    return boss.send(job.name, tracedPayload(payload), { ...defaults, ...sendOptions });
+    const send = { ...defaults, ...sendOptions };
+    const id = await boss.send(job.name, tracedPayload(payload), send);
+    // A fresh dirty mark can reserve the pending slot during a productive
+    // batch. Advance only that short-policy slot (job_i1). A singleton-key
+    // boss.update could also pick up a retry and erase its failure backoff.
+    if (
+      id === null &&
+      job.name === 'profile.derived' &&
+      send.startAfter === 0 &&
+      send.singletonKey
+    ) {
+      if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error('unexpected pg-boss schema');
+      await (send.db ?? boss.getDb()).executeSql(
+        `WITH advanced AS (
+           UPDATE ${schema}.job
+           SET start_after = now(), keep_until = now() + (keep_until - start_after)
+           WHERE name = $1 AND state = 'created' AND policy = 'short'
+             AND COALESCE(singleton_key, '') = $2 AND start_after > now()
+           RETURNING name
+         )
+         SELECT pg_notify('pgboss_' || left(encode(sha224('${schema}'::bytea), 'hex'), 24), name)
+         FROM advanced`,
+        [job.name, send.singletonKey],
+      );
+    }
+    return id;
   };
 
   const enqueueBatch = createBatchEnqueuer(boss, schema);

@@ -16,7 +16,12 @@ function inboundJob(name = 'ingest.inbound') {
   });
 }
 const job = inboundJob();
-type Payload = { id: string; busyDeferrals?: number; capDeferrals?: number };
+type Payload = {
+  id: string;
+  busyDeferrals?: number;
+  capDeferrals?: number;
+  fenceDeferrals?: number;
+};
 type Row = {
   id: string;
   name: string;
@@ -90,6 +95,12 @@ function fixture(name = job.name) {
         row.data.busyDeferrals = Math.max(row.data.busyDeferrals ?? 0, Number(values[2]));
       if (values[3] !== null)
         row.data.capDeferrals = Math.max(row.data.capDeferrals ?? 0, Number(values[3]));
+      if (values[7] != null) {
+        expect(sql).toContain(
+          "'fenceDeferrals', greatest((data->>'fenceDeferrals')::numeric, $8::numeric)",
+        );
+        row.data.fenceDeferrals = Math.max(row.data.fenceDeferrals ?? 0, Number(values[7]));
+      }
       row.startAfter = Math.max(row.startAfter, Number(values[4]));
       if (row.group === undefined) {
         if (values[5] !== null) row.group = String(values[5]);
@@ -137,7 +148,7 @@ describe('inbound admission without a custom unique index', () => {
           groupTier: 'normal',
           data: { id: 'receipt', busyDeferrals: 17, capDeferrals: 3 },
         });
-      expect(f.executeSql.mock.calls[0]?.[1].slice(5)).toEqual(['member-group', 'normal']);
+      expect(f.executeSql.mock.calls[0]?.[1].slice(5, 7)).toEqual(['member-group', 'normal']);
     },
   );
 
@@ -481,3 +492,20 @@ describe('inbound admission without a custom unique index', () => {
     expect(f.send).toHaveBeenCalledOnce();
   });
 });
+
+it.each(['ingest.inbound', 'piece.inbound'])(
+  'preserves fence progress when a sweep wins the created slot in %s',
+  async (name) => {
+    const f = fixture(name);
+    f.insert(name, { id: 'receipt' });
+    await f.enqueue({ id: 'receipt', fenceDeferrals: 8 }, { startAfter: 5 });
+    expect(f.first().data).toEqual({ id: 'receipt', fenceDeferrals: 8 });
+    await f.enqueue({ id: 'receipt', busyDeferrals: 16, fenceDeferrals: 2 });
+    await f.enqueue({ id: 'receipt' });
+    expect(f.pending()).toHaveLength(1);
+    expect(f.first()).toMatchObject({
+      data: { id: 'receipt', busyDeferrals: 16, fenceDeferrals: 8 },
+      startAfter: 5,
+    });
+  },
+);

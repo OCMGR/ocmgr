@@ -4,7 +4,12 @@ import { backfillRetryDelay, DeferredBackfillError } from './backfill-retry.js';
 import { connectionRequestCounter } from './connection-request-counter.js';
 import { storedConnectorSettings } from './connector-config.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
-import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
+import {
+  type IngestAttempt,
+  IngestFenceBusyError,
+  ingestTransaction,
+  lockIngestGraph,
+} from './ingest-transaction.js';
 import { runTonePass, type ToneOptions } from './tone.js';
 import type { ToneEvent } from './tone-state.js';
 
@@ -226,6 +231,9 @@ async function runPage<T>(
   db: TenantDb,
   workspaceId: string,
   dryRun: boolean,
+  connectionKind: string,
+  log: BackfillOptions['log'],
+  signal: AbortSignal | undefined,
   fn: (tx: TenantTx, mode: GraphFenceMode, attempt: IngestAttempt) => Promise<T>,
 ): Promise<T> {
   try {
@@ -237,7 +245,7 @@ async function runPage<T>(
         if (dryRun) throw new Rollback(result);
         return result;
       },
-      { memberBusyRetries: 3, exclusiveOnBusy: true },
+      { memberBusyRetries: 3, exclusiveOnBusy: true, connectionKind, log, signal },
     );
   } catch (err) {
     if (err instanceof Rollback) return err.result as T;
@@ -276,6 +284,9 @@ export async function runBackfill(
 ): Promise<BackfillReport> {
   const connectionId = requestedConnectionId.toLowerCase();
   const dryRun = options.dryRun === true;
+  const commitPage = <T>(
+    fn: (tx: TenantTx, mode: GraphFenceMode, attempt: IngestAttempt) => Promise<T>,
+  ) => runPage(db, workspaceId, dryRun, connector.name, options.log, options.signal, fn);
   const dispatchId = options.queuedDispatchId;
   const deferDerived = options.onDerived !== undefined || options.queuedPageId !== undefined;
   if (options.queuedPageId !== undefined && (options.pages !== 1 || dryRun)) {
@@ -693,7 +704,7 @@ export async function runBackfill(
       for (const [index, rows] of batches.entries()) {
         const final = index === batches.length - 1;
         const batch = final ? { ...page, ...rows } : rows;
-        const committed = await runPage(db, workspaceId, dryRun, async (tx, mode, attempt) => {
+        const committed = await commitPage(async (tx, mode, attempt) => {
           let toneEvents: ToneEvent[] = [];
           if (
             page.presence ||
@@ -705,11 +716,9 @@ export async function runBackfill(
             // Vault fence shared: only excludes erasure and rotation (ADR 0053).
             await lockVault(tx, 'shared', 'backfill.page');
           // Graph fence shared: page member writes are locked; derived work is deferred (ADR 0053).
-          await lockWorkspace(
-            tx,
-            !deferDerived || finalGithubEvidence ? 'exclusive' : mode,
-            'backfill.page',
-          );
+          if (!deferDerived || finalGithubEvidence)
+            await lockWorkspace(tx, 'exclusive', 'backfill.page');
+          else await lockIngestGraph(tx, mode, 'backfill.page');
           const lockedMembers = new Set(
             (
               await lockIngestMembers(tx, connectionId, batch, {
@@ -765,7 +774,9 @@ export async function runBackfill(
               fragments: batch.fragments,
               activities: batch.activities,
               ...(final && earlier.length && page.labels?.length
-                ? { previousPageIdentityIds: earlier.flatMap((batch) => batch.touchedIdentityIds) }
+                ? {
+                    previousPageIdentityIds: earlier.flatMap((batch) => batch.touchedIdentityIds),
+                  }
                 : {}),
               onToneEvents: (events) => {
                 toneEvents = events;
@@ -806,7 +817,9 @@ export async function runBackfill(
           if (final && connector.polling)
             await tx
               .update(schema.pieceStates)
-              .set({ nextPollAt: new Date(clock().getTime() + connectorPollIntervalMs(connector)) })
+              .set({
+                nextPollAt: new Date(clock().getTime() + connectorPollIntervalMs(connector)),
+              })
               .where(eq(schema.pieceStates.connectionId, connectionId));
           await rebuildKeys(tx, r.touchedIdentityIds, { excludedDomains: excluded });
           // Refresh existing accounts' golden
@@ -1020,14 +1033,20 @@ export async function runBackfill(
       // persist only our safe diagnostic, even when the caller sees the cause.
       // Local worker pressure says nothing about the source: no provider budget,
       // no `error` status and no `connection.unhealthy`, queued or at a terminal.
-      const membersBusy = err instanceof MembersBusyError;
-      const capacity = isPieceCapacityError(err) || membersBusy;
+      const lockMessage =
+        err instanceof MembersBusyError
+          ? 'Members are busy; retry the backfill from its saved cursor.'
+          : err instanceof IngestFenceBusyError
+            ? 'Graph updates are busy. Retry the backfill from its saved cursor.'
+            : undefined;
+      const lockBusy = lockMessage !== undefined;
+      const capacity = isPieceCapacityError(err) || lockBusy;
       const budgetReset =
         err instanceof ConnectorError && err.cause instanceof ConnectorMonthlyBudgetError
           ? err.cause
           : undefined;
       const retryDelay =
-        membersBusy && options.queuedPageId !== undefined
+        lockBusy && options.queuedPageId !== undefined
           ? 1 + Math.floor(Math.random() * 5)
           : err instanceof ConnectorError &&
               options.queuedPageId !== undefined &&
@@ -1037,11 +1056,7 @@ export async function runBackfill(
       const deferred = retryDelay !== null;
       const message = deferred
         ? undefined
-        : membersBusy
-          ? 'Members are busy; retry the backfill from its saved cursor.'
-          : capacity
-            ? PIECE_BUSY_MESSAGE
-            : safeFailureReason(err);
+        : (lockMessage ?? (capacity ? PIECE_BUSY_MESSAGE : safeFailureReason(err)));
       await db.tenant(workspaceId, async (tx) => {
         await finishIngestRun(tx, ingestRunId, {
           status: deferred ? 'deferred' : 'failed',

@@ -11,7 +11,6 @@ import {
 } from '@ocmgr/core';
 import {
   type GraphFenceMode,
-  lockWorkspace,
   MembersBusyError,
   readUsageLimit,
   schema,
@@ -53,7 +52,12 @@ import { preparedPieceWebhookUrl } from './hookdeck.js';
 import { recordInbound } from './inbound.js';
 import { ingest } from './ingest.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
-import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
+import {
+  type IngestAttempt,
+  IngestFenceBusyError,
+  ingestTransaction,
+  lockIngestGraph,
+} from './ingest-transaction.js';
 import { rebuildKeys, recentExcludedDomains } from './keys.js';
 import { resolveConnectionCredentials } from './oauth.js';
 import { assertPieceGrant } from './piece-checkpoint.js';
@@ -106,6 +110,7 @@ export async function pollPiece(
   onToneEvents?: (ids: string[]) => Promise<void>,
   signal?: AbortSignal,
   onPollClock?: (clock: string) => void,
+  log?: (message: string, fields?: Record<string, unknown>) => void,
 ) {
   const loaded = await db.tenant(workspaceId, async (tx) => {
     const [connection] = await tx
@@ -477,7 +482,7 @@ export async function pollPiece(
       await lockVault(tx, 'shared');
     // Graph fence shared: member writes are locked; derived work is deferred (ADR 0053).
     // Labels too: a definition write throws SegmentDefinitionWrite and retries exclusive.
-    await lockWorkspace(tx, mode, 'piece.poll');
+    await lockIngestGraph(tx, mode, 'piece.poll');
     const lockedMembers = new Set(
       (
         await lockIngestMembers(tx, connectionId, page, {
@@ -605,6 +610,9 @@ export async function pollPiece(
   const committed = await ingestTransaction(db, workspaceId, commitPage, {
     memberBusyRetries: 3,
     exclusiveOnBusy: true,
+    connectionKind: String(loaded.connection.config.connector),
+    signal,
+    log,
   });
   // Dispatch and acknowledgement may still fail after this schedule commits.
   if (committed) onPollClock?.(nextPollAt.toISOString());
@@ -711,12 +719,14 @@ export function pieceJobs(runtime: PieceJobRuntime) {
           (clock) => {
             pollClock = clock;
           },
+          ctx.log,
         );
         if (effects) {
           await runtime.dispatch(ctx, p.workspaceId, effects);
           await acknowledgePieceEffects(ctx.db, p.workspaceId, p.connectionId, effects.id);
         }
       } catch (error) {
+        const fenceBusy = error instanceof IngestFenceBusyError;
         const cancelled = isPieceCancelledError(error);
         // A refresh that never started is local pressure too, and says nothing.
         const refreshBusy = isOAuthBusyError(error);
@@ -725,24 +735,25 @@ export function pieceJobs(runtime: PieceJobRuntime) {
         ctx.log(
           cancelled
             ? 'piece: poll cancelled'
-            : refreshBusy || membersBusy
+            : refreshBusy || membersBusy || fenceBusy
               ? 'piece: poll deferred'
               : 'piece: poll failed',
           { connection_id: p.connectionId, ...failureIdentity(error) },
         );
-        const capacity = isPieceCapacityError(error) || refreshBusy || membersBusy;
-        const seconds = membersBusy
-          ? 1 + Math.floor(Math.random() * 5)
-          : error instanceof Error && 'retryAfterSeconds' in error
-            ? Number(error.retryAfterSeconds)
-            : 300;
+        const capacity = isPieceCapacityError(error) || refreshBusy || membersBusy || fenceBusy;
+        const seconds =
+          membersBusy || fenceBusy
+            ? 1 + Math.floor(Math.random() * 5)
+            : error instanceof Error && 'retryAfterSeconds' in error
+              ? Number(error.retryAfterSeconds)
+              : 300;
         if (pollClock !== undefined)
           await ctx.db.tenant(p.workspaceId, (tx) =>
             tx
               .update(schema.pieceStates)
               .set({
                 // A stop says nothing about the source, so what was true before stays.
-                ...(cancelled || refreshBusy || membersBusy
+                ...(cancelled || refreshBusy || membersBusy || fenceBusy
                   ? {}
                   : { lastError: capacity ? PIECE_BUSY_MESSAGE : pollFailureReason(error) }),
                 nextPollAt: new Date(

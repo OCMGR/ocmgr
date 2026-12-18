@@ -101,8 +101,10 @@ export async function importCsvBatch(
   if (Date.parse(input.observedAt) > Date.now() + 300_000)
     throw new RequestRefusedError('USAGE', 'The file observation time is in the future.');
   const run = (nested: TenantTx, batch: typeof input) =>
-    ingestSavepoint(nested, (attempt, mode) =>
-      importCsvBatchIn(attempt, batch, actor, mapRows, mode, importRoot),
+    ingestSavepoint(
+      nested,
+      (attempt, mode) => importCsvBatchIn(attempt, batch, actor, mapRows, mode, importRoot),
+      { connectionKind: 'csv' },
     );
   if (!input.dry_run) return run(tx, input);
   // Roll back the entire preview, including any successful retry, without

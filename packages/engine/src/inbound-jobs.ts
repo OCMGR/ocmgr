@@ -27,6 +27,7 @@ import {
   processInbound,
   sweepInbound,
 } from './inbound.js';
+import { IngestFenceBusyError } from './ingest-transaction.js';
 
 const INBOUND_CONCURRENCY = 8;
 export const INBOUND_SWEEP_CRON = '* * * * *';
@@ -36,6 +37,8 @@ export const InboundJobPayload = z.strictObject({
   ...capDeferralsField,
   /** Times this delivery stepped aside from a held member row (ADR 0053). */
   busyDeferrals: z.number().int().min(1).max(64).optional(),
+  /** Fence misses are independent of member contention; preserve both on retry. */
+  fenceDeferrals: z.number().int().min(1).max(64).optional(),
 });
 /**
  * A delivery whose members another writer holds steps aside rather than queue
@@ -43,10 +46,12 @@ export const InboundJobPayload = z.strictObject({
  * it already locked, so one hot member could stall the whole workspace. After
  * this many deferrals it gets a short, bounded turn in the lock queue. Even
  * that attempt must roll back and defer if the member stays busy. At sixteen
- * deferrals a fresh exclusive graph fence drains shared writers for progress.
+ * deferrals it requests a fresh exclusive graph fence without queueing. After
+ * eight fence deferrals it gets a one-second bounded queue turn for progress.
  */
 export const MEMBER_BUSY_DEFERRALS = 8;
 export const MEMBER_BUSY_EXCLUSIVE = 16;
+export const FENCE_BUSY_DEFERRALS = 8;
 /** Whole seconds with jitter, so deliveries for one member do not retry in step. */
 export function memberBusyDelay(deferrals: number): number {
   return 1 + Math.floor(Math.random() * (1 + Math.min(deferrals, 4)));
@@ -373,11 +378,18 @@ export function inboundJobs(runtime: InboundRuntime) {
             memberLocksNoWait: busy < MEMBER_BUSY_DEFERRALS,
             memberLockTimeoutMs: busy < MEMBER_BUSY_EXCLUSIVE ? 50 : undefined,
             graphMode: busy >= MEMBER_BUSY_EXCLUSIVE ? 'exclusive' : undefined,
+            exclusiveFenceBudgetMs:
+              (runtime.name ?? 'ingest.inbound') === 'ingest.inbound' ? 1000 : 10_000,
+            boundedFenceWait: (p.fenceDeferrals ?? 0) >= FENCE_BUSY_DEFERRALS,
           },
         );
       } catch (error) {
-        if (!(error instanceof MembersBusyError)) throw error;
-        const startAfter = memberBusyDelay(busy);
+        const fenceBusy = error instanceof IngestFenceBusyError;
+        if (!fenceBusy && !(error instanceof MembersBusyError)) throw error;
+        // A stop during backoff is not another failed fence attempt. Leave
+        // recovery to the sweep, just as for a job stopped before preparation.
+        if (ctx.signal?.aborted) return deferStoppedInbound(ctx.db, p.workspaceId, p.id, ctx.now);
+        const startAfter = memberBusyDelay(fenceBusy ? (p.fenceDeferrals ?? 0) : busy);
         const until = new Date(ctx.now().getTime() + startAfter * 1000);
         // Suppress recovery until the delay expires. Queue admission also
         // skips existing successors after that deadline while a backlog waits.
@@ -392,17 +404,28 @@ export function inboundJobs(runtime: InboundRuntime) {
               and(eq(schema.inboundEvents.id, p.id), isNull(schema.inboundEvents.dispatchedAt)),
             ),
         );
-        await enqueue(process, { ...p, busyDeferrals: Math.min(busy + 1, 64) }, { startAfter });
+        await enqueue(
+          process,
+          {
+            ...p,
+            ...(fenceBusy
+              ? { fenceDeferrals: Math.min((p.fenceDeferrals ?? 0) + 1, 64) }
+              : { busyDeferrals: Math.min(busy + 1, 64) }),
+          },
+          { startAfter },
+        );
         recordMetric('datum.inbound.busy.deferrals', 1, {
-          level:
-            busy < MEMBER_BUSY_DEFERRALS
+          level: fenceBusy
+            ? 'fence'
+            : busy < MEMBER_BUSY_DEFERRALS
               ? 'nowait'
               : busy < MEMBER_BUSY_EXCLUSIVE
                 ? 'wait'
                 : 'exclusive',
         });
-        if (busy + 1 === MEMBER_BUSY_EXCLUSIVE) recordMetric('datum.inbound.busy.escalations', 1);
-        if (busy + 1 >= 64) recordMetric('datum.inbound.busy.capped', 1);
+        if (!fenceBusy && busy + 1 === MEMBER_BUSY_EXCLUSIVE)
+          recordMetric('datum.inbound.busy.escalations', 1);
+        if (!fenceBusy && busy + 1 >= 64) recordMetric('datum.inbound.busy.capped', 1);
         return;
       }
       if (!effects) return;

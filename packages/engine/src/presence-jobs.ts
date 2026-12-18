@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isOAuthBusyError } from '@ocmgr/connector-oauth';
 import type { Connector } from '@ocmgr/core';
 import {
-  lockWorkspace as lockGraph,
+  type GraphFenceMode,
   readUsageLimit,
   schema,
   type TenantDb,
@@ -10,12 +10,12 @@ import {
 } from '@ocmgr/db';
 import { CAP_DEFER_MAX_SECONDS, defineSystemJob } from '@ocmgr/jobs';
 import { lockWorkspace } from '@ocmgr/vault';
-import { and, eq, inArray, lte } from 'drizzle-orm';
+import { and, eq, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { storedConnectorSettings } from './connector-config.js';
 import { PresenceError } from './errors.js';
 import { lockIdentityMembers } from './ingest-member-locks.js';
-import { ingestTransaction } from './ingest-transaction.js';
+import { IngestFenceBusyError, ingestTransaction, lockIngestGraph } from './ingest-transaction.js';
 import { resolveConnectionCredentials } from './oauth.js';
 import { PushPresenceOutput, presenceIdentityIds, recordPresence } from './presence.js';
 
@@ -25,6 +25,8 @@ export const SyncPresenceOutput = z.strictObject({
   counts: PushPresenceOutput,
 });
 export interface PresenceRuntime {
+  signal?: AbortSignal | undefined;
+  log?: ((message: string, fields?: Record<string, unknown>) => void) | undefined;
   billingMode?: 'off' | 'polar';
   connectorFor(row: { kind: string; config: Record<string, unknown> }): Connector | undefined;
   now?: () => Date;
@@ -101,11 +103,16 @@ export async function syncPresence(
       .from(schema.connections)
       .where(eq(schema.connections.id, connectionId))
       .for('share');
-    const [source] = await tx
-      .select()
+    const [snapshot] = await tx
+      .select({
+        source: schema.presenceSources,
+        pollClock: sql<string>`${schema.presenceSources.nextPollAt}::text`,
+      })
       .from(schema.presenceSources)
       .where(eq(schema.presenceSources.connectionId, connectionId));
-    if (!connection || !source) throw new PresenceError('NOT_FOUND', 'Presence source not found.');
+    const source = snapshot?.source;
+    if (!connection || !source || !snapshot)
+      throw new PresenceError('NOT_FOUND', 'Presence source not found.');
     if (automatic && (await deferStoppedPresence(tx, connectionId, connection.status, now())))
       return null;
     if (!source.enabled || source.mode !== 'discourse')
@@ -113,7 +120,7 @@ export async function syncPresence(
         'USAGE',
         'Sync is for enabled Discourse presence. Circle collects during imports and daily reconciliation; PostHog uses its existing poller; other sources push daily records.',
       );
-    return { connection, source };
+    return { connection, source, pollClock: snapshot.pollClock };
   });
   if (loaded === null) return deferredPresence();
   try {
@@ -151,12 +158,12 @@ export async function syncPresence(
       throw new Error('Presence snapshot unavailable');
     if (page.nextCursor !== null && JSON.stringify(page.nextCursor) === JSON.stringify(cursor))
       throw new Error('Repeated presence cursor');
-    return await ingestTransaction(db, workspaceId, async (tx, mode) => {
+    const commit = async (tx: TenantTx, mode: GraphFenceMode) => {
       // Match pushPresence: vault fence before either row lock.
       // Vault fence shared: only excludes erasure and rotation (ADR 0053).
       await lockWorkspace(tx, 'shared');
       // Graph fence shared: presence upserts commute; member locks serialize segment evaluation (ADR 0053).
-      await lockGraph(tx, mode, 'presence.sync');
+      await lockIngestGraph(tx, mode, 'presence.sync');
       await lockIdentityMembers(
         tx,
         await presenceIdentityIds(tx, connectionId, page.presence ?? []),
@@ -207,9 +214,35 @@ export async function syncPresence(
       const result = { complete: page.nextCursor === null, counts };
       if (dryRun) throw new PresenceDryRun(result);
       return result;
+    };
+    return await ingestTransaction(db, workspaceId, commit, {
+      connectionKind: connector.name,
+      signal: runtime.signal,
+      log: runtime.log,
     });
   } catch (error) {
     if (error instanceof PresenceDryRun) return error.result;
+    if (error instanceof IngestFenceBusyError) {
+      if (!automatic || dryRun) throw error;
+      // Local pressure says nothing about source health. Preserve a newer
+      // checkpoint or operator wakeup, including sub-millisecond poll clocks.
+      await db.tenant(workspaceId, (tx) =>
+        tx
+          .update(schema.presenceSources)
+          .set({
+            nextPollAt: new Date(now().getTime() + (1 + Math.floor(Math.random() * 5)) * 1000),
+          })
+          .where(
+            and(
+              eq(schema.presenceSources.connectionId, connectionId),
+              eq(schema.presenceSources.revision, loaded.source.revision),
+              sql`${schema.presenceSources.nextPollAt} = ${loaded.pollClock}::timestamptz`,
+            ),
+          ),
+      );
+      runtime.log?.('presence: poll deferred', { connection_id: connectionId });
+      return deferredPresence();
+    }
     if (dryRun) throw error;
     // The commit's own refusal: another poll or an edit got there first. Not
     // a source failure, so it does not mark the source failed or say "verify
@@ -319,7 +352,7 @@ export function presenceJobs(runtime: PresenceRuntime) {
         ctx.db,
         p.workspaceId,
         p.connectionId,
-        { ...runtime, now: ctx.now },
+        { ...runtime, now: ctx.now, signal: ctx.signal, log: ctx.log },
         false,
         true,
       );

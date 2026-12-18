@@ -7,6 +7,7 @@ import {
   type TenantDb,
   TenantPostCommitError,
   type TenantTx,
+  tryLockWorkspace,
 } from '@ocmgr/db';
 import { pieceConfigSchema, pieceMapping, runRecipe } from '@ocmgr/pieces-host';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -15,13 +16,14 @@ import { ingest } from '../src/ingest.js';
 import { lockIngestMembers } from '../src/ingest-page-locks.js';
 import { ingestTransaction, SegmentDefinitionWrite } from '../src/ingest-transaction.js';
 import { resolveConnectionCredentials } from '../src/oauth.js';
-import { pollPiece } from '../src/piece-jobs.js';
+import { pieceJobs, pollPiece } from '../src/piece-jobs.js';
 import { readPieceStore, writePieceStore } from '../src/piece-store.js';
 import { runTonePass } from '../src/tone.js';
 
 vi.mock('@ocmgr/db', async (actual) => ({
   ...(await actual<typeof import('@ocmgr/db')>()),
   lockWorkspace: vi.fn(),
+  tryLockWorkspace: vi.fn(),
   readUsageLimit: vi.fn(),
 }));
 vi.mock('@ocmgr/pieces-host', async (actual) => ({
@@ -108,6 +110,7 @@ function fixture(piece: boolean) {
       then: (resolve: (rows: unknown[]) => unknown) => Promise.resolve(rows).then(resolve),
     };
   }
+  const updates = vi.fn((_patch: { nextPollAt: Date }) => query([]));
   const db = {
     tenant: vi.fn(async (_workspaceId, run) => {
       const tx = {
@@ -123,7 +126,7 @@ function fixture(piece: boolean) {
             ),
         }),
         insert: () => ({ values: vi.fn() }),
-        update: () => ({ set: () => query([]) }),
+        update: () => ({ set: updates }),
       } as unknown as TenantTx;
       return run(tx);
     }),
@@ -131,7 +134,7 @@ function fixture(piece: boolean) {
   vi.mocked(readPieceStore).mockResolvedValue({
     store: {},
     revision: 0,
-    pollClock: undefined,
+    pollClock: '2026-01-01 00:00:00.123456+00',
     state: {
       workspaceId: ws,
       connectionId,
@@ -170,11 +173,12 @@ function fixture(piece: boolean) {
       dispatch: vi.fn(),
       mappingFor: () => mapping,
     });
-  return { connection, prepare, inbound, poll };
+  return { connection, prepare, inbound, poll, db, mapping, updates };
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(tryLockWorkspace).mockResolvedValue(true);
   vi.mocked(ingest).mockResolvedValue(applied);
   vi.mocked(lockIngestMembers).mockImplementation(async () => new Map([['identity', memberId]]));
   vi.mocked(resolveConnectionCredentials).mockResolvedValue({});
@@ -203,11 +207,13 @@ it.each(['inbound', 'paidInbound', 'poll'] as const)(
       throw new SegmentDefinitionWrite();
     });
     await (path === 'poll' ? f.poll() : f.inbound());
-    expect(vi.mocked(lockWorkspace).mock.calls.map(([, mode]) => mode)).toEqual([
-      'shared',
-      'exclusive',
-    ]);
+    expect(vi.mocked(lockWorkspace).mock.calls.map(([, mode]) => mode)).toEqual(['shared']);
     expect(vi.mocked(lockIngestMembers).mock.calls[0]?.[3]).toMatchObject({ noWait: true });
+    expect(tryLockWorkspace).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      'exclusive',
+      path === 'poll' ? 'piece.poll' : 'inbound.commit',
+    );
     expect(vi.mocked(lockIngestMembers).mock.calls[1]?.[3]).toEqual({ noWait: false });
     expect(vi.mocked(ingest).mock.calls[1]?.[2]).toEqual(new Set([memberId]));
     expect(vi.mocked(ingest).mock.calls[1]?.[2]).not.toBe(vi.mocked(ingest).mock.calls[0]?.[2]);
@@ -240,7 +246,7 @@ it.each(['paidInbound', 'poll'] as const)(
 it('honors inbound graphMode even when labels are present', async () => {
   const f = fixture(false);
   await f.inbound('exclusive');
-  expect(lockWorkspace).toHaveBeenCalledWith(expect.anything(), 'exclusive', 'inbound.commit');
+  expect(tryLockWorkspace).toHaveBeenCalledWith(expect.anything(), 'exclusive', 'inbound.commit');
   expect(vi.mocked(lockIngestMembers).mock.calls[0]?.[3]).toEqual({ noWait: false });
 });
 
@@ -256,7 +262,6 @@ it.each(['paidInbound', 'poll'] as const)(
       'shared',
       'shared',
       'shared',
-      'exclusive',
     ]);
     expect(vi.mocked(lockIngestMembers).mock.lastCall?.[3]).toEqual({ noWait: false });
     expect(ingest).toHaveBeenCalledTimes(1);
@@ -333,4 +338,39 @@ it('does not retry a committed ingest when post-commit work deadlocks', async ()
   const commit = vi.fn();
   await expect(ingestTransaction({ tenant }, ws, commit)).rejects.toBe(error);
   expect(tenant).toHaveBeenCalledTimes(1);
+});
+
+it('completes a fence-busy piece poll with a new deadline and unchanged source health', async () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture(true);
+    vi.mocked(ingest).mockRejectedValueOnce(new SegmentDefinitionWrite());
+    vi.mocked(tryLockWorkspace).mockResolvedValue(false);
+    const dispatch = vi.fn();
+    const ctx = {
+      db: f.db,
+      now: () => new Date(),
+      log: vi.fn(),
+      enqueue: vi.fn(),
+      jobId: 'poll',
+      jobName: 'piece.poll',
+    };
+    const work = pieceJobs({
+      connectorFor: () => undefined,
+      mappingFor: () => f.mapping,
+      dispatch,
+    }).poll.run({ workspaceId: ws, connectionId }, ctx);
+    await Promise.all([expect(work).resolves.toBeUndefined(), vi.advanceTimersByTimeAsync(10_000)]);
+    expect(f.updates).toHaveBeenLastCalledWith({ nextPollAt: expect.any(Date) });
+    const patch = f.updates.mock.lastCall?.[0];
+    if (!patch) throw new Error('missing poll deferral');
+    const delay = patch.nextPollAt.getTime() - Date.now();
+    expect(delay).toBeGreaterThanOrEqual(1000);
+    expect(delay).toBeLessThanOrEqual(5000);
+    expect(ctx.log).toHaveBeenCalledWith('piece: poll deferred', expect.anything());
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(writePieceStore).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

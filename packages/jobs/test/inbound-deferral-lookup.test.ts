@@ -116,7 +116,7 @@ describe.skipIf(databaseUrl() === null)('inbound deferral lookup', () => {
             `insert into ${schema}.job
               (name, policy, state, singleton_key, data, blocked, start_after, keep_until, group_id, group_tier)
              select $1, 'short', state::${schema}.job_state, key,
-               jsonb_build_object('id', body_id, 'busyDeferrals', 8, 'capDeferrals', 4, 'extra', 'kept'),
+               jsonb_build_object('id', body_id, 'busyDeferrals', 8, 'capDeferrals', 4, 'fenceDeferrals', 2, 'extra', 'kept'),
                true, '2030-01-01T00:00:00Z', '2030-01-02T00:00:00Z', group_id, group_tier
              from (values
                ('created', $2, $2, null, null),
@@ -141,14 +141,20 @@ describe.skipIf(databaseUrl() === null)('inbound deferral lookup', () => {
         };
         for (const name of queues.slice(0, 2)) {
           expect(
-            await sendInbound(boss, schema, name, { id: receipt, busyDeferrals: 16 }, options),
+            await sendInbound(
+              boss,
+              schema,
+              name,
+              { id: receipt, busyDeferrals: 16, fenceDeferrals: 8 },
+              options,
+            ),
           ).toBeNull();
           expect(
             await sendInbound(
               boss,
               schema,
               name,
-              { id: receipt, busyDeferrals: 2, capDeferrals: 3 },
+              { id: receipt, busyDeferrals: 2, capDeferrals: 3, fenceDeferrals: 1 },
               options,
             ),
           ).toBeNull();
@@ -168,6 +174,7 @@ describe.skipIf(databaseUrl() === null)('inbound deferral lookup', () => {
           expect(row.data).toMatchObject({
             busyDeferrals: promoted ? 16 : 8,
             capDeferrals: 4,
+            fenceDeferrals: promoted ? 8 : 2,
             extra: 'kept',
           });
           expect(row.start_after.toISOString()).toBe(

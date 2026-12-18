@@ -22,6 +22,7 @@ import {
   MEMBER_BUSY_EXCLUSIVE,
   memberBusyDelay,
 } from '../src/inbound-jobs.js';
+import { IngestFenceBusyError } from '../src/ingest-transaction.js';
 import { runMergeJobs } from './inbound-merge-fixture.js';
 
 vi.mock('@ocmgr/db', async (actual) => ({
@@ -108,6 +109,8 @@ it('finishes dispatch only after enqueues settle and passes inspection through t
   expect(dispatch).toHaveBeenCalledWith(ctx, workspaceId, effects);
   expect(vi.mocked(processInbound).mock.calls[0]?.[9]).toEqual({
     inspectDispatch,
+    exclusiveFenceBudgetMs: 1000,
+    boundedFenceWait: false,
     deferSuccess: true,
     forwardPiece: false,
     memberLocksNoWait: true,
@@ -657,4 +660,89 @@ it('defers merged-fetch fallbacks after their fetch aborted instead of preparing
   expect(mergeInboundFetch).toHaveBeenCalledOnce();
   expect(processInbound).not.toHaveBeenCalled();
   expect(dispatch).not.toHaveBeenCalled();
+});
+
+it.each([undefined, 16, 64])(
+  'defers fence exhaustion without spending retries, preserving busy count %s',
+  async (busyDeferrals) => {
+    const { ctx, tx, tenant } = context();
+    const dispatch = vi.fn();
+    const job = inboundJobs({ dispatch }).process;
+    const record = vi.fn();
+    const reset = installRegistry({ record, observe: () => () => {} });
+    vi.mocked(processInbound).mockRejectedValue(new IngestFenceBusyError());
+    const payload = { workspaceId, id, ...(busyDeferrals ? { busyDeferrals } : {}) };
+    try {
+      await expect(job.run(payload, ctx)).resolves.toBeUndefined();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(finishInboundDispatch).not.toHaveBeenCalled();
+      expect(tenant).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(tx.update).mock.results[0]?.value.set).toHaveBeenCalledWith({
+        nextAttemptAt: expect.anything(),
+      });
+      expect(ctx.enqueue).toHaveBeenCalledWith(
+        job,
+        { ...payload, fenceDeferrals: 1 },
+        { startAfter: expect.any(Number) },
+      );
+      expect(record.mock.calls.filter(([name]) => name === 'datum.inbound.busy.deferrals')).toEqual(
+        [['datum.inbound.busy.deferrals', 1, { level: 'fence' }]],
+      );
+      expect(record).toHaveBeenCalledWith('datum.job.duration', expect.any(Number), {
+        queue: 'ingest.inbound',
+        outcome: 'completed',
+      });
+      expect(ctx.log).not.toHaveBeenCalled();
+      expect(vi.mocked(processInbound).mock.lastCall?.[9]).toMatchObject({
+        exclusiveFenceBudgetMs: 1000,
+      });
+    } finally {
+      reset();
+    }
+  },
+);
+
+it('keeps paid inbound pages on the ten-second fence budget', async () => {
+  const { ctx } = context();
+  await inboundJobs({ name: 'piece.inbound', dispatch: vi.fn() }).process.run(
+    { workspaceId, id },
+    ctx,
+  );
+  expect(vi.mocked(processInbound).mock.lastCall?.[9]).toMatchObject({
+    exclusiveFenceBudgetMs: 10_000,
+  });
+});
+
+it.each([7, 8, 64])(
+  'uses the bounded starvation turn after eight fence deferrals (%s)',
+  async (fenceDeferrals) => {
+    const { ctx } = context();
+    const job = inboundJobs({ dispatch: vi.fn() }).process;
+    vi.mocked(processInbound).mockRejectedValue(new IngestFenceBusyError());
+    await job.run({ workspaceId, id, busyDeferrals: 16, fenceDeferrals }, ctx);
+    expect(vi.mocked(processInbound).mock.lastCall?.[9]).toMatchObject({
+      graphMode: 'exclusive',
+      boundedFenceWait: fenceDeferrals >= 8,
+    });
+    expect(ctx.enqueue).toHaveBeenCalledWith(
+      job,
+      { workspaceId, id, busyDeferrals: 16, fenceDeferrals: Math.min(fenceDeferrals + 1, 64) },
+      { startAfter: expect.any(Number) },
+    );
+  },
+);
+
+it('leaves a stopped fence retry to the sweep without escalating its counters', async () => {
+  const { ctx, tx } = context();
+  const controller = new AbortController();
+  const job = inboundJobs({ dispatch: vi.fn() }).process;
+  vi.mocked(processInbound).mockImplementationOnce(async () => {
+    controller.abort();
+    throw new IngestFenceBusyError();
+  });
+  await job.run({ workspaceId, id, fenceDeferrals: 7 }, { ...ctx, signal: controller.signal });
+  expect(ctx.enqueue).not.toHaveBeenCalled();
+  expect(vi.mocked(tx.update).mock.results[0]?.value.set).toHaveBeenCalledWith(
+    expect.objectContaining({ error: expect.stringMatching(/worker stopped/) }),
+  );
 });

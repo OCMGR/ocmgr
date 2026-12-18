@@ -100,6 +100,7 @@ it('pins every Prometheus family using the real exporter', async () => {
       'datum_sink_oldest_pending',
       'datum_inbound_busy_deferrals_total',
       'datum_inbound_busy_escalations_total',
+      'datum_inbound_fence_escalations_total',
       'datum_inbound_busy_capped_total',
       'datum_inbound_fairshare_contended_total',
       'datum_inbound_fairshare_claim_lost_total',
@@ -359,4 +360,23 @@ it('keeps job attribution async-local, closed and disabled without metrics', asy
   } finally {
     reset();
   }
+});
+
+it.each(['members_busy', 'membership_changed', 'segment_definition', 'deadlock'])(
+  'exports the fence escalation reason %s',
+  async (reason) => {
+    const telemetry = exporterHarness();
+    shutdown = telemetry.shutdown;
+    recordMetric('datum.inbound.fence_escalations', 1, { reason, 'connector.kind': 'github' });
+    expect(await telemetry.scrape()).toContain(
+      `datum_inbound_fence_escalations_total{reason="${reason}",connector_kind="github"} 1`,
+    );
+  },
+);
+
+it('exports fence contention as a successful inbound busy deferral', async () => {
+  const telemetry = exporterHarness();
+  shutdown = telemetry.shutdown;
+  recordMetric('datum.inbound.busy.deferrals', 1, { level: 'fence' });
+  expect(await telemetry.scrape()).toContain('datum_inbound_busy_deferrals_total{level="fence"} 1');
 });

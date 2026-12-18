@@ -97,7 +97,12 @@ import { mergeableInbound } from './inbound-mergeable.js';
 import { redactStandardPush, standardPushAccountKeys } from './inbound-redaction.js';
 import { ingest, type ReceiptIngestResult, threadRefOf, withoutNul } from './ingest.js';
 import { lockIngestMembers } from './ingest-page-locks.js';
-import { type IngestAttempt, ingestTransaction } from './ingest-transaction.js';
+import {
+  type IngestAttempt,
+  IngestFenceBusyError,
+  ingestTransaction,
+  lockIngestGraph,
+} from './ingest-transaction.js';
 import { parseInstantBound } from './instant.js';
 import { rebuildKeys, recentExcludedDomains } from './keys.js';
 import {
@@ -2247,6 +2252,8 @@ async function processInboundOnce(
     /** A bounded fairness attempt after repeated NOWAIT deferrals. */
     memberLockTimeoutMs?: number | undefined;
     graphMode?: GraphFenceMode | undefined;
+    exclusiveFenceBudgetMs?: number;
+    boundedFenceWait?: boolean;
   },
 ): Promise<InboundEffects | null> {
   const inspect = async (tx: TenantTx, effects: InboundEffects): Promise<InboundEffects> => ({
@@ -2437,7 +2444,7 @@ async function processInboundOnce(
         await lockWorkspace(tx, 'shared', 'inbound.commit');
       // Graph fence shared: member writes are locked; derived work is deferred (ADR 0053).
       // Labels too: a definition write throws SegmentDefinitionWrite and retries exclusive.
-      await lockGraph(tx, mode, 'inbound.commit');
+      await lockIngestGraph(tx, mode, 'inbound.commit', dispatch?.boundedFenceWait);
       const memberLockOptions = {
         noWait:
           mode === 'shared' &&
@@ -2727,8 +2734,14 @@ async function processInboundOnce(
       });
     };
     const committed = await ingestTransaction(db, workspaceId, commitPage, {
+      connectionKind: String(loaded.connection.config.connector ?? loaded.connection.kind),
+      log,
+      signal,
       memberBusyRetries: paidPage ? 3 : 0,
       exclusiveOnBusy: paidPage,
+      ...(dispatch?.exclusiveFenceBudgetMs !== undefined
+        ? { exclusiveFenceBudgetMs: dispatch.exclusiveFenceBudgetMs }
+        : {}),
       ...(dispatch?.graphMode ? { graphMode: dispatch.graphMode } : {}),
     });
     if (receivedAt)
@@ -2747,7 +2760,7 @@ async function processInboundOnce(
     return committed;
   } catch (error) {
     // Nothing was written; the job defers the delivery (ADR 0053).
-    if (error instanceof MembersBusyError) throw error;
+    if (error instanceof MembersBusyError || error instanceof IngestFenceBusyError) throw error;
     if (error instanceof DeliveryIgnoredError) {
       const message = error.message.slice(0, 200);
       await db.tenant(workspaceId, (tx) =>

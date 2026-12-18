@@ -14,8 +14,12 @@ export const TELEMETRY_TABLES = [
 ] as const;
 export const ATTRIBUTE_VALUES = {
   sink_kind: SINK_KINDS,
-  level: ['nowait', 'wait', 'exclusive'],
+  level: ['nowait', 'wait', 'exclusive', 'fence'],
   reason: [
+    'members_busy',
+    'membership_changed',
+    'segment_definition',
+    'deadlock',
     'client_inflight',
     'global_inflight',
     'database_busy',

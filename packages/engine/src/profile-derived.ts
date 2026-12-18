@@ -10,7 +10,7 @@ import { deferDerivedSegments, evaluateSegmentsFor } from './segment-membership.
 import { teamMembershipChanged } from './team-membership-changed.js';
 
 /** One transaction per batch, even when overdue; never expand a catch-up hold. */
-export const DERIVED_PROFILE_BATCH_SIZE = 200;
+export const DERIVED_PROFILE_BATCH_SIZE = 25;
 export const DERIVED_PROFILE_DEBOUNCE_SECONDS = 5;
 
 export async function refreshDerivedProfiles(

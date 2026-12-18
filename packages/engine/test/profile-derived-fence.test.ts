@@ -9,6 +9,7 @@ import {
   type TenantDb,
   type TenantTx,
 } from '@ocmgr/db';
+import { createWorker } from '@ocmgr/jobs';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { eq, isNotNull, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -116,6 +117,78 @@ describe.skipIf(databaseUrl() === null)('shared ingest derived work and source r
         )
       ).rows,
     }));
+
+  it('pulls an already pending initial debounce forward when a productive batch continues', async () => {
+    const { ws } = await setup();
+    const derived = pipelineJobs().derived;
+    const worker = createWorker({ db: h.db, connectionString: h.url, jobs: [], work: false });
+    try {
+      await worker.start();
+      await worker.boss.createQueue(derived.name, derived.queue);
+      const payload = { workspaceId: ws };
+      const retry = await worker.enqueue(derived, payload);
+      // A retry can coexist with the short queue's pending slot. Make it
+      // newer so an unqualified singleton-key update would pick it instead.
+      await h.pool.query(
+        `update pgboss.job set state = 'retry', start_after = now() + interval '1 minute',
+           created_on = now() + interval '1 second' where id = $1`,
+        [retry],
+      );
+      const id = await worker.enqueue(derived, payload);
+      const pending = async () =>
+        (
+          await h.pool.query(
+            `select id, start_after <= now() as ready from pgboss.job
+             where name = $1 and singleton_key = $2 and state = 'created'`,
+            [derived.name, ws],
+          )
+        ).rows;
+      expect(await pending()).toEqual([{ id, ready: false }]);
+      await worker.enqueue(derived, payload, { startAfter: 0 });
+      await worker.enqueue(derived, payload);
+      expect(await pending()).toEqual([{ id, ready: true }]);
+      const delayed = await h.pool.query(
+        `select start_after > now() as delayed from pgboss.job where id = $1 and state = 'retry'`,
+        [retry],
+      );
+      expect(delayed.rows).toEqual([{ delayed: true }]);
+    } finally {
+      await worker.stop();
+    }
+  });
+
+  it('schedules productive chunks immediately, committing 25 members at a time', async () => {
+    const p = await setup();
+    await h.db.tenant(p.ws, (tx) =>
+      tx
+        .insert(schema.members)
+        .values(Array.from({ length: 26 }, () => ({ derivedDirtyAt: new Date(at) }))),
+    );
+    const derived = pipelineJobs().derived;
+    const enqueue = vi.fn(async (..._args: unknown[]) => null);
+    const ctx = {
+      db: h.db,
+      now: () => new Date(),
+      log: vi.fn(),
+      enqueue,
+      jobId: 'derived',
+      jobName: 'profile.derived',
+    };
+    await h.db.tenant(p.ws, (tx) => derived.run(tx, { workspaceId: p.ws }, ctx));
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+      derived,
+      { workspaceId: p.ws },
+      { startAfter: 0 },
+    );
+    const dirty = () =>
+      h.db.tenant(p.ws, (tx) =>
+        tx.select().from(schema.members).where(isNotNull(schema.members.derivedDirtyAt)),
+      );
+    expect(await dirty()).toHaveLength(1);
+    await h.db.tenant(p.ws, (tx) => derived.run(tx, { workspaceId: p.ws }, ctx));
+    expect(await dirty()).toHaveLength(0);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+  });
 
   it('drains overdue work beside existing and new shared-fence holders', async () => {
     const p = await setup();
@@ -752,6 +825,52 @@ describe.skipIf(databaseUrl() === null)('shared ingest derived work and source r
     await h.db.tenant(p.ws, (tx) => recomputeProfiles(tx, 'all'));
     expect(await h.db.tenant(p.ws, refreshDerivedProfiles)).toEqual({
       processed: 0,
+      remaining: false,
+    });
+  });
+
+  it('commits 25-member chunks and recovers a rolled-back chunk without losing dirty work', async () => {
+    const p = await setup();
+    await h.db.tenant(p.ws, (tx) =>
+      tx
+        .insert(schema.members)
+        .values(Array.from({ length: 51 }, () => ({ derivedDirtyAt: new Date() }))),
+    );
+    const dirtyCount = () =>
+      h.db.tenant(
+        p.ws,
+        async (tx) =>
+          (
+            await tx
+              .select({ id: schema.members.id })
+              .from(schema.members)
+              .where(isNotNull(schema.members.derivedDirtyAt))
+          ).length,
+      );
+    expect(await h.db.tenant(p.ws, refreshDerivedProfiles)).toEqual({
+      processed: 25,
+      remaining: true,
+    });
+    expect(await dirtyCount()).toBe(26);
+    // The prior chunk is durable, while this chunk's flags and writes roll back together.
+    await expect(
+      h.db.tenant(p.ws, async (tx) => {
+        expect(await refreshDerivedProfiles(tx)).toEqual({ processed: 25, remaining: true });
+        throw new Error('lost attempt');
+      }),
+    ).rejects.toThrow('lost attempt');
+    expect(await dirtyCount()).toBe(26);
+    // An exclusive writer can acquire between chunks: the prior transaction released its fence.
+    await h.db.tenant(p.ws, async (tx) => {
+      await tx.execute(sql`set local lock_timeout = '1s'`);
+      await lockWorkspace(tx, 'exclusive');
+    });
+    expect(await h.db.tenant(p.ws, refreshDerivedProfiles)).toEqual({
+      processed: 25,
+      remaining: true,
+    });
+    expect(await h.db.tenant(p.ws, refreshDerivedProfiles)).toEqual({
+      processed: 1,
       remaining: false,
     });
   });
