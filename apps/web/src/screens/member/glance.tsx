@@ -29,13 +29,18 @@ function Presence({ member }: { member: Member }) {
   const source = connections.data?.connections.find((c) => c.id === visit?.connectionId);
   const daysAgo = visit ? Math.floor((Date.now() - Date.parse(visit.day)) / 86400000) : 0;
   return (
-    <div className="flex items-center gap-2 border-l border-rule pl-3">
-      <Tooltip
-        content="Days a source saw them visit, including reading without posting. No visit data does not mean inactive."
-        docsHref={docsUrl('activity/presence')}
-      >
-        <span>Presence</span>
-      </Tooltip>
+    <section
+      aria-label="Community presence"
+      className="flex items-center gap-2 border-l border-rule pl-3"
+    >
+      <h3>
+        <Tooltip
+          content="Days a source saw them visit, including reading without posting. No visit data does not mean inactive."
+          docsHref={docsUrl('activity/presence')}
+        >
+          Presence
+        </Tooltip>
+      </h3>
       <a
         href={`/activity?view=presence&member=${member.memberId}`}
         className="text-muted hover:text-accent-text"
@@ -48,7 +53,7 @@ function Presence({ member }: { member: Member }) {
               ? `Seen ${source?.kind === 'slack' ? 'in' : 'on'} ${source ? sourceName(source.kind) : 'a source'} ${daysAgo === 0 ? 'today' : `${daysAgo} d ago`}`
               : 'No visit data'}
       </a>
-    </div>
+    </section>
   );
 }
 
