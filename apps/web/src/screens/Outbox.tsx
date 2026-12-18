@@ -23,7 +23,13 @@ import {
 } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
-import { EVENT_STATUS, eventSummary, FailedAttempts } from './Destinations.js';
+import {
+  DestinationAttempts,
+  EVENT_STATUS,
+  eventSummary,
+  FailedAttempts,
+  SkippedDeliveries,
+} from './OutboxHistory.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
 import './outbox.css';
 
@@ -107,11 +113,20 @@ export function Outbox() {
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
   const [filters, setFilters] = useState(false);
   const history = search.view === 'events';
-  const attempts = search.view === 'attempts';
+  const skipped = search.view === 'skipped';
+  const attempts = search.view === 'attempts' || skipped;
+  const back =
+    attempts && search.destination ? (
+      <Link to="/outbox" search={{ destination: search.destination }}>
+        ← Deliveries
+      </Link>
+    ) : (
+      <Link to="/outbox">All deliveries</Link>
+    );
   const actions = (
     <>
       {history || attempts ? (
-        <Link to="/outbox">All deliveries</Link>
+        back
       ) : (
         <Link to="/outbox" search={{ view: 'events' }}>
           Event history
@@ -131,7 +146,15 @@ export function Outbox() {
       <PageHeader
         inlinePhoneActions
         phoneSummary={null}
-        title={history ? 'Event history' : attempts ? 'Delivery attempts' : 'Outbox'}
+        title={
+          history
+            ? 'Event history'
+            : skipped
+              ? 'Skipped deliveries'
+              : attempts
+                ? 'Delivery attempts'
+                : 'Outbox'
+        }
         summary={
           history
             ? 'Events recorded by Datum, including events with no destination'
@@ -140,7 +163,7 @@ export function Outbox() {
         actions={<div className="flex items-center gap-4 text-cell">{actions}</div>}
         phoneActions={
           history || attempts ? (
-            <Link to="/outbox">All deliveries</Link>
+            back
           ) : (
             <button
               type="button"
@@ -156,12 +179,23 @@ export function Outbox() {
       />
       {history ? (
         <History />
+      ) : attempts ? (
+        <div className="overflow-auto p-4 md:p-6" key={JSON.stringify(search)}>
+          {search.destination ? (
+            skipped ? (
+              <SkippedDeliveries sinkId={search.destination} />
+            ) : (
+              <DestinationAttempts id={search.destination} isOwner={owner} />
+            )
+          ) : (
+            <WorkspaceAttempts owner={owner} />
+          )}
+        </div>
       ) : (
         <Deliveries
           key={JSON.stringify(search)}
           phone={phone}
           owner={owner}
-          attempts={attempts}
           filters={filters}
           actions={actions}
         />
@@ -169,16 +203,28 @@ export function Outbox() {
     </>
   );
 }
+function WorkspaceAttempts({ owner }: { owner: boolean }) {
+  const [since] = useState(() => new Date(Date.now() - 7 * 86400000).toISOString());
+  const destinations = useDestinations();
+  const sinks = useSinks(true);
+  return (
+    <FailedAttempts
+      since={since}
+      isOwner={owner}
+      destinations={destinations.data?.destinations ?? []}
+      sinks={sinks.data?.sinks ?? []}
+      configured={!!destinations.data?.configured}
+    />
+  );
+}
 function Deliveries({
   phone,
   owner,
-  attempts,
   filters,
   actions,
 }: {
   phone: boolean;
   owner: boolean;
-  attempts: boolean;
   filters: boolean;
   actions: ReactNode;
 }) {
@@ -250,7 +296,6 @@ function Deliveries({
   const params = { ...query, since, limit: 50, ...(pages.cursor ? { cursor: pages.cursor } : {}) };
   const list = useQuery({
     queryKey: ['outbox', params],
-    enabled: !attempts,
     refetchInterval: pages.cursor || selected ? false : 60000,
     retry: false,
     queryFn: async () => unwrap(await api.GET('/v1/events/outbox', { params: { query: params } })),
@@ -271,18 +316,8 @@ function Deliveries({
     ...rows.flatMap((d) => (d.topic ? [d.topic] : [])),
     ...(query.topic ? [query.topic] : []),
   ]);
-  if (attempts)
-    return (
-      <div className="overflow-auto p-4">
-        <FailedAttempts
-          since={since}
-          isOwner={owner}
-          destinations={destinations.data?.destinations ?? []}
-          sinks={sinks.data?.sinks ?? []}
-          configured={!!destinations.data?.configured}
-        />
-      </div>
-    );
+  const sink = sinks.data?.sinks.find((s) => s.id === query.destinationId);
+  const destination = destinations.data?.destinations.find((d) => d.id === query.destinationId);
   const detail = active && (
     <Receipt
       key={active.id}
@@ -457,10 +492,42 @@ function Deliveries({
           >
             Clear filters
           </button>
-          <Link to="/outbox" search={{ view: 'attempts' }}>
-            Attempt log
-          </Link>
+          {!query.destinationId && (
+            <Link to="/outbox" search={{ view: 'attempts' }}>
+              Attempt log
+            </Link>
+          )}
           {phone && actions}
+        </div>
+      )}
+      {query.destinationId && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2 text-cell">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="min-w-0 truncate">
+              {sink?.name ??
+                destination?.target ??
+                targets.get(query.destinationId)?.purpose ??
+                targets.get(query.destinationId)?.name ??
+                query.destinationId}
+            </span>
+            <button
+              type="button"
+              aria-label="Clear destination filter"
+              className="shrink-0 text-muted hover:text-ink"
+              onClick={() => filter({ destinationId: undefined })}
+            >
+              <CrossIcon />
+            </button>
+          </div>
+          {(sink || destination) && (
+            <Link
+              className="shrink-0 text-accent-text hover:underline"
+              to="/outbox"
+              search={{ destination: query.destinationId, view: sink ? 'skipped' : 'attempts' }}
+            >
+              {sink ? 'Skipped deliveries →' : 'Attempt log →'}
+            </Link>
+          )}
         </div>
       )}
       {lagging && (

@@ -244,7 +244,10 @@ const outboxRoute = createRoute({
     (search: Record<string, unknown>) => ({
       ...(text(search.destination) ? { destination: text(search.destination) } : {}),
       ...(text(search.event) ? { event: text(search.event) } : {}),
-      ...(search.view === 'events' || search.view === 'attempts' || search.view === 'attention'
+      ...(search.view === 'events' ||
+      search.view === 'attempts' ||
+      (search.view === 'skipped' && text(search.destination)) ||
+      search.view === 'attention'
         ? { view: String(search.view) }
         : {}),
     }),

@@ -241,6 +241,7 @@ it('merges failed sink deliveries and calls their retry endpoint', async () => {
 it('switches a destination off through its API and retains keyboard access to the card', async () => {
   let disabled = false;
   server.use(
+    http.get('/v1/destinations/webhook-1', () => HttpResponse.json(destination)),
     http.post('/v1/destinations/webhook-1/disable', () => {
       disabled = true;
       return HttpResponse.json({ success: true });

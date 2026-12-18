@@ -148,6 +148,26 @@ function serveDeliveries(extra: object[] = []) {
     http.get('/v1/sinks', () => HttpResponse.json({ sinks: [] })),
   );
 }
+it('opens only the selected destination’s attempts from phone settings', async () => {
+  serveDeliveries();
+  const { user } = mountAt('/settings?section=destinations&destination=webhook-phone');
+  const history = await screen.findByRole('link', { name: /View in Outbox/ });
+  expect(screen.queryByRole('table', { name: 'Delivery attempts' })).toBeNull();
+  await user.click(history);
+  await user.click(await screen.findByRole('link', { name: /Attempt log/ }));
+  await user.click(await screen.findByRole('button', { name: 'Inspect attempt event-phone' }));
+  const sheet = await screen.findByRole('dialog');
+  expect(within(sheet).getByRole('button', { name: 'Retry now' })).toBeVisible();
+  expect(within(sheet).getByRole('link', { name: 'Destination settings →' })).toHaveAttribute(
+    'href',
+    '/settings?section=destinations&destination=webhook-phone',
+  );
+  await user.click(within(sheet).getByRole('button', { name: 'Retry now' }));
+  const confirm = await screen.findByRole('dialog', { name: /Send member.updated to/ });
+  await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+  expect(within(sheet).getByRole('button', { name: 'Retry now' })).toBeVisible();
+});
+
 it('opens the phone failure sheet with the recorded response, retry and edit actions', async () => {
   serveDeliveries();
   const { user } = mountAt('/outbox?view=attempts');

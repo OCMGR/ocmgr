@@ -77,10 +77,6 @@ import { MemberMergeSettings, WarehouseSection } from './WarehouseMemberSettings
 const message = (err: unknown): string =>
   err instanceof Error ? err.message : 'That did not go through.';
 
-const SKIPPED_SHOWN = 20;
-// The start of SINK_ERASURE_CLOSED_ERROR: the row keeps the skipped status.
-const CLOSED_ERASURE = 'Closed by an owner';
-
 // ---------------------------------------------------------------------------
 // The row layout and menus both kinds of destination share
 // ---------------------------------------------------------------------------
@@ -1077,7 +1073,11 @@ export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
             name={sink.name}
             items={[
               ...actions,
-              { label: sink.archivedAt ? 'View history' : 'Edit', onSelect: open },
+              ...(!sink.archivedAt ? [{ label: 'Edit', onSelect: open }] : []),
+              {
+                label: 'View history',
+                onSelect: () => void navigate({ to: '/outbox', search: { destination: sink.id } }),
+              },
             ]}
           />
         ) : undefined
@@ -1101,50 +1101,6 @@ export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       )}
       {dialogs}
     </DeliveryCard>
-  );
-}
-
-/** Each refused delivery's IDs and reason: what recovery and support ask for. */
-function SkippedDeliveries({ sinkId }: { sinkId: string }) {
-  const skipped = useSinkDeliveries(sinkId, 'skipped', SKIPPED_SHOWN).data;
-  if (!skipped || skipped.total === 0) return null;
-  return (
-    <section aria-label="Skipped deliveries" className="flex flex-col gap-2 text-base">
-      <h3 className="text-section font-semibold">Skipped deliveries</h3>
-      {skipped.total > skipped.deliveries.length && (
-        <p className="text-fine text-muted">
-          The latest {skipped.deliveries.length} of {grouped(skipped.total)}.
-        </p>
-      )}
-      <ul className="flex flex-col gap-2">
-        {skipped.deliveries.map((delivery) => (
-          <li key={delivery.id} className="border-b border-rule pb-2 text-fine">
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 font-mono break-all">
-              <dt className="font-sans text-muted">Skipped</dt>
-              <dd>{dayMonthYear(delivery.updatedAt ?? delivery.createdAt)}</dd>
-              <dt className="font-sans text-muted">Delivery</dt>
-              <dd>{delivery.id}</dd>
-              {delivery.memberId && (
-                <>
-                  <dt className="font-sans text-muted">Member</dt>
-                  <dd>{delivery.memberId}</dd>
-                </>
-              )}
-              {delivery.organisationId && (
-                <>
-                  <dt className="font-sans text-muted">Organization</dt>
-                  <dd>{delivery.organisationId}</dd>
-                </>
-              )}
-            </dl>
-            {delivery.lastError?.startsWith(CLOSED_ERASURE) && (
-              <p className="mt-1 font-semibold text-ink">Closed</p>
-            )}
-            {delivery.lastError && <p className="mt-1 text-muted">{delivery.lastError}</p>}
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -1694,7 +1650,6 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       <Link to="/outbox" search={{ destination: sink.id }} className="text-accent-text">
         View in Outbox →
       </Link>
-      <SkippedDeliveries sinkId={sink.id} />
       {isOwner && !sink.archivedAt && <SinkForm sink={sink} onClose={back} />}
       {warehouse && (
         <div className="flex flex-wrap items-center justify-between gap-3">

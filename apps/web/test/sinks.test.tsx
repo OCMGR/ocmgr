@@ -134,7 +134,7 @@ describe('Settings → Destinations → Sinks', () => {
     await waitFor(() => expect(requests().map((r) => r.path)).toEqual(['/v1/sinks/sink-1/delete']));
   });
 
-  it('lists archived sinks separately and keeps their detail read-only', async () => {
+  it('opens the selected archived sink’s history in Outbox', async () => {
     server.use(
       http.get('/v1/sinks', ({ request }) => {
         expect(new URL(request.url).searchParams.get('include_archived')).toBe('true');
@@ -150,6 +150,16 @@ describe('Settings → Destinations → Sinks', () => {
     expect(menu.queryByRole('menuitem', { name: 'Archive' })).toBeNull();
     expect(menu.queryByRole('menuitem', { name: 'Switch on' })).toBeNull();
     await user.click(menu.getByRole('menuitem', { name: 'View history' }));
+    expect(await screen.findByLabelText('Destination')).toHaveValue('sink-2');
+  });
+
+  it('keeps the archived sink setup read-only', async () => {
+    server.use(
+      http.get('/v1/sinks', () =>
+        HttpResponse.json({ sinks: [{ ...SINKS[1], enabled: false, archivedAt: iso(1) }] }),
+      ),
+    );
+    mountAt('/settings?section=destinations&destination=sink:sink-2');
     await screen.findByText(/Delivery history is retained and erasures are still owed/);
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Verify' })).toBeNull();
@@ -303,15 +313,19 @@ describe('Settings → Destinations → Sinks', () => {
           return HttpResponse.json({ deliveries, total: deliveries.length });
         }),
       );
-      mountAt('/settings?section=destinations&destination=sink:sink-1');
-      const history = await screen.findByRole('region', { name: 'Skipped deliveries' });
-      expect(within(history).getByText('earlier refusal')).toBeVisible();
-      expect(within(history).getByText('old-skip')).toBeVisible();
-      expect(reads.some((q) => q.get('since') === sentAt)).toBe(true);
+      const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
+      await waitFor(() => expect(reads.some((q) => q.get('since') === sentAt)).toBe(true));
+      await screen.findByText(status);
       expect(screen.getByText(status)).toBeVisible();
       expect(screen.getByText(`Last wrote on ${dayMonthYear(sentAt)}`)).toBeVisible();
       expect(screen.queryByText(/Refused:/)).toBeNull();
       expect(screen.queryByText('Failing')).toBeNull();
+      expect(screen.queryByText('earlier refusal')).toBeNull();
+      await user.click(screen.getByRole('link', { name: /View in Outbox/ }));
+      await user.click(await screen.findByRole('link', { name: /Skipped deliveries/ }));
+      const history = await screen.findByRole('region', { name: 'Skipped deliveries' });
+      expect(within(history).getByText('earlier refusal')).toBeVisible();
+      expect(within(history).getByText('old-skip')).toBeVisible();
     },
   );
 

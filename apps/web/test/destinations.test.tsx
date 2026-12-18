@@ -1,10 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { api } from '../src/api/client.js';
-import { SESSION_KEY } from '../src/api/session-cache.js';
-import { deferredResponse, mountAt } from './render.js';
-import { recorded, reset, server, setAuth, WORKSPACES } from './server.js';
+import { mountAt } from './render.js';
+import { recorded, reset, server, setAuth } from './server.js';
 
 const destination = {
   id: 'webhook-1',
@@ -95,50 +93,14 @@ it('creates a webhook, protects the one-time secret, and keeps it out of query c
   await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
   await waitFor(() => expect(screen.queryByText('test-only-signing-secret')).toBeNull());
 });
-it.each(['current screen', 'workspace switch', 'unmount'])(
-  'keeps the signed delivery portal URL on the requesting screen (%s)',
-  async (boundary) => {
-    const url = 'https://portal.example.test/one-time-fixture';
-    const { promise, resolve } = deferredResponse();
-    setAuth({ workspaces: WORKSPACES });
-    server.use(
-      http.post('/v1/destinations/portal', async () => {
-        await promise;
-        return HttpResponse.json({ url });
-      }),
-    );
-    const post = vi.spyOn(api, 'POST');
-    const { user, queryClient, unmount, reload } = mountAt('/settings?section=destinations');
-    try {
-      await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-      await user.click(await screen.findByRole('menuitem', { name: 'Open delivery portal' }));
-      expect(post).toHaveBeenCalledWith('/v1/destinations/portal', { body: {} });
-      const request = post.mock.results.at(-1)?.value;
-      if (boundary === 'workspace switch') {
-        setAuth({ activeWorkspaceId: 'ws-2' });
-        await act(() => queryClient.refetchQueries({ queryKey: SESSION_KEY }));
-        expect(reload).toHaveBeenCalledOnce();
-      } else if (boundary === 'unmount') {
-        unmount();
-      }
-      await act(async () => {
-        resolve();
-        await request;
-      });
-      if (boundary === 'current screen') {
-        expect(
-          await screen.findByRole('link', { name: /Continue to delivery portal/ }),
-        ).toHaveAttribute('href', url);
-        unmount();
-      }
-      expect(screen.queryByRole('link', { name: /Continue to delivery portal/ })).toBeNull();
-      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-    } finally {
-      resolve();
-      post.mockRestore();
-    }
-  },
-);
+it('uses Outbox for self-hosted history and keeps portal links out of setup', async () => {
+  const { user } = mountAt('/settings?section=destinations');
+  expect(
+    await screen.findByRole('link', { name: /View delivery history in Outbox/ }),
+  ).toHaveAttribute('href', '/outbox');
+  await user.click(await screen.findByRole('button', { name: 'Add destination' }));
+  expect(screen.queryByRole('menuitem', { name: 'Open delivery portal' })).toBeNull();
+});
 
 it('shows service failure as an error rather than a missing profile', async () => {
   server.use(
@@ -1021,14 +983,19 @@ it('keeps the stored token when an owner types then clears it while editing inst
 it('sends a routine test and opens the returned run', async () => {
   const routine = { ...destination, id: 'cr_test', type: 'claude_routine' };
   let tests = 0;
+  const reads: (string | null)[] = [];
   server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, destinations: [routine] }),
+    ),
     http.get('/v1/destinations/cr_test', () => HttpResponse.json(routine)),
     http.post('/v1/destinations/cr_test/test', () => {
       tests++;
       return HttpResponse.json({ eventId: 'test-id' });
     }),
-    http.get('/v1/events/attempts', () =>
-      HttpResponse.json({
+    http.get('/v1/events/attempts', ({ request }) => {
+      reads.push(new URL(request.url).searchParams.get('destinationId'));
+      return HttpResponse.json({
         attempts: [
           {
             id: 'attempt',
@@ -1042,17 +1009,26 @@ it('sends a routine test and opens the returned run', async () => {
             sessionUrl: 'https://claude.ai/code/session_TEST',
           },
         ],
-      }),
-    ),
+      });
+    }),
   );
   const { user } = mountAt('/settings?section=destinations&destination=cr_test');
   await user.click(await screen.findByRole('button', { name: 'Send test' }));
   await waitFor(() => expect(tests).toBe(1));
+  expect(screen.queryByRole('button', { name: 'Rotate signing secret' })).toBeNull();
+  expect(screen.queryByRole('table', { name: 'Delivery attempts' })).toBeNull();
+  expect(reads).toEqual([]);
+  const link = screen.getByRole('link', { name: /View in Outbox/ });
+  expect(link).toHaveAttribute('href', '/outbox?destination=cr_test');
+  await user.click(link);
+  await user.click(await screen.findByRole('link', { name: /Attempt log/ }));
   expect(await screen.findByRole('link', { name: 'Open run ↗' })).toHaveAttribute(
     'href',
     'https://claude.ai/code/session_TEST',
   );
-  expect(screen.queryByRole('button', { name: 'Rotate signing secret' })).toBeNull();
+  expect(reads).toEqual(['cr_test']);
+  await user.click(screen.getByRole('link', { name: '← Deliveries' }));
+  expect(await screen.findByLabelText('Destination')).toHaveValue('cr_test');
 });
 
 it('links hand-sent members and organisations from the log, and offers no retry for them', async () => {
@@ -1080,7 +1056,7 @@ it('links hand-sent members and organisations from the log, and offers no retry 
       }),
     ),
   );
-  mountAt('/settings?section=destinations&destination=cr_hand');
+  mountAt('/outbox?view=attempts&destination=cr_hand');
   expect(await screen.findByRole('link', { name: 'View organization' })).toHaveAttribute(
     'href',
     '/organisations/org-1',
@@ -1280,7 +1256,7 @@ it('shows routine history without Outpost, safe failure advice and retries only 
       }),
     ),
   );
-  mountAt('/settings?section=destinations&destination=cr_direct');
+  mountAt('/outbox?view=attempts&destination=cr_direct');
   expect(await screen.findByText(/Token rejected or revoked/)).toBeVisible();
   expect(screen.getByText(/Next retry:/)).toBeVisible();
   expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
@@ -1309,7 +1285,9 @@ it.each([false, true])('shows attempt-history read failures (detail=%s)', async 
     http.get('/v1/destinations/webhook-1', failure),
     http.get('/v1/events/attempts', failure),
   );
-  mountAt(`/settings?section=destinations${detail ? '&destination=webhook-1' : ''}`);
+  mountAt(
+    detail ? '/outbox?view=attempts&destination=webhook-1' : '/settings?section=destinations',
+  );
   for (const error of await screen.findAllByText('Event delivery service unavailable'))
     expect(error).toBeVisible();
   expect(screen.queryByText('Awaiting events')).toBeNull();

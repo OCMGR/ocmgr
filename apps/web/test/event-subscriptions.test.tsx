@@ -109,15 +109,13 @@ it.each(['routing', 'destinations'])(
       }),
     );
     const { user } = mountAt(section === 'routing' ? agentPath : '/settings?section=destinations');
-    if (section === 'routing') {
-      await expand(user);
-      expect(screen.getByText('Needs attention')).toBeVisible();
-    } else {
-      const table = within(await screen.findByRole('table', { name: 'Agent subscriptions' }));
-      expect(table.getByText('Claude')).toBeVisible();
-      expect(table.getByText('1 failed')).toBeVisible();
-      expect(table.getByTitle('9 attempts')).toBeVisible();
-    }
+    await expand(user);
+    expect(screen.getByText('Needs attention')).toBeVisible();
+    expect(screen.getByText(/1 publishing failure · 9 attempts/)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Delivery history →' })).toHaveAttribute(
+      'href',
+      `/outbox?destination=${subscription.id}`,
+    );
     await user.click(screen.getByRole('button', { name: 'Cancel subscription' }));
     expect(cancelled).toBe(false);
     await user.click(
@@ -224,9 +222,12 @@ it('describes saved filters by name without treating purpose as a condition', ()
 
 it('keeps Destinations cancellation owner-only', async () => {
   setAuth({ role: 'member' });
-  mountAt('/settings?section=destinations');
-  const table = within(await screen.findByRole('table', { name: 'Agent subscriptions' }));
-  expect(table.getByText('Claude')).toBeVisible();
+  const { user } = mountAt('/settings?section=destinations');
+  await expand(user);
+  expect(screen.getByRole('link', { name: 'Delivery history →' })).toHaveAttribute(
+    'href',
+    `/outbox?destination=${subscription.id}`,
+  );
   expect(screen.queryByRole('button', { name: 'Cancel subscription' })).toBeNull();
 });
 
