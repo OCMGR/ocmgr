@@ -10,7 +10,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { reserveDispatch } from '../../events/src/workflow-dispatch.js';
-import { projectAttention, pruneOperations } from '../src/attention-job.js';
+import { projectAttention, pruneOperations, scheduleSummaries } from '../src/attention-job.js';
 import { describeAction, validateProtectedCall } from '../src/gateway-catalogue.js';
 import { checkPolicy, findReferences, parseGatewayPolicy } from '../src/gateway-resolve.js';
 import {
@@ -75,6 +75,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       );
       await projectAttention(tx);
       await projectAttention(tx);
+      await scheduleSummaries(tx);
       expect((await summariseAttention(tx, owner)).items[0]?.impact).toBe(143);
       expect((await tx.execute(sql`select 1 from attention_notifications`)).rows).toHaveLength(1);
       await tx.execute(
@@ -97,6 +98,34 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         comment: 'Verified this update.',
       });
       expect(reviewed.item.impact).toBe(1);
+      const remaining = reviewed.occurrences.find((o) => o.state === 'open');
+      if (!remaining) throw Error('Missing second update');
+      await expect(
+        triage(tx, owner, {
+          id: active.id,
+          action: 'review',
+          occurrence: remaining.id,
+          version: active.version,
+          key: 'verified',
+          comment: 'Verified this update.',
+        }),
+      ).rejects.toThrow('already in use');
+      const checked = await triage(tx, owner, {
+        id: active.id,
+        action: 'review',
+        occurrence: remaining.id,
+        version: reviewed.item.version,
+        key: 'verified-two',
+        comment: 'Second verified.',
+      });
+      expect(checked.item.state).toBe('resolved');
+      const reopened = await triage(tx, owner, {
+        id: active.id,
+        action: 'reopen',
+        version: checked.item.version,
+        key: 'reopen',
+      });
+      expect(reopened.item.impact).toBe(2);
       await tx.execute(sql`update outbox_deliveries set state='received'`);
       await projectAttention(tx);
       expect((await summariseAttention(tx, owner)).issues).toBe(0);
@@ -140,7 +169,25 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       await triage(tx, owner, command);
       await openAttention(tx, cause, { operation: 'two' });
       expect((await summariseAttention(tx, owner)).issues).toBe(0);
-      await openAttention(tx, cause, { operation: 'three' });
+      const active = await openAttention(tx, cause, { operation: 'three' });
+      await tx.execute(
+        sql`insert into attention_preferences(recipient,settings) values('user:ana','{"enabled":true,"events":["mention","comment"]}')`,
+      );
+      const mention = {
+        id: active.id,
+        version: active.version,
+        action: 'comment' as const,
+        key: 'consult',
+        comment: 'Please check',
+        mention: 'user:ana',
+      };
+      await expect(triage(tx, owner, mention, [])).rejects.toThrow();
+      await triage(tx, owner, mention, ['user:ana']);
+      await triage(tx, owner, mention, ['user:ana']);
+      expect(
+        (await tx.execute(sql`select kind from attention_notifications where recipient='user:ana'`))
+          .rows,
+      ).toEqual([{ kind: 'mention' }]);
       expect((await summariseAttention(tx, owner)).issues).toBe(1);
     });
   });
@@ -193,13 +240,44 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         state: 'attempted' as const,
         update_id: 'one',
       };
+      await tx.execute(sql`update sink_deliveries set last_error='try again' where id=${id}`);
+      await projectAttention(tx);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+      await tx.execute(
+        sql`insert into attention_preferences(recipient,settings) values('workspace','{"enabled":true,"first_failure":true,"events":[]}'),('user:gareth','{"enabled":true,"summary":true,"time":"09:00","timezone":"Europe/London","daily":["assign"],"events":[]}')`,
+      );
+      await tx.execute(sql`update sink_deliveries set last_error='try again' where id=${id}`);
+      await projectAttention(tx);
+      const issue = (await summariseAttention(tx, owner)).items[0];
+      if (!issue) throw Error('Missing first-failure issue');
+      await triage(tx, owner, {
+        action: 'claim',
+        id: issue.id,
+        key: 'claim',
+        version: issue.version,
+      });
+      for (const at of ['2026-12-21T09:05:00Z', '2026-12-21T09:10:00Z'])
+        await scheduleSummaries(tx, new Date(at));
+      expect(
+        (await tx.execute(sql`select 1 from attention_notifications where kind='summary'`)).rows,
+      ).toHaveLength(1);
       const action = await reportAction(tx, owner, input);
+      const declined = await reportAction(tx, owner, {
+        ...input,
+        operation_key: 'decline',
+        state: 'declined',
+      });
+      await expect(bindContactDelivery(tx, owner, declined.id, member)).rejects.toThrow(
+        'approved or attempted',
+      );
+      await bindContactDelivery(tx, owner, action.id, member);
       await bindContactDelivery(tx, owner, action.id, member, id);
       await tx.execute(
         sql`update sink_deliveries set status='sent',sent_at=now(),far_id='contact_42' where id=${id}`,
       );
       await projectAttention(tx);
       await projectAttention(tx);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
       const read = await getAction(tx, owner, action.id);
       expect(read).toMatchObject({ evidence: 'confirmed', state: 'succeeded' });
       expect(read.history.filter((e) => e.source === 'crm_receipt')).toHaveLength(1);
@@ -229,6 +307,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         plan: { name: 'Welcome', steps: [{ key: 'invite', label: 'Invitation', optional: false }] },
       });
       await reserveDispatch(tx, tenant, sub, event, delivery);
+      await reserveDispatch(tx, tenant, sub, event, `mcp.${ws}.${event}.${tenant}`);
       await reserveDispatch(tx, tenant, sub, event, `mcp.${ws}.${event}.${sub}`);
     });
     const start = { delivery, subscription: sub, execution_key: 'first' };
@@ -238,7 +317,16 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     await expect(
       t.db.tenant(ws, (tx) => startRun(tx, { ...actor, client: 'wrong' }, start)),
     ).rejects.toThrow();
+    const browser = { ...actor, human: true, client: '' };
+    await expect(t.db.tenant(ws, (tx) => startRun(tx, browser, start))).rejects.toThrow();
     const r = await t.db.tenant(ws, (tx) => startRun(tx, actor, start));
+    expect(
+      (
+        await t.db.tenant(ws, (tx) =>
+          startRun(tx, actor, { ...start, delivery: `mcp.${ws}.${event}.${tenant}` }),
+        )
+      ).id,
+    ).toBe(r.id);
     expect(
       (
         await t.db.tenant(ws, (tx) =>
@@ -261,6 +349,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       ],
     };
     await t.db.tenant(ws, async (tx) => {
+      await expect(reportProgress(tx, browser, report)).rejects.toThrow();
       await reportProgress(tx, actor, report);
       expect((await reportProgress(tx, actor, report)).updates).toHaveLength(1);
       await tx.execute(
@@ -274,7 +363,12 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
             { workspace: ws, agents: [{ tenant, destination: sub }], names: false },
           )
         ).deliveries[0],
-      ).toMatchObject({ status: 'received', issueKind: 'request', workflow: 'waiting' });
+      ).toMatchObject({
+        status: 'received',
+        issueKind: 'request',
+        workflow: 'waiting',
+        result: 'needs_input',
+      });
       expect((await summariseAttention(tx, other)).requests).toBe(0);
       expect((await summariseAttention(tx, actor)).requests).toBe(1);
       await openAttention(
@@ -303,8 +397,23 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
               { workspace: ws, agents: [{ tenant, destination: sub }], names: false },
             )
           ).deliveries,
-        ).toMatchObject([{ status: 'received', issueKind: 'issue' }]);
+        ).toMatchObject([
+          {
+            status: 'received',
+            issueKind: 'issue',
+            result: 'check_outcome',
+            attention_reasons: ['workflow', 'input'],
+          },
+        ]);
+      const again = await startRun(tx, actor, {
+        ...start,
+        execution_key: 'retry',
+        previous_run: r.id,
+      });
+      expect(again.executions).toHaveLength(2);
+      expect(again.executions?.find((e) => e.latest)?.id).toBe(again.id);
       await tx.execute(sql`update api_keys set revoked_at=now() where id=${id}`);
+      expect((await summariseAttention(tx, actor)).issues).toBe(0);
       expect((await summariseAttention(tx, actor)).requests).toBe(0);
     });
     await expect(

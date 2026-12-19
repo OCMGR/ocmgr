@@ -77,13 +77,20 @@ export async function projectAttention(tx: TenantTx) {
   return changes.length;
 }
 
-export async function scheduleSummaries(tx: TenantTx) {
+// Keep summary and individual notifications subject to live subscription access,
+// including the final permission check immediately before a private message.
+const stillVisible = sql`(i.principal='workspace' or (i.source not in ('workflow','gateway_call','remote') or exists(
+ select 1 from mcp_subscriptions s where s.principal=i.principal and coalesce(s.client_id,'')=i.client_id
+ and s.expires_at>now() and mcp_subscription_authorized(s.id)
+ and ((i.source='remote' and s.id=split_part(i.source_key,':',1)) or exists(
+ select 1 from issue_occurrences o join workflow_dispatches d on d.id=o.dispatch_id where o.item_id=i.id and o.episode=i.episode and d.destination_id=s.id)))))`;
+export async function scheduleSummaries(tx: TenantTx, at?: Date) {
   await tx.execute(sql`insert into attention_notifications(recipient,key,kind)
  select p.recipient,'summary:'||local_time::date::text,'summary' from attention_preferences p
- cross join lateral(select now() at time zone (p.settings->>'timezone') local_time) t
+ cross join lateral(select coalesce(${at?.toISOString() ?? null}::timestamptz,now()) at time zone (p.settings->>'timezone') local_time) t
  where p.recipient like 'user:%' and p.settings->>'summary'='true' and p.settings->>'enabled'='true'
  and extract(isodow from local_time)<6 and local_time::time>=(p.settings->>'time')::time
- and exists(select 1 from attention_items i where i.closed_at is null and ((i.assignee=p.recipient and i.principal in (p.recipient,'workspace')) or (i.source='gateway' and attention_owner(substr(p.recipient,6)))))
+ and exists(select 1 from attention_items i where i.closed_at is null and ${stillVisible} and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=p.recipient and f.muted_until>now()) and ((i.assignee=p.recipient and i.principal in (p.recipient,'workspace') and (coalesce(jsonb_array_length(p.settings->'daily'),0)=0 or (p.settings->'daily') ? (case when i.kind='request' then 'opened' else 'assign' end))) or (i.source='gateway' and attention_owner(substr(p.recipient,6)) and (coalesce(jsonb_array_length(p.settings->'daily'),0)=0 or (p.settings->'daily') ? 'opened'))))
  on conflict do nothing`);
 }
 async function sendOne(
@@ -121,11 +128,20 @@ async function sendOne(
           .length
       )
         return;
+      if (
+        n.kind === 'summary' &&
+        !(
+          await tx.execute(sql`select 1 from attention_items i where i.closed_at is null and ${stillVisible}
+ and ((i.assignee=${n.recipient} and i.principal in ('workspace',${n.recipient}) and (case when i.kind='request' then ${!p.daily?.length || p.daily.includes('opened')}::boolean else ${!p.daily?.length || p.daily.includes('assign')}::boolean end)) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)) and ${!p.daily?.length || p.daily.includes('opened')}))
+ and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and f.muted_until>now()) limit 1`)
+        ).rows.length
+      )
+        return;
       if (n.item_id) {
         const valid =
-          await tx.execute(sql`select 1 from attention_items i where i.id=${n.item_id} and (i.principal in ('workspace',${n.recipient}) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)))) and (i.closed_at is not null)=${['resolve', 'resolved'].includes(n.kind)}
+          await tx.execute(sql`select 1 from attention_items i where i.id=${n.item_id} and ${stillVisible} and (i.principal in ('workspace',${n.recipient}) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)))) and (i.closed_at is not null)=${['resolve', 'resolved'].includes(n.kind)}
  and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and muted_until>now())
- and (${n.recipient}='workspace' or (i.source='gateway' and attention_owner(substr(${n.recipient},6))) or i.assignee=${n.recipient} or exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and following))`);
+ and (${n.recipient}='workspace' or (i.source='gateway' and attention_owner(substr(${n.recipient},6))) or (${n.kind}='mention' and i.principal='workspace') or i.assignee=${n.recipient} or exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and following))`);
         if (!valid.rows.length) return;
       }
       await validateRoutingTarget(
@@ -161,9 +177,11 @@ async function sendOne(
         const text =
           (n.kind === 'summary'
             ? 'Review your open work in Datum'
-            : n.kind === 'resolved' || n.kind === 'resolve'
-              ? 'An Outbox issue was resolved'
-              : 'There is an Outbox update in Datum') +
+            : n.kind === 'mention'
+              ? 'A teammate asked you to review an Outbox issue'
+              : n.kind === 'resolved' || n.kind === 'resolve'
+                ? 'An Outbox issue was resolved'
+                : 'There is an Outbox update in Datum') +
           ' · ' +
           url.href;
         posting = true;
@@ -228,13 +246,20 @@ export function attentionJob(runtime: Pick<RoutingRuntime, 'posterFor' | 'public
     run: async (_payload, ctx) => {
       await pruneOperations(ctx.db);
       if (process.env.OCMGR_WORKFLOWS !== 'on') return;
+      let failures = 0;
       for (const ws of await usageWorkspaces(ctx.db)) {
-        await ctx.db.tenant(ws, projectAttention);
-        if (process.env.OCMGR_ATTENTION_ALERTS !== 'on') continue;
-        await ctx.db.tenant(ws, scheduleSummaries);
-        for (let n = 0; n < 10 && !ctx.signal?.aborted; n++)
-          if (!(await sendOne(ctx.db, ws, runtime))) break;
+        if (ctx.signal?.aborted) break;
+        try {
+          await ctx.db.tenant(ws, projectAttention);
+          if (process.env.OCMGR_ATTENTION_ALERTS !== 'on') continue;
+          await ctx.db.tenant(ws, scheduleSummaries);
+          for (let n = 0; n < 10 && !ctx.signal?.aborted; n++)
+            if (!(await sendOne(ctx.db, ws, runtime))) break;
+        } catch {
+          failures++;
+        }
       }
+      if (failures) throw new Error(`Attention processing failed for ${failures} workspaces.`);
     },
   });
 }

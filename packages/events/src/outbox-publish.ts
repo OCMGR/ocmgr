@@ -48,17 +48,26 @@ export async function recordOutboxReceipts(run: TenantRunner, receipts: OutboxRe
  from jsonb_to_recordset(${JSON.stringify(receipts)}::jsonb)
  as r(tenant text,dest text,key text,original uuid,transport text,topic text)
  on conflict(workspace_id,tenant,destination_id,event_key) do nothing`);
-    // Webhooks fan out through Outpost. Reserve only its actual matches and
-    // keep the webhook payload byte-for-byte stable for existing consumers.
-    if (process.env.OCMGR_WORKFLOWS === 'on' && receipts.some((r) => !r.dest.startsWith('sub_'))) {
-      await tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
+  }).catch(() => undefined);
+  await reserveWebhooks(run, receipts);
+}
+
+// Use an independent transaction so a reporting failure cannot discard the
+// receipt. The attempt scan retries this projection without resending data.
+export async function reserveWebhooks(
+  run: TenantRunner,
+  receipts: Pick<OutboxReceipt, 'tenant' | 'dest' | 'key' | 'transport'>[],
+) {
+  if (process.env.OCMGR_WORKFLOWS !== 'on' || !receipts.some((r) => !r.dest.startsWith('sub_')))
+    return;
+  await run(async (tx) => {
+    await tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
       select f.id,r.tenant,r.dest,r.key,'webhook.'||r.tenant||'.'||r.transport||'.'||r.dest
       from jsonb_to_recordset(${JSON.stringify(receipts)}::jsonb) as r(tenant text,dest text,key text,transport text)
       cross join lateral(select id,enabled,plan,created_at from workflow_definitions where subscription_id=r.dest order by revision desc limit 1) f
       join outbox_deliveries d on d.tenant=r.tenant and d.destination_id=r.dest and d.event_key=r.key
-      where f.enabled and f.plan ? 'webhook_key' and d.first_at>=f.created_at and r.tenant=d.workspace_id::text
+      where d.transport_id=r.transport and f.enabled and f.plan ? 'webhook_key' and d.first_at>=f.created_at and r.tenant=d.workspace_id::text
       on conflict do nothing`);
-    }
   }).catch(() => undefined);
 }
 

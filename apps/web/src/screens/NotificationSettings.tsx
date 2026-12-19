@@ -72,6 +72,8 @@ function Preferences({
     saved?.events ?? ['opened', 'reopened', 'assign', 'resolved', 'resolve'],
   );
   const [enabled, setEnabled] = useState(saved?.enabled ?? false);
+  const [first, setFirst] = useState(saved?.first_failure ?? false);
+  const [daily, setDaily] = useState<NonNullable<Settings['daily']>>(saved?.daily ?? []);
   const [summary, setSummary] = useState(saved?.summary ?? false);
   const [time, setTime] = useState(saved?.time ?? '09:00');
   const timezone = saved?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -79,7 +81,18 @@ function Preferences({
     mutationFn: async () =>
       unwrap(
         await api.PUT('/v1/attention-notifications', {
-          body: { target, connection, destination: dest, enabled, events, summary, time, timezone },
+          body: {
+            target,
+            connection,
+            destination: dest,
+            enabled,
+            events,
+            daily: personal && summary ? daily : [],
+            first_failure: !personal && first,
+            summary,
+            time,
+            timezone,
+          },
         }),
       ),
     onSuccess: close,
@@ -129,6 +142,18 @@ function Preferences({
                 ))}
             </select>
           </label>
+          {!personal && (
+            <label>
+              Open issues for sink and routine retries
+              <select
+                value={first ? 'first' : 'final'}
+                onChange={(e) => setFirst(e.target.value === 'first')}
+              >
+                <option value="final">After the last failed attempt</option>
+                <option value="first">After the first failed attempt</option>
+              </select>
+            </label>
+          )}
           <h3>Notify me when</h3>
           {(
             [
@@ -136,25 +161,59 @@ function Preferences({
               ['reopened', 'An issue reopens'],
               ['assign', 'An issue is assigned'],
               ['claim', 'A teammate takes ownership'],
+              ...(personal ? [['mention', 'A teammate asks me to review an issue'] as const] : []),
               ['comment', 'A teammate comments'],
+              ['review', 'A teammate checks an update'],
               ['resolved', 'Updates recover automatically'],
               ['resolve', 'A teammate resolves an issue'],
             ] as const
           ).map(([key, label]) => (
-            <label key={key}>
-              <input
-                type="checkbox"
-                checked={events.includes(key)}
-                onChange={(e) =>
-                  setEvents(e.target.checked ? [...events, key] : events.filter((v) => v !== key))
-                }
-              />
+            <label key={key} htmlFor={`alert-${key}`}>
+              {personal && (key === 'opened' || key === 'assign') ? (
+                <select
+                  id={`alert-${key}`}
+                  value={
+                    events.includes(key) ? 'now' : summary && daily.includes(key) ? 'daily' : 'off'
+                  }
+                  onChange={(e) => {
+                    const mode = e.target.value;
+                    setEvents((prev) =>
+                      mode === 'now'
+                        ? [...prev.filter((k) => k !== key), key]
+                        : prev.filter((k) => k !== key),
+                    );
+                    setDaily((prev) =>
+                      mode === 'daily'
+                        ? [...prev.filter((k) => k !== key), key]
+                        : prev.filter((k) => k !== key),
+                    );
+                    if (mode === 'daily') setSummary(true);
+                  }}
+                >
+                  <option value="now">Immediately</option>
+                  <option value="daily">Weekday summary</option>
+                  <option value="off">No alert</option>
+                </select>
+              ) : (
+                <input
+                  type="checkbox"
+                  id={`alert-${key}`}
+                  checked={events.includes(key)}
+                  onChange={(e) =>
+                    setEvents(e.target.checked ? [...events, key] : events.filter((v) => v !== key))
+                  }
+                />
+              )}
               {label}
             </label>
           ))}
           {personal && (
             <>
               <h3>Morning summary</h3>
+              <p>
+                One reminder for any open assignments and requests you can review. Items resolved
+                before the reminder are left out.
+              </p>
               <label>
                 <input
                   type="checkbox"

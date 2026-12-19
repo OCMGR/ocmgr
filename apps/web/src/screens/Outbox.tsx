@@ -83,6 +83,35 @@ const date = (iso: string) =>
 const stamp = (iso: string) => `${date(iso)} ${time(iso)}`;
 
 function Outcome({ d }: { d: Delivery }) {
+  if (d.result && d.workflow) {
+    const display =
+      d.result === 'check_outcome'
+        ? 'Check outcome'
+        : d.result === 'blocked'
+          ? 'Blocked'
+          : d.result === 'workflow_failed'
+            ? 'Workflow failed'
+            : d.result === 'needs_input'
+              ? 'Needs input'
+              : d.result === d.status
+                ? labels[d.status]
+                : wording(d.result);
+    const color = ['check_outcome', 'blocked', 'workflow_failed'].includes(d.result)
+      ? 'failed'
+      : d.result === 'needs_input'
+        ? 'held'
+        : d.result === d.status
+          ? d.status
+          : d.result === 'completed'
+            ? 'received'
+            : 'waiting';
+    return (
+      <span className="ob-result" data-result={color}>
+        {display}
+        <span className="sr-only"> · Receipt {labels[d.status]}</span>
+      </span>
+    );
+  }
   if (!['failed', 'rejected', 'uncertain', 'held'].includes(d.status)) {
     if (d.issueKind === 'issue' || d.workflow === 'failed')
       return (
@@ -629,7 +658,10 @@ function Deliveries({
         </p>
       )}
       <div className={cx('ob-main', active && 'ob-split')}>
-        <section className={cx('ob-list', comfortable && 'ob-roomy')} aria-label="Deliveries">
+        <section
+          className={cx('ob-list', enabled && 'ob-tracked', comfortable && 'ob-roomy')}
+          aria-label="Deliveries"
+        >
           <div className="ob-scroll" key={JSON.stringify(params)}>
             {!phone && (
               <div className="ob-grid ob-head">
@@ -638,7 +670,7 @@ function Deliveries({
                 <span>Event</span>
                 <span>Subject</span>
                 <span>Destination</span>
-                <span className="ob-count">Attempts</span>
+                <span className="ob-count">{enabled ? 'Workflow' : 'Attempts'}</span>
               </div>
             )}
             {list.isError ? (
@@ -692,7 +724,13 @@ function Deliveries({
                           {event}
                           {subject}
                           {app}
-                          <span className="ob-count">{d.attempts ?? '—'}</span>
+                          <span className="ob-count">
+                            {enabled
+                              ? d.workflow
+                                ? wording(d.workflow)
+                                : '—'
+                              : (d.attempts ?? '—')}
+                          </span>
                           <span aria-hidden="true">›</span>
                         </>
                       )}

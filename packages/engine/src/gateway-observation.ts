@@ -26,12 +26,14 @@ export async function observeGateway<T>(
       throw new RequestRefusedError('CONFLICT', 'Cannot link an operation to a closed run.');
   });
   const began = Date.now();
-  let forwarded = false;
+  let forwarded = false,
+    returned = false;
   let outcome: 'completed' | 'failed' = 'failed';
   try {
     const result = await send(() => {
       forwarded = true;
     });
+    returned = true;
     if (!result || typeof result !== 'object' || !('isError' in result) || !result.isError)
       outcome = 'completed';
     return result;
@@ -42,7 +44,14 @@ export async function observeGateway<T>(
       await db
         .tenant(ws, async (tx) => {
           const { d, r } = await workflowAccess(tx, a, runId, true);
-          const reason = outcome === 'failed' ? (forwarded ? 'unknown' : 'blocked') : undefined;
+          const reason =
+            outcome === 'failed'
+              ? forwarded
+                ? returned
+                  ? 'rejected'
+                  : 'unknown'
+                : 'blocked'
+              : undefined;
           const detail = {
             state: outcome,
             duration: Date.now() - began,

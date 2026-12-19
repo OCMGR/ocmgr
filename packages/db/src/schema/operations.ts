@@ -76,6 +76,7 @@ export const workflowDispatches = pgTable(
     destinationId: str('destination_id'),
     eventKey: str('event_key'),
     transportId: str('transport_id'),
+    alternateTransportId: text('alternate_transport_id'),
     replayTransportId: text('replay_transport_id'),
     latestRun: uuid('latest_run'),
     state: str('state').default('no_update'),
@@ -85,6 +86,9 @@ export const workflowDispatches = pgTable(
     tenantPolicy(),
     uniqueIndex('workflow_delivery').on(t.workspaceId, t.tenant, t.destinationId, t.eventKey),
     uniqueIndex('workflow_transport').on(t.workspaceId, t.transportId, t.destinationId),
+    uniqueIndex('workflow_alternate_transport')
+      .on(t.workspaceId, t.alternateTransportId, t.destinationId)
+      .where(sql`alternate_transport_id is not null`),
     uniqueIndex('workflow_replay_transport')
       .on(t.workspaceId, t.replayTransportId, t.destinationId)
       .where(sql`replay_transport_id is not null`),
@@ -173,6 +177,9 @@ export const communityActionEvidence = pgTable(
   },
   (t) => [
     tenantPolicy(),
+    uniqueIndex('contact_receipt_binding')
+      .on(t.workspaceId, t.evidenceKey)
+      .where(sql`source='crm_queue'`),
     uniqueIndex('action_evidence_key').on(t.workspaceId, t.actionId, t.source, t.evidenceKey),
   ],
 );

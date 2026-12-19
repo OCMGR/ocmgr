@@ -240,10 +240,19 @@ const outboxRoute = createRoute({
   path: '/outbox',
   component: Outbox,
   validateSearch: discarding(
-    ['destination', 'view', 'event', 'item', 'delivery'],
+    ['destination', 'view', 'event', 'item', 'delivery', 'kind', 'state', 'assignee', 'service'],
     (search: Record<string, unknown>) => ({
       ...(text(search.destination) ? { destination: text(search.destination) } : {}),
       ...(text(search.item) ? { item: text(search.item) } : {}),
+      ...(search.kind === 'issue' || search.kind === 'request'
+        ? { kind: String(search.kind) }
+        : {}),
+      ...(typeof search.state === 'string' &&
+      ['active', 'closed', 'open', 'in_progress', 'needs_input'].includes(search.state)
+        ? { state: search.state }
+        : {}),
+      ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
+      ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
       ...(text(search.delivery) ? { delivery: text(search.delivery) } : {}),
       ...(text(search.event) ? { event: text(search.event) } : {}),
       ...(search.view === 'events' ||

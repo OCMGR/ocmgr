@@ -109,12 +109,17 @@ export function Attention() {
   const owner = activeWorkspace(session)?.role === 'owner';
   const search = useSearch({ from: '/outbox' }),
     navigate = useNavigate();
-  const [filter, setFilter] = useState<Query>({}),
-    [prefs, setPrefs] = useState(false);
+  const filter: Query = {
+    ...(search.kind ? { kind: search.kind as NonNullable<Query['kind']> } : {}),
+    ...(search.state ? { state: search.state as NonNullable<Query['state']> } : {}),
+    ...(search.assignee ? { assignee: search.assignee } : {}),
+    ...(search.service ? { service: search.service } : {}),
+  };
+  const [prefs, setPrefs] = useState(false);
   const [pages, setPages] = useState<string[]>([]);
   const change = (v: Query) => {
     setPages([]);
-    setFilter(v);
+    void navigate({ to: '/outbox', search: { view: 'attention', ...v }, replace: true });
   };
   const users = useWorkspaceUsers(owner);
   const name = (p: string | null) =>
@@ -236,7 +241,7 @@ export function Attention() {
               className="work-grid"
               key={i.id}
               to="/outbox"
-              search={{ view: 'attention', item: i.id }}
+              search={{ view: 'attention', ...filter, item: i.id }}
             >
               <span className="flex items-center gap-3">
                 <Kind item={i} />
@@ -271,7 +276,7 @@ export function Attention() {
           key={search.item}
           id={search.item}
           owner={owner}
-          close={() => void navigate({ to: '/outbox', search: { view: 'attention' } })}
+          close={() => void navigate({ to: '/outbox', search: { view: 'attention', ...filter } })}
           name={name}
         />
       )}
@@ -280,6 +285,10 @@ export function Attention() {
   );
 }
 export function Workflow({ id }: { id: string }) {
+  return <Run key={id} initial={id} />;
+}
+function Run({ initial }: { initial: string }) {
+  const [id, select] = useState(initial);
   const workspace = useSession().data?.activeWorkspaceId;
   const q = useQuery({
     queryKey: ['attention', workspace, 'run', id],
@@ -295,10 +304,27 @@ export function Workflow({ id }: { id: string }) {
       <strong>
         {r.name} · {wording(r.state)}
       </strong>
+      {r.executions && r.executions.length > 1 && (
+        <label>
+          Execution
+          <select value={id} onChange={(e) => select(e.target.value)}>
+            {!r.executions.some((e) => e.id === id) && (
+              <option value={id}>Earlier execution</option>
+            )}
+            {r.executions.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.latest ? 'Latest · ' : ''}
+                {stamp(e.at)} · {wording(e.state)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {r.updates.map((u) => (
         <div key={u.sequence + u.source + u.at}>
           <small>
-            {stamp(u.at)} · {wording(u.source)}
+            {stamp(u.at)} · {wording(u.source)} {u.tool && <> · {u.tool}</>}{' '}
+            {u.duration !== undefined && <> · {u.duration} ms</>}
           </small>
           {u.steps.map((s) => (
             <p key={s.key}>
@@ -331,6 +357,7 @@ function Issue({
   const client = useQueryClient(),
     users = useWorkspaceUsers(owner);
   const workspace = useSession().data?.activeWorkspaceId;
+  const [mention, notify] = useState('');
   const [comment, setComment] = useState('');
   const q = useQuery({
     queryKey: ['attention', workspace, 'item', id],
@@ -354,6 +381,7 @@ function Issue({
             version: item?.version ?? 0,
             key: crypto.randomUUID(),
             action,
+            ...(action === 'comment' && mention ? { mention } : {}),
             ...(occurrence ? { occurrence } : {}),
             ...(assignee ? { assignee } : {}),
             ...(comment.trim() && ['comment', 'review', 'resolve'].includes(action)
@@ -364,6 +392,7 @@ function Issue({
       ),
     onSuccess: async () => {
       setComment('');
+      notify('');
       await client.invalidateQueries({ queryKey: ['attention'] });
       await client.invalidateQueries({ queryKey: ['outbox'] });
     },
@@ -467,6 +496,21 @@ function Issue({
                 <Control onClick={() => save.mutate({ action: 'reopen' })}>Reopen issue</Control>
               ) : (
                 <>
+                  {owner && item.shared && (
+                    <label>
+                      Notify with comment
+                      <select value={mention} onChange={(e) => notify(e.target.value)}>
+                        <option value="">No one else</option>
+                        {users.data?.users
+                          .filter((u) => u.role !== 'viewer')
+                          .map((u) => (
+                            <option key={u.userId} value={`user:${u.userId}`}>
+                              {u.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
                   <textarea
                     placeholder="Add a note before marking an update checked or resolving the issue"
                     aria-label="Comment"

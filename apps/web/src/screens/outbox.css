@@ -241,6 +241,11 @@
   margin-bottom: 24px;
   font-size: 13px;
 }
+@container (min-width: 951px) {
+  .ob-tracked .ob-grid {
+    grid-template-columns: 140px 142px minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.8fr) 95px 8px;
+  }
+}
 @container (max-width: 950px) {
   .ob-grid {
     grid-template-columns: 130px 125px 1fr 1fr 1.15fr 8px;

@@ -396,7 +396,7 @@ export const triage_issue = defineTool({
       ctx.surface === 'web' && !ctx.agentChannel,
     );
     const eligible =
-      q.action === 'assign' && a.owner
+      (q.action === 'assign' || q.mention) && a.owner
         ? ((await ctx.workspaceAccess?.users())?.users
             .filter((u) => u.role !== 'viewer')
             .map((u) => `user:${u.userId}`) ?? [])

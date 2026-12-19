@@ -567,7 +567,7 @@ export const list_outbox_deliveries = defineTool({
         workspace: ctx.workspaceId,
         agents,
         names: ctx.surface === 'web',
-        webhookReports: ctx.adminEnabled && (ctx.surface === 'web' || ctx.surface === 'cli'),
+        webhookReports: ctx.adminEnabled,
       }),
     );
   },

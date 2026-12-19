@@ -191,6 +191,21 @@ export async function sendToSink(
       else chosen.push(id);
       seen.add(id);
     }
+    if (input.action_id) {
+      const member = chosen[0];
+      if (!member)
+        throw new RequestRefusedError(
+          'CONFLICT',
+          'The member is ineligible. No action was linked.',
+        );
+      if (dry_run)
+        await bindContactDelivery(
+          tx,
+          operationsAccess(actor, false, false),
+          input.action_id,
+          member,
+        );
+    }
     if (dry_run)
       return {
         sink: sink.id,
@@ -250,6 +265,11 @@ export async function sendToSink(
               organisationId: schema.sinkDeliveries.organisationId,
             });
     const bound = created[0];
+    if (input.action_id && !bound?.memberId)
+      throw new RequestRefusedError(
+        'CONFLICT',
+        'Delivery already queued. No new action was linked. Check Outbox.',
+      );
     if (input.action_id && bound?.memberId)
       await bindContactDelivery(
         tx,

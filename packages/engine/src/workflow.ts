@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
+import { linkFrom, withSpan } from '@ocmgr/telemetry';
 import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { openAttention, recoverAttention } from './attention.js';
@@ -25,6 +26,7 @@ const title = z
   .regex(/^[\p{L}\p{N} _-]+$/u);
 const plan = z.strictObject({
   webhook_key: z.uuid().optional(),
+  allow_trace_links: z.boolean().optional(),
   executor: z
     .strictObject({ key_id: z.uuid(), steps: z.array(operationKey).min(1).max(100) })
     .optional(),
@@ -72,6 +74,11 @@ const update = z.strictObject({
   steps: z.array(transition).max(20),
   external_id: operationKey.optional(),
   request_handoff: z.boolean().optional(),
+  traceparent: z
+    .string()
+    .max(55)
+    .refine((s) => !!linkFrom(s), 'Invalid W3C trace context.')
+    .optional(),
 });
 export const runInput = z.strictObject({
   delivery: z.string().min(1).max(512),
@@ -89,9 +96,14 @@ export const runOutput = z.object({
   link: z.string().nullable(),
   plan: plan.shape.steps,
   handoff_id: z.uuid().optional(),
+  executions: z
+    .array(z.object({ id: z.uuid(), state: z.string(), at: z.string(), latest: z.boolean() }))
+    .optional(),
   updates: z.array(
     z.object({
       source: z.string(),
+      duration: z.number().nonnegative().optional(),
+      tool: z.string().max(256).optional(),
       sequence: z.number(),
       at: z.string(),
       state: z.string(),
@@ -129,11 +141,30 @@ export async function configureReporting(
   q: z.infer<typeof reportingInput>,
 ) {
   checkOperations();
+  if (q.plan.allow_trace_links && !a.owner)
+    return forbidden('Only owners can approve trace links.');
   if (q.plan.link && !a.owner)
     return forbidden('Only an owner can register an external execution link.');
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`${tx.workspaceId}:workflow:${q.id}`},0))`,
   );
+  const [old] = await tx
+    .select()
+    .from(definitions)
+    .where(eq(definitions.subscriptionId, q.id))
+    .orderBy(desc(definitions.revision))
+    .limit(1);
+  if (!q.enabled && old?.plan.webhook_key && (a.owner || a.operator)) {
+    await tx.insert(definitions).values({
+      subscriptionId: q.id,
+      principal: old.principal,
+      clientId: old.clientId,
+      revision: old.revision + 1,
+      enabled: false,
+      plan: old.plan,
+    });
+    return { revision: old.revision + 1, enabled: false };
+  }
   if ((q.plan.webhook_key || q.plan.executor) && !a.owner && !a.operator) return forbidden();
   if (q.plan.webhook_key && (!/^[a-zA-Z0-9_-]{1,128}$/.test(q.id) || q.id.startsWith('sub_')))
     return unavailable();
@@ -150,17 +181,11 @@ export async function configureReporting(
       ? await reporter(tx, q.plan.webhook_key)
       : { principal: `api:${q.plan.webhook_key}`, client_id: `api:${q.plan.webhook_key}` }
     : await live(tx, q.id, a, true);
-  const [old] = await tx
-    .select()
-    .from(definitions)
-    .where(eq(definitions.subscriptionId, q.id))
-    .orderBy(desc(definitions.revision))
-    .limit(1);
   if (
     old &&
     !a.owner &&
     !a.operator &&
-    (old.plan.executor || old.plan.webhook_key || old.plan.link)
+    (old.plan.executor || old.plan.webhook_key || old.plan.link || old.plan.allow_trace_links)
   )
     return forbidden('An owner manages this workflow.');
   const revision = (old?.revision ?? 0) + 1;
@@ -185,13 +210,13 @@ async function binding(tx: TenantTx, a: OperationsAccess, id: string, write: boo
   if (
     !def ||
     (((!a.owner && !a.operator) || write) &&
-      (def.principal !== a.principal || (!a.human && def.clientId !== a.client)))
+      (def.principal !== a.principal || ((write || !a.human) && def.clientId !== a.client)))
   )
     return unavailable();
   const definition = plan.parse(def.plan);
   if (write || (!a.owner && !a.operator)) {
     if (definition.webhook_key) await reporter(tx, definition.webhook_key);
-    else await live(tx, d.destinationId, { ...a, client: def.clientId });
+    else await live(tx, d.destinationId, write ? a : { ...a, client: def.clientId });
   }
   if (write) {
     const [current] = await tx
@@ -204,7 +229,7 @@ async function binding(tx: TenantTx, a: OperationsAccess, id: string, write: boo
       !current?.enabled ||
       current.principal !== def.principal ||
       current.clientId !== def.clientId ||
-      ((definition.executor || definition.webhook_key) && current.id !== def.id)
+      current.id !== def.id
     )
       return unavailable();
   }
@@ -225,7 +250,26 @@ export async function workflowAccess(
   return { ...bound, r };
 }
 export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
-  const { r, definition } = await workflowAccess(tx, a, id, false);
+  const { r, d, definition } = await workflowAccess(tx, a, id, false);
+  // The binding protects the entire dispatch. Report-only credentials receive
+  // an acknowledgement without the owner's labels, links or other executions.
+  if (definition.webhook_key && a.principal === `api:${definition.webhook_key}`)
+    return runOutput.parse({
+      id,
+      state: r.state,
+      sequence: r.sequence,
+      name: 'Report recorded',
+      plan: [],
+      updates: [],
+      link: null,
+    });
+  const executions = await tx
+    .select({ id: runs.id, state: runs.state, at: runs.createdAt })
+    .from(runs)
+    .where(eq(runs.dispatchId, d.id))
+    .orderBy(desc(runs.createdAt), desc(runs.id))
+    .limit(100);
+
   const updates = await tx
     .select()
     .from(steps)
@@ -238,6 +282,11 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     sequence: r.sequence,
     name: definition.name,
     plan: definition.steps,
+    executions: executions.map((e) => ({
+      ...e,
+      at: e.at.toISOString(),
+      latest: e.id === d.latestRun,
+    })),
     link: r.externalId && definition.link ? definition.link.replace('{id}', r.externalId) : null,
     updates: updates.map((s) => ({
       ...s.detail,
@@ -247,14 +296,22 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     })),
   });
 }
-export async function startRun(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof runInput>) {
+export async function startRun(
+  tx: TenantTx,
+  a: OperationsAccess,
+  q: z.infer<typeof runInput>,
+): Promise<z.infer<typeof runOutput>> {
   checkOperations();
   const [d] = await tx
     .select()
     .from(dispatches)
     .where(
       and(
-        or(eq(dispatches.transportId, q.delivery), eq(dispatches.replayTransportId, q.delivery)),
+        or(
+          eq(dispatches.alternateTransportId, q.delivery),
+          eq(dispatches.transportId, q.delivery),
+          eq(dispatches.replayTransportId, q.delivery),
+        ),
         eq(dispatches.destinationId, q.subscription),
       ),
     )
@@ -269,6 +326,17 @@ export async function startRun(tx: TenantTx, a: OperationsAccess, q: z.infer<typ
   if (!id) {
     if ((q.previous_run ?? null) !== d.latestRun)
       return conflict('Use the latest run ID when starting a new execution.');
+    if (
+      (
+        await tx
+          .select({ id: runs.id })
+          .from(runs)
+          .where(eq(runs.dispatchId, d.id))
+          .limit(1)
+          .offset(99)
+      ).length
+    )
+      return conflict('This delivery has reached the limit of 100 executions.');
     const [r] = await tx
       .insert(runs)
       .values({
@@ -304,7 +372,8 @@ export async function reportProgress(
     return forbidden('An owner must pair a second executor before handoff.');
   if (q.steps.some((s) => definition.executor?.steps.includes(s.key)))
     return forbidden('Only the paired executor can report delegated steps.');
-  const body = JSON.stringify(q);
+  const { traceparent, ...stable } = q;
+  const body = JSON.stringify(stable);
   if (Buffer.byteLength(body) > 65536)
     throw new RequestRefusedError('USAGE', 'Report exceeds 64 KiB.');
   const digest = createHash('sha256').update(body).digest('hex');
@@ -337,17 +406,32 @@ export async function reportProgress(
     return forbidden('Report only steps defined in this workflow, once per update.');
   if (q.external_id && r.externalId && q.external_id !== r.externalId)
     return conflict('Execution ID changed.');
-  const [recorded] = await tx
-    .insert(steps)
-    .values({
-      runId: r.id,
-      updateId: q.update_id,
-      source: 'reported',
-      sequence: q.sequence,
-      digest,
-      detail: { state: q.state, steps: q.steps, ...(q.request_handoff ? { handoff: true } : {}) },
-    })
-    .returning({ id: steps.id });
+  const trace =
+    definition.allow_trace_links && process.env.OCMGR_WORKFLOW_TRACE_LINKS === 'on'
+      ? linkFrom(traceparent)
+      : undefined;
+  const [recorded] = await withSpan(
+    'workflow.report',
+    'INTERNAL',
+    {},
+    async () =>
+      tx
+        .insert(steps)
+        .values({
+          runId: r.id,
+          updateId: q.update_id,
+          source: 'reported',
+          sequence: q.sequence,
+          digest,
+          detail: {
+            state: q.state,
+            steps: q.steps,
+            ...(q.request_handoff ? { handoff: true } : {}),
+          },
+        })
+        .returning({ id: steps.id }),
+    trace ? { links: [trace] } : {},
+  );
   await tx
     .update(runs)
     .set({
@@ -446,25 +530,8 @@ async function delegatedProgress(
   )
     return unavailable();
   await reporter(tx, executor.key_id);
-  const [handoff] = await tx
-    .select()
-    .from(steps)
-    .where(
-      and(
-        eq(steps.runId, r.id),
-        eq(steps.source, 'reported'),
-        sql`detail->>'handoff'='true' and created_at>now()-interval '15 minutes'`,
-      ),
-    )
-    .orderBy(desc(steps.sequence))
-    .limit(1);
-  if (!handoff || handoff.id !== q.handoff_id) return unavailable();
-  if (
-    q.steps.some((s) => !executor.steps.includes(s.key)) ||
-    new Set(q.steps.map((s) => s.key)).size !== q.steps.length
-  )
-    return forbidden();
-  const digest = createHash('sha256').update(JSON.stringify(q)).digest('hex');
+  const { traceparent, ...stable } = q;
+  const digest = createHash('sha256').update(JSON.stringify(stable)).digest('hex');
   const [prior] = await tx
     .select()
     .from(steps)
@@ -484,6 +551,24 @@ async function delegatedProgress(
     if (prior.digest !== digest) return conflict('Mismatched executor update.');
     return ack;
   }
+  const [handoff] = await tx
+    .select()
+    .from(steps)
+    .where(
+      and(
+        eq(steps.runId, r.id),
+        eq(steps.source, 'reported'),
+        sql`detail->>'handoff'='true' and created_at>now()-interval '15 minutes'`,
+      ),
+    )
+    .orderBy(desc(steps.sequence))
+    .limit(1);
+  if (!handoff || handoff.id !== q.handoff_id) return unavailable();
+  if (
+    q.steps.some((s) => !executor.steps.includes(s.key)) ||
+    new Set(q.steps.map((s) => s.key)).size !== q.steps.length
+  )
+    return forbidden();
   const [count] = (
     await tx.execute<{ total: number; latest: number }>(
       sql`select sum(greatest(1,jsonb_array_length(detail->'steps')))::int total,coalesce(max(sequence) filter(where source='executor'),0)::int latest from workflow_steps where run_id=${r.id}`,
@@ -491,14 +576,25 @@ async function delegatedProgress(
   ).rows;
   if (!count || count.total + q.steps.length > 500 || q.sequence <= count.latest)
     return conflict('Stale executor update or transition limit reached.');
-  await tx.insert(steps).values({
-    runId: r.id,
-    source: 'executor',
-    updateId: q.update_id,
-    sequence: q.sequence,
-    digest,
-    detail: { state: q.state, steps: q.steps },
-  });
+  const trace =
+    definition.allow_trace_links && process.env.OCMGR_WORKFLOW_TRACE_LINKS === 'on'
+      ? linkFrom(traceparent)
+      : undefined;
+  await withSpan(
+    'workflow.executor',
+    'INTERNAL',
+    {},
+    async () =>
+      tx.insert(steps).values({
+        runId: r.id,
+        source: 'executor',
+        updateId: q.update_id,
+        sequence: q.sequence,
+        digest,
+        detail: { state: q.state, steps: q.steps },
+      }),
+    trace ? { links: [trace] } : {},
+  );
   for (const s of q.steps) {
     const key = `${r.id}:${s.key}:executor`;
     const needs =

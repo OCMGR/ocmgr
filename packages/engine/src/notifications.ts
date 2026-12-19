@@ -1,5 +1,5 @@
 import { schema, type TenantTx } from '@ocmgr/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { checkOperations, forbidden, type OperationsAccess } from './operations-access.js';
 import { slackUserIdForEmail, validateRoutingTarget } from './routing/destinations.js';
@@ -11,9 +11,25 @@ export const preferencesInput = preferencesQuery.extend({
   destination: z.string().min(1).max(256),
   events: z
     .array(
-      z.enum(['opened', 'reopened', 'claim', 'assign', 'comment', 'review', 'resolved', 'resolve']),
+      z.enum([
+        'opened',
+        'reopened',
+        'claim',
+        'assign',
+        'comment',
+        'review',
+        'resolved',
+        'resolve',
+        'mention',
+      ]),
     )
-    .max(8),
+    .max(9),
+  // Weekday summaries only cover still-open work for a responsible reviewer.
+  daily: z
+    .array(z.enum(['opened', 'assign']))
+    .max(2)
+    .optional(),
+  first_failure: z.boolean().optional(),
   summary: z.boolean().default(false),
   time: z
     .string()
@@ -61,6 +77,21 @@ export async function savePreferences(
   email?: string,
 ) {
   const who = recipient(a, q);
+  if (
+    q.enabled &&
+    ((q.first_failure && q.target !== 'workspace') ||
+      (q.daily?.length &&
+        (q.target !== 'personal' || !q.summary || q.daily.some((e) => q.events.includes(e)))))
+  )
+    return forbidden(
+      'Choose one notification time per event. Daily reminders require a personal summary.',
+    );
+  if (
+    q.enabled &&
+    q.summary &&
+    !(await tx.execute(sql`select 1 from pg_timezone_names where name=${q.timezone}`)).rows.length
+  )
+    return forbidden('Choose a supported time zone for the summary.');
   if (q.enabled) {
     if (
       q.target === 'personal' &&

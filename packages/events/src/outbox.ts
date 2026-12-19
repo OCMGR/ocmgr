@@ -63,6 +63,14 @@ export const OutboxDelivery = z.object({
   transportId: id.nullable(),
   topic: z.string().nullable(),
   status: result,
+  result: z
+    .union([
+      result,
+      workflowState,
+      z.enum(['workflow_failed', 'blocked', 'check_outcome', 'needs_input']),
+    ])
+    .optional(),
+  attention_reasons: z.array(z.enum(['workflow', 'input', 'delivery'])).optional(),
   workflow: workflowState.nullable().optional(),
   runId: z.uuid().nullable().optional(),
   issueId: z.uuid().nullable().optional(),
@@ -199,11 +207,11 @@ export function outboxStatement(query: Query, scope: Scope) {
       continue;
     if (query.workflow) checks.push(sql`w.state=${query.workflow}`);
     if (query.attention) {
-      const delivery = sql`${b.state} in ('failed','rejected','uncertain','held')`;
+      const delivery = sql`${b.state} in ('failed','rejected','uncertain') or (${sink} and ${b.state}='held')`;
       const issue = tracked ? sql`work.id is not null` : sql`false`;
       checks.push(
         query.attention === 'delivery'
-          ? delivery
+          ? sql`(${delivery})`
           : query.attention === 'any'
             ? sql`(${delivery} or ${issue})`
             : tracked
@@ -269,6 +277,9 @@ export function outboxStatement(query: Query, scope: Scope) {
  ${tracked ? sql`w.latest_run` : sql`null::uuid`} as "runId",
  ${tracked ? sql`work.id` : sql`null::uuid`} as "issueId",
  ${tracked ? sql`work.kind` : empty} as "issueKind",
+ ${tracked ? sql`work.reason` : empty} as reason,
+ ${tracked ? sql`work.has_input` : sql`false`} as has_input,
+ ${tracked ? sql`work.has_issue` : sql`false`} as has_issue,
  ${b.dest}::text as "destinationId",${b.event} as original,${b.eventText ?? b.event}::text as "eventId",
  ${b.transport ?? empty} as "transportId",${b.topic} as topic,${b.state} as status,${b.updated} as updated,
  ${b.attempts} as attempts,${b.attemptId ?? empty} as "attemptId",${b.code ?? empty} as code,
@@ -278,7 +289,7 @@ export function outboxStatement(query: Query, scope: Scope) {
    tracked
      ? sql`
  left join workflow_dispatches w on w.workspace_id=d.workspace_id and w.tenant=d.tenant and w.destination_id=d.destination_id and w.event_key=d.event_key and (d.tenant<>d.workspace_id::text or ${scope.webhookReports === true})
- left join lateral (select i.id,i.kind,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null order by i.kind,i.updated_at desc limit 1) work on true`
+ left join lateral (select i.id,i.kind,i.reason,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null order by i.kind,i.updated_at desc limit 1) work on true`
      : sql.empty()
 } where ${sql.join(checks, sql` and `)}
  order by ${b.at} desc,d.id desc limit ${limit})`);
@@ -301,6 +312,35 @@ export function outboxStatement(query: Query, scope: Scope) {
 }
  order by p.created desc,p.source desc,p.id desc`;
 }
+function deliveryResult(row: {
+  source: Source;
+  status: string;
+  workflow: string | null;
+  reason: string | null;
+  has_issue: boolean;
+  has_input: boolean;
+}) {
+  const delivery =
+    ['failed', 'rejected', 'uncertain'].includes(row.status) ||
+    (row.source === 'sink' && row.status === 'held');
+  const attention_reasons = [
+    ...(delivery ? ['delivery'] : []),
+    ...(row.has_issue ? ['workflow'] : []),
+    ...(row.has_input ? ['input'] : []),
+  ];
+  let result = row.workflow ?? row.status;
+  if (delivery) result = row.status;
+  else if (row.has_issue)
+    result =
+      row.reason === 'blocked'
+        ? 'blocked'
+        : ['unknown', 'timeout'].includes(row.reason ?? '')
+          ? 'check_outcome'
+          : 'workflow_failed';
+  else if (row.has_input) result = 'needs_input';
+  else if (row.workflow === 'failed') result = 'workflow_failed';
+  return { result, attention_reasons };
+}
 export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
   const statement = outboxStatement(query, scope);
   const rows = statement
@@ -308,6 +348,11 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
         await tx.execute<{
           id: string;
           source: Source;
+          status: string;
+          workflow: string | null;
+          reason: string | null;
+          has_input: boolean;
+          has_issue: boolean;
           stamp: string;
           updated: Date;
           retry: Date | null;
@@ -324,6 +369,7 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
   return OutboxPage.parse({
     deliveries: rows.slice(0, limit).map((row) => ({
       ...row,
+      ...(process.env.OCMGR_WORKFLOWS === 'on' ? deliveryResult(row) : {}),
       createdAt: row.stamp,
       updatedAt: new Date(row.updated).toISOString(),
       nextAttemptAt: row.retry ? new Date(row.retry).toISOString() : null,

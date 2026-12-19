@@ -49,6 +49,15 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
     },
   });
   if (!r) return <p>{request.isError ? 'Request unavailable' : 'Loading request…'}</p>;
+  const removed = (gateway?.policy.rules ?? []).flatMap((rule) => {
+    const proposed = r.rules.find((p) => p.tool === rule.tool);
+    if (!proposed) return [rule.tool];
+    return Object.entries(rule.inputs).flatMap(([path, fields]) =>
+      fields
+        .filter((field) => !proposed.inputs[path]?.includes(field))
+        .map((field) => `${rule.tool} · ${field} → ${path.slice(1)}`),
+    );
+  });
   const stale = !gateway?.connected || gateway.policy_revision !== r.revision;
   return (
     <div className="work-panel">
@@ -70,6 +79,16 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
               {gateway.policy.tools?.join(', ') ?? 'All tools'}
             </p>
           )}
+        </>
+      )}
+      {removed.length > 0 && (
+        <>
+          <h3>Access that will be removed</h3>
+          <ul>
+            {removed.map((v) => (
+              <li key={v}>{v}</li>
+            ))}
+          </ul>
         </>
       )}
       <h3>Proposed replacement</h3>
@@ -234,6 +253,7 @@ export function ProtectedActions({ gateway }: { gateway: Gateway }) {
 export function Reporting({ id, webhook = false }: { id: string; webhook?: boolean }) {
   const [key, setKey] = useState('');
   const [executionLink, setLink] = useState('');
+  const [trace, trust] = useState(false);
   const [executor, pair] = useState('');
   const [delegated, select] = useState<string[]>([]);
   const enabled = useSession().data?.workflows;
@@ -252,6 +272,7 @@ export function Reporting({ id, webhook = false }: { id: string; webhook?: boole
             plan: {
               name,
               ...(webhook && key ? { webhook_key: key } : {}),
+              ...(on && trace ? { allow_trace_links: true } : {}),
               ...(on && executionLink ? { link: executionLink } : {}),
               ...(on && executor ? { executor: { key_id: executor, steps: delegated } } : {}),
               steps: steps.split(',').map((s, i) => ({ key: `step_${i + 1}`, label: s.trim() })),
@@ -310,6 +331,10 @@ export function Reporting({ id, webhook = false }: { id: string; webhook?: boole
           />
         </label>
         <label>
+          <input type="checkbox" checked={trace} onChange={(e) => trust(e.target.checked)} /> Allow
+          this reporter to link its traces when tracing is enabled
+        </label>
+        <label>
           Let another service report selected steps
           <select
             value={executor}
@@ -361,10 +386,7 @@ export function Reporting({ id, webhook = false }: { id: string; webhook?: boole
           >
             Enable reporting
           </Control>
-          <Control
-            disabled={save.isPending || (webhook && !key)}
-            onClick={() => save.mutate(false)}
-          >
+          <Control disabled={save.isPending} onClick={() => save.mutate(false)}>
             Stop reporting
           </Control>
         </div>

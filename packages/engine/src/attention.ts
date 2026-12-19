@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -16,7 +17,10 @@ import {
 // detail URLs. Reuse this predicate before pagination, counting and mutation.
 function visibility(a: OperationsAccess) {
   if (a.owner || a.operator) return principalVisibility(a);
-  return sql`${principalVisibility(a)} and (source not in ('workflow','gateway_call') or exists(
+  return sql`${principalVisibility(a)} and (source<>'remote' or principal='workspace' or exists(
+ select 1 from mcp_subscriptions s where s.id=split_part(attention_items.source_key,':',1)
+ and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client})
+ and s.expires_at>now() and mcp_subscription_authorized(s.id))) and (source not in ('workflow','gateway_call') or exists(
  select 1 from issue_occurrences o join workflow_dispatches d on d.id=o.dispatch_id
  join mcp_subscriptions s on s.id=d.destination_id
  where o.item_id=attention_items.id and o.episode=attention_items.episode and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client}) and s.expires_at>now() and mcp_subscription_authorized(s.id)))`;
@@ -150,7 +154,8 @@ export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recove
       })
       .where(eq(items.id, item.id))
       .returning();
-    if (!impact && next) await journal(tx, next, 'system', next.state, `closed-${item.episode}`);
+    if (!impact && next)
+      await journal(tx, next, 'system', next.state, `closed-${item.episode}-${next.version}`);
   }
 }
 export const attentionQuery = z.strictObject({
@@ -170,6 +175,7 @@ export const attentionView = z.object({
   sourceKey: z.string(),
   assignee: z.string().nullable(),
   mine: z.boolean(),
+  shared: z.boolean(),
   impact: z.number(),
   version: z.number(),
   updatedAt: z.string(),
@@ -208,6 +214,7 @@ export const attentionDetail = z.object({
 function show(i: Item, a: OperationsAccess) {
   return attentionView.parse({
     ...i,
+    shared: i.principal === 'workspace',
     mine: i.assignee === a.principal,
     updatedAt: i.updatedAt.toISOString(),
     dueAt: i.dueAt?.toISOString() ?? null,
@@ -316,6 +323,7 @@ export const triageInput = z.strictObject({
     'reopen',
   ]),
   assignee: z.string().max(200).optional(),
+  mention: z.string().max(200).optional(),
   comment: z.string().trim().min(1).max(1000).optional(),
 });
 export async function triage(
@@ -333,13 +341,25 @@ export async function triage(
     .for('update');
   if (!item) return unavailable();
   if (item.kind !== 'issue') return forbidden('A request can only be decided at its source.');
-  const key = `${a.principal}:${q.key}`;
+  const prefix = `${a.principal}:${q.key}`;
+  const key = `${prefix}:${createHash('sha256')
+    .update(JSON.stringify([q.occurrence, q.assignee, q.mention]))
+    .digest('hex')}`;
   const [prior] = await tx
     .select()
     .from(history)
-    .where(and(eq(history.itemId, q.id), eq(history.key, key)));
+    .where(
+      and(
+        eq(history.itemId, q.id),
+        sql`(${history.key}=${prefix} or starts_with(${history.key},${`${prefix}:`}))`,
+      ),
+    );
   if (prior) {
-    if (prior.action !== q.action || prior.comment !== (q.comment ?? null))
+    if (
+      (prior.key !== prefix && prior.key !== key) ||
+      prior.action !== q.action ||
+      prior.comment !== (q.comment ?? null)
+    )
       return conflict('This command ID is already in use.');
     return getAttention(tx, a, q.id);
   }
@@ -347,6 +367,14 @@ export async function triage(
   if (['resolve', 'comment', 'review'].includes(q.action) && !q.comment)
     return conflict('Include a note for the team.');
   if (item.closedAt && q.action !== 'reopen') return conflict('This issue is closed.');
+  if (
+    q.mention &&
+    (!a.owner ||
+      q.action !== 'comment' ||
+      item.principal !== 'workspace' ||
+      !eligible.includes(q.mention))
+  )
+    return forbidden('Only an owner can notify a teammate about a shared issue.');
   const patch: Partial<Item> = { version: item.version + 1, updatedAt: new Date() };
   if (q.action === 'claim' || q.action === 'assign') {
     if (
@@ -421,8 +449,15 @@ export async function triage(
   }
   const [next] = await tx.update(items).set(patch).where(eq(items.id, item.id)).returning();
   if (!next) return unavailable();
+  // Use the same unique intent as a watched comment. Mention wins when
+  // subscribed to both. A notification never grants access or subscribes its target.
+  if (q.mention)
+    await tx.execute(sql`insert into attention_notifications(item_id,recipient,key,kind)
+  select ${next.id},recipient,${`${next.id}:${next.episode}:${key}`},'mention'
+  from attention_preferences p where recipient=${q.mention} and settings->>'enabled'='true'
+  and (settings->'events') ? 'mention' and not exists(select 1 from attention_followers f where f.item_id=${next.id} and f.recipient=p.recipient and muted_until>now()) on conflict do nothing`);
   await journal(tx, next, a.principal, q.action, key, q.comment);
   if (q.action === 'review' && next.closedAt)
-    await journal(tx, next, 'system', 'resolved', `closed-${item.episode}`);
+    await journal(tx, next, 'system', 'resolved', `closed-${item.episode}-${next.version}`);
   return getAttention(tx, a, q.id);
 }

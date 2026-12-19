@@ -10581,6 +10581,7 @@ export interface operations {
           plan: {
             /** Format: uuid */
             webhook_key?: string;
+            allow_trace_links?: boolean;
             executor?: {
               /** Format: uuid */
               key_id: string;
@@ -10669,6 +10670,7 @@ export interface operations {
             }[];
             external_id?: string;
             request_handoff?: boolean;
+            traceparent?: string;
           };
         };
       };
@@ -10699,8 +10701,17 @@ export interface operations {
             }[];
             /** Format: uuid */
             handoff_id?: string;
+            executions?: {
+              /** Format: uuid */
+              id: string;
+              state: string;
+              at: string;
+              latest: boolean;
+            }[];
             updates: {
               source: string;
+              duration?: number;
+              tool?: string;
               sequence: number;
               at: string;
               state: string;
@@ -10773,6 +10784,7 @@ export interface operations {
           }[];
           external_id?: string;
           request_handoff?: boolean;
+          traceparent?: string;
           /** Format: uuid */
           handoff_id?: string;
         };
@@ -10804,8 +10816,17 @@ export interface operations {
             }[];
             /** Format: uuid */
             handoff_id?: string;
+            executions?: {
+              /** Format: uuid */
+              id: string;
+              state: string;
+              at: string;
+              latest: boolean;
+            }[];
             updates: {
               source: string;
+              duration?: number;
+              tool?: string;
               sequence: number;
               at: string;
               state: string;
@@ -10880,8 +10901,17 @@ export interface operations {
             }[];
             /** Format: uuid */
             handoff_id?: string;
+            executions?: {
+              /** Format: uuid */
+              id: string;
+              state: string;
+              at: string;
+              latest: boolean;
+            }[];
             updates: {
               source: string;
+              duration?: number;
+              tool?: string;
               sequence: number;
               at: string;
               state: string;
@@ -11054,6 +11084,7 @@ export interface operations {
               /** Format: uuid */
               member_id: string;
               actor?: string;
+              member_name?: string;
               /** @enum {string} */
               kind:
                 | 'invitation'
@@ -11156,6 +11187,7 @@ export interface operations {
             /** Format: uuid */
             member_id: string;
             actor?: string;
+            member_name?: string;
             /** @enum {string} */
             kind:
               | 'invitation'
@@ -11241,6 +11273,7 @@ export interface operations {
             /** Format: uuid */
             member_id: string;
             actor?: string;
+            member_name?: string;
             /** @enum {string} */
             kind:
               | 'invitation'
@@ -11335,6 +11368,7 @@ export interface operations {
               sourceKey: string;
               assignee: string | null;
               mine: boolean;
+              shared: boolean;
               impact: number;
               version: number;
               updatedAt: string;
@@ -11392,6 +11426,7 @@ export interface operations {
               sourceKey: string;
               assignee: string | null;
               mine: boolean;
+              shared: boolean;
               impact: number;
               version: number;
               updatedAt: string;
@@ -11447,6 +11482,7 @@ export interface operations {
               sourceKey: string;
               assignee: string | null;
               mine: boolean;
+              shared: boolean;
               impact: number;
               version: number;
               updatedAt: string;
@@ -11509,6 +11545,7 @@ export interface operations {
             | 'resolve'
             | 'reopen';
           assignee?: string;
+          mention?: string;
           comment?: string;
         };
       };
@@ -11536,6 +11573,7 @@ export interface operations {
               sourceKey: string;
               assignee: string | null;
               mine: boolean;
+              shared: boolean;
               impact: number;
               version: number;
               updatedAt: string;
@@ -11609,7 +11647,10 @@ export interface operations {
                 | 'review'
                 | 'resolved'
                 | 'resolve'
+                | 'mention'
               )[];
+              daily?: ('opened' | 'assign')[];
+              first_failure?: boolean;
               /** @default false */
               summary: boolean;
               /** @default 09:00 */
@@ -11659,7 +11700,10 @@ export interface operations {
             | 'review'
             | 'resolved'
             | 'resolve'
+            | 'mention'
           )[];
+          daily?: ('opened' | 'assign')[];
+          first_failure?: boolean;
           /** @default false */
           summary?: boolean;
           /** @default 09:00 */
@@ -11697,7 +11741,10 @@ export interface operations {
                 | 'review'
                 | 'resolved'
                 | 'resolve'
+                | 'mention'
               )[];
+              daily?: ('opened' | 'assign')[];
+              first_failure?: boolean;
               /** @default false */
               summary: boolean;
               /** @default 09:00 */
@@ -29970,6 +30017,20 @@ export interface operations {
                 | 'rejected'
                 | 'skipped'
                 | 'uncertain';
+              result?:
+                | (
+                    | 'received'
+                    | 'saved'
+                    | 'waiting'
+                    | 'held'
+                    | 'failed'
+                    | 'rejected'
+                    | 'skipped'
+                    | 'uncertain'
+                  )
+                | ('no_update' | 'running' | 'waiting' | 'failed' | 'completed' | 'skipped')
+                | ('workflow_failed' | 'blocked' | 'check_outcome' | 'needs_input');
+              attention_reasons?: ('workflow' | 'input' | 'delivery')[];
               /** @enum {string|null} */
               workflow?:
                 | 'no_update'

@@ -59,6 +59,7 @@ const view = z.object({
   id: z.uuid(),
   member_id: z.uuid(),
   actor: z.string(),
+  member_name: z.string().optional(),
   kind,
   state,
   evidence: z.string(),
@@ -75,7 +76,11 @@ function visible(a: OperationsAccess) {
     sql`${actions.createdAt}>now()-interval '180 days' and ${subjects.memberId} is not null`,
     a.owner || a.operator
       ? undefined
-      : sql`${actions.principal}=${a.principal} and (${a.human} or ${actions.clientId}=${a.client})`,
+      : sql`${actions.principal}=${a.principal} and (${a.human} or ${actions.clientId}=${a.client})
+      and (${actions.runId} is null or exists(
+        select 1 from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id
+        join mcp_subscriptions s on s.id=d.destination_id
+        where r.id=${actions.runId} and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client}) and s.expires_at>now() and mcp_subscription_authorized(s.id)))`,
   );
 }
 function project(row: { action: typeof actions.$inferSelect; member: string | null }) {
@@ -97,6 +102,18 @@ function select(tx: TenantTx) {
     .select({ action: actions, member: subjects.memberId })
     .from(actions)
     .innerJoin(subjects, eq(actions.id, subjects.actionId));
+}
+// Resolve names only after visibility and pagination. Keep machine projections pseudonymous.
+async function namesFor(tx: TenantTx, a: OperationsAccess, rows: ReturnType<typeof project>[]) {
+  if (!a.human || !rows.length) return rows;
+  const names = await tx.execute<{ id: string; name: string | null }>(
+    sql`select member_id as id,left(coalesce(attrs->>'name',attrs->>'handle'),128) as name from member_profiles where member_id in (select value::uuid from jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.member_id))}::jsonb))`,
+  );
+  const byId = new Map(names.rows.map((n) => [n.id, n.name]));
+  return rows.map((row) => {
+    const name = byId.get(row.member_id);
+    return name ? { ...row, member_name: name } : row;
+  });
 }
 export async function listActions(
   tx: TenantTx,
@@ -125,7 +142,7 @@ export async function listActions(
     .orderBy(desc(actions.occurredAt), desc(actions.id))
     .limit(q.limit + 1);
   return {
-    actions: rows.slice(0, q.limit).map(project),
+    actions: await namesFor(tx, a, rows.slice(0, q.limit).map(project)),
     nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
   };
 }
@@ -140,7 +157,7 @@ export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
     .orderBy(desc(evidence.createdAt))
     .limit(100);
   return actionDetail.parse({
-    ...project(row),
+    ...(await namesFor(tx, a, [project(row)]))[0],
     history: facts.map((f) => ({
       source: f.source,
       state: f.state,
@@ -287,7 +304,7 @@ export async function memberTimeline(
   const rows = (
     await tx.execute<{ type: string; id: string; at: string }>(sql`
  with contributions as (
- select a.occurred_at at_time,'contribution'::text as type,a.id,a.type as kind,i.source_kind::text as source,left(a.payload->>'title',256) as title,null::text as state,null::text as evidence
+ select a.occurred_at at_time,'contribution'::text as type,a.id,a.type as kind,i.source_kind::text as source,${a.human ? sql`left(a.payload->>'title',256)` : sql`null::text`} as title,null::text as state,null::text as evidence
  ${activityFrom(false, true)} where ${where}
  ), outreach as (
  select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,kind,null::text as source,null::text as title,state,evidence
@@ -319,7 +336,7 @@ export async function bindContactDelivery(
   access: OperationsAccess,
   id: string,
   member: string,
-  delivery: string,
+  delivery?: string,
 ) {
   checkOperations();
   const [row] = await select(tx)
@@ -335,12 +352,15 @@ export async function bindContactDelivery(
     )
     .for('update');
   if (!row) return unavailable();
+  if (!['approved', 'attempted'].includes(row.action.state))
+    return conflict('Link an approved or attempted contact action before sending.');
   const [prior] = await tx
     .select()
     .from(evidence)
     .where(and(eq(evidence.actionId, id), eq(evidence.source, 'crm_queue')));
   if (prior)
     return conflict('This action already has a CRM delivery. Check Outbox before retrying.');
+  if (!delivery) return;
   await tx.insert(evidence).values({
     principal: access.principal,
     clientId: access.client,
@@ -357,11 +377,11 @@ export async function confirmContact(tx: TenantTx, delivery: string) {
  insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state)
  select 'system','',b.action_id,'crm_receipt',b.evidence_key,'succeeded'
  from community_action_evidence b
- join community_actions a on a.id=b.action_id and a.kind='contact' and a.created_at>now()-interval '180 days'
+ join community_actions a on a.id=b.action_id and a.kind='contact' and a.state in ('approved','attempted','succeeded','unknown') and a.created_at>now()-interval '180 days'
  join community_action_subjects s on s.action_id=b.action_id
  join sink_deliveries d on d.id=${delivery}::uuid and d.member_id=s.member_id and d.subject_kind='member' and d.action='upsert'
  join sinks t on t.id=d.sink_id and t.kind='crm'
  where b.source='crm_queue' and b.evidence_key=${delivery} and d.status='sent' and d.sent_at is not null and d.far_id is not null
  on conflict do nothing returning action_id)
- update community_actions set state='succeeded',evidence='confirmed' where id in (select action_id from confirmed)`);
+ update community_actions set state='succeeded',evidence='confirmed' where state in ('approved','attempted','succeeded','unknown') and id in (select action_id from confirmed)`);
 }

@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { recordOutboxReceipts } from '../../../packages/events/src/outbox-publish.js';
+import {
+  recordOutboxReceipts,
+  reserveWebhooks,
+} from '../../../packages/events/src/outbox-publish.js';
 import { apiHarness, databaseUrl, post } from './harness.js';
 
 describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
@@ -45,19 +49,33 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
       });
       expect(response.status, await response.clone().text()).toBe(200);
       const event = randomUUID();
-      await recordOutboxReceipts(
-        (fn) => h.t.db.tenant(ws, fn),
-        [
-          {
-            tenant: ws,
-            dest: 'des_welcome',
-            key: event,
-            original: event,
-            transport: event,
-            topic: 'member.created',
-          },
-        ],
-      );
+      const receipts = [
+        {
+          tenant: ws,
+          dest: 'des_welcome',
+          key: event,
+          original: event,
+          transport: event,
+          topic: 'member.created',
+        },
+      ];
+      let writes = 0;
+      await recordOutboxReceipts(async (fn) => {
+        if (++writes === 2) throw Error('Simulated tracking outage');
+        return h.t.db.tenant(ws, fn);
+      }, receipts);
+      expect(
+        await h.t.db.tenant(
+          ws,
+          async (tx) =>
+            (
+              await tx.execute(
+                sql`select transport_id from outbox_deliveries where event_key=${event}`,
+              )
+            ).rows,
+        ),
+      ).toHaveLength(1);
+      await reserveWebhooks((fn) => h.t.db.tenant(ws, fn), receipts);
       const input = {
         subscription: 'des_welcome',
         delivery: `webhook.${ws}.${event}.des_welcome`,
@@ -75,6 +93,7 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
       expect(started.status, await started.clone().text()).toBe(200);
       const run = (await started.json()) as { id: string; handoff_id: string };
       expect(run.handoff_id).toBeTruthy();
+      expect(run).toMatchObject({ plan: [], updates: [], link: null });
       const path = `/v1/workflow-runs/${run.id}`;
       const report = (token: string, body: unknown) =>
         h.request(`${path}/updates`, { token, ...post(body) });
@@ -95,13 +114,38 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
           plan: [],
           updates: [],
         });
+      expect(
+        (await report(first.token, { ...input.update, sequence: 2, update_id: 'renew' })).status,
+      ).toBe(200);
+      expect((await report(second.token, { ...sent, traceparent: 'not-a-trace' })).status).toBe(
+        400,
+      );
+      // An acknowledgement remains retryable after rotation. Fresh writes need the new handoff.
+      expect(
+        (
+          await report(second.token, {
+            ...sent,
+            traceparent: '00-12345678901234567890123456789012-1234567890123456-01',
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (await report(second.token, { ...sent, sequence: 2, update_id: 'stale' })).status,
+      ).toBe(404);
       expect(await h.json(path, admin)).toMatchObject({
         state: 'running',
-        updates: [{ source: 'reported' }, { source: 'executor' }],
+        updates: [{ source: 'reported' }, { source: 'executor' }, { source: 'reported' }],
       });
       expect((await h.request(path, { token: second.token })).status).toBe(403);
       await h.request(`/v1/api-keys/${second.id}`, { ...admin, method: 'DELETE' });
       expect((await report(second.token, sent)).status).toBe(401);
+      const stopped = await h.request('/v1/events/subscriptions/des_welcome/reporting', {
+        ...admin,
+        ...post({ enabled: false, plan: { name: 'Welcome', steps: plan.steps } }),
+        method: 'PUT',
+      });
+      expect(stopped.status).toBe(200);
+      expect((await start(first.token)).status).toBe(404);
     } finally {
       await h.close();
       vi.unstubAllEnvs();

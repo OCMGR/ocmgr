@@ -106,7 +106,11 @@ export function Actions({ member }: { member?: string }) {
             <strong>{wording(r.kind)}</strong>
             <span>{wording(r.state)}</span>
             <span className="work-state">{wording(r.evidence)}</span>
-            {!member && <span className="text-muted">Member {r.member_id.slice(0, 8)}</span>}
+            {!member && (
+              <span className="text-muted">
+                {r.member_name ?? `Member ${r.member_id.slice(0, 8)}`}
+              </span>
+            )}
             <span className="ml-auto text-muted">{at(r.occurred_at)} ›</span>
           </button>
         ))
@@ -138,7 +142,7 @@ function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => void })
                 {wording(detail.data.kind)} · {wording(detail.data.state)}
               </h2>
               <Link to="/members/$id" params={{ id: detail.data.member_id }}>
-                View member →
+                {detail.data.member_name ?? 'View member'} →
               </Link>
               <p>Recorded by {detail.data.actor}</p>
               <h3>Evidence</h3>

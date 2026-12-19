@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { DestinationError } from './destinations.js';
 import { heldOriginalId } from './held.js';
 import { mcpTenantId } from './mcp-tenant.js';
+import { reserveWebhooks } from './outbox-publish.js';
 import type { EventsClient } from './outpost.js';
 
 const horizon = 14 * 86400000;
@@ -106,6 +107,11 @@ export async function syncOutboxPage(
  on conflict(workspace_id,tenant) do update set through=excluded.through,until=excluded.until,
  "cursor"=excluded."cursor",checked_at=excluded.checked_at`);
   });
+  if (!agent && rows.length)
+    await reserveWebhooks(
+      (fn) => db.tenant(workspace, fn),
+      rows.map((r) => ({ ...r, tenant })),
+    );
   return !!page.nextCursor;
 }
 

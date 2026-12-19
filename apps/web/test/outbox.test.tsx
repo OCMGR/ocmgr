@@ -156,7 +156,16 @@ it('surfaces a workflow failure while preserving the successful receipt and with
     ),
     http.get('/v1/events/outbox', () =>
       HttpResponse.json({
-        deliveries: [{ ...receipt, workflow: 'failed', issueId: 'case', issueKind: 'issue' }],
+        deliveries: [
+          {
+            ...receipt,
+            workflow: 'failed',
+            result: 'workflow_failed',
+            attention_reasons: ['workflow'],
+            issueId: 'case',
+            issueKind: 'issue',
+          },
+        ],
         remoteThrough: at,
       }),
     ),
