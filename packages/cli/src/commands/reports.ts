@@ -67,6 +67,7 @@ type Options = GlobalOptions & {
   starred?: boolean;
   tags?: string;
   addTags?: string;
+  removeTags?: string;
   star?: boolean;
   unstar?: boolean;
   param?: string[];
@@ -92,6 +93,9 @@ async function definition(opts: Options) {
     ...(opts.addTags === undefined
       ? {}
       : { add_tags: await jsonInput(opts.addTags, '--add-tags') }),
+    ...(opts.removeTags === undefined
+      ? {}
+      : { remove_tags: await jsonInput(opts.removeTags, '--remove-tags') }),
     ...(opts.star ? { starred: true } : opts.unstar ? { starred: false } : {}),
     ...(opts.pin ? { pinned: true } : opts.unpin ? { pinned: false } : {}),
   };
@@ -201,6 +205,7 @@ export function registerReports(program: Command) {
       cmd
         .option('--name <name>')
         .option('--add-tags <json>', 'Append shared tags from a JSON array or @file')
+        .option('--remove-tags <json>', 'Remove shared tags from a JSON array or @file')
         .option('--star', 'Star for this operator')
         .option('--unstar', 'Remove this operator’s star');
     cmd =

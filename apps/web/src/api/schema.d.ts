@@ -1567,7 +1567,7 @@ export interface paths {
     head?: never;
     /**
      * Update a report
-     * @description Edit a saved report, replace tags with tags, append with add_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.
+     * @description Edit a saved report, replace tags with tags, edit with add_tags and remove_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.
      *
      *     Needs the `write` scope. The same capability is `update_report` over MCP and `ocmgr reports update` at a terminal.
      */
@@ -11660,6 +11660,8 @@ export interface operations {
           tags?: string[];
           /** @description Add shared tags without replacing existing tags. Cannot be combined with tags. */
           add_tags?: string[];
+          /** @description Remove shared tags by name, ignoring case, before applying add_tags. Cannot be combined with tags. */
+          remove_tags?: string[];
           /** @description Set the caller’s personal star without changing Home pins. */
           starred?: boolean;
           pinned?: boolean;

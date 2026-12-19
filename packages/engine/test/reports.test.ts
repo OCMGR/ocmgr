@@ -75,6 +75,14 @@ describe.skipIf(databaseUrl() === null)('saved reports', () => {
         updateReport(tx, { id, add_tags: ['review', 'East'] }, actor),
       ),
     ).toMatchObject({ tags: ['Growth', 'Review', 'East'], pinned: true, starred: true });
+    // Another author added East after the editor opened. Keep it on a same-size swap.
+    const delta = { id, remove_tags: ['REVIEW'], add_tags: ['New'] };
+    const swapped = await t.db.tenant(tenant, (tx) => updateReport(tx, delta, otherActor));
+    expect(swapped.tags).toEqual(['Growth', 'East', 'New']);
+    expect(await t.db.tenant(tenant, (tx) => updateReport(tx, delta, otherActor))).toEqual(swapped);
+    await expect(
+      t.db.tenant(tenant, (tx) => updateReport(tx, { id, tags: [], remove_tags: ['East'] }, actor)),
+    ).rejects.toThrow(/tags/);
     await expect(
       t.db.tenant(tenant, (tx) => updateReport(tx, { id, tags: ['  '] }, actor)),
     ).rejects.toThrow();

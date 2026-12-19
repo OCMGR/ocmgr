@@ -1830,7 +1830,8 @@ when saving it. Use `list_reports` to reuse existing names. Report tags are
 shared within the workspace, separate from member tags. Each report can have
 up to 20 tags of 1–60 characters. Matching ignores case and surrounding spaces.
 On `update_report`, omit `tags` to preserve them, pass `tags` to replace them
-(`[]` clears), or use `add_tags` to append. Set `starred` to change only
+(`[]` clears), or send only changes with `remove_tags` and `add_tags`. Removals and
+additions apply in that order in one transaction. Set `starred` to change only
 your own star. Each signed-in user, API key and CLI operator has a separate
 star list. Filter `list_reports` by `tag`, `untagged`, `starred` or `pinned`.
 New reports created through an agent channel carry `via_agent: true`.

@@ -78,7 +78,7 @@ export const update_report = defineTool({
   privacy: TOOL_PRIVACY.update_report,
   title: 'Update a report',
   description:
-    'Edit a saved report, replace tags with tags, append with add_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.',
+    'Edit a saved report, replace tags with tags, edit with add_tags and remove_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.',
   input: UpdateReportInput,
   output: ReportOutput,
   annotations: WRITE('Update a report', true),

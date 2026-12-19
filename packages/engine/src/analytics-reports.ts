@@ -64,6 +64,11 @@ export const UpdateReportInput = z.strictObject({
   add_tags: ReportTags.min(1)
     .optional()
     .describe('Add shared tags without replacing existing tags. Cannot be combined with tags.'),
+  remove_tags: ReportTags.min(1)
+    .optional()
+    .describe(
+      'Remove shared tags by name, ignoring case, before applying add_tags. Cannot be combined with tags.',
+    ),
   starred: z
     .boolean()
     .optional()
@@ -347,9 +352,11 @@ export async function updateReport(
   raw: z.input<typeof UpdateReportInput>,
   actor: Actor,
 ): Promise<z.infer<typeof ReportOutput>> {
-  const { id, starred, add_tags, ...patch } = UpdateReportInput.parse(raw);
-  if (patch.tags !== undefined && add_tags)
-    throw new AnalyticsQueryError('Choose tags or add_tags, not both');
+  const { id, starred, add_tags, remove_tags, ...patch } = UpdateReportInput.parse(raw);
+  if (patch.tags !== undefined && (add_tags || remove_tags))
+    throw new AnalyticsQueryError(
+      'Use tags alone to replace tags, or add_tags and remove_tags to edit them',
+    );
   await lockWorkspace(tx, 'exclusive', 'reports.update');
   const before = await getReport(tx, id, actor);
   if (starred !== undefined) {
@@ -364,11 +371,17 @@ export async function updateReport(
       await tx
         .delete(schema.reportStars)
         .where(and(eq(schema.reportStars.actor, owner), eq(schema.reportStars.reportId, id)));
-    // Never update the shared clock or put a private preference into workspace history.
-    if (!add_tags && Object.keys(patch).length === 0) return { ...before, starred };
   }
-  const tags = uniqueTags(patch.tags ?? [...before.tags, ...(add_tags ?? [])]);
-  if (add_tags && !Object.keys(patch).length && tags.length === before.tags.length)
+  // Apply the editor's changes to the latest tags under the same lock as other writers.
+  const removed = new Set(remove_tags?.map((tag) => tag.toLowerCase()));
+  const kept = before.tags.filter((tag) => !removed.has(tag.toLowerCase()));
+  const tags = uniqueTags(patch.tags ?? [...kept, ...(add_tags ?? [])]);
+  // A personal star or a retried tag edit must leave the shared clock and audit alone.
+  if (
+    !Object.keys(patch).length &&
+    tags.length === before.tags.length &&
+    tags.every((tag, i) => tag === before.tags[i])
+  )
     return { ...before, starred: starred ?? before.starred };
   const parsed = CreateReportInput.parse({
     name: before.name,

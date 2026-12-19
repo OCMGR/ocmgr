@@ -424,15 +424,15 @@ it('adds new shared tags in bulk and removes a single tag without changing the o
   const calls: unknown[] = [];
   server.use(
     http.get('/v1/reports', () => HttpResponse.json({ reports })),
-    http.get('/v1/reports/:id', ({ params }) =>
-      HttpResponse.json(reports.find((r) => r.id === params.id)),
-    ),
     http.patch('/v1/reports/:id', async ({ params, request }) => {
       const report = reports.find((r) => r.id === params.id);
       if (!report) throw new Error('Unknown report');
-      const patch = (await request.json()) as { tags?: string[]; add_tags?: string[] };
+      const patch = (await request.json()) as { remove_tags?: string[]; add_tags?: string[] };
       calls.push(patch);
-      report.tags = patch.tags ?? [...report.tags, ...(patch.add_tags ?? [])];
+      report.tags = [
+        ...report.tags.filter((t) => !patch.remove_tags?.includes(t)),
+        ...(patch.add_tags ?? []),
+      ];
       return HttpResponse.json(report);
     }),
     http.post('/v1/reports/:id/run', () =>
@@ -455,7 +455,7 @@ it('adds new shared tags in bulk and removes a single tag without changing the o
   await user.click(screen.getByRole('button', { name: 'Remove tag Growth' }));
   await user.click(screen.getByRole('button', { name: 'Save tags' }));
   await screen.findByText('Report tags saved.');
-  expect(calls[2]).toEqual({ tags: [] });
+  expect(calls[2]).toEqual({ remove_tags: ['Weekly'] });
   expect(reports[0]?.tags).toEqual(['Growth', 'Weekly']);
 });
 
@@ -506,11 +506,13 @@ it('keeps a tag somebody else added while a single report’s tag editor was ope
   const calls: unknown[] = [];
   server.use(
     http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
-    http.get('/v1/reports/:id', () => HttpResponse.json(report)),
     http.patch('/v1/reports/:id', async ({ request }) => {
-      const patch = (await request.json()) as { tags?: string[]; add_tags?: string[] };
+      const patch = (await request.json()) as { remove_tags?: string[]; add_tags?: string[] };
       calls.push(patch);
-      report.tags = patch.tags ?? [...report.tags, ...(patch.add_tags ?? [])];
+      report.tags = [
+        ...report.tags.filter((t) => !patch.remove_tags?.includes(t)),
+        ...(patch.add_tags ?? []),
+      ];
       return HttpResponse.json(report);
     }),
     http.post('/v1/reports/:id/run', () =>
@@ -525,7 +527,7 @@ it('keeps a tag somebody else added while a single report’s tag editor was ope
   await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Board{Enter}');
   await user.click(screen.getByRole('button', { name: 'Save tags' }));
   await screen.findByText('Report tags saved.');
-  expect(calls).toEqual([{ tags: ['Growth', 'Agent', 'Board'] }]);
+  expect(calls).toEqual([{ remove_tags: ['Weekly'], add_tags: ['Board'] }]);
   expect(report.tags).toEqual(['Growth', 'Agent', 'Board']);
 });
 

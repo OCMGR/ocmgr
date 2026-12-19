@@ -78,6 +78,9 @@ describe.skipIf(databaseUrl() === null)('reports and analytics CLI', () => {
     expect(cli(['reports', 'list', '--tag', 'review', '--starred'], ws).reports).toMatchObject([
       { id: report.id, starred: true, tags: ['Growth', 'Review'] },
     ]);
+    expect(cli(['reports', 'update', report.id, '--remove-tags', '["review"]'], ws).tags).toEqual([
+      'Growth',
+    ]);
     expect(cli(['reports', 'update', report.id, '--tags', '[]', '--unstar'], ws)).toMatchObject({
       tags: [],
       starred: false,

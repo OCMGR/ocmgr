@@ -144,22 +144,10 @@ export function useRestoreDefaults() {
   });
 }
 
-const sameTag = (a: string) => (b: string) => a.toLowerCase() === b.toLowerCase();
-/**
- * The tags to save after an edit that started from an older copy: the report's
- * tags now, minus what the person removed, plus what they added. Another
- * person's or an agent's tag added meanwhile is kept rather than overwritten.
- */
-export function mergeTagEdit(current: string[], add: string[], remove: string[]) {
-  const kept = current.filter((tag) => !remove.some(sameTag(tag)));
-  return [...kept, ...add.filter((tag) => !kept.some(sameTag(tag)))];
-}
-
 // The existing PATCH takes the workspace lock. Serialize additions, stop at the
 // first failure, and refresh once even when only part of a selection succeeded.
 // Finish a submitted batch across navigation, but never send a write in a new session.
-// Only the change is sent: additions append on the server, and a removal reads
-// the report first, so a tag somebody else added since the editor opened stays.
+// Apply additions and removals together, so an edit cannot overwrite a concurrent tag.
 export function useReportTags() {
   const cache = useQueryClient();
   const current = useSessionScope();
@@ -176,22 +164,16 @@ export function useReportTags() {
       for (const [i, id] of ids.entries()) {
         if (!current()) return;
         try {
-          if (remove.length) {
-            const report = unwrap(await api.GET('/v1/reports/{id}', { params: { path: { id } } }));
-            if (!current()) return;
-            unwrap(
-              await api.PATCH('/v1/reports/{id}', {
-                params: { path: { id } },
-                body: { tags: mergeTagEdit(report.tags ?? [], add, remove) },
-              }),
-            );
-          } else if (add.length)
-            unwrap(
-              await api.PATCH('/v1/reports/{id}', {
-                params: { path: { id } },
-                body: { add_tags: add },
-              }),
-            );
+          if (!add.length && !remove.length) return;
+          unwrap(
+            await api.PATCH('/v1/reports/{id}', {
+              params: { path: { id } },
+              body: {
+                ...(add.length ? { add_tags: add } : {}),
+                ...(remove.length ? { remove_tags: remove } : {}),
+              },
+            }),
+          );
         } catch (error) {
           if (!i) throw error;
           throw new Error(

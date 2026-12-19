@@ -3044,7 +3044,7 @@
   {
     "name": "update_report",
     "title": "Update a report",
-    "description": "Edit a saved report, replace tags with tags, append with add_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.",
+    "description": "Edit a saved report, replace tags with tags, edit with add_tags and remove_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.",
     "group": "analytics",
     "write": true,
     "scope": "write",
@@ -3086,6 +3086,10 @@
       {
         "flags": "--add-tags <json>",
         "description": "Append shared tags from a JSON array or @file"
+      },
+      {
+        "flags": "--remove-tags <json>",
+        "description": "Remove shared tags from a JSON array or @file"
       },
       {
         "flags": "--star",
@@ -3181,6 +3185,18 @@
         },
         "add_tags": {
           "description": "Add shared tags without replacing existing tags. Cannot be combined with tags.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\p{Cc}]+$"
+          }
+        },
+        "remove_tags": {
+          "description": "Remove shared tags by name, ignoring case, before applying add_tags. Cannot be combined with tags.",
           "minItems": 1,
           "maxItems": 20,
           "type": "array",
