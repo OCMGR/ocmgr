@@ -435,6 +435,9 @@ export function mountAuth(app: Hono<ApiEnv>, options: AuthMountOptions): void {
       // reports the id anyway: the picker then shows it as unavailable rather
       // than silently switching them somewhere else.
       activeWorkspaceId: session.workspaceId,
+      ...(process.env.OCMGR_WORKFLOWS !== 'off'
+        ? { workflows: true, attentionAlerts: process.env.OCMGR_ATTENTION_ALERTS === 'on' }
+        : {}),
       twoFactorEnabled: session.twoFactorEnabled,
       twoFactorRequired: await needsWorkspaceFactor(options.db, session, session.workspaceId),
     } satisfies AuthContextBody);

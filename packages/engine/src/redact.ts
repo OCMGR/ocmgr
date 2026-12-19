@@ -626,6 +626,11 @@ export async function redactMember(
           sql`${schema.mcpSubscriptionMembers.createdAt}`,
         ),
       );
+    const subjects = schema.communityActionSubjects;
+    await tx
+      .update(subjects)
+      .set({ memberId: null })
+      .where(scopeWhere(scope, sql`${subjects.memberId}`, sql`${subjects.createdAt}`));
     // A note a teammate sent an agent about this person (`member.sent`).
     await tx
       .delete(schema.agentMemberSends)

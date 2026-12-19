@@ -6,7 +6,7 @@ Instructions for coding agents working in this repository. `CLAUDE.md` points he
 
 OCMGR is an open-source (Apache-2.0) community identity graph: connectors ingest members and activity, a matcher links identities into members with a human review queue, activity routes to Slack or Microsoft Teams, and the graph is exposed over REST, MCP and outbound events. See [the contributor guides](docs/README.md) for development and testing. ADR numbers refer to the maintainers’ decision records.
 
-**Thirty-nine connector kinds exist today**, grouped as `community`, `developer`, `data`, `enrichment` `crm-warehouse` and `analytics` by the registry: `github`, `slack` (the Web API), `teams` (Microsoft Teams roster and routing through delegated Graph access), `slack-export` (a ZIP), `discourse` (an admin API key), `vanilla`, `bevy`, `gainsight-cc`, `gradual`, `bettermode`, `circle`, `flarum`, `verint` (native community APIs), `dev` (a DEV organization), `stackoverflow` (tags), `meetup` (a group), `luma` (a calendar), `discord` (a server), `enrichment` (BYO PDL, Apollo or a catalogue-mapped provider MCP), `piece:hubspot`, `piece:reddit`, `piece:posthog`, `piece:zoom` (webinar or Zoom Events registrations and attendance, with session attendance), `piece:calendly` (bookings), `piece:youtube` (video comments), `piece:typeform` (form responses) (reviewed Activepieces mappings) and `piece:salesforce`, `piece:snowflake`, `piece:postgres`, `piece:s3`, `piece:google-sheets` (the same, write-only: a sink's credentials live on one of these and nothing ingests from them) and `bigquery` (write-only reviewed warehouse adapter, service account JSON) and `amplitude`, `segment`, `mixpanel`, `posthog-analytics` (write-only product analytics, vault project keys) and `generic` (JSON push or webhook receive) and `commonroom` (reconciled historical migration) and `csv` (a file or a directory, read through a catalogue mapping), plus `fixture-*` stand-ins for the synthetic community. The messaging paths are Microsoft Teams (`packages/connectors/registry/src/teams.ts`) and the Slack Web API connector with `chat:write`, `im:write` and `packages/connectors/slack/src/chat.ts`. Sinks also write CRM and warehouse records through reviewed piece actions (ADR 0031), and Outpost delivers outbound events (ADR 0017). The generic webhook/push source has durable intake, log inspection and replay. The Activepieces pieces host executes isolated subprocesses, with pins and samples in `packages/connectors/catalogue/{pieces,sinks}` — a piece named by a mapping in *either* directory is an installable kind, and a reviewed release may carry runtime dependencies (ADR 0028); `ocmgr connection create --kind` is the list that is true. Generic pushes use `POST /v1/sources/{id}/push`; Common Room pushes retain their compatibility surface (ADR 0022).
+**Forty-one connector kinds exist today**, grouped as `community`, `developer`, `data`, `enrichment` `crm-warehouse` and `analytics` by the registry: `github`, `slack` (the Web API), `tightknit` (standalone activity logs), `slack-workflows` (one selected workflow app execution stream), `teams` (Microsoft Teams roster and routing through delegated Graph access), `slack-export` (a ZIP), `discourse` (an admin API key), `vanilla`, `bevy`, `gainsight-cc`, `gradual`, `bettermode`, `circle`, `flarum`, `verint` (native community APIs), `dev` (a DEV organization), `stackoverflow` (tags), `meetup` (a group), `luma` (a calendar), `discord` (a server), `enrichment` (BYO PDL, Apollo or a catalogue-mapped provider MCP), `piece:hubspot`, `piece:reddit`, `piece:posthog`, `piece:zoom` (webinar or Zoom Events registrations and attendance, with session attendance), `piece:calendly` (bookings), `piece:youtube` (video comments), `piece:typeform` (form responses) (reviewed Activepieces mappings) and `piece:salesforce`, `piece:snowflake`, `piece:postgres`, `piece:s3`, `piece:google-sheets` (the same, write-only: a sink's credentials live on one of these and nothing ingests from them) and `bigquery` (write-only reviewed warehouse adapter, service account JSON) and `amplitude`, `segment`, `mixpanel`, `posthog-analytics` (write-only product analytics, vault project keys) and `generic` (JSON push or webhook receive) and `commonroom` (reconciled historical migration) and `csv` (a file or a directory, read through a catalogue mapping), plus `fixture-*` stand-ins for the synthetic community. The messaging paths are Microsoft Teams (`packages/connectors/registry/src/teams.ts`) and the Slack Web API connector with `chat:write`, `im:write` and `packages/connectors/slack/src/chat.ts`. Sinks also write CRM and warehouse records through reviewed piece actions (ADR 0031), and Outpost delivers outbound events (ADR 0017). The generic webhook/push source has durable intake, log inspection and replay. The Activepieces pieces host executes isolated subprocesses, with pins and samples in `packages/connectors/catalogue/{pieces,sinks}` — a piece named by a mapping in *either* directory is an installable kind, and a reviewed release may carry runtime dependencies (ADR 0028); `ocmgr connection create --kind` is the list that is true. Generic pushes use `POST /v1/sources/{id}/push`; Common Room pushes retain their compatibility surface (ADR 0022).
 
 **Two things on the read side are derived rather than ingested**, and both are
 easy to mistake for facts a source reported. **Organisations** are worked out
@@ -565,7 +565,7 @@ Client configuration is the same JSON everywhere:
 - **Claude Code**: `claude mcp add datum --env DATABASE_URL=… --env OCMGR_WORKSPACE=… -- node /absolute/path/to/packages/cli/dist/bin.js mcp`, then `/mcp`.
 - **Cursor**: `.cursor/mcp.json` in the project, same shape.
 
-Full catalogue — all two hundred and fifty-three of them. Capability parity
+Full catalogue — all two hundred and seventy-two of them. Capability parity
 covers this complete catalogue; compact discovery selects a smaller initial
 list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS`:
 
@@ -600,6 +600,9 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
   `create_tracked_link`, `update_tracked_link`, `archive_tracked_link`, `mint_link_recipients`
 - **admin** (reversible organisation aliases): `alias_organisation`, `unalias_organisation`, `exclude_organisation`, `restore_organisation`
 - **admin** (custom-field definitions): `update_custom_field` changes the name, description or agent visibility.
+- **read** (Outbox and protected actions) `list_gateway_actions`, `get_gateway_request`, `get_workflow_run`, `list_automations`, `list_member_timeline`, `list_community_actions`, `get_community_action`, `list_attention_items`, `get_attention_summary`, `get_attention_item`, `get_attention_preferences`
+- **write** (Outbox and protected actions) `propose_gateway_policy`, `configure_workflow_reporting`, `start_workflow_run`, `report_workflow_progress`, `report_community_action`, `triage_issue`, `set_attention_preferences`
+- **admin** (Outbox and protected actions) `decide_gateway_request`
 - **admin** (gateway): `create_gateway_server`, `update_gateway_server`, `delete_gateway_server`, `connect_gateway_server`, `list_gateway_servers`, `get_gateway_server`, `set_gateway_policy`, `preview_resolution`. Read scope: `list_resolutions`.
 - **admin** (SCIM): `get_scim_connection`, `create_scim_connection`, `rotate_scim_token`, `revoke_scim_token`, `remove_scim_connection`. Owner-only provisioning; token issuance is withheld on hosted MCP.
 - **admin** (SSO): `list_sso_domains`, `add_sso_domain`, `verify_sso_domain`, `remove_sso_domain`, `get_sso_provider`, `set_sso_provider`, `remove_sso_provider`, `test_sso_provider`. Owner-only OIDC configuration and DNS verification (ADR 0050); client secrets never cross hosted MCP.
@@ -636,7 +639,7 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
 Resources `ocmgr://docs/{setup,connectors,api}`, prompt
 `setup_ocmgr` and the five `workflow_*` recipes documented in `https://ocmgr.com/docs/agents/workflows`. `https://ocmgr.com/docs/reference` is the full table with each tool's CLI command
 and its REST route; `docs/mcp-smoke.md` is the checklist, with an
-`@modelcontextprotocol/inspector --cli` line for every one of the two hundred and fifty-three
+`@modelcontextprotocol/inspector --cli` line for every one of the two hundred and seventy-two
 tools (a test asserts the count in the doc matches `TOOLS.length`, so it cannot
 go stale again).
 
@@ -705,7 +708,7 @@ and Claude.ai treat an unlisted tool as absent). `run_report` carries
 dark SVGs the server adds to result `_meta` for other formats (standard agent
 privacy only), so the agent neither redraws the chart nor explains how it was drawn. The same compact selection applies to stdio;
 its write/admin tools keep their existing permission refusals. All handlers remain
-registered, including unlisted reads, so ground rule 1 still covers all 253
+registered, including unlisted reads, so ground rule 1 still covers all 272
 capabilities. Compact listing does not change REST, CLI or direct calls. Compact
 and act listings omit output schemas; full listings and explore's `ocmgr.help`
 retain them. Registered output schemas still validate results in MCP SDK 1.32.0;
@@ -1066,7 +1069,7 @@ policy in one tenant transaction with a value-free `member.fields_resolved` audi
 committed before bounded pinned upstream I/O. Responses apply injected-value and
 graph-email redaction, encrypted 24-hour same-server ephemeral references and binary withholding. `embed: true` permits embedded references with preview/plan positions. `phone` is ephemeral-only. `ephemeral_refs` is vault-encrypted with a keyed per-server deduplication hash; rotation refreshes hashes. A `kind: piece` gateway names an existing piece connection and reviewed `catalogue/actions` mapping; props need their own field allowlist as well as policy. HubSpot create_contact uses the existing pinned custom_api_call through the isolated action runner. `tools/list` needs
 read; all upstream calls need write. Admin configuration/preview and read-only
-resolution history have CLI/REST/MCP parity (253 tools).
+resolution history have CLI/REST/MCP parity (272 tools).
 See `https://ocmgr.com/docs/agents/client-setup#gateway-servers` for the policy and setup.
 
 **Act** (ADR 0047 Phase 3): `act` / `ocmgr act --code <js>|--file <path> --json` /

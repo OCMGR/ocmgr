@@ -44,6 +44,7 @@ import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { DestinationCatalogue, destinationOptions } from './DestinationCatalogue.js';
 import { DestinationForm, RoutineHelp } from './DestinationForm.js';
+import { Reporting } from './ProtectedActions.js';
 import {
   ADD_SINK_PREFIX,
   DeliveryCard,
@@ -771,6 +772,7 @@ function DestinationPage({
       >
         View in Outbox →
       </Link>
+      {d && isOwner && !archived && <Reporting id={id} webhook />}
       {d && (
         <section aria-label="Setup" className="flex flex-col gap-2">
           <h3 className="text-section font-semibold text-ink">Setup</h3>
@@ -952,7 +954,7 @@ function DeliveryStatus({
           </div>
         ))}
         <div className="px-3 py-3 md:hidden">
-          <Link to="/outbox" search={{ view: 'attention' }} className="text-fine text-accent-text">
+          <Link to="/attention" className="text-fine text-accent-text">
             Needs attention →
           </Link>
         </div>

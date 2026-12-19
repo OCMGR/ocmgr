@@ -320,6 +320,11 @@ export function Sources() {
           )
         }
       />
+      {all.some((c) => c.issues?.length) && (
+        <Link className="px-6 py-2 text-accent" to="/attention" search={{ area: 'sources' }}>
+          All source issues →
+        </Link>
+      )}
       {search.error && (
         <p role="alert" className="px-6 py-3 text-base">
           {search.error === 'access_denied'
@@ -569,6 +574,24 @@ export function Sources() {
                                     >
                                       {sourceName(c)}
                                     </Link>
+                                    {!!c.issues?.length && (
+                                      <Link
+                                        className="text-accent text-fine"
+                                        to="/attention"
+                                        search={{
+                                          area: 'sources',
+                                          connection_id: c.id,
+                                          ...(c.issues.length === 1 && c.issues[0]
+                                            ? { item: c.issues[0].id }
+                                            : {}),
+                                        }}
+                                      >
+                                        {c.issues.length === 1
+                                          ? 'View issue'
+                                          : `${c.issues.length} issues`}{' '}
+                                        →
+                                      </Link>
+                                    )}
                                     {phone && (
                                       <p
                                         title={health.sentence}

@@ -134,7 +134,10 @@ export function fakeSheets(
         const r = parse(d.range);
         set(r.tab, r.r0, r.c0, d.values[0]?.[0]);
       }
-      return ok({});
+      return ok({
+        totalUpdatedRows: new Set(data.map((d) => parse(d.range).r0)).size,
+        totalUpdatedCells: data.length,
+      });
     }
     const m = /^values\/([^:]+)(:append)?$/.exec(rest);
     if (!m) return { ok: false as const, error: 'http' as const, httpStatus: 404 };
@@ -144,7 +147,7 @@ export function fakeSheets(
     if (m[2]) {
       expect(query.valueInputOption).toBe('RAW');
       grid.push(...((body as { values: unknown[][] }).values ?? []));
-      return ok({});
+      return ok({ updates: { updatedRows: 1, updatedCells: grid.at(-1)?.length } });
     }
     if (p.method === 'PUT') {
       expect(query.valueInputOption).toBe('RAW');

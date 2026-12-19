@@ -128,6 +128,7 @@ it.each([false, undefined])(
     let requests = 0;
     const receipt = {
       id: 'receipt-1',
+      connectionId: 'connection-1',
       receivedAt: '2026-10-11T12:00:00Z',
       providerEventId: 'provider-1',
       status: 'processed',

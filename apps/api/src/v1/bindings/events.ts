@@ -7,6 +7,7 @@ export const binding104 = bindTool(TOOL_DEFINITIONS.list_events, {
   path: '/events',
   input: (c) => ({
     ...only({
+      deliveries: bool(c, 'deliveries'),
       summary: bool(c, 'summary'),
       topic: str(c, 'topic'),
       topic_prefix: str(c, 'topic_prefix'),
@@ -104,6 +105,8 @@ export const outboxBinding = bindTool(TOOL_DEFINITIONS.list_outbox_deliveries, {
   path: '/events/outbox',
   input: (c) =>
     only({
+      workflow: str(c, 'workflow'),
+      attention: str(c, 'attention'),
       id: str(c, 'id'),
       destinationId: str(c, 'destinationId'),
       channel: str(c, 'channel'),

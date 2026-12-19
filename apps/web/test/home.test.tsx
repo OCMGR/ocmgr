@@ -8,7 +8,7 @@ import { deferredResponse, mountAt } from './render.js';
 import { recorded, reset, SEGMENTS, server, setAuth } from './server.js';
 
 beforeEach(() => reset());
-const needs = () => screen.getByRole('region', { name: 'Needs you' });
+const needs = () => screen.getByRole('region', { name: 'Community checks' });
 
 describe('Home digest', () => {
   it('shows the closed period, community KPIs and open items before caught-up rows', async () => {
@@ -111,7 +111,7 @@ describe('Home digest', () => {
     });
   });
 
-  it('refreshes the mounted Home queue and sidebar together after an external change', async () => {
+  it('refreshes community checks independently of unresolved work after an external change', async () => {
     let changed = false;
     server.use(
       http.get('/v1/digest', () => {
@@ -136,9 +136,7 @@ describe('Home digest', () => {
       expect(within(needs()).getByText('143')).toBeVisible();
       changed = true;
       act(() => vi.advanceTimersByTime(60_000));
-      await waitFor(() =>
-        expect(screen.getByRole('link', { name: /^Home/ })).toHaveTextContent('3'),
-      );
+      expect(screen.queryByRole('link', { name: /^Needs attention/ })).toBeNull();
       expect(await within(needs()).findByText('Review: caught up.')).toBeVisible();
       expect(within(needs()).queryByText('143')).toBeNull();
     } finally {

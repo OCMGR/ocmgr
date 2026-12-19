@@ -27,7 +27,9 @@ import { settingsSection } from './lib/settings.js';
 import { Review } from './review/Review.js';
 import { Account } from './screens/Account.js';
 import { Activity } from './screens/Activity.js';
+import { Attention } from './screens/Attention.js';
 import { AuthErrorPage, authErrorCode } from './screens/AuthErrorPage.js';
+import { Automations } from './screens/Automations.js';
 import { BillingBanner } from './screens/Billing.js';
 import { Destinations } from './screens/Destinations.js';
 import { History } from './screens/History.js';
@@ -224,6 +226,11 @@ const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: Home,
+  beforeLoad: ({ location }) => {
+    const q = new URLSearchParams(location.searchStr);
+    if (q.get('attention') === 'open')
+      throw redirect({ to: '/attention', search: Object.fromEntries(q), replace: true });
+  },
   validateSearch: (search: Record<string, unknown>): { period?: 'week' | '28d' | 'quarter' } => ({
     period: search.period === '28d' || search.period === 'quarter' ? search.period : 'week',
   }),
@@ -236,23 +243,86 @@ function uuidReference(value: string): string {
     : value;
 }
 
+const attentionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/attention',
+  component: Attention,
+  validateSearch: (search: Record<string, unknown>) => ({
+    ...uuidParam(search, 'item'),
+    ...uuidParam(search, 'connection_id'),
+    ...(['sources', 'automations', 'deliveries', 'access'].includes(String(search.area))
+      ? { area: String(search.area) }
+      : {}),
+    ...(['issue', 'request'].includes(String(search.kind)) ? { kind: String(search.kind) } : {}),
+    ...(['active', 'closed', 'open', 'in_progress', 'needs_input'].includes(String(search.state))
+      ? { state: String(search.state) }
+      : {}),
+    ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
+    ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
+    ...(search.preferences === true ? { preferences: true } : {}),
+  }),
+});
+const automationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/automations',
+  component: Automations,
+  validateSearch: (search: Record<string, unknown>) => ({
+    ...uuidParam(search, 'run'),
+    ...uuidParam(search, 'item'),
+    ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
+    ...(text(search.workflow) ? { workflow: text(search.workflow)?.slice(0, 128) } : {}),
+    ...(text(search.executor) ? { executor: text(search.executor)?.slice(0, 256) } : {}),
+    ...(calendarDay(search.since) ? { since: search.since } : {}),
+    ...(calendarDay(search.until) ? { until: search.until } : {}),
+    ...(['datum', 'slack'].includes(String(search.origin))
+      ? { origin: String(search.origin) }
+      : {}),
+    ...(['running', 'waiting', 'failed', 'completed', 'skipped', 'unknown', 'no_update'].includes(
+      String(search.state),
+    )
+      ? { state: String(search.state) }
+      : {}),
+  }),
+});
+const outboxSearch = discarding(
+  ['destination', 'view', 'event', 'item', 'delivery', 'kind', 'state', 'assignee', 'service'],
+  (search: Record<string, unknown>) => ({
+    ...(text(search.destination) ? { destination: text(search.destination) } : {}),
+    ...(text(search.item) ? { item: text(search.item) } : {}),
+    ...(search.kind === 'issue' || search.kind === 'request' ? { kind: String(search.kind) } : {}),
+    ...(typeof search.state === 'string' &&
+    ['active', 'closed', 'open', 'in_progress', 'needs_input'].includes(search.state)
+      ? { state: search.state }
+      : {}),
+    ...(text(search.assignee) ? { assignee: text(search.assignee)?.slice(0, 220) } : {}),
+    ...(text(search.service) ? { service: text(search.service)?.slice(0, 256) } : {}),
+    ...(text(search.delivery) ? { delivery: text(search.delivery) } : {}),
+    ...(text(search.event) ? { event: text(search.event) } : {}),
+    ...(search.view === 'events' ||
+    search.view === 'outcomes' ||
+    search.view === 'attempts' ||
+    (search.view === 'skipped' && text(search.destination)) ||
+    search.view === 'attention'
+      ? { view: String(search.view) }
+      : {}),
+  }),
+);
 const outboxRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/outbox',
   component: Outbox,
-  validateSearch: discarding(
-    ['destination', 'view', 'event'],
-    (search: Record<string, unknown>) => ({
-      ...(text(search.destination) ? { destination: text(search.destination) } : {}),
-      ...(text(search.event) ? { event: text(search.event) } : {}),
-      ...(search.view === 'events' ||
-      search.view === 'attempts' ||
-      (search.view === 'skipped' && text(search.destination)) ||
-      search.view === 'attention'
-        ? { view: String(search.view) }
-        : {}),
-    }),
-  ),
+  validateSearch: outboxSearch,
+  beforeLoad: ({ search }) => {
+    if (search.view === 'attention') {
+      const { view: _, destination: _d, delivery: _r, event: _e, item, ...rest } = search;
+      const q = { ...rest, ...(item ? { item } : {}) };
+      throw redirect({ to: '/attention', search: q, replace: true });
+    }
+    if (search.view === 'attempts') {
+      const { view: _, ...q } = search;
+      throw redirect({ to: '/outbox', search: q, replace: true });
+    }
+  },
 });
 const reportsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -597,6 +667,7 @@ const ACTIVITY_KEYS = [
   'since',
   'title',
   'view',
+  'item',
   'days',
   'from',
   'to',
@@ -607,72 +678,82 @@ const networkRoute = createRoute({
   path: '/network',
   component: Network,
 });
+const activitySearch = discarding(ACTIVITY_KEYS, (search: Record<string, unknown>) => {
+  // Typed text stays text: `?title=404` searches "404" and `?tag=2024` is
+  // the tag 2024, though the router read both as numbers.
+  const organisation = text(search.organisation);
+  const segment = text(search.segment);
+  const actorTag = text(search.actor_tag);
+  const tag = text(search.tag);
+  const source = text(search.source);
+  const type = text(search.type);
+  const title = text(search.title);
+  const connection = text(search.connection);
+  return {
+    ...(['positive', 'neutral', 'negative', 'mixed', 'unclear'].includes(String(search.tone))
+      ? { tone: search.tone as ShownTone }
+      : {}),
+    // A UUID or nothing, as the routing draft reads it: a malformed id would
+    // reach `/v1/activity` and fail, and the draft would drop it.
+    ...uuidParam(search, 'member'),
+    ...(organisation !== undefined ? { organisation } : {}),
+    ...(segment !== undefined ? { segment } : {}),
+    ...(actorTag !== undefined ? { actor_tag: actorTag } : {}),
+    ...(tag !== undefined ? { tag } : {}),
+    /*
+     * The team tri-state (ADR 0036, decision 4). Absent is the community;
+     * `true` is everybody, preserving the meaning of existing links; `only`
+     * is the team alone.
+     */
+    ...(search.team === true ? { team: true as const } : {}),
+    ...(search.team === 'only' ? { team: 'only' as const } : {}),
+    ...(typeof search.started === 'boolean' ? { started: search.started } : {}),
+    ...(search.first === true ? { first: true as const } : {}),
+    ...(text(search.exclude_activity_tag) !== undefined
+      ? { exclude_activity_tag: text(search.exclude_activity_tag) }
+      : {}),
+    ...(search.sort === 'oldest' || search.sort === 'newest'
+      ? { sort: search.sort as 'oldest' | 'newest' }
+      : {}),
+    ...(calendarDay(search.until) ? { until: search.until } : {}),
+    ...(source !== undefined ? { source } : {}),
+    // Triage: the unanswered questions, a type, a day, and a title's words.
+    ...(search.reply === true ? { reply: true as const } : {}),
+    ...(type !== undefined ? { type } : {}),
+    ...(calendarDay(search.since) ? { since: search.since } : {}),
+    ...(title !== undefined ? { title } : {}),
+    // Contributions is the default and is spelled by its absence: `/activity`
+    // is the feed, and only the other view needs saying.
+    ...uuidParam(search, 'item'),
+    ...(['presence', 'milestones', 'threads', 'reply', 'first', 'all'].includes(String(search.view))
+      ? { view: search.view as 'presence' | 'milestones' | 'threads' | 'reply' | 'first' | 'all' }
+      : {}),
+    // Presence's range and source: a preset, or a custom pair of days.
+    ...(decimal(search.days) === 7 || decimal(search.days) === 90
+      ? { days: decimal(search.days) as 7 | 90 }
+      : {}),
+    ...(calendarDay(search.from) &&
+    calendarDay(search.to) &&
+    search.from <= search.to &&
+    Date.parse(search.to) - Date.parse(search.from) <= 365 * 86400000
+      ? { from: search.from, to: search.to }
+      : {}),
+    ...(connection !== undefined ? { connection } : {}),
+  };
+});
 const activityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/activity',
   component: Activity,
-  validateSearch: discarding(ACTIVITY_KEYS, (search: Record<string, unknown>) => {
-    // Typed text stays text: `?title=404` searches "404" and `?tag=2024` is
-    // the tag 2024, though the router read both as numbers.
-    const organisation = text(search.organisation);
-    const segment = text(search.segment);
-    const actorTag = text(search.actor_tag);
-    const tag = text(search.tag);
-    const source = text(search.source);
-    const type = text(search.type);
-    const title = text(search.title);
-    const connection = text(search.connection);
-    return {
-      ...(['positive', 'neutral', 'negative', 'mixed', 'unclear'].includes(String(search.tone))
-        ? { tone: search.tone as ShownTone }
-        : {}),
-      // A UUID or nothing, as the routing draft reads it: a malformed id would
-      // reach `/v1/activity` and fail, and the draft would drop it.
-      ...uuidParam(search, 'member'),
-      ...(organisation !== undefined ? { organisation } : {}),
-      ...(segment !== undefined ? { segment } : {}),
-      ...(actorTag !== undefined ? { actor_tag: actorTag } : {}),
-      ...(tag !== undefined ? { tag } : {}),
-      /*
-       * The team tri-state (ADR 0036, decision 4). Absent is the community;
-       * `true` is everybody, preserving the meaning of existing links; `only`
-       * is the team alone.
-       */
-      ...(search.team === true ? { team: true as const } : {}),
-      ...(search.team === 'only' ? { team: 'only' as const } : {}),
-      ...(typeof search.started === 'boolean' ? { started: search.started } : {}),
-      ...(search.first === true ? { first: true as const } : {}),
-      ...(text(search.exclude_activity_tag) !== undefined
-        ? { exclude_activity_tag: text(search.exclude_activity_tag) }
-        : {}),
-      ...(search.sort === 'oldest' || search.sort === 'newest'
-        ? { sort: search.sort as 'oldest' | 'newest' }
-        : {}),
-      ...(calendarDay(search.until) ? { until: search.until } : {}),
-      ...(source !== undefined ? { source } : {}),
-      // Triage: the unanswered questions, a type, a day, and a title's words.
-      ...(search.reply === true ? { reply: true as const } : {}),
-      ...(type !== undefined ? { type } : {}),
-      ...(calendarDay(search.since) ? { since: search.since } : {}),
-      ...(title !== undefined ? { title } : {}),
-      // Contributions is the default and is spelled by its absence: `/activity`
-      // is the feed, and only the other view needs saying.
-      ...(['presence', 'threads', 'reply', 'first', 'all'].includes(String(search.view))
-        ? { view: search.view as 'presence' | 'threads' | 'reply' | 'first' | 'all' }
-        : {}),
-      // Presence's range and source: a preset, or a custom pair of days.
-      ...(decimal(search.days) === 7 || decimal(search.days) === 90
-        ? { days: decimal(search.days) as 7 | 90 }
-        : {}),
-      ...(calendarDay(search.from) &&
-      calendarDay(search.to) &&
-      search.from <= search.to &&
-      Date.parse(search.to) - Date.parse(search.from) <= 365 * 86400000
-        ? { from: search.from, to: search.to }
-        : {}),
-      ...(connection !== undefined ? { connection } : {}),
-    };
-  }),
+  validateSearch: activitySearch,
+  beforeLoad: ({ search, location }) => {
+    if (new URLSearchParams(location.searchStr).get('view') === 'actions')
+      throw redirect({
+        to: '/automations',
+        search: { view: 'actions', ...(search.item ? { item: search.item } : {}) },
+        replace: true,
+      });
+  },
 });
 
 const importRoute = createRoute({
@@ -723,7 +804,8 @@ const sourcesRoute = createRoute({
   },
 });
 
-const connectionTab = discarding(['tab'], (search: Record<string, unknown>) => ({
+const connectionTab = discarding(['tab', 'intake'], (search: Record<string, unknown>) => ({
+  ...(search.tab === 'intake' ? uuidParam(search, 'intake') : {}),
   ...(typeof search.tab === 'string' && (SOURCE_TABS as readonly string[]).includes(search.tab)
     ? { tab: search.tab as (typeof SOURCE_TABS)[number] }
     : {}),
@@ -951,6 +1033,8 @@ export const routeTree = rootRoute.addChildren([
   factorSetupRoute,
   homeRoute,
   reportsRoute,
+  attentionRoute,
+  automationsRoute,
   outboxRoute,
   reviewRoute,
   membersRoute,

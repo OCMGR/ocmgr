@@ -12,11 +12,17 @@ export const CreateApiKeyInput = z.strictObject({
   purpose: ApiKeyPurpose.optional(),
   name: z.string().trim().min(1).max(120).describe('A label explaining who uses this key.'),
   scopes: z
-    .array(z.enum(['read', 'write', 'admin']))
+    .array(z.enum(['read', 'write', 'admin', 'report']))
     .min(1)
     .max(3)
-    .transform((values) => [...new Set(values)])
-    .describe('admin implies write, which implies read.'),
+    .refine(
+      (values) => !values.includes('report') || values.length === 1,
+      'Report-only keys cannot also have general API access.',
+    )
+    .transform((values) => [...new Set(values.filter((v) => v !== 'report'))])
+    .describe(
+      'Admin implies write, which implies read. Report grants no general scopes. An owner must pair the key with a workflow.',
+    ),
 });
 export const ApiKeyView = z.strictObject({
   purpose: ApiKeyPurpose,

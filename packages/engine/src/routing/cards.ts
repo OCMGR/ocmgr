@@ -3,6 +3,7 @@ import type { Actor, SourceKind } from '@ocmgr/core';
 import { MessageDeliveryError, TEAMS_USER_ID } from '@ocmgr/core';
 import { lockWorkspace, type TenantTx } from '@ocmgr/db';
 import { and, eq, sql } from 'drizzle-orm';
+import { checkTeamCard, confirmTeamCard } from '../community-actions.js';
 import { ROUTING_TEST_COOLDOWN_SECONDS } from '../constants.js';
 import { erasedGuard, notErasedIdentitySql } from '../erasedGuard.js';
 import {
@@ -15,12 +16,18 @@ import {
 } from '../errors.js';
 import { idempotentPost } from '../idempotency.js';
 import { resolveMemberId } from '../member-resolution.js';
+import { messageReceiptKey } from '../message-receipt.js';
+import { operationsAccess } from '../operations-access.js';
 import { previewTransaction } from '../preview.js';
-
 import { locationOf } from '../routing-match.js';
 import { buildRoutingMessage, type RoutingMessageSubject } from '../routing-message.js';
 import { titleWithFactSql } from '../thread-facts.js';
-import { assertDmDestinationIsTeam, namesAPerson, slackUserIdForEmail } from './destinations.js';
+import {
+  assertDmDestinationIsTeam,
+  connectionForRouting,
+  namesAPerson,
+  slackUserIdForEmail,
+} from './destinations.js';
 import { cardSender, memberCardOf, placeOf, titleOf } from './member-card.js';
 import {
   activityEvents,
@@ -34,6 +41,7 @@ import { directMessageChannel, postPrepared } from './slack.js';
 import type { SendRoutingTestOptions } from './test-send.js';
 
 export interface SendMemberCardInput {
+  actionId?: string;
   dryRun?: boolean;
   idempotency_key?: string;
   event_id?: string;
@@ -335,7 +343,9 @@ export async function sendMemberCard(
     options.run,
     {
       tool: 'send_member_card',
-      key: input.idempotency_key,
+      key:
+        input.idempotency_key ??
+        (input.actionId && !input.event_id ? `team-card-${input.actionId}` : undefined),
       eventId: input.event_id,
       actor: options.actor ?? { type: 'system' },
       input: normalized,
@@ -385,6 +395,24 @@ async function sendMemberCardOnce(
     throw new TypeError('sendMemberCard needs a tenant transaction runner to read the member');
   }
   const run = options.run;
+  const binding = input.actionId
+    ? {
+        id: input.actionId,
+        access: operationsAccess(options.actor ?? { type: 'system' }, false, false),
+      }
+    : null;
+  const provider = binding
+    ? await run(async (tx) => {
+        const conn = await connectionForRouting(tx, input.connectionId);
+        if (conn?.kind === 'slack') return 'slack_receipt' as const;
+        if (conn?.kind === 'generic' && conn.config.connector === 'teams')
+          return 'teams_receipt' as const;
+        throw new RequestRefusedError(
+          'USAGE',
+          'Choose a Slack or Teams connection for a team card.',
+        );
+      })
+    : null;
   if (userEmail !== undefined) {
     userId = await run((tx) => slackUserIdForEmail(tx, input.connectionId, userEmail));
     if (userId === undefined) {
@@ -396,7 +424,8 @@ async function sendMemberCardOnce(
   const now = (options.now ?? (() => new Date()))();
   if (input.dryRun) {
     const preview = await previewTransaction(run, async (tx) => {
-      await claimMemberCard(tx, input.memberId, now);
+      const claimed = await claimMemberCard(tx, input.memberId, now);
+      if (binding) await checkTeamCard(tx, binding.access, binding.id, claimed.memberId);
       if (userId !== undefined) await assertDmDestinationIsTeam(tx, input.connectionId, userId);
       const sender = cardSender(options.senderName);
       const footer = input.note ? `${input.note} — sent by ${sender}` : `Sent by ${sender}`;
@@ -423,6 +452,7 @@ async function sendMemberCardOnce(
   // above without spending anybody's minute.
   const claim = await run(async (tx) => {
     const claim = await claimMemberCard(tx, input.memberId, now);
+    if (binding) await checkTeamCard(tx, binding.access, binding.id, claim.memberId);
     if (input.activityId !== undefined) {
       // Validate before credentials or Slack I/O, rolling the claim back on
       // refusal. The subject load checks again after any credential await.
@@ -528,6 +558,7 @@ async function sendMemberCardOnce(
         });
         if (userId !== undefined) await assertDmDestinationIsTeam(tx, input.connectionId, userId);
         sentMemberId = subject.member.id;
+        if (binding) await checkTeamCard(tx, binding.access, binding.id, sentMemberId);
         return buildRoutingMessage(subject);
       }),
     );
@@ -578,7 +609,26 @@ async function sendMemberCardOnce(
         );
       }
     }
+    // A failed local evidence write cannot make an already-posted card retryable.
+    let verified = false;
+    if (
+      binding &&
+      provider &&
+      result.channelId === conversation &&
+      (provider === 'teams_receipt' ? /^\d+$/ : /^\d+\.\d+$/).test(result.ts)
+    ) {
+      // The address and raw message ID stay in the existing operational records.
+      const receipt = messageReceiptKey(input.connectionId, conversation, result.ts);
+      for (let n = 0; n < 2 && !verified; n++) {
+        verified = await run((tx) =>
+          confirmTeamCard(tx, binding.access, binding.id, sentMemberId, provider, receipt),
+        ).catch(() => false);
+      }
+    }
     return {
+      ...(binding && !verified
+        ? { reason: 'The card was posted but the result could not be linked. Do not resend.' }
+        : {}),
       memberId: sentMemberId,
       channelId: conversation,
       ...(userId !== undefined && userId !== '' ? { userId } : {}),

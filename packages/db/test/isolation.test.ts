@@ -804,6 +804,42 @@ describe.skipIf(databaseUrl() === null)('two-workspace isolation', () => {
         [ws],
       );
     }
+    // Exercise every operations table with linked rows on both sides of the tenant boundary.
+    for (const ws of [wsA, wsB]) {
+      await t.db.tenant(ws, async (tx) => {
+        await tx.execute(sql`with definition as (
+           insert into workflow_definitions(principal,subscription_id,revision,enabled) values('user:test','sub_test',1,true) returning id
+        ), dispatch as (
+           insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id) select id,'tenant','sub_test','event','transport' from definition returning id
+        ), run as (
+           insert into workflow_runs(principal,dispatch_id,execution_key) select 'user:test',id,'initial' from dispatch returning id
+        ), step as (
+           insert into workflow_steps(run_id,source,update_id,sequence,digest) select id,'reported','start',1,'digest' from run
+        ), action as (
+           insert into community_actions(principal,operation_key,kind,state,evidence,occurred_at,run_id) select 'user:test','test','welcome','attempted','reported',now(),id from run returning id
+        ), subject as (
+           insert into community_action_subjects(action_id,member_id,role,occurred_at) select action.id,members.id,'recipient',now() from action cross join members limit 1
+        )
+        insert into community_action_evidence(principal,action_id,source,evidence_key,state) select 'user:test',id,'reported','attempt','attempted' from action`);
+        await tx.execute(sql`with item as (
+          insert into attention_items(principal,kind,source,source_key,service,reason) values('workspace','issue','sink','case','Service','failed') returning id
+        ), follower as (
+          insert into attention_followers(item_id,recipient) select id,'user:test' from item
+        ), history as (
+          insert into attention_activity(item_id,actor,action,key) select id,'user:test','claim','claim' from item
+        ), notice as (
+          insert into attention_notifications(item_id,recipient,key,kind) select id,'user:test','open','opened' from item
+        )
+        insert into issue_occurrences(item_id,episode,operation) select id,1,'attempt' from item`);
+        await tx.execute(sql`insert into attention_preferences(recipient) values('user:test')`);
+        await tx.execute(
+          sql`insert into attention_signals(source,delivery,service,reason,state) values('sink','attempt','Service','failed','open')`,
+        );
+        await tx.execute(
+          sql`insert into gateway_policy_requests(principal,server_id,generation,revision,digest,reason,expires_at) values('user:test',gen_random_uuid(),1,1,'test','setup',now()+interval '1 day')`,
+        );
+      });
+    }
     tables = await tenantTables(t);
   });
   afterAll(async () => {

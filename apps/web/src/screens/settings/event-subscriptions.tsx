@@ -13,6 +13,7 @@ import { dayMonthYear, sourceName } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Control, cx } from '../../ui/primitives.js';
 import { eventVerb } from '../Activity.js';
+import { Reporting } from '../ProtectedActions.js';
 import { AgentRuleHeadings, AgentRuleRow, agentTrigger } from './agent-rule-row.js';
 import { domainOf } from './connectors.js';
 
@@ -223,6 +224,7 @@ export function EventSubscriptions({
           >
             <div className="grid gap-6 min-[1280px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
               <div className="min-w-0 space-y-3">
+                {owner && <Reporting id={subscription.id} />}
                 <div className="text-fine text-muted">Purpose</div>
                 <p className="whitespace-pre-wrap break-words">
                   {subscription.purpose || 'No description provided.'}

@@ -33,6 +33,7 @@ export const gatewayServers = pgTable(
     policy: jsonb('policy').$type<Record<string, unknown>>().notNull().default({}),
     credentialsEnc: bytea('credentials_enc'),
     // Configuration/credential replacement epoch; refreshing the same grant preserves it.
+    policyRevision: integer('policy_revision').notNull().default(0),
     tokenVersion: integer('token_version').notNull().default(0),
     createdByType: actorType('created_by_type').notNull(),
     createdById: text('created_by_id'),

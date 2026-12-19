@@ -459,6 +459,25 @@ describe.skipIf(databaseUrl() === null)('workspace publication batches', () => {
     expect(receipts.every((r) => r.state === 'waiting' && r.topic === 'member.merged')).toBe(true);
   });
 
+  it('reserves matched webhook workflows once per batch only for paired destinations', async () => {
+    const ws = await seedDeliveryWorkspace(t);
+    const ids = [(await record(ws)).id, (await record(ws)).id];
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(
+        sql`insert into workflow_definitions(principal,subscription_id,revision,enabled,plan) values('workspace','des_a',1,true,'{"webhook_key":"test"}')`,
+      ),
+    );
+    const run = vi.fn<TenantRunner>((fn) => t.db.tenant(ws, fn)) as TenantRunner;
+    const publish = vi.fn(async () => ({ destinationIds: ['des_a', 'des_b'] }));
+    await publishChunk(run, ws, ids, { publish } as unknown as EventsClient, {
+      automaticJobId: randomUUID(),
+    });
+    expect(run).toHaveBeenCalledTimes(4);
+    const rows = await t.db.tenant(ws, (tx) => tx.select().from(schema.workflowDispatches));
+    expect(rows.map((r) => r.destinationId)).toEqual(['des_a', 'des_a']);
+    expect(new Set(rows.map((r) => r.eventKey))).toEqual(new Set(ids));
+  });
+
   it('publishes overlapping chunks once even with reversed input order and the same owner', async () => {
     const ws = await seedDeliveryWorkspace(t);
     const ids = [];

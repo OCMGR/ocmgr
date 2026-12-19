@@ -253,6 +253,8 @@ export const sinkDeliveries = pgTable(
     /** `pending` → `sent`, `skipped` (final) or `failed` (out of attempts). */
     status: text('status').notNull().default('pending'),
     /** The far system's own id for the record, once it has answered with one. */
+    // Fixed receipt class supplied by a trusted adapter. Never store the provider payload.
+    providerReceipt: text('provider_receipt'),
     farId: text('far_id'),
     /** Attempts including the one in flight. Bounds a `Retry-After` loop. */
     attempts: integer('attempts').notNull().default(0),

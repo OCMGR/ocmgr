@@ -53,17 +53,48 @@ const PolicyField = z
   .describe(
     `Allowed fields: ${REFERENCE_FIELDS.join(', ')}; phone (ephemeral only). Dynamic fields also accept handle.*, external_id.* and custom.*.`,
   );
-export const GatewayPolicy = z.strictObject({
-  fields: z.array(PolicyField).default([]),
-  embed: z.boolean().default(false),
-  tools: z.array(z.string().min(1).max(256)).optional(),
-  max_members_per_call: z.int().min(1).max(1000).default(50),
-  act_only: z.boolean().default(false),
-  act_max_calls: z.int().min(25).max(100).optional(),
-  act_max_members: z.int().min(100).max(1000).optional(),
-  /** Members an unreviewed act run may resolve; 0 asks for a reviewed plan on every run. */
-  require_plan_over: z.int().min(0).default(10),
+export const GatewayRule = z.strictObject({
+  tool: z.string().min(1).max(256),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  inputs: z.record(
+    z
+      .string()
+      .regex(/^(?:\/(?:[^~/]|~[01])+)+$/)
+      .max(512),
+    z
+      .array(PolicyField.refine((s) => !s.endsWith('.*')))
+      .min(1)
+      .max(50),
+  ),
 });
+export const GatewayPolicy = z
+  .strictObject({
+    version: z.literal(2).optional(),
+    generation: z.int().nonnegative().optional(),
+    rules: z.array(GatewayRule).max(100).optional(),
+    fields: z.array(PolicyField).default([]),
+    embed: z.boolean().default(false),
+    tools: z.array(z.string().min(1).max(256)).optional(),
+    max_members_per_call: z.int().min(1).max(1000).default(50),
+    act_only: z.boolean().default(false),
+    act_max_calls: z.int().min(25).max(100).optional(),
+    act_max_members: z.int().min(100).max(1000).optional(),
+    /** Members an unreviewed act run may resolve; 0 asks for a reviewed plan on every run. */
+    require_plan_over: z.int().min(0).default(10),
+  })
+  .refine(
+    (p) =>
+      p.version === 2
+        ? !p.embed &&
+          !p.fields.length &&
+          p.generation !== undefined &&
+          p.rules !== undefined &&
+          new Set(p.rules.map((r) => r.tool)).size === p.rules.length &&
+          p.tools?.length === p.rules.length &&
+          p.rules.every((r) => p.tools?.includes(r.tool))
+        : p.generation === undefined && !p.rules,
+    'Invalid protected policy',
+  );
 export type GatewayPolicy = z.infer<typeof GatewayPolicy>;
 export function parseGatewayPolicy(input: unknown): GatewayPolicy {
   const parsed = GatewayPolicy.safeParse(input);
@@ -129,6 +160,9 @@ export function checkPolicy(
 ): void {
   checkReferenceCount(refs);
   const policy = parseGatewayPolicy(input);
+  const rule = policy.rules?.find((r) => r.tool === tool);
+  if (policy.version === 2 && !rule)
+    throw new RequestRefusedError('FORBIDDEN', 'This action has not been approved.');
   if (policy.tools && !policy.tools.includes(tool))
     throw new RequestRefusedError(
       'FORBIDDEN',
@@ -150,6 +184,15 @@ export function checkPolicy(
       );
     // Ephemeral kinds are checked after the server-bound row has been read.
     if (ref.token && ref.field === 'ephemeral') continue;
+    if (rule) {
+      if (
+        ref.position ||
+        !ref.path.startsWith('$/') ||
+        !rule.inputs[ref.path.slice(1)]?.includes(ref.field)
+      )
+        throw new RequestRefusedError('FORBIDDEN', 'This field is not approved for this input.');
+      continue;
+    }
     const wildcard = `${ref.field.split('.')[0]}.*`;
     if (
       !policy.fields.includes(ref.field) &&

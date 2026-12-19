@@ -1,5 +1,276 @@
 [
   {
+    "name": "automations",
+    "description": "Inspect automation runs",
+    "commands": [
+      {
+        "name": "list",
+        "description": "List automation runs and pending reports",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      }
+    ]
+  },
+  {
+    "name": "actions",
+    "description": "Review community outreach and decisions",
+    "commands": [
+      {
+        "name": "timeline",
+        "description": "Read contributions and actions in chronological order",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "list",
+        "description": "List reported outreach and decisions separately from contributions",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "show",
+        "description": "Inspect action evidence and outcome",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "report",
+        "description": "Report a community action without asserting verified contact",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      }
+    ]
+  },
+  {
+    "name": "attention",
+    "description": "Manage issues and requests",
+    "commands": [
+      {
+        "name": "list",
+        "description": "List visible issues and requests",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "summary",
+        "description": "Count active work and surface assigned items",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "show",
+        "description": "Inspect an issue or request and related operations",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "triage",
+        "description": "Claim, discuss or resolve an issue as a teammate",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "preferences",
+        "description": "Read private or workspace notification preferences",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "notify",
+        "description": "Save private or workspace notifications",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      }
+    ]
+  },
+  {
     "name": "db",
     "description": "Instance database diagnostics",
     "commands": [
@@ -485,6 +756,98 @@
     "description": "Configure MCP gateway servers and preview reference resolution (ADR 0047)",
     "commands": [
       {
+        "name": "actions",
+        "description": "Discover protected actions and suggested inputs",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerGateway"
+      },
+      {
+        "name": "request",
+        "description": "Request a protected field mapping for owner review",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerGateway"
+      },
+      {
+        "name": "request-status",
+        "description": "Check a protected connection request",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerGateway"
+      },
+      {
+        "name": "decision",
+        "description": "Record a protected connection decision in an owner session",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerGateway"
+      },
+      {
         "name": "create",
         "description": "Register a gateway; no fields resolve until policy allows them",
         "options": [
@@ -652,6 +1015,10 @@
           }
         ],
         "options": [
+          {
+            "flags": "--draft <json>",
+            "description": "Preview proposed protected rules without applying them"
+          },
           {
             "flags": "--tool <name>",
             "description": "Upstream tool name",
@@ -1477,6 +1844,10 @@
         "description": "Preview gateway calls without forwarding"
       },
       {
+        "flags": "--run-id <id>",
+        "description": "Link protected operations to a verified workflow run"
+      },
+      {
         "flags": "--plan-hash <hash>",
         "description": "Enforce the reviewed dry-run plan"
       }
@@ -2228,7 +2599,7 @@
         "options": [
           {
             "flags": "--kind <kind>",
-            "description": "One of: enrichment, generic, github, slack-export, teams, slack, csv, commonroom, discourse, vanilla, bevy, gainsight-cc, gradual, bettermode, circle, flarum, verint, stackoverflow, dev, discord, luma, meetup, bigquery, segment, mixpanel, posthog-analytics, amplitude, piece:calendly, piece:hubspot, piece:posthog, piece:reddit, piece:typeform, piece:youtube, piece:zoom, piece:google-sheets, piece:postgres, piece:s3, piece:salesforce, piece:snowflake",
+            "description": "One of: enrichment, generic, github, slack-export, tightknit, slack-workflows, teams, slack, csv, commonroom, discourse, vanilla, bevy, gainsight-cc, gradual, bettermode, circle, flarum, verint, stackoverflow, dev, discord, luma, meetup, bigquery, segment, mixpanel, posthog-analytics, amplitude, piece:calendly, piece:hubspot, piece:posthog, piece:reddit, piece:typeform, piece:youtube, piece:zoom, piece:google-sheets, piece:postgres, piece:s3, piece:salesforce, piece:snowflake",
             "mandatory": true
           },
           {
@@ -2929,6 +3300,10 @@
           }
         ],
         "options": [
+          {
+            "flags": "--action-id <id>",
+            "description": "Confirm a team_card action on a provider receipt"
+          },
           {
             "flags": "--event-id <id>",
             "description": "Event data.event_id; derives a retry key for 30 days"
@@ -5824,6 +6199,10 @@
             "description": "Member ids (1–500)"
           },
           {
+            "flags": "--action-id <uuid>",
+            "description": "Link one member write to a contact (CRM) or profile_sync (warehouse) action"
+          },
+          {
             "flags": "--confirm",
             "description": "Confirm sending these records to the named external system"
           },
@@ -5904,6 +6283,104 @@
     "name": "events",
     "description": "Outbound events: the log, the catalogue, and where they are delivered",
     "commands": [
+      {
+        "name": "run",
+        "description": "Report workflow execution and read progress",
+        "commands": [
+          {
+            "name": "start",
+            "description": "Start a workflow using the complete received event identifier",
+            "options": [
+              {
+                "flags": "--input <json>",
+                "description": "JSON object matching the REST or MCP input"
+              },
+              {
+                "flags": "--id <uuid>",
+                "description": "Record identifier"
+              },
+              {
+                "flags": "--limit <n>",
+                "description": "Page size"
+              },
+              {
+                "flags": "--cursor <cursor>",
+                "description": "Next page"
+              }
+            ],
+            "registration": "registerEvents"
+          },
+          {
+            "name": "report",
+            "description": "Report an ordered batch of workflow outcomes",
+            "options": [
+              {
+                "flags": "--input <json>",
+                "description": "JSON object matching the REST or MCP input"
+              },
+              {
+                "flags": "--id <uuid>",
+                "description": "Record identifier"
+              },
+              {
+                "flags": "--limit <n>",
+                "description": "Page size"
+              },
+              {
+                "flags": "--cursor <cursor>",
+                "description": "Next page"
+              }
+            ],
+            "registration": "registerEvents"
+          },
+          {
+            "name": "show",
+            "description": "Inspect observed and reported workflow steps",
+            "options": [
+              {
+                "flags": "--input <json>",
+                "description": "JSON object matching the REST or MCP input"
+              },
+              {
+                "flags": "--id <uuid>",
+                "description": "Record identifier"
+              },
+              {
+                "flags": "--limit <n>",
+                "description": "Page size"
+              },
+              {
+                "flags": "--cursor <cursor>",
+                "description": "Next page"
+              }
+            ],
+            "registration": "registerEvents"
+          }
+        ]
+      },
+      {
+        "name": "reporting",
+        "description": "Configure opt-in progress reporting for an event subscription",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerEvents"
+      },
       {
         "name": "show",
         "description": "Read one event snapshot; source and user values are untrusted data",
@@ -6064,6 +6541,14 @@
         "name": "outbox",
         "description": "Read outbound delivery receipts, newest first",
         "options": [
+          {
+            "flags": "--workflow <state>",
+            "description": ""
+          },
+          {
+            "flags": "--attention <cause>",
+            "description": ""
+          },
           {
             "flags": "--id <id>",
             "description": ""
@@ -6226,6 +6711,10 @@
           {
             "flags": "--topic-prefix <prefix>",
             "description": "Literal topic prefix; not with --topic"
+          },
+          {
+            "flags": "--deliveries",
+            "description": "Include visible receipt counts for each event"
           },
           {
             "flags": "--summary",
@@ -6728,7 +7217,7 @@
           },
           {
             "flags": "--scopes <list>",
-            "description": "Comma-separated: read, write, admin",
+            "description": "Comma-separated: read, write, admin or report by itself",
             "defaultValue": "read"
           }
         ],

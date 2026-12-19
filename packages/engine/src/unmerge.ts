@@ -1068,6 +1068,7 @@ function enrichmentSiblings(
 }
 
 export interface ConnectionView extends z.infer<typeof ConnectionHealth> {
+  issues?: { id: string; reason: string; assigned: boolean }[];
   id: string;
   kind: string;
   source?: string;
@@ -1111,6 +1112,7 @@ export interface ConnectionReadOptions<Counts extends boolean = true> {
   setup?: Pick<SetupRuntime, 'connectorFor' | 'credentialsFor'>;
   id?: string;
   now?: Date;
+  ids?: string[];
   /** Health-only readers can omit identity and matching counts. */
   counts?: Counts;
 }
@@ -1158,6 +1160,7 @@ export async function listConnections(
     })
     .from(connections)
     .leftJoin(schema.workspaceKeys, eq(schema.workspaceKeys.workspaceId, connections.workspaceId))
+    .where(options.ids ? inArray(connections.id, options.ids) : undefined)
     .orderBy(connections.kind, connections.name);
   const rows = keyed.map((entry) => entry.row);
   const credentialsForRow = snapshotCredentialReader(tx.workspaceId, {
@@ -1561,6 +1564,24 @@ export async function listConnections(
       createdAt: row.createdAt.toISOString(),
       identityCount,
     });
+  }
+  if (options.counts !== false && result.length) {
+    const byId = new Map(result.map((c) => [c.id, c]));
+    const issues = await tx.execute<{
+      connection: string;
+      id: string;
+      reason: string;
+      assigned: boolean;
+    }>(
+      sql`select split_part(source_key,':',1) as connection,id,reason,assignee is not null as assigned from attention_items where source='source_connection' and principal='workspace' and closed_at is null order by updated_at desc,id`,
+    );
+    for (const { connection, ...issue } of issues.rows) {
+      const c = byId.get(connection);
+      if (c) {
+        c.issues ??= [];
+        c.issues.push(issue);
+      }
+    }
   }
   return options.counts === false
     ? result.map(({ identityCount: _count, matching: _matching, ...summary }) => summary)

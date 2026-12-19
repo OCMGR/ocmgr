@@ -320,6 +320,8 @@ export function registerEventDestinations(events: Command): void {
   }
   events
     .command('outbox')
+    .option('--workflow <state>')
+    .option('--attention <cause>')
     .description('Read outbound delivery receipts, newest first')
     .option('--id <id>')
     .option('--destination <id>')
@@ -343,6 +345,8 @@ export function registerEventDestinations(events: Command): void {
             destination?: string;
             event?: string;
             channel?: string;
+            workflow?: string;
+            attention?: string;
             status?: string;
             since?: string;
             until?: string;
@@ -362,6 +366,8 @@ export function registerEventDestinations(events: Command): void {
                   actor: terminalActor(),
                 }),
                 OutboxQuery.parse({
+                  workflow: opts.workflow,
+                  attention: opts.attention,
                   id: opts.id,
                   destinationId: opts.destination,
                   eventId: opts.event,

@@ -67,6 +67,16 @@ const IDS_FIELDS = ['identity_ids', 'merged_member_ids', 'new_member_ids'] as co
 export const McpEventData = z
   .object({
     ...MemberUpdateDeltas.shape,
+    reporting: z
+      .strictObject({
+        subscription: z.string().max(256),
+        delivery: z.string().max(512),
+        steps: z.array(z.string().max(96)).max(100),
+      })
+      .optional()
+      .describe(
+        'Only for configured reporting. Pass subscription and delivery to start_workflow_run, then report agreed step keys with report_workflow_progress.',
+      ),
     member_ref: z.string().optional(),
     member_label: z.string().optional(),
     tag_name: z.string().optional(),

@@ -2528,6 +2528,62 @@
       "when": 1797554629309,
       "tag": "0360_outbox_history",
       "breakpoints": true
+    },
+    {
+      "idx": 361,
+      "version": "7",
+      "when": 1797644561781,
+      "tag": "0361_agent_operations",
+      "breakpoints": true
+    },
+    {
+      "idx": 362,
+      "version": "7",
+      "when": 1797645165643,
+      "tag": "0362_attention_signals",
+      "breakpoints": true
+    },
+    {
+      "idx": 363,
+      "version": "7",
+      "when": 1797645794810,
+      "tag": "0363_operations_retention",
+      "breakpoints": true
+    },
+    {
+      "idx": 364,
+      "version": "7",
+      "when": 1797647037206,
+      "tag": "0364_workflow_replay_binding",
+      "breakpoints": true
+    },
+    {
+      "idx": 365,
+      "version": "7",
+      "when": 1797647742229,
+      "tag": "0365_operations_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 366,
+      "version": "7",
+      "when": 1797667128325,
+      "tag": "0366_durable_member_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 367,
+      "version": "7",
+      "when": 1797667505730,
+      "tag": "0367_provider_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 368,
+      "version": "7",
+      "when": 1797674605949,
+      "tag": "0368_source_attention",
+      "breakpoints": true
     }
   ]
 }

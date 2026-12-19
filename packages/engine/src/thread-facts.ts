@@ -20,6 +20,7 @@ import {
   idScopeWhere,
   notErasedActivitySetSql,
 } from './erasedGuard.js';
+import { messageReceiptKey } from './message-receipt.js';
 
 export interface ThreadFactsResult {
   /** Facts inserted or changed. */
@@ -133,6 +134,26 @@ export async function writeThreadFacts(
       })
       .returning({ id: t.id });
     result.written += rows.length;
+    if (process.env.OCMGR_WORKFLOWS === 'off') continue;
+    // Match only an already-confirmed Slack post in this connection. Replaying
+    // an unchanged page can repair a race with the card's receipt.
+    const refs = slice.flatMap((fact) => {
+      if (fact.origin !== 'slack' || fact.source !== 'tightknit') return [];
+      const match = /^slack:([A-Z0-9]+):(\d+\.\d+)$/.exec(fact.threadRef);
+      return match?.[1] && match[2]
+        ? [{ thread: fact.threadRef, receipt: messageReceiptKey(connectionId, match[1], match[2]) }]
+        : [];
+    });
+    if (refs.length)
+      await tx.execute(sql`
+      insert into community_action_evidence(action_id,principal,client_id,source,evidence_key,state)
+      select distinct e.action_id,'system','','tightknit_mirror',e.evidence_key,'succeeded'
+      from jsonb_to_recordset(${JSON.stringify(refs)}::jsonb) as ref(thread text,receipt text)
+      join thread_facts f on f.workspace_id=${tx.workspaceId}::uuid and f.connection_id=${connectionId}
+        and f.thread_ref=ref.thread and f.redacted_at is null and f.source='tightknit' and f.origin='slack'
+      join community_action_evidence e on e.workspace_id=f.workspace_id and e.source='slack_receipt' and e.evidence_key=ref.receipt
+      join community_action_subjects s on s.action_id=e.action_id and s.member_id is not null
+      on conflict do nothing`);
   }
   return result;
 }

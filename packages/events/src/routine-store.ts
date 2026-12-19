@@ -248,8 +248,10 @@ export function routineFailureReason(code: string | null) {
     return 'Routine trigger not found. Check the trigger URL and whether the routine still exists.';
   if (code === 'http_400')
     return 'Claude rejected the request. Check the routine settings before retrying.';
+  if (code === 'connection_failed')
+    return 'Could not connect to Claude. Check the network and routine address.';
   if (code === 'outcome_unknown')
-    return 'The worker stopped during delivery. Check Claude for a run before retrying; its outcome is unknown.';
+    return 'Datum could not confirm the outcome. Check Claude for a run before retrying.';
   if (code === 'redacted') return 'Event was erased before delivery.';
   if (code === 'backlog_expired')
     return 'Still queued for 24 hours outside an observed usage-cap hold: Claude accepts 30 fires an hour per routine. Narrow the topics or filters.';

@@ -9,14 +9,16 @@ import { Control } from '../ui/primitives.js';
 const RETENTION_DAYS = 14;
 
 export function SourceIntake({
+  initial,
   connectionId,
   upload = false,
 }: {
   connectionId: string;
+  initial?: string | undefined;
   upload?: boolean;
 }) {
   const [errors, setErrors] = useState(false);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(initial);
   const client = useQueryClient();
   const log = useInfiniteQuery({
     queryKey: ['inbound', connectionId, errors],
@@ -53,7 +55,8 @@ export function SourceIntake({
       void client.invalidateQueries({ queryKey: ['inbound-event', id] });
     },
   });
-  const event = detail.data;
+  const mismatch = detail.data && detail.data.connectionId !== connectionId;
+  const event = mismatch ? undefined : detail.data;
   let payload = event?.payload === undefined ? undefined : JSON.stringify(event.payload, null, 2);
   if (event?.rawPayload) {
     try {
@@ -169,7 +172,10 @@ export function SourceIntake({
           onClose={close}
         >
           {detail.error && <p role="alert">{detail.error.message}</p>}
-          {!event && !detail.error && <p className="text-base text-muted">Loading delivery…</p>}
+          {mismatch && <p role="alert">This delivery belongs to another source.</p>}
+          {!mismatch && !event && !detail.error && (
+            <p className="text-base text-muted">Loading delivery…</p>
+          )}
           {event && (
             <section className="flex flex-col gap-6" aria-label="Delivery metadata">
               {event.status === 'failed' && (

@@ -35,7 +35,7 @@ beforeEach(() => {
       if (query.get('cursor'))
         return HttpResponse.json({ deliveries: [{ ...receipt, subject: 'Pat' }] });
       return HttpResponse.json({
-        deliveries: query.get('status') === 'attention' ? [failed] : [receipt, failed],
+        deliveries: query.get('attention') === 'delivery' ? [failed] : [receipt, failed],
         nextCursor: 'older',
         remoteThrough: at,
       });
@@ -51,7 +51,7 @@ it('starts compact, distinguishes a receipt from a chat update and pages by curs
   expect(screen.queryByText('Retry delivery')).toBeNull();
   await user.click(screen.getByText(/Older deliveries/));
   expect(await screen.findByRole('button', { name: /Pat.*ChatGPT/ })).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Needs attention' }));
+  await user.click(screen.getByRole('button', { name: 'Delivery problems' }));
   expect(await screen.findByRole('button', { name: /Contact updated/ })).toBeVisible();
   expect(screen.queryByRole('button', { name: /New member/ })).toBeNull();
 });
@@ -70,7 +70,7 @@ it('opens the destination behind a delivery receipt on its dedicated page', asyn
 it('requires explicit confirmation before retrying one sink delivery', async () => {
   const retry = vi.fn(() => HttpResponse.json({ queued: true }));
   server.use(http.post('/v1/sink-deliveries/r2/retry', retry));
-  const { user } = mountAt('/outbox?view=attention');
+  const { user } = mountAt('/outbox');
   await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
   await user.click(screen.getByText('Retry delivery'));
   expect(retry).not.toHaveBeenCalled();
@@ -141,7 +141,7 @@ it('omits receipt retry for disabled webhooks and shows the durable attempt stat
   const { user } = mountAt('/outbox');
   await user.click(await screen.findByRole('button', { name: /hooks.test/ }));
   expect(screen.queryByText('Retry delivery')).toBeNull();
-  await user.click(screen.getByText('Technical details'));
+  await user.click(screen.getByText(/Delivery attempts/));
   expect(await screen.findByText(/Pending held_published/)).toBeVisible();
 });
 
@@ -158,4 +158,98 @@ it('uses phone rows and a sheet, with no retry for a member', async () => {
   expect(screen.queryByLabelText('Row spacing')).toBeNull();
   expect(screen.getByRole('dialog', { name: 'Delivery receipt' })).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
+});
+
+it('surfaces a workflow failure while preserving the successful receipt and withholding retry', async () => {
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 1, requests: 0, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [
+          {
+            ...receipt,
+            workflow: 'failed',
+            result: 'workflow_failed',
+            attention_reasons: ['workflow'],
+            issueId: 'case',
+            issueKind: 'issue',
+          },
+        ],
+        remoteThrough: at,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  const row = await screen.findByRole('button', { name: /New member/ });
+  expect(within(row).getByText('Workflow failed')).toBeVisible();
+  expect(within(row).queryByText('Received')).toBeNull();
+  await user.click(row);
+  expect(await screen.findByText('Received')).toBeVisible();
+  expect(screen.getByText(/View workflow issue/)).toBeVisible();
+  expect(screen.queryByText('Retry delivery')).toBeNull();
+});
+
+it('filters automation runs and opens a failed Slack execution without a member link', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000101';
+  const execution = {
+    id,
+    provider: 'slack-workflows',
+    kind: 'slack_workflow',
+    member_id: null,
+    actor: 'Newcomer welcome',
+    occurred_at: at,
+    evidence: 'confirmed',
+    state: 'failed',
+    run_id: null,
+    parent_id: null,
+  };
+  const source = vi.fn();
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 0, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/automations', ({ request }) => {
+      source(new URL(request.url).searchParams.get('origin'));
+      const run = {
+        id,
+        type: 'provider_execution',
+        origin: 'slack',
+        executor: 'Slack',
+        at,
+        name: execution.actor,
+        state: 'failed',
+      };
+      return HttpResponse.json({
+        runs: [
+          run,
+          {
+            ...run,
+            id: '018f0000-0000-7000-8000-000000000102',
+            name: 'Invite volunteers',
+            state: 'unknown',
+          },
+        ],
+        nextCursor: null,
+      });
+    }),
+    http.get('/v1/community-actions/:id', () =>
+      HttpResponse.json({
+        ...execution,
+        history: [{ source: 'workflow_step_result_2', state: 'failed', at }],
+      }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  await user.selectOptions(await screen.findByLabelText('Origin'), 'slack');
+  await waitFor(() => expect(source).toHaveBeenCalledWith('slack'));
+  const pending = await screen.findByRole('link', { name: /Invite volunteers/ });
+  expect(pending).toHaveTextContent('No final result');
+  expect(pending).not.toHaveTextContent(/confirmed|succeeded/i);
+  await user.click(await screen.findByRole('link', { name: /Newcomer welcome/ }));
+  expect(await screen.findByText(/Step 2 result/)).toBeVisible();
+  expect(screen.queryByText('View member')).toBeNull();
 });
