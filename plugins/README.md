@@ -147,3 +147,36 @@ Neither plugin retries the underlying agent work.
 
 Run `node --test scripts/*reporting.test.mjs` and `python3 -B scripts/hermes-reporting-test.py` from the repository root.
 These tests use simulated hosts and local SQLite. Verify a test subscription before enabling production workflows.
+
+## Run the live Outbox regression suite
+
+Run from a checkout with workspace dependencies installed. Use Docker Desktop on macOS,
+OpenSSL, Node 24.24 and pnpm. Leave loopback ports 19893–19898 free and run one copy at a time.
+Use absolute paths to an installed OpenClaw CLI (tested with 2026.12.16), its matching
+unpacked IRC plugin, and Python (tested with 3.14) with the Hermes revision above and MCP support installed.
+For the IRC plugin, unpack `npm pack --ignore-scripts @openclaw/irc@2026.12.16` into a separate directory
+and point the variable at the extracted `package` folder.
+
+```sh
+export DATUM_HERMES_PYTHON=/absolute/path/to/hermes/venv/bin/python
+export DATUM_OPENCLAW=/absolute/path/to/node_modules/.bin/openclaw
+export DATUM_IRC_PLUGIN=/absolute/path/to/irc/package
+docker build -t ocmgr-outpost:cf-flypabvs -f deploy/events/Dockerfile.outpost .
+pnpm --filter @ocmgr/web exec playwright install chromium --only-shell
+pnpm --filter @ocmgr/web build
+OCMGR_HOST_REPORTING_LIVE=1 OCMGR_REQUIRE_DOCKER=1 \
+  pnpm exec vitest run apps/api/test/host-reporting-live.test.ts --reporter=verbose
+```
+
+Rebuild the web app after UI changes. The suite starts temporary host profiles, installs
+the two reporting plugins from this checkout and uses a local scripted model. It runs
+Postgres, Outpost, RabbitMQ, Redis and a private IRC server in Docker. The IRC container
+installs ngIRCd from Alpine at startup. Image and package downloads require network access.
+No personal chat account, provider API keys or public webhook are needed.
+
+The test drives five fictional member events through both hosts. It checks approval,
+denial, clarification, signed redelivery, restart, a temporary callback outage and a lost
+report acknowledgement. It also checks a model error, recovery and a missing report. An independent chat client checks the messages. Stopping chat
+must leave a successful execution and a failed announcement. Chromium checks filtered
+receipts, delayed updates and issue handling at desktop and phone widths. The suite
+cleans up its temporary profiles and containers on exit and is skipped by default.
