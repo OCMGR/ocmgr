@@ -231,7 +231,8 @@ export function Destinations() {
                   }}
                   initialMapping={record.mapping}
                   {...(through ? { initialConnectionId: through.id } : {})}
-                  onClose={done}
+                  onClose={() => void navigate({ to: '/destinations', replace: true })}
+                  onSaved={done}
                 />
               )
             ) : (

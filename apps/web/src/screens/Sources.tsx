@@ -344,20 +344,13 @@ export function Sources() {
         </p>
       )}
       <div className="min-h-0 grow overflow-auto md:px-7 md:py-6">
-        {!connections.error && (
+        {connections.isSuccess && (
           <div className="mb-6 hidden rounded-sheet border border-rule py-4 md:grid md:grid-cols-4 md:divide-x md:divide-rule">
             {[
               ['Syncing', syncing],
               ['Needs attention', unhealthy],
               ['Accounts', grouped(accounts)],
-              [
-                'Latest event',
-                all.some((c) => sourceHealth(c).state === 'ingesting')
-                  ? 'now'
-                  : latest
-                    ? shortAgo(latest)
-                    : '—',
-              ],
+              ['Latest event', latest ? shortAgo(latest) : '—'],
             ].map(([label, value]) => (
               <div key={label} className="px-5">
                 <div className="text-base text-muted">{label}</div>
@@ -736,11 +729,7 @@ export function Sources() {
                                 )}
                               </td>
                               <td className="hidden md:table-cell pr-3 text-right text-fine text-muted">
-                                {health.state === 'ingesting'
-                                  ? 'now'
-                                  : c.lastEventAt
-                                    ? shortAgo(c.lastEventAt)
-                                    : 'never'}
+                                {c.lastEventAt ? shortAgo(c.lastEventAt) : 'never'}
                               </td>
                               <td className="hidden md:table-cell pr-3">
                                 {isOwner && (

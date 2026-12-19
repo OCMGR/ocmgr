@@ -1700,6 +1700,7 @@ export function SinkForm({
   onProviderChange,
   initialConnectionId,
   onClose,
+  onSaved = onClose,
 }: {
   sink?: Sink;
   /** Offer all subject mappings in the selected category. */
@@ -1709,6 +1710,7 @@ export function SinkForm({
   onProviderChange?: (kind: string) => void;
   initialConnectionId?: string;
   onClose: () => void;
+  onSaved?: () => void;
 }) {
   const connections = useConnections();
   const segments = useSegments();
@@ -2385,7 +2387,7 @@ export function SinkForm({
               onSuccess: () => {
                 // A changed merge projection invalidates verification. Keep the
                 // owner beside Verify and Backfill, both still explicit actions.
-                if (!warehouseDetail || !mergeSettingChanged) onClose();
+                if (!warehouseDetail || !mergeSettingChanged) onSaved();
                 toast(
                   sink === undefined
                     ? {

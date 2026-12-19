@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { SearchInput } from './Field.js';
 import { IntegrationIcon } from './IntegrationIcon.js';
 import { cx } from './primitives.js';
@@ -87,6 +87,8 @@ export function IntegrationTile({
   filtered?: boolean;
   onSelect?: () => void;
 }) {
+  const descriptionId = useId();
+  const actionId = useId();
   const className = cx(
     'flex min-w-0 flex-col gap-2 rounded-panel border bg-ground text-left shadow-xs hover:border-accent focus-visible:outline-accent',
     compact ? 'min-h-[148px] px-4 py-3.5' : 'min-h-[171px] px-5 py-[18px]',
@@ -107,12 +109,15 @@ export function IntegrationTile({
           </span>
         )}
       </div>
-      <span className="grow text-[14px] leading-5 text-muted">{item.description}</span>
+      <span id={descriptionId} className="grow text-[14px] leading-5 text-muted">
+        {item.description}
+      </span>
       <span className="flex w-full flex-wrap items-center justify-between gap-1.5">
         <span className="rounded-chip bg-wash px-2 py-0.5 text-fine text-muted">
           {filtered && item.credential ? item.credential : item.category}
         </span>
         <span
+          id={actionId}
           className={cx(
             'text-base font-medium',
             item.disabledReason ? 'text-muted' : 'text-accent-text',
@@ -129,7 +134,8 @@ export function IntegrationTile({
       type="button"
       disabled={!!item.disabledReason}
       aria-label={item.name}
-      aria-pressed={selected}
+      aria-describedby={`${descriptionId} ${actionId}`}
+      aria-pressed={selected || undefined}
       className={className}
       onClick={onSelect}
     >

@@ -386,11 +386,7 @@ export function DestinationAttempts({ id, isOwner }: { id: string; isOwner: bool
               {retryButton(opened, true)}
             </div>
             {phone && isOwner && d && (
-              <Link
-                to="/settings"
-                search={{ section: 'destinations', destination: id }}
-                className="text-accent-text"
-              >
+              <Link to="/destinations" search={{ destination: id }} className="text-accent-text">
                 Destination settings →
               </Link>
             )}
@@ -880,8 +876,8 @@ function AttemptDetail({
       {phone && editable && row.kind === 'sink' && (
         <Link
           className="flex min-h-topbar-m items-center justify-center rounded-sheet border border-input-rule text-base"
-          to="/settings"
-          search={{ section: 'destinations', destination: `${SINK_PREFIX}${row.value.sinkId}` }}
+          to="/destinations"
+          search={{ destination: `${SINK_PREFIX}${row.value.sinkId}` }}
           onClick={onClose}
         >
           Edit destination

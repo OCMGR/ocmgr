@@ -78,6 +78,11 @@ it('opens a filtered destination grid from Sources and starts the selected mappi
   expect(router.state.location.search).toMatchObject({ add: 'piece:postgres' });
   expect(screen.getByLabelText('Call it')).toHaveValue('Member backup');
   expect(screen.getByLabelText('Write to')).toHaveValue('postgres');
+  const setup = within(screen.getByRole('complementary', { name: 'Set up Postgres' }));
+  await user.click(setup.getByRole('button', { name: 'Cancel' }));
+  const guard = await screen.findByRole('dialog', { name: 'Unsaved changes' });
+  await user.click(within(guard).getByRole('button', { name: 'Stay here' }));
+  expect(screen.getByLabelText('Call it')).toHaveValue('Member backup');
 });
 
 it.each(['/settings?section=destinations&', '/settings/destinations?'])(
