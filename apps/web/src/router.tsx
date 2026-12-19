@@ -240,9 +240,11 @@ const outboxRoute = createRoute({
   path: '/outbox',
   component: Outbox,
   validateSearch: discarding(
-    ['destination', 'view', 'event'],
+    ['destination', 'view', 'event', 'item', 'delivery'],
     (search: Record<string, unknown>) => ({
       ...(text(search.destination) ? { destination: text(search.destination) } : {}),
+      ...(text(search.item) ? { item: text(search.item) } : {}),
+      ...(text(search.delivery) ? { delivery: text(search.delivery) } : {}),
       ...(text(search.event) ? { event: text(search.event) } : {}),
       ...(search.view === 'events' ||
       search.view === 'attempts' ||
@@ -656,8 +658,8 @@ const activityRoute = createRoute({
       ...(title !== undefined ? { title } : {}),
       // Contributions is the default and is spelled by its absence: `/activity`
       // is the feed, and only the other view needs saying.
-      ...(['presence', 'threads', 'reply', 'first', 'all'].includes(String(search.view))
-        ? { view: search.view as 'presence' | 'threads' | 'reply' | 'first' | 'all' }
+      ...(['presence', 'actions', 'threads', 'reply', 'first', 'all'].includes(String(search.view))
+        ? { view: search.view as 'presence' | 'actions' | 'threads' | 'reply' | 'first' | 'all' }
         : {}),
       // Presence's range and source: a preset, or a custom pair of days.
       ...(decimal(search.days) === 7 || decimal(search.days) === 90

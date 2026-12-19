@@ -148,7 +148,7 @@ describe('act parent bridge', { timeout: 20000 }, () => {
       { dry_run: true },
     );
     expect(a.value).toEqual({ ok: true, result: { dryRun: true } });
-    expect(a.plan_hash).toBe(b.plan_hash);
+    expect(a.plan_hash).not.toBe(b.plan_hash);
     expect(a.plan).toEqual([
       {
         ordinal: 1,

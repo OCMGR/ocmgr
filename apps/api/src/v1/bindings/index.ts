@@ -1,5 +1,6 @@
 import { type AnyToolDefinition, providedInputKeys } from '@ocmgr/mcp';
 import { accessBindings } from './access.js';
+import { operationBindings } from './agent-operations.js';
 import { bindingAttendance, bindingExportAttendance } from './attendance.js';
 import { attributionBindings } from './attribution.js';
 import { bindingDigest } from './digest.js';
@@ -248,6 +249,7 @@ const registry = [
   ...organisationExclusionBindings,
   bindingDigest,
   ...organisationSetBindings,
+  ...operationBindings,
   ...gatewayBindings,
   bindingUpdateCustomField,
   bindingArchiveCustomField,

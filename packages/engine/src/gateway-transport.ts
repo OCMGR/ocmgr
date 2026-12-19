@@ -10,7 +10,9 @@ import { readCredentials } from './credentials.js';
 import { RequestRefusedError } from './errors.js';
 import { gatewayServerRow } from './gateway.js';
 import { gatewayUpstreamToken } from './gateway-auth.js';
+import { boundedCatalogue, validateProtectedCall } from './gateway-catalogue.js';
 import { ephemeralRow, storeEphemeralReferences } from './gateway-ephemeral.js';
+import { observeGateway } from './gateway-observation.js';
 import {
   callGatewayPiece,
   checkPieceReferenceProps,
@@ -69,6 +71,7 @@ function sameServer(before: ServerRow, after: ServerRow): void {
     before.authMode !== after.authMode ||
     before.tokenVersion !== after.tokenVersion ||
     before.slug !== after.slug ||
+    before.policyRevision !== after.policyRevision ||
     JSON.stringify(before.policy) !== JSON.stringify(after.policy)
   )
     throw new RequestRefusedError('CONFLICT', 'Gateway configuration changed; retry the call.');
@@ -265,277 +268,320 @@ export async function gatewayCallTool(
     beforeResolve?: (server: ServerRow) => Promise<void>;
     onResolved?: (members: string[]) => void;
   },
+  runId?: string,
 ) {
-  if (Buffer.byteLength(JSON.stringify(args)) > 1024 * 1024)
-    throw new RequestRefusedError('USAGE', 'Gateway arguments exceed 1 MiB.');
-  const refs = findReferences(args, parseGatewayPolicy(server.policy).embed);
-  const byteBudget =
-    MAX_GATEWAY_RESOLVED_BYTES -
-    checkGatewayArgumentBytes(args, new Map(refs.map((ref) => [referenceReplacementKey(ref), ''])));
-  if (!act && parseGatewayPolicy(server.policy).act_only)
-    throw new RequestRefusedError(
-      'FORBIDDEN',
-      'Gateway policy act_only requires this tool to be called through act.',
-    );
-  checkPolicy(parseGatewayPolicy(server.policy), tool, refs);
-  const pieceAction = server.kind === 'piece' ? gatewayPieceAction(server, tool, args) : undefined;
-  if (pieceAction)
-    checkPieceReferenceProps(
-      pieceAction,
-      refs.filter((r) => !r.token),
-    );
-  const callKey = act ? actCallKey(act.runKey, act.ordinal, server.id, tool, args) : undefined;
-  const replayCurrent = async (tx: TenantTx, key: string) => {
-    // Only a completed call needs replay authorization. A cache miss takes the
-    // graph lock later, after sizing the arguments it will actually forward.
-    const {
-      rows: [journal],
-    } = await tx.execute<{ present: boolean }>(
-      sql`select exists(select 1 from ${schema.actJournal} where call_key = ${key}) as present`,
-    );
-    if (!journal?.present) return undefined;
-    await lockGraph(tx, 'exclusive', 'gateway.call.replay');
-    const current = await gatewayServerRow(tx, server.id, 'share');
-    sameServer(server, current);
-    const typed = await typedReferences(tx, server.id, refs);
-    checkPolicy(parseGatewayPolicy(current.policy), tool, typed);
-    if (pieceAction) checkPieceReferenceProps(pieceAction, typed);
-    await act?.beforeResolve?.(current);
-    return readActJournal(tx, key, current.tokenVersion);
-  };
-  if (callKey) {
-    const replay = await withGatewayGuard(db, workspace, (tx) => replayCurrent(tx, callKey));
-    if (replay) return CallToolResultSchema.parse(replay.result);
-  }
-  // Refresh credentials before taking the server SHARE lock: refresh writes that row.
-  const preparedPiece =
-    server.kind === 'piece' ? await prepareGatewayPiece(db, workspace, server) : undefined;
-  const token =
-    server.kind === 'piece'
-      ? undefined
-      : await gatewayUpstreamToken(db, workspace, server.id, undefined, server);
-  return withGatewayGuard(db, workspace, async (guard) => {
-    const locked = await gatewayServerRow(guard, server.id);
-    sameServer(server, locked);
-    await act?.beforeResolve?.(locked);
-    checkPolicy(parseGatewayPolicy(locked.policy), tool, refs);
-    if (callKey) {
-      // Cross-process replay fence; the key contains no resolved values.
-      await guard.execute(sql`select pg_advisory_xact_lock(20261119, hashtext(${callKey}))`);
-      // Recheck after the wait. Release the graph/server locks before the
-      // independent audit transaction, retaining the earlier journal fence.
-      await guard.execute(sql`savepoint gateway_replay`);
-      const replay = await replayCurrent(guard, callKey);
-      if (replay) return CallToolResultSchema.parse(replay.result);
-      await guard.execute(sql`rollback to savepoint gateway_replay`);
-      await guard.execute(sql`release savepoint gateway_replay`);
-    }
-    checkPolicy(parseGatewayPolicy(server.policy), tool, refs);
-    const resolved = await db.tenant(workspace, async (tx) => {
-      // Vault fence shared: only excludes erasure and rotation (ADR 0053).
-      await lockVault(tx, 'shared');
-      const result = await resolveReferences(
-        tx,
-        refs,
-        server.id,
-        parseGatewayPolicy(server.policy),
-        tool,
-        byteBudget,
-      );
-      const current = await gatewayServerRow(tx, server.id, 'share');
-      sameServer(server, current);
-      checkPolicy(parseGatewayPolicy(current.policy), tool, refs);
-      if (pieceAction) {
-        const typed = refs.map((ref) =>
-          ref.token
-            ? {
-                ...ref,
-                field:
-                  result.ephemeral.find((entry) => entry.token === ref.token)?.kind ?? ref.field,
-              }
-            : ref,
+  return observeGateway(
+    db,
+    workspace,
+    actor,
+    runId,
+    server.id,
+    tool,
+    act ? actCallKey(act.runKey, act.ordinal, server.id, tool, args) : undefined,
+    async (onForward) => {
+      if (Buffer.byteLength(JSON.stringify(args)) > 1024 * 1024)
+        throw new RequestRefusedError('USAGE', 'Gateway arguments exceed 1 MiB.');
+      const refs = findReferences(args, parseGatewayPolicy(server.policy).embed);
+      const byteBudget =
+        MAX_GATEWAY_RESOLVED_BYTES -
+        checkGatewayArgumentBytes(
+          args,
+          new Map(refs.map((ref) => [referenceReplacementKey(ref), ''])),
         );
-        checkPieceReferenceProps(pieceAction, typed);
-      }
-      checkGatewayArgumentBytes(args, result.replacements);
-      if (refs.length) {
-        const fields = new Map<string, Set<string>>();
-        for (const item of result.injected) {
-          if (!item.memberId) continue;
-          const set = fields.get(item.memberId) ?? new Set<string>();
-          set.add(item.field);
-          fields.set(item.memberId, set);
-        }
-        await tx.insert(schema.auditEvents).values({
-          actorType: actor.type,
-          actorId: actor.id ?? null,
-          action: 'member.fields_resolved',
-          subjects: {
-            serverId: server.id,
-            memberIds: [...fields.keys()],
-            requestedMemberIds: result.members
-              .filter((m) => m.requested !== m.resolved)
-              .map((m) => m.requested),
-          },
-          after: {
-            members: [...fields].map(([memberId, values]) => ({
-              memberId,
-              fields: [...values].sort(),
-            })),
-            references: result.members,
-            ephemeral: result.ephemeral,
-            serverId: server.id,
-            serverSlug: server.slug,
-            tool,
-            surface: act ? 'act' : 'mcp_gateway',
-          },
-        });
-      }
-      return { ...result, erasureEpoch: await erasureEpoch(tx) };
-    });
-    act?.onResolved?.([
-      ...new Set(resolved.injected.flatMap((item) => (item.memberId ? [item.memberId] : []))),
-    ]);
-    // Keep the journal advisory fence through redaction, but take configuration
-    // row locks only around forwarding. Rollback this read-only savepoint after
-    // I/O to release them before taking the vault lock: credential rotation takes
-    // vault then rows, so rows then vault would deadlock across two transactions.
-    await guard.execute(sql`savepoint gateway_forward`);
-    // Connection edits fence their gateways in connection-then-server order.
-    if (preparedPiece) {
-      const [connection] = await guard
-        .select()
-        .from(schema.connections)
-        .where(eq(schema.connections.id, preparedPiece.loaded.connection.id))
-        .for('share');
-      const previous = preparedPiece.loaded.connection;
-      if (
-        connection?.status !== 'active' ||
-        !isDeepStrictEqual(connection.config, previous.config) ||
-        !isDeepStrictEqual(await readCredentials(guard, connection.id), preparedPiece.snapshot)
-      )
-        throw new RequestRefusedError('CONFLICT', 'Piece connection changed; retry the call.');
-    }
-    sameServer(server, await gatewayServerRow(guard, server.id, 'share'));
-    await act?.beforeResolve?.(locked);
-    // The audit is committed before protocol setup or resolved call bytes leave.
-    const response =
-      pieceAction && preparedPiece
-        ? await callGatewayPiece(
-            server,
-            pieceAction,
-            replaceGatewayArguments(args, resolved.replacements) as Record<string, unknown>,
-            preparedPiece,
-          )
-        : await withBoundedMcpClient(
-            { url: server.url, auth: server.authMode },
-            token ?? '',
-            { clientName: 'datum-gateway' },
-            async (client, signal) => {
-              sameServer(server, await gatewayServerRow(guard, server.id));
-              let forwarded = args;
-              if (callKey) {
-                // Live vendor schema, never part of Datum tools/list. Bound pagination.
-                let cursor: string | undefined;
-                for (let page = 0; page < 10; page++) {
-                  const listed = await client.listTools(cursor ? { cursor } : {}, {
-                    signal,
-                    timeout: 30000,
-                  });
-                  const definition = listed.tools.find((item) => item.name === tool);
-                  if (definition) {
-                    const properties = definition.inputSchema.properties ?? {};
-                    const key = ['idempotency_key', 'idempotencyKey'].find((key) => {
-                      const property = properties[key];
-                      return (
-                        property &&
-                        typeof property === 'object' &&
-                        'type' in property &&
-                        property.type === 'string'
-                      );
-                    });
-                    if (key && !Object.hasOwn(args, key)) forwarded = { ...args, [key]: callKey };
-                    break;
-                  }
-                  cursor = listed.nextCursor;
-                  if (!cursor) break;
-                }
-              }
-              await act?.beforeResolve?.(locked);
-              return client.callTool(
-                {
-                  name: tool,
-                  arguments: replaceGatewayArguments(forwarded, resolved.replacements) as Record<
-                    string,
-                    unknown
-                  >,
-                },
-                undefined,
-                { signal, timeout: 30000 },
-              );
-            },
-          );
-    await guard.execute(sql`rollback to savepoint gateway_forward`);
-    await guard.execute(sql`release savepoint gateway_forward`);
-    const members = new Set([
-      ...refs.flatMap((r) => (r.memberId ? [r.memberId] : [])),
-      ...resolved.injected.flatMap((r) => (r.memberId ? [r.memberId] : [])),
-    ]);
-    const redacted = await db.tenant(workspace, async (tx) => {
-      // Erasure takes vault then graph. Refuse a response crossing any erasure in this workspace:
-      // source observations may already be gone, so an unknown echo cannot be classified safely.
-      // Vault fence shared: only excludes erasure and rotation (ADR 0053).
-      await lockVault(tx, 'shared');
-      await lockGraph(tx, 'exclusive', 'gateway.call.redact');
-      if ((await erasureEpoch(tx)) !== resolved.erasureEpoch)
+      if (!act && parseGatewayPolicy(server.policy).act_only)
         throw new RequestRefusedError(
-          'CONFLICT',
-          'Member erasure occurred during the gateway call; response withheld.',
+          'FORBIDDEN',
+          'Gateway policy act_only requires this tool to be called through act.',
         );
-      return redactGatewayResult(
-        response,
-        resolved.injected,
-        async (keys) => {
-          const found = await gatewayEmailMembers(tx, keys);
-          for (const id of found.values()) if (id) members.add(id);
-          return found;
-        },
-        (values) => storeEphemeralReferences(tx, server, values),
-      );
-    });
-    const serialized = JSON.stringify(redacted);
-    if (Buffer.byteLength(serialized) > 1024 * 1024)
-      throw new RequestRefusedError('CONFLICT', 'Redacted gateway response exceeds 1 MiB.');
-    if (callKey && act) {
-      // Vendors can return an existing reference as text or a property name.
-      // Record those subjects as well as values actually resolved for the call.
-      const tokens = new Set(resolved.ephemeral.map(({ token }) => token));
-      for (const [reference] of serialized.matchAll(/\{\{datum:[^{}]{1,240}\}\}/gi)) {
-        const token = EPHEMERAL_REFERENCE_RE.exec(reference)?.[1];
-        if (token) tokens.add(token);
-        const member = MEMBER_REFERENCE_RE.exec(reference)?.[1];
-        if (member) members.add(member.toLowerCase());
+      checkPolicy(parseGatewayPolicy(server.policy), tool, refs);
+      const pieceAction =
+        server.kind === 'piece' ? gatewayPieceAction(server, tool, args) : undefined;
+      if (pieceAction)
+        checkPieceReferenceProps(
+          pieceAction,
+          refs.filter((r) => !r.token),
+        );
+      const callKey = act ? actCallKey(act.runKey, act.ordinal, server.id, tool, args) : undefined;
+      const replayCurrent = async (tx: TenantTx, key: string) => {
+        // Only a completed call needs replay authorization. A cache miss takes the
+        // graph lock later, after sizing the arguments it will actually forward.
+        const {
+          rows: [journal],
+        } = await tx.execute<{ present: boolean }>(
+          sql`select exists(select 1 from ${schema.actJournal} where call_key = ${key}) as present`,
+        );
+        if (!journal?.present) return undefined;
+        await lockGraph(tx, 'exclusive', 'gateway.call.replay');
+        const current = await gatewayServerRow(tx, server.id, 'share');
+        sameServer(server, current);
+        const typed = await typedReferences(tx, server.id, refs);
+        checkPolicy(parseGatewayPolicy(current.policy), tool, typed);
+        if (pieceAction) checkPieceReferenceProps(pieceAction, typed);
+        await act?.beforeResolve?.(current);
+        return readActJournal(tx, key, current.tokenVersion);
+      };
+      if (callKey) {
+        const replay = await withGatewayGuard(db, workspace, (tx) => replayCurrent(tx, callKey));
+        if (replay) return CallToolResultSchema.parse(replay.result);
       }
-      const retained = await db.tenant(workspace, async (tx) => {
-        await lockGraph(tx, 'exclusive', 'gateway.call.journal');
-        const erased = (await erasureEpoch(tx)) !== resolved.erasureEpoch;
-        return writeActJournal(tx, {
-          runKey: act.runKey,
-          ordinal: act.ordinal,
-          callKey,
-          serverId: server.id,
-          serverGeneration: server.tokenVersion,
-          tool,
-          memberIds: [...members],
-          ephemeralTokens: [...tokens],
-          result: erased ? null : redacted,
+      // Refresh credentials before taking the server SHARE lock: refresh writes that row.
+      const preparedPiece =
+        server.kind === 'piece' ? await prepareGatewayPiece(db, workspace, server) : undefined;
+      const token =
+        server.kind === 'piece'
+          ? undefined
+          : await gatewayUpstreamToken(db, workspace, server.id, undefined, server);
+      return withGatewayGuard(db, workspace, async (guard) => {
+        const locked = await gatewayServerRow(guard, server.id);
+        sameServer(server, locked);
+        await act?.beforeResolve?.(locked);
+        checkPolicy(parseGatewayPolicy(locked.policy), tool, refs);
+        if (callKey) {
+          // Cross-process replay fence; the key contains no resolved values.
+          await guard.execute(sql`select pg_advisory_xact_lock(20261119, hashtext(${callKey}))`);
+          // Recheck after the wait. Release the graph/server locks before the
+          // independent audit transaction, retaining the earlier journal fence.
+          await guard.execute(sql`savepoint gateway_replay`);
+          const replay = await replayCurrent(guard, callKey);
+          if (replay) return CallToolResultSchema.parse(replay.result);
+          await guard.execute(sql`rollback to savepoint gateway_replay`);
+          await guard.execute(sql`release savepoint gateway_replay`);
+        }
+        checkPolicy(parseGatewayPolicy(server.policy), tool, refs);
+        const resolved = await db.tenant(workspace, async (tx) => {
+          // Vault fence shared: only excludes erasure and rotation (ADR 0053).
+          await lockVault(tx, 'shared');
+          const result = await resolveReferences(
+            tx,
+            refs,
+            server.id,
+            parseGatewayPolicy(server.policy),
+            tool,
+            byteBudget,
+          );
+          const current = await gatewayServerRow(tx, server.id, 'share');
+          sameServer(server, current);
+          checkPolicy(parseGatewayPolicy(current.policy), tool, refs);
+          if (pieceAction) {
+            const typed = refs.map((ref) =>
+              ref.token
+                ? {
+                    ...ref,
+                    field:
+                      result.ephemeral.find((entry) => entry.token === ref.token)?.kind ??
+                      ref.field,
+                  }
+                : ref,
+            );
+            checkPieceReferenceProps(pieceAction, typed);
+          }
+          checkGatewayArgumentBytes(args, result.replacements);
+          if (refs.length) {
+            const fields = new Map<string, Set<string>>();
+            for (const item of result.injected) {
+              if (!item.memberId) continue;
+              const set = fields.get(item.memberId) ?? new Set<string>();
+              set.add(item.field);
+              fields.set(item.memberId, set);
+            }
+            await tx.insert(schema.auditEvents).values({
+              actorType: actor.type,
+              actorId: actor.id ?? null,
+              action: 'member.fields_resolved',
+              subjects: {
+                serverId: server.id,
+                memberIds: [...fields.keys()],
+                requestedMemberIds: result.members
+                  .filter((m) => m.requested !== m.resolved)
+                  .map((m) => m.requested),
+              },
+              after: {
+                members: [...fields].map(([memberId, values]) => ({
+                  memberId,
+                  fields: [...values].sort(),
+                })),
+                references: result.members,
+                ephemeral: result.ephemeral,
+                serverId: server.id,
+                serverSlug: server.slug,
+                tool,
+                surface: act ? 'act' : 'mcp_gateway',
+              },
+            });
+          }
+          return { ...result, erasureEpoch: await erasureEpoch(tx) };
         });
+        act?.onResolved?.([
+          ...new Set(resolved.injected.flatMap((item) => (item.memberId ? [item.memberId] : []))),
+        ]);
+        // Keep the journal advisory fence through redaction, but take configuration
+        // row locks only around forwarding. Rollback this read-only savepoint after
+        // I/O to release them before taking the vault lock: credential rotation takes
+        // vault then rows, so rows then vault would deadlock across two transactions.
+        await guard.execute(sql`savepoint gateway_forward`);
+        // Connection edits fence their gateways in connection-then-server order.
+        if (preparedPiece) {
+          const [connection] = await guard
+            .select()
+            .from(schema.connections)
+            .where(eq(schema.connections.id, preparedPiece.loaded.connection.id))
+            .for('share');
+          const previous = preparedPiece.loaded.connection;
+          if (
+            connection?.status !== 'active' ||
+            !isDeepStrictEqual(connection.config, previous.config) ||
+            !isDeepStrictEqual(await readCredentials(guard, connection.id), preparedPiece.snapshot)
+          )
+            throw new RequestRefusedError('CONFLICT', 'Piece connection changed; retry the call.');
+        }
+        sameServer(server, await gatewayServerRow(guard, server.id, 'share'));
+        await act?.beforeResolve?.(locked);
+        // The audit is committed before protocol setup or resolved call bytes leave.
+        const policy = parseGatewayPolicy(server.policy);
+        if (pieceAction && policy.version === 2)
+          validateProtectedCall(
+            policy,
+            server.tokenVersion,
+            tool,
+            pieceAction.inputSchema,
+            replaceGatewayArguments(args, resolved.replacements),
+          );
+        if (pieceAction && preparedPiece) onForward();
+        const response =
+          pieceAction && preparedPiece
+            ? await callGatewayPiece(
+                server,
+                pieceAction,
+                replaceGatewayArguments(args, resolved.replacements) as Record<string, unknown>,
+                preparedPiece,
+              )
+            : await withBoundedMcpClient(
+                { url: server.url, auth: server.authMode },
+                token ?? '',
+                { clientName: 'datum-gateway' },
+                async (client, signal) => {
+                  sameServer(server, await gatewayServerRow(guard, server.id));
+                  let forwarded = args;
+                  if (policy.version === 2) {
+                    const live = await boundedCatalogue((cursor) =>
+                      client.listTools(cursor ? { cursor } : {}, { signal, timeout: 30000 }),
+                    );
+                    const definition = live.get(tool);
+                    if (!definition)
+                      throw new RequestRefusedError('FORBIDDEN', 'Action no longer available.');
+                    validateProtectedCall(
+                      policy,
+                      server.tokenVersion,
+                      tool,
+                      definition.inputSchema,
+                      replaceGatewayArguments(args, resolved.replacements),
+                    );
+                  } else if (callKey) {
+                    // Live vendor schema, never part of Datum tools/list. Bound pagination.
+                    let cursor: string | undefined;
+                    for (let page = 0; page < 10; page++) {
+                      const listed = await client.listTools(cursor ? { cursor } : {}, {
+                        signal,
+                        timeout: 30000,
+                      });
+                      const definition = listed.tools.find((item) => item.name === tool);
+                      if (definition) {
+                        const properties = definition.inputSchema.properties ?? {};
+                        const key = ['idempotency_key', 'idempotencyKey'].find((key) => {
+                          const property = properties[key];
+                          return (
+                            property &&
+                            typeof property === 'object' &&
+                            'type' in property &&
+                            property.type === 'string'
+                          );
+                        });
+                        if (key && !Object.hasOwn(args, key))
+                          forwarded = { ...args, [key]: callKey };
+                        break;
+                      }
+                      cursor = listed.nextCursor;
+                      if (!cursor) break;
+                    }
+                  }
+                  await act?.beforeResolve?.(locked);
+                  onForward();
+                  return client.callTool(
+                    {
+                      name: tool,
+                      arguments: replaceGatewayArguments(
+                        forwarded,
+                        resolved.replacements,
+                      ) as Record<string, unknown>,
+                    },
+                    undefined,
+                    { signal, timeout: 30000 },
+                  );
+                },
+              );
+        await guard.execute(sql`rollback to savepoint gateway_forward`);
+        await guard.execute(sql`release savepoint gateway_forward`);
+        const members = new Set([
+          ...refs.flatMap((r) => (r.memberId ? [r.memberId] : [])),
+          ...resolved.injected.flatMap((r) => (r.memberId ? [r.memberId] : [])),
+        ]);
+        const redacted = await db.tenant(workspace, async (tx) => {
+          // Erasure takes vault then graph. Refuse a response crossing any erasure in this workspace:
+          // source observations may already be gone, so an unknown echo cannot be classified safely.
+          // Vault fence shared: only excludes erasure and rotation (ADR 0053).
+          await lockVault(tx, 'shared');
+          await lockGraph(tx, 'exclusive', 'gateway.call.redact');
+          if ((await erasureEpoch(tx)) !== resolved.erasureEpoch)
+            throw new RequestRefusedError(
+              'CONFLICT',
+              'Member erasure occurred during the gateway call; response withheld.',
+            );
+          return redactGatewayResult(
+            response,
+            resolved.injected,
+            async (keys) => {
+              const found = await gatewayEmailMembers(tx, keys);
+              for (const id of found.values()) if (id) members.add(id);
+              return found;
+            },
+            (values) => storeEphemeralReferences(tx, server, values),
+          );
+        });
+        const serialized = JSON.stringify(redacted);
+        if (Buffer.byteLength(serialized) > 1024 * 1024)
+          throw new RequestRefusedError('CONFLICT', 'Redacted gateway response exceeds 1 MiB.');
+        if (callKey && act) {
+          // Vendors can return an existing reference as text or a property name.
+          // Record those subjects as well as values actually resolved for the call.
+          const tokens = new Set(resolved.ephemeral.map(({ token }) => token));
+          for (const [reference] of serialized.matchAll(/\{\{datum:[^{}]{1,240}\}\}/gi)) {
+            const token = EPHEMERAL_REFERENCE_RE.exec(reference)?.[1];
+            if (token) tokens.add(token);
+            const member = MEMBER_REFERENCE_RE.exec(reference)?.[1];
+            if (member) members.add(member.toLowerCase());
+          }
+          const retained = await db.tenant(workspace, async (tx) => {
+            await lockGraph(tx, 'exclusive', 'gateway.call.journal');
+            const erased = (await erasureEpoch(tx)) !== resolved.erasureEpoch;
+            return writeActJournal(tx, {
+              runKey: act.runKey,
+              ordinal: act.ordinal,
+              callKey,
+              serverId: server.id,
+              serverGeneration: server.tokenVersion,
+              tool,
+              memberIds: [...members],
+              ephemeralTokens: [...tokens],
+              result: erased ? null : redacted,
+            });
+          });
+          if (!retained)
+            throw new RequestRefusedError('CONFLICT', 'Member was erased during the call.');
+        }
+        return redacted;
       });
-      if (!retained)
-        throw new RequestRefusedError('CONFLICT', 'Member was erased during the call.');
-    }
-    return redacted;
-  });
+    },
+  );
 }
 /** Only locally constructed diagnostics cross this boundary; provider bodies/messages never do. */
 export function gatewayErrorText(error: unknown): string {

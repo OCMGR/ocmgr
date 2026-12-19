@@ -15,6 +15,7 @@ import {
 import {
   findReferences,
   GatewayPolicy,
+  GatewayRule,
   parseGatewayPolicy,
   previewReferences,
 } from './gateway-resolve.js';
@@ -115,6 +116,7 @@ function jsonArguments(input: unknown): boolean {
   return true;
 }
 export const GatewayPreviewInput = z.strictObject({
+  draft: z.array(GatewayRule).max(100).optional(),
   server: z.uuid(),
   tool: z.string().min(1).max(256),
   arguments: z
@@ -140,6 +142,7 @@ export const GatewayView = z.object({
   status: Status,
   connected: z.boolean(),
   policy: GatewayPolicy,
+  policy_revision: z.number().optional(),
   gateway_url: z.string().nullable(),
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
@@ -209,6 +212,7 @@ export function gatewayView(row: typeof servers.$inferSelect, publicUrl?: string
     status: row.status,
     connected: row.status === 'connected',
     policy: parseGatewayPolicy(row.policy),
+    policy_revision: row.policyRevision,
     gateway_url: publicUrl
       ? `${publicUrl.replace(/\/+$/, '')}/mcp/${row.workspaceId}/gateway/${row.slug}~${row.id}${row.tokenVersion ? `.${row.tokenVersion}` : ''}`
       : null,
@@ -255,7 +259,7 @@ export async function saveGatewayCredentials(
     })
     .where(eq(servers.id, id));
 }
-async function audit(
+export async function auditGateway(
   tx: TenantTx,
   action: string,
   id: string,
@@ -308,6 +312,8 @@ export async function createGatewayServer(
 ) {
   if ('policy' in input) parseGatewayPolicy(input.policy);
   const parsed = GatewayCreateInput.parse(input);
+  if (parsed.policy.version)
+    throw new RequestRefusedError('FORBIDDEN', 'Use owner review for protected policies.');
   // Vault fence shared: only excludes erasure and rotation (ADR 0053).
   if (parsed.credentials) await lockWorkspace(tx, 'shared');
   if (parsed.kind === 'piece') {
@@ -325,7 +331,10 @@ export async function createGatewayServer(
     connectionId: parsed.connection_id,
     mapping: parsed.mapping,
     authMode: parsed.auth_mode,
-    policy: parsed.policy,
+    policy:
+      process.env.OCMGR_WORKFLOWS === 'on' && !parsed.policy.fields.length && !parsed.policy.tools
+        ? { ...parsed.policy, tools: [] }
+        : parsed.policy,
     status: parsed.auth_mode === 'none' ? 'connected' : 'pending',
     createdByType: actor.type,
     createdById: actor.id ?? null,
@@ -335,7 +344,7 @@ export async function createGatewayServer(
       clientId: parsed.credentials.clientId,
       ...(parsed.credentials.clientSecret ? { clientSecret: parsed.credentials.clientSecret } : {}),
     });
-  await audit(tx, 'gateway_server.created', id, actor);
+  await auditGateway(tx, 'gateway_server.created', id, actor);
   return getGatewayServer(tx, id, publicUrl);
 }
 export async function updateGatewayServer(
@@ -375,6 +384,11 @@ export async function updateGatewayServer(
     (parsed.mapping !== undefined && parsed.mapping !== row.mapping) ||
     (parsed.url !== undefined && parsed.url !== row.url) ||
     (parsed.auth_mode !== undefined && parsed.auth_mode !== row.authMode);
+  if (parsed.policy?.version || ((replace || parsed.policy) && row.policy.version === 2))
+    throw new RequestRefusedError(
+      'FORBIDDEN',
+      'Use owner review for protected policies. Register a new connection to change the target.',
+    );
   if (replace) await expireGatewayReferences(tx, row.id);
   const mode = parsed.auth_mode ?? row.authMode;
   await tx
@@ -386,7 +400,9 @@ export async function updateGatewayServer(
       ...(parsed.display_name === undefined ? {} : { displayName: parsed.display_name }),
       ...(parsed.url === undefined ? {} : { url: parsed.url }),
       ...(parsed.auth_mode === undefined ? {} : { authMode: parsed.auth_mode }),
-      ...(parsed.policy === undefined ? {} : { policy: parsed.policy }),
+      ...(parsed.policy === undefined
+        ? {}
+        : { policy: parsed.policy, policyRevision: row.policyRevision + 1 }),
       ...(replace
         ? {
             credentialsEnc: null,
@@ -402,9 +418,9 @@ export async function updateGatewayServer(
       clientId: parsed.credentials.clientId,
       ...(parsed.credentials.clientSecret ? { clientSecret: parsed.credentials.clientSecret } : {}),
     });
-  await audit(tx, 'gateway_server.updated', row.id, actor);
+  await auditGateway(tx, 'gateway_server.updated', row.id, actor);
   if (parsed.policy)
-    await audit(tx, 'gateway_server.policy_updated', row.id, actor, {
+    await auditGateway(tx, 'gateway_server.policy_updated', row.id, actor, {
       before: { fields: parseGatewayPolicy(row.policy).fields },
       after: { fields: parsed.policy.fields },
     });
@@ -419,8 +435,13 @@ export async function setGatewayPolicy(
 ) {
   const parsed = parseGatewayPolicy(policy);
   const row = await gatewayServerRow(tx, id, 'update');
-  await tx.update(servers).set({ policy: parsed, updatedAt: new Date() }).where(eq(servers.id, id));
-  await audit(tx, 'gateway_server.policy_updated', id, actor, {
+  if (parsed.version || row.policy.version === 2)
+    throw new RequestRefusedError('FORBIDDEN', 'Use owner review for protected policies.');
+  await tx
+    .update(servers)
+    .set({ policy: parsed, policyRevision: row.policyRevision + 1, updatedAt: new Date() })
+    .where(eq(servers.id, id));
+  await auditGateway(tx, 'gateway_server.policy_updated', id, actor, {
     before: { fields: parseGatewayPolicy(row.policy).fields },
     after: { fields: parsed.fields },
   });
@@ -437,7 +458,7 @@ export async function deleteGatewayServer(tx: TenantTx, id: string, actor: Actor
       tokenVersion: sql`${servers.tokenVersion} + 1`,
     })
     .where(eq(servers.id, id));
-  await audit(tx, 'gateway_server.deleted', id, actor);
+  await auditGateway(tx, 'gateway_server.deleted', id, actor);
   return { deleted: true };
 }
 export async function connectGatewayServer(tx: TenantTx, id: string, publicUrl?: string) {
@@ -460,14 +481,20 @@ export async function connectGatewayServer(tx: TenantTx, id: string, publicUrl?:
 export async function previewResolution(tx: TenantTx, input: z.infer<typeof GatewayPreviewInput>) {
   const parsed = GatewayPreviewInput.parse(input);
   const row = await gatewayServerRow(tx, parsed.server);
-  const references = findReferences(parsed.arguments, parseGatewayPolicy(row.policy).embed);
-  const preview = await previewReferences(
-    tx,
-    parseGatewayPolicy(row.policy),
-    parsed.tool,
-    references,
-    row.id,
-  );
+  const current = parseGatewayPolicy(row.policy);
+  const policy = parsed.draft
+    ? parseGatewayPolicy({
+        ...current,
+        fields: [],
+        embed: false,
+        version: 2,
+        generation: row.tokenVersion,
+        rules: parsed.draft,
+        tools: parsed.draft.map((r) => r.tool),
+      })
+    : current;
+  const references = findReferences(parsed.arguments, policy.embed);
+  const preview = await previewReferences(tx, policy, parsed.tool, references, row.id);
   if (row.kind === 'piece') {
     try {
       await gatewayPieceConnection(tx, row.connectionId as string, row.mapping as string);

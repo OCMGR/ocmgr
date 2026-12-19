@@ -11,6 +11,7 @@ import { publishTracked } from './outbox-publish.js';
 import type { EventsClient } from './outpost.js';
 import type { TenantRunner } from './publish.js';
 import { agentPseudonymous } from './settings.js';
+import { reserveDispatch } from './workflow-dispatch.js';
 
 export const MCP_REPLAY_LIMIT = 100;
 export async function mcpHead(tx: TenantTx) {
@@ -260,6 +261,7 @@ export async function replayMcpEvents(
             !(await mcpOnceAllowed(tx, current, row, true))
           )
             return null;
+          await reserveDispatch(tx, tenant, subscription.id, id, transportId);
           return {
             id: transportId,
             workspaceId: tenant,

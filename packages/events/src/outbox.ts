@@ -2,6 +2,7 @@ import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
+const workflowState = z.enum(['no_update', 'running', 'waiting', 'failed', 'completed', 'skipped']);
 const channel = z.enum(['agent', 'destination', 'sink', 'routine', 'hold']);
 const result = z.enum([
   'received',
@@ -35,6 +36,8 @@ export const OutboxQuery = z
     eventId: id.optional(),
     topic: id.optional(),
     channel: channel.optional(),
+    workflow: workflowState.optional(),
+    attention: z.enum(['any', 'workflow', 'input', 'delivery']).optional(),
     status: z.union([result, z.literal('attention')]).optional(),
     since: instant.optional(),
     until: instant.optional(),
@@ -60,6 +63,10 @@ export const OutboxDelivery = z.object({
   transportId: id.nullable(),
   topic: z.string().nullable(),
   status: result,
+  workflow: workflowState.nullable().optional(),
+  runId: z.uuid().nullable().optional(),
+  issueId: z.uuid().nullable().optional(),
+  issueKind: z.enum(['issue', 'request']).nullable().optional(),
   subject: z.string().nullable(),
   createdAt: instant,
   updatedAt: instant,
@@ -91,7 +98,7 @@ const branches = {
     table: 'outbox_deliveries',
     at: sql`d.first_at`,
     dest: sql`d.destination_id`,
-    channel: sql`case when d.tenant=workspace_id::text then 'destination' else 'agent' end`,
+    channel: sql`case when d.tenant=d.workspace_id::text then 'destination' else 'agent' end`,
     topic: sql`d.topic`,
     event: sql`d.original_id`,
     eventText: sql`d.event_key`,
@@ -182,6 +189,29 @@ export function outboxStatement(query: Query, scope: Scope) {
       sql`d.workspace_id=${scope.workspace}::uuid`,
       sql`${b.at}>=${since}::timestamptz`,
     ];
+    const enabled = process.env.OCMGR_WORKFLOWS === 'on';
+    const tracked = remote && enabled;
+    if (
+      (query.workflow || query.attention === 'workflow' || query.attention === 'input') &&
+      !tracked
+    )
+      continue;
+    if (query.workflow) checks.push(sql`w.state=${query.workflow}`);
+    if (query.attention) {
+      const delivery = sql`${b.state} in ('failed','rejected','uncertain','held')`;
+      const issue = tracked ? sql`work.id is not null` : sql`false`;
+      checks.push(
+        query.attention === 'delivery'
+          ? delivery
+          : query.attention === 'any'
+            ? sql`(${delivery} or ${issue})`
+            : tracked
+              ? query.attention === 'input'
+                ? sql`work.has_input`
+                : sql`work.has_issue`
+              : sql`false`,
+      );
+    }
     if (query.until) checks.push(sql`${b.at}<${query.until}::timestamptz`);
     const key = (value: string) => (uuidKey ? sql`${value}::uuid` : sql`${value}::text`);
     if (query.id) {
@@ -234,12 +264,22 @@ export function outboxStatement(query: Query, scope: Scope) {
     else if (query.status) checks.push(sql`${b.state}=${query.status}`);
     streams.push(sql`(select d.id::text as id,${source}::text as source,${b.at} as created,
  ${b.channel} as channel,
+ ${tracked ? sql`w.state` : empty} as workflow,
+ ${tracked ? sql`w.latest_run` : sql`null::uuid`} as "runId",
+ ${tracked ? sql`work.id` : sql`null::uuid`} as "issueId",
+ ${tracked ? sql`work.kind` : empty} as "issueKind",
  ${b.dest}::text as "destinationId",${b.event} as original,${b.eventText ?? b.event}::text as "eventId",
  ${b.transport ?? empty} as "transportId",${b.topic} as topic,${b.state} as status,${b.updated} as updated,
  ${b.attempts} as attempts,${b.attemptId ?? empty} as "attemptId",${b.code ?? empty} as code,
  ${b.manual ?? sql`false`} as manual,${b.next ?? none} as retry,
  ${named ? sql`d.member_id` : sql`null::uuid`} as member,${named ? sql`d.organisation_id` : sql`null::uuid`} as org
- from ${sql.identifier(b.table)} d where ${sql.join(checks, sql` and `)}
+ from ${sql.identifier(b.table)} d ${
+   tracked
+     ? sql`
+ left join workflow_dispatches w on w.workspace_id=d.workspace_id and w.tenant=d.tenant and w.destination_id=d.destination_id and w.event_key=d.event_key
+ left join lateral (select i.id,i.kind,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null order by i.kind,i.updated_at desc limit 1) work on true`
+     : sql.empty()
+} where ${sql.join(checks, sql` and `)}
  order by ${b.at} desc,d.id desc limit ${limit})`);
   }
   if (!streams.length) return null;

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
+import { useAttention } from '../api/attention.js';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { retryDelivery, useEventTopics } from '../api/destinations.js';
 import { subscriptionConnector, useEventSubscriptions } from '../api/event-subscriptions.js';
@@ -23,6 +24,7 @@ import {
 } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+import { Attention, Workflow, wording } from './Attention.js';
 import {
   attemptOutcome,
   DestinationAttempts,
@@ -80,6 +82,32 @@ const date = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const stamp = (iso: string) => `${date(iso)} ${time(iso)}`;
 
+function Outcome({ d }: { d: Delivery }) {
+  if (!['failed', 'rejected', 'uncertain', 'held'].includes(d.status)) {
+    if (d.issueKind === 'issue' || d.workflow === 'failed')
+      return (
+        <span className="ob-result" data-result="failed">
+          Workflow failed
+        </span>
+      );
+    if (d.issueKind === 'request')
+      return (
+        <span className="ob-result" data-result="held">
+          Needs input
+        </span>
+      );
+    if (d.workflow)
+      return (
+        <span
+          className="ob-result"
+          data-result={d.workflow === 'completed' ? 'received' : 'waiting'}
+        >
+          {wording(d.workflow)}
+        </span>
+      );
+  }
+  return <Result status={d.status} />;
+}
 function Result({ status }: { status: Delivery['status'] }) {
   return (
     <span className="ob-result" data-result={status}>
@@ -115,6 +143,7 @@ export function Outbox() {
   const phone = usePhone();
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
   const [filters, setFilters] = useState(false);
+  const workflows = useSession().data?.workflows;
   const history = search.view === 'events';
   const skipped = search.view === 'skipped';
   const attempts = search.view === 'attempts' || skipped;
@@ -180,7 +209,9 @@ export function Outbox() {
           )
         }
       />
-      {history ? (
+      {workflows && search.view === 'attention' ? (
+        <Attention />
+      ) : history ? (
         <History />
       ) : attempts ? (
         <div className="overflow-auto p-4 md:p-6" key={JSON.stringify(search)}>
@@ -233,14 +264,18 @@ function Deliveries({
 }) {
   const search = useSearch({ from: '/outbox' });
   const pages = usePages();
+  const navigate = useNavigate();
+  const enabled = useSession().data?.workflows;
+  const work = useAttention().data;
   const [comfortable, setComfortable] = useState(false);
   const [more, setMore] = useState(false);
-  const [selected, setSelected] = useState<string>();
-  const [days, setDays] = useState(search.event ? 14 : 7);
+  const [selected, setSelected] = useState<string | undefined>(search.delivery);
+  const [days, setDays] = useState(search.delivery ? 31 : search.event ? 14 : 7);
   const [now, setNow] = useState(Date.now);
   const since = new Date(now - days * 86400000).toISOString();
   const [query, setQuery] = useState<Query>(() => ({
     ...(search.destination ? { destinationId: search.destination } : {}),
+    ...(search.delivery ? { id: search.delivery } : {}),
     ...(search.event ? { eventId: search.event } : {}),
     ...(search.view === 'attention' ? { status: 'attention' } : {}),
   }));
@@ -410,11 +445,46 @@ function Deliveries({
           <button
             type="button"
             aria-pressed={attention}
-            onClick={() => filter({ status: 'attention' })}
+            onClick={() =>
+              enabled
+                ? void navigate({ to: '/outbox', search: { view: 'attention' } })
+                : filter({ status: 'attention' })
+            }
           >
-            Needs attention
+            Needs attention {work ? work.issues + work.requests : null}
           </button>
         </div>
+        {enabled && (
+          <select
+            aria-label="Workflow"
+            value={query.workflow ?? ''}
+            onChange={(e) =>
+              filter({ workflow: (e.target.value || undefined) as Query['workflow'] })
+            }
+          >
+            <option value="">Workflow</option>
+            {['running', 'waiting', 'failed', 'completed', 'skipped', 'no_update'].map((s) => (
+              <option value={s} key={s}>
+                {wording(s)}
+              </option>
+            ))}
+          </select>
+        )}
+        {enabled && (
+          <select
+            aria-label="Reason for attention"
+            value={query.attention ?? ''}
+            onChange={(e) =>
+              filter({ attention: (e.target.value || undefined) as Query['attention'] })
+            }
+          >
+            <option value="">All results</option>
+            <option value="any">Needs attention</option>
+            <option value="delivery">Delivery issue</option>
+            <option value="workflow">Workflow issue</option>
+            <option value="input">Needs input</option>
+          </select>
+        )}
         <select
           aria-label="Time range"
           value={days}
@@ -444,6 +514,8 @@ function Deliveries({
               query.destinationId ||
               query.eventId ||
               query.topic ||
+              query.attention ||
+              query.workflow ||
               (query.status && !attention)
                 ? ' •'
                 : ''}
@@ -491,7 +563,7 @@ function Deliveries({
             onChange={(e) => filter({ status: (e.target.value as Query['status']) || undefined })}
           >
             <option value="">All results</option>
-            <option value="attention">Needs attention</option>
+            {!enabled && <option value="attention">Needs attention</option>}
             {Object.entries(labels).map(([key, v]) => (
               <option key={key} value={key}>
                 {key === 'failed' ? 'Failed' : v}
@@ -610,13 +682,13 @@ function Deliveries({
                           {app}
                           <span className="text-muted">{time(d.createdAt, false)}</span>
                           {event}
-                          <Result status={d.status} />
+                          <Outcome d={d} />
                           {subject}
                         </>
                       ) : (
                         <>
                           <span className="ob-time">{stamp(d.createdAt)}</span>
-                          <Result status={d.status} />
+                          <Outcome d={d} />
                           {event}
                           {subject}
                           {app}
@@ -742,6 +814,20 @@ function Receipt({
         {target.icon}
         {target.name}
       </h2>
+      {row.issueId && (
+        <Link
+          className="text-accent-text"
+          to="/outbox"
+          search={{ view: 'attention', item: row.issueId }}
+        >
+          {row.issueKind === 'issue' ? 'View workflow issue' : 'Review request'} →
+        </Link>
+      )}
+      {row.runId ? (
+        <Workflow id={row.runId} />
+      ) : row.workflow === 'no_update' ? (
+        <p>No update from the agent yet. The receipt only confirms delivery.</p>
+      ) : null}
       <Result status={row.status} />
       <p>{note}</p>
       <dl>

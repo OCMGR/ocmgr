@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useAttention } from '../api/attention.js';
 import { useLinkSettings } from '../api/links.js';
 import { useNeedsYou } from '../api/queries/digest.js';
 import { useConnections, useStats, useWorkspaceSettings } from '../api/queries.js';
@@ -417,6 +418,7 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
   const { questions, activity } = activityCount(needs);
   const review = stats.isError ? undefined : stats.data?.review.open;
   // Absent rather than disabled while OCMGR_LINKS is off (ADR 0046), as Billing is.
+  const work = useAttention().data;
   const links = useLinkSettings();
   // Review & merge and Network are views of Members, so they sit under it and
   // only while you are somewhere in Members: the top level stays one row per
@@ -496,7 +498,13 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
           label="Reports"
           count={reports.data?.reports.length}
         />
-        <NavItem to="/outbox" icon={<DestinationsIcon />} label="Outbox" />
+        <NavItem
+          to="/outbox"
+          icon={<DestinationsIcon />}
+          label="Outbox"
+          count={work ? work.issues + work.requests || undefined : undefined}
+          countLabel="items needing attention"
+        />
       </nav>
 
       <div className="grow" />

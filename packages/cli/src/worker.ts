@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { attentionJob } from '@ocmgr/engine';
 import { createTelemetrySampler, telemetrySamplerOps } from './telemetry-sampler.js';
 /**
  * The worker, and the queue handle the API process shares with it.
@@ -204,30 +205,32 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
   // they were the first.
   const pacer = new ChannelPacer();
   const billingMode = env.OCMGR_BILLING === 'polar' ? ('polar' as const) : ('off' as const);
+  const resolvePoster: RoutingRuntime['posterFor'] =
+    options.posterFor ??
+    (async (workspaceId, connectionId, signal) => {
+      const row = await options.db.tenant(workspaceId, (tx) =>
+        connectionForRouting(tx, connectionId),
+      );
+      if (row === undefined) {
+        return { skip: `connection ${connectionId} is no longer in this workspace` };
+      }
+      return posterFor(
+        row,
+        credentialEnv,
+        await resolveConnectionCredentials(
+          (fn) => options.db.tenant(workspaceId, fn),
+          row,
+          connectorForConnection,
+          signal === undefined ? {} : { signal },
+        ),
+      );
+    });
+  const attention = attentionJob({ posterFor: resolvePoster, ...(publicUrl ? { publicUrl } : {}) });
   const jobs = routingJobs({
     billingMode,
     pacer,
     ...(publicUrl !== undefined ? { publicUrl } : {}),
-    posterFor:
-      options.posterFor ??
-      (async (workspaceId, connectionId, signal) => {
-        const row = await options.db.tenant(workspaceId, (tx) =>
-          connectionForRouting(tx, connectionId),
-        );
-        if (row === undefined) {
-          return { skip: `connection ${connectionId} is no longer in this workspace` };
-        }
-        return posterFor(
-          row,
-          credentialEnv,
-          await resolveConnectionCredentials(
-            (fn) => options.db.tenant(workspaceId, fn),
-            row,
-            connectorForConnection,
-            signal === undefined ? {} : { signal },
-          ),
-        );
-      }),
+    posterFor: resolvePoster,
     // Which workspaces have a live segment rule (ADR 0036): five columns of
     // `routing_rules` through the sweeper role, never a destination or a name.
     workspacesWithSegmentRules: (limit, after) =>
@@ -562,6 +565,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     events.held,
     events.sweep,
     outbox,
+    attention,
     ledgerRetentionJob,
     events.publicationsBackfill,
     events.mcpPublish,
@@ -643,6 +647,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
        * backlog moves, and the handler's first line returns on an instance with
        * no `OUTPOST_URL` after checking publication-copy progress.
        */
+      { job: attention as unknown as JobDefinition<never>, cron: '* * * * *' },
       { job: outbox as unknown as JobDefinition<never>, cron: '* * * * *' },
       { job: ledgerRetentionJob as unknown as JobDefinition<never>, cron: EVENTS_RETENTION_CRON },
       { job: routines.sweep as unknown as JobDefinition<never>, cron: ROUTINE_SWEEP_CRON },

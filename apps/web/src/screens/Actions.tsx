@@ -1,0 +1,230 @@
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
+import { api, type Json200, unwrap } from '../api/client.js';
+import type { operations } from '../api/schema.js';
+import { useSession } from '../api/session.js';
+import { Overlay } from '../ui/Overlay.js';
+import { Control } from '../ui/primitives.js';
+import { Workflow, wording } from './Attention.js';
+
+type Query = NonNullable<operations['list_community_actions']['parameters']['query']>;
+const at = (v: string) =>
+  new Date(v).toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+export function Actions({ member }: { member?: string }) {
+  const session = useSession().data;
+  const [id, setId] = useState('');
+  const [kind, choose] = useState<Query['kind']>();
+  const [state, set] = useState<Query['state']>();
+  const [evidence, source] = useState<Query['evidence']>();
+  const filter = {
+    ...(member ? { member_id: member } : {}),
+    ...(kind ? { kind } : {}),
+    ...(state ? { state } : {}),
+    ...(evidence ? { evidence } : {}),
+  };
+  const list = useInfiniteQuery({
+    queryKey: ['community-actions', session?.activeWorkspaceId, filter],
+    initialPageParam: '',
+    getNextPageParam: (p: Json200<'list_community_actions'>) => p.nextCursor,
+    enabled: !!session?.workflows,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET('/v1/community-actions', {
+          signal,
+          params: { query: { ...filter, ...(pageParam ? { cursor: pageParam } : {}) } },
+        }),
+      ),
+  });
+  if (!session?.workflows) return null;
+  const rows = list.data?.pages.flatMap((p) => p.actions) ?? [];
+  return (
+    <div className="work-panel">
+      <div className="flex items-center gap-2 flex-wrap">
+        <strong>Actions</strong>
+        <select
+          aria-label="Action type"
+          value={kind ?? ''}
+          onChange={(e) => choose((e.target.value || undefined) as Query['kind'])}
+        >
+          <option value="">All types</option>
+          {['invitation', 'thanks', 'welcome', 'shortlist', 'resource', 'contact', 'decision'].map(
+            (s) => (
+              <option key={s} value={s}>
+                {wording(s)}
+              </option>
+            ),
+          )}
+        </select>
+        <select
+          aria-label="Action outcome"
+          value={state ?? ''}
+          onChange={(e) => set((e.target.value || undefined) as Query['state'])}
+        >
+          <option value="">All outcomes</option>
+          {['succeeded', 'failed', 'unknown', 'proposed', 'attempted', 'approved', 'declined'].map(
+            (s) => (
+              <option key={s} value={s}>
+                {wording(s)}
+              </option>
+            ),
+          )}
+        </select>
+        <select
+          aria-label="Evidence"
+          value={evidence ?? ''}
+          onChange={(e) => source((e.target.value || undefined) as Query['evidence'])}
+        >
+          <option value="">All evidence</option>
+          <option value="confirmed">Confirmed</option>
+          <option value="reported">Reported</option>
+        </select>
+      </div>
+      <p className="text-muted">
+        Actions taken on behalf of the community are separate from member contributions.
+      </p>
+      {list.isError ? (
+        <Control onClick={() => void list.refetch()}>Couldn’t load actions. Retry</Control>
+      ) : list.isPending ? (
+        <p>Loading actions…</p>
+      ) : !rows.length ? (
+        <p>No recorded actions in this view.</p>
+      ) : (
+        rows.map((r) => (
+          <button
+            type="button"
+            className="flex items-center flex-wrap gap-3 border-b border-rule py-2 text-left"
+            key={r.id}
+            onClick={() => setId(r.id)}
+          >
+            <strong>{wording(r.kind)}</strong>
+            <span>{wording(r.state)}</span>
+            <span className="work-state">{wording(r.evidence)}</span>
+            {!member && <span className="text-muted">Member {r.member_id.slice(0, 8)}</span>}
+            <span className="ml-auto text-muted">{at(r.occurred_at)} ›</span>
+          </button>
+        ))
+      )}
+      {list.hasNextPage && (
+        <Control onClick={() => void list.fetchNextPage()}>More actions</Control>
+      )}
+      <ActionDrawer id={id} setId={setId} />
+    </div>
+  );
+}
+
+function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => void }) {
+  const session = useSession().data;
+  const detail = useQuery({
+    queryKey: ['community-action', session?.activeWorkspaceId, id],
+    enabled: !!id,
+    queryFn: async () =>
+      unwrap(await api.GET('/v1/community-actions/{id}', { params: { path: { id } } })),
+  });
+  return (
+    <>
+      {' '}
+      {id && (
+        <Overlay title="Action details" mobile="fullscreen" side onClose={() => setId('')}>
+          {detail.data ? (
+            <div className="work-panel">
+              <h2>
+                {wording(detail.data.kind)} · {wording(detail.data.state)}
+              </h2>
+              <Link to="/members/$id" params={{ id: detail.data.member_id }}>
+                View member →
+              </Link>
+              <p>Recorded by {detail.data.actor}</p>
+              <h3>Evidence</h3>
+              {detail.data.history.map((e) => (
+                <p key={e.source + e.at}>
+                  {wording(e.source)} · {wording(e.state)} · {at(e.at)}
+                </p>
+              ))}
+              {detail.data.evidence === 'reported' && (
+                <p>The reporter supplied this outcome. Datum hasn’t independently verified it.</p>
+              )}
+              {detail.data.run_id && <Workflow id={detail.data.run_id} />}
+            </div>
+          ) : (
+            <p>{detail.isError ? 'Action unavailable' : 'Loading…'}</p>
+          )}
+        </Overlay>
+      )}
+    </>
+  );
+}
+export function MemberHistory({ member }: { member: string }) {
+  const session = useSession().data;
+  const [id, setId] = useState('');
+  const history = useInfiniteQuery({
+    queryKey: ['community-actions', session?.activeWorkspaceId, 'timeline', member],
+    initialPageParam: '',
+    getNextPageParam: (p: Json200<'list_member_timeline'>) => p.nextCursor,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api.GET('/v1/members/{id}/timeline', {
+          signal,
+          params: {
+            path: { id: member },
+            query: { limit: 25, ...(pageParam ? { cursor: pageParam } : {}) },
+          },
+        }),
+      ),
+  });
+  const rows = history.data?.pages.flatMap((p) => p.items) ?? [];
+  return (
+    <div className="work-panel">
+      {history.isPending ? (
+        <p>Loading history…</p>
+      ) : history.isError ? (
+        <Control onClick={() => void history.refetch()}>Couldn’t load history. Retry</Control>
+      ) : !rows.length ? (
+        <p>No visible contributions or actions.</p>
+      ) : null}
+      {rows.map((r) =>
+        r.type === 'action' ? (
+          <button
+            key={`a${r.id}`}
+            type="button"
+            className="flex items-center flex-wrap gap-3 border-b border-rule py-2 text-left"
+            onClick={() => setId(r.id)}
+          >
+            <span className="work-state">Action</span>
+            <strong>{wording(r.kind)}</strong>
+            <span>
+              {wording(r.state)} · {wording(r.evidence)}
+            </span>
+            <time className="ml-auto text-muted" dateTime={r.at}>
+              {at(r.at)} ›
+            </time>
+          </button>
+        ) : (
+          <div
+            className="flex items-center flex-wrap gap-3 border-b border-rule py-2"
+            key={`c${r.id}`}
+          >
+            <span className="text-muted">{wording(r.source)}</span>
+            <span>{wording(r.kind)}</span>
+            <strong className="truncate">{r.title}</strong>
+            <time className="ml-auto text-muted" dateTime={r.at}>
+              {at(r.at)}
+            </time>
+          </div>
+        ),
+      )}
+      {history.hasNextPage && (
+        <Control disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
+          Earlier history
+        </Control>
+      )}
+      <ActionDrawer id={id} setId={setId} />
+    </div>
+  );
+}

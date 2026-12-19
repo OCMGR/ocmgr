@@ -6,6 +6,46 @@ const FILE: AgentRefusal = { kind: 'file' };
 /** A new or retargeted outbound endpoint; sending to existing ones stays allowed. */
 const EGRESS: AgentRefusal = { kind: 'egress' };
 export const TOOL_PRIVACY = {
+  list_gateway_actions: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  propose_gateway_policy: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  get_gateway_request: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  decide_gateway_request: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  configure_workflow_reporting: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  start_workflow_run: { freeText: ['name', 'plan[].label'] },
+  report_workflow_progress: { freeText: ['name', 'plan[].label'] },
+  get_workflow_run: { freeText: ['name', 'plan[].label'] },
+  list_member_timeline: { members: [{ path: '', id: 'member_id' }], freeText: ['items[].title'] },
+  list_community_actions: { members: [{ path: 'actions[]', id: 'member_id' }] },
+  get_community_action: { members: [{ path: '', id: 'member_id' }] },
+  report_community_action: { members: [{ path: '', id: 'member_id' }] },
+  list_attention_items: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  get_attention_summary: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  get_attention_item: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  triage_issue: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  get_attention_preferences: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
+  set_attention_preferences: {
+    none: 'Operational metadata and permissions. No member values or private comments on agent channels.',
+  },
   create_workspace: {
     none: 'Workspace configuration and billing linkage, not community member data.',
   },

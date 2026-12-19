@@ -104,6 +104,8 @@ export const outboxBinding = bindTool(TOOL_DEFINITIONS.list_outbox_deliveries, {
   path: '/events/outbox',
   input: (c) =>
     only({
+      workflow: str(c, 'workflow'),
+      attention: str(c, 'attention'),
       id: str(c, 'id'),
       destinationId: str(c, 'destinationId'),
       channel: str(c, 'channel'),

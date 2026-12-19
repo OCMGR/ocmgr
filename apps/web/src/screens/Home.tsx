@@ -32,6 +32,7 @@ import { Control, CopyIcon, cx } from '../ui/primitives.js';
 import { grouped, Page, PageHeader } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
+import { HomeAttention } from './Attention.js';
 import { PinnedReports } from './Reports.js';
 
 const linkStyle = 'text-base text-accent-text hover:underline';
@@ -258,6 +259,9 @@ export function Home() {
                     )}
                   </>
                 )}
+              </div>
+              <div className="mt-3">
+                <HomeAttention />
               </div>
             </section>
             {!empty && <Kpis data={data} allReports={!pinned} />}

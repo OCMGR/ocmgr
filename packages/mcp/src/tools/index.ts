@@ -7,6 +7,26 @@ import {
 } from './access.js';
 import { act } from './act.js';
 import { tag_activity, untag_activity } from './activity-tags.js';
+import {
+  configure_workflow_reporting,
+  decide_gateway_request,
+  get_attention_item,
+  get_attention_preferences,
+  get_attention_summary,
+  get_community_action,
+  get_gateway_request,
+  get_workflow_run,
+  list_attention_items,
+  list_community_actions,
+  list_gateway_actions,
+  list_member_timeline,
+  propose_gateway_policy,
+  report_community_action,
+  report_workflow_progress,
+  set_attention_preferences,
+  start_workflow_run,
+  triage_issue,
+} from './agent-operations.js';
 import { export_event_attendance, list_event_attendance } from './attendance.js';
 import {
   explain_attribution,
@@ -301,6 +321,24 @@ import {
 
 /** Concrete definitions for typed adapters; erase only when enumerating the registry. */
 export const TOOL_DEFINITIONS = {
+  list_gateway_actions,
+  propose_gateway_policy,
+  get_gateway_request,
+  decide_gateway_request,
+  configure_workflow_reporting,
+  start_workflow_run,
+  report_workflow_progress,
+  get_workflow_run,
+  list_member_timeline,
+  list_community_actions,
+  get_community_action,
+  report_community_action,
+  list_attention_items,
+  get_attention_summary,
+  get_attention_item,
+  triage_issue,
+  get_attention_preferences,
+  set_attention_preferences,
   create_gateway_server,
   update_gateway_server,
   delete_gateway_server,
@@ -558,6 +596,24 @@ export const TOOL_DEFINITIONS = {
 
 // Listing order is a public contract: parity and OpenAPI walk this array.
 export const TOOLS: AnyToolDefinition[] = [
+  list_gateway_actions,
+  propose_gateway_policy,
+  get_gateway_request,
+  decide_gateway_request,
+  configure_workflow_reporting,
+  start_workflow_run,
+  report_workflow_progress,
+  get_workflow_run,
+  list_member_timeline,
+  list_community_actions,
+  get_community_action,
+  report_community_action,
+  list_attention_items,
+  get_attention_summary,
+  get_attention_item,
+  triage_issue,
+  get_attention_preferences,
+  set_attention_preferences,
   create_gateway_server,
   update_gateway_server,
   delete_gateway_server,

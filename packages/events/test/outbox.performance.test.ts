@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
@@ -167,6 +167,55 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
     expect((await read({})).deliveries).toEqual([]);
     expect((await read({ until: old(9) })).deliveries).toMatchObject([{ eventId: 'old' }]);
   });
+  it.skipIf(!perf)(
+    'filters sparse failed runs without reading half a million transitions',
+    async () => {
+      const workspace = await seedWorkspace(t.system);
+      const scope = { workspace, agents: [], names: false };
+      vi.stubEnv('OCMGR_WORKFLOWS', 'on');
+      try {
+        await t.superuser.query(
+          `insert into outbox_deliveries(workspace_id,tenant,destination_id,event_key,transport_id,first_at,last_at,state)
+      select $1::uuid,$1::uuid::text,'dest_'||(n%10),n::text,n::text,now()-n*interval '1 second',now(),'received' from generate_series(1,100000)n`,
+          [workspace],
+        );
+        await t.superuser.query(
+          `insert into workflow_dispatches(workspace_id,tenant,destination_id,event_key,transport_id,definition_id,latest_run,state)
+      select workspace_id,tenant,destination_id,event_key,transport_id,gen_random_uuid(),gen_random_uuid(),case when event_key::int%1000=0 then 'failed' else 'completed' end from outbox_deliveries where workspace_id=$1`,
+          [workspace],
+        );
+        await t.superuser.query(
+          `insert into workflow_steps(workspace_id,run_id,source,update_id,sequence,digest)
+    select workspace_id,latest_run,'reported',n::text,n,'fixture' from workflow_dispatches cross join generate_series(1,5)n where workspace_id=$1`,
+          [workspace],
+        );
+        await t.superuser.query('analyze workflow_dispatches; analyze outbox_deliveries');
+        const first = await t.db.tenant(workspace, (tx) =>
+          listOutbox(tx, { workflow: 'failed', limit: 50 }, scope),
+        );
+        expect(first.deliveries).toHaveLength(50);
+        for (const filters of [{}, { cursor: first.nextCursor }, { destinationId: 'dest_0' }]) {
+          const query = outboxStatement({ ...filters, workflow: 'failed', limit: 50 }, scope);
+          if (!query) throw Error('Missing workflow query');
+          const result = await t.db.tenant(workspace, (tx) =>
+            tx.execute<{ 'QUERY PLAN': { Plan: Record<string, number> }[] }>(
+              sql`explain(analyze,buffers,format json) ${query}`,
+            ),
+          );
+          const plan = result.rows[0]?.['QUERY PLAN'][0]?.Plan;
+          expect(JSON.stringify(plan)).not.toContain('workflow_steps');
+          expect(JSON.stringify(plan)).toContain('workflow_states');
+          expect(plan?.['Actual Total Time']).toBeLessThan(300);
+          expect(
+            (plan?.['Shared Hit Blocks'] ?? 0) + (plan?.['Shared Read Blocks'] ?? 0),
+          ).toBeLessThan(3000);
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+    120000,
+  );
   it('uses bounded index walks for a deep cursor, destination, topic and sparse failures', async () => {
     const workspace = await seedWorkspace(t.system);
     const scope = { workspace, agents: [], names: true };

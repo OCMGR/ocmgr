@@ -25,6 +25,7 @@ import { Overlay } from '../../ui/Overlay.js';
 import { ChevronDown, Control, cx, SWITCH_KNOB, SWITCH_TRACK } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { useToast } from '../../ui/Toast.js';
+import { ProtectedActions } from '../ProtectedActions.js';
 import { gatewayStatus, gatewayType, needsSignIn, useStartSignIn } from './gateway-helpers.js';
 import { message } from './shared.js';
 
@@ -133,7 +134,8 @@ function Existing({
           </button>
         ))}
       </fieldset>
-      {tab === 'access' && (
+      {tab === 'access' && <ProtectedActions gateway={gateway} />}
+      {tab === 'access' && gateway.policy.version !== 2 && (
         <DataAccess
           gateway={gateway}
           sources={sources}

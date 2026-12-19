@@ -20,6 +20,7 @@ import {
   updateGatewayServer,
 } from '@ocmgr/engine';
 import { z } from 'zod';
+import { ToolAccessError } from '../context.js';
 import { TOOL_PRIVACY } from '../tool-privacy.js';
 import {
   bindBrowserConnectStep,
@@ -43,6 +44,13 @@ export const create_gateway_server = defineTool({
   cli: 'ocmgr gateway create',
   route: 'POST /v1/gateway-servers',
   handler: (ctx, input) => {
+    if (
+      process.env.OCMGR_WORKFLOWS === 'on' &&
+      (ctx.agentChannel ||
+        ctx.surface === 'mcp' ||
+        (ctx.surface === 'rest' && ctx.actor.type === 'user'))
+    )
+      throw new ToolAccessError('FORBIDDEN', 'Propose an access request for owner review instead.');
     requireConnectionAdmin(ctx);
     return ctx.run((tx) => createGatewayServer(tx, input, ctx.actor, ctx.publicUrl));
   },
@@ -62,6 +70,13 @@ export const update_gateway_server = defineTool({
   cli: 'ocmgr gateway update',
   route: 'PATCH /v1/gateway-servers/{id}',
   handler: (ctx, input) => {
+    if (
+      process.env.OCMGR_WORKFLOWS === 'on' &&
+      (ctx.agentChannel ||
+        ctx.surface === 'mcp' ||
+        (ctx.surface === 'rest' && ctx.actor.type === 'user'))
+    )
+      throw new ToolAccessError('FORBIDDEN', 'Propose an access request for owner review instead.');
     requireConnectionAdmin(ctx);
     return ctx.run((tx) => updateGatewayServer(tx, input, ctx.actor, ctx.publicUrl));
   },
@@ -157,6 +172,13 @@ export const set_gateway_policy = defineTool({
   cli: 'ocmgr gateway policy',
   route: 'PUT /v1/gateway-servers/{id}/policy',
   handler: (ctx, input) => {
+    if (
+      process.env.OCMGR_WORKFLOWS === 'on' &&
+      (ctx.agentChannel ||
+        ctx.surface === 'mcp' ||
+        (ctx.surface === 'rest' && ctx.actor.type === 'user'))
+    )
+      throw new ToolAccessError('FORBIDDEN', 'Propose an access request for owner review instead.');
     requireConnectionAdmin(ctx);
     return ctx.run((tx) => setGatewayPolicy(tx, input.id, input.policy, ctx.actor, ctx.publicUrl));
   },

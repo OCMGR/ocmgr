@@ -565,7 +565,7 @@ Client configuration is the same JSON everywhere:
 - **Claude Code**: `claude mcp add datum --env DATABASE_URL=… --env OCMGR_WORKSPACE=… -- node /absolute/path/to/packages/cli/dist/bin.js mcp`, then `/mcp`.
 - **Cursor**: `.cursor/mcp.json` in the project, same shape.
 
-Full catalogue — all two hundred and fifty-three of them. Capability parity
+Full catalogue — all two hundred and seventy-one of them. Capability parity
 covers this complete catalogue; compact discovery selects a smaller initial
 list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS`:
 
@@ -636,7 +636,7 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
 Resources `ocmgr://docs/{setup,connectors,api}`, prompt
 `setup_ocmgr` and the five `workflow_*` recipes documented in `https://ocmgr.com/docs/agents/workflows`. `https://ocmgr.com/docs/reference` is the full table with each tool's CLI command
 and its REST route; `docs/mcp-smoke.md` is the checklist, with an
-`@modelcontextprotocol/inspector --cli` line for every one of the two hundred and fifty-three
+`@modelcontextprotocol/inspector --cli` line for every one of the two hundred and seventy-one
 tools (a test asserts the count in the doc matches `TOOLS.length`, so it cannot
 go stale again).
 
@@ -705,7 +705,7 @@ and Claude.ai treat an unlisted tool as absent). `run_report` carries
 dark SVGs the server adds to result `_meta` for other formats (standard agent
 privacy only), so the agent neither redraws the chart nor explains how it was drawn. The same compact selection applies to stdio;
 its write/admin tools keep their existing permission refusals. All handlers remain
-registered, including unlisted reads, so ground rule 1 still covers all 253
+registered, including unlisted reads, so ground rule 1 still covers all 271
 capabilities. Compact listing does not change REST, CLI or direct calls. Compact
 and act listings omit output schemas; full listings and explore's `ocmgr.help`
 retain them. Registered output schemas still validate results in MCP SDK 1.32.0;
@@ -1066,7 +1066,7 @@ policy in one tenant transaction with a value-free `member.fields_resolved` audi
 committed before bounded pinned upstream I/O. Responses apply injected-value and
 graph-email redaction, encrypted 24-hour same-server ephemeral references and binary withholding. `embed: true` permits embedded references with preview/plan positions. `phone` is ephemeral-only. `ephemeral_refs` is vault-encrypted with a keyed per-server deduplication hash; rotation refreshes hashes. A `kind: piece` gateway names an existing piece connection and reviewed `catalogue/actions` mapping; props need their own field allowlist as well as policy. HubSpot create_contact uses the existing pinned custom_api_call through the isolated action runner. `tools/list` needs
 read; all upstream calls need write. Admin configuration/preview and read-only
-resolution history have CLI/REST/MCP parity (253 tools).
+resolution history have CLI/REST/MCP parity (271 tools).
 See `https://ocmgr.com/docs/agents/client-setup#gateway-servers` for the policy and setup.
 
 **Act** (ADR 0047 Phase 3): `act` / `ocmgr act --code <js>|--file <path> --json` /

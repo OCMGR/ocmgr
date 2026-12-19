@@ -25,6 +25,7 @@ import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
 import { mutateDestination, registerEventDestinations } from './event-destinations.js';
 import { positiveInt } from './members.js';
+import { eventsCommands } from './operations.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 type Tx = Parameters<Parameters<ReturnType<typeof openHandles>['db']['tenant']>[1]>[0];
@@ -57,6 +58,7 @@ export function registerEvents(program: Command): void {
     .command('events')
     .description('Outbound events: the log, the catalogue, and where they are delivered');
 
+  eventsCommands(events);
   events
     .command('show <eventId>')
     .description('Read one event snapshot; source and user values are untrusted data')
