@@ -32,6 +32,7 @@ import { Control, CopyIcon, cx } from '../ui/primitives.js';
 import { grouped, Page, PageHeader } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
+import { HomeAttention } from './Attention.js';
 import { PinnedReports } from './Reports.js';
 
 const linkStyle = 'text-base text-accent-text hover:underline';
@@ -174,7 +175,7 @@ export function Home() {
               ))}
             </fieldset>
             <span className="hidden md:contents">
-              <Tooltip content="Copies this period’s numbers and the Needs you list as plain text, ready to paste into an update.">
+              <Tooltip content="Copies this period’s numbers and community checks as plain text, ready to paste into an update.">
                 <Control disabled={copying || query.isPending} onClick={() => void copySummary()}>
                   {copying ? 'Copying…' : 'Copy summary'}
                 </Control>
@@ -184,6 +185,7 @@ export function Home() {
         }
       />
       <Page className="home-page gap-6 pt-3 md:pt-7">
+        <HomeAttention />
         {query.error ? (
           <DigestError error={query.error} retry={() => void query.refetch()} />
         ) : (
@@ -191,9 +193,9 @@ export function Home() {
             className={cx('flex flex-col gap-6', query.isPlaceholderData && 'opacity-55')}
             aria-busy={query.isPending || query.isPlaceholderData}
           >
-            <section aria-label="Needs you">
+            <section aria-label="Community checks">
               <h2 className="mb-3 flex items-baseline gap-2 text-section-m font-semibold md:text-section">
-                Needs you
+                Community checks
                 {data?.needs_you && (
                   <span className="text-base font-normal text-muted md:hidden">
                     · {data.needs_you.open} {data.needs_you.open === 1 ? 'thing' : 'things'}

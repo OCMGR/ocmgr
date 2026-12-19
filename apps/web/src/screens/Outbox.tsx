@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearch } from '@tanstack/react-router';
+import { Link, Navigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
+
 import { api, type Json200, unwrap } from '../api/client.js';
 import { retryDelivery, useEventTopics } from '../api/destinations.js';
 import { subscriptionConnector, useEventSubscriptions } from '../api/event-subscriptions.js';
@@ -23,13 +24,13 @@ import {
 } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+
+import { wording } from './Attention.js';
 import {
   attemptOutcome,
-  DestinationAttempts,
   destinationEnabled,
   EVENT_STATUS,
   eventSummary,
-  FailedAttempts,
   SkippedDeliveries,
   sinkAcceptsRetry,
 } from './OutboxHistory.js';
@@ -47,7 +48,7 @@ const labels: Record<Delivery['status'], string> = {
   skipped: 'Skipped',
   failed: 'Needs attention',
   rejected: 'Rejected',
-  uncertain: 'Unconfirmed',
+  uncertain: 'Check outcome',
 };
 const topics: Record<string, string> = {
   'member.created': 'New member',
@@ -80,6 +81,61 @@ const date = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const stamp = (iso: string) => `${date(iso)} ${time(iso)}`;
 
+function Outcome({ d }: { d: Delivery }) {
+  if (d.result && d.workflow) {
+    const display =
+      d.result === 'check_outcome'
+        ? 'Check outcome'
+        : d.result === 'blocked'
+          ? 'Blocked'
+          : d.result === 'workflow_failed'
+            ? 'Workflow failed'
+            : d.result === 'needs_input'
+              ? 'Needs input'
+              : d.result === d.status
+                ? labels[d.status]
+                : wording(d.result);
+    const color = ['check_outcome', 'blocked', 'workflow_failed'].includes(d.result)
+      ? 'failed'
+      : d.result === 'needs_input'
+        ? 'held'
+        : d.result === d.status
+          ? d.status
+          : d.result === 'completed'
+            ? 'received'
+            : 'waiting';
+    return (
+      <span className="ob-result" data-result={color}>
+        {display}
+        <span className="sr-only"> · Receipt {labels[d.status]}</span>
+      </span>
+    );
+  }
+  if (!['failed', 'rejected', 'uncertain', 'held'].includes(d.status)) {
+    if (d.issueKind === 'issue' || d.workflow === 'failed')
+      return (
+        <span className="ob-result" data-result="failed">
+          Workflow failed
+        </span>
+      );
+    if (d.issueKind === 'request')
+      return (
+        <span className="ob-result" data-result="held">
+          Needs input
+        </span>
+      );
+    if (d.workflow)
+      return (
+        <span
+          className="ob-result"
+          data-result={d.workflow === 'completed' ? 'received' : 'waiting'}
+        >
+          {wording(d.workflow)}
+        </span>
+      );
+  }
+  return <Result status={d.status} />;
+}
 function Result({ status }: { status: Delivery['status'] }) {
   return (
     <span className="ob-result" data-result={status}>
@@ -115,11 +171,42 @@ export function Outbox() {
   const phone = usePhone();
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
   const [filters, setFilters] = useState(false);
+  const outcomes = search.view === 'outcomes';
+  const outcome = useQuery({
+    queryKey: ['community-action', useSession().data?.activeWorkspaceId, search.item],
+    enabled: outcomes && !!search.item,
+    retry: false,
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/v1/community-actions/{id}', {
+          params: { path: { id: search.item ?? '' } },
+        }),
+      ),
+  });
+  if (outcomes) {
+    if (search.item && outcome.isPending)
+      return <p className="p-6">Finding the original record…</p>;
+    if (outcome.data?.record_type === 'provider_execution')
+      return <Navigate replace to="/automations" search={{ item: outcome.data.id }} />;
+    if (outcome.data?.record_type === 'member_event')
+      return (
+        <Navigate replace to="/activity" search={{ view: 'milestones', item: outcome.data.id }} />
+      );
+    return (
+      <div className="work-panel p-6">
+        <h2>{search.item ? 'Record unavailable' : 'Community outcomes'}</h2>
+        <Link to="/automations">Automation runs →</Link>
+        <Link to="/activity" search={{ view: 'milestones' }}>
+          Milestones and events →
+        </Link>
+      </div>
+    );
+  }
   const history = search.view === 'events';
   const skipped = search.view === 'skipped';
-  const attempts = search.view === 'attempts' || skipped;
+
   const back =
-    attempts && search.destination ? (
+    skipped && search.destination ? (
       <Link to="/outbox" search={{ destination: search.destination }}>
         ← Deliveries
       </Link>
@@ -128,11 +215,11 @@ export function Outbox() {
     );
   const actions = (
     <>
-      {history || attempts ? (
+      {history || skipped ? (
         back
       ) : (
         <Link to="/outbox" search={{ view: 'events' }}>
-          Event history
+          Trigger history
         </Link>
       )}
       <Link
@@ -149,23 +236,15 @@ export function Outbox() {
       <PageHeader
         inlinePhoneActions
         phoneSummary={null}
-        title={
-          history
-            ? 'Event history'
-            : skipped
-              ? 'Skipped deliveries'
-              : attempts
-                ? 'Delivery attempts'
-                : 'Outbox'
-        }
+        title={history ? 'Trigger history' : skipped ? 'Skipped deliveries' : 'Outbox'}
         summary={
           history
-            ? 'Events recorded by Datum, including events with no destination'
+            ? 'Changes recorded by Datum and the deliveries we can see'
             : 'What Datum sends to your connected apps'
         }
         actions={<div className="flex items-center gap-4 text-cell">{actions}</div>}
         phoneActions={
-          history || attempts ? (
+          history || skipped ? (
             back
           ) : (
             <button
@@ -182,17 +261,9 @@ export function Outbox() {
       />
       {history ? (
         <History />
-      ) : attempts ? (
-        <div className="overflow-auto p-4 md:p-6" key={JSON.stringify(search)}>
-          {search.destination ? (
-            skipped ? (
-              <SkippedDeliveries sinkId={search.destination} />
-            ) : (
-              <DestinationAttempts id={search.destination} isOwner={owner} />
-            )
-          ) : (
-            <WorkspaceAttempts owner={owner} />
-          )}
+      ) : skipped && search.destination ? (
+        <div className="overflow-auto p-4 md:p-6">
+          <SkippedDeliveries sinkId={search.destination} />
         </div>
       ) : (
         <Deliveries
@@ -204,20 +275,6 @@ export function Outbox() {
         />
       )}
     </>
-  );
-}
-function WorkspaceAttempts({ owner }: { owner: boolean }) {
-  const [since] = useState(() => new Date(Date.now() - 7 * 86400000).toISOString());
-  const destinations = useDestinations();
-  const sinks = useSinks(true);
-  return (
-    <FailedAttempts
-      since={since}
-      isOwner={owner}
-      destinations={destinations.data?.destinations ?? []}
-      sinks={sinks.data?.sinks ?? []}
-      configured={!!destinations.data?.configured}
-    />
   );
 }
 function Deliveries({
@@ -233,16 +290,19 @@ function Deliveries({
 }) {
   const search = useSearch({ from: '/outbox' });
   const pages = usePages();
+
+  const enabled = useSession().data?.workflows;
+
   const [comfortable, setComfortable] = useState(false);
   const [more, setMore] = useState(false);
-  const [selected, setSelected] = useState<string>();
-  const [days, setDays] = useState(search.event ? 14 : 7);
+  const [selected, setSelected] = useState<string | undefined>(search.delivery);
+  const [days, setDays] = useState(search.delivery ? 31 : search.event ? 14 : 7);
   const [now, setNow] = useState(Date.now);
   const since = new Date(now - days * 86400000).toISOString();
   const [query, setQuery] = useState<Query>(() => ({
     ...(search.destination ? { destinationId: search.destination } : {}),
+    ...(search.delivery ? { id: search.delivery } : {}),
     ...(search.event ? { eventId: search.event } : {}),
-    ...(search.view === 'attention' ? { status: 'attention' } : {}),
   }));
   const [find, setFind] = useState(search.event ?? '');
   function filter(change: { [K in keyof Query]?: Query[K] | undefined }) {
@@ -307,7 +367,7 @@ function Deliveries({
   });
   const rows = list.data?.deliveries ?? [];
   const active = rows.find((d) => d.id === selected);
-  const attention = query.status === 'attention';
+  const attention = query.attention === 'delivery';
   const through = list.data?.remoteThrough;
   const lagging =
     (destinations.data?.configured ||
@@ -322,6 +382,7 @@ function Deliveries({
     ...(query.topic ? [query.topic] : []),
   ]);
   const sink = sinks.data?.sinks.find((s) => s.id === query.destinationId);
+
   const destination = destinations.data?.destinations.find((d) => d.id === query.destinationId);
   const detail = active && (
     <Receipt
@@ -330,7 +391,8 @@ function Deliveries({
       target={target(active)}
       canRetry={
         owner &&
-        active.status === 'failed' &&
+        (active.status === 'failed' ||
+          (active.channel === 'routine' && active.status === 'uncertain')) &&
         (active.channel === 'sink'
           ? sinkAcceptsRetry(
               sinks.data?.sinks.find((s) => s.id === active.destinationId),
@@ -403,18 +465,51 @@ function Deliveries({
           <button
             type="button"
             aria-pressed={!attention}
-            onClick={() => filter({ status: undefined })}
+            onClick={() => filter({ status: undefined, attention: undefined, workflow: undefined })}
           >
             All deliveries
           </button>
           <button
             type="button"
             aria-pressed={attention}
-            onClick={() => filter({ status: 'attention' })}
+            onClick={() =>
+              filter({ attention: 'delivery', status: undefined, workflow: undefined })
+            }
           >
-            Needs attention
+            Delivery problems
           </button>
         </div>
+        {enabled && (
+          <select
+            aria-label="Workflow"
+            value={query.workflow ?? ''}
+            onChange={(e) =>
+              filter({ workflow: (e.target.value || undefined) as Query['workflow'] })
+            }
+          >
+            <option value="">Workflow</option>
+            {['running', 'waiting', 'failed', 'completed', 'skipped', 'no_update'].map((s) => (
+              <option value={s} key={s}>
+                {wording(s)}
+              </option>
+            ))}
+          </select>
+        )}
+        {enabled && (
+          <select
+            aria-label="Reason for attention"
+            value={query.attention ?? ''}
+            onChange={(e) =>
+              filter({ attention: (e.target.value || undefined) as Query['attention'] })
+            }
+          >
+            <option value="">All results</option>
+            <option value="any">Needs attention</option>
+            <option value="delivery">Delivery issue</option>
+            <option value="workflow">Workflow issue</option>
+            <option value="input">Needs input</option>
+          </select>
+        )}
         <select
           aria-label="Time range"
           value={days}
@@ -444,6 +539,8 @@ function Deliveries({
               query.destinationId ||
               query.eventId ||
               query.topic ||
+              query.attention ||
+              query.workflow ||
               (query.status && !attention)
                 ? ' •'
                 : ''}
@@ -491,7 +588,7 @@ function Deliveries({
             onChange={(e) => filter({ status: (e.target.value as Query['status']) || undefined })}
           >
             <option value="">All results</option>
-            <option value="attention">Needs attention</option>
+            {!enabled && <option value="attention">Needs attention</option>}
             {Object.entries(labels).map(([key, v]) => (
               <option key={key} value={key}>
                 {key === 'failed' ? 'Failed' : v}
@@ -510,11 +607,6 @@ function Deliveries({
           >
             Clear filters
           </button>
-          {!query.destinationId && (
-            <Link to="/outbox" search={{ view: 'attempts' }}>
-              Attempt log
-            </Link>
-          )}
           {phone && actions}
         </div>
       )}
@@ -537,13 +629,13 @@ function Deliveries({
               <CrossIcon />
             </button>
           </div>
-          {(sink || destination) && (
+          {sink && (
             <Link
               className="shrink-0 text-accent-text hover:underline"
               to="/outbox"
-              search={{ destination: query.destinationId, view: sink ? 'skipped' : 'attempts' }}
+              search={{ destination: query.destinationId, view: 'skipped' }}
             >
-              {sink ? 'Skipped deliveries →' : 'Attempt log →'}
+              Skipped deliveries →
             </Link>
           )}
         </div>
@@ -557,7 +649,10 @@ function Deliveries({
         </p>
       )}
       <div className={cx('ob-main', active && 'ob-split')}>
-        <section className={cx('ob-list', comfortable && 'ob-roomy')} aria-label="Deliveries">
+        <section
+          className={cx('ob-list', enabled && 'ob-tracked', comfortable && 'ob-roomy')}
+          aria-label="Deliveries"
+        >
           <div className="ob-scroll" key={JSON.stringify(params)}>
             {!phone && (
               <div className="ob-grid ob-head">
@@ -566,7 +661,7 @@ function Deliveries({
                 <span>Event</span>
                 <span>Subject</span>
                 <span>Destination</span>
-                <span className="ob-count">Attempts</span>
+                <span className="ob-count">{enabled ? 'Workflow' : 'Attempts'}</span>
               </div>
             )}
             {list.isError ? (
@@ -610,17 +705,23 @@ function Deliveries({
                           {app}
                           <span className="text-muted">{time(d.createdAt, false)}</span>
                           {event}
-                          <Result status={d.status} />
+                          <Outcome d={d} />
                           {subject}
                         </>
                       ) : (
                         <>
                           <span className="ob-time">{stamp(d.createdAt)}</span>
-                          <Result status={d.status} />
+                          <Outcome d={d} />
                           {event}
                           {subject}
                           {app}
-                          <span className="ob-count">{d.attempts ?? '—'}</span>
+                          <span className="ob-count">
+                            {enabled
+                              ? d.workflow
+                                ? wording(d.workflow)
+                                : '—'
+                              : (d.attempts ?? '—')}
+                          </span>
                           <span aria-hidden="true">›</span>
                         </>
                       )}
@@ -696,9 +797,11 @@ function Receipt({
   });
   const received = row.status === 'received';
   const note = received
-    ? row.channel === 'agent'
-      ? `${target.name} confirmed receipt. It may group several events into a single task. Datum can’t see whether a task ran or the chat updated.`
-      : 'The destination confirmed receipt. Processing can continue there.'
+    ? row.runId
+      ? 'The destination received this event. Open the linked automation for the reported result.'
+      : row.channel === 'agent'
+        ? `${target.name} confirmed receipt. It may group several events into a single task. Datum can’t see whether a task ran or the chat updated.`
+        : 'The destination confirmed receipt. Processing can continue there.'
     : row.status === 'saved'
       ? 'The destination confirmed the write.'
       : row.status === 'held'
@@ -710,9 +813,11 @@ function Receipt({
             ? 'This subscription is no longer active. Create a new subscription in the app.'
             : 'The receiving app rejected the size of the event.'
           : row.status === 'failed'
-            ? row.channel === 'agent'
-              ? 'No receipt was confirmed. Check the agent subscription before requesting a replay.'
-              : 'The last attempt failed. Check the connection before trying again.'
+            ? row.runId
+              ? 'The destination received this event. Open the linked automation for the reported result.'
+              : row.channel === 'agent'
+                ? 'No receipt was confirmed. Check the agent subscription before requesting a replay.'
+                : 'The last attempt failed. Check the connection before trying again.'
             : row.status === 'uncertain'
               ? 'Check the destination before sending again. Datum could not verify delivery.'
               : row.status === 'waiting'
@@ -742,6 +847,23 @@ function Receipt({
         {target.icon}
         {target.name}
       </h2>
+      {row.issueId && (
+        <Link className="text-accent-text" to="/attention" search={{ item: row.issueId }}>
+          {row.issueKind === 'issue' ? 'View workflow issue' : 'Review request'} →
+        </Link>
+      )}
+      {row.runId ? (
+        <Link className="text-accent" to="/automations" search={{ run: row.runId }}>
+          View run · {wording(row.workflow ?? 'running')} →
+        </Link>
+      ) : row.workflow === 'no_update' ? (
+        <p>No update from the agent yet. The receipt only confirms delivery.</p>
+      ) : null}
+      {row.sessionUrl && (
+        <a className="text-accent" target="_blank" rel="noreferrer" href={row.sessionUrl}>
+          Session created · Open in Claude ↗
+        </a>
+      )}
       <Result status={row.status} />
       <p>{note}</p>
       <dl>
@@ -757,6 +879,23 @@ function Receipt({
           <>
             <dt>Destination</dt>
             <dd>{target.purpose}</dd>
+          </>
+        )}
+        {row.providerReceipt && (
+          <>
+            <dt>Provider confirmed</dt>
+            <dd>
+              {
+                {
+                  crm: 'CRM contact saved',
+                  s3: 'Export object stored in S3',
+                  postgres: 'One row written in PostgreSQL',
+                  snowflake: 'One row written in Snowflake',
+                  bigquery: 'One row written in BigQuery',
+                  'google-sheets': 'One row written in Google Sheets',
+                }[row.providerReceipt]
+              }
+            </dd>
           </>
         )}
         <dt>First recorded</dt>
@@ -783,6 +922,54 @@ function Receipt({
         )}
       </dl>
       <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary>Delivery attempts{row.attempts != null ? ` · ${row.attempts}` : ''}</summary>
+        {!row.transportId && (
+          <p>Only the latest result and available attempt count are retained.</p>
+        )}
+        {row.transportId && attempts.data && !attempts.data.attempts.length && (
+          <p>Attempt details have expired or are still syncing.</p>
+        )}
+        {row.transportId &&
+          (attempts.isError ? (
+            <p>Attempt history unavailable.</p>
+          ) : attempts.isPending ? (
+            <p>Checking attempts…</p>
+          ) : (
+            attempts.data.attempts.map((a) => (
+              <div key={a.id}>
+                <p>
+                  {a.time ? stamp(a.time) : 'Pending'} · {attemptLabel(a)} {a.code}
+                </p>
+                {a.reason && <p>{a.reason}</p>}
+                {a.memberId && (
+                  <p>
+                    Sent by hand ·{' '}
+                    <Link
+                      className="text-accent-text"
+                      to="/members/$id"
+                      params={{ id: a.memberId }}
+                    >
+                      View member
+                    </Link>
+                  </p>
+                )}
+                {a.organisationId && (
+                  <p>
+                    Sent by hand ·{' '}
+                    <Link
+                      className="text-accent-text"
+                      to="/organisations/$key"
+                      params={{ key: a.organisationId }}
+                    >
+                      View organization
+                    </Link>
+                  </p>
+                )}
+              </div>
+            ))
+          ))}
+      </details>
+      <details>
         <summary>Technical details</summary>
         <dl>
           <dt>Event ID</dt>
@@ -798,18 +985,6 @@ function Receipt({
             </>
           )}
         </dl>
-        {row.transportId &&
-          (attempts.isError ? (
-            <p>Attempt history unavailable.</p>
-          ) : attempts.isPending ? (
-            <p>Checking attempts…</p>
-          ) : (
-            attempts.data.attempts.map((a) => (
-              <p key={a.id}>
-                {a.time ? stamp(a.time) : 'Pending'} · {attemptLabel(a)} {a.code}
-              </p>
-            ))
-          ))}
       </details>
       <div className="flex flex-wrap gap-3 items-center">
         <Control onClick={() => copy(text, 'Could not copy receipt.')}>Copy receipt</Control>
@@ -855,6 +1030,7 @@ function History() {
   const [topic, setTopic] = useState('');
   const catalogue = useEventTopics();
   const log = useDeliveryEvents({
+    deliveries: true,
     limit: 50,
     ...(pages.cursor ? { cursor: pages.cursor } : {}),
     ...(topic
@@ -862,11 +1038,11 @@ function History() {
       : {}),
   });
   return (
-    <section className="ob" aria-label="Event history">
+    <section className="ob" aria-label="Trigger history">
       <div className="ob-tools">
         <select
           value={topic}
-          aria-label="Filter event history"
+          aria-label="Filter trigger history"
           onChange={(e) => {
             pages.reset();
             setTopic(e.target.value);
@@ -896,7 +1072,14 @@ function History() {
               <span className="ob-time">{stamp(e.occurredAt)}</span>
               <strong>{eventName(e.topic)}</strong>
               <span className="truncate">{eventSummary(e.topic, e.payload)}</span>
-              <span>{EVENT_STATUS[e.status] ?? e.status} ›</span>
+              <span>
+                {e.deliverySummary?.count
+                  ? `${e.deliverySummary.count} visible`
+                  : e.status === 'published'
+                    ? 'No receipt yet'
+                    : (EVENT_STATUS[e.status] ?? e.status)}{' '}
+                ›
+              </span>
             </Link>
           ))
         )}

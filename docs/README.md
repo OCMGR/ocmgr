@@ -4,6 +4,8 @@ For installation and product guides, start at [Datum documentation](https://ocmg
 For changes to the code, read [CONTRIBUTING.md](../CONTRIBUTING.md) and
 [the repository rules](../AGENTS.md).
 
+For Outbox work, see [provider evidence and source coverage](outbox-provider-evidence.md).
+
 ## Run the checks
 
 Use the Node and pnpm versions specified by the repository. Start Docker for

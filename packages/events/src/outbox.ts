@@ -2,6 +2,7 @@ import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
+const workflowState = z.enum(['no_update', 'running', 'waiting', 'failed', 'completed', 'skipped']);
 const channel = z.enum(['agent', 'destination', 'sink', 'routine', 'hold']);
 const result = z.enum([
   'received',
@@ -35,6 +36,8 @@ export const OutboxQuery = z
     eventId: id.optional(),
     topic: id.optional(),
     channel: channel.optional(),
+    workflow: workflowState.optional(),
+    attention: z.enum(['any', 'workflow', 'input', 'delivery']).optional(),
     status: z.union([result, z.literal('attention')]).optional(),
     since: instant.optional(),
     until: instant.optional(),
@@ -60,6 +63,23 @@ export const OutboxDelivery = z.object({
   transportId: id.nullable(),
   topic: z.string().nullable(),
   status: result,
+  result: z
+    .union([
+      result,
+      workflowState,
+      z.enum(['workflow_failed', 'blocked', 'check_outcome', 'needs_input']),
+    ])
+    .optional(),
+  attention_reasons: z.array(z.enum(['workflow', 'input', 'delivery'])).optional(),
+  workflow: workflowState.nullable().optional(),
+  sessionUrl: z.string().nullable().optional(),
+  runId: z.uuid().nullable().optional(),
+  issueId: z.uuid().nullable().optional(),
+  providerReceipt: z
+    .enum(['crm', 'bigquery', 'google-sheets', 's3', 'postgres', 'snowflake'])
+    .nullable()
+    .optional(),
+  issueKind: z.enum(['issue', 'request']).nullable().optional(),
   subject: z.string().nullable(),
   createdAt: instant,
   updatedAt: instant,
@@ -80,6 +100,7 @@ type Scope = {
   workspace: string;
   agents: { tenant: string; destination: string }[];
   names: boolean;
+  webhookReports?: boolean;
 };
 const empty = sql.raw('null::text');
 const none = sql.raw('null::timestamptz');
@@ -91,7 +112,7 @@ const branches = {
     table: 'outbox_deliveries',
     at: sql`d.first_at`,
     dest: sql`d.destination_id`,
-    channel: sql`case when d.tenant=workspace_id::text then 'destination' else 'agent' end`,
+    channel: sql`case when d.tenant=d.workspace_id::text then 'destination' else 'agent' end`,
     topic: sql`d.topic`,
     event: sql`d.original_id`,
     eventText: sql`d.event_key`,
@@ -125,7 +146,7 @@ const branches = {
     event: baseEvent,
     eventText: sql`d.event_id`,
     transport: sql`d.event_id`,
-    state: sql`case when d.status='success' then 'received' when d.status in ('pending','sending') then 'waiting' else d.status end`,
+    state: sql`case when d.status='failed' and d.error_code='outcome_unknown' then 'uncertain' when d.status='success' then 'received' when d.status in ('pending','sending') then 'waiting' else d.status end`,
     updated: sql`coalesce(d.finished_at,d.last_attempt_at,d.created_at)`,
     attempts: sql`d.attempts`,
     next: sql`case when d.status='pending' then d.next_attempt_at end`,
@@ -150,7 +171,7 @@ type Branch = (typeof branches)[Source] &
 const possibleStates: Record<Source, readonly string[]> = {
   remote: ['received', 'waiting', 'failed', 'rejected', 'attention'],
   sink: ['saved', 'waiting', 'held', 'failed', 'skipped', 'attention'],
-  routine: ['received', 'waiting', 'failed', 'skipped', 'attention'],
+  routine: ['uncertain', 'received', 'waiting', 'failed', 'skipped', 'attention'],
   hold: ['waiting', 'held', 'skipped', 'uncertain', 'attention'],
 };
 
@@ -182,6 +203,29 @@ export function outboxStatement(query: Query, scope: Scope) {
       sql`d.workspace_id=${scope.workspace}::uuid`,
       sql`${b.at}>=${since}::timestamptz`,
     ];
+    const enabled = process.env.OCMGR_WORKFLOWS !== 'off';
+    const tracked = (remote || (source === 'routine' && scope.webhookReports === true)) && enabled;
+    if (
+      (query.workflow || query.attention === 'workflow' || query.attention === 'input') &&
+      !tracked
+    )
+      continue;
+    if (query.workflow) checks.push(sql`w.state=${query.workflow}`);
+    if (query.attention) {
+      const delivery = sql`${b.state} in ('failed','rejected','uncertain') or (${sink} and ${b.state}='held')`;
+      const issue = tracked ? sql`work.id is not null` : sql`false`;
+      checks.push(
+        query.attention === 'delivery'
+          ? sql`(${delivery})`
+          : query.attention === 'any'
+            ? sql`(${delivery} or ${issue})`
+            : tracked
+              ? query.attention === 'input'
+                ? sql`work.has_input`
+                : sql`work.has_issue`
+              : sql`false`,
+      );
+    }
     if (query.until) checks.push(sql`${b.at}<${query.until}::timestamptz`);
     const key = (value: string) => (uuidKey ? sql`${value}::uuid` : sql`${value}::text`);
     if (query.id) {
@@ -230,16 +274,31 @@ export function outboxStatement(query: Query, scope: Scope) {
             ? sql`d.status='failed'`
             : sql`d.state='uncertain'`,
       );
-    else if (query.status === 'failed' && named) checks.push(sql`d.status='failed'`);
+    else if (query.status === 'failed' && sink) checks.push(sql`d.status='failed'`);
     else if (query.status) checks.push(sql`${b.state}=${query.status}`);
     streams.push(sql`(select d.id::text as id,${source}::text as source,${b.at} as created,
  ${b.channel} as channel,
+ ${source === 'routine' && scope.names && scope.webhookReports ? sql`case when d.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then d.session_url end` : empty} as "sessionUrl",
+ ${tracked ? sql`w.state` : empty} as workflow,
+ ${tracked ? sql`w.latest_run` : sql`null::uuid`} as "runId",
+ ${tracked ? sql`work.id` : sql`null::uuid`} as "issueId",
+ ${tracked ? sql`work.kind` : empty} as "issueKind",
+ ${sink && enabled ? sql`case when d.status='sent' and d.action='upsert' and d.subject_kind='member' then d.provider_receipt end` : empty} as "providerReceipt",
+ ${tracked ? sql`work.reason` : empty} as reason,
+ ${tracked ? sql`work.has_input` : sql`false`} as has_input,
+ ${tracked ? sql`work.has_issue` : sql`false`} as has_issue,
  ${b.dest}::text as "destinationId",${b.event} as original,${b.eventText ?? b.event}::text as "eventId",
  ${b.transport ?? empty} as "transportId",${b.topic} as topic,${b.state} as status,${b.updated} as updated,
  ${b.attempts} as attempts,${b.attemptId ?? empty} as "attemptId",${b.code ?? empty} as code,
  ${b.manual ?? sql`false`} as manual,${b.next ?? none} as retry,
  ${named ? sql`d.member_id` : sql`null::uuid`} as member,${named ? sql`d.organisation_id` : sql`null::uuid`} as org
- from ${sql.identifier(b.table)} d where ${sql.join(checks, sql` and `)}
+ from ${sql.identifier(b.table)} d ${
+   tracked
+     ? sql`
+ left join workflow_dispatches w on w.workspace_id=d.workspace_id and w.destination_id=d.destination_id and ${remote ? sql`w.tenant=d.tenant and w.event_key=d.event_key and (d.tenant<>d.workspace_id::text or ${scope.webhookReports === true})` : sql`w.tenant='routine' and w.transport_id=d.id`}
+ left join lateral (select i.id,i.kind,i.reason,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null order by i.kind,i.updated_at desc limit 1) work on true`
+     : sql.empty()
+} where ${sql.join(checks, sql` and `)}
  order by ${b.at} desc,d.id desc limit ${limit})`);
   }
   if (!streams.length) return null;
@@ -260,6 +319,35 @@ export function outboxStatement(query: Query, scope: Scope) {
 }
  order by p.created desc,p.source desc,p.id desc`;
 }
+function deliveryResult(row: {
+  source: Source;
+  status: string;
+  workflow: string | null;
+  reason: string | null;
+  has_issue: boolean;
+  has_input: boolean;
+}) {
+  const delivery =
+    ['failed', 'rejected', 'uncertain'].includes(row.status) ||
+    (row.source === 'sink' && row.status === 'held');
+  const attention_reasons = [
+    ...(delivery ? ['delivery'] : []),
+    ...(row.has_issue ? ['workflow'] : []),
+    ...(row.has_input ? ['input'] : []),
+  ];
+  let result = row.workflow ?? row.status;
+  if (delivery) result = row.status;
+  else if (row.has_issue)
+    result =
+      row.reason === 'blocked'
+        ? 'blocked'
+        : ['unknown', 'timeout'].includes(row.reason ?? '')
+          ? 'check_outcome'
+          : 'workflow_failed';
+  else if (row.has_input) result = 'needs_input';
+  else if (row.workflow === 'failed') result = 'workflow_failed';
+  return { result, attention_reasons };
+}
 export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
   const statement = outboxStatement(query, scope);
   const rows = statement
@@ -267,6 +355,11 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
         await tx.execute<{
           id: string;
           source: Source;
+          status: string;
+          workflow: string | null;
+          reason: string | null;
+          has_input: boolean;
+          has_issue: boolean;
           stamp: string;
           updated: Date;
           retry: Date | null;
@@ -283,6 +376,7 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
   return OutboxPage.parse({
     deliveries: rows.slice(0, limit).map((row) => ({
       ...row,
+      ...(process.env.OCMGR_WORKFLOWS !== 'off' ? deliveryResult(row) : {}),
       createdAt: row.stamp,
       updatedAt: new Date(row.updated).toISOString(),
       nextAttemptAt: row.retry ? new Date(row.retry).toISOString() : null,
@@ -296,4 +390,21 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
       : {}),
     remoteThrough: sync?.complete ? new Date(sync.complete).toISOString() : null,
   });
+}
+
+// Count the same logical rows as Outbox for a bounded event page. A positive
+// value is a visible lower bound, since remote transport history can lag or expire.
+export async function triggerCounts(tx: Tx, ids: string[], agents: Scope['agents']) {
+  if (!ids.length) return new Map<string, number>();
+  const result = await tx.execute<{ id: string; n: number }>(sql`
+ with triggers as materialized(select unnest(${sql.param(ids)}::uuid[]) id),
+ receipts as (
+ select t.id from triggers t join outbox_deliveries d on d.original_id=t.id where d.tenant=d.workspace_id::text or (d.tenant,d.destination_id) in
+ (select tenant,destination from jsonb_to_recordset(${JSON.stringify(agents)}::jsonb) as a(tenant text,destination text))
+ union all select t.id from triggers t join sink_deliveries d on d.event_id=t.id
+ union all select t.id from triggers t join routine_deliveries d on d.event_id in(t.id::text,t.id::text||'.commonroom')
+ union all select t.id from triggers t join destination_held_deliveries d on d.event_id=t.id where d.state<>'attempted' and (d.state<>'published' or not exists(
+ select 1 from outbox_deliveries r where r.workspace_id=d.workspace_id and r.tenant=d.workspace_id::text and r.destination_id=d.destination_id and r.event_key=d.original_id)))
+ select id,count(*)::int n from receipts group by id`);
+  return new Map(result.rows.map((r) => [r.id, r.n]));
 }

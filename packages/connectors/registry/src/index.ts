@@ -67,6 +67,7 @@ import { amplitudeConnector } from './amplitude.js';
 import { mixpanelConnector, posthogAnalyticsConnector, segmentConnector } from './analytics.js';
 import { bigqueryConnector } from './bigquery.js';
 import { commonRoomConnector } from './commonroom.js';
+import { slackWorkflowsConnector, tightknitConnector } from './community-outcomes.js';
 import { enrichmentConnector } from './enrichment.js';
 import { checkTeamsDestination, createTeamsPoster, teamsConnector } from './teams.js';
 
@@ -241,6 +242,23 @@ export const REGISTRATIONS: Record<string, Registration> = {
     direction: 'source',
   }),
 
+  tightknit: register(tightknitConnector, {
+    idScope: CONNECTOR_ID_SCOPES.tightknit,
+    name: 'Tightknit',
+    category: 'community',
+    description: 'Member journeys, milestones, recognition and event registrations in Activity.',
+    credential: 'Admin API v1 key',
+    direction: 'source',
+  }),
+  'slack-workflows': register(slackWorkflowsConnector, {
+    idScope: CONNECTOR_ID_SCOPES['slack-workflows'],
+    name: 'Slack workflows',
+    category: 'community',
+    description:
+      'Track a selected community workflow in Automations without importing its inputs or messages.',
+    credential: 'Slack workflow app service token',
+    direction: 'source',
+  }),
   teams: register(teamsConnector, {
     idScope: CONNECTOR_ID_SCOPES.teams,
     name: 'Microsoft Teams',

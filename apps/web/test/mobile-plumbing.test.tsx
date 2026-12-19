@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountAt } from './render.js';
@@ -137,215 +137,133 @@ it('uses rule sentences with emphasis, live delivery counts and the existing fix
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
 });
 
-function serveDeliveries(extra: object[] = []) {
+const delivery = {
+  ...attempt,
+  id: 'receipt-phone',
+  channel: 'destination',
+  transportId: attempt.eventId,
+  createdAt: at,
+  updatedAt: at,
+  attempts: 4,
+};
+function serveDeliveries(row = delivery) {
   server.use(
     http.get('/v1/destinations', () =>
       HttpResponse.json({ configured: true, destinations: [destination] }),
     ),
     http.get('/v1/destinations/webhook-phone', () => HttpResponse.json(destination)),
-    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [attempt, ...extra] })),
-    http.get('/v1/events/attempts/:id', () => HttpResponse.json(attempt)),
+    http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [row] })),
+    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [attempt] })),
     http.get('/v1/sinks', () => HttpResponse.json({ sinks: [] })),
   );
 }
-it('opens only the selected destination’s attempts from phone settings', async () => {
+it('opens the selected destination’s receipt from phone settings and lets the owner cancel a retry', async () => {
   serveDeliveries();
   const { user } = mountAt('/settings?section=destinations&destination=webhook-phone');
   const history = await screen.findByRole('link', { name: /View in Outbox/ });
+  expect(history).toHaveAttribute('href', '/outbox?destination=webhook-phone');
   expect(screen.queryByRole('table', { name: 'Delivery attempts' })).toBeNull();
   await user.click(history);
-  await user.click(await screen.findByRole('link', { name: /Attempt log/ }));
-  await user.click(await screen.findByRole('button', { name: 'Inspect attempt event-phone' }));
-  const sheet = await screen.findByRole('dialog');
-  expect(within(sheet).getByRole('button', { name: 'Retry now' })).toBeVisible();
-  expect(within(sheet).getByRole('link', { name: 'Destination settings →' })).toHaveAttribute(
+  await user.click(await screen.findByRole('button', { name: /Member updated/ }));
+  const sheet = await screen.findByRole('dialog', { name: 'Delivery receipt' });
+  expect(within(sheet).getByRole('link', { name: 'Destination settings' })).toHaveAttribute(
     'href',
     '/settings?section=destinations&destination=webhook-phone',
   );
-  await user.click(within(sheet).getByRole('button', { name: 'Retry now' }));
-  const confirm = await screen.findByRole('dialog', { name: /Send member.updated to/ });
+  await user.click(within(sheet).getByText('Retry delivery'));
+  const confirm = await screen.findByRole('dialog', { name: /Send Member updated to/ });
   await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
-  expect(within(sheet).getByRole('button', { name: 'Retry now' })).toBeVisible();
+  expect(within(sheet).getByText('Retry delivery')).toBeVisible();
 });
 
-it('opens the phone failure sheet with the recorded response, retry and edit actions', async () => {
+it('groups attempts under one phone receipt and confirms the exact delivery before retry', async () => {
   serveDeliveries();
-  const { user } = mountAt('/outbox?view=attempts');
-  await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
-  const sheet = await screen.findByRole('dialog', { name: 'Delivery attempt' });
-  expect(within(sheet).getByRole('heading', { name: 'member.updated' })).toBeInTheDocument();
-  expect(within(sheet).getByText(/To https:.*4 attempts/)).toBeInTheDocument();
-  expect(within(sheet).getByText('The endpoint refused this address.')).toBeInTheDocument();
-  expect(await within(sheet).findByRole('button', { name: 'Edit address' })).toBeInTheDocument();
-  await user.click(within(sheet).getByRole('button', { name: /Retry now/ }));
-  expect(await screen.findByRole('dialog', { name: /Send member.updated/ })).toBeInTheDocument();
-});
-
-it('deduplicates retry-all events and keeps retries behind the existing confirmation', async () => {
-  serveDeliveries([{ ...attempt, id: 'attempt-older' }]);
   const retry = vi.fn(() => HttpResponse.json({ ok: true }));
-  server.use(http.post('/v1/events/:id/retry', retry));
-  const { user, queryClient } = mountAt('/outbox?view=attempts');
-  await user.click(await screen.findByRole('button', { name: 'Retry all' }));
-  expect(retry).not.toHaveBeenCalled();
-  const confirmation = screen.getByRole('dialog', { name: 'Retry 1 failed delivery?' });
-  serveDeliveries([
-    { ...attempt, id: 'new-failure', eventId: 'new-event', topic: 'member.created' },
-  ]);
-  await act(() => queryClient.invalidateQueries({ queryKey: ['delivery-attempts'] }));
-  await screen.findByRole('button', { name: 'Inspect member.created attempt' });
-  expect(confirmation).toHaveAccessibleName('Retry 1 failed delivery?');
-  await user.click(within(confirmation).getByRole('button', { name: 'Retry all' }));
-  await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
-});
-
-it('leaves skipped and pending held events out of retry-all', async () => {
-  serveDeliveries([
-    // #545: held receipts keep status "failed" whatever their real outcome.
-    {
-      ...attempt,
-      id: 'held_skipped',
-      eventId: 'held-1',
-      status: 'failed',
-      deliveryStatus: 'skipped',
-    },
-    {
-      ...attempt,
-      id: 'held_pending',
-      eventId: 'held-2',
-      status: 'failed',
-      deliveryStatus: 'pending',
-    },
-    {
-      ...attempt,
-      id: 'held_failed',
-      eventId: 'held-3',
-      status: 'failed',
-      deliveryStatus: 'failed',
-    },
-  ]);
-  const retry = vi.fn(() => HttpResponse.json({ ok: true }));
-  server.use(http.post('/v1/events/:id/retry', retry));
-  const { user } = mountAt('/outbox?view=attempts');
-  await user.click(await screen.findByRole('button', { name: 'Retry all' }));
-  const confirmation = screen.getByRole('dialog', { name: 'Retry 1 failed delivery?' });
-  await user.click(within(confirmation).getByRole('button', { name: 'Retry all' }));
-  await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
-  expect(retry).toHaveBeenCalledWith(
-    expect.objectContaining({ params: expect.objectContaining({ id: attempt.eventId }) }),
-  );
-});
-
-it('restricts a combined retry to the 100 rows actually shown', async () => {
-  serveDeliveries(
-    Array.from({ length: 99 }, (_, i) => ({ ...attempt, id: `a-${i}`, eventId: `event-${i}` })),
-  );
   server.use(
-    http.get('/v1/sinks', () => HttpResponse.json({ sinks: [{ id: 'sink-1', name: 'Contacts' }] })),
-    http.get('/v1/sink-deliveries', () =>
+    http.get('/v1/events/attempts', () =>
       HttpResponse.json({
-        deliveries: [
-          {
-            id: 'old',
-            sinkId: 'sink-1',
-            action: 'upsert',
-            memberId: 'member-1',
-            status: 'failed',
-            updatedAt: '2020-01-01T00:00:00Z',
-          },
-        ],
-        total: 1,
+        attempts: [attempt, { ...attempt, id: 'older', code: '503', reason: null }],
       }),
     ),
+    http.post('/v1/events/event-phone/retry', retry),
   );
-  const { user } = mountAt('/outbox?view=attempts');
-  await user.click(await screen.findByRole('button', { name: 'Retry shown' }));
-  expect(await screen.findByRole('dialog', { name: 'Retry 100 failed deliveries?' })).toBeVisible();
+  const { user, router } = mountAt('/outbox?view=attempts&destination=webhook-phone');
+  await user.click(await screen.findByRole('button', { name: /Member updated/ }));
+  expect(router.state.location.search).toEqual({ destination: destination.id });
+  const sheet = await screen.findByRole('dialog', { name: 'Delivery receipt' });
+  await user.click(within(sheet).getByText('Delivery attempts · 4'));
+  expect(await within(sheet).findByText(attempt.reason)).toBeVisible();
+  expect(within(sheet).getByText(/Failed 503/)).toBeVisible();
+  expect(screen.queryByText('Retry all')).toBeNull();
+  await user.click(within(sheet).getByText('Retry delivery'));
+  expect(retry).not.toHaveBeenCalled();
+  const confirm = await screen.findByRole('dialog', { name: /Send Member updated/ });
+  expect(confirm).toHaveTextContent('process it twice');
+  await user.click(within(confirm).getByText('Retry delivery'));
+  await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
 });
 
-it('reports pending and skipped attempts accurately and leaves them out of individual retries', async () => {
-  serveDeliveries([
-    {
-      ...attempt,
-      id: 'held_published',
-      eventId: 'published',
-      topic: 'member.created',
-      deliveryStatus: 'pending',
-      code: 'held_published',
-    },
-    {
-      ...attempt,
-      id: 'rd_skipped',
-      eventId: 'skipped',
-      topic: 'member.tagged',
-      deliveryStatus: 'skipped',
-    },
-  ]);
-  const { user } = mountAt('/outbox?view=attempts');
-  await screen.findByRole('button', { name: 'Inspect member.updated attempt' });
-  expect(screen.queryByRole('button', { name: 'Inspect member.created attempt' })).toBeNull();
-  expect(screen.getByText('1 failed in 7 days')).toBeVisible();
-  await user.click(screen.getByText('All'));
-  await screen.findByRole('button', { name: 'Inspect member.created attempt' });
-  expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
-  await user.click(screen.getByRole('button', { name: 'Inspect member.created attempt' }));
-  const dialog = await screen.findByRole('dialog');
-  expect(within(dialog).getByText('Pending')).toBeVisible();
-  expect(within(dialog).queryByText('This attempt failed')).toBeNull();
-});
+it.each(['held', 'waiting', 'skipped', 'received'])(
+  'does not retry a %s receipt even with a failed attempt',
+  async (status) => {
+    serveDeliveries({ ...delivery, status });
+    const { user } = mountAt('/outbox');
+    await user.click(await screen.findByRole('button', { name: /Member updated/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Delivery receipt' });
+    await user.click(within(sheet).getByText(/Delivery attempts/));
+    expect(await within(sheet).findByText(/Failed 410/)).toBeVisible();
+    expect(within(sheet).queryByText('Retry delivery')).toBeNull();
+  },
+);
 
-it('does not offer retries or editing to a non-owner', async () => {
+it('offers no retry to a member on the phone', async () => {
   setAuth({ role: 'member' });
   serveDeliveries();
-  const { user } = mountAt('/outbox?view=attempts');
-  await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
-  const sheet = await screen.findByRole('dialog', { name: 'Delivery attempt' });
-  expect(within(sheet).queryByRole('button', { name: /Retry|Edit address/ })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Retry all' })).toBeNull();
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /ops.example.test/ }));
+  expect(
+    within(await screen.findByRole('dialog', { name: 'Delivery receipt' })).queryByText(
+      'Retry delivery',
+    ),
+  ).toBeNull();
 });
 
-it('leaves disabled destinations and switched-off sink writes out of retries, but not erasures', async () => {
-  const off = { ...destination, id: 'webhook-off', disabledAt: at };
-  serveDeliveries([{ ...attempt, id: 'off-attempt', eventId: 'off-event', destinationId: off.id }]);
-  const failure = { status: 'failed', attempts: 6, updatedAt: at, lastError: 'HTTP 500' };
+it.each([
+  ['upsert', false],
+  ['redact', true],
+  ['dissolve', true],
+] as const)('checks %s retry eligibility on a disabled phone sink', async (action, eligible) => {
+  serveDeliveries();
   server.use(
-    http.get('/v1/destinations', () =>
-      HttpResponse.json({ configured: true, destinations: [destination, off] }),
-    ),
     http.get('/v1/sinks', () =>
       HttpResponse.json({
         sinks: [
-          { id: 'sink-off', name: 'Contacts', enabled: false, archivedAt: null },
-          { id: 'sink-gone', name: 'Warehouse', enabled: false, archivedAt: at },
+          {
+            id: 'sink-off',
+            name: 'Disabled sink',
+            mapping: 'hubspot',
+            enabled: false,
+            archivedAt: null,
+          },
         ],
       }),
     ),
-    http.get('/v1/sink-deliveries', () =>
+    http.get('/v1/events/outbox', () =>
       HttpResponse.json({
         deliveries: [
-          { ...failure, id: 'write', sinkId: 'sink-off', action: 'upsert', memberId: 'm-1' },
-          { ...failure, id: 'erase', sinkId: 'sink-gone', action: 'redact', memberId: 'm-2' },
+          {
+            ...delivery,
+            channel: 'sink',
+            destinationId: 'sink-off',
+            topic: `sink.${action === 'dissolve' ? 'organisation' : 'member'}.${action}`,
+            transportId: null,
+          },
         ],
-        total: 2,
       }),
     ),
   );
-  const retry = vi.fn(() => HttpResponse.json({ ok: true }));
-  const sinkRetry = vi.fn(() => HttpResponse.json({ id: 'erase', status: 'pending' }));
-  server.use(
-    http.post('/v1/events/:id/retry', retry),
-    http.post('/v1/sink-deliveries/:id/retry', sinkRetry),
-  );
-  const { user } = mountAt('/outbox?view=attempts');
-  await user.click(await screen.findByRole('button', { name: 'Retry all' }));
-  const confirmation = screen.getByRole('dialog', { name: 'Retry 2 failed deliveries?' });
-  await user.click(within(confirmation).getByRole('button', { name: 'Retry all' }));
-  await waitFor(() => expect(sinkRetry).toHaveBeenCalledTimes(1));
-  expect(retry).toHaveBeenCalledTimes(1);
-  expect(retry).toHaveBeenCalledWith(
-    expect.objectContaining({ params: expect.objectContaining({ id: attempt.eventId }) }),
-  );
-  expect(sinkRetry).toHaveBeenCalledWith(
-    expect.objectContaining({ params: expect.objectContaining({ id: 'erase' }) }),
-  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Disabled sink/ }));
+  const sheet = await screen.findByRole('dialog', { name: 'Delivery receipt' });
+  expect(!!within(sheet).queryByText('Retry delivery')).toBe(eligible);
 });

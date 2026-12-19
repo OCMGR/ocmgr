@@ -16,8 +16,6 @@ import {
   useConnections,
   useDestinations,
   useDiscoveredTargets,
-  useMember,
-  useMembers,
 } from '../../api/queries.js';
 import { verifyConnection } from '../../api/verification.js';
 import { docsUrl } from '../../lib/docs.js';
@@ -29,6 +27,7 @@ import { ago } from '../../lib/since.js';
 import { uiErrorMessage, uiErrorText } from '../../lib/ui-error-text.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Field, inputClass } from '../../ui/Field.js';
+import { MemberCondition } from '../../ui/MemberCondition.js';
 import { Overlay } from '../../ui/Overlay.js';
 import {
   ChevronDown,
@@ -2362,73 +2361,6 @@ function RuleSheet({
       </div>
     </div>,
     document.body,
-  );
-}
-
-/** Each tag has its own field; punctuation never separates tag values. */
-function MemberCondition({
-  value,
-  saved,
-  disabled,
-  onChange,
-}: {
-  value: string;
-  saved: RoutingRule['member'];
-  disabled: boolean;
-  onChange: (id: string) => void;
-}) {
-  const [query, setQuery] = useState('');
-  const [settled, setSettled] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(query.trim()), 180);
-    return () => clearTimeout(timer);
-  }, [query]);
-  const results = useMembers(settled, {});
-  const people = results.data?.pages.flatMap((page) => page.members) ?? [];
-  const savedName = saved?.id === value ? saved.name : undefined;
-  const held = value && !people.some((m) => m.memberId === value);
-  const profile = useMember(held && !savedName ? value : undefined);
-  return (
-    <>
-      <input
-        type="search"
-        aria-label="Find a member"
-        placeholder="Search names"
-        value={query}
-        disabled={disabled}
-        className="w-32 bg-transparent text-base"
-        onChange={(e) => setQuery(e.target.value)}
-      />
-      <select
-        aria-label="Member"
-        value={value}
-        disabled={disabled || settled !== query.trim()}
-        className="max-w-48 bg-transparent text-base"
-        onChange={(e) => {
-          onChange(e.target.value);
-          setQuery('');
-        }}
-      >
-        <option value="">
-          {results.isError
-            ? 'Search unavailable'
-            : results.isPending
-              ? 'Loading…'
-              : 'Choose a member'}
-        </option>
-        {held && (
-          <option value={value}>
-            {savedName ?? profile.data?.name ?? profile.data?.handle ?? 'Selected member'}
-          </option>
-        )}
-        {people.map((m) => (
-          <option key={m.memberId} value={m.memberId}>
-            {m.name ?? m.handle ?? 'Unnamed member'}
-            {m.handle && m.name && m.name !== m.handle ? ` · ${m.handle}` : ''}
-          </option>
-        ))}
-      </select>
-    </>
   );
 }
 

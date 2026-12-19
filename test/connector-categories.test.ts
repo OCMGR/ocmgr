@@ -6,7 +6,7 @@ it('documents the registry category count for every installable kind', () => {
     catalogue: { connectors: { category: string }[] };
   };
   const categories = expected.catalogue.connectors.map((c) => c.category);
-  expect(categories).toHaveLength(39);
+  expect(categories).toHaveLength(41);
   for (const category of new Set(categories)) {
     const count = categories.filter((c) => c === category).length;
     expect(read('packages/mcp/resources/connectors.md')).toContain(

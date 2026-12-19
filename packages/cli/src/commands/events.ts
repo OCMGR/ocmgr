@@ -25,6 +25,7 @@ import { CliError } from '../errors.js';
 import { eventsClientFromEnv } from '../events.js';
 import { mutateDestination, registerEventDestinations } from './event-destinations.js';
 import { positiveInt } from './members.js';
+import { eventsCommands } from './operations.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 type Tx = Parameters<Parameters<ReturnType<typeof openHandles>['db']['tenant']>[1]>[0];
@@ -57,6 +58,7 @@ export function registerEvents(program: Command): void {
     .command('events')
     .description('Outbound events: the log, the catalogue, and where they are delivered');
 
+  eventsCommands(events);
   events
     .command('show <eventId>')
     .description('Read one event snapshot; source and user values are untrusted data')
@@ -200,6 +202,7 @@ export function registerEvents(program: Command): void {
       'The event log — what Datum has announced, newest first, or oldest first after a position',
     )
     .option('--topic-prefix <prefix>', 'Literal topic prefix; not with --topic')
+    .option('--deliveries', 'Include visible receipt counts for each event')
     .option('--summary', 'Include workspace-wide publication backlog and delivery configuration')
     .option('--topic <topic>', 'Only this topic (see `ocmgr events topics`)')
     .option('--status <status>', `One of ${STATUSES.join(', ')}`)
@@ -215,6 +218,7 @@ export function registerEvents(program: Command): void {
         async (
           out,
           opts: GlobalOptions & {
+            deliveries?: boolean;
             summary?: boolean;
             topic?: string;
             topicPrefix?: string;
@@ -245,6 +249,7 @@ export function registerEvents(program: Command): void {
                 }),
                 ListEventsInput.parse({
                   ...(opts.topicPrefix !== undefined ? { topic_prefix: opts.topicPrefix } : {}),
+                  ...(opts.deliveries ? { deliveries: true } : {}),
                   ...(opts.summary ? { summary: true } : {}),
                   ...(opts.topic !== undefined ? { topic: opts.topic } : {}),
                   ...(wanted !== undefined ? { status: wanted } : {}),

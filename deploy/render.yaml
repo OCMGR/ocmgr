@@ -735,3 +735,7 @@ previews:
 # Optional: OTEL_TRACES_SAMPLER_ARG
 # Optional: OCMGR_TRACE_SLOW_MS
 # Optional: OCMGR_TELEMETRY_SQL
+# Workflow reporting defaults on with individual plans opted in. Notifications and trace links default off.
+# Optional: OCMGR_WORKFLOWS
+# Optional: OCMGR_ATTENTION_ALERTS
+# Optional: OCMGR_WORKFLOW_TRACE_LINKS

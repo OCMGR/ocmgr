@@ -50,6 +50,21 @@ import { databaseUrl, freshDatabase, seedWorkspace, type TestDatabase } from './
  * Adding another policy is a design decision.
  */
 const WIDE_POLICIES = new Map<string, string>([
+  // Operations sweeps are limited to expired records and eligibility columns.
+  ['workflow_steps.workflow_steps_old', '{ocmgr_sweeper}'],
+  ['workflow_steps.workflow_steps_expired', '{ocmgr_sweeper}'],
+  ['workflow_runs.workflow_runs_old', '{ocmgr_sweeper}'],
+  ['workflow_runs.workflow_runs_expired', '{ocmgr_sweeper}'],
+  ['workflow_dispatches.workflow_dispatches_old', '{ocmgr_sweeper}'],
+  ['workflow_dispatches.workflow_dispatches_expired', '{ocmgr_sweeper}'],
+  ['gateway_policy_requests.gateway_policy_requests_old', '{ocmgr_sweeper}'],
+  ['gateway_policy_requests.gateway_policy_requests_expired', '{ocmgr_sweeper}'],
+  ['attention_notifications.attention_notifications_old', '{ocmgr_sweeper}'],
+  ['attention_notifications.attention_notifications_expired', '{ocmgr_sweeper}'],
+  ['attention_signals.attention_signals_old', '{ocmgr_sweeper}'],
+  ['attention_signals.attention_signals_expired', '{ocmgr_sweeper}'],
+  ['attention_items.attention_items_old', '{ocmgr_sweeper}'],
+  ['attention_items.attention_items_expired', '{ocmgr_sweeper}'],
   // Bounded outbound ledger retention; restrictive policies enforce age.
   ['outbox_deliveries.outbox_deliveries_expired', '{ocmgr_sweeper}'],
   ['outbox_deliveries.outbox_deliveries_prune', '{ocmgr_sweeper}'],
@@ -234,6 +249,21 @@ const journal = JSON.parse(
 it('widens the tenant boundary only in the explicitly named places', () => {
   expect(WIDE_POLICIES).toEqual(
     new Map([
+      // Operations sweeps are limited to expired records and eligibility columns.
+      ['workflow_steps.workflow_steps_old', '{ocmgr_sweeper}'],
+      ['workflow_steps.workflow_steps_expired', '{ocmgr_sweeper}'],
+      ['workflow_runs.workflow_runs_old', '{ocmgr_sweeper}'],
+      ['workflow_runs.workflow_runs_expired', '{ocmgr_sweeper}'],
+      ['workflow_dispatches.workflow_dispatches_old', '{ocmgr_sweeper}'],
+      ['workflow_dispatches.workflow_dispatches_expired', '{ocmgr_sweeper}'],
+      ['gateway_policy_requests.gateway_policy_requests_old', '{ocmgr_sweeper}'],
+      ['gateway_policy_requests.gateway_policy_requests_expired', '{ocmgr_sweeper}'],
+      ['attention_notifications.attention_notifications_old', '{ocmgr_sweeper}'],
+      ['attention_notifications.attention_notifications_expired', '{ocmgr_sweeper}'],
+      ['attention_signals.attention_signals_old', '{ocmgr_sweeper}'],
+      ['attention_signals.attention_signals_expired', '{ocmgr_sweeper}'],
+      ['attention_items.attention_items_old', '{ocmgr_sweeper}'],
+      ['attention_items.attention_items_expired', '{ocmgr_sweeper}'],
       ['outbox_deliveries.outbox_deliveries_expired', '{ocmgr_sweeper}'],
       ['outbox_deliveries.outbox_deliveries_prune', '{ocmgr_sweeper}'],
       ['outbox_scans.outbox_scans_expired', '{ocmgr_sweeper}'],
@@ -1178,14 +1208,19 @@ describe.skipIf(databaseUrl() === null)('migrations', () => {
     expect(rows.map((r) => r.relname).sort()).toEqual([
       // A note a teammate sent an agent about the erased person (member.sent).
       'agent_member_sends',
+      'attention_items',
       // A derived, replaceable credit of an erased member's conversion to a link (ADR 0046).
       'conversion_attributions',
       'enrichment_cache',
       'enrichment_requests',
       'entity_images',
       'ephemeral_refs',
+      'issue_occurrences',
       'mcp_subscription_members',
       'member_activity_ranks',
+      'workflow_dispatches',
+      'workflow_runs',
+      'workflow_steps',
     ]);
   });
 

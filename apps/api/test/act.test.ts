@@ -125,7 +125,11 @@ describe.skipIf(databaseUrl() === null)('act hosted gateway scripts', () => {
   it('accepts both UUID-shaped and long hexadecimal gateway slugs', async () => {
     for (const slug of [randomUUID(), 'b'.repeat(36)]) {
       const row = await h.t.db.tenant(h.workspaceId, (tx) =>
-        createGatewayServer(tx, { slug, display_name: slug, url: one.url }, userActor),
+        createGatewayServer(
+          tx,
+          { slug, display_name: slug, url: one.url, policy: { tools: ['create_redeem_link'] } },
+          userActor,
+        ),
       );
       try {
         for (const name of [slug, row.id]) {
@@ -437,7 +441,12 @@ describe.skipIf(databaseUrl() === null)('act hosted gateway scripts', () => {
     const server = await h.t.db.tenant(h.workspaceId, async (tx) => {
       const created = await createGatewayServer(
         tx,
-        { slug: 'headroom', display_name: 'Headroom', url: one.url },
+        {
+          slug: 'headroom',
+          display_name: 'Headroom',
+          url: one.url,
+          policy: { tools: ['create_redeem_link'] },
+        },
         userActor,
       );
       return gatewayServerRow(tx, created.id);

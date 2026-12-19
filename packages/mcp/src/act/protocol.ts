@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ExploreInput, ExploreOutput, ExploreStats } from '../explore/protocol.js';
 
 export const ActInput = ExploreInput.extend({
+  run_id: z.uuid().optional(),
   dry_run: z.boolean().optional(),
   plan_hash: z
     .string()

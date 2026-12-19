@@ -11,6 +11,7 @@ import { recordEvent } from '../src/log.js';
 import type { TenantRunner } from '../src/publish.js';
 import {
   deliverRoutine,
+  fireRoutine,
   pruneRoutineDeliveries,
   ROUTINE_FIRES_PER_HOUR,
   routineRetryAt,
@@ -394,9 +395,8 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
     });
     const second = await run((tx) => routineAttempts(tx, { eventId: row.eventId }));
     expect(second.attempts[0]).toMatchObject({
-      code: 'network_error',
+      code: 'outcome_unknown',
       attemptNumber: 2,
-      nextAttemptAt: new Date(+now + 180_000).toISOString(),
     });
     expect(JSON.stringify(second)).not.toContain(token);
     status = 503;
@@ -404,9 +404,23 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
     await deliverRoutine(run, row.id, { fetch: transport, now: new Date(+now + 180_000) });
     expect(
       (await run((tx) => routineAttempts(tx, { eventId: row.eventId }))).attempts[0]?.code,
-    ).toBe('http_503');
+    ).toBe('outcome_unknown');
     status = 200;
   });
+  it.each(['EAI_AGAIN', 'ECONNREFUSED', 'ENOTFOUND'])(
+    'retries a pre-request %s error',
+    async (code) => {
+      const response = await fireRoutine(
+        { url: 'https://example.invalid', token, text: 'test' },
+        async () => {
+          throw new TypeError('fetch failed', {
+            cause: Object.assign(new Error('lookup'), { code }),
+          });
+        },
+      );
+      expect(response).toMatchObject({ outcome: 'retry', code: 'connection_failed' });
+    },
+  );
   it.each([429, 503, 200, 401, 'network'] as const)(
     'measures delayed %s completion and backoff from receipt, preserving the start time',
     async (responseStatus) => {
@@ -430,10 +444,10 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
           tx.select().from(schema.routineDeliveries).where(eq(schema.routineDeliveries.id, row.id)),
         );
         expect(stored?.lastAttemptAt).toEqual(started);
-        if (responseStatus === 200 || responseStatus === 401) {
+        if (responseStatus === 200 || responseStatus === 401 || responseStatus === 'network') {
           expect(stored?.finishedAt).toEqual(completed);
         } else {
-          const delay = responseStatus === 'network' ? 30_000 : 60_000;
+          const delay = 60_000;
           expect(stored?.nextAttemptAt).toEqual(new Date(+completed + delay));
           const early = vi.fn<typeof fetch>();
           vi.setSystemTime(new Date(+completed + delay - 1));

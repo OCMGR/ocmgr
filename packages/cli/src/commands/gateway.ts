@@ -21,6 +21,7 @@ import type { Command } from 'commander';
 import { terminalActor } from '../actor.js';
 import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
+import { gatewayCommands } from './operations.js';
 import { DryRunRollback, type GlobalOptions, isDryRunRollback, withOutput } from './shared.js';
 
 type Options = GlobalOptions & {
@@ -35,6 +36,7 @@ type Options = GlobalOptions & {
   policy?: string;
   tool?: string;
   arguments?: string;
+  draft?: string;
   limit?: string;
   cursor?: string;
   server?: string;
@@ -94,6 +96,7 @@ export function registerGateway(program: Command) {
   const gateway = program
     .command('gateway')
     .description('Configure MCP gateway servers and preview reference resolution (ADR 0047)');
+  gatewayCommands(gateway);
   for (const action of ['create', 'update'] as const) {
     const command = gateway
       .command(action === 'create' ? 'create' : 'update <id>')
@@ -189,6 +192,7 @@ export function registerGateway(program: Command) {
     );
   gateway
     .command('preview <id>')
+    .option('--draft <json>', 'Preview proposed protected rules without applying them')
     .description('Check reference policy and availability without values, upstream calls or audit')
     .requiredOption('--tool <name>', 'Upstream tool name')
     .requiredOption(
@@ -201,6 +205,7 @@ export function registerGateway(program: Command) {
           server: id,
           tool: opts.tool,
           arguments: json(opts.arguments),
+          ...(opts.draft ? { draft: json(opts.draft) } : {}),
         });
         out.result(await run(opts, false, (tx) => previewResolution(tx, input)));
       }),

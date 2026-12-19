@@ -453,9 +453,9 @@ it.each(['/organisations', '/organisations/domain:acme.com'])(
     expect(within(nav).queryByText('Seen in 90 days')).toBeNull();
     expect(within(nav).queryByText('New this month')).toBeNull();
     expect(within(nav).queryByText('Not seen in 30 days')).toBeNull();
-    expect(await within(nav).findByRole('link', { name: 'Home 4 things need you' })).toBeVisible();
+    expect(await within(nav).findByRole('link', { name: 'Home' })).toBeVisible();
     expect(
-      within(nav).getByRole('link', {
+      await within(nav).findByRole('link', {
         name: 'Activity 14 unanswered questions in the last 90 days',
       }),
     ).toBeVisible();

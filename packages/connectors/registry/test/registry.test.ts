@@ -41,6 +41,8 @@ it('says, per kind, whether its scheduled walk is incremental or a full reconcil
     vanilla: 'incremental',
     'gainsight-cc': 'incremental',
     gradual: 'incremental',
+    tightknit: 'incremental',
+    'slack-workflows': 'incremental',
     stackoverflow: 'incremental',
     discord: 'incremental',
     luma: 'incremental',

@@ -107,7 +107,13 @@ const record = (v: unknown): Record<string, unknown> =>
 
 export type SinkOutcome =
   /** It worked. `farId` is the record's id over there, when the mapping asks for one. */
-  | { status: 'ok'; farId?: string; response: unknown; omittedFields?: string[] }
+  | {
+      status: 'ok';
+      providerReceipt?: 'google-sheets' | 'bigquery' | 'postgres' | 'snowflake' | 's3';
+      farId?: string;
+      response: unknown;
+      omittedFields?: string[];
+    }
   /**
    * Final: the mapping or the account is wrong and another attempt will not help.
    * `repairable` says an owed erasure or dissolution waits for the account to be
@@ -718,10 +724,27 @@ async function runSinkAction(
     };
   }
   if (input.action.ok_status.includes(status)) {
+    // The warehouse batcher fans a result out to all its participants.
+    // No single member can take credit for a shared result.
+    const single =
+      !input.rows && !input.deliveryIds && input.action === input.sink.sink.actions.upsert;
+    const receipt = !single
+      ? undefined
+      : input.sink.id === 's3' && result.objectStored === true
+        ? 's3'
+        : input.sink.id === 'snowflake' && batch.singleRow === true
+          ? 'snowflake'
+          : input.sink.id === 'postgres' &&
+              Array.isArray(outcome.result) &&
+              outcome.result.length === 1 &&
+              record(outcome.result[0]).datum_written === 1
+            ? 'postgres'
+            : undefined;
     const farId =
       input.action.far_id === undefined ? undefined : jsonPointer(result, input.action.far_id);
     return {
       status: 'ok',
+      ...(receipt ? { providerReceipt: receipt } : {}),
       ...(farId === undefined || farId === null ? {} : { farId: String(farId) }),
       ...(omittedFields ? { omittedFields } : {}),
       /*

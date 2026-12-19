@@ -161,7 +161,13 @@ export async function invokeS3Api(
     void response.body?.cancel().catch(() => undefined);
     const status = response.status;
     if (status === 200)
-      return { ok: true, result: verify ? { valid: true } : { status }, store: invocation.store };
+      return {
+        ok: true,
+        result: verify
+          ? { valid: true }
+          : { status, ...(response.headers.get('etag')?.trim() ? { objectStored: true } : {}) },
+        store: invocation.store,
+      };
     if (status === 429 || status === 503)
       return {
         ok: false,

@@ -364,6 +364,12 @@ export const ListDiscoveredTargetsOutput = z.object({
 
 export const SendMemberCardInput = z
   .strictObject({
+    action_id: z
+      .uuid()
+      .optional()
+      .describe(
+        'Link your approved or attempted team_card action for this member. A provider receipt confirms posting to the team only.',
+      ),
     dryRun: z
       .boolean()
       .optional()

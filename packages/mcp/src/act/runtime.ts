@@ -15,6 +15,8 @@ export interface ActServer {
   id: string;
   slug: string;
   policy: GatewayPolicy;
+  revision?: number;
+  generation?: number;
 }
 export interface ActServices {
   authorize(): Promise<void>;
@@ -55,6 +57,7 @@ export interface ActServices {
   ): Promise<unknown>;
 }
 type CanonicalEntry = {
+  binding: string;
   ordinal: number;
   server: string;
   tool: string;
@@ -75,10 +78,12 @@ export function canonicalPlanEntry(
   const refs = findReferences(args, server.policy.embed).map((ref) => ({
     ...(ref.memberId ? { member: ref.memberId } : ref.token ? { token: ref.token } : {}),
     field: ref.field,
-    ...(ref.position ? { path: ref.path, position: ref.position } : {}),
+    path: ref.path,
+    ...(ref.position ? { position: ref.position } : {}),
   }));
   return {
     ordinal,
+    binding: actHash([2, server.revision, server.generation, server.policy, args]),
     server: server.id,
     tool,
     references: [...new Map(refs.map((ref) => [canonicalActJson(ref), ref])).values()].sort(
@@ -176,6 +181,11 @@ export class ActExecution {
       const gate = async (current: ActServer) => {
         this.checkTime();
         await this.services.authorize();
+        if (
+          canonicalPlanEntry(ordinal, current, request.name as string, args).binding !==
+          entry.binding
+        )
+          throw new SandboxStop('CONFLICT', 'Gateway policy changed during this run.');
         this.maxCalls = Math.min(this.maxCalls, current.policy.act_max_calls ?? 25);
         this.maxMembers = Math.min(this.maxMembers, current.policy.act_max_members ?? 100);
         this.threshold = Math.min(this.threshold, current.policy.require_plan_over);
@@ -220,7 +230,8 @@ export class ActExecution {
           tool: request.name,
           references: preview.references.map(
             ({ memberRef, memberLabel, field, path, position, token }) => ({
-              ...(position ? { path, position } : {}),
+              ...(path ? { path } : {}),
+              ...(position ? { position } : {}),
               ...(token ? { token } : {}),
               memberRef,
               memberLabel,

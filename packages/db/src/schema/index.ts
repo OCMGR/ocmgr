@@ -25,6 +25,7 @@ export * from './migrations.js';
 export * from './non-person-accounts.js';
 export * from './notes.js';
 export * from './oauth.js';
+export * from './operations.js';
 export * from './ops.js';
 export * from './organisation-aliases.js';
 export * from './organisation-exclusions.js';

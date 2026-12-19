@@ -569,6 +569,7 @@ export function registerMembers(program: Command): void {
 
   members
     .command('send-card <memberId>')
+    .option('--action-id <id>', 'Confirm a team_card action on a provider receipt')
     .option('--event-id <id>', 'Event data.event_id; derives a retry key for 30 days')
     .option(
       '--idempotency-key <key>',
@@ -594,6 +595,7 @@ export function registerMembers(program: Command): void {
         async (
           out,
           opts: GlobalOptions & {
+            actionId?: string;
             connection: string;
             channel?: string;
             user?: string;
@@ -605,6 +607,7 @@ export function registerMembers(program: Command): void {
         ) => {
           const ws = requireWorkspace(opts.workspace);
           const input = TOOL_DEFINITIONS.send_member_card.input.parse({
+            action_id: opts.actionId,
             member_id: memberId,
             connection_id: opts.connection,
             channel_id: opts.channel,
@@ -627,6 +630,7 @@ export function registerMembers(program: Command): void {
                   ...(opts.idempotencyKey === undefined
                     ? {}
                     : { idempotency_key: opts.idempotencyKey }),
+                  ...(input.action_id ? { actionId: input.action_id } : {}),
                   memberId,
                   connectionId: opts.connection,
                   ...(opts.channel !== undefined ? { channelId: opts.channel } : {}),
