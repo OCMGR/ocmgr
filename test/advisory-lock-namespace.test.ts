@@ -156,6 +156,7 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/engine/src/sinks/organisation-cleanup.ts',
       'packages/engine/src/sinks/selection.ts',
       'packages/engine/src/usage-alerts.ts',
+      'packages/engine/src/workflow.ts',
       'packages/events/src/held.ts',
       'packages/events/src/mcp-subscriptions.ts',
       'packages/events/src/mcp-subscriptions.ts',
@@ -252,6 +253,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'SINK_SWEEP_LOCK_CLASS',
       'SINK_SWEEP_LOCK_CLASS',
       '20260918',
+      // Serialise workflow revisions for a single subscription.
+      '20261219',
       // Held destination decisions and remote filter/enable are one serialized operation.
       '20261209',
       '20261016',

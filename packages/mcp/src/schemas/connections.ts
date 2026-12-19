@@ -69,6 +69,7 @@ export const UpdateConnectionOutput = z.object({
 export const ListConnectionsInput = z.strictObject({});
 
 export const ConnectionView = ConnectionHealth.extend({
+  issues: z.array(z.object({ id: z.uuid(), reason: z.string(), assigned: z.boolean() })).optional(),
   provider: ProviderId.optional().describe(
     'Read-only provider for enrichment credential connections only.',
   ),

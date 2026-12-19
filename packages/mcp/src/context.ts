@@ -75,6 +75,7 @@ export class ToolAccessError extends Error {
 export class ExploreRateLimitError extends Error {}
 
 export interface ApiKeyCapabilities {
+  notificationEmail?: string;
   /** Bound only for an authenticated person; never API keys or stdio. */
   createWorkspace?: (
     input: import('@ocmgr/core').WorkspaceCreation,
@@ -470,6 +471,7 @@ export function directContext(options: DirectContextOptions): ToolContext {
       }),
     ...(options.noteMentions === undefined ? {} : { noteMentions: options.noteMentions }),
     ...(options.feedbackNotify === undefined ? {} : { feedbackNotify: options.feedbackNotify }),
+    ...(options.notificationEmail ? { notificationEmail: options.notificationEmail } : {}),
     agentChannel: options.agentChannel ?? false,
     ...(options.agentPrivacy === undefined ? {} : { agentPrivacy: options.agentPrivacy }),
     workspaceId: options.workspaceId,

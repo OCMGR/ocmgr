@@ -77,9 +77,13 @@ describe('BigQuery reviewed transport', () => {
     const ctx = { connectionId, config, credentials, fetch: fetcher, now: () => time };
     expect(await invokeBigQuery(ctx, mapping, [row], ['d1'])).toMatchObject({
       status: 'ok',
+      providerReceipt: 'bigquery',
       response: { body: { dmlStats: { insertedRowCount: '1' } } },
     });
     await invokeBigQuery(ctx, mapping, [row], ['d1']);
+    expect(await invokeBigQuery(ctx, mapping, [row, row], ['d2', 'd3'])).not.toHaveProperty(
+      'providerReceipt',
+    );
     expect(exchanges).toBe(1);
     time += 3550_000;
     await invokeBigQuery(ctx, mapping, [row], ['d1']);

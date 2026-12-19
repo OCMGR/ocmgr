@@ -5,6 +5,7 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { assertPieceEgress, sinkMappingById } from '@ocmgr/pieces-host';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { bindContactDelivery } from '../community-actions.js';
 import { RequestRefusedError } from '../errors.js';
 import {
   IdempotencyEventId,
@@ -13,6 +14,7 @@ import {
   idempotencyPrincipal,
   idempotentWrite,
 } from '../idempotency.js';
+import { operationsAccess } from '../operations-access.js';
 import { organisationReadySql } from '../organisation-erasure.js';
 import { organisationKeyOf } from '../organisation-key.js';
 import {
@@ -26,6 +28,12 @@ import { SinkFilter } from './shared.js';
 
 export const SendToSinkInput = z
   .strictObject({
+    action_id: z
+      .uuid()
+      .optional()
+      .describe(
+        'Link one member write to your contact (CRM) or profile_sync (Google Sheets, BigQuery, PostgreSQL, Snowflake or S3) action.',
+      ),
     sink: z.string().min(1).describe('The sink id or name.'),
     organisation_ids: z
       .array(z.string().min(1))
@@ -89,6 +97,20 @@ export async function sendToSink(
       throw new RequestRefusedError(
         'USAGE',
         'Use sink backfill with the member filter to send activity rows.',
+      );
+    if (
+      input.action_id &&
+      ((sink.kind !== 'crm' &&
+        !(
+          sink.kind === 'warehouse' &&
+          ['google-sheets', 'bigquery', 's3', 'snowflake', 'postgres'].includes(sink.mapping)
+        )) ||
+        sink.subject !== 'member' ||
+        input.member_ids?.length !== 1)
+    )
+      throw new RequestRefusedError(
+        'USAGE',
+        'Link an action only to a single CRM, Google Sheets, BigQuery, PostgreSQL, Snowflake or S3 member write.',
       );
     const organisation = sink.subject === 'organisation';
     if (organisation !== (input.organisation_ids !== undefined))
@@ -175,6 +197,23 @@ export async function sendToSink(
       else chosen.push(id);
       seen.add(id);
     }
+    if (input.action_id) {
+      const member = chosen[0];
+      if (!member)
+        throw new RequestRefusedError(
+          'CONFLICT',
+          'The member is ineligible. No action was linked.',
+        );
+      if (dry_run)
+        await bindContactDelivery(
+          tx,
+          operationsAccess(actor, false, false),
+          input.action_id,
+          member,
+          undefined,
+          sink.kind === 'crm' ? 'contact' : 'profile_sync',
+        );
+    }
     if (dry_run)
       return {
         sink: sink.id,
@@ -233,6 +272,21 @@ export async function sendToSink(
               memberId: schema.sinkDeliveries.memberId,
               organisationId: schema.sinkDeliveries.organisationId,
             });
+    const bound = created[0];
+    if (input.action_id && !bound?.memberId)
+      throw new RequestRefusedError(
+        'CONFLICT',
+        'Delivery already queued. No new action was linked. Check Outbox.',
+      );
+    if (input.action_id && bound?.memberId)
+      await bindContactDelivery(
+        tx,
+        operationsAccess(actor, false, false),
+        input.action_id,
+        bound.memberId,
+        bound.id,
+        sink.kind === 'crm' ? 'contact' : 'profile_sync',
+      );
     const delivered = new Map(created.map((row) => [row.organisationId ?? row.memberId, row.id]));
     for (const id of chosen)
       if (!delivered.has(id))

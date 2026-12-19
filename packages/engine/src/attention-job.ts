@@ -1,0 +1,274 @@
+import { schema, type TenantDb, type TenantTx, usageWorkspaces } from '@ocmgr/db';
+import { defineSystemJob } from '@ocmgr/jobs';
+import { and, eq, notInArray, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { openAttention, recoverAttention } from './attention.js';
+import { confirmContact } from './community-actions.js';
+import { preferencesInput } from './notifications.js';
+import { validateRoutingTarget } from './routing/destinations.js';
+import { directMessageChannel, postPrepared } from './routing/slack.js';
+import type { RoutingRuntime } from './routing-jobs.js';
+
+import { claimSources, projectSources, type SourceReader } from './source-attention.js';
+
+const signals = schema.attentionSignals;
+export async function projectAttention(tx: TenantTx) {
+  // If a process dies while posting, the provider may already have accepted
+  // the notification. Keep an explicit unknown outcome and never blind-retry.
+  await tx.execute(
+    sql`update attention_notifications set state='unknown' where state='sending' and due_at<now()-interval '10 minutes'`,
+  );
+  const expired = await tx.execute<{ id: string }>(
+    sql`update gateway_policy_requests set state='expired',decided_at=now() where id in(select id from gateway_policy_requests where state='pending' and expires_at<=now() limit 100 for update skip locked) returning id`,
+  );
+  for (const r of expired.rows) await recoverAttention(tx, sql`operation=${r.id}`, 'expired');
+  const changes = await tx
+    .select()
+    .from(signals)
+    .where(
+      and(
+        eq(signals.pending, true),
+        notInArray(signals.source, ['source_dirty', 'source_verify', 'source_presence']),
+      ),
+    )
+    .orderBy(signals.updatedAt, signals.id)
+    .limit(100)
+    .for('update', { skipLocked: true });
+  for (const s of changes) {
+    if (s.source === 'crm_receipt' || s.source === 'sync_receipt') {
+      await confirmContact(tx, s.delivery);
+      await tx.update(signals).set({ pending: false }).where(eq(signals.id, s.id));
+      continue;
+    }
+    if (s.source === 'routine' && s.state === 'open' && s.reason === 'failed') {
+      const unknown = await tx.execute(
+        sql`select 1 from routine_deliveries where id=${s.delivery} and error_code='outcome_unknown'`,
+      );
+      if (unknown.rows.length) s.reason = 'uncertain';
+    }
+    const operation = `${s.source}:${s.delivery}:${s.revision}`;
+    if (s.state !== 'open' || s.revision > 1)
+      await recoverAttention(
+        tx,
+        sql`delivery_id=${s.delivery} and split_part(operation,':',1)=${s.source}`,
+      );
+    if (s.state === 'open') {
+      let principal = 'workspace',
+        client = '',
+        service = s.service;
+      if (s.source === 'remote' && s.service.startsWith('sub_')) {
+        const [sub] = await tx
+          .select()
+          .from(schema.mcpSubscriptions)
+          .where(eq(schema.mcpSubscriptions.id, s.service));
+        principal = sub?.principal ?? 'restricted';
+        client = sub?.clientId ?? '';
+        service = 'Agent subscription';
+      }
+      if (s.source === 'sink') {
+        const [sink] = await tx
+          .select({ name: schema.sinks.name })
+          .from(schema.sinks)
+          .where(eq(schema.sinks.id, s.service));
+        service = sink?.name ?? 'Sink';
+      }
+      await openAttention(
+        tx,
+        {
+          source: s.source,
+          key: `${s.service}:${s.reason}${s.reason === 'uncertain' ? `:${s.delivery}` : ''}`,
+          principal,
+          client,
+          service,
+          reason: s.reason,
+        },
+        { operation, deliveryId: s.delivery },
+      );
+    }
+    await tx.update(signals).set({ pending: false }).where(eq(signals.id, s.id));
+  }
+  return changes.length;
+}
+
+// Keep summary and individual notifications subject to live subscription access,
+// including the final permission check immediately before a private message.
+const stillVisible =
+  () => sql`(${process.env.OCMGR_WORKFLOWS !== 'off'} or i.source='source_connection') and (i.source<>'source_connection' or exists(select 1 from connections c where c.id::text=split_part(i.source_key,':',1) and (c.status<>'paused' or i.source_key like '%:rotation'))) and (i.principal='workspace' or (i.source not in ('workflow','gateway_call','remote') or exists(
+ select 1 from mcp_subscriptions s where s.principal=i.principal and coalesce(s.client_id,'')=i.client_id
+ and s.expires_at>now() and mcp_subscription_authorized(s.id)
+ and ((i.source='remote' and s.id=split_part(i.source_key,':',1)) or exists(
+ select 1 from issue_occurrences o join workflow_dispatches d on d.id=o.dispatch_id where o.item_id=i.id and o.episode=i.episode and d.destination_id=s.id)))))`;
+export async function scheduleSummaries(tx: TenantTx, at?: Date) {
+  await tx.execute(sql`insert into attention_notifications(recipient,key,kind)
+ select p.recipient,'summary:'||local_time::date::text,'summary' from attention_preferences p
+ cross join lateral(select coalesce(${at?.toISOString() ?? null}::timestamptz,now()) at time zone (p.settings->>'timezone') local_time) t
+ where p.recipient like 'user:%' and p.settings->>'summary'='true' and p.settings->>'enabled'='true'
+ and extract(isodow from local_time)<6 and local_time::time>=(p.settings->>'time')::time
+ and exists(select 1 from attention_items i where i.closed_at is null and ${stillVisible()} and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=p.recipient and f.muted_until>now()) and ((i.assignee=p.recipient and i.principal in (p.recipient,'workspace') and (coalesce(jsonb_array_length(p.settings->'daily'),0)=0 or (p.settings->'daily') ? (case when i.kind='request' then 'opened' else 'assign' end))) or (i.source='gateway' and attention_owner(substr(p.recipient,6)) and (coalesce(jsonb_array_length(p.settings->'daily'),0)=0 or (p.settings->'daily') ? 'opened'))))
+ on conflict do nothing`);
+}
+async function sendOne(
+  db: TenantDb,
+  ws: string,
+  runtime: Pick<RoutingRuntime, 'posterFor' | 'publicUrl'>,
+) {
+  const run = <T>(fn: (tx: TenantTx) => Promise<T>) => db.tenant(ws, fn);
+  const [n] = await run(
+    async (tx) =>
+      (
+        await tx.execute<{ id: string; recipient: string; kind: string; item_id: string | null }>(
+          sql`update attention_notifications set state='sending',due_at=now(),attempts=attempts+1 where id=(select id from attention_notifications where state='pending' and due_at<=now() order by due_at limit 1 for update skip locked) returning id,recipient,kind,item_id`,
+        )
+      ).rows,
+  );
+  if (!n) return false;
+  const load = () =>
+    run(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(schema.attentionPreferences)
+        .where(eq(schema.attentionPreferences.recipient, n.recipient));
+      if (!row) return;
+      const p = preferencesInput.parse(row.settings);
+      if (
+        !p.enabled ||
+        (n.kind === 'summary' && !p.summary) ||
+        (n.kind !== 'summary' && !p.events.some((k) => k === n.kind))
+      )
+        return;
+      if (
+        n.recipient !== 'workspace' &&
+        !(await tx.execute(sql`select 1 where attention_team_member(${n.recipient.slice(5)})`)).rows
+          .length
+      )
+        return;
+      if (
+        n.kind === 'summary' &&
+        !(
+          await tx.execute(sql`select 1 from attention_items i where i.closed_at is null and ${stillVisible()}
+ and ((i.assignee=${n.recipient} and i.principal in ('workspace',${n.recipient}) and (case when i.kind='request' then ${!p.daily?.length || p.daily.includes('opened')}::boolean else ${!p.daily?.length || p.daily.includes('assign')}::boolean end)) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)) and ${!p.daily?.length || p.daily.includes('opened')}))
+ and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and f.muted_until>now()) limit 1`)
+        ).rows.length
+      )
+        return;
+      if (n.item_id) {
+        const valid =
+          await tx.execute(sql`select 1 from attention_items i where i.id=${n.item_id} and ${stillVisible()} and (i.principal in ('workspace',${n.recipient}) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)))) and (i.closed_at is not null)=${['resolve', 'resolved'].includes(n.kind)}
+ and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and muted_until>now())
+ and (${n.recipient}='workspace' or (i.source='gateway' and attention_owner(substr(${n.recipient},6))) or (${n.kind}='mention' and i.principal='workspace') or i.assignee=${n.recipient} or exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and following))`);
+        if (!valid.rows.length) return;
+      }
+      await validateRoutingTarget(
+        tx,
+        p.connection,
+        p.target === 'workspace'
+          ? { kind: 'channel', channelId: p.destination }
+          : { kind: 'user', userId: p.destination },
+      );
+      return p;
+    });
+  let status = 'skipped',
+    posting = false;
+  try {
+    const p = await load();
+    if (p && runtime.publicUrl) {
+      const dest = await runtime.posterFor(ws, p.connection);
+      if ('skip' in dest) throw new Error('Unavailable destination');
+      const channel =
+        p.target === 'personal'
+          ? (await directMessageChannel(run, p.connection, p.destination, dest.poster)).channelId
+          : p.destination;
+      await postPrepared(dest.poster, channel, async () => {
+        const current = await load();
+        if (
+          !current ||
+          current.connection !== p.connection ||
+          current.destination !== p.destination
+        )
+          throw new Error('Target changed');
+        const url = new URL('/attention', runtime.publicUrl);
+        if (n.item_id) url.searchParams.set('item', n.item_id);
+        const text =
+          (n.kind === 'summary'
+            ? 'Review your open work in Datum'
+            : n.kind === 'mention'
+              ? 'A teammate asked you to review an issue in Datum'
+              : n.kind === 'resolved' || n.kind === 'resolve'
+                ? 'An issue in Datum was resolved'
+                : 'There is an update in Datum Needs attention') +
+          ' · ' +
+          url.href;
+        posting = true;
+        return { text, blocks: [{ type: 'section', text: { type: 'plain_text', text } }] };
+      });
+      status = 'sent';
+    }
+  } catch {
+    status = posting ? 'unknown' : 'failed';
+  }
+  await run((tx) =>
+    tx.execute(
+      sql`update attention_notifications set state=case when ${status}='failed' and attempts<4 then 'pending' else ${status} end,due_at=now()+interval '5 minutes'*attempts where id=${n.id}`,
+    ),
+  );
+  return true;
+}
+
+// Retention continues while new reporting is paused. RLS independently bounds every delete.
+export async function pruneOperations(db: TenantDb) {
+  await db.sweeper(async (tx) => {
+    await tx.execute(
+      sql`delete from workflow_steps where id in(select id from workflow_steps where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
+    );
+    await tx.execute(
+      sql`delete from workflow_runs where id in(select id from workflow_runs where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
+    );
+    await tx.execute(
+      sql`delete from workflow_dispatches where id in(select id from workflow_dispatches where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
+    );
+    await tx.execute(
+      sql`delete from gateway_policy_requests where id in(select id from gateway_policy_requests where decided_at<now()-interval '90 days' order by decided_at,id limit 1000)`,
+    );
+    await tx.execute(
+      sql`delete from attention_notifications where id in(select id from attention_notifications where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
+    );
+    await tx.execute(
+      sql`delete from attention_signals where id in(select id from attention_signals where updated_at<now()-interval '90 days' and state='recovered' order by updated_at,id limit 1000)`,
+    );
+    await tx.execute(
+      sql`delete from attention_items where id in(select id from attention_items where closed_at<now()-interval '90 days' order by closed_at,id limit 1000)`,
+    );
+  });
+}
+
+export function attentionJob(
+  runtime: Pick<RoutingRuntime, 'posterFor' | 'publicUrl'> & SourceReader,
+) {
+  return defineSystemJob({
+    name: 'events.attention',
+    schema: z.object({}),
+    queue: { policy: 'singleton', retryLimit: 0, expireInSeconds: 120 },
+    sendOptions: () => ({ singletonKey: 'events.attention' }),
+    work: { localConcurrency: 1 },
+    run: async (_payload, ctx) => {
+      await pruneOperations(ctx.db);
+
+      let failures = 0;
+      for (const ws of await usageWorkspaces(ctx.db)) {
+        if (ctx.signal?.aborted) break;
+        try {
+          const claimed = await ctx.db.tenant(ws, claimSources);
+          await ctx.db.tenant(ws, (tx) => projectSources(tx, runtime, claimed));
+          if (process.env.OCMGR_WORKFLOWS !== 'off') await ctx.db.tenant(ws, projectAttention);
+          if (process.env.OCMGR_ATTENTION_ALERTS !== 'on') continue;
+          await ctx.db.tenant(ws, scheduleSummaries);
+          for (let n = 0; n < 10 && !ctx.signal?.aborted; n++)
+            if (!(await sendOne(ctx.db, ws, runtime))) break;
+        } catch {
+          failures++;
+        }
+      }
+      if (failures) throw new Error(`Attention processing failed for ${failures} workspaces.`);
+    },
+  });
+}

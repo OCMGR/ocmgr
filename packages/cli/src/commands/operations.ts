@@ -1,0 +1,187 @@
+import { directContext, TOOL_DEFINITIONS, type ToolDefinition } from '@ocmgr/mcp';
+import type { Command } from 'commander';
+import type { z } from 'zod';
+import { terminalActor } from '../actor.js';
+import { openHandles, requireWorkspace } from '../context.js';
+import { CliError } from '../errors.js';
+import { type GlobalOptions, withOutput } from './shared.js';
+
+function register<I extends z.ZodType, O extends z.ZodType>(
+  root: Command,
+  name: string,
+  title: string,
+  tool: ToolDefinition<I, O>,
+) {
+  root
+    .command(name)
+    .description(title)
+    .option('--input <json>', 'JSON object matching the REST or MCP input')
+    .option('--id <uuid>', 'Record identifier')
+    .option('--limit <n>', 'Page size')
+    .option('--cursor <cursor>', 'Next page')
+    .action(
+      withOutput(
+        async (
+          out,
+          opts: GlobalOptions & { input?: string; limit?: string; cursor?: string; id?: string },
+        ) => {
+          let body: unknown = {};
+          try {
+            body = JSON.parse(opts.input ?? '{}');
+          } catch {
+            throw new CliError('USAGE', 'Provide a JSON object with --input.');
+          }
+          if (!body || typeof body !== 'object' || Array.isArray(body))
+            throw new CliError('USAGE', 'Provide a JSON object with --input.');
+          const q = tool.input.parse({
+            ...body,
+            ...(opts.limit ? { limit: Number(opts.limit) } : {}),
+            ...(opts.cursor ? { cursor: opts.cursor } : {}),
+            ...(opts.id ? { id: opts.id } : {}),
+          });
+          if (opts.dryRun && tool.write) {
+            out.result({ dryRun: true, action: tool.name });
+            return;
+          }
+          const h = openHandles();
+          try {
+            const ctx = directContext({
+              db: h.db,
+              workspaceId: requireWorkspace(opts.workspace),
+              actor: terminalActor(),
+              adminEnabled: true,
+              writeEnabled: true,
+              surface: 'cli',
+            });
+            out.result(await tool.handler(ctx, q));
+          } finally {
+            await h.close();
+          }
+        },
+      ),
+    );
+}
+export function gatewayCommands(root: Command) {
+  register(
+    root,
+    'actions',
+    'Discover protected actions and suggested inputs',
+    TOOL_DEFINITIONS.list_gateway_actions,
+  );
+  register(
+    root,
+    'request',
+    'Request a protected field mapping for owner review',
+    TOOL_DEFINITIONS.propose_gateway_policy,
+  );
+  register(
+    root,
+    'request-status',
+    'Check a protected connection request',
+    TOOL_DEFINITIONS.get_gateway_request,
+  );
+  register(
+    root,
+    'decision',
+    'Record a protected connection decision in an owner session',
+    TOOL_DEFINITIONS.decide_gateway_request,
+  );
+}
+export function eventsCommands(root: Command) {
+  const run = root.command('run').description('Report workflow execution and read progress');
+  register(
+    root,
+    'reporting',
+    'Configure opt-in progress reporting for an event subscription',
+    TOOL_DEFINITIONS.configure_workflow_reporting,
+  );
+  register(
+    run,
+    'start',
+    'Start a workflow using the complete received event identifier',
+    TOOL_DEFINITIONS.start_workflow_run,
+  );
+  register(
+    run,
+    'report',
+    'Report an ordered batch of workflow outcomes',
+    TOOL_DEFINITIONS.report_workflow_progress,
+  );
+  register(
+    run,
+    'show',
+    'Inspect observed and reported workflow steps',
+    TOOL_DEFINITIONS.get_workflow_run,
+  );
+}
+export function actionsCommands(root: Command) {
+  register(
+    root,
+    'timeline',
+    'Read contributions and actions in chronological order',
+    TOOL_DEFINITIONS.list_member_timeline,
+  );
+  register(
+    root,
+    'list',
+    'List reported outreach and decisions separately from contributions',
+    TOOL_DEFINITIONS.list_community_actions,
+  );
+  register(
+    root,
+    'show',
+    'Inspect action evidence and outcome',
+    TOOL_DEFINITIONS.get_community_action,
+  );
+  register(
+    root,
+    'report',
+    'Report a community action without asserting verified contact',
+    TOOL_DEFINITIONS.report_community_action,
+  );
+}
+export function attentionCommands(root: Command) {
+  register(root, 'list', 'List visible issues and requests', TOOL_DEFINITIONS.list_attention_items);
+  register(
+    root,
+    'summary',
+    'Count active work and surface assigned items',
+    TOOL_DEFINITIONS.get_attention_summary,
+  );
+  register(
+    root,
+    'show',
+    'Inspect an issue or request and related operations',
+    TOOL_DEFINITIONS.get_attention_item,
+  );
+  register(
+    root,
+    'triage',
+    'Claim, discuss or resolve an issue as a teammate',
+    TOOL_DEFINITIONS.triage_issue,
+  );
+  register(
+    root,
+    'preferences',
+    'Read private or workspace notification preferences',
+    TOOL_DEFINITIONS.get_attention_preferences,
+  );
+  register(
+    root,
+    'notify',
+    'Save private or workspace notifications',
+    TOOL_DEFINITIONS.set_attention_preferences,
+  );
+}
+export function registerOperations(program: Command) {
+  register(
+    program.command('automations').description('Inspect automation runs'),
+    'list',
+    'List automation runs and pending reports',
+    TOOL_DEFINITIONS.list_automations,
+  );
+  actionsCommands(
+    program.command('actions').description('Review community outreach and decisions'),
+  );
+  attentionCommands(program.command('attention').description('Manage issues and requests'));
+}

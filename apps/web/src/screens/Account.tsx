@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   disableTwoFactor,
@@ -60,6 +61,15 @@ export function Account() {
       <ScrollPage>
         <div className="flex min-w-0 max-w-5xl flex-col gap-6 px-4 pb-6 pt-1 md:gap-9 md:p-10">
           <Profile />
+          <section className="flex flex-col gap-2">
+            <h2>Needs attention</h2>
+            <Link className="text-accent" to="/attention" search={{ state: 'closed' }}>
+              Resolved items →
+            </Link>
+            <Link className="text-accent" to="/attention" search={{ preferences: true }}>
+              Notification preferences →
+            </Link>
+          </section>
           <section aria-labelledby="account-workspaces" className="flex flex-col gap-2 md:hidden">
             <h2 id="account-workspaces" className="text-base text-muted">
               Your workspaces

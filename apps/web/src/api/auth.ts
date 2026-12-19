@@ -21,6 +21,8 @@ import { BASE_URL, hideErrorDetails, SERVER_ERROR } from './client.js';
 
 /** What `/auth/context` answers. The only endpoint that is useful unauthenticated. */
 export interface AuthContext {
+  workflows?: boolean;
+  attentionAlerts?: boolean;
   signedIn: boolean;
   methods: { magicLink: boolean; github: boolean; slack: boolean };
   user?: {

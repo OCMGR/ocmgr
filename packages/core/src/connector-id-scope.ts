@@ -7,6 +7,8 @@ export const CONNECTOR_ID_SCOPES = {
   github: 'global',
   slack: 'global',
   teams: 'instance',
+  tightknit: 'instance',
+  'slack-workflows': 'instance',
   'slack-export': 'global',
   discord: 'global',
   stackoverflow: 'global',
@@ -101,6 +103,8 @@ export function idNamespaceSelectors(namespace: string): string[] {
  */
 export const CONNECTOR_INSTANCE_KEYS = {
   teams: ['tenantId', 'teamId'],
+  tightknit: ['communityName'],
+  'slack-workflows': ['teamId', 'appId', 'workflowId'],
   discourse: ['baseUrl'],
   vanilla: ['baseUrl'],
   flarum: ['baseUrl'],

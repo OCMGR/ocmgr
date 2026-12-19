@@ -64,6 +64,24 @@ const invoke = (fetcher: typeof fetch, extra = {}) =>
     },
     { snowflakeFetch: fetcher },
   );
+it.each([
+  ['0', '1', true],
+  ['1', '1', false],
+  ['0', '0', false],
+] as const)('only accepts exact merge totals %s %s', async (i, u, confirmed) => {
+  const reply = await invoke(async () =>
+    Response.json({
+      code: '090001',
+      resultSetMetaData: {
+        rowType: [{ name: 'number of rows inserted' }, { name: 'number of rows updated' }],
+      },
+      data: [[i, u]],
+    }),
+  );
+  expect(reply.ok).toBe(true);
+  if (confirmed) expect(reply).toHaveProperty('result.body.singleRow', true);
+  else expect(reply).not.toHaveProperty('result.body.singleRow');
+});
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();

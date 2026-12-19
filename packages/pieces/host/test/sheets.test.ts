@@ -109,7 +109,7 @@ describe('google-sheets sink', () => {
           redacted: false,
         },
       }),
-    ).toMatchObject({ status: 'ok' });
+    ).toMatchObject({ status: 'ok', providerReceipt: 'google-sheets' });
     const col = (name: string) => HEADER.indexOf(name);
     expect(sheet.tabs.ocmgr_members?.[1]?.[0]).toBe(ada);
     expect(sheet.tabs.ocmgr_members?.[1]?.[col('name')]).toBe('Ada Lovelace');
@@ -126,7 +126,7 @@ describe('google-sheets sink', () => {
           redacted: false,
         },
       }),
-    ).toMatchObject({ status: 'ok', farId: '2' });
+    ).toMatchObject({ status: 'ok', farId: '2', providerReceipt: 'google-sheets' });
     expect(sheet.tabs.ocmgr_members).toHaveLength(2);
     expect(sheet.tabs.ocmgr_members?.[1]?.[col('name')]).toBe('Ada King');
     expect(sheet.tabs.ocmgr_members?.[1]?.[col('title')]).toBe('typed by a human');

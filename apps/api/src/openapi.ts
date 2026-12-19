@@ -257,6 +257,8 @@ function registerAuthPaths(registry: OpenAPIHono['openAPIRegistry']): void {
                 )
                 .optional(),
               activeWorkspaceId: z.string().nullable().optional(),
+              workflows: z.boolean().optional(),
+              attentionAlerts: z.boolean().optional(),
             }),
           },
         },

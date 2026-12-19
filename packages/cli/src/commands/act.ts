@@ -14,6 +14,7 @@ export function registerAct(program: Command) {
     .option('--file <path>', 'Read the JavaScript body from a local file')
     .option('--continuation <token>', 'Resume with the same code and an opaque continuation token')
     .option('--dry-run', 'Preview gateway calls without forwarding')
+    .option('--run-id <id>', 'Link protected operations to a verified workflow run')
     .option('--plan-hash <hash>', 'Enforce the reviewed dry-run plan')
     .action(
       withOutput(
@@ -25,6 +26,7 @@ export function registerAct(program: Command) {
             continuation?: string;
             dryRun?: boolean;
             planHash?: string;
+            runId?: string;
           },
         ) => {
           if ((opts.code === undefined) === (opts.file === undefined))
@@ -33,6 +35,7 @@ export function registerAct(program: Command) {
             continuation: opts.continuation,
             dry_run: opts.dryRun,
             plan_hash: opts.planHash,
+            run_id: opts.runId,
             code: opts.code ?? (await readFile(opts.file as string, 'utf8')),
           });
           const h = openHandles();

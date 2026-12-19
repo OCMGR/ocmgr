@@ -11,6 +11,7 @@ import {
 import { mcpLiveEventId, mcpTenantId } from './mcp-tenant.js';
 import { publishTracked } from './outbox-publish.js';
 import type { EventsClient } from './outpost.js';
+import { reportingReference } from './workflow-dispatch.js';
 
 export const isMcpSubscription = (id: string) => id.startsWith('sub_');
 
@@ -142,6 +143,9 @@ export async function publishMcpSent(
   const id = mcpLiveEventId(input.workspaceId, input.eventId, tenant, input.subscription.id);
   const published = await publishTracked(input.run, client, tenant, async () => {
     await input.authorize();
+    const reporting = await input.run((tx) =>
+      reportingReference(tx, tenant, input.subscription.id, input.eventId, id),
+    );
     return {
       id,
       workspaceId: tenant,
@@ -150,7 +154,7 @@ export async function publishMcpSent(
         eventId: id,
         name,
         timestamp: input.occurredAt.toISOString(),
-        data,
+        data: reporting ? { ...data, reporting } : data,
         // Not a position in the event log: leave the subscription's own replay
         // watermark exactly where it was.
         cursor: input.subscription.replayCursor ?? '0',

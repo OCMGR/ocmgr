@@ -412,6 +412,7 @@ export const send_member_card = // ---------------------------------------------
             : { idempotency_key: input.idempotency_key }),
           ...(input.event_id === undefined ? {} : { event_id: input.event_id }),
           ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
+          ...(input.action_id ? { actionId: input.action_id } : {}),
           memberId: input.member_id,
           connectionId: input.connection_id,
           ...(input.channel_id !== undefined ? { channelId: input.channel_id } : {}),

@@ -1600,6 +1600,18 @@ export async function deliverSink(
         .update(sinkDeliveries)
         .set({
           status: 'sent',
+          providerReceipt:
+            process.env.OCMGR_WORKFLOWS !== 'off' &&
+            !erased &&
+            row.action === 'upsert' &&
+            loaded.mapping.subject === 'member'
+              ? loaded.mapping.sink.kind === 'crm' && outcome.farId
+                ? 'crm'
+                : loaded.mapping.sink.kind === 'warehouse' &&
+                    outcome.providerReceipt === loaded.mapping.id
+                  ? outcome.providerReceipt
+                  : null
+              : null,
           ...(claim.organisationHeadcount !== undefined && claim.organisationHeadcount > 0
             ? { organisationHeadcount: claim.organisationHeadcount }
             : {}),
