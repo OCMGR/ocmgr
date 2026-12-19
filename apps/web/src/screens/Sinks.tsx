@@ -1,5 +1,5 @@
 /**
- * Settings → Destinations, the records half: where this community is written
+ * Destinations, the records half: where this community is written
  * *into* (ADR 0031), and the row layout both halves of the list share.
  *
  * Event destinations deliver *messages*; a sink keeps *state* — a contact in a
@@ -62,8 +62,10 @@ import {
 } from '../lib/segment-filter.js';
 import { Confirm } from '../ui/Confirm.js';
 import { inputClass } from '../ui/Field.js';
+import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
+import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { grouped } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { useToast } from '../ui/Toast.js';
@@ -332,8 +334,8 @@ export function DestinationListRow({
       <IconTile>{icon}</IconTile>
       <div className="flex min-w-0 grow flex-col gap-0.5">
         <Link
-          to="/settings"
-          search={{ section: 'destinations', destination }}
+          to="/destinations"
+          search={{ destination }}
           className="truncate text-row leading-5 font-semibold text-ink after:absolute after:inset-0 after:content-['']"
         >
           {name}
@@ -584,19 +586,17 @@ export const vendorOf = (id: string): string =>
 const mappingsIn = (family: SinkFamily) =>
   (Object.keys(MAPPINGS) as SinkMappingId[]).filter((id) => MAPPINGS[id].family === family);
 
-/**
- * The first mapping that writes through a connection of this kind, and its
- * family: what a new sink's form starts on when it is opened for a connection
- * somebody has just made. Undefined for a kind no mapping writes through.
- */
-export function mappingForConnectionKind(
-  kind: string,
-): { mapping: SinkMappingId; family: SinkFamily } | undefined {
-  const mapping = (Object.keys(MAPPINGS) as SinkMappingId[]).find(
-    (id) => sinkSourceKind(id) === kind,
-  );
-  return mapping === undefined ? undefined : { mapping, family: MAPPINGS[mapping].family };
-}
+// One tile per connection kind. Keep every subject in the mapping selector.
+export const recordOptions = [...new Set(Object.keys(MAPPINGS).map(sinkSourceKind))].flatMap(
+  (kind) => {
+    const choices = (Object.keys(MAPPINGS) as SinkMappingId[]).filter(
+      (id) => sinkSourceKind(id) === kind,
+    );
+    const mapping = choices.find((id) => mappingSubject(id) === 'member') ?? choices[0];
+    if (!mapping) return [];
+    return { kind, mapping, family: MAPPINGS[mapping].family, name: vendorOf(mapping) };
+  },
+);
 
 /** A connection that has stopped: every write through it is held until somebody reconnects. */
 const stoppedConnection = (connection: Connection | undefined) =>
@@ -1042,13 +1042,14 @@ export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
   const navigate = useNavigate();
   const open = () =>
     void navigate({
-      to: '/settings',
-      search: { section: 'destinations', destination: sinkDestination(sink.id) },
+      to: '/destinations',
+      search: { destination: sinkDestination(sink.id) },
     });
   const toggle = actions.find((a) => a.label === 'Switch on' || a.label === 'Switch off');
   return (
     <DeliveryCard
       name={sink.name}
+      status={summary.status}
       sourceKind={sinkSourceKind(sink.mapping)}
       kind={`Sink · ${sink.subject === 'organisation' ? 'organizations' : sink.subject === 'activity' ? 'activity' : 'members'}`}
       destination={sinkDestination(sink.id)}
@@ -1083,8 +1084,6 @@ export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
         ) : undefined
       }
     >
-      {sink.archivedAt && <span className="text-fine text-muted">Archived</span>}
-      {!sink.verifiedAt && <span className="text-fine text-muted">Not verified</span>}
       {!sink.deliveryStats && (
         <>
           <span className="text-fine text-muted">{summary.last}</span>
@@ -1356,20 +1355,25 @@ export function DeliveryCard({
   const overflow =
     prefix && rest.every((t) => t.startsWith(`${prefix}.`)) ? `${prefix}.*` : 'topics';
   return (
-    <div className="relative flex min-w-0 flex-col gap-2.5 rounded-panel border border-rule px-4 py-3.5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+    <div className="relative flex min-w-0 flex-col gap-2.5 px-4 py-3.5 xl:grid xl:grid-cols-[minmax(180px,1fr)_minmax(150px,0.7fr)_90px_minmax(168px,0.7fr)_84px] xl:items-center xl:gap-x-5">
+      <div className="flex items-start justify-between gap-3 xl:contents">
+        <div className="min-w-0 md:relative md:pl-10 xl:col-start-1 xl:row-start-1">
+          {sourceKind && (
+            <span className="absolute left-0 top-1/2 hidden -translate-y-1/2 md:block">
+              <IntegrationIcon kind={sourceKind} size={26} />
+            </span>
+          )}
           <span className="block text-fine text-muted first-letter:uppercase">{kind}</span>
           <Link
-            to="/settings"
-            search={{ section: 'destinations', destination }}
+            to="/destinations"
+            search={{ destination }}
             className={cx(
               'block truncate text-row font-medium hover:underline',
               kind === 'webhook' && subtitle === undefined && 'font-mono text-cell font-normal',
             )}
             title={name}
           >
-            {sourceKind && <SourceIcon decorative kind={sourceKind} name={name} />} {name}
+            {name}
           </Link>
           {subtitle !== undefined && (
             <span className="block truncate font-mono text-fine text-muted" title={subtitle}>
@@ -1377,7 +1381,7 @@ export function DeliveryCard({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 xl:col-start-5 xl:row-start-1 xl:justify-end">
           <Tooltip
             content={
               disabledReason ??
@@ -1409,16 +1413,19 @@ export function DeliveryCard({
         </div>
       </div>
       {status !== undefined && (
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 xl:col-start-2 xl:row-start-1 xl:items-start xl:flex-col xl:gap-1">
           <StatusPill status={status} />
           {last !== undefined && (
-            <span className={cx('truncate text-fine', toneText(last.tone))} title={last.text}>
+            <span
+              className={cx('max-w-full truncate text-fine', toneText(last.tone))}
+              title={last.text}
+            >
               {last.text}
             </span>
           )}
         </div>
       )}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 xl:col-span-full xl:pl-10 empty:hidden">
         {visible.map((topic) => (
           <span key={topic} className="rounded-chip bg-wash px-1.5 py-0.5 font-mono text-cap">
             {topic}
@@ -1435,11 +1442,11 @@ export function DeliveryCard({
       {stats && (
         <>
           {/* One bar a day, failures stacked on what was delivered, on one
-              scale; quiet greys because a page holds many of these (rule 8). */}
+              scale. Highlight the most recent day. */}
           <div
             role="img"
             aria-label={`Delivered and failed, last ${stats.windowDays} days: ${stats.days.map((d) => `${d.date}: ${d.delivered} delivered, ${d.failed} failed`).join('; ')}`}
-            className="flex h-8 items-end gap-1 border-b border-rule"
+            className="flex h-7 items-end gap-1 xl:col-start-3 xl:row-start-1"
           >
             {stats.days.map((day, index) => (
               <span key={day.date} className="flex h-full grow flex-col justify-end">
@@ -1458,7 +1465,7 @@ export function DeliveryCard({
                         className={cx(
                           'min-h-0.5',
                           day.failed === 0 && 'rounded-t-[2px]',
-                          index === stats.days.length - 1 ? 'bg-muted' : 'bg-faint',
+                          index === stats.days.length - 1 ? 'bg-accent' : 'bg-accent-tint',
                         )}
                         style={{ height: `${(day.delivered / max) * 100}%` }}
                       />
@@ -1468,11 +1475,11 @@ export function DeliveryCard({
               </span>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-fine text-muted">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-base text-muted xl:col-start-4 xl:row-start-1">
             <span>
               <span
                 aria-hidden="true"
-                className="mr-1.5 inline-block size-2 rounded-[2px] bg-faint"
+                className="mr-1.5 inline-block size-2 rounded-[2px] bg-accent-tint"
               />
               {grouped(stats.counts.delivered)} delivered
             </span>
@@ -1515,7 +1522,7 @@ export function DeliveryCard({
           </div>
         </>
       )}
-      {children}
+      <div className="flex flex-wrap gap-2 empty:hidden xl:col-span-full xl:pl-10">{children}</div>
     </div>
   );
 }
@@ -1533,8 +1540,7 @@ export function SinkPage({ id, isOwner }: { id: string; isOwner: boolean }) {
             ? 'self-start text-base text-muted hover:text-ink'
             : 'text-fine text-accent-text'
         }
-        to="/settings"
-        search={{ section: 'destinations' }}
+        to="/destinations"
       >
         {warehouse ? '← Destinations' : '← All destinations'}
       </Link>
@@ -1555,17 +1561,13 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
   const summary = useSinkSummary(sink);
   const connection = useSinkConnection(sink);
   const navigate = useNavigate();
-  const back = () => void navigate({ to: '/settings', search: { section: 'destinations' } });
+  const back = () => void navigate({ to: '/destinations' });
   const { actions, dialogs } = useSinkActions(sink, back);
   const warehouse = isMemberWarehouse(sink.mapping);
   const through = connection && (
     <>
       <Link
-        to={
-          connection.direction === 'sink'
-            ? '/settings/destinations/connections/$id'
-            : '/sources/$id'
-        }
+        to={connection.direction === 'sink' ? '/destinations/connections/$id' : '/sources/$id'}
         params={{ id: connection.id }}
         className={warehouse ? 'hover:underline' : 'text-accent-text hover:underline'}
       >
@@ -1695,14 +1697,16 @@ export function SinkForm({
   sink,
   family = 'crm',
   initialMapping,
+  onProviderChange,
   initialConnectionId,
   onClose,
 }: {
   sink?: Sink;
-  /** Which mappings a new sink is offered: the menu item it was added from. */
+  /** Offer all subject mappings in the selected category. */
   family?: SinkFamily;
   /** A new sink's starting mapping and connection, when opened for one connection. */
   initialMapping?: SinkMappingId;
+  onProviderChange?: (kind: string) => void;
   initialConnectionId?: string;
   onClose: () => void;
 }) {
@@ -1890,6 +1894,7 @@ export function SinkForm({
           onChange={(e) => {
             const next = e.target.value as SinkMappingId;
             setMapping(next);
+            onProviderChange?.(mappingPiece(next));
             setMarkMerges(false);
             setConnectionDraft({});
             /*
@@ -1938,7 +1943,7 @@ export function SinkForm({
           <p role="status" className="py-2 text-base text-ink">
             No {vendorLabel(mapping)} connection yet.{' '}
             <Link
-              to="/settings/destinations/connect/$kind"
+              to="/destinations/connect/$kind"
               params={{ kind: piece }}
               className="text-accent-text hover:underline"
             >
@@ -2005,11 +2010,18 @@ export function SinkForm({
       </div>
     </fieldset>
   );
-  const Form = warehouseDetail ? 'div' : Panel;
+  const [changed, setChanged] = useState(false);
+
   return (
-    <Form
-      className={warehouseDetail ? '@container flex min-w-0 flex-col gap-9' : 'gap-3 px-4 py-4'}
+    <div
+      onChangeCapture={() => setChanged(true)}
+      className={
+        warehouseDetail
+          ? '@container flex min-w-0 flex-col gap-9'
+          : 'flex flex-col rounded-panel border border-rule gap-3 px-4 py-4'
+      }
     >
+      {!sink && <SettingsLeaveGuard pending={busy} dirty={changed} />}
       {warehouseDetail ? (
         <WarehouseSection
           title={title}
@@ -2261,8 +2273,8 @@ export function SinkForm({
           ))}
           {!personal && (
             <p className="text-muted">
-              Personal data in events is off. Choose member ID or turn it on in workspace settings
-              to use verified email.
+              Personal data in events is off. Choose member ID or turn it on in Destinations to use
+              verified email.
             </p>
           )}
         </fieldset>
@@ -2479,6 +2491,6 @@ export function SinkForm({
           )}
         </div>
       )}
-    </Form>
+    </div>
   );
 }

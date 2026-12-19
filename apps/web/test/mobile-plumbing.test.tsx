@@ -160,7 +160,7 @@ it('opens only the selected destination’s attempts from phone settings', async
   expect(within(sheet).getByRole('button', { name: 'Retry now' })).toBeVisible();
   expect(within(sheet).getByRole('link', { name: 'Destination settings →' })).toHaveAttribute(
     'href',
-    '/settings?section=destinations&destination=webhook-phone',
+    '/destinations?destination=webhook-phone',
   );
   await user.click(within(sheet).getByRole('button', { name: 'Retry now' }));
   const confirm = await screen.findByRole('dialog', { name: /Send member.updated to/ });

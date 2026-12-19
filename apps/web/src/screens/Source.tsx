@@ -107,7 +107,7 @@ declare module '@tanstack/react-router' {
   }
 }
 const SOURCE_PATH = '/sources/$id';
-const DESTINATION_CONNECTION_PATH = '/settings/destinations/connections/$id';
+const DESTINATION_CONNECTION_PATH = '/destinations/connections/$id';
 const pathFor = (connection: Pick<Connection, 'direction'>) =>
   isDestinationConnection(connection) ? DESTINATION_CONNECTION_PATH : SOURCE_PATH;
 
@@ -195,7 +195,7 @@ export function Source() {
   );
 }
 
-/** A write-only connection's page, under Settings → Destinations. */
+/** A write-only connection's page, under Destinations. */
 export function DestinationConnection() {
   const { id } = useParams({ from: DESTINATION_CONNECTION_PATH });
   const search = useSearch({ from: DESTINATION_CONNECTION_PATH });
@@ -396,11 +396,7 @@ function ConnectionScreen({
             <p>
               {area === 'destinations' ? 'No connection with this id.' : 'No source with this id.'}{' '}
               {area === 'destinations' ? (
-                <Link
-                  to="/settings"
-                  search={{ section: 'destinations' }}
-                  className="text-accent-text"
-                >
+                <Link to="/destinations" className="text-accent-text">
                   All destinations
                 </Link>
               ) : (
@@ -1047,11 +1043,7 @@ function ConnectionScreen({
                       content="Holds the credential a sink writes with; nothing is read from it."
                       docsHref={docsUrl('sinks')}
                     >
-                      <Link
-                        to="/settings"
-                        search={{ section: 'destinations' }}
-                        className="text-base text-accent-text"
-                      >
+                      <Link to="/destinations" className="text-base text-accent-text">
                         Destinations writing through it →
                       </Link>
                     </Tooltip>
@@ -1405,7 +1397,7 @@ function Header({
     <PageHeader
       parent={
         area === 'destinations'
-          ? { label: 'Destinations', to: '/settings', search: { section: 'destinations' } }
+          ? { label: 'Destinations', to: '/destinations' }
           : { label: 'Sources', to: '/sources' }
       }
       title={name}

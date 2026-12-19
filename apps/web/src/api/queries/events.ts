@@ -19,8 +19,9 @@ import {
  * `configured: false` in the body is the normal answer on an install that does
  * not run it, and is not an error.
  */
-export function useDestinations() {
+export function useDestinations(enabled = true) {
   return useQuery<Destinations, Error>({
+    enabled,
     queryKey: ['destinations'],
     staleTime: 15_000,
     retry: false,

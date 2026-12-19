@@ -20,7 +20,7 @@ import { SourceChip } from '../../ui/primitives.js';
  *
  * The chip leads to the sink, as the review chip above leads to the pair it is
  * about: "why is this person in our CRM?" is answered by the sink's audience
- * and its mapping, and both are one click away in Settings → Destinations.
+ * and its mapping, and both are one click away in Destinations.
  */
 export function MemberSinks({ memberId }: { memberId: string }) {
   const navigate = useNavigate();
@@ -33,7 +33,7 @@ export function MemberSinks({ memberId }: { memberId: string }) {
           key={row.sinkId}
           as="button"
           className="max-w-full flex-wrap gap-y-0 text-left"
-          onClick={() => void navigate({ to: '/settings', search: { section: 'destinations' } })}
+          onClick={() => void navigate({ to: '/destinations' })}
           title={
             row.sentAt === undefined
               ? `${row.sink} — open in Settings`

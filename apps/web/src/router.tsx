@@ -29,6 +29,7 @@ import { Account } from './screens/Account.js';
 import { Activity } from './screens/Activity.js';
 import { AuthErrorPage, authErrorCode } from './screens/AuthErrorPage.js';
 import { BillingBanner } from './screens/Billing.js';
+import { Destinations } from './screens/Destinations.js';
 import { History } from './screens/History.js';
 import { Home } from './screens/Home.js';
 import { LinkDetail } from './screens/LinkDetail.js';
@@ -737,13 +738,60 @@ const sourceRoute = createRoute({
   validateSearch: connectionTab,
 });
 
+const destinationSearch = discarding(
+  ['destination', 'agent', 'subscriber', 'grant', 'subscription', 'add', 'through'],
+  (search: Record<string, unknown>) => ({
+    ...(text(search.destination) ? { destination: text(search.destination) } : {}),
+    ...(text(search.agent) ? { agent: text(search.agent) } : {}),
+    ...(text(search.subscriber) ? { subscriber: text(search.subscriber) } : {}),
+    ...(text(search.grant) ? { grant: text(search.grant) } : {}),
+    ...(text(search.subscription) ? { subscription: text(search.subscription) } : {}),
+    ...(text(search.add) ? { add: text(search.add) } : {}),
+    ...(text(search.through) ? { through: text(search.through) } : {}),
+  }),
+);
+const destinationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/destinations',
+  validateSearch: destinationSearch,
+  component: Destinations,
+});
+
+// Keep bookmarks, previously issued OAuth links and connection tabs working.
+const legacyDestinationConnection = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings/destinations/connections/$id',
+  validateSearch: connectionTab,
+  beforeLoad: ({ params, search, location }) => {
+    throw redirect({
+      to: '/destinations/connections/$id',
+      params,
+      search,
+      hash: location.hash,
+      replace: true,
+    });
+  },
+});
+const legacyDestinationConnect = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings/destinations/connect/$kind',
+  beforeLoad: ({ params, location }) => {
+    throw redirect({
+      to: '/destinations/connect/$kind',
+      params,
+      hash: location.hash,
+      replace: true,
+    });
+  },
+});
+
 /**
  * A write-only connection (Amplitude, Snowflake, Salesforce…): the same screen
  * as a source's, filed under Destinations because nothing is read from it.
  */
 const destinationConnectionRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: '/settings/destinations/connections/$id',
+  path: '/destinations/connections/$id',
   component: DestinationConnection,
   params: { parse: ({ id }) => ({ id: uuidReference(id) }) },
   validateSearch: connectionTab,
@@ -752,7 +800,7 @@ const destinationConnectionRoute = createRoute({
 /** Connect the account a destination writes through, from the sink form. */
 const destinationConnectRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: '/settings/destinations/connect/$kind',
+  path: '/destinations/connect/$kind',
   component: DestinationConnect,
 });
 
@@ -767,7 +815,7 @@ const sourceSetupRoute = createRoute({
   component: SourceSetup,
 });
 
-/** What Settings, its routing form and its destinations page read. */
+/** What Settings and its routing form read. */
 const SETTINGS_KEYS = [
   'routing_view',
   'agent',
@@ -791,6 +839,39 @@ const SETTINGS_KEYS = [
   'privacy_view',
 ] as const;
 
+const settingsSearch = discarding(SETTINGS_KEYS, (search: Record<string, unknown>) => {
+  const agent = text(search.agent);
+  const subscriber = text(search.subscriber);
+  const grant = text(search.grant);
+  const subscription = text(search.subscription);
+  const gateway = text(search.gateway);
+  const section =
+    search.section === 'destinations'
+      ? 'destinations'
+      : (settingsSection(search.section) ??
+        (search.billing === 'done'
+          ? 'billing'
+          : search.section !== undefined
+            ? 'general'
+            : undefined));
+  return {
+    ...(section ? { section } : {}),
+    ...(section === 'destinations' ? destinationSearch(search) : {}),
+    ...(agent ? { agent } : {}),
+    ...(subscriber ? { subscriber } : {}),
+    ...(grant ? { grant } : {}),
+    ...(subscription ? { subscription } : {}),
+    ...(search.routing_view === 'agents' ? { routing_view: 'agents' as const } : {}),
+    ...(gateway ? { gateway } : {}),
+    ...(search.gateway_result === 'connected' || search.gateway_result === 'denied'
+      ? { gateway_result: search.gateway_result }
+      : {}),
+    ...(search.privacy_view === 'disclosures' ? { privacy_view: 'disclosures' as const } : {}),
+    ...(search.rule === 'new' ? { rule: 'new' as const } : {}),
+    ...routingDraftSearch(search),
+  };
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
@@ -802,36 +883,16 @@ const settingsRoute = createRoute({
    * how the form works, and somebody can send the link to a colleague who has
    * the Slack connection.
    */
-  validateSearch: discarding(SETTINGS_KEYS, (search: Record<string, unknown>) => {
-    const destination = text(search.destination);
-    const agent = text(search.agent);
-    const subscriber = text(search.subscriber);
-    const grant = text(search.grant);
-    const subscription = text(search.subscription);
-    const gateway = text(search.gateway);
-    return {
-      ...(settingsSection(search.section)
-        ? { section: settingsSection(search.section) }
-        : search.billing === 'done'
-          ? { section: 'billing' as const }
-          : search.section !== undefined
-            ? { section: 'general' as const }
-            : {}),
-      ...(destination !== undefined ? { destination } : {}),
-      ...(agent ? { agent } : {}),
-      ...(subscriber ? { subscriber } : {}),
-      ...(grant ? { grant } : {}),
-      ...(subscription ? { subscription } : {}),
-      ...(search.routing_view === 'agents' ? { routing_view: 'agents' as const } : {}),
-      ...(gateway ? { gateway } : {}),
-      ...(search.gateway_result === 'connected' || search.gateway_result === 'denied'
-        ? { gateway_result: search.gateway_result }
-        : {}),
-      ...(search.privacy_view === 'disclosures' ? { privacy_view: 'disclosures' as const } : {}),
-      ...(search.rule === 'new' ? { rule: 'new' as const } : {}),
-      ...routingDraftSearch(search),
-    };
-  }),
+  validateSearch: settingsSearch,
+  beforeLoad: ({ search, location }) => {
+    if (search.section === 'destinations')
+      throw redirect({
+        to: '/destinations',
+        search: destinationSearch(search),
+        hash: location.hash,
+        replace: true,
+      });
+  },
 });
 
 const historyRoute = createRoute({
@@ -844,6 +905,13 @@ const settingsSectionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings/$section',
   beforeLoad: ({ params, location }) => {
+    if (params.section === 'destinations')
+      throw redirect({
+        to: '/destinations',
+        search: destinationSearch(location.search),
+        hash: location.hash,
+        replace: true,
+      });
     const section = settingsSection(params.section);
     if (!section) throw notFound();
     throw redirect({
@@ -903,6 +971,9 @@ export const routeTree = rootRoute.addChildren([
   sourceRoute,
   sourceConnectRoute,
   sourceSetupRoute,
+  destinationsRoute,
+  legacyDestinationConnection,
+  legacyDestinationConnect,
   destinationConnectionRoute,
   destinationConnectRoute,
   invitationRoute,

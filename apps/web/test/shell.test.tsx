@@ -142,7 +142,7 @@ describe('the sidebar', () => {
     const healthy = mountAt('/');
     const sources = await screen.findByRole('link', { name: 'Sources' });
     await waitFor(() => expect(sources.querySelector('.bg-healthy')).not.toBeNull());
-    expect(sources).toHaveTextContent(/^Sources$/);
+    expect(sources).toHaveTextContent('1 healthy');
     await healthy.user.click(sources);
     expect(await screen.findByRole('heading', { name: 'Sources', level: 1 })).toBeVisible();
     expect(healthy.router.state.location.pathname).toBe('/sources');

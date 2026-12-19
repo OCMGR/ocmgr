@@ -55,7 +55,15 @@ describe.skipIf(databaseUrl() === null)('connection list output', () => {
       provider: 'pdl',
       identityCount: 0,
       health: { state: 'healthy' },
-      runs7d: { total: 0, failed: 0 },
+      runs7d: {
+        total: 0,
+        failed: 0,
+        days: Array.from({ length: 7 }, () => ({
+          startedAt: expect.any(String),
+          total: 0,
+          failed: 0,
+        })),
+      },
       matching: { verifiedEmailAccounts: 0, share: null },
       lastRun: { finishedAt: '2026-09-26T12:00:00.000Z' },
     });

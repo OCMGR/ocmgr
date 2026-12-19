@@ -45,7 +45,15 @@ describe.skipIf(databaseUrl() === null)('source health CLI parity', () => {
       expect.objectContaining({
         id,
         health: { state: 'never' },
-        runs7d: { total: 0, failed: 0 },
+        runs7d: {
+          total: 0,
+          failed: 0,
+          days: Array.from({ length: 7 }, () => ({
+            startedAt: expect.any(String),
+            total: 0,
+            failed: 0,
+          })),
+        },
         matching: { verifiedEmailAccounts: 0, share: null, reason: 'export_has_no_emails' },
       }),
     ]);

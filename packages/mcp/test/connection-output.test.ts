@@ -26,6 +26,14 @@ describe('list_connections output', () => {
       { health: { state: 'attention', reason: 'Token secret-value rejected' } },
       { runs7d: { total: -1, failed: 0 } },
       { runs7d: { total: 1.5, failed: 0 } },
+      { runs7d: { total: 0, failed: 0, days: [] } },
+      {
+        runs7d: {
+          total: 0,
+          failed: 0,
+          days: Array(7).fill({ startedAt: row.createdAt, total: 0, failed: -1 }),
+        },
+      },
       { matching: { verifiedEmailAccounts: 1, share: 1.1 } },
     ])
       expect(

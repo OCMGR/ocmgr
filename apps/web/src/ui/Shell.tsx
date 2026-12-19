@@ -15,7 +15,13 @@ import {
 import { createPortal } from 'react-dom';
 import { useLinkSettings } from '../api/links.js';
 import { useNeedsYou } from '../api/queries/digest.js';
-import { useConnections, useStats, useWorkspaceSettings } from '../api/queries.js';
+import {
+  useConnections,
+  useDestinations,
+  useSinks,
+  useStats,
+  useWorkspaceSettings,
+} from '../api/queries.js';
 import { useReports } from '../api/reports.js';
 import { activeWorkspace, useSession, useSignOut, useSwitchWorkspace } from '../api/session.js';
 import { isCompletedCsv, isShownSource, sourceHealth } from '../lib/source-health.js';
@@ -330,8 +336,7 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
     { label: 'Sources', to: '/sources', icon: <SourcesIcon /> },
     {
       label: 'Destinations',
-      to: '/settings',
-      search: { section: 'destinations' as const },
+      to: '/destinations',
       icon: <DestinationsIcon />,
     },
     { label: 'History', to: '/history', icon: <HistoryIcon /> },
@@ -502,6 +507,7 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
       <div className="grow" />
       <span className="mx-2.5 my-1 h-px shrink-0 bg-rule" aria-hidden="true" />
       <SourcesHealth />
+      <DestinationsHealth />
       <NavItem to="/settings" icon={<SettingsIcon />} label="Settings" muted />
     </div>
   );
@@ -770,8 +776,9 @@ function NavRow({
       </span>
       {count !== undefined && (
         <span
+          aria-hidden={(typeof count === 'string' && !countLabel) || undefined}
           className={cx(
-            'w-[44px] shrink-0 text-right font-mono text-cap',
+            'min-w-[44px] shrink-0 text-right font-mono text-cap',
             active ? 'text-ink' : 'text-muted',
           )}
         >
@@ -847,6 +854,43 @@ function NavItem({
   );
 }
 
+function DestinationsHealth() {
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const active = path === '/destinations' || path.startsWith('/destinations/');
+  // Only refresh delivery data in the integration screens. Never contact
+  // the external delivery service just to render unrelated pages.
+  const enabled = active || path === '/sources' || path.startsWith('/sources/');
+  const events = useDestinations(enabled);
+  const sinks = useSinks(true, enabled);
+  const known = events.isSuccess && sinks.isSuccess;
+  const liveEvents =
+    events.data?.destinations.filter((d) => !d.archivedAt && d.disabledAt === null) ?? [];
+  const liveSinks = sinks.data?.sinks.filter((s) => !s.archivedAt && s.enabled) ?? [];
+  const count = liveEvents.length + liveSinks.length;
+  const failing =
+    liveEvents.some((d) => d.recentFailures || d.lastAttemptStatus === 'failed') ||
+    liveSinks.some((s) => s.deliveryStats?.counts.failed);
+  return (
+    <NavRow
+      to="/destinations"
+      active={active}
+      current={active ? 'page' : undefined}
+      label="Destinations"
+      muted
+      count={known && count ? (failing ? 'Check' : count + ' active') : undefined}
+      icon={
+        <span
+          aria-hidden="true"
+          className={cx(
+            'inline-block size-1.5 shrink-0 rounded-full',
+            !known || !count ? 'bg-faint' : failing ? 'bg-danger' : 'bg-healthy',
+          )}
+        />
+      }
+    />
+  );
+}
+
 function SourcesHealth() {
   const { data, isPending, isError } = useConnections();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -867,6 +911,15 @@ function SourcesHealth() {
       active={active}
       current={active ? 'page' : undefined}
       label="Sources"
+      count={
+        isError || isPending || !connections.length
+          ? undefined
+          : unhappy.length
+            ? 'Check'
+            : healthy
+              ? connections.length + ' healthy'
+              : undefined
+      }
       muted
       tooltip={
         isPending || isError
