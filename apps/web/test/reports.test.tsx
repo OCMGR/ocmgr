@@ -487,6 +487,85 @@ it('retries only the reports still in the Untagged selection after a partial fai
   expect(calls).toEqual(['r1', 'r2', 'r2']);
 });
 
+// Simulate the older server's wording to ensure the UI uses structured details.
+const tagLimitResponse = () =>
+  HttpResponse.json(
+    {
+      error: {
+        code: 'USAGE',
+        message: 'invalid input: tags: Too big: expected array to have <=20 items',
+        details: [{ code: 'too_big', path: ['tags'], maximum: 20 }],
+      },
+    },
+    { status: 400 },
+  );
+
+it('clears the single-report limit warning when the tag selection changes', async () => {
+  const report = pinnedReport({
+    name: 'Growth',
+    tags: Array.from({ length: 19 }, (_, i) => String(i)),
+  });
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({ rows: [], columns: [], duration_ms: 1, truncated: false }),
+    ),
+    http.patch('/v1/reports/:id', () => {
+      report.tags.push('Agent');
+      return tagLimitResponse();
+    }),
+  );
+  const { user } = mountAt(`/reports?open=${report.id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tags' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Weekly{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Save tags' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    '“Growth” would exceed 20 tags. Remove a tag and try again.',
+  );
+  await user.click(screen.getByRole('button', { name: 'Remove tag 0' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Save tags' })).toBeEnabled();
+});
+
+it('shows one actionable warning when another writer fills a report during a batch', async () => {
+  const reports = [
+    pinnedReport({ name: 'Growth' }),
+    pinnedReport({ id: 'r2', name: 'Replies' }),
+    pinnedReport({ id: 'r3', name: 'Visits' }),
+  ];
+  const calls: string[] = [];
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports })),
+    http.patch('/v1/reports/:id', ({ params }) => {
+      const report = reports.find((r) => r.id === params.id);
+      if (!report) throw new Error('Unknown report');
+      calls.push(report.id);
+      if (report.id === 'r2') {
+        report.tags = Array.from({ length: 20 }, (_, i) => String(i));
+        return tagLimitResponse();
+      }
+      report.tags = ['Weekly'];
+      return HttpResponse.json(report);
+    }),
+  );
+  const { user } = mountAt('/reports');
+  await user.click(await screen.findByRole('button', { name: 'Select' }));
+  await user.click(screen.getByRole('button', { name: 'Select all' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Weekly{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Add 1 tag to 3 reports' }));
+  await screen.findByText(/Updated 1 of 3 reports/);
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Updated 1 of 3 reports. “Replies” already has 20 tags. Deselect this report to continue.',
+  );
+  expect(calls).toEqual(['r1', 'r2']);
+  expect(screen.getByRole('button', { name: 'Add 1 tag to 3 reports' })).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: 'Select Replies' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Add 1 tag to 2 reports' }));
+  await screen.findByText('Tags added to 2 reports.');
+  expect(calls).toEqual(['r1', 'r2', 'r1', 'r3']);
+});
+
 it('checks the combined tag limit before starting a batch', async () => {
   const full = pinnedReport({
     name: 'Growth',
@@ -497,7 +576,9 @@ it('checks the combined tag limit before starting a batch', async () => {
   await user.click(await screen.findByRole('button', { name: 'Select' }));
   await user.click(screen.getByRole('button', { name: 'Growth' }));
   await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Weekly{Enter}');
-  expect(screen.getByText(/would exceed 20 tags/)).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    '“Growth” already has 20 tags. Edit its tags to remove one before adding another.',
+  );
   expect(screen.getByRole('button', { name: 'Add 1 tag to 1 report' })).toBeDisabled();
 });
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { type Report, useSaveReport } from '../api/reports.js';
+import { type Report, ReportTagLimitError, useSaveReport } from '../api/reports.js';
 import { SearchInput } from '../ui/Field.js';
 import { Control, FilterChip, Menu, MenuItem, Tag, TagIcon } from '../ui/primitives.js';
 import { useToast } from '../ui/Toast.js';
@@ -145,10 +145,24 @@ export function ReportStar({ report }: { report: Report }) {
   );
 }
 
+function tagLimitMessage(report: Report, selection: TagSelection) {
+  const name = `“${report.name}”`;
+  if (selection.kind === 'edit') return `${name} would exceed 20 tags. Remove a tag and try again.`;
+  if ((report.tags ?? []).length >= 20) {
+    return selection.ids.length > 1
+      ? `${name} already has 20 tags. Deselect this report to continue.`
+      : `${name} already has 20 tags. Edit its tags to remove one before adding another.`;
+  }
+  return selection.ids.length > 1
+    ? `${name} would exceed 20 tags. Choose fewer tags or deselect this report.`
+    : `${name} would exceed 20 tags. Choose fewer tags and try again.`;
+}
+
 export function ReportTagEditor({
   selection,
   reports,
   onCancel,
+  clearError,
   onSave,
   pending,
   error,
@@ -157,9 +171,10 @@ export function ReportTagEditor({
   selection: TagSelection;
   reports: Report[];
   onCancel: () => void;
+  clearError: () => void;
   onSave: (tags: string[]) => void;
   pending: boolean;
-  error: string | undefined;
+  error: Error | null;
   untagged: boolean;
 }) {
   const single = selection.kind === 'edit' ? selection.report : undefined;
@@ -171,6 +186,7 @@ export function ReportTagEditor({
   const key = input.toLowerCase();
   const selected = (name: string) => chosen.some((t) => t.toLowerCase() === name.toLowerCase());
   const toggle = (name: string) => {
+    if (error instanceof ReportTagLimitError) clearError();
     setChosen(
       selected(name)
         ? chosen.filter((t) => t.toLowerCase() !== name.toLowerCase())
@@ -188,6 +204,11 @@ export function ReportTagEditor({
       targets.has(report.id) &&
       (report.tags ?? []).filter((name) => !selected(name)).length + chosen.length > 20,
   );
+  const rejected = error instanceof ReportTagLimitError ? error : null;
+  const failed =
+    rejected &&
+    (single || reports.find((report) => report.id === rejected.reportId && targets.has(report.id)));
+  const blocked = failed ?? overflow;
   return (
     <section className="report-detail" aria-label="Organize reports">
       <h2>
@@ -270,16 +291,19 @@ export function ReportTagEditor({
             </p>
           )}
         </div>
-        {overflow && (
-          <p role="alert">
-            “{overflow.name}” would exceed 20 tags. Choose fewer tags or deselect that report.
-          </p>
+        {limit && !blocked && (
+          <p className="text-fine text-muted">A report can have up to 20 tags.</p>
         )}
-        {limit && <p className="text-fine text-muted">A report can have up to 20 tags.</p>}
       </fieldset>
-      {error && (
+      {blocked && (
         <p role="alert" className="report-error">
-          {error}
+          {rejected?.progress}
+          {tagLimitMessage(blocked, selection)}
+        </p>
+      )}
+      {error && !rejected && (
+        <p role="alert" className="report-error">
+          {error.message}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">

@@ -144,6 +144,15 @@ export function useRestoreDefaults() {
   });
 }
 
+export class ReportTagLimitError extends Error {
+  constructor(
+    readonly reportId: string,
+    readonly progress: string,
+  ) {
+    super(`${progress}A report can have up to 20 tags.`);
+  }
+}
+
 // The existing PATCH takes the workspace lock. Serialize additions, stop at the
 // first failure, and refresh once even when only part of a selection succeeded.
 // Finish a submitted batch across navigation, but never send a write in a new session.
@@ -161,24 +170,35 @@ export function useReportTags() {
       add: string[];
       remove?: string[];
     }) => {
+      if (!add.length && !remove.length) return;
       for (const [i, id] of ids.entries()) {
         if (!current()) return;
+        const progress = i ? `Updated ${i} of ${ids.length} reports. ` : '';
         try {
-          if (!add.length && !remove.length) return;
-          unwrap(
-            await api.PATCH('/v1/reports/{id}', {
-              params: { path: { id } },
-              body: {
-                ...(add.length ? { add_tags: add } : {}),
-                ...(remove.length ? { remove_tags: remove } : {}),
-              },
-            }),
-          );
+          const result = await api.PATCH('/v1/reports/{id}', {
+            params: { path: { id } },
+            body: {
+              ...(add.length ? { add_tags: add } : {}),
+              ...(remove.length ? { remove_tags: remove } : {}),
+            },
+          });
+          // The server validates the merged list under lock. A long tag name
+          // has an index in its path and should keep its own validation error.
+          const details = result.error?.error?.details;
+          if (
+            result.response.status === 400 &&
+            Array.isArray(details) &&
+            details.some(
+              (issue) =>
+                issue?.code === 'too_big' && issue.path?.length === 1 && issue.path[0] === 'tags',
+            )
+          ) {
+            throw new ReportTagLimitError(id, progress);
+          }
+          unwrap(result);
         } catch (error) {
-          if (!i) throw error;
-          throw new Error(
-            `Updated ${i} of ${ids.length} reports. ${error instanceof Error ? error.message : 'Please retry.'}`,
-          );
+          if (!i || error instanceof ReportTagLimitError) throw error;
+          throw new Error(`${progress}${error instanceof Error ? error.message : 'Please retry.'}`);
         }
       }
     },
