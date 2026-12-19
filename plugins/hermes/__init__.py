@@ -26,6 +26,15 @@ class Turn:
     waiting: dict = field(default_factory=dict)
 
 
+# The in-process client serializes many failures, including permission
+# denials, into the same envelope. Only retry known temporary exceptions.
+_TRANSIENT = re.compile(
+    r"^MCP call failed: (?:TimeoutError|ReadTimeout|WriteTimeout|ConnectTimeout|"
+    r"ConnectError|ConnectionError|ConnectionResetError|ConnectionRefusedError|"
+    r"ReadError|WriteError|RemoteProtocolError):"
+)
+
+
 class Reporter:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -65,23 +74,33 @@ class Reporter:
             except queue.Empty:
                 continue
             try:
-                for attempt in range(3):
-                    if self.stopped.is_set():
-                        return
-                    try:
-                        result = self.ctx.call_mcp(self.server, "start_workflow_run", body, timeout=5)
-                        if not result.get("ok"):
-                            log.warning("Datum rejected the workflow report")
-                        break
-                    except (ConnectionError, TimeoutError):
-                        if attempt == 2:
-                            log.warning("Datum reporting timed out")
-                        else:
-                            self.stopped.wait(0.25 * 2**attempt)
-            except Exception:
-                log.warning("Datum reporting unavailable. Check the MCP grant and subscription")
+                self.submit(body)
             finally:
                 self.queue.task_done()
+
+    def submit(self, body):
+        for attempt in range(3):
+            if self.stopped.is_set():
+                return
+            try:
+                result = self.ctx.call_mcp(self.server, "start_workflow_run", body, timeout=5)
+            except PermissionError:
+                log.warning("Datum reporting needs the MCP server in this plugin's mcp_allowlist")
+                return
+            except (ConnectionError, TimeoutError):
+                retry = True
+            except Exception:
+                retry = False
+            else:
+                if isinstance(result, dict) and result.get("ok") is True:
+                    return
+                error = result.get("error") if isinstance(result, dict) else None
+                retry = isinstance(error, str) and _TRANSIENT.match(error)
+            if not retry or attempt == 2:
+                # The envelope and exception can contain provider text or credentials.
+                log.warning("Datum did not record a workflow report. Check the MCP grant and subscription")
+                return
+            self.stopped.wait(0.25 * 2**attempt)
 
     def emit(self, turn, state, reason=None):
         turn.sequence += 1
@@ -189,10 +208,13 @@ class Reporter:
             if not active or active[1:3] != (session_id, turn_id):
                 return
             del self.active[key]
-            if failed or interrupted:
-                self.emit(active[3], "failed", "unknown")
-            elif completed is True:
+            # Hermes also ends turns with completed, failed and interrupted all false:
+            # an exhausted iteration budget, a pre_llm_call veto or an early return.
+            # The turn is over without success, so never leave the run open.
+            if completed is True and not (failed or interrupted):
                 self.emit(active[3], "completed")
+            else:
+                self.emit(active[3], "failed", "unknown")
 
 
 def register(ctx):

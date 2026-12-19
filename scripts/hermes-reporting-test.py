@@ -21,6 +21,7 @@ class Host:
         self.calls = []
         self.env = {}
         self.retry = False
+        self.responses = []
 
     def register_hook(self, name, callback):
         self.hooks[name] = callback
@@ -39,7 +40,10 @@ class Host:
         if self.retry:
             self.retry = False
             raise TimeoutError(SECRET)
-        return {"ok": True}
+        response = self.responses.pop(0) if self.responses else {"ok": True}
+        if isinstance(response, BaseException):
+            raise response
+        return response
 
 
 class Reporting(unittest.TestCase):
@@ -111,6 +115,35 @@ class Reporting(unittest.TestCase):
         self.assertEqual([u["sequence"] for u in updates], [1, 2, 3, 4])
         self.assertEqual([u["state"] for u in updates], ["running", "waiting", "running", "completed"])
         self.assertEqual(updates[1]["steps"][0]["reason"], "approval_required")
+
+    def test_error_envelope_retries_and_unfinished_turn_fails(self):
+        # Hermes returns transport failures as an envelope instead of raising.
+        failure = {"ok": False, "error": "MCP call failed: ReadTimeout: " + SECRET}
+        self.host.responses = [failure, failure]
+        with self.assertNoLogs("plugins.hermes", "WARNING"):
+            self.inbound(1)
+            self.begin(1)
+            # An exhausted iteration budget can end a turn with all three flags false.
+            self.finish(1, completed=False)
+            reports = self.reports()
+        self.assertEqual(len(reports), 4)
+        self.assertEqual(reports[0], reports[1])
+        self.assertEqual(reports[0], reports[2])
+        final = reports[-1]["update"]
+        self.assertEqual((final["sequence"], final["state"]), (2, "failed"))
+        self.assertEqual(final["steps"][0]["reason"], "unknown")
+
+    def test_permanent_refusals_are_bounded(self):
+        self.host.responses = [PermissionError(SECRET), {"ok": False, "error": "Forbidden " + SECRET}]
+        with self.assertLogs("plugins.hermes", "WARNING") as logs:
+            self.inbound(1)
+            self.begin(1)
+            self.finish(1, completed=True)
+            reports = self.reports()
+        self.assertEqual(len(reports), 2)
+        self.assertEqual(len(logs.output), 2)
+        self.assertEqual(reports[-1]["update"]["state"], "completed")
+        self.assertNotIn(SECRET, "\n".join(logs.output))
 
     def test_unrelated_or_unverified(self):
         self.inbound(1, message_id="per-attempt")

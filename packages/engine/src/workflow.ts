@@ -404,16 +404,23 @@ function hostUpdate(q: z.infer<typeof runInput>, definition: z.infer<typeof plan
   )
     return conflict('Expected an execution result and optional OpenClaw announcement.');
   if (keys === 'execution') return { ...observed, steps: [execution], state: execution.state };
-  // Without a definitive announcement, leave a successful execution open.
-  const state =
-    execution.state !== 'completed'
-      ? execution.state
-      : !announcement
-        ? 'running'
-        : announcement.state === 'skipped'
-          ? 'completed'
-          : announcement.state;
-  return { ...observed, state };
+  if (execution.state !== 'completed') return { ...observed, state: execution.state };
+  if (announcement) {
+    return {
+      ...observed,
+      state: announcement.state === 'skipped' ? ('completed' as const) : announcement.state,
+    };
+  }
+  // Execution ended. Missing delivery evidence is neither success nor a
+  // request for the user. A later receipt may still settle the same run.
+  return {
+    ...observed,
+    state: 'waiting' as const,
+    steps: [
+      execution,
+      { key: 'announcement', attempt: 1, state: 'waiting' as const, reason: 'unknown' as const },
+    ],
+  };
 }
 
 export async function startRun(

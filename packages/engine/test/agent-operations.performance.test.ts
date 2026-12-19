@@ -774,7 +774,14 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     expect(first.updates[0]?.steps).toEqual([expect.objectContaining(basic)]);
     expect((await send(one, 'OpenClaw', true)).id).toBe(first.id);
     const both = await setup(['execution', 'announcement']);
-    expect((await send(both, 'OpenClaw')).state).toBe('running');
+    const missing = await send(both, 'OpenClaw');
+    expect(missing.state).toBe('waiting');
+    expect(missing.updates[0]?.steps[1]).toMatchObject({
+      key: 'announcement',
+      state: 'waiting',
+      reason: 'unknown',
+    });
+    expect((await t.db.tenant(ws, (tx) => summariseAttention(tx, owner))).requests).toBe(0);
     const failed = await send(both, 'OpenClaw', true, 2);
     expect(failed.state).toBe('failed');
     expect(failed.updates).toHaveLength(2);

@@ -66,6 +66,7 @@ plugins:
 Run `hermes plugins enable datum-reporting` and restart the gateway.
 The plugin matches the [verified webhook](https://github.com/NousResearch/hermes-agent/blob/6030806d3896835294d4af8f54e28b274cc29bf6/gateway/platforms/webhook_mcp_events.py) against the original event ID, route, reporting reference and per-delivery chat.
 It follows the first top-level turn. A human decision ends the wait. The turn's final result determines success or failure.
+A turn that ends without completing, for example at its iteration limit, is reported as failed.
 
 ## OpenClaw
 
@@ -118,6 +119,9 @@ PostgreSQL, other schemas, manual runs and missing or ambiguous receipts cannot 
 3. For Hermes, ask the test agent to request clarification. Look for the request under **Home → Needs attention**. Reply in Hermes.
 4. Verify that the run ends and the request closes. Check the receiving app separately before repeating any action.
 
+If OpenClaw finishes without a definite announcement result, **Announcement** stays **Waiting**.
+Check the target channel. This state creates no approval request. Only a later receipt can settle it automatically.
+
 If the receipt has no report, verify the active subscription, case-sensitive step keys and host identifiers.
 Check the gateway log for a reporting warning. Never replay a real member action just to repair a missing report.
 To stop observing, disable `datum-reporting` on the host, restart it and choose **Stop reporting** for the subscription in Datum.
@@ -129,7 +133,8 @@ They omit chat content, prompts, tool arguments, answers and provider error text
 Reports use Datum's existing workflow retention. The plugins add no database tables or listeners.
 They rely on the existing host's delivery history. Pending reports live in memory with a limit of 32.
 Hermes keeps at most 256 incoming bindings for an hour and 256 active turns for a day.
-Temporary transport failures can retry twice with identical IDs. A full queue or a restart can lose an observation.
+Hermes retries recognized connection failures and timeouts. OpenClaw retries timeouts, network errors, 429 and 5xx responses.
+Both retry at most twice with identical IDs. A full queue or a restart can lose an observation.
 Neither plugin retries the underlying agent work.
 
 Run `node --test scripts/*reporting.test.mjs` and `python3 -B scripts/hermes-reporting-test.py` from the repository root.
