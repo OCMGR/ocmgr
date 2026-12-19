@@ -16,6 +16,9 @@ it('runs bound parameters, pins, edits metadata and confirms deletion', async ()
     pinned: false,
     default_key: null,
     created_by: 'user:ada',
+    starred: false,
+    tags: [],
+    via_agent: false,
     created_by_label: 'Ada',
     chart_type: 'Table',
     updated_at: '2026-09-15T00:00:00Z',
@@ -268,6 +271,9 @@ const pinnedReport = (over: Partial<Report>): Report => ({
   chart: { mark: 'line' } as Report['chart'],
   pinned: true,
   created_by: 'system:',
+  starred: false,
+  tags: [],
+  via_agent: false,
   created_by_label: 'Datum default',
   chart_type: 'Line chart',
   updated_at: '2026-09-26T00:00:00Z',
@@ -332,9 +338,9 @@ it('names chart kinds and creators in words in the report list (F-reports-6)', a
     ),
   );
   mountAt('/reports');
-  expect(await screen.findByText(/^Line chart · /)).toBeVisible();
-  expect(screen.getByText(/^Heatmap · /)).toBeVisible();
-  expect(screen.getAllByText(/^Table · /)).toHaveLength(2);
+  expect(await screen.findByText('Line chart')).toBeVisible();
+  expect(screen.getByText('Heatmap')).toBeVisible();
+  expect(screen.getAllByText('Table')).toHaveLength(2);
   expect(screen.getByText(/^Datum default · /)).toBeVisible();
   expect(screen.getByText(/^API key · /)).toBeVisible();
   expect(screen.getByText(/^Team member · /)).toBeVisible();
@@ -368,9 +374,126 @@ it('shows the run caption but edits the saved definition', async () => {
   const { user } = mountAt(`/reports?open=${report.id}`);
   await screen.findByText('ran in 4 ms · 1 row');
   expect(
-    screen.getByRole('heading', { name: report.name, level: 2 }).parentElement,
+    screen.getByRole('heading', { name: report.name, level: 2 }).parentElement?.parentElement,
   ).toHaveTextContent(caption);
   await user.click(screen.getByRole('button', { name: 'Report actions' }));
   await user.click(screen.getByRole('menuitem', { name: 'Edit report' }));
   expect(screen.getByRole('textbox', { name: 'Definition' })).toHaveValue(report.description);
+});
+
+it('filters by tag, stars privately and opens the starred preview', async () => {
+  let report = pinnedReport({
+    name: 'Growth',
+    tags: ['Review'],
+    via_agent: true,
+    created_by: 'api:1',
+    pinned: false,
+  });
+  const calls: unknown[] = [];
+  server.use(
+    http.get('/v1/reports', () =>
+      HttpResponse.json({ reports: [report, pinnedReport({ id: 'r2', name: 'Replies' })] }),
+    ),
+    http.patch('/v1/reports/:id', async ({ request }) => {
+      const patch = (await request.json()) as Partial<Report>;
+      calls.push(patch);
+      report = { ...report, ...patch };
+      return HttpResponse.json(report);
+    }),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({ rows: [], columns: [], duration_ms: 1, truncated: false }),
+    ),
+  );
+  const { user } = mountAt('/reports');
+  await screen.findByText(/API key via agent/);
+  await user.click(screen.getByRole('button', { name: 'Tags' }));
+  await user.click(await screen.findByRole('menuitem', { name: /Review/ }));
+  expect(screen.queryByText('Replies')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Star Growth' }));
+  await user.click(await screen.findByRole('button', { name: 'Starred 1' }));
+  expect(await screen.findByRole('heading', { name: 'Your starred reports' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Growth' })).toHaveAttribute('href', '/reports?open=r1');
+  expect(calls).toEqual([{ starred: true }]);
+});
+
+it('adds new shared tags in bulk and removes a single tag without changing the others', async () => {
+  const reports = [
+    pinnedReport({ name: 'Growth', tags: ['Growth'] }),
+    pinnedReport({ id: 'r2', name: 'Replies' }),
+  ];
+  const calls: unknown[] = [];
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports })),
+    http.patch('/v1/reports/:id', async ({ params, request }) => {
+      const report = reports.find((r) => r.id === params.id);
+      if (!report) throw new Error('Unknown report');
+      const patch = (await request.json()) as { tags?: string[]; add_tags?: string[] };
+      calls.push(patch);
+      report.tags = patch.tags ?? [...report.tags, ...(patch.add_tags ?? [])];
+      return HttpResponse.json(report);
+    }),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({ rows: [], columns: [], duration_ms: 1, truncated: false }),
+    ),
+  );
+  const { user } = mountAt('/reports');
+  await user.click(await screen.findByRole('button', { name: 'Select' }));
+  await user.click(screen.getByRole('button', { name: 'Select all' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Weekly{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Add 1 tag to 2 reports' }));
+  await screen.findByText('Tags added to 2 reports.');
+  expect(calls).toEqual([{ add_tags: ['Weekly'] }, { add_tags: ['Weekly'] }]);
+  await user.click(screen.getByRole('button', { name: 'Replies' }));
+  await user.click(await screen.findByRole('button', { name: 'Edit tags' }));
+  await user.click(screen.getByRole('button', { name: 'Remove tag Weekly' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'gro');
+  await user.click(screen.getByRole('checkbox', { name: 'Growth' }));
+  expect(screen.getByRole('button', { name: 'Save tags' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Remove tag Growth' }));
+  await user.click(screen.getByRole('button', { name: 'Save tags' }));
+  await screen.findByText('Report tags saved.');
+  expect(calls[2]).toEqual({ tags: [] });
+  expect(reports[0]?.tags).toEqual(['Growth', 'Weekly']);
+});
+
+it('retries only the reports still in the Untagged selection after a partial failure', async () => {
+  const reports = [pinnedReport({ name: 'Growth' }), pinnedReport({ id: 'r2', name: 'Replies' })];
+  const calls: string[] = [];
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports })),
+    http.patch('/v1/reports/:id', ({ params }) => {
+      const report = reports.find((r) => r.id === params.id);
+      if (!report) throw new Error('Unknown report');
+      calls.push(report.id);
+      if (calls.length === 2) return HttpResponse.json({ message: 'Retry' }, { status: 409 });
+      report.tags = ['Weekly'];
+      return HttpResponse.json(report);
+    }),
+  );
+  const { user } = mountAt('/reports');
+  await user.click(await screen.findByRole('button', { name: 'Tags' }));
+  await user.click(await screen.findByRole('menuitemradio', { name: /Untagged/ }));
+  await user.click(screen.getByRole('button', { name: 'Select' }));
+  await user.click(screen.getByRole('button', { name: 'Select all' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Weekly{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Add 1 tag to 2 reports' }));
+  await screen.findByText(/Updated 1 of 2 reports/);
+  expect(screen.queryByRole('checkbox', { name: 'Select Growth' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Add 1 tag to 1 report' }));
+  await screen.findByText('Report tags saved.');
+  expect(calls).toEqual(['r1', 'r2', 'r2']);
+});
+
+it('checks the combined tag limit before starting a batch', async () => {
+  const full = pinnedReport({
+    name: 'Growth',
+    tags: Array.from({ length: 20 }, (_, i) => String(i)),
+  });
+  server.use(http.get('/v1/reports', () => HttpResponse.json({ reports: [full] })));
+  const { user } = mountAt('/reports');
+  await user.click(await screen.findByRole('button', { name: 'Select' }));
+  await user.click(screen.getByRole('button', { name: 'Growth' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Weekly{Enter}');
+  expect(screen.getByText(/would exceed 20 tags/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Add 1 tag to 1 report' })).toBeDisabled();
 });

@@ -2,6 +2,7 @@ import type { ChartPalette, ChartTheme } from '@ocmgr/chart-theme';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, type Json200, unwrap } from './client.js';
 import { withReportRenderer } from './report-render-queue.js';
+import { useSessionScope } from './screen-request.js';
 export type Report = Json200<'get_report'>;
 export type ReportRun = Json200<'run_report'>;
 export type ReportParams = Report['params'];
@@ -77,13 +78,15 @@ export function useSaveReport() {
       description?: string | null;
       params?: ReportParams;
       pinned?: boolean;
+      starred?: boolean;
     }) => {
       const { id, ...body } = input;
       return unwrap(await api.PATCH('/v1/reports/{id}', { params: { path: { id } }, body }));
     },
-    onSuccess: async () => {
+    onSuccess: async (_, input) => {
       await cache.invalidateQueries({ queryKey: ['reports'] });
-      await cache.invalidateQueries({ queryKey: ['report-run'] });
+      if (input.starred === undefined)
+        await cache.invalidateQueries({ queryKey: ['report-run', input.id] });
     },
   });
 }
@@ -137,6 +140,45 @@ export function useRestoreDefaults() {
     mutationFn: async () => unwrap(await api.POST('/v1/reports/restore-defaults', { body: {} })),
     onSuccess: async () => {
       await cache.invalidateQueries({ queryKey: ['reports'] });
+    },
+  });
+}
+
+// The existing PATCH takes the workspace lock. Serialize additions, stop at the
+// first failure, and refresh once even when only part of a selection succeeded.
+// Finish a submitted batch across navigation, but never send a write in a new session.
+export function useReportTags() {
+  const cache = useQueryClient();
+  const current = useSessionScope();
+  return useMutation({
+    mutationFn: async ({
+      ids,
+      tags,
+      append,
+    }: {
+      ids: string[];
+      tags: string[];
+      append: boolean;
+    }) => {
+      for (const [i, id] of ids.entries()) {
+        if (!current()) return;
+        try {
+          unwrap(
+            await api.PATCH('/v1/reports/{id}', {
+              params: { path: { id } },
+              body: append ? { add_tags: tags } : { tags },
+            }),
+          );
+        } catch (error) {
+          if (!i) throw error;
+          throw new Error(
+            `Updated ${i} of ${ids.length} reports. ${error instanceof Error ? error.message : 'Please retry.'}`,
+          );
+        }
+      }
+    },
+    onSettled: async () => {
+      if (current()) await cache.invalidateQueries({ queryKey: ['reports'] });
     },
   });
 }

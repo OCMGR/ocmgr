@@ -1825,6 +1825,22 @@ GET /v1/reports/{id}.png and .svg export the same report. Optional `params` is
 a URL-encoded JSON object, with `theme=light|dark` and
 `palette=categorical|sequential|diverging`. Exports are private and never cached.
 Report creates and updates accept `pinned` (maximum six per workspace).
+Pass `tags: ["Engagement", "Weekly review"]` to `create_report` to file a report
+when saving it. Use `list_reports` to reuse existing names. Report tags are
+shared within the workspace, separate from member tags. Each report can have
+up to 20 tags of 1–60 characters. Matching ignores case and surrounding spaces.
+On `update_report`, omit `tags` to preserve them, pass `tags` to replace them
+(`[]` clears), or use `add_tags` to append. Set `starred` to change only
+your own star. Each signed-in user, API key and CLI operator has a separate
+star list. Filter `list_reports` by `tag`, `untagged`, `starred` or `pinned`.
+New reports created through an agent channel carry `via_agent: true`.
+
+```sh
+ocmgr reports create "Member count" --sql 'select count(*) as n from analytics.members where not is_team' --tags '["Growth","Weekly review"]' --json
+ocmgr reports list --tag Growth --json
+ocmgr reports update "$REPORT_ID" --add-tags '["Planning"]' --star --json
+ocmgr reports list --starred --json
+```
 
 ## Routing over the API
 

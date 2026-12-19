@@ -36,6 +36,56 @@ describe.skipIf(databaseUrl() === null)('saved reports', () => {
     other = await seedWorkspace(t.system);
   });
   afterAll(async () => t?.close());
+  it('keeps tags shared and stars personal across reads, edits, runs and deletion', async () => {
+    const tenant = await seedWorkspace(t.system);
+    const otherActor = { type: 'api' as const, id: actor.id };
+    const saved = await t.db.tenant(tenant, (tx) =>
+      createReport(
+        tx,
+        { name: 'Growth', sql: 'select 1', tags: [' Growth ', 'growth', 'Review'] },
+        actor,
+        true,
+      ),
+    );
+    const { id } = saved;
+    expect(saved).toMatchObject({ tags: ['Growth', 'Review'], starred: false, via_agent: true });
+    const star = await t.db.tenant(tenant, (tx) => updateReport(tx, { id, starred: true }, actor));
+    expect(star).toMatchObject({ starred: true, updated_at: saved.updated_at, pinned: false });
+    expect((await t.db.tenant(tenant, (tx) => getReport(tx, id, otherActor))).starred).toBe(false);
+    expect(
+      (await t.db.tenant(tenant, (tx) => listReports(tx, { tag: 'GROWTH', starred: true }, actor)))
+        .reports,
+    ).toEqual([star]);
+    expect(
+      (await t.db.tenant(tenant, (tx) => listReports(tx, { starred: true }, otherActor))).reports,
+    ).toEqual([]);
+    expect((await runReport(t.db, tenant, { id }, {}, actor)).report.starred).toBe(true);
+    await expect(
+      t.db.tenant(other, (tx) => updateReport(tx, { id, starred: true }, actor)),
+    ).rejects.toThrow(/not found/);
+    // Even a direct write with a valid report UUID cannot link across tenants.
+    await expect(
+      t.db.tenant(other, (tx) =>
+        tx.insert(schema.reportStars).values({ actor: 'user:other', reportId: id }),
+      ),
+    ).rejects.toMatchObject({ cause: { code: '42501' } });
+    await t.db.tenant(tenant, (tx) => updateReport(tx, { id, pinned: true }, otherActor));
+    expect(
+      await t.db.tenant(tenant, (tx) =>
+        updateReport(tx, { id, add_tags: ['review', 'East'] }, actor),
+      ),
+    ).toMatchObject({ tags: ['Growth', 'Review', 'East'], pinned: true, starred: true });
+    await expect(
+      t.db.tenant(tenant, (tx) => updateReport(tx, { id, tags: ['  '] }, actor)),
+    ).rejects.toThrow();
+    await t.db.tenant(tenant, (tx) => updateReport(tx, { id, tags: [], starred: false }, actor));
+    expect(
+      (await t.db.tenant(tenant, (tx) => listReports(tx, { untagged: true }, actor))).reports,
+    ).toMatchObject([{ id, tags: [], starred: false }]);
+    await t.db.tenant(tenant, (tx) => updateReport(tx, { id, starred: true }, actor));
+    await t.db.tenant(tenant, (tx) => deleteReport(tx, id, actor));
+    expect(await t.db.tenant(tenant, (tx) => tx.select().from(schema.reportStars))).toEqual([]);
+  });
   it('CRUD, bound overrides, CSV, image rendering and soft deletion are tenant-scoped', async () => {
     const report = await t.db.tenant(ws, (tx) =>
       createReport(

@@ -29,6 +29,8 @@ vi.mock('@ocmgr/engine', async (original) => ({
         id: ID,
         name: 'Report',
         chart_type: 'Bar chart',
+        tags: ['Review'],
+        starred: true,
         created_by_label: 'Datum default',
         updated_at: '2026-11-08',
         description: 'Community contributors',
@@ -206,6 +208,7 @@ it('uses the same connector and token refusals for send previews', async () => {
 it('lists concise reports and marks named restoration previews', async () => {
   const listing = await run(['reports', 'list'], false);
   expect(listing.stdout).toContain('Datum default');
+  expect(listing.stdout).toContain('Review');
   expect(listing.stdout).not.toContain('select private_detail');
   const preview = JSON.parse((await run(['reports', 'restore-defaults', '--dry-run'])).stdout);
   expect(preview.dryRun).toBe(true);

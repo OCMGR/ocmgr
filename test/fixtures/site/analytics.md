@@ -10,7 +10,10 @@ contains the executable sequence and eleven SQL recipes. Set `OCMGR_WORKSPACE` a
 ```sh
 ocmgr analytics describe --json
 ocmgr analytics query 'select count(distinct member_id)::int as members from analytics.activity where not is_team and is_contribution' --format json
-ocmgr reports create 'Contributors' --sql 'select source, count(distinct member_id)::int as members from analytics.activity where not is_team and is_contribution group by source' --description 'Not team · all recorded history · at least one contribution per source' --chart '{"data":{"name":"rows"},"mark":"bar","encoding":{"x":{"field":"source","type":"nominal"},"y":{"field":"members","type":"quantitative"}}}' --json
+ocmgr reports create 'Contributors' --tags '["Engagement","Weekly review"]' --sql 'select source, count(distinct member_id)::int as members from analytics.activity where not is_team and is_contribution group by source' --description 'Not team · all recorded history · at least one contribution per source' --chart '{"data":{"name":"rows"},"mark":"bar","encoding":{"x":{"field":"source","type":"nominal"},"y":{"field":"members","type":"quantitative"}}}' --json
+ocmgr reports list --tag Engagement --json
+ocmgr reports update <reportId> --add-tags '["Planning"]' --star --json
+ocmgr reports list --starred --json
 ocmgr reports show <reportId> --json
 ocmgr reports run <reportId> --json
 ocmgr reports run <reportId> --format png --out contributors.png --force

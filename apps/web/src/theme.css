@@ -817,6 +817,10 @@
   overflow: auto;
 }
 .report-list-controls {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-ground);
   padding: 16px 20px;
   display: flex;
   flex-direction: column;
@@ -824,26 +828,22 @@
   border-bottom: 1px solid var(--color-rule);
   font-size: 13px;
 }
-.report-list-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--color-muted);
-}
 .report-list-row {
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
   text-align: left;
   width: 100%;
-  gap: 7px;
-  padding: 22px 20px;
+  gap: 10px;
+  padding: 12px 14px 12px 17px;
   border-bottom: 1px solid var(--color-rule);
   font-size: 12px;
   color: var(--color-muted);
   border-left: 3px solid transparent;
 }
-/* The same selected state the sidebar has: the accent wash, and the accent on
-   the row's one marker — here a 3px rail, because a report row has no icon. */
+.report-list-controls :where(div > span) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .report-list-row.selected {
   border-left-color: var(--color-accent);
   background: var(--color-accent-wash);
@@ -852,12 +852,16 @@
   background: var(--color-wash);
 }
 .report-list-name {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   color: var(--color-ink);
-  font-size: 15px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.report-list-row.selected .report-list-name {
   font-weight: 600;
 }
 /* "Pinned": a state worth spotting, drawn exactly like `SourceChip lead`. */
@@ -1738,7 +1742,23 @@ select:not([multiple]):not(.appearance-none):disabled {
     border: 0;
   }
   .reports-screen .report-list-controls {
-    display: none;
+    position: static;
+    padding: 0 0 16px;
+    border: 0;
+  }
+  .reports-screen .report-detail {
+    padding: 16px 0;
+  }
+  .reports-screen .report-list-row {
+    position: relative;
+  }
+  .reports-screen .report-list-name {
+    padding-right: 32px;
+  }
+  .reports-screen .report-list-row > button[aria-pressed] {
+    position: absolute;
+    top: 5px;
+    right: 6px;
   }
   .reports-screen .report-list-row {
     margin-bottom: 12px;

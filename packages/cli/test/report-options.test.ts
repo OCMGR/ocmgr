@@ -17,6 +17,11 @@ vi.mock('../src/context.js', async (original) => ({
 
 it.each([
   { flags: [], filter: {} },
+  {
+    flags: ['--starred', '--tag', 'Weekly review'],
+    filter: { starred: true, tag: 'Weekly review' },
+  },
+  { flags: ['--untagged'], filter: { untagged: true } },
   { flags: ['--pinned'], filter: { pinned: true } },
   { flags: ['--no-pinned'], filter: { pinned: false } },
 ])('passes the selected pin filter to reports list: $flags', async ({ flags, filter }) => {
@@ -35,7 +40,11 @@ it.each([
       ],
       { from: 'user' },
     );
-    expect(listReports).toHaveBeenLastCalledWith({}, filter);
+    expect(listReports).toHaveBeenLastCalledWith(
+      {},
+      filter,
+      expect.objectContaining({ type: 'operator' }),
+    );
   } finally {
     output.mockRestore();
   }

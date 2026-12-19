@@ -11,6 +11,7 @@ import {
   useDeleteReport,
   useReportRun,
   useReports,
+  useReportTags,
   useRestoreDefaults,
   useSaveReport,
 } from '../api/reports.js';
@@ -20,12 +21,20 @@ import { ago } from '../lib/since.js';
 import { useChartTheme } from '../ui/Chart.js';
 import { Confirm } from '../ui/Confirm.js';
 import { SearchInput } from '../ui/Field.js';
-import { Control, MoreMenu } from '../ui/primitives.js';
+import { Segmented } from '../ui/LogTable.js';
+import { Control, Menu, MenuItem, More, MoreMenu, ReportsIcon, Tag } from '../ui/primitives.js';
 import { rowCount, SavedReportChart } from '../ui/SavedReportChart.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { CommunityPulse } from './CommunityPulse.js';
 import { useShareLink } from './Links.js';
+import {
+  ReportStar,
+  ReportTagEditor,
+  ReportTagFilter,
+  type TagFilter,
+  type TagSelection,
+} from './ReportOrganization.js';
 
 function chartMark(report: Report) {
   return typeof report.chart?.mark === 'string'
@@ -104,17 +113,82 @@ export function Reports() {
       },
     });
   const [search, setSearch] = useState('');
-  const [pinned, setPinned] = useState(false);
+  const screenRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<'all' | 'starred' | 'pinned'>('all');
+  const [tag, setTag] = useState<TagFilter>();
+  const [byName, setByName] = useState(false);
+  const [selection, setSelection] = useState<TagSelection | null>(null);
+  const saveTags = useReportTags();
   const navigate = useNavigate();
   const route = useSearch({ from: '/reports' });
-  const reports = (list.data?.reports ?? []).filter(
-    (r) => (!pinned || r.pinned) && r.name.toLowerCase().includes(search.toLowerCase()),
+  const all = list.data?.reports ?? [];
+  const views = [
+    { value: 'all' as const, label: `All ${all.length}` },
+    { value: 'starred' as const, label: `Starred ${all.filter((r) => r.starred).length}` },
+    { value: 'pinned' as const, label: `Home pins ${all.filter((r) => r.pinned).length}` },
+  ];
+  const matching = all.filter(
+    (r) =>
+      (view === 'all' || r[view]) && r.name.toLowerCase().includes(search.trim().toLowerCase()),
   );
+  const reports = matching.filter(
+    (r) =>
+      tag === undefined ||
+      (tag === null ? !r.tags?.length : r.tags?.some((t) => t.toLowerCase() === tag.toLowerCase())),
+  );
+  if (byName) reports.sort((a, b) => a.name.localeCompare(b.name));
   const selected = reports.find((r) => r.id === route.open);
   const ordered =
     phone && selected ? [selected, ...reports.filter((r) => r.id !== selected.id)] : reports;
-  const visible = phone ? ordered.slice(0, visibleCount) : ordered;
-  const nextCount = Math.min(PHONE_REPORT_PAGE, reports.length - visible.length);
+  const pageSize = phone ? PHONE_REPORT_PAGE : 40;
+  const limit = Math.max(pageSize, visibleCount);
+  const visible = ordered.slice(0, limit);
+  const nextCount = Math.min(pageSize, reports.length - visible.length);
+  const filtered = !!search || view !== 'all' || tag !== undefined;
+  const changeView = (v: typeof view) => {
+    setView(v);
+    setVisibleCount(PHONE_REPORT_PAGE);
+    if (route.open) void navigate({ to: '/reports', search: {} });
+  };
+  // Refetches can drop reports from a filtered view (especially Untagged).
+  // Never apply a retry to a hidden row or count it toward Select all.
+  const matchingIds = new Set(reports.map((report) => report.id));
+  const bulk =
+    selection?.kind === 'bulk' ? selection.ids.filter((id) => matchingIds.has(id)) : null;
+  const cancel = () => {
+    saveTags.reset();
+    setSelection(null);
+  };
+  const edit = (report: Report) => {
+    setSelection({ kind: 'edit', report });
+    if (phone) screenRef.current?.scrollIntoView?.({ block: 'start' });
+  };
+  const editor = canWrite && selection && (
+    <ReportTagEditor
+      key={selection.kind === 'edit' ? `tags-${selection.report.id}` : 'bulk'}
+      selection={bulk ? { kind: 'bulk', ids: bulk } : selection}
+      reports={all}
+      onCancel={cancel}
+      pending={saveTags.isPending}
+      error={saveTags.error?.message}
+      untagged={tag === null}
+      onSave={(tags) => {
+        const ids = selection.kind === 'edit' ? [selection.report.id] : (bulk ?? []);
+        saveTags.mutate(
+          { ids, tags, append: selection.kind === 'bulk' },
+          {
+            onSuccess: () => {
+              cancel();
+              toast({
+                message:
+                  ids.length === 1 ? 'Report tags saved.' : `Tags added to ${ids.length} reports.`,
+              });
+            },
+          },
+        );
+      }}
+    />
+  );
   return (
     <>
       <PageHeader
@@ -141,24 +215,99 @@ export function Reports() {
           )
         }
       />
-      <div className="reports-screen">
+      <div className="reports-screen" ref={screenRef}>
         <aside className="report-list" aria-label="Saved reports">
+          {phone ? editor : null}
           <div className="report-list-controls">
             <SearchInput
+              phone={phone}
               label="Search reports"
               placeholder="Search reports"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              disabled={!!selection}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setVisibleCount(PHONE_REPORT_PAGE);
+              }}
               className="w-full"
             />
-            <label className="report-list-toggle">
-              <input
-                type="checkbox"
-                checked={pinned}
-                onChange={(e) => setPinned(e.target.checked)}
-              />{' '}
-              Pinned only
-            </label>
+            {!selection && (
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <Segmented
+                  label="Report view"
+                  options={views}
+                  value={view}
+                  onChange={changeView}
+                  className="max-w-full overflow-auto"
+                />
+                {canWrite && !phone && reports.length > 0 && (
+                  <button
+                    type="button"
+                    className="py-1 text-base font-medium text-accent-text"
+                    onClick={() => setSelection({ kind: 'bulk', ids: [] })}
+                  >
+                    Select
+                  </button>
+                )}
+              </div>
+            )}
+            {bulk ? (
+              <div className="flex items-center justify-between gap-2">
+                <span>{bulk.length} selected</span>
+                <button
+                  className="text-accent-text"
+                  type="button"
+                  disabled={saveTags.isPending}
+                  onClick={() =>
+                    setSelection({
+                      kind: 'bulk',
+                      ids: bulk.length === reports.length ? [] : reports.map((r) => r.id),
+                    })
+                  }
+                >
+                  {bulk.length === reports.length ? 'Clear selection' : 'Select all'}
+                </button>
+              </div>
+            ) : null}
+            {!selection && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ReportTagFilter
+                  reports={matching}
+                  tag={tag}
+                  onChange={(choice) => {
+                    setTag(choice);
+                    setVisibleCount(PHONE_REPORT_PAGE);
+                  }}
+                />
+                <Menu
+                  label={byName ? 'Name' : 'Last updated'}
+                  triggerClassName="inline-flex items-center gap-1 text-base text-muted"
+                >
+                  {(close) => (
+                    <>
+                      <MenuItem
+                        selected={!byName}
+                        onClick={() => {
+                          setByName(false);
+                          close();
+                        }}
+                      >
+                        Last updated
+                      </MenuItem>
+                      <MenuItem
+                        selected={byName}
+                        onClick={() => {
+                          setByName(true);
+                          close();
+                        }}
+                      >
+                        Name
+                      </MenuItem>
+                    </>
+                  )}
+                </Menu>
+              </div>
+            )}
           </div>
           {restore.isError && (
             <p role="alert" className="report-error">
@@ -175,11 +324,11 @@ export function Reports() {
           ) : reports.length === 0 ? (
             <div className="report-list-empty">
               <p>
-                {search || pinned
+                {filtered
                   ? 'No matching reports'
                   : 'No reports yet. Restore the default set, or ask your agent to save one.'}
               </p>
-              {canWrite && !search && !pinned && (
+              {canWrite && !filtered && (
                 <Control
                   className="max-md:hidden"
                   disabled={restore.isPending}
@@ -190,44 +339,121 @@ export function Reports() {
               )}
             </div>
           ) : (
-            visible.map((report) => (
-              <button
-                type="button"
-                key={report.id}
-                onClick={() => {
-                  if (phone)
-                    void share(
-                      new URL(
-                        `/reports?open=${encodeURIComponent(report.id)}`,
-                        window.location.origin,
-                      ).href,
-                      report.name,
-                    );
-                  else void navigate({ to: '/reports', search: { open: report.id } });
-                }}
-                className={`report-list-row ${report.id === selected?.id ? 'selected' : ''}`}
-                aria-label={phone ? `Share ${report.name}` : undefined}
-                aria-current={report.id === selected?.id ? 'true' : undefined}
-              >
-                <span className="report-list-name">
-                  {report.name}
-                  {report.pinned && <small>Pinned</small>}
-                </span>
-                <span className="hidden md:inline">
-                  {chartType(report)} · {report.description ?? 'Saved report'}
-                </span>
-                <span className="hidden md:inline">
-                  {reportCreator(report.created_by, people.data ?? [])} · {ago(report.updated_at)}
-                </span>
-                {phone && <PinnedReport report={report} card />}
-              </button>
-            ))
+            visible.map((report) => {
+              const tags = report.tags ?? [];
+              const checked = bulk?.includes(report.id);
+              const active = bulk ? checked : report.id === selected?.id;
+              const toggleSelection = () => {
+                if (bulk)
+                  setSelection({
+                    kind: 'bulk',
+                    ids: checked ? bulk.filter((id) => id !== report.id) : [...bulk, report.id],
+                  });
+              };
+              return (
+                <div key={report.id} className={`report-list-row ${active ? 'selected' : ''}`}>
+                  {bulk ? (
+                    <input
+                      className="mt-1 size-4 shrink-0 accent-accent"
+                      type="checkbox"
+                      aria-label={`Select ${report.name}`}
+                      checked={!!checked}
+                      disabled={saveTags.isPending}
+                      onChange={toggleSelection}
+                    />
+                  ) : (
+                    !phone && (
+                      <span className="mt-1 shrink-0">
+                        <ReportsIcon />
+                      </span>
+                    )
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      className="flex w-full min-w-0 flex-col gap-1 text-left"
+                      title={report.description ?? report.name}
+                      aria-label={phone ? `Share ${report.name}` : report.name}
+                      aria-current={active ? 'true' : undefined}
+                      disabled={selection?.kind === 'edit' || saveTags.isPending}
+                      onClick={() => {
+                        if (bulk) return toggleSelection();
+                        if (phone)
+                          void share(
+                            new URL(
+                              `/reports?open=${encodeURIComponent(report.id)}`,
+                              window.location.origin,
+                            ).href,
+                            report.name,
+                          );
+                        else void navigate({ to: '/reports', search: { open: report.id } });
+                      }}
+                    >
+                      <span className="report-list-name">
+                        <span className="truncate">{report.name}</span>
+                        {report.pinned && <small>Pinned</small>}
+                      </span>
+                      {phone ? (
+                        <PinnedReport report={report} card />
+                      ) : (
+                        <span className="flex w-full min-w-0 gap-1">
+                          <span className="shrink-0">{chartType(report)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">
+                            {reportCreator(report.created_by, people.data ?? [])}
+                            {report.via_agent ? ' via agent' : ''} · {ago(report.updated_at)}
+                          </span>
+                        </span>
+                      )}
+                    </button>
+                    <div className="mt-1 flex items-center gap-1">
+                      {tags.slice(0, 2).map((name) => (
+                        <button
+                          className="min-w-0"
+                          type="button"
+                          disabled={!!selection}
+                          key={name}
+                          onClick={() => {
+                            setTag(name);
+                            setVisibleCount(PHONE_REPORT_PAGE);
+                          }}
+                        >
+                          <Tag>{name}</Tag>
+                        </button>
+                      ))}
+                      <More count={tags.length - 2} names={tags.slice(2)} />
+                      {!tags.length && selection && <span>Untagged</span>}
+                      {!tags.length && canWrite && !selection && (
+                        <button
+                          type="button"
+                          aria-label={`Add tag to ${report.name}`}
+                          className="hover:text-accent-text"
+                          onClick={() => edit(report)}
+                        >
+                          + Add tag
+                        </button>
+                      )}
+                      {phone && tags.length > 0 && canWrite && !selection && (
+                        <button
+                          type="button"
+                          className="shrink-0 text-accent-text"
+                          onClick={() => edit(report)}
+                        >
+                          Edit tags
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {canWrite && !selection && <ReportStar report={report} />}
+                </div>
+              );
+            })
           )}
-          {phone && nextCount > 0 && (
+          {nextCount > 0 && (
             <button
               type="button"
-              className="my-4 text-row font-medium text-accent-text"
-              onClick={() => setVisibleCount((count) => count + PHONE_REPORT_PAGE)}
+              className="my-4 w-full text-base font-medium text-accent-text"
+              onClick={() => setVisibleCount(limit + pageSize)}
             >
               {nextCount} more {nextCount === 1 ? 'report' : 'reports'}
             </button>
@@ -236,19 +462,48 @@ export function Reports() {
             New reports are made on a larger screen or by asking your agent.
           </p>
         </aside>
+        {!phone && editor}
+        {!phone && selected && (
+          <ReportDetail
+            key={selected.id}
+            hidden={!!editor}
+            report={selected}
+            onEditTags={() => edit(selected)}
+          />
+        )}
         {!phone &&
-          (selected ? (
-            /*
-             * Keyed on the report alone. `updated_at` changes on every save,
-             * including Pin to Home; remounting would discard run parameters and
-             * open edit forms. The form's state holds saved edits.
-             */
-            <ReportDetail key={selected.id} report={selected} />
-          ) : (
-            <CommunityPulse />
-          ))}
+          !editor &&
+          !selected &&
+          (view === 'starred' ? <StarredReports reports={reports} /> : <CommunityPulse />)}
       </div>
     </>
+  );
+}
+function StarredReports({ reports }: { reports: Report[] }) {
+  const [limit, setLimit] = useState(6);
+  return (
+    <section className="report-detail">
+      <h2>Your starred reports</h2>
+      <p className="mt-2 text-row text-muted">
+        Only you can see your stars. Pin a report to Home to highlight it for everyone.
+      </p>
+      {reports.length === 0 ? (
+        <p className="mt-6 text-base text-muted">Star a report in All to see it here.</p>
+      ) : (
+        <div className="mt-7 grid gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))]">
+          {reports.slice(0, limit).map((report) => (
+            <div key={report.id} className="raised min-w-0 rounded-sheet bg-raised p-5">
+              <PinnedReport report={report} compact />
+            </div>
+          ))}
+        </div>
+      )}
+      {reports.length > limit && (
+        <Control className="mt-4" onClick={() => setLimit(limit + 6)}>
+          Show more charts
+        </Control>
+      )}
+    </section>
   );
 }
 function hasColorScale(chart: unknown): boolean {
@@ -271,7 +526,15 @@ function parameterLabel(report: Report, key: string): string {
         : `Date ${key}`
     : `Parameter ${key}`;
 }
-function ReportDetail({ report }: { report: Report }) {
+function ReportDetail({
+  report,
+  onEditTags,
+  hidden,
+}: {
+  report: Report;
+  onEditTags: () => void;
+  hidden: boolean;
+}) {
   const canWrite = useCanWrite();
   const currentSession = useSessionScope();
   const [draft, setDraft] = useState<ReportParams>(report.params);
@@ -322,11 +585,28 @@ function ReportDetail({ report }: { report: Report }) {
     }
   };
   return (
-    <article className="report-detail">
+    <article className="report-detail" hidden={hidden}>
       <header className="report-detail-header">
         <div>
-          <h2>{report.name}</h2>
+          <div className="flex items-center gap-2">
+            <h2>{report.name}</h2>
+            {canWrite && <ReportStar report={report} />}
+          </div>
           <p>{definition}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {report.tags?.map((name) => (
+              <Tag key={name}>{name}</Tag>
+            ))}
+            {canWrite && (
+              <button
+                type="button"
+                className="text-base font-medium text-accent-text"
+                onClick={onEditTags}
+              >
+                Edit tags
+              </button>
+            )}
+          </div>
         </div>
         <div className="report-actions">
           {canWrite && (

@@ -2765,7 +2765,7 @@
   {
     "name": "list_reports",
     "title": "List saved reports",
-    "description": "List saved SQL reports, optionally filtering by name or Home pins.",
+    "description": "List saved SQL reports, optionally filtering by name, shared tag, untagged status, personal stars or Home pins.",
     "group": "analytics",
     "write": false,
     "scope": "read",
@@ -2781,6 +2781,26 @@
       {
         "flags": "--query <text>",
         "description": ""
+      },
+      {
+        "flags": "--tag <name>",
+        "description": "Shared report tag"
+      },
+      {
+        "flags": "--untagged",
+        "description": "Only reports without tags"
+      },
+      {
+        "flags": "--no-untagged",
+        "description": "Only reports with tags"
+      },
+      {
+        "flags": "--starred",
+        "description": "Only reports starred by this operator"
+      },
+      {
+        "flags": "--no-starred",
+        "description": "Only reports this operator has not starred"
       },
       {
         "flags": "--pinned",
@@ -2802,6 +2822,21 @@
         },
         "pinned": {
           "description": "true selects pinned reports; false selects unpinned reports; omit for both.",
+          "type": "boolean"
+        },
+        "tag": {
+          "description": "Shared tag, exact match ignoring case.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[^\\p{Cc}]+$"
+        },
+        "untagged": {
+          "description": "Set true to find reports without tags.",
+          "type": "boolean"
+        },
+        "starred": {
+          "description": "Filter on the calling user, API key or operator’s own stars.",
           "type": "boolean"
         },
         "query": {
@@ -2845,7 +2880,7 @@
   {
     "name": "create_report",
     "title": "Create a report",
-    "description": "Save a validated SELECT and optional Vega-Lite chart over the report rows. At most six reports can be pinned to Home.",
+    "description": "Save a validated SELECT and optional Vega-Lite chart over the report rows. Include shared tags when saving, reusing names from list_reports. At most six reports can be pinned to Home.",
     "group": "analytics",
     "write": true,
     "scope": "write",
@@ -2867,6 +2902,10 @@
       {
         "flags": "--chart <json>",
         "description": "Vega-Lite JSON, @file or null"
+      },
+      {
+        "flags": "--tags <json>",
+        "description": "Set shared tags from a JSON array or @file, [] clears"
       },
       {
         "flags": "--pin",
@@ -2949,6 +2988,18 @@
             }
           ]
         },
+        "tags": {
+          "default": [],
+          "description": "Shared report tags, e.g. [\"Engagement\", \"Weekly review\"]. Reuse existing names from list_reports where possible.",
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\p{Cc}]+$"
+          }
+        },
         "pinned": {
           "default": false,
           "type": "boolean"
@@ -2993,7 +3044,7 @@
   {
     "name": "update_report",
     "title": "Update a report",
-    "description": "Edit a saved report or pin it to Home. SQL and chart validation is the same as creation.",
+    "description": "Edit a saved report, replace tags with tags, append with add_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.",
     "group": "analytics",
     "write": true,
     "scope": "write",
@@ -3017,6 +3068,10 @@
         "description": "Vega-Lite JSON, @file or null"
       },
       {
+        "flags": "--tags <json>",
+        "description": "Set shared tags from a JSON array or @file, [] clears"
+      },
+      {
         "flags": "--pin",
         "description": ""
       },
@@ -3027,6 +3082,18 @@
       {
         "flags": "--name <name>",
         "description": ""
+      },
+      {
+        "flags": "--add-tags <json>",
+        "description": "Append shared tags from a JSON array or @file"
+      },
+      {
+        "flags": "--star",
+        "description": "Star for this operator"
+      },
+      {
+        "flags": "--unstar",
+        "description": "Remove this operator’s star"
       },
       {
         "flags": "--sql <sql>",
@@ -3100,6 +3167,33 @@
               "type": "null"
             }
           ]
+        },
+        "tags": {
+          "description": "Replace all shared tags. Send [] to clear them or omit to preserve.",
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\p{Cc}]+$"
+          }
+        },
+        "add_tags": {
+          "description": "Add shared tags without replacing existing tags. Cannot be combined with tags.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\p{Cc}]+$"
+          }
+        },
+        "starred": {
+          "description": "Set the caller’s personal star without changing Home pins.",
+          "type": "boolean"
         },
         "pinned": {
           "type": "boolean"
