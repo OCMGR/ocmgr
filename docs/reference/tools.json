@@ -807,6 +807,15 @@
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
+        "provider": {
+          "description": "Select observed community outcomes only. Use all for both providers.",
+          "type": "string",
+          "enum": [
+            "all",
+            "tightknit",
+            "slack-workflows"
+          ]
+        },
         "kind": {
           "type": "string",
           "enum": [
@@ -818,7 +827,13 @@
             "team_card",
             "profile_sync",
             "contact",
-            "decision"
+            "decision",
+            "slack_workflow",
+            "journey_completed",
+            "milestone_completed",
+            "award_given",
+            "event_registered",
+            "event_unregistered"
           ]
         },
         "state": {
@@ -9487,7 +9502,7 @@
     "cliOptions": [
       {
         "flags": "--kind <kind>",
-        "description": "One of: enrichment, generic, github, slack-export, teams, slack, csv, commonroom, discourse, vanilla, bevy, gainsight-cc, gradual, bettermode, circle, flarum, verint, stackoverflow, dev, discord, luma, meetup, bigquery, segment, mixpanel, posthog-analytics, amplitude, piece:calendly, piece:hubspot, piece:posthog, piece:reddit, piece:typeform, piece:youtube, piece:zoom, piece:google-sheets, piece:postgres, piece:s3, piece:salesforce, piece:snowflake",
+        "description": "One of: enrichment, generic, github, slack-export, tightknit, slack-workflows, teams, slack, csv, commonroom, discourse, vanilla, bevy, gainsight-cc, gradual, bettermode, circle, flarum, verint, stackoverflow, dev, discord, luma, meetup, bigquery, segment, mixpanel, posthog-analytics, amplitude, piece:calendly, piece:hubspot, piece:posthog, piece:reddit, piece:typeform, piece:youtube, piece:zoom, piece:google-sheets, piece:postgres, piece:s3, piece:salesforce, piece:snowflake",
         "required": true
       },
       {

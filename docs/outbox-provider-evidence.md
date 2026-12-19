@@ -1,6 +1,6 @@
 # What the Outbox can verify
 
-Reviewed 19 December 2026 against Datum's 39 registered connector kinds, the Tightknit companion, and outbound delivery paths. This is a public API and code review. We have not exercised paid tenant endpoints or enabled any new source scopes. A product can have a detailed dashboard without exposing the same data to an integration.
+Reviewed 19 December 2026 against Datum's 41 registered connector kinds, the Slack feed companion, and outbound delivery paths. This is a public API and code review. We have not exercised paid tenant endpoints. These opt-in integrations use separate credentials. A product can have a detailed dashboard without exposing the same data to an integration.
 
 ## What a community manager can rely on
 
@@ -25,24 +25,67 @@ To get independent evidence, report an approved or attempted action with a stabl
 
 The warehouse paths require an individual member upsert. Batch counts cannot identify a member. The worker checks the original binding, tenant, mapping, member, action type and delivery again. A confirmation cannot complete the whole run. Evidence contains typed facts. The Slack comparison uses a digest. The action record does not collect message content, access tokens, sheet cells, ETags or provider responses.
 
-## Where to look for independent outcomes
+## Set up Community outcomes
 
-### Tightknit on Slack
+In **Settings → Sources**, add **Tightknit** or **Slack workflows**. Name the connection so your teammates can tell which community or workflow it covers. Verify access and run the initial sync. Open **Outbox → Community outcomes** to filter by provider, type or result and select an entry for evidence. Both sources poll every 15 minutes when enabled. Pausing a connection stops new collection. Turning off workflow reporting prevents reads from either source.
 
-The [v1 activity list](https://docs.tightknit.ai/v1/api-reference/activity-logs/list-activity-logs) is the discovery API. [Retrieve by ID](https://docs.tightknit.ai/v1/api-reference/activity-logs/retrieve-activity-log) is useful for an individual check or repair when we already have an `alog_…` reference. It would be wasteful to call it for every item in a page. The schema has 29 event types including journey and milestone completion, awards, registrations, Slack posts and replies, channel joins, moderation and custom activity. Initiator and recipient can be different or absent. A workflow bot flag can identify a bot account but cannot identify a run.
+### Tightknit
 
-The current Slack companion reads selected feeds via the legacy Admin API. This change uses its existing thread facts. **It does not start reading the whole v1 activity log.** Enabling a public feed does not imply permission to collect community-wide logs, login attempts or private snippets.
+Use a v1 Admin API key with access to the activity log and member details. Enter the community name exactly as returned by [the API key endpoint](https://docs.tightknit.ai/openapi-v1.json). This is a standalone source. You can keep the Slack companion for public feed titles and answers.
 
-For a v1 extension, let the owner choose the programme and outcomes. Validate the community and linked Slack workspace first. Request only selected event types. Page newest first via `starting_after` with a fixed upper bound on `created_at`, overlap the next window and deduplicate by connection and log ID. Advance the watermark after the last committed page. Display `occurred_at` for late records. Use the minimum member expansion required to resolve a known Slack identity and discard other fields. Skip forgotten or ambiguous subjects. Handle [versioned metadata](https://docs.tightknit.ai/activity-logs/versions) by event type. Never store the generic metadata object.
+Pick the smallest useful set. **Journeys** includes milestones and journey completions. **Awards** records recognition once, against the recipient. **Registrations** includes cancellations. **All** combines only these three categories. The first sync covers the preceding 30 days of newly recorded events. The connector imports the participating member's name. Email matching is optional, off by default and uses unverified addresses. Review potential duplicate members if you also have a Slack roster. An action appears in the member timeline when the identity can be resolved. It never increments the member's contribution count.
 
-For “Did they finish onboarding?”, use [journey achievements](https://docs.tightknit.ai/v1/api-reference/journeys/list-journey-achievements) and [milestone achievements](https://docs.tightknit.ai/v1/api-reference/journeys/list-milestone-achievements) for reconciliation. Match exact programme and member IDs. Show the fact as a member outcome. An agent's own [custom activity](https://docs.tightknit.ai/v1/api-reference/custom-activities/create-custom-activity) remains self-reported even if the service stored it. For direct action confirmation require a provider object reference bound to the original operation and a matching event, actor and subject. Missing evidence means unknown.
+The [v1 activity list](https://docs.tightknit.ai/v1/api-reference/activity-logs/list-activity-logs) supplies the records directly. Page by creation time and display the occurrence time. The worker rechecks the community name before each page. It requests the selected event types and minimal relation expansions. Expanded responses may contain additional personal fields, which the parser discards. It skips forgotten or missing identities. The [single-record endpoint](https://docs.tightknit.ai/v1/api-reference/activity-logs/retrieve-activity-log) would be useful for targeted investigation, but no per-record requests are needed during sync. The [metadata changelog](https://docs.tightknit.ai/activity-logs/versions) explains why generic metadata and text snippets should stay outside the action log. The integration does not ingest sign-ins, message text, duplicated legacy badges or self-reported custom events.
 
-### Circle and Gainsight Customer Communities
+### Slack workflows
 
-- [Circle Data API](https://api.circle.so/apis/data-api) and its [OpenAPI schema](https://app.circle.so/data_api/docs/openapi.yaml) expose events including member tags, comments and messages, plus separate visit and analytics streams. Increment on creation time, display trigger time, deduplicate by event ID. The chat event carries room and message identifiers. Neither proves a particular workflow or a reader. The existing configured live attendance webhook only supports an attendance claim. Exclude setup probes. Broader events need Data API access.
-- [Gainsight Customer Communities](https://api2-eu-west-1.insided.com/docs/) exposes content, subscriptions, answers, groups, events and gamification. The six published specifications reviewed cover 339 paths. The existing authenticated webhook reader can hydrate a topic and reply. An exact reply ID and question ID can support “answer selected” after checking current state. I found no general workflow execution feed in these specifications. Gainsight CS is a separate product.
+Choose one community workflow such as newcomer onboarding. Enter its workspace ID (`T…`), workflow app ID (`A…`), workflow ID (`Wf…`) and a service token obtained through the Slack CLI. [Slack’s app activities API](https://docs.slack.dev/reference/methods/apps.activities.list/) is specific to workflow apps. A standard community bot token is insufficient. This path does not use organization-wide admin logs. Verification checks API access. An empty response cannot establish that the selected workflow ID is correct. Run it once and check Outbox.
 
-Circle also has [per-member task history](https://help.circle.so/p/workflows/workflow-management/view-task-history-of-workflows) in its dashboard. A configured [workflow webhook](https://help.circle.so/p/workflows/workflow-setup/configure-automation-workflows-to-send-webhooks) can mark an explicit checkpoint. Neither the dashboard nor an isolated checkpoint establishes that all subsequent steps ran.
+The initial sync reads up to 24 hours subject to Slack availability. The connector filters at Slack and again locally. It groups trusted Slack execution and step records by connection and trace ID, discards inputs, outputs, actors, message text and developer logs, and stores digests for correlation. A completed step alone cannot establish the result of a run. A failed execution opens a grouped issue in **Needs attention** with a link to the record. A later successful correction for the same execution recovers that occurrence. A different successful execution leaves the original incident available for review.
+
+Slack’s actor identifies who started a workflow. Datum does not assume the actor was the member receiving help. Neither provider is automatically credited to an unrelated Datum trigger. The integration never guesses links based on time or similar names.
+
+### Programmatic use
+
+Use the normal connection create, verify and backfill operations with kinds `tightknit` or `slack-workflows`. Supply secrets through the credential store. Tightknit config takes `communityName`, `selection` and `matchEmail`, and the credential is `apiKey`. Slack config takes `teamId`, `appId` and `workflowId`, and the credential is `serviceToken`.
+
+| Interface | Find observed outcomes |
+| --- | --- |
+| REST | `GET /v1/community-actions?provider=slack-workflows&state=failed` then `GET /v1/community-actions/{id}` |
+| CLI | `ocmgr actions list --input '{"provider":"tightknit","kind":"milestone_completed"}' --json` then `ocmgr actions show --id <id> --json` |
+| MCP | Call `list_community_actions` with `{"provider":"all"}`, then `get_community_action` with the returned ID. |
+
+Provider observations are workspace-visible to authorized readers. The reporter API cannot create provider-only action kinds. Slack workflow records have a null `member_id`. The normal member erasure rules apply to Tightknit subject links. Action evidence has no age cutoff. These connectors do not store general execution payloads.
+
+## What else is practical for community teams?
+
+### Circle
+
+[Admin API v2](https://api-headless.circle.so/api/admin/v2/swagger.yaml) includes `GET /api/admin/v2/workflows` and `GET /api/admin/v2/workflows/{id}`. We can offer a workflow picker and show status, trigger and ordered actions. The summary's `tasks_count` tracks per-member runs. The `runs_count` field covers bulk or scheduled executions and is zero for automations. A zero there does not mean an automation is broken. The schema contains no general endpoint for task results per member. We should not request any of the workflow modification operations.
+
+[Circle’s task history](https://help.circle.so/p/workflows/workflow-management/view-task-history-of-workflows) is the best investigation surface. A [configured workflow webhook](https://help.circle.so/p/workflows/workflow-setup/configure-automation-workflows-to-send-webhooks) can mark a selected checkpoint. Use a separate authenticated endpoint per agreed checkpoint, validate community and object IDs, and deduplicate retries. Verify the actual callback authentication and identifiers with a test account before using it as independent evidence. The event describes the trigger. A webhook reaching Datum cannot establish that every action completed. Datum's existing Circle live attendance endpoint is specialized and should stay that way.
+
+The [Data API schema](https://app.circle.so/data_api/docs/openapi.yaml) supports reconciliation of outcomes such as tagging a member. Use creation time for the cursor and trigger time for display. It also exposes sensitive chat and visit data that we should leave out. Recommend adding explicit workflow checkpoints, selected membership changes and links back to Circle. Keep workflow run counts out of the member timeline.
+
+### Gradual
+
+[Workflow Builder](https://support.gradual.com/en/articles/13793706-workflow-builder) has a dashboard Activity Log with successes, failures and skipped steps. Admin actions affecting multiple members can be grouped. I found no corresponding public run or step endpoint in [the API catalogue](https://developers.gradual.com/publicApi/) or documented workflow-result event in [outbound webhooks](https://support.gradual.com/en/articles/10071335-outbound-webhooks).
+
+Datum already consumes all four [incremental feeds](https://developers.gradual.com/publicApi/30-API-References/70-Incremental-Sync). They support onboarding, registration, attendance, check-in, cancellation, course enrolment and completion, and certificate issue or revocation. Reuse the existing records for selected outcomes and open Gradual for execution diagnosis. Avoid duplicating contributions, exposing full forum webhook bodies or inferring who caused a course completion. An authenticated callback or provider execution reference would be needed for causal attribution.
+
+### Discord
+
+The strongest use case is “Did the onboarding bot grant access?” The [audit log](https://docs.discord.com/developers/resources/audit-log) can identify a role change, affected member and acting bot. It lasts 45 days and needs `VIEW_AUDIT_LOG`, beyond the current bot's read permissions. A future opt-in reader should filter for an explicitly selected bot and role, follow audit IDs, distinguish added and removed roles and discard reasons and unrelated moderator actions. An exact operation reference is still needed to connect that action to a Datum run.
+
+[Scheduled event subscriptions](https://docs.discord.com/developers/events/gateway-events#guild-scheduled-event-user-add) indicate interest. [Webhook execution](https://docs.discord.com/developers/resources/webhook#execute-webhook) with `wait=true` can return a message receipt for an authorized send. [AutoMod events](https://docs.discord.com/developers/events/gateway-events#auto-moderation-action-execution) require broader access and may carry sensitive material. Leave those outside the default scope. No Discord permissions were changed.
+
+### GitHub and Salesforce
+
+[GitHub Actions](https://docs.github.com/en/actions/get-started/understand-github-actions) covers CI/CD and repository automation, including issue and pull-request events. Community cases exist, for example [welcoming first-time contributors](https://github.com/actions/first-interaction). Prefer a selected public response or label change over importing build and deployment logs. [Salesforce Flow](https://trailhead.salesforce.com/content/learn/modules/flow-basics/get-started-with-flows) automates business processes across CRM records and teams. Keep the current contact-save receipt and consider explicitly selected community programme updates later. Neither execution feed is enabled.
+
+### Gainsight Customer Communities
+
+[Gainsight Customer Communities](https://api2-eu-west-1.insided.com/docs/) exposes content, subscriptions, answers, groups, events and gamification. An exact reply ID and question ID can support “answer selected” after checking current state. I found no general workflow execution feed in the six published specifications reviewed. Gainsight CS is separate.
 
 ## Other sources and execution history
 
@@ -50,18 +93,13 @@ The entries below are integration opportunities. The new code does not poll thes
 
 | Source | What to use and what it would tell a manager |
 | --- | --- |
-| GitHub | [Actions runs](https://docs.github.com/en/rest/actions/workflow-runs) and [jobs and steps](https://docs.github.com/en/rest/actions/workflow-jobs) are the strongest fit for step reporting. Bind repository, run ID, attempt and job ID, follow reruns separately and use read-only Actions access. For [issue comments](https://docs.github.com/en/rest/issues/comments), require the comment ID and author. |
-| Slack | [Workflow app activities](https://docs.slack.dev/reference/methods/apps.activities.list/) include function and workflow executions. This requires the app's service token. A normal Slack community bot cannot infer workspace-wide runs. [Audit logs](https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference/) also cover administrative actions like publishing. |
 | Teams | [Power Automate run metadata](https://learn.microsoft.com/power-automate/dataverse/cloud-flow-run-metadata) is a promising separate Dataverse integration for applicable flows. Require environment, flow and run IDs and explicit access. Teams chat access alone supplies no such permission. |
-| Salesforce | [Flow execution](https://developer.salesforce.com/docs/platform/object-reference/references/eventlogfile-supported-event-types/object-eventlogfile-flowexecution.html) and [flow error events](https://developer.salesforce.com/docs/platform/platform-events/guide/sforce-api-objects-flowexecutionerrorevent.html) could surface downstream failures. Check entitlement, interview identifier and visibility. A CRM save remains a separate fact. |
 | HubSpot | [Workflow history](https://knowledge.hubspot.com/workflows/understand-your-workflow-details-page) can help a human investigate. The [old log events endpoint was retired](https://developers.hubspot.com/changelog/upcoming-sunsets-ftp-folders-and-workflow-log-events). Use a paired callback with an explicit step ID unless a supported execution API is available. |
-| Gradual | [Workflow Builder](https://support.gradual.com/en/articles/13793706-workflow-builder) shows action failures in its activity log. [Outbound webhooks](https://support.gradual.com/en/articles/10071335-outbound-webhooks) can establish events like a waitlist join. I could not verify a public execution-history reader. |
 | [Discourse](https://docs.discourse.org/) | Check topic and post IDs, author and deletion status. A visible reply does not prove a notification was read. |
 | [Vanilla](https://success.vanillaforums.com/kb/articles/1966-api-v2-integration-cookbook) | Match discussion or comment ID and actor. Ignore private spaces beyond the connection's approved scope. |
 | [Bettermode](https://developers.bettermode.com/docs/guide/webhooks/post-webhooks/) | Post creation, change and removal signals can reconcile an exact returned post. Require a verified webhook and community match. |
 | [Flarum](https://docs.flarum.org/rest-api/) | Read a known post or discussion under the authorized identity. Availability of plugin-specific actions varies by installation. |
 | [Verint](https://community.telligent.com/community/12/a/developer-training/c/webhooks) | Use a configured content webhook to re-read the exact entity. Event availability depends on installed applications. |
-| [Discord](https://docs.discord.com/developers/resources/message) | A message lookup needs a channel and message ID and permission to see it. Confirm authorship. No message body is needed. |
 | [DEV / Forem](https://developers.forem.com/api/v1) | A published article or comment can be checked against a known ID and author. Publication and readership are separate. |
 | [Stack Overflow](https://api.stackexchange.com/docs) | Bind site and answer ID. An answer being accepted is a later, reversible community outcome. |
 | [Reddit](https://www.reddit.com/dev/api/) | A post or comment identifier can support a visibility check under the authorized account. A missing item might be private or removed. |
@@ -90,7 +128,7 @@ The entries below are integration opportunities. The new code does not poll thes
 ## Recommended integration order and cost
 
 1. Ask the reporting workflow for an opaque provider reference at the step that starts the work. Pair it with the connection, operation and expected subject before looking up results. Keep references out of user-editable labels. Offer a permission-checked deep link for investigation.
-2. Start with GitHub Actions for run history and Tightknit v1 for onboarding outcomes. Then try Circle, Gradual and event registrations. Prefer an existing signed event when available, followed by an authenticated fetch for the exact record. A failed lookup or missing permission should leave the outcome unknown. Keep member outcomes visibly separate from agent attribution.
-3. Reconcile asynchronously in bounded pages with per-connection rate limits, idempotency, deletion handling and a backfill boundary. Recheck access on read and stop when disconnected. No automatic provider polling or new credentials were added here.
-4. Plan database storage for member actions, links, evidence and their indexes for the life of the community. Estimate growth from daily action count times measured bytes per action including indexes, plus backups and replicas. Measure actual sizes with PostgreSQL relation statistics after a representative import. Erasure removes the member association. Contributions and their analytics stay unchanged. Detailed dispatch, run and step records still expire after 14 days.
-5. The added receipt checks use existing responses, a nullable delivery field, indexed lookups and the existing worker. Tightknit reconciliation adds a batched lookup per eligible feed slice. No new service is required. Monitor worker lag, page latency, database growth and write throughput before increasing volume. A future historical sync would add provider traffic and worker load and needs a separate budget.
+2. Prioritize Circle workflow discovery and checkpoints, then selected Gradual member outcomes and Discord bot role changes. Keep member outcomes visibly separate from agent attribution.
+3. Reconcile asynchronously in bounded pages with per-connection rate limits, idempotency, deletion handling and a backfill boundary. Recheck access on read and stop when disconnected. Each new connector requires its own credentials and uses the existing source worker.
+4. Plan database storage for member actions, links, evidence and their indexes for the life of the community. Estimate growth from daily action count times measured bytes per action including indexes, plus backups and replicas. Measure actual sizes with PostgreSQL relation statistics after a representative import. Erasure removes the member association. Contributions and their analytics stay unchanged. Detailed Datum dispatch, run and step records still expire after 14 days. Imported Slack step statuses are action evidence and have no age cutoff.
+5. The added receipt checks use existing responses, a nullable delivery field, indexed lookups and the existing worker. The two source readers use bounded pages, five minutes of overlap and a durable watermark. A Tightknit page reads up to 50 records and verifies the key. Slack reads up to 100 entries. At idle the 15-minute schedule makes about 192 Tightknit or 96 Slack requests per connection per day, excluding retries and verification. No new service is required. Monitor worker lag, page latency, database growth and write throughput before increasing volume. A future historical sync would add provider traffic and worker load and needs a separate budget.

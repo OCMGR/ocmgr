@@ -179,3 +179,56 @@ it('surfaces a workflow failure while preserving the successful receipt and with
   expect(screen.getByText(/View workflow issue/)).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
 });
+
+it('filters community outcomes and opens a failed Slack execution without a member link', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000101';
+  const execution = {
+    id,
+    provider: 'slack-workflows',
+    kind: 'slack_workflow',
+    member_id: null,
+    actor: 'Newcomer welcome',
+    occurred_at: at,
+    evidence: 'confirmed',
+    state: 'failed',
+    run_id: null,
+    parent_id: null,
+  };
+  const source = vi.fn();
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 0, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/community-actions', ({ request }) => {
+      source(new URL(request.url).searchParams.get('provider'));
+      return HttpResponse.json({
+        actions: [
+          execution,
+          {
+            ...execution,
+            id: '018f0000-0000-7000-8000-000000000102',
+            actor: 'Invite volunteers',
+            state: 'attempted',
+          },
+        ],
+        nextCursor: null,
+      });
+    }),
+    http.get('/v1/community-actions/:id', () =>
+      HttpResponse.json({
+        ...execution,
+        history: [{ source: 'workflow_step_result_2', state: 'failed', at }],
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox?view=outcomes');
+  await user.selectOptions(await screen.findByLabelText('Source'), 'slack-workflows');
+  await waitFor(() => expect(source).toHaveBeenCalledWith('slack-workflows'));
+  const pending = await screen.findByRole('button', { name: /Invite volunteers/ });
+  expect(pending).toHaveTextContent('No final result');
+  expect(pending).not.toHaveTextContent(/confirmed|succeeded/i);
+  await user.click(await screen.findByRole('button', { name: /Newcomer welcome/ }));
+  expect(await screen.findByText(/Step 2 result/)).toBeVisible();
+  expect(screen.queryByText('View member')).toBeNull();
+});

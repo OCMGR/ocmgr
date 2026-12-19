@@ -576,8 +576,46 @@ export const EventRosterRead = z.strictObject({
 });
 export type EventRosterRead = z.infer<typeof EventRosterRead>;
 
+// Independent provider observations. These never enter contribution analytics.
+// The connector discards provider payloads and passes only these typed facts.
+export const ProviderOutcome = z.discriminatedUnion('provider', [
+  z.strictObject({
+    provider: z.literal('tightknit'),
+    key: z.string().regex(/^alog_[A-Za-z0-9]{12}$/),
+    externalId: z.string().regex(/^prof_[A-Za-z0-9]{12}$/),
+    kind: z.enum([
+      'journey_completed',
+      'milestone_completed',
+      'award_given',
+      'event_registered',
+      'event_unregistered',
+    ]),
+    at: z.iso.datetime({ offset: true }),
+  }),
+  z.strictObject({
+    provider: z.literal('slack-workflows'),
+    key: z.string().regex(/^[A-Za-z0-9_-]{4,128}$/),
+    at: z.iso.datetime({ offset: true }),
+    micros: z.int().positive(),
+    kind: z.enum([
+      'workflow_execution_started',
+      'workflow_execution_result',
+      'workflow_step_started',
+      'workflow_step_execution_result',
+    ]),
+    state: z.enum(['attempted', 'succeeded', 'failed']),
+    step: z.int().min(1).max(1000).optional(),
+    stepRef: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{4,128}$/)
+      .optional(),
+  }),
+]);
+export type ProviderOutcome = z.infer<typeof ProviderOutcome>;
+
 /** One bounded page of a backfill. `nextCursor === null` means the backfill is complete. */
 export const BackfillPage = z.object({
+  outcomes: z.array(ProviderOutcome).max(100).optional(),
   /** Durable connector state snapshot committed atomically with this page. */
   pieceStore: z.record(z.string(), z.unknown()).optional(),
   fragments: z.array(IdentityFragment),

@@ -206,6 +206,7 @@ export const attentionDetail = z.object({
     z.object({
       id: z.uuid(),
       deliveryId: z.string().nullable(),
+      actionId: z.uuid().optional(),
       runId: z.string().nullable(),
       state: z.string(),
     }),
@@ -290,7 +291,13 @@ export async function getAttention(tx: TenantTx, a: OperationsAccess, id: string
     .orderBy(desc(history.createdAt))
     .limit(50);
   const occurrences = await tx
-    .select({ id: links.id, deliveryId: links.deliveryId, runId: links.runId, state: links.state })
+    .select({
+      id: links.id,
+      operation: links.operation,
+      deliveryId: links.deliveryId,
+      runId: links.runId,
+      state: links.state,
+    })
     .from(links)
     .where(and(eq(links.itemId, id), eq(links.episode, item.episode)))
     .orderBy(sql`case when state='open' then 0 else 1 end`, desc(links.createdAt), desc(links.id))
@@ -303,7 +310,13 @@ export async function getAttention(tx: TenantTx, a: OperationsAccess, id: string
       comment: a.human || a.operator ? r.comment : null,
       at: r.createdAt.toISOString(),
     })),
-    occurrences,
+    occurrences: occurrences.map(({ operation, ...row }) =>
+      item.source === 'slack_workflow' &&
+      operation.startsWith('slack_workflow:') &&
+      z.uuid().safeParse(operation.slice('slack_workflow:'.length)).success
+        ? { ...row, actionId: operation.slice('slack_workflow:'.length) }
+        : row,
+    ),
   };
 }
 export const triageInput = z.strictObject({

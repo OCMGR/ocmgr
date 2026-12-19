@@ -256,6 +256,7 @@ const outboxRoute = createRoute({
       ...(text(search.delivery) ? { delivery: text(search.delivery) } : {}),
       ...(text(search.event) ? { event: text(search.event) } : {}),
       ...(search.view === 'events' ||
+      search.view === 'outcomes' ||
       search.view === 'attempts' ||
       (search.view === 'skipped' && text(search.destination)) ||
       search.view === 'attention'

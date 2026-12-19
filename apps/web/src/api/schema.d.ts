@@ -11022,7 +11022,13 @@ export interface operations {
                     | 'team_card'
                     | 'profile_sync'
                     | 'contact'
-                    | 'decision';
+                    | 'decision'
+                    | 'slack_workflow'
+                    | 'journey_completed'
+                    | 'milestone_completed'
+                    | 'award_given'
+                    | 'event_registered'
+                    | 'event_unregistered';
                   /** @enum {string} */
                   state:
                     | 'proposed'
@@ -11073,6 +11079,8 @@ export interface operations {
         cursor?: string;
         limit?: number | null;
         member_id?: string;
+        /** @description Select observed community outcomes only. Use all for both providers. */
+        provider?: 'all' | 'tightknit' | 'slack-workflows';
         kind?:
           | 'invitation'
           | 'thanks'
@@ -11082,7 +11090,13 @@ export interface operations {
           | 'team_card'
           | 'profile_sync'
           | 'contact'
-          | 'decision';
+          | 'decision'
+          | 'slack_workflow'
+          | 'journey_completed'
+          | 'milestone_completed'
+          | 'award_given'
+          | 'event_registered'
+          | 'event_unregistered';
         state?:
           | 'proposed'
           | 'approved'
@@ -11116,7 +11130,9 @@ export interface operations {
               /** Format: uuid */
               id: string;
               /** Format: uuid */
-              member_id: string;
+              member_id: string | null;
+              /** @enum {string} */
+              provider?: 'tightknit' | 'slack-workflows';
               actor?: string;
               member_name?: string;
               /** @enum {string} */
@@ -11129,7 +11145,13 @@ export interface operations {
                 | 'team_card'
                 | 'profile_sync'
                 | 'contact'
-                | 'decision';
+                | 'decision'
+                | 'slack_workflow'
+                | 'journey_completed'
+                | 'milestone_completed'
+                | 'award_given'
+                | 'event_registered'
+                | 'event_unregistered';
               /** @enum {string} */
               state:
                 | 'proposed'
@@ -11223,7 +11245,9 @@ export interface operations {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            member_id: string;
+            member_id: string | null;
+            /** @enum {string} */
+            provider?: 'tightknit' | 'slack-workflows';
             actor?: string;
             member_name?: string;
             /** @enum {string} */
@@ -11236,7 +11260,13 @@ export interface operations {
               | 'team_card'
               | 'profile_sync'
               | 'contact'
-              | 'decision';
+              | 'decision'
+              | 'slack_workflow'
+              | 'journey_completed'
+              | 'milestone_completed'
+              | 'award_given'
+              | 'event_registered'
+              | 'event_unregistered';
             /** @enum {string} */
             state:
               | 'proposed'
@@ -11311,7 +11341,9 @@ export interface operations {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            member_id: string;
+            member_id: string | null;
+            /** @enum {string} */
+            provider?: 'tightknit' | 'slack-workflows';
             actor?: string;
             member_name?: string;
             /** @enum {string} */
@@ -11324,7 +11356,13 @@ export interface operations {
               | 'team_card'
               | 'profile_sync'
               | 'contact'
-              | 'decision';
+              | 'decision'
+              | 'slack_workflow'
+              | 'journey_completed'
+              | 'milestone_completed'
+              | 'award_given'
+              | 'event_registered'
+              | 'event_unregistered';
             /** @enum {string} */
             state:
               | 'proposed'
@@ -11540,6 +11578,8 @@ export interface operations {
               /** Format: uuid */
               id: string;
               deliveryId: string | null;
+              /** Format: uuid */
+              actionId?: string;
               runId: string | null;
               state: string;
             }[];
@@ -11631,6 +11671,8 @@ export interface operations {
               /** Format: uuid */
               id: string;
               deliveryId: string | null;
+              /** Format: uuid */
+              actionId?: string;
               runId: string | null;
               state: string;
             }[];

@@ -9,6 +9,9 @@ import { Control } from '../ui/primitives.js';
 import { Workflow, wording } from './Attention.js';
 
 type Query = NonNullable<operations['list_community_actions']['parameters']['query']>;
+function resultLabel(kind: string, state: string) {
+  return kind === 'slack_workflow' && state === 'attempted' ? 'No final result' : wording(state);
+}
 const at = (v: string) =>
   new Date(v).toLocaleString('en-GB', {
     day: 'numeric',
@@ -17,13 +20,23 @@ const at = (v: string) =>
     hour: '2-digit',
     minute: '2-digit',
   });
-export function Actions({ member }: { member?: string }) {
+export function Actions({
+  member,
+  outcomes = false,
+  initial,
+}: {
+  member?: string;
+  outcomes?: boolean;
+  initial?: string | undefined;
+}) {
   const session = useSession().data;
-  const [id, setId] = useState('');
+  const [id, setId] = useState(initial ?? '');
+  const [provider, changeProvider] = useState<Query['provider']>('all');
   const [kind, choose] = useState<Query['kind']>();
   const [state, set] = useState<Query['state']>();
   const [evidence, source] = useState<Query['evidence']>();
   const filter = {
+    ...(outcomes && provider ? { provider } : {}),
     ...(member ? { member_id: member } : {}),
     ...(kind ? { kind } : {}),
     ...(state ? { state } : {}),
@@ -47,7 +60,22 @@ export function Actions({ member }: { member?: string }) {
   return (
     <div className="work-panel">
       <div className="flex items-center gap-2 flex-wrap">
-        <strong>Actions</strong>
+        {outcomes ? (
+          <select
+            aria-label="Source"
+            value={provider}
+            onChange={(e) => {
+              changeProvider(e.target.value as Query['provider']);
+              choose(undefined);
+            }}
+          >
+            <option value="all">All connected sources</option>
+            <option value="tightknit">Tightknit</option>
+            <option value="slack-workflows">Slack workflows</option>
+          </select>
+        ) : (
+          <strong>Actions</strong>
+        )}
         <select
           aria-label="Action type"
           value={kind ?? ''}
@@ -55,15 +83,29 @@ export function Actions({ member }: { member?: string }) {
         >
           <option value="">All types</option>
           {[
-            'invitation',
-            'thanks',
-            'welcome',
-            'shortlist',
-            'team_card',
-            'profile_sync',
-            'resource',
-            'contact',
-            'decision',
+            ...(!member && (!outcomes || provider !== 'tightknit') ? ['slack_workflow'] : []),
+            ...(!outcomes || provider !== 'slack-workflows'
+              ? [
+                  'journey_completed',
+                  'milestone_completed',
+                  'award_given',
+                  'event_registered',
+                  'event_unregistered',
+                ]
+              : []),
+            ...(outcomes
+              ? []
+              : [
+                  'invitation',
+                  'thanks',
+                  'welcome',
+                  'shortlist',
+                  'team_card',
+                  'profile_sync',
+                  'resource',
+                  'contact',
+                  'decision',
+                ]),
           ].map((s) => (
             <option key={s} value={s}>
               {wording(s)}
@@ -76,33 +118,42 @@ export function Actions({ member }: { member?: string }) {
           onChange={(e) => set((e.target.value || undefined) as Query['state'])}
         >
           <option value="">All outcomes</option>
-          {['succeeded', 'failed', 'unknown', 'proposed', 'attempted', 'approved', 'declined'].map(
-            (s) => (
-              <option key={s} value={s}>
-                {wording(s)}
-              </option>
-            ),
-          )}
+          {(outcomes
+            ? ['succeeded', 'failed', 'attempted']
+            : ['succeeded', 'failed', 'unknown', 'proposed', 'attempted', 'approved', 'declined']
+          ).map((s) => (
+            <option key={s} value={s}>
+              {outcomes ? resultLabel('slack_workflow', s) : wording(s)}
+            </option>
+          ))}
         </select>
-        <select
-          aria-label="Evidence"
-          value={evidence ?? ''}
-          onChange={(e) => source((e.target.value || undefined) as Query['evidence'])}
-        >
-          <option value="">All evidence</option>
-          <option value="confirmed">Confirmed</option>
-          <option value="reported">Reported</option>
-        </select>
+        {!outcomes && (
+          <select
+            aria-label="Evidence"
+            value={evidence ?? ''}
+            onChange={(e) => source((e.target.value || undefined) as Query['evidence'])}
+          >
+            <option value="">All evidence</option>
+            <option value="confirmed">Confirmed</option>
+            <option value="reported">Reported</option>
+          </select>
+        )}
       </div>
       <p className="text-muted">
-        Actions taken on behalf of the community are separate from member contributions.
+        {outcomes
+          ? 'These events come from your selected sources. Completing a journey doesn’t tell us which agent helped.'
+          : 'Actions taken on behalf of the community are separate from member contributions.'}
       </p>
       {list.isError ? (
         <Control onClick={() => void list.refetch()}>Couldn’t load actions. Retry</Control>
       ) : list.isPending ? (
         <p>Loading actions…</p>
       ) : !rows.length ? (
-        <p>No recorded actions in this view.</p>
+        <p>
+          {outcomes
+            ? 'No matching outcomes yet. Connect Tightknit or Slack workflows in Settings → Sources, then run a sync.'
+            : 'No recorded actions in this view.'}
+        </p>
       ) : (
         rows.map((r) => (
           <button
@@ -112,9 +163,12 @@ export function Actions({ member }: { member?: string }) {
             onClick={() => setId(r.id)}
           >
             <strong>{wording(r.kind)}</strong>
-            <span>{wording(r.state)}</span>
-            <span className="work-state">{wording(r.evidence)}</span>
-            {!member && (
+            <span>{resultLabel(r.kind, r.state)}</span>
+            {r.provider !== 'slack-workflows' && (
+              <span className="work-state">{wording(r.evidence)}</span>
+            )}
+            {r.provider && <span className="text-muted">{r.actor}</span>}
+            {!member && r.member_id && (
               <span className="text-muted">
                 {r.member_name ?? `Member ${r.member_id.slice(0, 8)}`}
               </span>
@@ -147,11 +201,16 @@ function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => void })
           {detail.data ? (
             <div className="work-panel">
               <h2>
-                {wording(detail.data.kind)} · {wording(detail.data.state)}
+                {wording(detail.data.kind)} · {resultLabel(detail.data.kind, detail.data.state)}
               </h2>
-              <Link to="/members/$id" params={{ id: detail.data.member_id }}>
-                {detail.data.member_name ?? 'View member'} →
-              </Link>
+              {detail.data.kind === 'slack_workflow' && detail.data.state === 'attempted' && (
+                <p>Slack reported activity for this run. We haven’t received a final result yet.</p>
+              )}
+              {detail.data.member_id && (
+                <Link to="/members/$id" params={{ id: detail.data.member_id }}>
+                  {detail.data.member_name ?? 'View member'} →
+                </Link>
+              )}
               <p>Recorded by {detail.data.actor}</p>
               <h3>Evidence</h3>
               {detail.data.history.map((e) => (

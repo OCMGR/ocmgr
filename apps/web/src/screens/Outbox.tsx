@@ -24,6 +24,7 @@ import {
 } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+import { Actions } from './Actions.js';
 import { Attention, Workflow, wording } from './Attention.js';
 import {
   attemptOutcome,
@@ -173,6 +174,7 @@ export function Outbox() {
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
   const [filters, setFilters] = useState(false);
   const workflows = useSession().data?.workflows;
+  const outcomes = workflows && search.view === 'outcomes';
   const history = search.view === 'events';
   const skipped = search.view === 'skipped';
   const attempts = search.view === 'attempts' || skipped;
@@ -186,11 +188,16 @@ export function Outbox() {
     );
   const actions = (
     <>
-      {history || attempts ? (
+      {history || attempts || outcomes ? (
         back
       ) : (
         <Link to="/outbox" search={{ view: 'events' }}>
           Event history
+        </Link>
+      )}
+      {workflows && !outcomes && (
+        <Link to="/outbox" search={{ view: 'outcomes' }}>
+          Community outcomes
         </Link>
       )}
       <Link
@@ -210,20 +217,24 @@ export function Outbox() {
         title={
           history
             ? 'Event history'
-            : skipped
-              ? 'Skipped deliveries'
-              : attempts
-                ? 'Delivery attempts'
-                : 'Outbox'
+            : outcomes
+              ? 'Community outcomes'
+              : skipped
+                ? 'Skipped deliveries'
+                : attempts
+                  ? 'Delivery attempts'
+                  : 'Outbox'
         }
         summary={
           history
             ? 'Events recorded by Datum, including events with no destination'
-            : 'What Datum sends to your connected apps'
+            : outcomes
+              ? 'Member milestones and selected Slack workflows'
+              : 'What Datum sends to your connected apps'
         }
         actions={<div className="flex items-center gap-4 text-cell">{actions}</div>}
         phoneActions={
-          history || attempts ? (
+          history || attempts || outcomes ? (
             back
           ) : (
             <button
@@ -238,7 +249,11 @@ export function Outbox() {
           )
         }
       />
-      {workflows && search.view === 'attention' ? (
+      {outcomes ? (
+        <div className="overflow-auto p-4 md:p-6">
+          <Actions outcomes initial={search.item} />
+        </div>
+      ) : workflows && search.view === 'attention' ? (
         <Attention />
       ) : history ? (
         <History />

@@ -20,7 +20,7 @@ import { workflowAccess } from './workflow.js';
 const actions = schema.communityActions,
   subjects = schema.communityActionSubjects,
   evidence = schema.communityActionEvidence;
-const kind = z.enum([
+const reportable = z.enum([
   'invitation',
   'thanks',
   'welcome',
@@ -31,6 +31,16 @@ const kind = z.enum([
   'contact',
   'decision',
 ]);
+const kind = z.enum([
+  ...reportable.options,
+  'slack_workflow',
+  'journey_completed',
+  'milestone_completed',
+  'award_given',
+  'event_registered',
+  'event_unregistered',
+]);
+const provider = z.enum(['tightknit', 'slack-workflows']);
 const state = z.enum([
   'proposed',
   'approved',
@@ -42,7 +52,7 @@ const state = z.enum([
 ]);
 export const actionInput = z.strictObject({
   member_id: z.uuid(),
-  kind,
+  kind: reportable,
   state,
   operation_key: operationKey,
   update_id: operationKey,
@@ -52,6 +62,10 @@ export const actionInput = z.strictObject({
 export const actionQuery = z.strictObject({
   ...pageInput,
   member_id: z.uuid().optional(),
+  provider: z
+    .enum(['all', 'tightknit', 'slack-workflows'])
+    .optional()
+    .describe('Select observed community outcomes only. Use all for both providers.'),
   kind: kind.optional(),
   state: state.optional(),
   actor: z.string().max(250).optional(),
@@ -60,7 +74,8 @@ export const actionQuery = z.strictObject({
 });
 const view = z.object({
   id: z.uuid(),
-  member_id: z.uuid(),
+  member_id: z.uuid().nullable(),
+  provider: provider.optional(),
   actor: z.string(),
   member_name: z.string().optional(),
   kind,
@@ -83,7 +98,15 @@ function project(row: {
   return view.parse({
     id: r.id,
     member_id: row.member,
-    actor: r.principal,
+    actor:
+      r.principal === 'workspace'
+        ? r.kind === 'slack_workflow'
+          ? 'Slack'
+          : 'Tightknit'
+        : r.principal,
+    ...(r.principal === 'workspace'
+      ? { provider: r.kind === 'slack_workflow' ? 'slack-workflows' : 'tightknit' }
+      : {}),
     kind: r.kind,
     state: r.state,
     evidence: r.evidence,
@@ -107,13 +130,20 @@ function select(tx: TenantTx) {
 // Resolve names only after visibility and pagination. Keep machine projections pseudonymous.
 async function namesFor(tx: TenantTx, a: OperationsAccess, rows: ReturnType<typeof project>[]) {
   if (!a.human || !rows.length) return rows;
+  const labels = rows.some((r) => r.provider)
+    ? await tx.execute<{ id: string; name: string }>(
+        sql`select a.id,left(c.name,128) as name from community_actions a join connections c on c.id::text=a.client_id where a.principal='workspace' and a.id in(select value::uuid from jsonb_array_elements_text(${JSON.stringify(rows.filter((r) => r.provider).map((r) => r.id))}::jsonb))`,
+      )
+    : { rows: [] };
+  const byAction = new Map(labels.rows.map((r) => [r.id, r.name]));
   const names = await tx.execute<{ id: string; name: string | null }>(
     sql`select member_id as id,left(coalesce(attrs->>'name',attrs->>'handle'),128) as name from member_profiles where member_id in (select value::uuid from jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.member_id))}::jsonb))`,
   );
   const byId = new Map(names.rows.map((n) => [n.id, n.name]));
   return rows.map((row) => {
-    const name = byId.get(row.member_id);
-    return name ? { ...row, member_name: name } : row;
+    const name = row.member_id ? byId.get(row.member_id) : undefined;
+    const label = byAction.get(row.id);
+    return { ...row, ...(label ? { actor: label } : {}), ...(name ? { member_name: name } : {}) };
   });
 }
 export async function listActions(
@@ -129,6 +159,17 @@ export async function listActions(
       sql`${subjects.memberId} in (with recursive family(id) as (select ${member}::uuid union select m.id from members m join family f on m.merged_into=f.id) select id from family)`,
     );
   }
+  if (q.provider)
+    checks.push(
+      and(
+        eq(actions.principal, 'workspace'),
+        q.provider === 'all'
+          ? undefined
+          : q.provider === 'slack-workflows'
+            ? eq(actions.kind, 'slack_workflow')
+            : sql`${actions.kind}<>'slack_workflow'`,
+      ),
+    );
   if (q.actor) checks.push(eq(actions.principal, q.actor));
   if (q.kind) checks.push(eq(actions.kind, q.kind));
   if (q.state) checks.push(eq(actions.state, q.state));
@@ -157,10 +198,20 @@ export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
     .where(eq(evidence.actionId, id))
     .orderBy(desc(evidence.createdAt))
     .limit(100);
+  const numbers = new Map(
+    facts.flatMap((f) =>
+      f.source.startsWith('workflow_step_started_')
+        ? [[f.evidenceKey.split(':')[1], f.source.slice('workflow_step_started_'.length)] as const]
+        : [],
+    ),
+  );
   return actionDetail.parse({
     ...(await namesFor(tx, a, [project(row)]))[0],
     history: facts.map((f) => ({
-      source: f.source,
+      source:
+        f.source === 'workflow_step_execution_result' && numbers.has(f.evidenceKey.split(':')[1])
+          ? `workflow_step_result_${numbers.get(f.evidenceKey.split(':')[1])}`
+          : f.source,
       state: f.state,
       at: f.createdAt.toISOString(),
     })),

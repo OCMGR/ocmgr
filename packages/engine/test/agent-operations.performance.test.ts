@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import type { Connector } from '@ocmgr/core';
 import { listOutbox, mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import {
   databaseUrl,
   freshDatabase,
@@ -11,6 +13,7 @@ import {
 } from '../../db/test/harness.js';
 import { reserveDispatch } from '../../events/src/workflow-dispatch.js';
 import { projectAttention, pruneOperations, scheduleSummaries } from '../src/attention-job.js';
+import { runBackfill } from '../src/backfill.js';
 import { describeAction, validateProtectedCall } from '../src/gateway-catalogue.js';
 import { checkPolicy, findReferences, parseGatewayPolicy } from '../src/gateway-resolve.js';
 import {
@@ -29,6 +32,8 @@ import {
   summariseAttention,
   triage,
 } from '../src/index.js';
+import { readPieceStore } from '../src/piece-store.js';
+import { writeProviderOutcomes } from '../src/provider-outcomes.js';
 
 it('binds every protected reference to a tool, exact pointer and live generation', () => {
   const schema = {
@@ -64,6 +69,166 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
   });
   const owner = operationsAccess({ type: 'user', id: 'gareth' }, true, true);
   const other = operationsAccess({ type: 'user', id: 'ana' }, false, true);
+  it('commits Tightknit outcomes alongside new identities and the page checkpoint on replay', async () => {
+    const ws = await seedWorkspace(t.system);
+    const c = await t.db.tenant(ws, async (tx) => {
+      const id = await seedConnection(tx, 'generic');
+      await tx.execute(
+        sql`update connections set config='{"connector":"tightknit","communityName":"Community"}' where id=${id}`,
+      );
+      return id;
+    });
+    const at = new Date().toISOString();
+    const externalId = 'prof_SAMPLE000001';
+    const reader: Connector = {
+      name: 'tightknit',
+      source: 'generic',
+      durableState: true,
+      configSchema: z.record(z.string(), z.unknown()),
+      cursorSchema: z.unknown(),
+      setup: { inputs: [], humanSteps: [], verify: { description: 'Fixture' } },
+      async verify() {
+        return { ok: true, message: 'Fixture', details: {} };
+      },
+      async discover() {
+        return [];
+      },
+      async backfill(ctx) {
+        return {
+          fragments: [
+            {
+              source: 'generic',
+              externalId,
+              field: 'name',
+              value: 'Ada',
+              verified: false,
+              observedAt: at,
+              connectionId: c,
+              ingestRunId: ctx.ingestRunId,
+            },
+          ],
+          outcomes: [
+            {
+              provider: 'tightknit',
+              externalId,
+              kind: 'journey_completed',
+              key: 'alog_SAMPLE000001',
+              at,
+            },
+          ],
+          nextCursor: null,
+          activities: [],
+          stats: { requests: 2 },
+          pieceStore: { communityThrough: Date.parse(at) },
+        };
+      },
+    };
+    for (let i = 0; i < 2; i++) {
+      await runBackfill(t.db, ws, c, reader, {});
+      await t.db.tenant(ws, async (tx) => {
+        const actions = await listActions(tx, other, { provider: 'tightknit', limit: 10 });
+        expect(actions.actions).toMatchObject([
+          { member_id: expect.any(String), kind: 'journey_completed' },
+        ]);
+        expect((await readPieceStore(tx, c)).store.communityThrough).toBe(Date.parse(at));
+        expect((await tx.execute(sql`select 1 from activity_events`)).rows).toHaveLength(0);
+      });
+    }
+  });
+  it('keeps a selected Slack execution separate from members, resolves provider corrections and resists replay', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const c = await seedConnection(tx, 'generic');
+      await tx.execute(
+        sql`update connections set config='{"connector":"slack-workflows"}' where id=${c}`,
+      );
+      const fact = {
+        provider: 'slack-workflows',
+        key: 'Tr12345',
+        at: '2026-12-15T00:00:01.000Z',
+        micros: 1797292801000000,
+        kind: 'workflow_execution_result',
+        state: 'failed',
+      } as const;
+      await writeProviderOutcomes(tx, c, 'slack-workflows', [fact, fact]);
+      const action = (await listActions(tx, other, { provider: 'slack-workflows', limit: 10 }))
+        .actions[0];
+      if (!action) throw Error('Missing workflow');
+      expect(action).toMatchObject({ member_id: null, state: 'failed', kind: 'slack_workflow' });
+      const issue = (await summariseAttention(tx, other)).items[0];
+      if (!issue) throw Error('Missing failed workflow issue');
+      expect((await getAttention(tx, other, issue.id)).occurrences).toMatchObject([
+        { actionId: action.id },
+      ]);
+      const started = {
+        ...fact,
+        at: '2026-12-15T00:00:00.000Z',
+        micros: fact.micros - 1000000,
+        kind: 'workflow_step_started',
+        state: 'attempted',
+        step: 2,
+        stepRef: 'Fx12345',
+      } as const;
+      await writeProviderOutcomes(tx, c, 'slack-workflows', [started, fact]);
+      const detail = await getAction(tx, other, action.id);
+      expect(detail.history).toHaveLength(2);
+      expect(detail.state).toBe('failed');
+      expect(JSON.stringify(detail)).not.toContain('Tr12345');
+      await writeProviderOutcomes(tx, c, 'slack-workflows', [
+        {
+          ...fact,
+          state: 'succeeded',
+          micros: fact.micros + 1000000,
+          at: '2026-12-15T00:00:02.000Z',
+        },
+      ]);
+      expect((await summariseAttention(tx, other)).issues).toBe(0);
+      expect((await getAction(tx, other, action.id)).state).toBe('succeeded');
+      expect((await listActions(tx, other, { provider: 'tightknit', limit: 10 })).actions).toEqual(
+        [],
+      );
+      expect((await tx.execute(sql`select 1 from members`)).rows).toHaveLength(0);
+    });
+  });
+  it('attributes a Tightknit milestone to its own member once, and never restores an erased subject', async () => {
+    const ws = await seedWorkspace(t.system),
+      member = randomUUID();
+    const c = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic'));
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+    const fact = {
+      provider: 'tightknit',
+      externalId: 'prof_SAMPLE000001',
+      key: 'alog_SAMPLE000001',
+      at: '2026-12-15T00:00:01.000Z',
+      kind: 'milestone_completed',
+    } as const;
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`update connections set config='{"connector":"tightknit"}' where id=${c}`,
+      );
+      await tx.execute(
+        sql`insert into identities(connection_id,source_kind,external_id,member_id) values (${c},'generic',${fact.externalId},${member})`,
+      );
+      await writeProviderOutcomes(tx, c, 'tightknit', [fact]);
+      await writeProviderOutcomes(tx, c, 'tightknit', [fact]);
+      expect(
+        (await listActions(tx, other, { provider: 'tightknit', member_id: member, limit: 10 }))
+          .actions,
+      ).toMatchObject([{ kind: 'milestone_completed', member_id: member, evidence: 'confirmed' }]);
+      expect((await tx.execute(sql`select 1 from activity_events`)).rows).toHaveLength(0);
+      await expect(writeProviderOutcomes(tx, c, 'slack-workflows', [fact])).rejects.toThrow(
+        'mismatch',
+      );
+    });
+    await t.superuser.query(
+      'update community_action_subjects set member_id=null where workspace_id=$1',
+      [ws],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      await writeProviderOutcomes(tx, c, 'tightknit', [fact]);
+      expect((await listActions(tx, owner, { provider: 'all', limit: 10 })).actions).toEqual([]);
+    });
+  });
   it('makes Outbox available by default but reserves only enabled workflows', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {

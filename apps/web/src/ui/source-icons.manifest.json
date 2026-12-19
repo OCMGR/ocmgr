@@ -7,6 +7,18 @@
       "fallback": "code",
       "reason": "Use the neutral glyph if this slug is absent from the pinned Simple Icons release."
     },
+    "tightknit": {
+      "name": "Tightknit",
+      "slug": null,
+      "fallback": "community",
+      "reason": "Use the neutral community icon for Tightknit."
+    },
+    "slack-workflows": {
+      "name": "Slack workflows",
+      "slug": "slack",
+      "fallback": "community",
+      "reason": "Use the same Slack glyph as the Slack app when available."
+    },
     "teams": {
       "name": "Microsoft Teams",
       "slug": null,

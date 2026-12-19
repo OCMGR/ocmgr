@@ -15796,7 +15796,13 @@
                                   "team_card",
                                   "profile_sync",
                                   "contact",
-                                  "decision"
+                                  "decision",
+                                  "slack_workflow",
+                                  "journey_completed",
+                                  "milestone_completed",
+                                  "award_given",
+                                  "event_registered",
+                                  "event_unregistered"
                                 ]
                               },
                               "state": {
@@ -15984,6 +15990,21 @@
             "schema": {
               "type": "string",
               "enum": [
+                "all",
+                "tightknit",
+                "slack-workflows"
+              ],
+              "description": "Select observed community outcomes only. Use all for both providers."
+            },
+            "required": false,
+            "description": "Select observed community outcomes only. Use all for both providers.",
+            "name": "provider",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
                 "invitation",
                 "thanks",
                 "welcome",
@@ -15992,7 +16013,13 @@
                 "team_card",
                 "profile_sync",
                 "contact",
-                "decision"
+                "decision",
+                "slack_workflow",
+                "journey_completed",
+                "milestone_completed",
+                "award_given",
+                "event_registered",
+                "event_unregistered"
               ]
             },
             "required": false,
@@ -16079,8 +16106,18 @@
                             "format": "uuid"
                           },
                           "member_id": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "format": "uuid"
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "tightknit",
+                              "slack-workflows"
+                            ]
                           },
                           "actor": {
                             "type": "string"
@@ -16099,7 +16136,13 @@
                               "team_card",
                               "profile_sync",
                               "contact",
-                              "decision"
+                              "decision",
+                              "slack_workflow",
+                              "journey_completed",
+                              "milestone_completed",
+                              "award_given",
+                              "event_registered",
+                              "event_unregistered"
                             ]
                           },
                           "state": {
@@ -16315,8 +16358,18 @@
                       "format": "uuid"
                     },
                     "member_id": {
-                      "type": "string",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "format": "uuid"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "tightknit",
+                        "slack-workflows"
+                      ]
                     },
                     "actor": {
                       "type": "string"
@@ -16335,7 +16388,13 @@
                         "team_card",
                         "profile_sync",
                         "contact",
-                        "decision"
+                        "decision",
+                        "slack_workflow",
+                        "journey_completed",
+                        "milestone_completed",
+                        "award_given",
+                        "event_registered",
+                        "event_unregistered"
                       ]
                     },
                     "state": {
@@ -16523,8 +16582,18 @@
                       "format": "uuid"
                     },
                     "member_id": {
-                      "type": "string",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "format": "uuid"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "tightknit",
+                        "slack-workflows"
+                      ]
                     },
                     "actor": {
                       "type": "string"
@@ -16543,7 +16612,13 @@
                         "team_card",
                         "profile_sync",
                         "contact",
-                        "decision"
+                        "decision",
+                        "slack_workflow",
+                        "journey_completed",
+                        "milestone_completed",
+                        "award_given",
+                        "event_registered",
+                        "event_unregistered"
                       ]
                     },
                     "state": {
@@ -17229,6 +17304,10 @@
                               "null"
                             ]
                           },
+                          "actionId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
                           "runId": {
                             "type": [
                               "string",
@@ -17508,6 +17587,10 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "actionId": {
+                            "type": "string",
+                            "format": "uuid"
                           },
                           "runId": {
                             "type": [

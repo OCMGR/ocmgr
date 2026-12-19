@@ -6,12 +6,12 @@ const actions = schema.communityActions,
   subjects = schema.communityActionSubjects;
 export function visibleAction(a: OperationsAccess) {
   return and(
-    sql`${subjects.memberId} is not null`,
+    sql`(${subjects.memberId} is not null or (${actions.principal}='workspace' and ${actions.kind}='slack_workflow' and ${subjects.role}='execution'))`,
     a.owner || a.operator
       ? undefined
-      : sql`${actions.principal}=${a.principal} and (${a.human} or ${actions.clientId}=${a.client})
+      : sql`(${actions.principal}='workspace' or (${actions.principal}=${a.principal} and (${a.human} or ${actions.clientId}=${a.client})
       and (${actions.runId} is null or exists(
         select 1 from mcp_subscriptions s
-        where s.id=${actions.sourceSubscriptionId} and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client}) and s.expires_at>now() and mcp_subscription_authorized(s.id)))`,
+        where s.id=${actions.sourceSubscriptionId} and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client}) and s.expires_at>now() and mcp_subscription_authorized(s.id)))))`,
   );
 }

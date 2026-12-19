@@ -2570,7 +2570,7 @@
         "options": [
           {
             "flags": "--kind <kind>",
-            "description": "One of: enrichment, generic, github, slack-export, teams, slack, csv, commonroom, discourse, vanilla, bevy, gainsight-cc, gradual, bettermode, circle, flarum, verint, stackoverflow, dev, discord, luma, meetup, bigquery, segment, mixpanel, posthog-analytics, amplitude, piece:calendly, piece:hubspot, piece:posthog, piece:reddit, piece:typeform, piece:youtube, piece:zoom, piece:google-sheets, piece:postgres, piece:s3, piece:salesforce, piece:snowflake",
+            "description": "One of: enrichment, generic, github, slack-export, tightknit, slack-workflows, teams, slack, csv, commonroom, discourse, vanilla, bevy, gainsight-cc, gradual, bettermode, circle, flarum, verint, stackoverflow, dev, discord, luma, meetup, bigquery, segment, mixpanel, posthog-analytics, amplitude, piece:calendly, piece:hubspot, piece:posthog, piece:reddit, piece:typeform, piece:youtube, piece:zoom, piece:google-sheets, piece:postgres, piece:s3, piece:salesforce, piece:snowflake",
             "mandatory": true
           },
           {

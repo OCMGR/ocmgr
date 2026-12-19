@@ -15,6 +15,16 @@ import './attention.css';
 type Item = Json200<'get_attention_item'>['item'];
 type Query = NonNullable<operations['list_attention_items']['parameters']['query']>;
 const labels: Record<string, string> = {
+  slack_workflow: 'Slack workflow',
+  journey_completed: 'Journey completed',
+  milestone_completed: 'Milestone reached',
+  award_given: 'Award received',
+  event_registered: 'Registered for an event',
+  event_unregistered: 'Registration cancelled',
+  tightknit_activity: 'Tightknit activity log',
+  workflow_execution_started: 'Workflow started',
+  workflow_execution_result: 'Workflow result',
+  workflow_step_execution_result: 'Step result',
   team_card: 'Team card',
   profile_sync: 'Profile sync',
   sync_queue: 'Queued for sync',
@@ -51,7 +61,10 @@ const labels: Record<string, string> = {
   comment: 'Commented',
 };
 export const wording = (s: string) =>
-  labels[s] ?? s[0]?.toUpperCase() + s.slice(1).replaceAll('_', ' ');
+  labels[s] ??
+  (/^workflow_step_(started|result)_\d+$/.test(s)
+    ? `Step ${s.split('_').at(-1)} ${s.includes('started') ? 'started' : 'result'}`
+    : s[0]?.toUpperCase() + s.slice(1).replaceAll('_', ' '));
 const title = (i: Item) =>
   `${i.reason === 'failed' ? 'Delivery failed' : wording(i.reason)} · ${i.service}`;
 const stamp = (iso: string) =>
@@ -459,9 +472,11 @@ function Issue({
               <>
                 <p>
                   {item.impact} affected updates.{' '}
-                  {item.reason === 'reconnect'
-                    ? 'Reconnect the account in Settings, then check the remaining deliveries.'
-                    : 'Check the outcome before retrying a delivery.'}
+                  {item.source === 'slack_workflow'
+                    ? 'Check the failed step in Slack before repeating any actions.'
+                    : item.reason === 'reconnect'
+                      ? 'Reconnect the account in Settings, then check the remaining deliveries.'
+                      : 'Check the outcome before retrying a delivery.'}
                 </p>
                 {item.state !== 'resolved' && (
                   <div className="flex flex-wrap gap-2">
@@ -496,11 +511,27 @@ function Issue({
             {run && <Workflow id={run} />}
             {q.data?.occurrences.map(
               (o) =>
-                o.deliveryId && (
+                (o.deliveryId || o.actionId) && (
                   <div key={o.id} className="flex flex-wrap items-center gap-2">
-                    <Link className="text-accent" to="/outbox" search={{ delivery: o.deliveryId }}>
-                      Check delivery · {o.deliveryId.slice(0, 8)} · {wording(o.state)} →
-                    </Link>
+                    {o.actionId ? (
+                      <Link
+                        className="text-accent"
+                        to="/outbox"
+                        search={{ view: 'outcomes', item: o.actionId }}
+                      >
+                        Check Slack workflow →
+                      </Link>
+                    ) : (
+                      o.deliveryId && (
+                        <Link
+                          className="text-accent"
+                          to="/outbox"
+                          search={{ delivery: o.deliveryId }}
+                        >
+                          Check delivery · {o.deliveryId.slice(0, 8)} · {wording(o.state)} →
+                        </Link>
+                      )
+                    )}
                     {o.state === 'open' && item.kind === 'issue' && (
                       <Control
                         disabled={!comment.trim() || save.isPending}
