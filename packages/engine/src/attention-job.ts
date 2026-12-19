@@ -4,6 +4,7 @@ import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { openAttention, recoverAttention } from './attention.js';
 import { confirmContact } from './community-actions.js';
+import { failureIdentity } from './errors.js';
 import { preferencesInput } from './notifications.js';
 import { validateRoutingTarget } from './routing/destinations.js';
 import { directMessageChannel, postPrepared } from './routing/slack.js';
@@ -264,8 +265,13 @@ export function attentionJob(
           await ctx.db.tenant(ws, scheduleSummaries);
           for (let n = 0; n < 10 && !ctx.signal?.aborted; n++)
             if (!(await sendOne(ctx.db, ws, runtime))) break;
-        } catch {
+        } catch (error) {
           failures++;
+          // The job's own error carries only the count; this line says why.
+          ctx.log('Attention processing failed', {
+            workspaceId: ws,
+            failure: failureIdentity(error),
+          });
         }
       }
       if (failures) throw new Error(`Attention processing failed for ${failures} workspaces.`);

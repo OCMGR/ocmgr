@@ -616,6 +616,34 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect((await tx.execute(sql`select 1 from issue_occurrences`)).rows).toHaveLength(1);
     });
   });
+  it('lets concurrent intake on one source skip a signal that is already pending', async () => {
+    const ws = await seedWorkspace(t.system);
+    const id = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic'));
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(
+        sql`insert into inbound_events(connection_id,provider_event_id,status,verified) values(${id},'first','failed',true)`,
+      ),
+    );
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into inbound_events(connection_id,provider_event_id,status,verified) values(${id},'second','failed',true)`,
+      );
+      // The first transaction is still open. Before 0369 its skipped upsert held
+      // the signal row's lock, so this insert waited for it.
+      await t.db.tenant(ws, async (other) => {
+        await other.execute(sql`set local lock_timeout = '1s'`);
+        await other.execute(
+          sql`insert into inbound_events(connection_id,provider_event_id,status,verified) values(${id},'third','failed',true)`,
+        );
+      });
+    });
+    const rows = await t.db.tenant(ws, (tx) =>
+      tx.execute<{ pending: boolean }>(
+        sql`select pending from attention_signals where source='source_dirty' and delivery=${id}`,
+      ),
+    );
+    expect(rows.rows).toEqual([{ pending: true }]);
+  });
   it('retains an intake failure after the detection window until its own successful replay', async () => {
     const ws = await seedWorkspace(t.system);
     const id = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic')),
