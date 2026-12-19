@@ -39,7 +39,9 @@ REVOKE ALL ON FUNCTION public.mark_source_attention() FROM PUBLIC;
 --> statement-breakpoint
 CREATE TRIGGER source_health_dirty AFTER INSERT OR UPDATE OF status,config,credentials_enc,last_verify_at,last_success_at ON connections FOR EACH ROW EXECUTE FUNCTION public.mark_source_attention();
 --> statement-breakpoint
-CREATE TRIGGER source_runs_dirty AFTER INSERT OR UPDATE OF status ON ingest_runs FOR EACH ROW WHEN (NEW.status IN ('failed','succeeded')) EXECUTE FUNCTION public.mark_source_attention();
+-- Webhook failures and replays are recorded by source_intake_dirty. A per-run
+-- signal would serialize otherwise independent deliveries on the same source.
+CREATE TRIGGER source_runs_dirty AFTER INSERT OR UPDATE OF status ON ingest_runs FOR EACH ROW WHEN (NEW.kind <> 'webhook' AND NEW.status IN ('failed','succeeded')) EXECUTE FUNCTION public.mark_source_attention();
 --> statement-breakpoint
 CREATE TRIGGER source_presence_dirty AFTER INSERT OR UPDATE OF enabled,failing_since,last_success_at ON presence_sources FOR EACH ROW EXECUTE FUNCTION public.mark_source_attention();
 --> statement-breakpoint
