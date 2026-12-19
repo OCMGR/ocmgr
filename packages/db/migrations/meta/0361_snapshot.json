@@ -1,5 +1,5 @@
 {
-  "id": "6874bb42-4a4c-42c8-8960-bfa4a4b8b1d3",
+  "id": "ddfbb013-0f19-49cf-ab0a-62b363a45716",
   "prevId": "4525eac7-04df-4b2b-abf8-3a1751c5c025",
   "version": "7",
   "dialect": "postgresql",
@@ -13405,12 +13405,12 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "report_stars_report_id_reports_id_fk": {
-          "name": "report_stars_report_id_reports_id_fk",
+        "report_stars_workspace_report_fk": {
+          "name": "report_stars_workspace_report_fk",
           "tableFrom": "report_stars",
           "tableTo": "reports",
-          "columnsFrom": ["report_id"],
-          "columnsTo": ["id"],
+          "columnsFrom": ["workspace_id", "report_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13539,6 +13539,27 @@
         }
       },
       "indexes": {
+        "reports_workspace_id_idx": {
+          "name": "reports_workspace_id_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "reports_workspace_updated_idx": {
           "name": "reports_workspace_updated_idx",
           "columns": [

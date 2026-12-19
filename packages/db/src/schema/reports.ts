@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  foreignKey,
   index,
   jsonb,
   pgPolicy,
@@ -8,6 +9,7 @@ import {
   primaryKey,
   text,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { workspaces } from './tables.js';
@@ -35,6 +37,7 @@ export const reports = pgTable(
   },
   (t) => [
     tenantPolicy(),
+    uniqueIndex('reports_workspace_id_idx').on(t.workspaceId, t.id),
     unique('reports_workspace_default_key').on(t.workspaceId, t.defaultKey),
     index('reports_workspace_updated_idx').on(t.workspaceId, t.updatedAt),
   ],
@@ -46,13 +49,16 @@ export const reportStars = pgTable(
   {
     workspaceId: workspaceIdColumn().references(() => workspaces.id),
     actor: text('actor').notNull(),
-    reportId: uuid('report_id')
-      .notNull()
-      .references(() => reports.id),
+    reportId: uuid('report_id').notNull(),
   },
   (t) => [
     tenantPolicy(),
-    // A foreign key on id alone cannot enforce that the report belongs to this tenant.
+    foreignKey({
+      name: 'report_stars_workspace_report_fk',
+      columns: [t.workspaceId, t.reportId],
+      foreignColumns: [reports.workspaceId, reports.id],
+    }),
+    // Even a direct write must point to a live report.
     pgPolicy('star_local_report', {
       as: 'restrictive',
       for: 'insert',
