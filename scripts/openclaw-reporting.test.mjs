@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import plugin, { forPlan, observation } from '../plugins/openclaw/index.mjs';
+import plugin, { observation } from '../plugins/openclaw/index.mjs';
 import { findDelivery } from '../plugins/openclaw/receipt.mjs';
 import { progress } from '../plugins/openclaw/reporting.mjs';
 
@@ -65,11 +65,17 @@ test('keeps execution separate from announcement and refuses unrelated subscript
   );
   assert.equal(update({ status: 'error' }).state, 'failed');
   assert.equal(update({ status: 'skipped' }).state, 'skipped');
-  assert.equal(forPlan(update({}), [{ key: 'execution' }]).state, 'completed');
-  assert.throws(() => forPlan(update({}), [{ key: 'other' }]));
   assert.equal(
-    forPlan(update({}), [{ key: 'execution' }, { key: 'announcement' }]).state,
-    'running',
+    update({ deliveryStatus: 'not-delivered', completionStatus: 'failed' }).state,
+    'failed',
+  );
+  assert.equal(
+    update({
+      deliveryStatus: 'not-delivered',
+      deliverySuppressionReason: 'silent',
+      completionStatus: 'succeeded',
+    }).steps[1].state,
+    'skipped',
   );
 });
 
@@ -88,11 +94,6 @@ test('host callback sends only a minimal authenticated report and never retries 
   };
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     calls.push({ url: url.href, ...init });
-    if (calls.length === 2)
-      return Response.json({
-        id: '018f0000-0000-7000-8000-000000000101',
-        plan: [{ key: 'execution' }, { key: 'announcement' }],
-      });
     return new Response('private server response', { status: calls.length === 1 ? 503 : 403 });
   });
   process.env.DATUM_MCP_API_KEY = 'private fixture';
@@ -110,7 +111,7 @@ test('host callback sends only a minimal authenticated report and never retries 
   });
   assert.equal(calls.length, 0);
   await send({ ...event, deliveryStatus: 'delivered' });
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].body, calls[1].body);
   assert.equal(calls[0].redirect, 'error');
   assert.equal(calls[0].url, 'https://example.org/v1/workflow-runs');
@@ -118,11 +119,8 @@ test('host callback sends only a minimal authenticated report and never retries 
   const body = JSON.parse(calls[0].body);
   assert.equal(body.delivery, delivery);
   assert.equal(body.subscription, subscription);
-  assert.equal(
-    calls[2].url,
-    'https://example.org/v1/workflow-runs/018f0000-0000-7000-8000-000000000101/updates',
-  );
-  const update = JSON.parse(calls[2].body);
+  assert.equal(body.reporting_host, 'OpenClaw');
+  const { update } = body;
   assert.equal(update.state, 'completed');
   assert.equal('run_id' in update, false);
   assert.equal(update.steps.length, 2);

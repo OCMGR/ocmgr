@@ -32,11 +32,12 @@ export function observation(event, config, delivery) {
   if (!binding) return;
   let announcement;
   if (result === 'completed') {
-    if (event.deliveryStatus === 'delivered' && event.delivered !== false)
+    if (event.completionStatus === 'failed') announcement = 'failed';
+    else if (event.deliveryStatus === 'delivered' && event.delivered !== false)
       announcement = 'accepted';
-    if (event.deliveryStatus === 'not-requested' && event.delivered !== true)
+    else if (event.deliveryStatus === 'not-requested' && event.delivered !== true)
       announcement = 'silent';
-    if (event.deliveryStatus === 'not-delivered' && event.delivered !== true) {
+    else if (event.deliveryStatus === 'not-delivered' && event.delivered !== true) {
       if (event.deliveryError) announcement = 'failed';
       else if (event.deliverySuppressionReason) announcement = 'silent';
     }
@@ -47,9 +48,10 @@ export function observation(event, config, delivery) {
 }
 
 function transport(origin, key) {
-  const url = new URL(origin);
+  const url = URL.parse(origin);
+  // Never surface a URL parser error containing the configured input.
   if (
-    url.protocol !== 'https:' ||
+    url?.protocol !== 'https:' ||
     url.username ||
     url.password ||
     url.pathname !== '/' ||
@@ -58,44 +60,17 @@ function transport(origin, key) {
     !key?.trim()
   )
     throw new Error('Datum reporting requires an HTTPS origin and a server credential');
-  async function post(path, input) {
-    const response = await fetch(new URL(path, url), {
+  return async (input) => {
+    const response = await fetch(new URL('/v1/workflow-runs', url), {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify(input),
+      body: JSON.stringify({ ...input, reporting_host: 'OpenClaw' }),
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw Object.assign(new Error('Report refused'), { status: response.status });
-    }
-    return response;
-  }
-  return {
-    async start(input) {
-      return (await post('/v1/workflow-runs', input)).json();
-    },
-    async report({ run_id, ...update }, plan) {
-      if (!/^[a-f0-9-]{36}$/.test(run_id)) throw new Error('Invalid run');
-      const body = forPlan(update, plan);
-      const res = await post(`/v1/workflow-runs/${run_id}/updates`, body);
-      await res.body?.cancel();
-    },
+    await response.body?.cancel();
+    if (!response.ok) throw Object.assign(new Error('Report refused'), { status: response.status });
   };
-}
-
-// A receipt only contains the delivery ID. Read the actual step keys from
-// Datum, so a missing announcement never silently completes a two-step plan.
-export function forPlan(update, plan) {
-  const keys = plan
-    .map((step) => step.key)
-    .sort()
-    .join(',');
-  if (keys === 'announcement,execution') return update;
-  if (keys !== 'execution') throw new Error('Unsupported plan');
-  const [execution] = update.steps;
-  return { ...update, state: execution.state, steps: [execution] };
 }
 
 export default {
@@ -107,7 +82,7 @@ export default {
     const allowed = new Map(jobs.map((job) => [job.jobId, job]));
     if (allowed.size !== jobs.length) throw new Error('Duplicate Datum job');
     const emit = localReporter({
-      ...transport(process.env.DATUM_REPORTING_ORIGIN, process.env.DATUM_MCP_API_KEY),
+      submit: transport(process.env.DATUM_REPORTING_ORIGIN, process.env.DATUM_MCP_API_KEY),
       transient: (e) =>
         e.name === 'TimeoutError' || e instanceof TypeError || e.status === 429 || e.status >= 500,
     });
@@ -121,7 +96,8 @@ export default {
         schedule?.kind !== 'event' ||
         schedule.source !== 'mcp-events' ||
         schedule.options?.server !== server ||
-        !/^event:[0-9a-f]{64}$/.test(event.runId ?? '')
+        typeof event.runId !== 'string' ||
+        !/^event:[0-9a-f]{64}$/.test(event.runId)
       )
         return;
       try {

@@ -10,6 +10,10 @@ Install only the plugin for your host. Review the code first. Both plugins run w
 
 ## Prepare one test workflow
 
+Use a Datum version that lists `reporting_host` in the input for `start_workflow_run`.
+Datum checks the host and configured steps before recording the run and its update in one transaction.
+Keep custom steps and delegated executors on explicit reporting.
+
 1. Use an existing **MCP Events** subscription for a harmless test such as drafting a welcome. Copy its full `sub_…` ID from Datum.
 2. Use the subscription's authorized connection to call [configure_workflow_reporting](../docs/automation-reporting.md#enable-one-agent). The connection needs read and write access.
 3. Replace the example ID. Use this input for Hermes.

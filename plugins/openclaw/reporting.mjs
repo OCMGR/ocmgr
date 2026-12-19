@@ -87,6 +87,10 @@ export function progress(binding, observation) {
 export function localReporter({
   start,
   report,
+  submit = async ({ update, ...input }) => {
+    const run = await start(input);
+    await report({ ...update, run_id: run.id });
+  },
   transient,
   capacity = 32,
   delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -106,8 +110,7 @@ export function localReporter({
       .then(async () => {
         for (let attempt = 0; ; attempt++) {
           try {
-            const run = await start({ subscription, delivery, execution_key: key });
-            await report({ ...update, run_id: run.id }, run.plan);
+            await submit({ subscription, delivery, execution_key: key, update });
             return true;
           } catch (error) {
             if (attempt >= 2 || !transient(error)) throw error;

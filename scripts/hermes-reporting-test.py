@@ -81,6 +81,7 @@ class Reporting(unittest.TestCase):
         self.reporter.queue.join()
         for server, tool, body in self.host.calls:
             self.assertEqual((server, tool), ("datum", "start_workflow_run"))
+            self.assertEqual(body["reporting_host"], "Hermes")
             self.assertNotIn(SECRET, json.dumps(body))
         return [call[2] for call in self.host.calls]
 

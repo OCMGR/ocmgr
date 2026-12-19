@@ -14638,6 +14638,14 @@
                     "type": "string",
                     "format": "uuid"
                   },
+                  "reporting_host": {
+                    "type": "string",
+                    "enum": [
+                      "Hermes",
+                      "OpenClaw"
+                    ],
+                    "description": "For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step."
+                  },
                   "update": {
                     "type": "object",
                     "properties": {

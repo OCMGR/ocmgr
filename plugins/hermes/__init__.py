@@ -33,7 +33,7 @@ class Reporter:
         self.routes = ctx.get_config("routes", {})
         if not (isinstance(self.server, str) and self.server and isinstance(self.routes, dict)
                 and 0 < len(self.routes) <= 100 and all(
-                    re.fullmatch(r"mcp-[a-z0-9-]+", route)
+                    isinstance(route, str) and re.fullmatch(r"mcp-[a-z0-9-]+", route)
                     and isinstance(sub, str) and re.fullmatch(r"sub_[0-9a-f]{64}", sub)
                     for route, sub in self.routes.items())):
             raise ValueError("Configure the Datum server and MCP route subscriptions")
@@ -89,6 +89,7 @@ class Reporter:
         if reason:
             step["reason"] = reason
         body = {
+            "reporting_host": "Hermes",
             "subscription": turn.subscription,
             "delivery": turn.delivery,
             "execution_key": turn.execution,
@@ -119,7 +120,7 @@ class Reporter:
             return
         delivery = raw.get("eventId")
         ref = raw["data"].get("reporting")
-        if not (isinstance(delivery, str) and len(delivery) <= 512
+        if not (isinstance(source.chat_id, str) and isinstance(delivery, str) and len(delivery) <= 512
                 and re.fullmatch(r"mcp\.[a-zA-Z0-9_.-]+", delivery)
                 and delivery.endswith("." + subscription)
                 and event.message_id == "mcp-event:" + delivery
@@ -139,7 +140,7 @@ class Reporter:
             return
         chat = bound("HERMES_SESSION_CHAT_ID")
         key = bound("HERMES_SESSION_KEY")
-        if not key:
+        if not key or self.stopped.is_set():
             return
         with self.lock:
             now = time.monotonic()
