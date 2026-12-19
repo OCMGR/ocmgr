@@ -2702,10 +2702,29 @@ for populated-default conversion, sweep bounds and operator checks.
 
 ## Tool index
 
-The catalogue has 253 MCP tools. Each one is also a CLI command and a REST route.
+The catalogue has 272 MCP tools. Each one is also a CLI command and a REST route.
 
 | Tool | CLI | Route | Scope and notes |
 |---|---|---|---|
+| `list_gateway_actions` | `ocmgr gateway actions` | `GET /v1/gateway-servers/{id}/actions` | read |
+| `propose_gateway_policy` | `ocmgr gateway request` | `POST /v1/gateway-servers/{id}/requests` | write |
+| `get_gateway_request` | `ocmgr gateway request-status` | `GET /v1/gateway-requests/{id}` | read |
+| `decide_gateway_request` | `ocmgr gateway decision` | `POST /v1/gateway-requests/{id}/decision` | admin |
+| `configure_workflow_reporting` | `ocmgr events reporting` | `PUT /v1/events/subscriptions/{id}/reporting` | write |
+| `start_workflow_run` | `ocmgr events run start` | `POST /v1/workflow-runs` | write |
+| `report_workflow_progress` | `ocmgr events run report` | `POST /v1/workflow-runs/{run_id}/updates` | write |
+| `get_workflow_run` | `ocmgr events run show` | `GET /v1/workflow-runs/{id}` | read |
+| `list_member_timeline` | `ocmgr actions timeline` | `GET /v1/members/{id}/timeline` | read |
+| `list_automations` | `ocmgr automations list` | `GET /v1/automations` | read |
+| `list_community_actions` | `ocmgr actions list` | `GET /v1/community-actions` | read |
+| `get_community_action` | `ocmgr actions show` | `GET /v1/community-actions/{id}` | read |
+| `report_community_action` | `ocmgr actions report` | `POST /v1/community-actions` | write |
+| `list_attention_items` | `ocmgr attention list` | `GET /v1/attention` | read |
+| `get_attention_summary` | `ocmgr attention summary` | `GET /v1/attention/summary` | read |
+| `get_attention_item` | `ocmgr attention show` | `GET /v1/attention/{id}` | read |
+| `triage_issue` | `ocmgr attention triage` | `POST /v1/attention/issues/{id}` | write |
+| `get_attention_preferences` | `ocmgr attention preferences` | `GET /v1/attention-notifications` | read |
+| `set_attention_preferences` | `ocmgr attention notify` | `PUT /v1/attention-notifications` | write |
 | `create_gateway_server` | `ocmgr gateway create` | `POST /v1/gateway-servers` | admin |
 | `update_gateway_server` | `ocmgr gateway update` | `PATCH /v1/gateway-servers/{id}` | admin |
 | `delete_gateway_server` | `ocmgr gateway delete` | `DELETE /v1/gateway-servers/{id}` | admin |

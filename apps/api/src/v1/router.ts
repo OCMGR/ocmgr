@@ -128,6 +128,10 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
   const maxBody = deps.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   for (const route of boundRoutes()) {
     const scope = route.scope ?? (route.definition.write ? 'write' : 'read');
+    // An explicitly paired report-only credential has zero general API scopes.
+    // Only the two progress endpoints may ask the engine to verify its binding.
+    const reporting =
+      route.tool === 'start_workflow_run' || route.tool === 'report_workflow_progress';
     const handler = async (c: Context<ApiEnv>) => {
       const principal = c.get('principal');
       // Hono discards the GET body for HEAD. Avoid opening an unread file stream
@@ -236,7 +240,9 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
                 ),
             }),
         // Input-specific gates in shared handlers need the actual capability.
-        writeEnabled: grants(principal.scopes, 'write'),
+        writeEnabled:
+          grants(principal.scopes, 'write') ||
+          (reporting && principal.kind === 'api_key' && principal.scopes.length === 0),
         /**
          * The one thing `write` is not enough for: undoing a merge somebody
          * pinned. It is passed as a capability on the context rather than
@@ -353,6 +359,21 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
     else if (route.method === 'PUT') app.put(mount, requireScope(scope), handler);
     else if (route.method === 'PATCH') app.patch(mount, requireScope(scope), handler);
     else if (route.method === 'DELETE') app.delete(mount, requireScope(scope), handler);
+    else if (reporting)
+      app.post(
+        mount,
+        async (c, next) => {
+          const p = c.get('principal');
+          if (
+            p?.kind === 'api_key' &&
+            p.scopes.length === 0 &&
+            process.env.OCMGR_WORKFLOWS !== 'off'
+          )
+            return next();
+          return requireScope(scope)(c, next);
+        },
+        handler,
+      );
     else app.post(mount, requireScope(scope), handler);
   }
   return app;

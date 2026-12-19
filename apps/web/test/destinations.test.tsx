@@ -980,94 +980,90 @@ it('keeps the stored token when an owner types then clears it while editing inst
   await waitFor(() => expect(screen.queryByLabelText('Token · write-only')).toBeNull());
 });
 
-it('sends a routine test and opens the returned run', async () => {
+function routineReceipt(destinationId: string, eventId: string, status: string) {
+  const at = new Date().toISOString();
+  return {
+    id: `rd_${eventId}`,
+    channel: 'routine',
+    destinationId,
+    eventId,
+    transportId: eventId,
+    topic: null,
+    status,
+    attempts: 1,
+    createdAt: at,
+    updatedAt: at,
+  };
+}
+
+it('sends a routine test and opens the Claude session from its filtered receipt', async () => {
   const routine = { ...destination, id: 'cr_test', type: 'claude_routine' };
-  let tests = 0;
-  const reads: (string | null)[] = [];
+  const send = vi.fn(() => HttpResponse.json({ eventId: 'test-id' }));
+  const read = vi.fn(() =>
+    HttpResponse.json({
+      deliveries: [
+        {
+          ...routineReceipt(routine.id, 'test-id', 'received'),
+          sessionUrl: 'https://claude.ai/code/session_TEST',
+        },
+      ],
+    }),
+  );
   server.use(
     http.get('/v1/destinations', () =>
       HttpResponse.json({ configured: true, destinations: [routine] }),
     ),
     http.get('/v1/destinations/cr_test', () => HttpResponse.json(routine)),
-    http.post('/v1/destinations/cr_test/test', () => {
-      tests++;
-      return HttpResponse.json({ eventId: 'test-id' });
-    }),
-    http.get('/v1/events/attempts', ({ request }) => {
-      reads.push(new URL(request.url).searchParams.get('destinationId'));
-      return HttpResponse.json({
-        attempts: [
-          {
-            id: 'attempt',
-            eventId: 'test-id',
-            destinationId: 'cr_test',
-            status: 'success',
-            time: null,
-            code: '200',
-            attemptNumber: 1,
-            manual: false,
-            sessionUrl: 'https://claude.ai/code/session_TEST',
-          },
-        ],
-      });
-    }),
+    http.post('/v1/destinations/cr_test/test', send),
+    http.get('/v1/events/outbox', read),
   );
   const { user } = mountAt('/settings?section=destinations&destination=cr_test');
   await user.click(await screen.findByRole('button', { name: 'Send test' }));
-  await waitFor(() => expect(tests).toBe(1));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole('button', { name: 'Rotate signing secret' })).toBeNull();
   expect(screen.queryByRole('table', { name: 'Delivery attempts' })).toBeNull();
-  expect(reads).toEqual([]);
+  expect(read).not.toHaveBeenCalled();
   const link = screen.getByRole('link', { name: /View in Outbox/ });
   expect(link).toHaveAttribute('href', '/outbox?destination=cr_test');
   await user.click(link);
-  await user.click(await screen.findByRole('link', { name: /Attempt log/ }));
-  expect(await screen.findByRole('link', { name: 'Open run ↗' })).toHaveAttribute(
+  await user.click(await screen.findByRole('button', { name: /Direct send/ }));
+  expect(screen.queryByText(/Attempt log/)).toBeNull();
+  expect(screen.getByRole('link', { name: /Session created · Open in Claude/ })).toHaveAttribute(
     'href',
     'https://claude.ai/code/session_TEST',
   );
-  expect(reads).toEqual(['cr_test']);
-  await user.click(screen.getByRole('link', { name: '← Deliveries' }));
-  expect(await screen.findByLabelText('Destination')).toHaveValue('cr_test');
+  expect(screen.getByLabelText('Destination')).toHaveValue('cr_test');
 });
 
-it('links hand-sent members and organisations from the log, and offers no retry for them', async () => {
-  const routine = { ...destination, id: 'cr_hand', type: 'claude_routine' };
-  const handSent = (id: string, subject: Record<string, string>) => ({
-    id,
-    eventId: `${id}-event`,
-    destinationId: 'cr_hand',
-    status: 'failed',
-    deliveryStatus: 'failed',
-    time: null,
-    code: 'http_401',
-    attemptNumber: 1,
-    manual: true,
-    ...subject,
-  });
-  server.use(
-    http.get('/v1/destinations/cr_hand', () => HttpResponse.json(routine)),
-    http.get('/v1/events/attempts', () =>
-      HttpResponse.json({
-        attempts: [
-          handSent('rd_member', { memberId: 'mem-1' }),
-          handSent('rd_org', { organisationId: 'org-1' }),
-        ],
-      }),
-    ),
-  );
-  mountAt('/outbox?view=attempts&destination=cr_hand');
-  expect(await screen.findByRole('link', { name: 'View organization' })).toHaveAttribute(
-    'href',
-    '/organisations/org-1',
-  );
-  expect(screen.getByRole('link', { name: 'View member' })).toHaveAttribute(
-    'href',
-    '/members/mem-1',
-  );
-  expect(screen.getAllByText(/Sent by hand/)).toHaveLength(2);
-  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-});
+it.each([
+  ['member', { memberId: 'mem-1' }, 'View member', '/members/mem-1'],
+  ['organisation', { organisationId: 'org-1' }, 'View organization', '/organisations/org-1'],
+] as const)(
+  'links a hand-sent %s from the receipt, without retry',
+  async (kind, subject, label, href) => {
+    const routine = { ...destination, id: 'cr_hand', type: 'claude_routine' };
+    const receipt = routineReceipt(routine.id, `${kind}_event`, 'failed');
+    server.use(
+      http.get('/v1/destinations', () =>
+        HttpResponse.json({ configured: false, destinations: [routine] }),
+      ),
+      http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [receipt] })),
+      http.get('/v1/events/attempts', () =>
+        HttpResponse.json({
+          attempts: [
+            { ...receipt, ...subject, manual: true, deliveryStatus: 'failed', code: 'http_401' },
+          ],
+        }),
+      ),
+    );
+    const { user } = mountAt('/outbox?view=attempts&destination=cr_hand');
+    await user.click(await screen.findByRole('button', { name: /Direct send.*Claude/ }));
+    await user.click(screen.getByText(/Delivery attempts/));
+    expect(await screen.findByRole('link', { name: label })).toHaveAttribute('href', href);
+    expect(screen.getByText(/Sent by hand/)).toBeVisible();
+    expect(screen.queryByText('Retry delivery')).toBeNull();
+  },
+);
 
 it.each(['About sending a test', 'About Token', 'About member.created', 'About routine volume'])(
   'opens and dismisses %s by touch without activating a destination action',
@@ -1205,96 +1201,64 @@ it('prevents tests on a disabled routine destination', async () => {
 });
 
 it('shows routine history without Outpost, safe failure advice and retries only failed rows', async () => {
+  const routine = { ...destination, id: 'cr_direct', type: 'claude_routine' };
+  const failed = {
+    ...routineReceipt(routine.id, 'failed-event', 'failed'),
+    subject: 'Failed send',
+  };
+  const pending = {
+    ...routineReceipt(routine.id, 'pending-event', 'waiting'),
+    subject: 'Pending send',
+    nextAttemptAt: '2026-10-20T12:00:00Z',
+  };
+  const read = vi.fn(() =>
+    HttpResponse.json({
+      attempts: [
+        {
+          ...failed,
+          code: 'http_401',
+          reason: 'Token rejected or revoked. Replace the token, then retry this failed delivery.',
+        },
+      ],
+    }),
+  );
   server.use(
     http.get('/v1/destinations', () =>
-      HttpResponse.json({ configured: false, hosted: false, destinations: [] }),
+      HttpResponse.json({ configured: false, destinations: [routine] }),
     ),
-    http.get('/v1/destinations/cr_direct', () =>
-      HttpResponse.json({ ...destination, id: 'cr_direct', type: 'claude_routine' }),
-    ),
-    http.get('/v1/events/attempts', () =>
-      HttpResponse.json({
-        attempts: [
-          {
-            id: 'rd_failed',
-            destinationId: 'cr_direct',
-            eventId: 'failed-event',
-            status: 'failed',
-            deliveryStatus: 'failed',
-            time: null,
-            code: 'http_401',
-            attemptNumber: 1,
-            manual: false,
-            reason:
-              'Token rejected or revoked. Replace the token, then retry this failed delivery.',
-          },
-          {
-            id: 'rd_pending',
-            destinationId: 'cr_direct',
-            eventId: 'pending-event',
-            status: 'failed',
-            deliveryStatus: 'pending',
-            time: null,
-            code: 'http_429',
-            attemptNumber: 1,
-            manual: false,
-            nextAttemptAt: '2026-10-20T12:00:00Z',
-          },
-          {
-            id: 'rd_success',
-            destinationId: 'cr_direct',
-            eventId: 'success-event',
-            status: 'success',
-            deliveryStatus: 'success',
-            time: null,
-            code: null,
-            attemptNumber: 1,
-            manual: false,
-            sessionUrl: 'https://claude.ai/code/session_TEST',
-          },
-        ],
-      }),
-    ),
+    http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [failed, pending] })),
+    http.get('/v1/events/attempts', read),
   );
-  mountAt('/outbox?view=attempts&destination=cr_direct');
+  const { user } = mountAt('/outbox?view=attempts&destination=cr_direct');
+  await user.click(await screen.findByRole('button', { name: /Failed send.*Claude/ }));
+  expect(read).not.toHaveBeenCalled();
+  await user.click(screen.getByText(/Delivery attempts/));
   expect(await screen.findByText(/Token rejected or revoked/)).toBeVisible();
-  expect(screen.getByText(/Next retry:/)).toBeVisible();
-  expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
-  expect(screen.getByRole('link', { name: 'Open run ↗' })).toBeVisible();
+  expect(screen.getByText('Retry delivery')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /Pending send/ }));
+  expect(screen.getByText('Next attempt')).toBeVisible();
+  expect(screen.queryByText('Retry delivery')).toBeNull();
 });
 
-it('offers no retry from a disabled routine’s attempt log, which the server would refuse', async () => {
+it('offers no retry from a disabled routine’s receipt', async () => {
+  const routine = {
+    ...destination,
+    id: 'cr_off',
+    type: 'claude_routine',
+    disabledAt: '2026-10-19T12:00:00Z',
+  };
   server.use(
-    http.get('/v1/destinations/cr_off', () =>
-      HttpResponse.json({
-        ...destination,
-        id: 'cr_off',
-        type: 'claude_routine',
-        disabledAt: '2026-10-19T12:00:00Z',
-      }),
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: false, destinations: [routine] }),
     ),
-    http.get('/v1/events/attempts', () =>
-      HttpResponse.json({
-        attempts: [
-          {
-            id: 'rd_off',
-            destinationId: 'cr_off',
-            eventId: 'off-event',
-            topic: 'member.updated',
-            status: 'failed',
-            deliveryStatus: 'failed',
-            time: null,
-            code: 'http_500',
-            attemptNumber: 6,
-            manual: false,
-          },
-        ],
-      }),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [routineReceipt(routine.id, 'off-event', 'failed')] }),
     ),
   );
-  mountAt('/outbox?view=attempts&destination=cr_off');
-  expect(await screen.findByRole('button', { name: 'Inspect attempt off-event' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  const { user } = mountAt('/outbox?view=attempts&destination=cr_off');
+  await user.click(await screen.findByRole('button', { name: /Direct send.*Claude/ }));
+  expect(screen.getByText('Delivery receipt')).toBeVisible();
+  expect(screen.queryByText('Retry delivery')).toBeNull();
 });
 
 // A failed history read must not turn a previously failing destination into an unused one.
@@ -1317,15 +1281,17 @@ it.each([false, true])('shows attempt-history read failures (detail=%s)', async 
         : failure,
     ),
     http.get('/v1/destinations/webhook-1', failure),
-    http.get('/v1/events/attempts', failure),
+    http.get('/v1/events/outbox', failure),
   );
   mountAt(
     detail ? '/outbox?view=attempts&destination=webhook-1' : '/settings?section=destinations',
   );
-  for (const error of await screen.findAllByText('Event delivery service unavailable'))
+  for (const error of await screen.findAllByText(
+    detail ? /Couldn’t load deliveries/ : 'Event delivery service unavailable',
+  ))
     expect(error).toBeVisible();
   expect(screen.queryByText('Awaiting events')).toBeNull();
-  expect(screen.queryByText('No attempts yet.')).toBeNull();
+  expect(screen.queryByText(/No deliveries in this view/)).toBeNull();
 });
 
 it.each(['deliver', 'skip'] as const)(

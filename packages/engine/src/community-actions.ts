@@ -1,0 +1,536 @@
+import { RequestRefusedError } from '@ocmgr/core';
+import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { visibleAction as visible } from './action-access.js';
+import { erasedGuard } from './erasedGuard.js';
+import { resolveMemberId } from './member-resolution.js';
+import {
+  checkOperations,
+  conflict,
+  type OperationsAccess,
+  operationKey,
+  pageInput,
+  unavailable,
+} from './operations-access.js';
+import { activityFrom, activityWhere } from './query.js';
+import { getWorkspaceSettings } from './team-state.js';
+import { workflowAccess } from './workflow.js';
+
+const actions = schema.communityActions,
+  subjects = schema.communityActionSubjects,
+  evidence = schema.communityActionEvidence;
+const reportable = z.enum([
+  'invitation',
+  'thanks',
+  'welcome',
+  'resource',
+  'shortlist',
+  'team_card',
+  'profile_sync',
+  'contact',
+  'decision',
+]);
+const kind = z.enum([
+  ...reportable.options,
+  'slack_workflow',
+  'journey_completed',
+  'milestone_completed',
+  'award_given',
+  'event_registered',
+  'event_unregistered',
+]);
+const provider = z.enum(['tightknit', 'slack-workflows']);
+const state = z.enum([
+  'proposed',
+  'approved',
+  'declined',
+  'attempted',
+  'succeeded',
+  'failed',
+  'unknown',
+]);
+export const actionInput = z.strictObject({
+  member_id: z.uuid(),
+  kind: reportable,
+  state,
+  operation_key: operationKey,
+  update_id: operationKey,
+  run_id: z.uuid().optional(),
+  parent_id: z.uuid().optional(),
+});
+const recordType = z.enum(['intervention', 'member_event', 'provider_execution']);
+const classification = sql`case when community_actions.principal='workspace' and community_actions.kind='slack_workflow' then 'provider_execution' when community_actions.principal='workspace' and community_actions.kind in ('journey_completed','milestone_completed','award_given','event_registered','event_unregistered') then 'member_event' else 'intervention' end`;
+export const actionQuery = z.strictObject({
+  record_type: recordType.optional(),
+  until: z.iso.datetime({ offset: true }).optional(),
+  ...pageInput,
+  member_id: z.uuid().optional(),
+  provider: z
+    .enum(['all', 'tightknit', 'slack-workflows'])
+    .optional()
+    .describe('Select observed community outcomes only. Use all for both providers.'),
+  kind: kind.optional(),
+  state: state.optional(),
+  actor: z.string().max(250).optional(),
+  evidence: z.enum(['reported', 'confirmed']).optional(),
+  since: z.iso.datetime({ offset: true }).optional(),
+});
+const view = z.object({
+  record_type: recordType,
+  id: z.uuid(),
+  member_id: z.uuid().nullable(),
+  provider: provider.optional(),
+  actor: z.string(),
+  member_name: z.string().optional(),
+  kind,
+  state,
+  evidence: z.string(),
+  occurred_at: z.string(),
+  parent_id: z.uuid().nullable(),
+  run_id: z.uuid().nullable(),
+});
+export const actionPage = z.object({ actions: z.array(view), nextCursor: z.uuid().nullable() });
+export const actionDetail = view.extend({
+  history: z.array(z.object({ source: z.string(), state, at: z.string() })),
+});
+function project(row: {
+  liveRun: string | null;
+  action: typeof actions.$inferSelect;
+  member: string | null;
+}) {
+  const r = row.action;
+  return view.parse({
+    id: r.id,
+    record_type:
+      r.principal === 'workspace' && r.kind === 'slack_workflow'
+        ? 'provider_execution'
+        : r.principal === 'workspace' && !reportable.safeParse(r.kind).success
+          ? 'member_event'
+          : 'intervention',
+    member_id: row.member,
+    actor:
+      r.principal === 'workspace'
+        ? r.kind === 'slack_workflow'
+          ? 'Slack'
+          : 'Tightknit'
+        : r.principal,
+    ...(r.principal === 'workspace'
+      ? { provider: r.kind === 'slack_workflow' ? 'slack-workflows' : 'tightknit' }
+      : {}),
+    kind: r.kind,
+    state: r.state,
+    evidence: r.evidence,
+    occurred_at: r.occurredAt.toISOString(),
+    parent_id: r.parentId,
+    run_id: row.liveRun,
+  });
+}
+function select(tx: TenantTx) {
+  return tx
+    .select({
+      action: actions,
+      member: subjects.memberId,
+      liveRun: sql<
+        string | null
+      >`(select r.id from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id where r.id=${actions.runId} and d.created_at>now()-interval '14 days')`,
+    })
+    .from(actions)
+    .innerJoin(subjects, eq(actions.id, subjects.actionId));
+}
+// Resolve names only after visibility and pagination. Keep machine projections pseudonymous.
+async function namesFor(tx: TenantTx, a: OperationsAccess, rows: ReturnType<typeof project>[]) {
+  if (!a.human || !rows.length) return rows;
+  const labels = rows.some((r) => r.provider)
+    ? await tx.execute<{ id: string; name: string }>(
+        sql`select a.id,left(c.name,128) as name from community_actions a join connections c on c.id::text=a.client_id where a.principal='workspace' and a.id in(select value::uuid from jsonb_array_elements_text(${JSON.stringify(rows.filter((r) => r.provider).map((r) => r.id))}::jsonb))`,
+      )
+    : { rows: [] };
+  const byAction = new Map(labels.rows.map((r) => [r.id, r.name]));
+  const names = await tx.execute<{ id: string; name: string | null }>(
+    sql`select member_id as id,left(coalesce(attrs->>'name',attrs->>'handle'),128) as name from member_profiles where member_id in (select value::uuid from jsonb_array_elements_text(${JSON.stringify(rows.map((r) => r.member_id))}::jsonb))`,
+  );
+  const byId = new Map(names.rows.map((n) => [n.id, n.name]));
+  return rows.map((row) => {
+    const name = row.member_id ? byId.get(row.member_id) : undefined;
+    const label = byAction.get(row.id);
+    return { ...row, ...(label ? { actor: label } : {}), ...(name ? { member_name: name } : {}) };
+  });
+}
+export async function listActions(
+  tx: TenantTx,
+  a: OperationsAccess,
+  q: z.infer<typeof actionQuery>,
+) {
+  checkOperations();
+  const checks = [visible(a)];
+  if (q.member_id) {
+    const member = await resolveMemberId(tx, q.member_id);
+    checks.push(
+      sql`${subjects.memberId} in (with recursive family(id) as (select ${member}::uuid union select m.id from members m join family f on m.merged_into=f.id) select id from family)`,
+    );
+  }
+  if (q.provider)
+    checks.push(
+      and(
+        eq(actions.principal, 'workspace'),
+        q.provider === 'all'
+          ? undefined
+          : q.provider === 'slack-workflows'
+            ? eq(actions.kind, 'slack_workflow')
+            : sql`${actions.kind}<>'slack_workflow'`,
+      ),
+    );
+  if (q.record_type) checks.push(sql`${classification}=${q.record_type}`);
+  if (q.until) checks.push(sql`${actions.occurredAt}<${q.until}::timestamptz`);
+  if (q.actor) checks.push(eq(actions.principal, q.actor));
+  if (q.kind) checks.push(eq(actions.kind, q.kind));
+  if (q.state) checks.push(eq(actions.state, q.state));
+  if (q.evidence) checks.push(eq(actions.evidence, q.evidence));
+  if (q.since) checks.push(sql`${actions.occurredAt}>=${q.since}::timestamptz`);
+  if (q.cursor)
+    checks.push(
+      sql`(${actions.occurredAt},${actions.id})<(select community_actions.occurred_at,community_actions.id from community_actions join community_action_subjects on community_action_subjects.action_id=community_actions.id where community_actions.id=${q.cursor} and ${visible(a)})`,
+    );
+  const rows = await select(tx)
+    .where(and(...checks))
+    .orderBy(desc(actions.occurredAt), desc(actions.id))
+    .limit(q.limit + 1);
+  return {
+    actions: await namesFor(tx, a, rows.slice(0, q.limit).map(project)),
+    nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
+  };
+}
+export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
+  checkOperations();
+  const [row] = await select(tx).where(and(eq(actions.id, id), visible(a)));
+  if (!row) return unavailable();
+  const facts = await tx
+    .select()
+    .from(evidence)
+    .where(eq(evidence.actionId, id))
+    .orderBy(desc(evidence.createdAt))
+    .limit(100);
+  const numbers = new Map(
+    facts.flatMap((f) =>
+      f.source.startsWith('workflow_step_started_')
+        ? [[f.evidenceKey.split(':')[1], f.source.slice('workflow_step_started_'.length)] as const]
+        : [],
+    ),
+  );
+  return actionDetail.parse({
+    ...(await namesFor(tx, a, [project(row)]))[0],
+    history: facts.map((f) => ({
+      source:
+        f.source === 'workflow_step_execution_result' && numbers.has(f.evidenceKey.split(':')[1])
+          ? `workflow_step_result_${numbers.get(f.evidenceKey.split(':')[1])}`
+          : f.source,
+      state: f.state,
+      at: f.createdAt.toISOString(),
+    })),
+  });
+}
+export async function reportAction(
+  tx: TenantTx,
+  a: OperationsAccess,
+  q: z.infer<typeof actionInput>,
+) {
+  checkOperations();
+  await lockWorkspace(tx, 'shared');
+  const member = await resolveMemberId(tx, q.member_id);
+  await erasedGuard(tx, [member]);
+  let sourceSubscriptionId: string | null = null;
+  if (q.run_id) {
+    const { d } = await workflowAccess(tx, a, q.run_id, true);
+    sourceSubscriptionId = d.destinationId;
+    const result =
+      await tx.execute(sql`select 1 from outbound_events where id::text=${d.eventKey} and redacted_at is null and payload->>'member_id'=${member}
+ union all select 1 from routine_deliveries where ${d.tenant === 'routine'} and id=${d.transportId} and destination_id=${d.destinationId} and member_id=${member}
+ union all select 1 from agent_member_sends where id::text=${d.eventKey} and subscription_id=${d.destinationId} and member_id=${member}`);
+    if (!result.rows.length) return unavailable();
+  }
+  if (q.parent_id) {
+    const parent = await getAction(tx, a, q.parent_id);
+    if (parent.member_id !== member) return unavailable();
+  }
+  const operation = { principal: a.principal, clientId: a.client, operationKey: q.operation_key };
+  const occurredAt = new Date();
+  const [fresh] = await tx
+    .insert(actions)
+    .values({
+      ...operation,
+      sourceSubscriptionId,
+      kind: q.kind,
+      state: q.state,
+      evidence: 'reported',
+      occurredAt,
+      parentId: q.parent_id ?? null,
+      runId: q.run_id ?? null,
+    })
+    .onConflictDoNothing()
+    .returning();
+  if (fresh)
+    await tx.insert(subjects).values({
+      memberId: member,
+      role: q.kind === 'team_card' || q.kind === 'profile_sync' ? 'subject' : 'recipient',
+      actionId: fresh.id,
+      occurredAt,
+    });
+  const [row] = await select(tx)
+    .where(
+      and(
+        eq(actions.principal, a.principal),
+        eq(actions.clientId, a.client),
+        eq(actions.operationKey, q.operation_key),
+        visible(a),
+      ),
+    )
+    .for('update');
+  if (!row) return unavailable();
+  const r = row.action;
+  if (
+    row.member !== member ||
+    r.kind !== q.kind ||
+    r.runId !== (q.run_id ?? null) ||
+    r.parentId !== (q.parent_id ?? null)
+  )
+    return conflict('Operation already belongs to another action.');
+  const [prior] = await tx
+    .select()
+    .from(evidence)
+    .where(
+      and(
+        eq(evidence.actionId, r.id),
+        eq(evidence.source, 'reported'),
+        eq(evidence.evidenceKey, q.update_id),
+      ),
+    );
+  if (prior && prior.state !== q.state)
+    return conflict('Update already recorded with another outcome.');
+  if (!prior) {
+    await tx.insert(evidence).values({
+      principal: a.principal,
+      clientId: a.client,
+      actionId: r.id,
+      source: 'reported',
+      evidenceKey: q.update_id,
+      state: q.state,
+    });
+    if (!fresh && r.evidence === 'reported')
+      await tx.update(actions).set({ state: q.state }).where(eq(actions.id, r.id));
+  }
+  return getAction(tx, a, r.id);
+}
+
+// Seek both streams at the same microsecond boundary. The discriminator breaks
+// ties between independently generated activity and action IDs.
+export const timelineInput = z.strictObject({
+  record_type: z.enum(['member_event', 'intervention', 'contribution']).optional(),
+  id: z.uuid(),
+  limit: pageInput.limit,
+  cursor: z.string().max(500).optional(),
+});
+const timelineCursor = z.tuple([
+  z.iso.datetime({ offset: true }),
+  z.enum(['action', 'contribution']),
+  z.uuid(),
+]);
+const entry = { id: z.uuid(), at: z.string() };
+export const timelineOutput = z.object({
+  member_id: z.uuid(),
+  items: z.array(
+    z.discriminatedUnion('type', [
+      z.object({
+        ...entry,
+        type: z.literal('action'),
+        record_type: recordType,
+        kind,
+        state,
+        evidence: z.string(),
+      }),
+      z.object({
+        ...entry,
+        type: z.literal('contribution'),
+        kind: z.string(),
+        source: z.string(),
+        title: z.string().nullable(),
+      }),
+    ]),
+  ),
+  nextCursor: z.string().nullable(),
+  coverage: z.literal('visible_records_only'),
+});
+export async function memberTimeline(
+  tx: TenantTx,
+  a: OperationsAccess,
+  q: z.infer<typeof timelineInput>,
+) {
+  checkOperations();
+  const member = await resolveMemberId(tx, q.id);
+  await erasedGuard(tx, [member]);
+  const where = await activityWhere(tx, { memberId: member }, await getWorkspaceSettings(tx));
+  let after: z.infer<typeof timelineCursor> | undefined;
+  if (q.cursor) {
+    try {
+      after = timelineCursor.parse(JSON.parse(Buffer.from(q.cursor, 'base64url').toString()));
+    } catch {
+      throw new RequestRefusedError('USAGE', 'Invalid history cursor.');
+    }
+  }
+  const filter = after
+    ? sql`(at_time,type,id)<(${after[0]}::timestamptz,${after[1]}::text,${after[2]}::uuid)`
+    : sql`true`;
+  const take = q.limit + 1;
+  const rows = (
+    await tx.execute<{ type: string; id: string; at: string }>(sql`
+ with contributions as (
+ select a.occurred_at at_time,'contribution'::text as type,a.id,'contribution'::text as record_type,a.type as kind,i.source_kind::text as source,${a.human ? sql`left(a.payload->>'title',256)` : sql`null::text`} as title,null::text as state,null::text as evidence
+ ${activityFrom(false, true)} where ${where}
+ ), outreach as (
+ select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence
+ from community_action_subjects join community_actions on community_actions.id=community_action_subjects.action_id
+ where ${visible(a)} and community_action_subjects.member_id in (with recursive family(id) as (select ${member}::uuid union select m.id from members m join family f on m.merged_into=f.id) select id from family)
+ )
+ select *,to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
+ (select * from contributions where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})
+ union all
+ (select * from outreach where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})
+ ) page order by at_time desc,type desc,id desc limit ${take}`)
+  ).rows;
+  const last = rows[q.limit - 1];
+  return timelineOutput.parse({
+    member_id: member,
+    items: rows.slice(0, q.limit),
+    coverage: 'visible_records_only',
+    nextCursor:
+      last && rows.length > q.limit
+        ? Buffer.from(JSON.stringify([last.at, last.type, last.id])).toString('base64url')
+        : null,
+  });
+}
+
+// A CRM acknowledgement proves the contact record was saved. It cannot
+// confirm an invitation, an email delivery or any other form of outreach.
+export async function bindContactDelivery(
+  tx: TenantTx,
+  access: OperationsAccess,
+  id: string,
+  member: string,
+  delivery?: string,
+  kind: 'contact' | 'profile_sync' = 'contact',
+) {
+  checkOperations();
+  const queue = kind === 'contact' ? 'crm_queue' : 'sync_queue';
+  const [row] = await select(tx)
+    .where(
+      and(
+        eq(actions.id, id),
+        eq(actions.kind, kind),
+        eq(actions.principal, access.principal),
+        eq(actions.clientId, access.client),
+        eq(subjects.memberId, member),
+        visible(access),
+      ),
+    )
+    .for('update');
+  if (!row) return unavailable();
+  if (!['approved', 'attempted'].includes(row.action.state))
+    return conflict('Link an approved or attempted action before sending.');
+  const [prior] = await tx
+    .select()
+    .from(evidence)
+    .where(and(eq(evidence.actionId, id), eq(evidence.source, queue)));
+  if (prior) return conflict('This action already has a delivery. Check Outbox before retrying.');
+  if (!delivery) return;
+  await tx.insert(evidence).values({
+    principal: access.principal,
+    clientId: access.client,
+    actionId: id,
+    source: queue,
+    evidenceKey: delivery,
+    state: 'attempted',
+  });
+}
+// Process only the exact provider receipt that was bound before execution.
+// Retried worker projections, even across processes, share one evidence key.
+export async function confirmContact(tx: TenantTx, delivery: string) {
+  await tx.execute(sql`with confirmed as (
+ insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state)
+ select 'system','',b.action_id,case when b.source='crm_queue' then 'crm_receipt' else d.provider_receipt||'_receipt' end,b.evidence_key,'succeeded'
+ from community_action_evidence b
+ join community_actions a on a.id=b.action_id and a.state in ('approved','attempted','succeeded','unknown')
+ join community_action_subjects s on s.action_id=b.action_id
+ join sink_deliveries d on d.id=${delivery}::uuid and d.member_id=s.member_id and d.subject_kind='member' and d.action='upsert'
+ join sinks t on t.id=d.sink_id
+ where b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=${delivery} and d.status='sent' and d.sent_at is not null
+ and ((b.source='crm_queue' and a.kind='contact' and t.kind='crm' and d.far_id is not null)
+  or (b.source='sync_queue' and a.kind='profile_sync' and t.kind='warehouse'
+    and d.provider_receipt in ('google-sheets','bigquery','s3','snowflake','postgres') and t.mapping=d.provider_receipt))
+ on conflict do nothing returning action_id)
+ update community_actions set state='succeeded',evidence='confirmed' where state in ('approved','attempted','succeeded','unknown') and id in (select action_id from confirmed)`);
+}
+
+// Team cards share information about a member with colleagues. They are
+// never evidence of contact with the person the card describes.
+export async function checkTeamCard(
+  tx: TenantTx,
+  access: OperationsAccess,
+  id: string,
+  member: string,
+) {
+  checkOperations();
+  const [row] = await select(tx)
+    .where(
+      and(
+        eq(actions.id, id),
+        eq(actions.kind, 'team_card'),
+        eq(actions.principal, access.principal),
+        eq(actions.clientId, access.client),
+        eq(subjects.memberId, member),
+        visible(access),
+      ),
+    )
+    .for('update');
+  if (!row) return unavailable();
+  if (row.action.evidence === 'confirmed' || !['attempted', 'approved'].includes(row.action.state))
+    return conflict('Choose an approved or attempted team card that has not already been posted.');
+}
+export async function confirmTeamCard(
+  tx: TenantTx,
+  access: OperationsAccess,
+  id: string,
+  member: string,
+  source: 'teams_receipt' | 'slack_receipt',
+  receipt: string,
+) {
+  const [row] = await select(tx)
+    .where(
+      and(
+        eq(actions.id, id),
+        eq(actions.kind, 'team_card'),
+        eq(actions.principal, access.principal),
+        eq(actions.clientId, access.client),
+        eq(subjects.memberId, member),
+        visible(access),
+      ),
+    )
+    .for('update');
+  if (!row || !['approved', 'attempted', 'unknown', 'succeeded'].includes(row.action.state))
+    return false;
+  await tx
+    .insert(evidence)
+    .values({
+      principal: 'system',
+      clientId: '',
+      actionId: id,
+      source,
+      evidenceKey: receipt,
+      state: 'succeeded',
+    })
+    .onConflictDoNothing();
+  await tx
+    .update(actions)
+    .set({ state: 'succeeded', evidence: 'confirmed' })
+    .where(eq(actions.id, id));
+  return true;
+}

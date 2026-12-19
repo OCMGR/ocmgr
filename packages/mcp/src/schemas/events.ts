@@ -12,6 +12,7 @@ export const EventTopic = z
   .describe('A topic from the catalogue, e.g. "member.merged". list_event_topics has the list.');
 
 export const OutboundEventView = z.object({
+  deliverySummary: z.object({ count: z.number().nullable(), complete: z.boolean() }).optional(),
   id: z
     .string()
     .describe(
@@ -46,6 +47,12 @@ export const OutboundEventView = z.object({
 
 export const ListEventsInput = z
   .strictObject({
+    deliveries: z
+      .boolean()
+      .optional()
+      .describe(
+        'Include visible receipt counts. Counts may be incomplete while delivery records arrive or after expiry.',
+      ),
     summary: z
       .boolean()
       .optional()

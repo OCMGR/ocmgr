@@ -4,6 +4,8 @@
     "generic",
     "github",
     "slack-export",
+    "tightknit",
+    "slack-workflows",
     "teams",
     "slack",
     "csv",
@@ -107,6 +109,36 @@
         "description": "Import people and public-channel history from a Slack ZIP.",
         "credential": "ZIP upload",
         "scheduledWalk": null
+      },
+      {
+        "webhook": false,
+        "kind": "tightknit",
+        "idScope": "instance",
+        "name": "Tightknit",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Member journeys, milestones, recognition and event registrations in Activity.",
+        "credential": "Admin API v1 key",
+        "scheduledWalk": "incremental"
+      },
+      {
+        "webhook": false,
+        "kind": "slack-workflows",
+        "idScope": "instance",
+        "name": "Slack workflows",
+        "category": "community",
+        "direction": "source",
+        "availability": {
+          "available": true
+        },
+        "authKind": "secret",
+        "description": "Track a selected community workflow in Automations without importing its inputs or messages.",
+        "credential": "Slack workflow app service token",
+        "scheduledWalk": "incremental"
       },
       {
         "webhook": false,

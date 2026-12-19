@@ -17,6 +17,7 @@ export function apiKeyCapabilities(
   db?: TenantDb,
 ): ApiKeyCapabilities {
   return {
+    ...(principal.kind === 'session' ? { notificationEmail: principal.email } : {}),
     ...(principal.kind === 'session' && grants(principal.scopes, 'admin')
       ? { apiKeyIssuer: { userId: principal.userId, email: principal.email } }
       : {}),

@@ -171,49 +171,65 @@ it('previews replay, sends bounded batches and stops when no progress is possibl
   ]);
   expect(screen.getByText('Sent 2 of 3')).toBeVisible();
 });
-it('retries one webhook event and opens the full attempt without response bodies', async () => {
+const receipt = {
+  ...attempt,
+  id: 'receipt-1',
+  channel: 'destination',
+  transportId: attempt.eventId,
+  createdAt: at,
+  updatedAt: at,
+  attempts: 3,
+};
+
+it('scopes attempt reads to one receipt and retries only its webhook after confirmation', async () => {
   let body: unknown;
+  let query: URLSearchParams | undefined;
   server.use(
+    http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [receipt] })),
     http.post('/v1/events/event-1/retry', async ({ request }) => {
       body = await request.json();
       return HttpResponse.json({ success: true });
     }),
-    http.get('/v1/events/attempts/attempt-1', () => HttpResponse.json(attempt)),
+    http.get('/v1/events/attempts', ({ request }) => {
+      query = new URL(request.url).searchParams;
+      return HttpResponse.json({ attempts: [{ ...attempt, responseBody: 'sensitive response' }] });
+    }),
   );
   const { user } = mountAt('/outbox?view=attempts');
-  await user.click(await screen.findByRole('button', { name: 'Inspect member.updated attempt' }));
-  expect(await screen.findByText('event-1')).toBeVisible();
-  await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('button', { name: 'Retry' }));
-  const confirm = screen.getByRole('dialog', { name: /Send member.updated/ });
+  await user.click(
+    await screen.findByRole('button', { name: /Member updated.*hooks.example.test/ }),
+  );
+  expect(query).toBeUndefined();
+  await user.click(screen.getByText(/Delivery attempts/));
+  expect(await screen.findByText(/Failed 503/)).toBeVisible();
+  expect(query?.get('destinationId')).toBe(destination.id);
+  expect(query?.get('eventId')).toBe(attempt.eventId);
+  expect(screen.queryByText(/sensitive response/)).toBeNull();
+  await user.click(screen.getByText('Retry delivery'));
+  const confirm = screen.getByRole('dialog', { name: /Send Member updated/ });
   expect(body).toBeUndefined();
-  await user.click(within(confirm).getByRole('button', { name: 'Retry' }));
+  await user.click(within(confirm).getByText('Retry delivery'));
   await waitFor(() => expect(body).toEqual({ destinationId: destination.id }));
 });
-it('merges failed sink deliveries and calls their retry endpoint', async () => {
+
+it('shows failed sinks alongside webhooks and retries only the selected sink', async () => {
   server.use(
     http.get('/v1/sinks', () =>
       HttpResponse.json({ sinks: [{ ...SINKS[0], deliveryStats: stats }] }),
     ),
-    http.get('/v1/events/attempts', () => HttpResponse.json({ attempts: [] })),
-    http.get('/v1/sink-deliveries', () =>
+    http.get('/v1/events/outbox', () =>
       HttpResponse.json({
         deliveries: [
+          receipt,
           {
+            ...receipt,
             id: 'sd-failed',
-            memberId: 'member-1',
-            sinkId: 'sink-1',
-            eventId: 'event-1',
-            action: 'upsert',
-            subjectKind: 'member',
-            status: 'failed',
-            updatedAt: at,
-            createdAt: at,
-            attempts: 3,
-            lastError: 'Rate limit',
+            channel: 'sink',
+            topic: 'sink.member.upsert',
+            destinationId: 'sink-1',
+            transportId: null,
           },
         ],
-        total: 1,
       }),
     ),
     http.post('/v1/sink-deliveries/sd-failed/retry', async ({ request }) => {
@@ -226,13 +242,13 @@ it('merges failed sink deliveries and calls their retry endpoint', async () => {
       return HttpResponse.json({ queued: true });
     }),
   );
-  const { user } = mountAt('/outbox?view=attempts');
-  await user.click(await screen.findByRole('button', { name: 'Retry' }));
-  await user.click(
-    within(screen.getByRole('dialog', { name: /Write this record/ })).getByRole('button', {
-      name: 'Retry',
-    }),
-  );
+  const { user } = mountAt('/outbox');
+  expect(await screen.findByRole('button', { name: /Member updated/ })).toBeVisible();
+  await user.click(await screen.findByRole('button', { name: /Contact updated.*HubSpot/ }));
+  await user.click(screen.getByText(/Delivery attempts/));
+  expect(screen.getByText(/Only the latest result/)).toBeVisible();
+  await user.click(screen.getByText('Retry delivery'));
+  await user.click(within(screen.getByRole('dialog')).getByText('Retry delivery'));
   await waitFor(() =>
     expect(recorded.find((r) => r.path === '/v1/sink-deliveries/sd-failed/retry')?.body).toEqual(
       {},
@@ -372,29 +388,20 @@ it('keeps skipped and held sink health visible with production stats', async () 
   expect(screen.getByText('2 held')).toBeVisible();
 });
 
-it('sends the seven-day cutoff to the sink API before limiting results', async () => {
-  server.use(
-    http.get('/v1/sinks', () => HttpResponse.json({ sinks: [SINKS[0]] })),
-    http.get('/v1/sink-deliveries', ({ request }) => {
-      recorded.push({
-        method: 'GET',
-        path: '/v1/sink-deliveries',
-        search: new URL(request.url).searchParams,
-      });
-      return HttpResponse.json({ deliveries: [], total: 0 });
-    }),
-  );
-  mountAt('/outbox?view=attempts');
-  await waitFor(() =>
-    expect(
-      recorded.some(
-        (r) =>
-          r.path === '/v1/sink-deliveries' &&
-          r.search.get('since') &&
-          r.search.get('status') === 'failed',
-      ),
-    ).toBe(true),
-  );
+it('applies the seven-day cutoff and delivery problem filter on the server before paging', async () => {
+  const start = Date.now();
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: 'Delivery problems' }));
+  await waitFor(() => {
+    const query = recorded.find(
+      (r) => r.path === '/v1/events/outbox' && r.search.get('attention') === 'delivery',
+    )?.search;
+    const since = Date.parse(query?.get('since') ?? '');
+    const week = 7 * 86400000;
+    expect(since).toBeGreaterThanOrEqual(start - week);
+    expect(since).toBeLessThanOrEqual(Date.now() - week);
+    expect(query?.get('limit')).toBe('50');
+  });
 });
 
 it('replaces capped replay CLI hints with a usage setting action and tooltip', async () => {

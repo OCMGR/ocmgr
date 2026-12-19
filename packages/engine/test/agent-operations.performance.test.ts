@@ -1,0 +1,995 @@
+import { randomUUID } from 'node:crypto';
+import type { Connector } from '@ocmgr/core';
+import { listOutbox, mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import {
+  databaseUrl,
+  freshDatabase,
+  seedConnection,
+  seedWorkspace,
+  type TestDatabase,
+} from '../../db/test/harness.js';
+import {
+  reportingReference,
+  reserveDispatch,
+  routineReportContext,
+} from '../../events/src/workflow-dispatch.js';
+import { projectAttention, pruneOperations, scheduleSummaries } from '../src/attention-job.js';
+import { runBackfill } from '../src/backfill.js';
+import { describeAction, validateProtectedCall } from '../src/gateway-catalogue.js';
+import { checkPolicy, findReferences, parseGatewayPolicy } from '../src/gateway-resolve.js';
+import {
+  bindContactDelivery,
+  configureReporting,
+  getAction,
+  getAttention,
+  listActions,
+  listAttention,
+  listAutomations,
+  memberTimeline,
+  openAttention,
+  operationsAccess,
+  recoverAttention,
+  reportAction,
+  reportProgress,
+  startRun,
+  summariseAttention,
+  triage,
+} from '../src/index.js';
+import { readPieceStore } from '../src/piece-store.js';
+import { writeProviderOutcomes } from '../src/provider-outcomes.js';
+import { claimSources, projectSources } from '../src/source-attention.js';
+
+it('binds every protected reference to a tool, exact pointer and live generation', () => {
+  const schema = {
+    type: 'object',
+    properties: { email: { type: 'string' }, notes: { type: 'string' } },
+  };
+  const action = describeAction({ name: 'send', inputSchema: schema });
+  const p = parseGatewayPolicy({
+    version: 2,
+    generation: 3,
+    tools: ['send'],
+    rules: [{ tool: 'send', fingerprint: action.fingerprint, inputs: { '/email': ['email'] } }],
+  });
+  const ref = `{{datum:${randomUUID()}.email}}`;
+  checkPolicy(p, 'send', findReferences({ email: ref }));
+  expect(() => checkPolicy(p, 'send', findReferences({ notes: ref }))).toThrow();
+  expect(() => checkPolicy(p, 'other', [])).toThrow();
+  expect(() => validateProtectedCall(p, 4, 'send', schema, {})).toThrow();
+  expect(() =>
+    validateProtectedCall(p, 3, 'send', { ...schema, required: ['email'] }, {}),
+  ).toThrow();
+  expect(() => parseGatewayPolicy({ ...p, version: 3 })).toThrow();
+});
+describe.skipIf(databaseUrl() === null)('agent operations', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    vi.stubEnv('OCMGR_WORKFLOWS', undefined);
+    t = await freshDatabase();
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await t?.close();
+  });
+  const owner = operationsAccess({ type: 'user', id: 'gareth' }, true, true);
+  const other = operationsAccess({ type: 'user', id: 'ana' }, false, true);
+  it('keeps source work independent of workflow reporting and verifies recovery before closing', async () => {
+    const ws = await seedWorkspace(t.system);
+    vi.stubEnv('OCMGR_WORKFLOWS', 'off');
+    try {
+      await t.db.tenant(ws, async (tx) => {
+        const id = await seedConnection(tx, 'generic');
+        await tx.execute(sql`update connections set status='needs_reauth' where id=${id}`);
+        await projectSources(tx);
+        await tx.execute(sql`update connections set status='needs_reauth' where id=${id}`);
+        await projectSources(tx);
+        const page = await listAttention(tx, owner, {
+          area: 'sources',
+          connection_id: id,
+          limit: 20,
+        });
+        expect(page.items).toMatchObject([
+          { reason: 'reconnect_required', impact: 1, connection_id: id },
+        ]);
+        expect(
+          (await listAttention(tx, owner, { area: 'automations', limit: 20 })).items,
+        ).toHaveLength(0);
+        await tx.execute(
+          sql`update connections set status='active',last_verify_at=clock_timestamp()+interval '1 second',last_verify_ok=true where id=${id}`,
+        );
+        await projectSources(tx);
+        expect((await summariseAttention(tx, owner)).issues).toBe(1);
+        expect((await getAttention(tx, owner, page.items[0]?.id ?? '')).connection?.stage).toBe(
+          'waiting_for_sync',
+        );
+        await tx.execute(
+          sql`update connections set last_success_at=clock_timestamp()+interval '2 seconds' where id=${id}`,
+        );
+        await projectSources(tx);
+        expect((await summariseAttention(tx, owner)).issues).toBe(0);
+        await tx.execute(sql`update connections set status='needs_reauth' where id=${id}`);
+        await projectSources(tx);
+        expect((await summariseAttention(tx, owner)).items).toMatchObject([
+          { id: page.items[0]?.id, impact: 1 },
+        ]);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('commits Tightknit outcomes alongside new identities and the page checkpoint on replay', async () => {
+    const ws = await seedWorkspace(t.system);
+    const c = await t.db.tenant(ws, async (tx) => {
+      const id = await seedConnection(tx, 'generic');
+      await tx.execute(
+        sql`update connections set config='{"connector":"tightknit","communityName":"Community"}' where id=${id}`,
+      );
+      return id;
+    });
+    const at = new Date().toISOString();
+    const externalId = 'prof_SAMPLE000001';
+    const reader: Connector = {
+      name: 'tightknit',
+      source: 'generic',
+      durableState: true,
+      configSchema: z.record(z.string(), z.unknown()),
+      cursorSchema: z.unknown(),
+      setup: { inputs: [], humanSteps: [], verify: { description: 'Fixture' } },
+      async verify() {
+        return { ok: true, message: 'Fixture', details: {} };
+      },
+      async discover() {
+        return [];
+      },
+      async backfill(ctx) {
+        return {
+          fragments: [
+            {
+              source: 'generic',
+              externalId,
+              field: 'name',
+              value: 'Ada',
+              verified: false,
+              observedAt: at,
+              connectionId: c,
+              ingestRunId: ctx.ingestRunId,
+            },
+          ],
+          outcomes: [
+            {
+              provider: 'tightknit',
+              externalId,
+              kind: 'journey_completed',
+              key: 'alog_SAMPLE000001',
+              at,
+            },
+          ],
+          nextCursor: null,
+          activities: [],
+          stats: { requests: 2 },
+          pieceStore: { communityThrough: Date.parse(at) },
+        };
+      },
+    };
+    for (let i = 0; i < 2; i++) {
+      await runBackfill(t.db, ws, c, reader, {});
+      await t.db.tenant(ws, async (tx) => {
+        const actions = await listActions(tx, other, { provider: 'tightknit', limit: 10 });
+        expect(
+          (await listActions(tx, other, { record_type: 'intervention', limit: 1 })).actions,
+        ).toEqual([]);
+        expect(actions.actions).toMatchObject([
+          { member_id: expect.any(String), kind: 'journey_completed' },
+        ]);
+        expect((await readPieceStore(tx, c)).store.communityThrough).toBe(Date.parse(at));
+        expect((await tx.execute(sql`select 1 from activity_events`)).rows).toHaveLength(0);
+      });
+    }
+  });
+  it('keeps a selected Slack execution separate from members, resolves provider corrections and resists replay', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const c = await seedConnection(tx, 'generic');
+      await tx.execute(
+        sql`update connections set config='{"connector":"slack-workflows"}' where id=${c}`,
+      );
+      const fact = {
+        provider: 'slack-workflows',
+        key: 'Tr12345',
+        at: '2026-12-15T00:00:01.000Z',
+        micros: 1797292801000000,
+        kind: 'workflow_execution_result',
+        state: 'failed',
+      } as const;
+      await writeProviderOutcomes(tx, c, 'slack-workflows', [fact, fact]);
+      const action = (await listActions(tx, other, { provider: 'slack-workflows', limit: 10 }))
+        .actions[0];
+      if (!action) throw Error('Missing workflow');
+      expect((await listAutomations(tx, other, { limit: 10 })).runs).toMatchObject([
+        { type: 'provider_execution', state: 'failed', id: action.id, receipt: null },
+      ]);
+      expect(
+        (await listActions(tx, other, { record_type: 'member_event', limit: 1 })).actions,
+      ).toEqual([]);
+      expect(action).toMatchObject({ member_id: null, state: 'failed', kind: 'slack_workflow' });
+      const issue = (await summariseAttention(tx, other)).items[0];
+      if (!issue) throw Error('Missing failed workflow issue');
+      expect((await getAttention(tx, other, issue.id)).occurrences).toMatchObject([
+        { actionId: action.id },
+      ]);
+      const started = {
+        ...fact,
+        at: '2026-12-15T00:00:00.000Z',
+        micros: fact.micros - 1000000,
+        kind: 'workflow_step_started',
+        state: 'attempted',
+        step: 2,
+        stepRef: 'Fx12345',
+      } as const;
+      await writeProviderOutcomes(tx, c, 'slack-workflows', [started, fact]);
+      const detail = await getAction(tx, other, action.id);
+      expect(detail.history).toHaveLength(2);
+      expect(detail.state).toBe('failed');
+      expect(JSON.stringify(detail)).not.toContain('Tr12345');
+      await writeProviderOutcomes(tx, c, 'slack-workflows', [
+        {
+          ...fact,
+          state: 'succeeded',
+          micros: fact.micros + 1000000,
+          at: '2026-12-15T00:00:02.000Z',
+        },
+      ]);
+      expect((await summariseAttention(tx, other)).issues).toBe(0);
+      expect((await getAction(tx, other, action.id)).state).toBe('succeeded');
+      expect((await listActions(tx, other, { provider: 'tightknit', limit: 10 })).actions).toEqual(
+        [],
+      );
+      expect((await tx.execute(sql`select 1 from members`)).rows).toHaveLength(0);
+    });
+  });
+  it('attributes a Tightknit milestone to its own member once, and never restores an erased subject', async () => {
+    const ws = await seedWorkspace(t.system),
+      member = randomUUID();
+    const c = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic'));
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+    const fact = {
+      provider: 'tightknit',
+      externalId: 'prof_SAMPLE000001',
+      key: 'alog_SAMPLE000001',
+      at: '2026-12-15T00:00:01.000Z',
+      kind: 'milestone_completed',
+    } as const;
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`update connections set config='{"connector":"tightknit"}' where id=${c}`,
+      );
+      await tx.execute(
+        sql`insert into identities(connection_id,source_kind,external_id,member_id) values (${c},'generic',${fact.externalId},${member})`,
+      );
+      await writeProviderOutcomes(tx, c, 'tightknit', [fact]);
+      await writeProviderOutcomes(tx, c, 'tightknit', [fact]);
+      expect(
+        (await listActions(tx, other, { provider: 'tightknit', member_id: member, limit: 10 }))
+          .actions,
+      ).toMatchObject([{ kind: 'milestone_completed', member_id: member, evidence: 'confirmed' }]);
+      expect((await tx.execute(sql`select 1 from activity_events`)).rows).toHaveLength(0);
+      await expect(writeProviderOutcomes(tx, c, 'slack-workflows', [fact])).rejects.toThrow(
+        'mismatch',
+      );
+    });
+    await t.superuser.query(
+      'update community_action_subjects set member_id=null where workspace_id=$1',
+      [ws],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      await writeProviderOutcomes(tx, c, 'tightknit', [fact]);
+      expect((await listActions(tx, owner, { provider: 'all', limit: 10 })).actions).toEqual([]);
+    });
+  });
+  it('makes Outbox available by default but reserves only enabled workflows', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+      await reserveDispatch(tx, 'tenant', 'no-subscription', 'event', 'id');
+      expect((await tx.execute(sql`select 1 from workflow_dispatches`)).rows).toHaveLength(0);
+    });
+    vi.stubEnv('OCMGR_WORKFLOWS', 'off');
+    try {
+      expect((await t.db.tenant(ws, (tx) => summariseAttention(tx, owner))).issues).toBe(0);
+      await expect(
+        t.db.tenant(ws, (tx) => listAutomations(tx, owner, { limit: 20 })),
+      ).rejects.toThrow('Enable OCMGR_WORKFLOWS');
+    } finally {
+      vi.stubEnv('OCMGR_WORKFLOWS', undefined);
+    }
+  });
+  it('keeps long-term action evidence after cleanup and hides erased subjects', async () => {
+    const ws = await seedWorkspace(t.system),
+      member = randomUUID();
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+    const action = await t.db.tenant(ws, (tx) =>
+      reportAction(tx, owner, {
+        member_id: member,
+        kind: 'welcome',
+        state: 'succeeded',
+        operation_key: 'history',
+        update_id: 'reported',
+      }),
+    );
+    for (const table of [
+      'community_actions',
+      'community_action_subjects',
+      'community_action_evidence',
+    ])
+      await t.superuser.query(
+        `update ${table} set created_at=now()-interval '4 years' where workspace_id=$1`,
+        [ws],
+      );
+    await pruneOperations(t.db);
+    expect((await t.db.tenant(ws, (tx) => getAction(tx, owner, action.id))).history).toHaveLength(
+      1,
+    );
+    await t.superuser.query(
+      'update community_action_subjects set member_id=null where workspace_id=$1',
+      [ws],
+    );
+    await expect(t.db.tenant(ws, (tx) => getAction(tx, owner, action.id))).rejects.toThrow();
+  });
+  it('coalesces delivery signals, alerts once, recovers and prunes only expired items', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into attention_preferences(recipient,settings) values('workspace','{"enabled":true,"events":["opened"]}')`,
+      );
+      await tx.execute(
+        sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state) select ${ws},'hook',n::text,n::text,now(),now(),'failed' from generate_series(1,143)n`,
+      );
+      await projectAttention(tx);
+      await projectAttention(tx);
+      await scheduleSummaries(tx);
+      expect((await summariseAttention(tx, owner)).items[0]?.impact).toBe(143);
+      expect((await tx.execute(sql`select 1 from attention_notifications`)).rows).toHaveLength(1);
+      await tx.execute(
+        sql`update outbox_deliveries set state='received' where event_key::int<=141`,
+      );
+      await projectAttention(tx);
+      await projectAttention(tx);
+      const summary = await summariseAttention(tx, owner);
+      expect(summary.items[0]?.impact).toBe(2);
+      const active = summary.items[0];
+      if (!active) throw Error('Missing issue');
+      const occurrence = (await getAttention(tx, owner, active.id)).occurrences[0];
+      if (!occurrence) throw Error('Missing update');
+      const reviewed = await triage(tx, owner, {
+        id: active.id,
+        action: 'review',
+        occurrence: occurrence.id,
+        version: active.version,
+        key: 'verified',
+        comment: 'Verified this update.',
+      });
+      expect(reviewed.item.impact).toBe(1);
+      const remaining = reviewed.occurrences.find((o) => o.state === 'open');
+      if (!remaining) throw Error('Missing second update');
+      await expect(
+        triage(tx, owner, {
+          id: active.id,
+          action: 'review',
+          occurrence: remaining.id,
+          version: active.version,
+          key: 'verified',
+          comment: 'Verified this update.',
+        }),
+      ).rejects.toThrow('already in use');
+      const checked = await triage(tx, owner, {
+        id: active.id,
+        action: 'review',
+        occurrence: remaining.id,
+        version: reviewed.item.version,
+        key: 'verified-two',
+        comment: 'Second verified.',
+      });
+      expect(checked.item.state).toBe('resolved');
+      const reopened = await triage(tx, owner, {
+        id: active.id,
+        action: 'reopen',
+        version: checked.item.version,
+        key: 'reopen',
+      });
+      expect(reopened.item.impact).toBe(2);
+      await tx.execute(sql`update outbox_deliveries set state='received'`);
+      await projectAttention(tx);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+      await tx.execute(sql`update attention_items set closed_at=now()-interval '91 days'`);
+    });
+    await pruneOperations(t.db);
+    await t.db.tenant(ws, async (tx) => {
+      expect((await tx.execute(sql`select 1 from issue_occurrences`)).rows).toHaveLength(0);
+    });
+  });
+  it('groups incidents, handles partial recovery and keeps human review separate', async () => {
+    const ws = await seedWorkspace(t.system),
+      second = await seedWorkspace(t.system);
+    const cause = {
+      key: 'contacts',
+      source: 'sink',
+      reason: 'reconnect',
+      principal: 'workspace',
+      client: '',
+      service: 'HubSpot',
+    };
+    const item = await t.db.tenant(ws, async (tx) => {
+      const first = await openAttention(tx, cause, { operation: 'one' });
+      await openAttention(tx, cause, { operation: 'two' });
+      await openAttention(tx, cause, { operation: 'one' });
+      expect((await getAttention(tx, owner, first.id)).item.impact).toBe(2);
+      await recoverAttention(tx, sql`operation='one'`);
+      return (await getAttention(tx, owner, first.id)).item;
+    });
+    expect(item.impact).toBe(1);
+    await expect(t.db.tenant(second, (tx) => getAttention(tx, owner, item.id))).rejects.toThrow();
+    await t.db.tenant(ws, async (tx) => {
+      const command = {
+        key: 'done',
+        id: item.id,
+        action: 'resolve' as const,
+        comment: 'Verified manually',
+        version: item.version,
+      };
+      await triage(tx, owner, command);
+      await triage(tx, owner, command);
+      await openAttention(tx, cause, { operation: 'two' });
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+      const active = await openAttention(tx, cause, { operation: 'three' });
+      await tx.execute(
+        sql`insert into attention_preferences(recipient,settings) values('user:ana','{"enabled":true,"events":["mention","comment"]}')`,
+      );
+      const mention = {
+        id: active.id,
+        version: active.version,
+        action: 'comment' as const,
+        key: 'consult',
+        comment: 'Please check',
+        mention: 'user:ana',
+      };
+      await expect(triage(tx, owner, mention, [])).rejects.toThrow();
+      await triage(tx, owner, mention, ['user:ana']);
+      await triage(tx, owner, mention, ['user:ana']);
+      expect(
+        (await tx.execute(sql`select kind from attention_notifications where recipient='user:ana'`))
+          .rows,
+      ).toEqual([{ kind: 'mention' }]);
+      expect((await summariseAttention(tx, owner)).issues).toBe(1);
+    });
+  });
+  it('preserves one private reported action across retries without creating contributions', async () => {
+    const ws = await seedWorkspace(t.system),
+      member = randomUUID();
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+    const input = {
+      kind: 'welcome' as const,
+      state: 'succeeded' as const,
+      operation_key: 'welcome',
+      update_id: 'sent',
+      member_id: member,
+    };
+    await t.db.tenant(ws, async (tx) => {
+      const first = await reportAction(tx, owner, input);
+      expect(await reportAction(tx, owner, input)).toEqual(first);
+      expect((await memberTimeline(tx, owner, { id: member, limit: 5 })).items).toMatchObject([
+        { id: first.id, type: 'action' },
+      ]);
+      expect((await memberTimeline(tx, other, { id: member, limit: 5 })).items).toEqual([]);
+      expect(first.evidence).toBe('reported');
+      expect((await listActions(tx, other, { limit: 10 })).actions).toHaveLength(0);
+      expect((await listActions(tx, owner, { member_id: member, limit: 10 })).actions).toHaveLength(
+        1,
+      );
+      expect((await tx.execute(sql`select 1 from activity_events`)).rows).toHaveLength(0);
+    });
+  });
+  it.each(['google-sheets', 'bigquery', 's3', 'snowflake', 'postgres'])(
+    'requires an exact %s write receipt before confirming a profile sync',
+    async (mapping) => {
+      const ws = await seedWorkspace(t.system),
+        member = randomUUID(),
+        sink = randomUUID(),
+        id = randomUUID();
+      const connection = await t.db.tenant(ws, (tx) => seedConnection(tx));
+      await t.superuser.query(
+        "insert into sinks(id,workspace_id,name,kind,mapping,connection_id) values($1,$2,'Profiles','warehouse',$3,$4)",
+        [sink, ws, mapping, connection],
+      );
+      await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+      await t.superuser.query(
+        "insert into sink_deliveries(workspace_id,id,event_id,sink_id,member_id,status,attempts) values($1,$2,gen_random_uuid(),$3,$4,'pending',1)",
+        [ws, id, sink, member],
+      );
+      await t.db.tenant(ws, async (tx) => {
+        const action = await reportAction(tx, owner, {
+          member_id: member,
+          kind: 'profile_sync',
+          operation_key: 'sync',
+          state: 'attempted',
+          update_id: 'one',
+        });
+        await bindContactDelivery(tx, owner, action.id, member, id, 'profile_sync');
+        await tx.execute(
+          sql`update sink_deliveries set status='sent',sent_at=now(),far_id='12' where id=${id}`,
+        );
+        await projectAttention(tx);
+        expect((await getAction(tx, owner, action.id)).evidence).toBe('reported');
+        await tx.execute(
+          sql`update sink_deliveries set provider_receipt=${mapping} where id=${id}`,
+        );
+        await projectAttention(tx);
+        await projectAttention(tx);
+        const read = await getAction(tx, owner, action.id);
+        expect(read).toMatchObject({ state: 'succeeded', evidence: 'confirmed' });
+        expect(read.history.filter((e) => e.source === `${mapping}_receipt`)).toHaveLength(1);
+      });
+    },
+  );
+  it('confirms only an explicitly linked CRM operation with a provider receipt', async () => {
+    const ws = await seedWorkspace(t.system),
+      member = randomUUID(),
+      sink = randomUUID(),
+      id = randomUUID();
+    const connection = await t.db.tenant(ws, (tx) => seedConnection(tx));
+    await t.superuser.query(
+      "insert into sinks(id,workspace_id,name,kind,mapping,connection_id) values($1,$2,'Contacts','crm','hubspot',$3)",
+      [sink, ws, connection],
+    );
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+    await t.superuser.query(
+      "insert into sink_deliveries(workspace_id,id,event_id,sink_id,member_id,status,attempts) values($1,$2,gen_random_uuid(),$3,$4,'pending',1)",
+      [ws, id, sink, member],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      const input = {
+        member_id: member,
+        kind: 'contact' as const,
+        operation_key: 'upsert',
+        state: 'attempted' as const,
+        update_id: 'one',
+      };
+      await tx.execute(sql`update sink_deliveries set last_error='try again' where id=${id}`);
+      await projectAttention(tx);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+      await tx.execute(
+        sql`insert into attention_preferences(recipient,settings) values('workspace','{"enabled":true,"first_failure":true,"events":[]}'),('user:gareth','{"enabled":true,"summary":true,"time":"09:00","timezone":"Europe/London","daily":["assign"],"events":[]}')`,
+      );
+      await tx.execute(sql`update sink_deliveries set last_error='try again' where id=${id}`);
+      await projectAttention(tx);
+      const issue = (await summariseAttention(tx, owner)).items[0];
+      if (!issue) throw Error('Missing first-failure issue');
+      await triage(tx, owner, {
+        action: 'claim',
+        id: issue.id,
+        key: 'claim',
+        version: issue.version,
+      });
+      for (const at of ['2026-12-21T09:05:00Z', '2026-12-21T09:10:00Z'])
+        await scheduleSummaries(tx, new Date(at));
+      expect(
+        (await tx.execute(sql`select 1 from attention_notifications where kind='summary'`)).rows,
+      ).toHaveLength(1);
+      const action = await reportAction(tx, owner, input);
+      const declined = await reportAction(tx, owner, {
+        ...input,
+        operation_key: 'decline',
+        state: 'declined',
+      });
+      await expect(bindContactDelivery(tx, owner, declined.id, member)).rejects.toThrow(
+        'approved or attempted',
+      );
+      await bindContactDelivery(tx, owner, action.id, member);
+      await bindContactDelivery(tx, owner, action.id, member, id);
+      await tx.execute(
+        sql`update sink_deliveries set status='sent',sent_at=now(),far_id='contact_42' where id=${id}`,
+      );
+      await projectAttention(tx);
+      await projectAttention(tx);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+      const read = await getAction(tx, owner, action.id);
+      expect(read).toMatchObject({ evidence: 'confirmed', state: 'succeeded' });
+      expect(read.history.filter((e) => e.source === 'crm_receipt')).toHaveLength(1);
+      expect(await reportAction(tx, owner, input)).toEqual(read);
+    });
+  });
+  it('preserves writes made between claiming and projecting a source', async () => {
+    const ws = await seedWorkspace(t.system);
+    const id = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic'));
+    const claimed = await t.db.tenant(ws, claimSources);
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`update connections set status='needs_reauth' where id=${id}`),
+    );
+    await t.db.tenant(ws, (tx) => projectSources(tx, {}, claimed));
+    const changed = await t.db.tenant(ws, claimSources);
+    expect(changed).toMatchObject([{ delivery: id }]);
+    await t.db.tenant(ws, async (tx) => {
+      await projectSources(tx, {}, changed);
+      expect((await summariseAttention(tx, owner)).issues).toBe(1);
+      expect((await tx.execute(sql`select 1 from issue_occurrences`)).rows).toHaveLength(1);
+    });
+  });
+  it('retains an intake failure after the detection window until its own successful replay', async () => {
+    const ws = await seedWorkspace(t.system);
+    const id = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic')),
+      intake = randomUUID();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into inbound_events(id,connection_id,provider_event_id,status,verified) values(${intake},${id},'original','failed',true)`,
+      );
+      await projectSources(tx);
+      const page = await listAttention(tx, owner, { area: 'sources', limit: 10 });
+      expect(page.items).toMatchObject([{ reason: 'delivery_failed' }]);
+      expect((await getAttention(tx, owner, page.items[0]?.id ?? '')).connection).toMatchObject({
+        action: 'intake',
+        intake_id: intake,
+      });
+    });
+    // Retention time is immutable to the application role.
+    await t.superuser.query(
+      "update inbound_events set received_at=now()-interval '8 days' where id=$1",
+      [intake],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into inbound_events(connection_id,provider_event_id,status,verified,replayed_from) values(${id},'other#replay-1','processed',true,${intake})`,
+      );
+      await projectSources(tx);
+      expect((await summariseAttention(tx, owner)).issues).toBe(1);
+      await tx.execute(
+        sql`insert into inbound_events(connection_id,provider_event_id,status,verified,replayed_from) values(${id},'original#replay-1','processed',true,${intake})`,
+      );
+      await projectSources(tx);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+    });
+  });
+  it('ties routine receipts and manual reports to single sends, checking revocation and safe links', async () => {
+    const ws = await seedWorkspace(t.system);
+    const key = randomUUID(),
+      subscription = `cr_${randomUUID()}`,
+      event = randomUUID(),
+      delivery = `rd_${randomUUID()}`,
+      reporter = operationsAccess({ type: 'api', id: key }, false, false);
+    await t.superuser.query(
+      "insert into api_keys(id,workspace_id,name,prefix,secret_hash,scopes,created_by_type) values($1::uuid,$2,'Routine',$1::uuid::text,repeat('b',64),'{}','user')",
+      [key, ws],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into routine_destinations(id,url,topics,token_enc) values(${subscription},'https://example.invalid','{}','test')`,
+      );
+      await tx.execute(
+        sql`insert into routine_deliveries(id,destination_id,event_id,status,manual,session_url) values(${delivery},${subscription},${event},'success',true,'https://claude.ai/code/session_valid')`,
+      );
+      expect(await routineReportContext(tx, subscription, event, delivery)).toBe('');
+      await configureReporting(tx, owner, {
+        enabled: true,
+        id: subscription,
+        plan: { webhook_key: key, name: 'Welcomes', agent: 'Claude', steps: [] },
+      });
+      const context = await routineReportContext(tx, subscription, event, delivery);
+      expect(context).toContain(delivery);
+      expect(context).not.toContain(key);
+      const pending = await listAutomations(tx, owner, { limit: 10 });
+      expect(pending.runs).toMatchObject([
+        {
+          type: 'pending_dispatch',
+          receipt: delivery,
+          session_url: 'https://claude.ai/code/session_valid',
+        },
+      ]);
+      const run = await startRun(tx, reporter, {
+        subscription,
+        delivery,
+        execution_key: 'initial',
+      });
+      expect(run).not.toHaveProperty('session_url');
+      expect((await listAutomations(tx, other, { limit: 10 })).runs).toEqual([]);
+      expect((await listAutomations(tx, owner, { limit: 10 })).runs).toMatchObject([
+        { type: 'run', id: run.id, receipt: delivery },
+      ]);
+      await tx.execute(
+        sql`update routine_deliveries set session_url='https://claude.ai.example.invalid/code/session_fake' where id=${delivery}`,
+      );
+      expect((await listAutomations(tx, owner, { limit: 10 })).runs[0]?.session_url).toBeNull();
+    });
+    await t.superuser.query('update api_keys set revoked_at=now() where id=$1', [key]);
+    await expect(
+      t.db.tenant(ws, (tx) =>
+        startRun(tx, reporter, { subscription, delivery, execution_key: 'initial' }),
+      ),
+    ).rejects.toThrow();
+  });
+  it('allows an early report only on its exact binding and preserves the later receipt', async () => {
+    const ws = await seedWorkspace(t.system),
+      id = randomUUID(),
+      event = randomUUID(),
+      sub = `sub_${randomUUID()}`;
+    const actor = operationsAccess({ type: 'api', id }, false, false),
+      tenant = mcpTenantId(ws, actor.principal),
+      delivery = mcpLiveEventId(ws, event, tenant, sub);
+    await t.superuser.query(
+      "insert into api_keys(id,workspace_id,name,prefix,secret_hash,scopes,created_by_type) values($1::uuid,$2,'Test',$1::uuid::text,repeat('a',64),array['read','write'],'user')",
+      [id, ws],
+    );
+    await t.superuser.query(
+      "insert into mcp_subscriptions(workspace_id,id,principal,client_id,event_name,arguments,callback_hash,expires_at) values($1,$2,$3,$3,'member.created','{}','test',now()+interval '1 day')",
+      [ws, sub, actor.principal],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      await configureReporting(tx, actor, {
+        id: sub,
+        enabled: true,
+        plan: {
+          agent: 'Hermes',
+          name: 'Welcome',
+          steps: [{ key: 'invite', label: 'Invitation', optional: false }],
+        },
+      });
+      expect(await reportingReference(tx, tenant, sub, event, delivery)).toEqual({
+        subscription: sub,
+        delivery,
+        steps: ['invite'],
+      });
+      expect(await reportingReference(tx, tenant, sub, event, delivery)).toMatchObject({
+        delivery,
+      });
+      await reserveDispatch(tx, tenant, sub, event, `mcp.${ws}.${event}.${tenant}`);
+      await reserveDispatch(tx, tenant, sub, event, `mcp.${ws}.${event}.${sub}`);
+    });
+    expect((await t.db.tenant(ws, (tx) => listAutomations(tx, owner, { limit: 10 }))).runs).toEqual(
+      [],
+    );
+    const start = { delivery, subscription: sub, execution_key: 'first' };
+    await expect(
+      t.db.tenant(ws, (tx) => startRun(tx, actor, { ...start, delivery: event })),
+    ).rejects.toThrow();
+    await expect(
+      t.db.tenant(ws, (tx) => startRun(tx, { ...actor, client: 'wrong' }, start)),
+    ).rejects.toThrow();
+    const browser = { ...actor, human: true, client: '' };
+    await expect(t.db.tenant(ws, (tx) => startRun(tx, browser, start))).rejects.toThrow();
+    const r = await t.db.tenant(ws, (tx) => startRun(tx, actor, start));
+    expect(
+      (await t.db.tenant(ws, (tx) => listAutomations(tx, owner, { limit: 10 }))).runs,
+    ).toMatchObject([{ type: 'run', name: 'Welcome', id: r.id }]);
+    expect((await t.db.tenant(ws, (tx) => listAutomations(tx, other, { limit: 10 }))).runs).toEqual(
+      [],
+    );
+    expect(
+      (
+        await t.db.tenant(ws, (tx) =>
+          startRun(tx, actor, { ...start, delivery: `mcp.${ws}.${event}.${tenant}` }),
+        )
+      ).id,
+    ).toBe(r.id);
+    expect(
+      (
+        await t.db.tenant(ws, (tx) =>
+          startRun(tx, actor, { ...start, delivery: `mcp.${ws}.${event}.${sub}` }),
+        )
+      ).id,
+    ).toBe(r.id);
+    const report = {
+      run_id: r.id,
+      sequence: 1,
+      update_id: 'one',
+      state: 'waiting' as const,
+      steps: [
+        {
+          key: 'invite',
+          attempt: 1,
+          state: 'waiting' as const,
+          reason: 'approval_required' as const,
+        },
+      ],
+    };
+    await t.db.tenant(ws, async (tx) => {
+      const linked = randomUUID();
+      await tx.execute(sql`insert into community_actions(id,run_id,source_subscription_id,principal,client_id,kind,state,evidence,operation_key,occurred_at)
+        values(${linked},${r.id},${sub},${actor.principal},${actor.client},'team_card','succeeded','confirmed','post',now())`);
+      await tx.execute(
+        sql`insert into community_action_subjects(action_id,member_id,role,occurred_at) values(${linked},gen_random_uuid(),'subject',now())`,
+      );
+      await tx.execute(sql`insert into community_action_evidence(action_id,principal,client_id,source,evidence_key,state)
+        values(${linked},'system','','slack_receipt','private-key','succeeded')`);
+      const visible = await startRun(tx, actor, start);
+      expect(visible.actions).toMatchObject([{ kind: 'team_card', receipts: ['slack_receipt'] }]);
+      expect(JSON.stringify(visible)).not.toContain('private-key');
+      await expect(reportProgress(tx, browser, report)).rejects.toThrow();
+      await reportProgress(tx, actor, report);
+      expect((await reportProgress(tx, actor, report)).updates).toHaveLength(1);
+      await tx.execute(
+        sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)values(${tenant},${sub},${event},${delivery},now(),now(),'received')`,
+      );
+      expect(
+        (
+          await listOutbox(
+            tx,
+            { attention: 'input' },
+            { workspace: ws, agents: [{ tenant, destination: sub }], names: false },
+          )
+        ).deliveries[0],
+      ).toMatchObject({
+        status: 'received',
+        issueKind: 'request',
+        workflow: 'waiting',
+        result: 'needs_input',
+      });
+      expect((await summariseAttention(tx, other)).requests).toBe(0);
+      expect((await summariseAttention(tx, actor)).requests).toBe(1);
+      await openAttention(
+        tx,
+        {
+          source: 'gateway_call',
+          key: 'fail',
+          service: 'CRM',
+          reason: 'unknown',
+          principal: actor.principal,
+          client: actor.client,
+        },
+        {
+          dispatchId: (await tx.execute<{ id: string }>(sql`select id from workflow_dispatches`))
+            .rows[0]?.id as string,
+          operation: 'call',
+          runId: r.id,
+        },
+      );
+      for (const attention of ['input', 'workflow'] as const)
+        expect(
+          (
+            await listOutbox(
+              tx,
+              { attention },
+              { workspace: ws, agents: [{ tenant, destination: sub }], names: false },
+            )
+          ).deliveries,
+        ).toMatchObject([
+          {
+            status: 'received',
+            issueKind: 'issue',
+            result: 'check_outcome',
+            attention_reasons: ['workflow', 'input'],
+          },
+        ]);
+      const again = await startRun(tx, actor, {
+        ...start,
+        execution_key: 'retry',
+        previous_run: r.id,
+      });
+      expect(again.executions).toHaveLength(2);
+      expect(again.executions?.find((e) => e.latest)?.id).toBe(again.id);
+      await tx.execute(sql`update api_keys set revoked_at=now() where id=${id}`);
+      expect((await summariseAttention(tx, actor)).issues).toBe(0);
+      expect((await summariseAttention(tx, actor)).requests).toBe(0);
+    });
+    await expect(
+      t.db.tenant(ws, (tx) => reportProgress(tx, actor, { ...report, state: 'completed' })),
+    ).rejects.toThrow();
+  });
+  it('removes a hand send and linked run together under the redactor role', async () => {
+    const ws = await seedWorkspace(t.system),
+      id = randomUUID(),
+      run = randomUUID(),
+      dispatch = randomUUID(),
+      member = randomUUID();
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into agent_member_sends(id,subscription_id,principal,member_id) values(${id},'sub_test','user:test',${member})`,
+      );
+      await tx.execute(
+        sql`insert into workflow_dispatches(id,definition_id,tenant,destination_id,event_key,transport_id) values(${dispatch},gen_random_uuid(),'a','b',${id},'c')`,
+      );
+      await tx.execute(
+        sql`insert into workflow_runs(id,dispatch_id,execution_key,principal) values(${run},${dispatch},'first','user:test')`,
+      );
+      await openAttention(
+        tx,
+        {
+          source: 'workflow',
+          key: 'welcome',
+          reason: 'failed',
+          principal: 'user:test',
+          client: '',
+          service: 'Welcome',
+        },
+        { operation: 'check', runId: run, dispatchId: dispatch },
+      );
+    });
+    await t.db.redactor(ws, (tx) => tx.execute(sql`delete from agent_member_sends where id=${id}`));
+    await t.db.tenant(ws, async (tx) => {
+      expect((await tx.execute(sql`select 1 from workflow_runs`)).rows).toHaveLength(0);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+    });
+  });
+  it.skipIf(process.env.DATABASE_PERFORMANCE_BENCHMARK !== '1')(
+    'coalesces 10k observations across 1k sources without creating repeated incidents',
+    async () => {
+      const ws = await seedWorkspace(t.system);
+      await t.db.tenant(ws, async (tx) => {
+        await tx.execute(
+          sql`insert into connections(kind,name,status) select 'generic','source-'||n,'needs_reauth' from generate_series(1,1000)n`,
+        );
+        for (let i = 0; i < 10; i++)
+          await tx.execute(sql`update connections set status='needs_reauth'`);
+        expect(
+          (await tx.execute(sql`select 1 from attention_signals where pending`)).rows,
+        ).toHaveLength(1000);
+      });
+      const started = performance.now();
+      for (let i = 0; i < 11; i++) {
+        const batch = await t.db.tenant(ws, claimSources);
+        await t.db.tenant(ws, (tx) => projectSources(tx, {}, batch));
+      }
+      expect(performance.now() - started).toBeLessThan(30000);
+      await t.db.tenant(ws, async (tx) => {
+        expect((await summariseAttention(tx, owner)).issues).toBe(1000);
+        expect((await tx.execute(sql`select 1 from issue_occurrences`)).rows).toHaveLength(1000);
+        expect(
+          (await tx.execute(sql`select 1 from attention_signals where pending`)).rows,
+        ).toHaveLength(0);
+      });
+    },
+    60000,
+  );
+  it.skipIf(process.env.DATABASE_PERFORMANCE_BENCHMARK !== '1')(
+    'pages through tied times in 100k runs without counting completed dispatches twice',
+    async () => {
+      const ws = await seedWorkspace(t.system);
+      await t.superuser.query(
+        `with plan as (insert into workflow_definitions(workspace_id,principal,subscription_id,revision,enabled,plan) values($1,'workspace','welcome',1,true,'{"name":"Welcome","agent":"OpenClaw","steps":[]}') returning id),
+ d as(insert into workflow_dispatches(workspace_id,definition_id,tenant,destination_id,event_key,transport_id,state) select $1,id,'workspace','welcome',n::text,n::text,'completed' from plan cross join generate_series(1,100000)n returning id)
+ insert into workflow_runs(workspace_id,dispatch_id,principal,execution_key,state,created_at) select $1,id,'workspace','initial','completed',now() from d`,
+        [ws],
+      );
+      await t.superuser.query('analyze workflow_runs; analyze workflow_dispatches');
+      const durations: number[] = [];
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      for (let i = 0; i < 11; i++) {
+        const start = performance.now();
+        const page = await t.db.tenant(ws, (tx) =>
+          listAutomations(tx, owner, { limit: 40, cursor, executor: 'OpenClaw' }),
+        );
+        expect(page.runs).toHaveLength(40);
+        for (const run of page.runs) seen.add(run.id);
+        cursor = page.nextCursor ?? undefined;
+        if (i) durations.push(performance.now() - start);
+      }
+      expect(seen.size).toBe(440);
+      expect(Math.max(...durations)).toBeLessThan(300);
+    },
+    90000,
+  );
+  it.skipIf(process.env.DATABASE_PERFORMANCE_BENCHMARK !== '1')(
+    'reads 1k active cases independently of 100k closed rows and 10k occurrences',
+    async () => {
+      const ws = await seedWorkspace(t.system);
+      await t.superuser.query(
+        "insert into attention_items(workspace_id,principal,kind,source,source_key,service,reason,closed_at) select $1,'workspace','issue','sink',i::text,'CRM','failed',case when i>1000 then now() end from generate_series(1,101000)i",
+        [ws],
+      );
+      await t.superuser.query(
+        "insert into issue_occurrences(workspace_id,item_id,episode,operation) select $1,id,1,i::text from attention_items cross join generate_series(1,10000)i where source_key='1' and workspace_id=$1",
+        [ws],
+      );
+      await t.superuser.query('analyze attention_items');
+      const timings: number[] = [];
+      for (let i = 0; i < 21; i++) {
+        const start = performance.now();
+        expect((await t.db.tenant(ws, (tx) => summariseAttention(tx, owner))).issues).toBe(1000);
+        if (i) timings.push(performance.now() - start);
+      }
+      expect(timings.sort((a, b) => a - b)[18]).toBeLessThan(100);
+    },
+    60000,
+  );
+});

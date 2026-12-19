@@ -6,13 +6,14 @@ import { TOOLS } from '../src/tools/index.js';
 
 const gateway = TOOLS.filter((t) => t.cli.startsWith('ocmgr gateway '));
 describe('gateway tool authorization', () => {
-  it('registers all nine parity entries and classifies every output and read', () => {
-    expect(gateway).toHaveLength(9);
+  it('registers all thirteen parity entries and classifies every output and read', () => {
+    expect(gateway).toHaveLength(13);
     for (const tool of gateway) {
       expect(tool.privacy).toBeDefined();
       expect(tool.route).toMatch(/^(GET|POST|PATCH|DELETE|PUT) \/v1\//);
       if (tool.name === 'list_resolutions') expect(EXPLORE_ALLOWLIST).toContain(tool.name);
-      else expect(EXPLORE_EXCLUSIONS[tool.name]).toBeTruthy();
+      else if (!tool.write || (tool.adminOnly && tool.name !== 'decide_gateway_request'))
+        expect(EXPLORE_EXCLUSIONS[tool.name]).toBeTruthy();
     }
   });
   it.each(['create_gateway_server', 'update_gateway_server', 'set_gateway_policy'])(
@@ -37,7 +38,7 @@ describe('gateway tool authorization', () => {
       });
     expect(parsed?.success).toBe(false);
     if (!parsed || parsed.success) throw new Error('Expected unknown-key refusal');
-    expect(classifyError(parsed.error).message).toContain('Valid keys: fields');
+    expect(classifyError(parsed.error).message).toMatch(/Valid keys: .*fields/);
   });
   it('refuses every admin handler before touching the database, including reads and preview', async () => {
     const run = vi.fn();
@@ -48,7 +49,15 @@ describe('gateway tool authorization', () => {
       adminEnabled: false,
       run,
     } as ToolContext;
-    for (const tool of gateway.filter((t) => t.name !== 'list_resolutions')) {
+    for (const tool of gateway.filter(
+      (t) =>
+        ![
+          'list_resolutions',
+          'list_gateway_actions',
+          'propose_gateway_policy',
+          'get_gateway_request',
+        ].includes(t.name),
+    )) {
       expect(tool.adminOnly).toBe(true);
       await expect(async () => tool.handler(ctx, {})).rejects.toMatchObject({ code: 'FORBIDDEN' });
     }

@@ -39,6 +39,7 @@ import {
   routineVolume,
   setDestinationHeld,
   testRoutine,
+  triggerCounts,
   updateRoutine,
 } from '@ocmgr/events';
 import { inArray, sql } from 'drizzle-orm';
@@ -138,9 +139,15 @@ export const list_events = // --------------------------------------------------
     write: false,
     cli: 'ocmgr events list',
     route: 'GET /v1/events',
-    handler: (ctx, input) =>
-      ctx.run(async (tx) => ({
-        ...(await listEvents(tx, {
+    handler: async (ctx, input) => {
+      const agents = input.deliveries
+        ? (await visibleMcpSubscriptions(ctx)).map((s) => ({
+            tenant: mcpTenantId(ctx.workspaceId, s.principal),
+            destination: s.id,
+          }))
+        : [];
+      return ctx.run(async (tx) => {
+        const page = await listEvents(tx, {
           ...(input.topic !== undefined ? { topic: input.topic } : {}),
           ...(input.topic_prefix !== undefined ? { topic_prefix: input.topic_prefix } : {}),
           ...(input.status !== undefined ? { status: input.status } : {}),
@@ -148,16 +155,35 @@ export const list_events = // --------------------------------------------------
           ...(input.limit !== undefined ? { limit: input.limit } : {}),
           ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
           ...(input.after !== undefined ? { after: input.after } : {}),
-        })),
-        ...(input.summary
-          ? {
-              summary: {
-                ...(await eventBacklog(tx)),
-                configured: (ctx.eventsClient?.() ?? null) !== null,
-              },
-            }
-          : {}),
-      })),
+        });
+        const counts = input.deliveries
+          ? await triggerCounts(
+              tx,
+              page.events.map((e) => e.id),
+              agents,
+            )
+          : null;
+        return {
+          ...page,
+          ...(counts
+            ? {
+                events: page.events.map((e) => ({
+                  ...e,
+                  deliverySummary: { count: counts.get(e.id) ?? null, complete: false },
+                })),
+              }
+            : {}),
+          ...(input.summary
+            ? {
+                summary: {
+                  ...(await eventBacklog(tx)),
+                  configured: (ctx.eventsClient?.() ?? null) !== null,
+                },
+              }
+            : {}),
+        };
+      });
+    },
   });
 
 export const list_event_topics = defineTool({
@@ -517,12 +543,22 @@ async function withAttemptTopics(
       'organisation.created': 'commonroom.organization',
       'activity.created': 'commonroom.activity',
     };
+    // Expanding a receipt or reading its attempt directly must enforce
+    // the same access to the Claude session as the receipt itself.
+    const { sessionUrl, ...metadata } = a;
     return {
-      ...a,
+      ...metadata,
+      ...(ctx.adminEnabled && sessionUrl ? { sessionUrl } : {}),
       ...(originalEventId === undefined ? {} : { originalEventId }),
       topic: a.eventId.endsWith('.commonroom') ? (compat[topic ?? ''] ?? null) : topic,
     };
   });
+}
+
+async function withAttemptTopic(ctx: ToolContext, attempt: AttemptView): Promise<AttemptView> {
+  const [visible] = await withAttemptTopics(ctx, [attempt]);
+  if (!visible) throw new ToolAccessError('NOT_FOUND', 'Delivery attempt not found.');
+  return visible;
 }
 
 async function withAttemptPageTopics(ctx: ToolContext, page: z.infer<typeof AttemptPage>) {
@@ -563,7 +599,12 @@ export const list_outbox_deliveries = defineTool({
       destination: row.id,
     }));
     return ctx.run((tx) =>
-      listOutbox(tx, input, { workspace: ctx.workspaceId, agents, names: ctx.surface === 'web' }),
+      listOutbox(tx, input, {
+        workspace: ctx.workspaceId,
+        agents,
+        names: ctx.surface === 'web',
+        webhookReports: ctx.adminEnabled,
+      }),
     );
   },
 });
@@ -658,7 +699,7 @@ export const get_delivery_attempt = defineTool({
       return ctx.run((tx) => heldAttempt(tx, input.id, input.destinationId));
     if (isRoutineAttempt(input.id)) {
       const attempt = await ctx.run((tx) => routineAttempt(tx, input.id, input.destinationId));
-      return (await withAttemptTopics(ctx, [attempt]))[0] ?? { ...attempt, topic: null };
+      return withAttemptTopic(ctx, attempt);
     }
     const client = ctx.eventsClient?.() ?? null;
     if (!client)
@@ -675,7 +716,7 @@ export const get_delivery_attempt = defineTool({
       );
       if (attempt.destinationId !== subscription.id)
         throw new ToolAccessError('NOT_FOUND', 'Delivery attempt not found.');
-      return (await withAttemptTopics(ctx, [attempt]))[0] ?? { ...attempt, topic: null };
+      return withAttemptTopic(ctx, attempt);
     }
     const attempt = await client
       .attempt(mcpTenantId(ctx.workspaceId, `${ctx.actor.type}:${ctx.actor.id}`), input.id, {
@@ -689,7 +730,7 @@ export const get_delivery_attempt = defineTool({
       if (!own.some((s) => s.id === attempt.destinationId))
         throw new ToolAccessError('NOT_FOUND', 'Delivery attempt not found.');
     }
-    return (await withAttemptTopics(ctx, [attempt]))[0] ?? { ...attempt, topic: null };
+    return withAttemptTopic(ctx, attempt);
   },
 });
 

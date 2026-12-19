@@ -160,13 +160,24 @@ export function gatewayRouter(deps: McpRouterOptions): Hono<ApiEnv> {
       );
       server.setRequestHandler(ListToolsRequestSchema, async (req) => {
         try {
-          return await gatewayListTools(deps.db, workspace, row, req.params?.cursor);
+          const page = await gatewayListTools(deps.db, workspace, row, req.params?.cursor);
+          const allowed = row.policy.tools;
+          return Array.isArray(allowed)
+            ? { ...page, tools: page.tools.filter((t) => allowed.includes(t.name)) }
+            : page;
         } catch (error) {
           throw new McpError(-32603, gatewayErrorText(error));
         }
       });
       server.setRequestHandler(CallToolRequestSchema, async (req) => {
         try {
+          const runId = req.params._meta?.['datum.work/run_id'];
+          if (
+            runId !== undefined &&
+            (typeof runId !== 'string' ||
+              !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(runId))
+          )
+            throw new McpError(-32602, 'Invalid run reference.');
           return await gatewayCallTool(
             deps.db,
             workspace,
@@ -174,6 +185,8 @@ export function gatewayRouter(deps: McpRouterOptions): Hono<ApiEnv> {
             req.params.name,
             req.params.arguments ?? {},
             actorFor(principal),
+            undefined,
+            runId,
           );
         } catch (error) {
           return { isError: true, content: [{ type: 'text', text: gatewayErrorText(error) }] };

@@ -95,12 +95,17 @@ describe('connector catalogue tools', () => {
     expect(lookupConnector('constructor')).toBeUndefined();
   });
 
-  it('lists six categories and all 39 installable kinds including ten write-only sinks', async () => {
+  it('lists six categories and all 41 installable kinds including ten write-only sinks', async () => {
     const tool = TOOLS.find((tool) => tool.name === 'list_connectors');
     const result = (await tool?.handler(context, {})) as {
       connectors: ReturnType<typeof connectorDescriptor>[];
     };
-    expect(result.connectors).toHaveLength(39);
+    expect(result.connectors).toHaveLength(41);
+    for (const kind of ['tightknit', 'slack-workflows'])
+      expect(result.connectors.find((c) => c.kind === kind)).toMatchObject({
+        category: 'community',
+        direction: 'source',
+      });
     expect(result.connectors.find((c) => c.kind === 'teams')).toMatchObject({
       category: 'community',
       webhook: false,
@@ -113,7 +118,7 @@ describe('connector catalogue tools', () => {
         ),
       ),
     ).toEqual({
-      community: 19,
+      community: 21,
       developer: 3,
       data: 5,
       enrichment: 1,

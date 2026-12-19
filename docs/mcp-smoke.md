@@ -94,6 +94,25 @@ $INSPECT --method tools/call --tool-name create_gateway_server --tool-arg slug=v
 $INSPECT --method tools/call --tool-name update_gateway_server --tool-arg id=<serverId> --tool-arg display_name=Vendor
 $INSPECT --method tools/call --tool-name delete_gateway_server --tool-arg id=<serverId>
 $INSPECT --method tools/call --tool-name connect_gateway_server --tool-arg id=<serverId>
+$INSPECT --method tools/call --tool-name list_gateway_actions --tool-arg id=<serverId>
+$INSPECT --method tools/call --tool-name propose_gateway_policy --tool-arg id=<serverId> --tool-arg revision=1 --tool-arg rules=<reviewedRulesJSON> --tool-arg reason=setup
+$INSPECT --method tools/call --tool-name get_gateway_request --tool-arg id=<requestId>
+$INSPECT --method tools/call --tool-name decide_gateway_request --tool-arg id=<requestId> --tool-arg decision=declined --tool-arg digest=<requestDigest>
+$INSPECT --method tools/call --tool-name configure_workflow_reporting --tool-arg id=<subscriptionId> --tool-arg enabled=true --tool-arg plan=<workflowPlanJSON>
+$INSPECT --method tools/call --tool-name start_workflow_run --tool-arg delivery=<deliveryRef> --tool-arg subscription=<subscriptionId>
+$INSPECT --method tools/call --tool-name report_workflow_progress --tool-arg run_id=<runId> --tool-arg update_id=progress_1 --tool-arg sequence=1 --tool-arg state=running --tool-arg steps=<stepsJSON>
+$INSPECT --method tools/call --tool-name get_workflow_run --tool-arg id=<runId>
+$INSPECT --method tools/call --tool-name list_member_timeline --tool-arg id=<memberId>
+$INSPECT --method tools/call --tool-name list_automations --tool-arg origin=datum
+$INSPECT --method tools/call --tool-name list_community_actions --tool-arg kind=team_card --tool-arg evidence=confirmed
+$INSPECT --method tools/call --tool-name get_community_action --tool-arg id=<actionId>
+$INSPECT --method tools/call --tool-name report_community_action --tool-arg member_id=<memberId> --tool-arg kind=team_card --tool-arg state=attempted --tool-arg operation_key=card_1 --tool-arg update_id=start --tool-arg run_id=<runId>
+$INSPECT --method tools/call --tool-name list_attention_items --tool-arg kind=issue
+$INSPECT --method tools/call --tool-name get_attention_summary
+$INSPECT --method tools/call --tool-name get_attention_item --tool-arg id=<issueId>
+$INSPECT --method tools/call --tool-name triage_issue --tool-arg id=<issueId> --tool-arg version=1 --tool-arg key=claim_1 --tool-arg action=claim
+$INSPECT --method tools/call --tool-name get_attention_preferences --tool-arg target=personal
+$INSPECT --method tools/call --tool-name set_attention_preferences --tool-arg target=personal --tool-arg enabled=false --tool-arg connection=<connectionId> --tool-arg destination=<teammateId> --tool-arg events=[]
 $INSPECT --method tools/call --tool-name list_gateway_servers
 $INSPECT --method tools/call --tool-name get_gateway_server --tool-arg id=<serverId>
 $INSPECT --method tools/call --tool-name set_gateway_policy --tool-arg id=<serverId> --tool-arg policy='{"fields":["email"]}'
@@ -446,7 +465,7 @@ $WRITE --method tools/call --tool-name create_destinations_portal
 
 What to look at, not just that it exits 0:
 
-- [ ] The full catalogue contains **253** tools. Set `OCMGR_MCP_TOOLS=full`
+- [ ] The full catalogue contains **272** tools. Set `OCMGR_MCP_TOOLS=full`
       and verify `tools/list`, including the analytics, saved-report
       and native-destination tools below. Each has a description, an input
       **and** an output schema. `redact_member` and `resolve_hubspot_conflict`
@@ -581,16 +600,16 @@ What to look at, not just that it exits 0:
 
 ## Hosted transport: the same tools over HTTP
 
-Hosted compact discovery checks: read lists 13 tools, read+write lists 65, and
-read+write+admin lists 167. Check `explore`, `submit_feedback` and the eleven essential reads named
+Hosted compact discovery checks: read lists 13 tools, read+write lists 72, and
+read+write+admin lists 175. Check `explore`, `submit_feedback` and the eleven essential reads named
 in [API discovery](api.md#discovery-over-mcp). Other reads are named in instructions
 without schemas; direct `list_activity` still succeeds. Scope-withheld admin
 calls retain FORBIDDEN, and writes without write scope retain the HTTP 403
 challenge. Demote the person or reduce consent and list again.
 
-Repeat with `?tools=full`: the scope-allowed lists have 92/144/248 tools. Empty,
+Repeat with `?tools=full`: the scope-allowed lists have 103/162/267 tools. Empty,
 misspelled and repeated `tools` parameters fail with a clear connection error.
-For stdio the default has 172 tools; `OCMGR_MCP_TOOLS=full` lists the full 253.
+For stdio the default has 180 tools; `OCMGR_MCP_TOOLS=full` lists the full 272.
 Use `?tools=act` or `OCMGR_MCP_TOOLS=act` for the lean profile: 13 tools for read,
 14 with write access. Verify that only explore, `submit_feedback`, the eleven essential reads and
 (write-enabled) act are listed. Compact and act listings omit output schemas;
@@ -726,7 +745,7 @@ claude   # then /mcp
    ```
 
 2. Restart Claude Desktop. Check:
-   - [ ] The server defaults to compact discovery; full mode lists 253 tools
+   - [ ] The server defaults to compact discovery; full mode lists 272 tools
          with `OCMGR_MCP_TOOLS=full`. Neither list is truncated or
          marked in error.
    - [ ] "Who from Acme is in the community?" calls `search_members` with a
@@ -896,7 +915,7 @@ pass exactly one `segment` or `organisation`, and optionally `days` (default 30)
 `evaluate_tone` mirrors `ocmgr tone eval` and admin `GET /v1/activity/tone-eval`:
 pass `connection`, `labels: [{event_id,label}]` and `dryRun: true` first. Confirm
 zero calls, then omit dryRun only for an authorised provider-spending run.
-Both tools are in the 253-tool count. See [tone.md](tone.md).
+Both tools are in the 272-tool count. See [tone.md](tone.md).
 
 ```sh
 $INSPECT --method tools/call --tool-name list_event_triggers
@@ -1196,7 +1215,7 @@ next call and reconnects after an SSO sign-in,
 an owner can still receive an email link, and an affected member receives an SSO
 invitation. Public lookup returns `required: true`. Set `--no-require-sso` and
 confirm `requireSso: false`; disabling the provider also clears it. The MCP tool
-count remains 253 and `set_sso_provider` still refuses agent-channel calls.
+count remains 272 and `set_sso_provider` still refuses agent-channel calls.
 
 ### SCIM owner administration
 

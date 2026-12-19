@@ -95,7 +95,7 @@ it.each(['s3', 's3-organisations', 's3-activities'])(
       const headers = new Headers(init?.headers);
       expect(headers.has('x-amz-acl')).toBe(false);
       expect(headers.get('content-type')).toBe('application/gzip');
-      return new Response(null, { status: 200 });
+      return new Response(null, { status: 200, headers: { ETag: 'private-tag' } });
     };
     const fields = { [sink.sink.key_property]: 'key', name: 'synthetic' };
     for (const [operation, row] of [
@@ -115,6 +115,10 @@ it.each(['s3', 's3-organisations', 's3-activities'])(
         },
       );
       expect(result.status).toBe('ok');
+      if (id === 's3' && operation === sink.sink.actions.upsert)
+        expect(result).toHaveProperty('providerReceipt', 's3');
+      else expect(result).not.toHaveProperty('providerReceipt');
+      expect(JSON.stringify(result)).not.toContain('private-tag');
     }
     expect(sent).toHaveLength(3);
     expect(sent[0]).toEqual(sent[1]);

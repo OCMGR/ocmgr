@@ -2,6 +2,7 @@
 import { lazy } from './lazy.js';
 
 export const registrations = {
+  registerOperations: lazy(() => import('./commands/operations.js'), 'registerOperations'),
   registerDb: lazy(() => import('./commands/db.js'), 'registerDb'),
   registerIdp: lazy(() => import('./commands/idp.js'), 'registerIdp'),
   registerAgents: lazy(() => import('./commands/idp.js'), 'registerAgents'),

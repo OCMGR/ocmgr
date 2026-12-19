@@ -33,6 +33,8 @@ const identifying = new Set([
  */
 const NONE_SUSPECT = ['name', 'email', 'content', 'path', 'csv'] as const;
 const NONE_SUSPECT_REVIEWED: Record<string, string> = {
+  list_gateway_actions:
+    'Schema paths are JSON pointers into tool inputs. No argument values or member records are included.',
   create_workspace: 'Workspace name is configuration, not a community member name.',
   get_usage: 'Billing workspace names and family aggregate counts, not community member names.',
   get_workspace_settings: 'Billing parent workspace name, not a community member name.',
