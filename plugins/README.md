@@ -40,7 +40,9 @@ Choose one reporter per subscription. Turn off any explicit reporting instructio
 Use a dedicated profile with [in-process plugins](https://github.com/NousResearch/hermes-agent/blob/6030806d3896835294d4af8f54e28b274cc29bf6/hermes_cli/plugin_isolation.py).
 Keep isolated installations isolated. The plugin needs the gateway's task-local session context.
 Use an ordinary unbatched MCP webhook route that starts an agent turn.
-Find its `mcp-…` route name in the webhook routes. A delivery-only route starts no turn.
+Find its `mcp-…` route name with `hermes webhook list`. A delivery-only route starts no turn.
+Check that the gateway startup log lists the Datum MCP tools. A verified webhook can still work without them.
+For a managed Hermes installation with its prerequisites, install missing MCP support with `hermes pm install --extra mcp`.
 
 From a reviewed checkout of this repository, install the plugin at the exact revision you reviewed.
 
@@ -71,7 +73,7 @@ A turn that ends without completing, for example at its iteration limit, is repo
 ## OpenClaw
 
 Use [MCP Events](https://docs.openclaw.ai/automation/mcp-events) with a local SQLite gateway.
-Copy the automation's job ID and the server name from its event schedule.
+Run `openclaw automations list --json`. Copy the job’s `id` and `schedule.options.server`.
 Use an API-key-backed subscription. The gateway process needs two settings from its secret manager.
 
 | Setting | Value |
@@ -84,6 +86,9 @@ A separate **Workflow reports only** key cannot report on an MCP subscription.
 Use explicit reporting for OAuth-only subscriptions.
 
 From the repository root, run `openclaw plugins install ./plugins/openclaw`.
+OpenClaw may ask for local source and capability consent. For a non-interactive install, only after reviewing both, run
+`openclaw plugins install ./plugins/openclaw --force --accept-capabilities`.
+The plugin can remain disabled until configured.
 Merge this into the existing OpenClaw configuration. Keep the original MCP Events plugin enabled.
 If you use a plugin allowlist, include `datum-reporting`.
 
@@ -121,6 +126,9 @@ PostgreSQL, other schemas, manual runs and missing or ambiguous receipts cannot 
 
 If OpenClaw finishes without a definite announcement result, **Announcement** stays **Waiting**.
 Check the target channel. This state creates no approval request. Only a later receipt can settle it automatically.
+
+A failed run can show **Check outcome** in Outbox even if the gateway received the trigger.
+Open the linked issue in **Needs attention** before repeating any action.
 
 If the receipt has no report, verify the active subscription, case-sensitive step keys and host identifiers.
 Check the gateway log for a reporting warning. Never replay a real member action just to repair a missing report.
