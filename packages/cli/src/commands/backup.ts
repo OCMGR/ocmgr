@@ -702,6 +702,7 @@ export const DECISION_TABLES = [
   'notes',
   'note_revisions',
   'reports',
+  'report_stars',
   'routing_rules',
   'sinks',
   'connections',

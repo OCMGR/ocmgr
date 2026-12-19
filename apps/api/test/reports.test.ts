@@ -43,6 +43,22 @@ describe.skipIf(databaseUrl() === null)('report REST exports', () => {
       kept: expect.any(Array),
     });
   });
+  it('saves and filters shared report tags and scopes stars by credential', async () => {
+    const report = await h.json<{ id: string }>('/v1/reports', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Tagged', sql: 'select 1', tags: ['Weekly'] }),
+    });
+    await h.json(`/v1/reports/${report.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ starred: true, add_tags: ['Review'] }),
+    });
+    const path = '/v1/reports?starred=true&tag=review';
+    expect(await h.json(path)).toMatchObject({
+      reports: [{ id: report.id, starred: true, tags: ['Weekly', 'Review'] }],
+    });
+    expect(await (await h.request(path, { token: h.readToken })).json()).toEqual({ reports: [] });
+    expect(await h.json('/v1/reports?untagged=true&query=Tagged')).toEqual({ reports: [] });
+  });
   it('normalizes blank date overrides and returns ISO timestamp columns', async () => {
     const report = await h.json<{ id: string }>('/v1/reports', {
       method: 'POST',

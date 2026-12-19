@@ -21853,7 +21853,7 @@
       "get": {
         "operationId": "list_reports",
         "summary": "List saved reports",
-        "description": "List saved SQL reports, optionally filtering by name or Home pins.\n\nNeeds the `read` scope. The same capability is `list_reports` over MCP and `ocmgr reports list` at a terminal.",
+        "description": "List saved SQL reports, optionally filtering by name, shared tag, untagged status, personal stars or Home pins.\n\nNeeds the `read` scope. The same capability is `list_reports` over MCP and `ocmgr reports list` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -21882,6 +21882,39 @@
             "required": false,
             "description": "true selects pinned reports; false selects unpinned reports; omit for both.",
             "name": "pinned",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60,
+              "pattern": "^[^\\p{Cc}]+$/u",
+              "description": "Shared tag, exact match ignoring case."
+            },
+            "required": false,
+            "description": "Shared tag, exact match ignoring case.",
+            "name": "tag",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "Set true to find reports without tags."
+            },
+            "required": false,
+            "description": "Set true to find reports without tags.",
+            "name": "untagged",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
+              "description": "Filter on the calling user, API key or operator’s own stars."
+            },
+            "required": false,
+            "description": "Filter on the calling user, API key or operator’s own stars.",
+            "name": "starred",
             "in": "query"
           },
           {
@@ -21966,6 +21999,22 @@
                             ],
                             "additionalProperties": {}
                           },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 60,
+                              "pattern": "^[^\\p{Cc}]+$/u"
+                            },
+                            "maxItems": 20
+                          },
+                          "starred": {
+                            "type": "boolean"
+                          },
+                          "via_agent": {
+                            "type": "boolean"
+                          },
                           "pinned": {
                             "type": "boolean"
                           },
@@ -21994,6 +22043,9 @@
                           "description",
                           "sql",
                           "chart",
+                          "tags",
+                          "starred",
+                          "via_agent",
                           "pinned",
                           "default_key",
                           "created_by",
@@ -22049,7 +22101,7 @@
       "post": {
         "operationId": "create_report",
         "summary": "Create a report",
-        "description": "Save a validated SELECT and optional Vega-Lite chart over the report rows. At most six reports can be pinned to Home.\n\nNeeds the `write` scope. The same capability is `create_report` over MCP and `ocmgr reports create` at a terminal.",
+        "description": "Save a validated SELECT and optional Vega-Lite chart over the report rows. Include shared tags when saving, reusing names from list_reports. At most six reports can be pinned to Home.\n\nNeeds the `write` scope. The same capability is `create_report` over MCP and `ocmgr reports create` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -22113,6 +22165,18 @@
                     ],
                     "additionalProperties": {},
                     "default": null
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "^[^\\p{Cc}]+$/u"
+                    },
+                    "maxItems": 20,
+                    "default": [],
+                    "description": "Shared report tags, e.g. [\"Engagement\", \"Weekly review\"]. Reuse existing names from list_reports where possible."
                   },
                   "pinned": {
                     "type": "boolean",
@@ -22194,6 +22258,22 @@
                       ],
                       "additionalProperties": {}
                     },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60,
+                        "pattern": "^[^\\p{Cc}]+$/u"
+                      },
+                      "maxItems": 20
+                    },
+                    "starred": {
+                      "type": "boolean"
+                    },
+                    "via_agent": {
+                      "type": "boolean"
+                    },
                     "pinned": {
                       "type": "boolean"
                     },
@@ -22222,6 +22302,9 @@
                     "description",
                     "sql",
                     "chart",
+                    "tags",
+                    "starred",
+                    "via_agent",
                     "pinned",
                     "default_key",
                     "created_by",
@@ -23605,6 +23688,22 @@
                       ],
                       "additionalProperties": {}
                     },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60,
+                        "pattern": "^[^\\p{Cc}]+$/u"
+                      },
+                      "maxItems": 20
+                    },
+                    "starred": {
+                      "type": "boolean"
+                    },
+                    "via_agent": {
+                      "type": "boolean"
+                    },
                     "pinned": {
                       "type": "boolean"
                     },
@@ -23633,6 +23732,9 @@
                     "description",
                     "sql",
                     "chart",
+                    "tags",
+                    "starred",
+                    "via_agent",
                     "pinned",
                     "default_key",
                     "created_by",
@@ -23682,7 +23784,7 @@
       "patch": {
         "operationId": "update_report",
         "summary": "Update a report",
-        "description": "Edit a saved report or pin it to Home. SQL and chart validation is the same as creation.\n\nNeeds the `write` scope. The same capability is `update_report` over MCP and `ocmgr reports update` at a terminal.",
+        "description": "Edit a saved report, replace tags with tags, edit with add_tags and remove_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.\n\nNeeds the `write` scope. The same capability is `update_report` over MCP and `ocmgr reports update` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -23753,6 +23855,45 @@
                       "null"
                     ],
                     "additionalProperties": {}
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "^[^\\p{Cc}]+$/u"
+                    },
+                    "maxItems": 20,
+                    "description": "Replace all shared tags. Send [] to clear them or omit to preserve."
+                  },
+                  "add_tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "^[^\\p{Cc}]+$/u"
+                    },
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "description": "Add shared tags without replacing existing tags. Cannot be combined with tags."
+                  },
+                  "remove_tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "^[^\\p{Cc}]+$/u"
+                    },
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "description": "Remove shared tags by name, ignoring case, before applying add_tags. Cannot be combined with tags."
+                  },
+                  "starred": {
+                    "type": "boolean",
+                    "description": "Set the caller’s personal star without changing Home pins."
                   },
                   "pinned": {
                     "type": "boolean"
@@ -23829,6 +23970,22 @@
                       ],
                       "additionalProperties": {}
                     },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60,
+                        "pattern": "^[^\\p{Cc}]+$/u"
+                      },
+                      "maxItems": 20
+                    },
+                    "starred": {
+                      "type": "boolean"
+                    },
+                    "via_agent": {
+                      "type": "boolean"
+                    },
                     "pinned": {
                       "type": "boolean"
                     },
@@ -23857,6 +24014,9 @@
                     "description",
                     "sql",
                     "chart",
+                    "tags",
+                    "starred",
+                    "via_agent",
                     "pinned",
                     "default_key",
                     "created_by",
@@ -24325,6 +24485,22 @@
                           ],
                           "additionalProperties": {}
                         },
+                        "tags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 60,
+                            "pattern": "^[^\\p{Cc}]+$/u"
+                          },
+                          "maxItems": 20
+                        },
+                        "starred": {
+                          "type": "boolean"
+                        },
+                        "via_agent": {
+                          "type": "boolean"
+                        },
                         "pinned": {
                           "type": "boolean"
                         },
@@ -24353,6 +24529,9 @@
                         "description",
                         "sql",
                         "chart",
+                        "tags",
+                        "starred",
+                        "via_agent",
                         "pinned",
                         "default_key",
                         "created_by",

@@ -628,7 +628,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       await tx.execute(
         sql`insert into inbound_events(connection_id,provider_event_id,status,verified) values(${id},'second','failed',true)`,
       );
-      // The first transaction is still open. Before 0369 its skipped upsert held
+      // The first transaction is still open. Before 0370 its skipped upsert held
       // the signal row's lock, so this insert waited for it.
       await t.db.tenant(ws, async (other) => {
         await other.execute(sql`set local lock_timeout = '1s'`);

@@ -1768,7 +1768,7 @@ export interface paths {
     };
     /**
      * List saved reports
-     * @description List saved SQL reports, optionally filtering by name or Home pins.
+     * @description List saved SQL reports, optionally filtering by name, shared tag, untagged status, personal stars or Home pins.
      *
      *     Needs the `read` scope. The same capability is `list_reports` over MCP and `ocmgr reports list` at a terminal.
      */
@@ -1776,7 +1776,7 @@ export interface paths {
     put?: never;
     /**
      * Create a report
-     * @description Save a validated SELECT and optional Vega-Lite chart over the report rows. At most six reports can be pinned to Home.
+     * @description Save a validated SELECT and optional Vega-Lite chart over the report rows. Include shared tags when saving, reusing names from list_reports. At most six reports can be pinned to Home.
      *
      *     Needs the `write` scope. The same capability is `create_report` over MCP and `ocmgr reports create` at a terminal.
      */
@@ -1953,7 +1953,7 @@ export interface paths {
     head?: never;
     /**
      * Update a report
-     * @description Edit a saved report or pin it to Home. SQL and chart validation is the same as creation.
+     * @description Edit a saved report, replace tags with tags, edit with add_tags and remove_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.
      *
      *     Needs the `write` scope. The same capability is `update_report` over MCP and `ocmgr reports update` at a terminal.
      */
@@ -13084,6 +13084,12 @@ export interface operations {
         segment?: string;
         /** @description true selects pinned reports; false selects unpinned reports; omit for both. */
         pinned?: boolean;
+        /** @description Shared tag, exact match ignoring case. */
+        tag?: string;
+        /** @description Set true to find reports without tags. */
+        untagged?: boolean;
+        /** @description Filter on the calling user, API key or operator’s own stars. */
+        starred?: boolean;
         query?: string;
       };
       header?: never;
@@ -13119,6 +13125,9 @@ export interface operations {
               chart: {
                 [key: string]: unknown;
               } | null;
+              tags: string[];
+              starred: boolean;
+              via_agent: boolean;
               pinned: boolean;
               default_key: string | null;
               created_by: string;
@@ -13168,6 +13177,11 @@ export interface operations {
           chart?: {
             [key: string]: unknown;
           } | null;
+          /**
+           * @description Shared report tags, e.g. ["Engagement", "Weekly review"]. Reuse existing names from list_reports where possible.
+           * @default []
+           */
+          tags?: string[];
           /** @default false */
           pinned?: boolean;
         };
@@ -13200,6 +13214,9 @@ export interface operations {
             chart: {
               [key: string]: unknown;
             } | null;
+            tags: string[];
+            starred: boolean;
+            via_agent: boolean;
             pinned: boolean;
             default_key: string | null;
             created_by: string;
@@ -13695,6 +13712,9 @@ export interface operations {
             chart: {
               [key: string]: unknown;
             } | null;
+            tags: string[];
+            starred: boolean;
+            via_agent: boolean;
             pinned: boolean;
             default_key: string | null;
             created_by: string;
@@ -13782,6 +13802,14 @@ export interface operations {
           chart?: {
             [key: string]: unknown;
           } | null;
+          /** @description Replace all shared tags. Send [] to clear them or omit to preserve. */
+          tags?: string[];
+          /** @description Add shared tags without replacing existing tags. Cannot be combined with tags. */
+          add_tags?: string[];
+          /** @description Remove shared tags by name, ignoring case, before applying add_tags. Cannot be combined with tags. */
+          remove_tags?: string[];
+          /** @description Set the caller’s personal star without changing Home pins. */
+          starred?: boolean;
           pinned?: boolean;
         };
       };
@@ -13813,6 +13841,9 @@ export interface operations {
             chart: {
               [key: string]: unknown;
             } | null;
+            tags: string[];
+            starred: boolean;
+            via_agent: boolean;
             pinned: boolean;
             default_key: string | null;
             created_by: string;
@@ -13963,6 +13994,9 @@ export interface operations {
               chart: {
                 [key: string]: unknown;
               } | null;
+              tags: string[];
+              starred: boolean;
+              via_agent: boolean;
               pinned: boolean;
               default_key: string | null;
               created_by: string;
