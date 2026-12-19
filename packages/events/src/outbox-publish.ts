@@ -41,15 +41,31 @@ function receiptsFor(
  */
 export async function recordOutboxReceipts(run: TenantRunner, receipts: OutboxReceipt[]) {
   if (!receipts.length) return;
-  await run(async (tx) => {
-    await tx.execute(sql`insert into outbox_deliveries
- (tenant,destination_id,event_key,original_id,transport_id,topic,first_at,last_at,state,attempts)
- select r.tenant,r.dest,r.key,r.original,r.transport,r.topic,now(),now(),'waiting',0
- from jsonb_to_recordset(${JSON.stringify(receipts)}::jsonb)
+  // Check the whole batch for paired webhooks in the receipt statement. Avoid a
+  // second transaction on the ordinary path, including disabled and MCP-only plans.
+  const check =
+    process.env.OCMGR_WORKFLOWS !== 'off' && receipts.some((r) => !r.dest.startsWith('sub_'));
+  const paired = await run(async (tx) => {
+    const result = await tx.execute<{ paired: boolean }>(sql`
+ with batch as materialized (
+ select * from jsonb_to_recordset(${JSON.stringify(receipts)}::jsonb)
  as r(tenant text,dest text,key text,original uuid,transport text,topic text)
- on conflict(workspace_id,tenant,destination_id,event_key) do nothing`);
-  }).catch(() => undefined);
-  await reserveWebhooks(run, receipts);
+ ), written as (
+ insert into outbox_deliveries
+ (tenant,destination_id,event_key,original_id,transport_id,topic,first_at,last_at,state,attempts)
+ select tenant,dest,key,original,transport,topic,now(),now(),'waiting',0 from batch
+ on conflict(workspace_id,tenant,destination_id,event_key) do nothing
+ )
+ select ${
+   check
+     ? sql`exists(select 1 from (select distinct dest from batch) b
+ cross join lateral(select enabled,plan from workflow_definitions where subscription_id=b.dest order by revision desc limit 1) f
+ where f.enabled and f.plan ? 'webhook_key')`
+     : sql`false`
+} as paired`);
+    return result.rows[0]?.paired;
+  }).catch(() => false);
+  if (paired) await reserveWebhooks(run, receipts);
 }
 
 // Use an independent transaction so a reporting failure cannot discard the
