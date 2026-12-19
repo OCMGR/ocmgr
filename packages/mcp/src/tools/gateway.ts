@@ -45,7 +45,7 @@ export const create_gateway_server = defineTool({
   route: 'POST /v1/gateway-servers',
   handler: (ctx, input) => {
     if (
-      process.env.OCMGR_WORKFLOWS === 'on' &&
+      process.env.OCMGR_WORKFLOWS !== 'off' &&
       (ctx.agentChannel ||
         ctx.surface === 'mcp' ||
         (ctx.surface === 'rest' && ctx.actor.type === 'user'))
@@ -71,7 +71,7 @@ export const update_gateway_server = defineTool({
   route: 'PATCH /v1/gateway-servers/{id}',
   handler: (ctx, input) => {
     if (
-      process.env.OCMGR_WORKFLOWS === 'on' &&
+      process.env.OCMGR_WORKFLOWS !== 'off' &&
       (ctx.agentChannel ||
         ctx.surface === 'mcp' ||
         (ctx.surface === 'rest' && ctx.actor.type === 'user'))
@@ -173,7 +173,7 @@ export const set_gateway_policy = defineTool({
   route: 'PUT /v1/gateway-servers/{id}/policy',
   handler: (ctx, input) => {
     if (
-      process.env.OCMGR_WORKFLOWS === 'on' &&
+      process.env.OCMGR_WORKFLOWS !== 'off' &&
       (ctx.agentChannel ||
         ctx.surface === 'mcp' ||
         (ctx.surface === 'rest' && ctx.actor.type === 'user'))

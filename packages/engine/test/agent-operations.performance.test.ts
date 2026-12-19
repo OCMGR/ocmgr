@@ -55,7 +55,7 @@ it('binds every protected reference to a tool, exact pointer and live generation
 describe.skipIf(databaseUrl() === null)('agent operations', () => {
   let t: TestDatabase;
   beforeAll(async () => {
-    vi.stubEnv('OCMGR_WORKFLOWS', 'on');
+    vi.stubEnv('OCMGR_WORKFLOWS', undefined);
     t = await freshDatabase();
   });
   afterAll(async () => {
@@ -64,6 +64,54 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
   });
   const owner = operationsAccess({ type: 'user', id: 'gareth' }, true, true);
   const other = operationsAccess({ type: 'user', id: 'ana' }, false, true);
+  it('makes Outbox available by default but reserves only enabled workflows', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+      await reserveDispatch(tx, 'tenant', 'no-subscription', 'event', 'id');
+      expect((await tx.execute(sql`select 1 from workflow_dispatches`)).rows).toHaveLength(0);
+    });
+    vi.stubEnv('OCMGR_WORKFLOWS', 'off');
+    try {
+      await expect(t.db.tenant(ws, (tx) => summariseAttention(tx, owner))).rejects.toThrow(
+        'Enable OCMGR_WORKFLOWS',
+      );
+    } finally {
+      vi.stubEnv('OCMGR_WORKFLOWS', undefined);
+    }
+  });
+  it('keeps long-term action evidence after cleanup and hides erased subjects', async () => {
+    const ws = await seedWorkspace(t.system),
+      member = randomUUID();
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+    const action = await t.db.tenant(ws, (tx) =>
+      reportAction(tx, owner, {
+        member_id: member,
+        kind: 'welcome',
+        state: 'succeeded',
+        operation_key: 'history',
+        update_id: 'reported',
+      }),
+    );
+    for (const table of [
+      'community_actions',
+      'community_action_subjects',
+      'community_action_evidence',
+    ])
+      await t.superuser.query(
+        `update ${table} set created_at=now()-interval '4 years' where workspace_id=$1`,
+        [ws],
+      );
+    await pruneOperations(t.db);
+    expect((await t.db.tenant(ws, (tx) => getAction(tx, owner, action.id))).history).toHaveLength(
+      1,
+    );
+    await t.superuser.query(
+      'update community_action_subjects set member_id=null where workspace_id=$1',
+      [ws],
+    );
+    await expect(t.db.tenant(ws, (tx) => getAction(tx, owner, action.id))).rejects.toThrow();
+  });
   it('coalesces delivery signals, alerts once, recovers and prunes only expired items', async () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
@@ -217,6 +265,48 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect((await tx.execute(sql`select 1 from activity_events`)).rows).toHaveLength(0);
     });
   });
+  it.each(['google-sheets', 'bigquery', 's3', 'snowflake', 'postgres'])(
+    'requires an exact %s write receipt before confirming a profile sync',
+    async (mapping) => {
+      const ws = await seedWorkspace(t.system),
+        member = randomUUID(),
+        sink = randomUUID(),
+        id = randomUUID();
+      const connection = await t.db.tenant(ws, (tx) => seedConnection(tx));
+      await t.superuser.query(
+        "insert into sinks(id,workspace_id,name,kind,mapping,connection_id) values($1,$2,'Profiles','warehouse',$3,$4)",
+        [sink, ws, mapping, connection],
+      );
+      await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+      await t.superuser.query(
+        "insert into sink_deliveries(workspace_id,id,event_id,sink_id,member_id,status,attempts) values($1,$2,gen_random_uuid(),$3,$4,'pending',1)",
+        [ws, id, sink, member],
+      );
+      await t.db.tenant(ws, async (tx) => {
+        const action = await reportAction(tx, owner, {
+          member_id: member,
+          kind: 'profile_sync',
+          operation_key: 'sync',
+          state: 'attempted',
+          update_id: 'one',
+        });
+        await bindContactDelivery(tx, owner, action.id, member, id, 'profile_sync');
+        await tx.execute(
+          sql`update sink_deliveries set status='sent',sent_at=now(),far_id='12' where id=${id}`,
+        );
+        await projectAttention(tx);
+        expect((await getAction(tx, owner, action.id)).evidence).toBe('reported');
+        await tx.execute(
+          sql`update sink_deliveries set provider_receipt=${mapping} where id=${id}`,
+        );
+        await projectAttention(tx);
+        await projectAttention(tx);
+        const read = await getAction(tx, owner, action.id);
+        expect(read).toMatchObject({ state: 'succeeded', evidence: 'confirmed' });
+        expect(read.history.filter((e) => e.source === `${mapping}_receipt`)).toHaveLength(1);
+      });
+    },
+  );
   it('confirms only an explicitly linked CRM operation with a provider receipt', async () => {
     const ws = await seedWorkspace(t.system),
       member = randomUUID(),
@@ -349,6 +439,17 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       ],
     };
     await t.db.tenant(ws, async (tx) => {
+      const linked = randomUUID();
+      await tx.execute(sql`insert into community_actions(id,run_id,source_subscription_id,principal,client_id,kind,state,evidence,operation_key,occurred_at)
+        values(${linked},${r.id},${sub},${actor.principal},${actor.client},'team_card','succeeded','confirmed','post',now())`);
+      await tx.execute(
+        sql`insert into community_action_subjects(action_id,member_id,role,occurred_at) values(${linked},gen_random_uuid(),'subject',now())`,
+      );
+      await tx.execute(sql`insert into community_action_evidence(action_id,principal,client_id,source,evidence_key,state)
+        values(${linked},'system','','slack_receipt','private-key','succeeded')`);
+      const visible = await startRun(tx, actor, start);
+      expect(visible.actions).toMatchObject([{ kind: 'team_card', receipts: ['slack_receipt'] }]);
+      expect(JSON.stringify(visible)).not.toContain('private-key');
       await expect(reportProgress(tx, browser, report)).rejects.toThrow();
       await reportProgress(tx, actor, report);
       expect((await reportProgress(tx, actor, report)).updates).toHaveLength(1);

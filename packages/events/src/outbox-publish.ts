@@ -58,7 +58,7 @@ export async function reserveWebhooks(
   run: TenantRunner,
   receipts: Pick<OutboxReceipt, 'tenant' | 'dest' | 'key' | 'transport'>[],
 ) {
-  if (process.env.OCMGR_WORKFLOWS !== 'on' || !receipts.some((r) => !r.dest.startsWith('sub_')))
+  if (process.env.OCMGR_WORKFLOWS === 'off' || !receipts.some((r) => !r.dest.startsWith('sub_')))
     return;
   await run(async (tx) => {
     await tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)

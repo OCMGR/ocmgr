@@ -74,6 +74,10 @@ export const OutboxDelivery = z.object({
   workflow: workflowState.nullable().optional(),
   runId: z.uuid().nullable().optional(),
   issueId: z.uuid().nullable().optional(),
+  providerReceipt: z
+    .enum(['crm', 'bigquery', 'google-sheets', 's3', 'postgres', 'snowflake'])
+    .nullable()
+    .optional(),
   issueKind: z.enum(['issue', 'request']).nullable().optional(),
   subject: z.string().nullable(),
   createdAt: instant,
@@ -198,7 +202,7 @@ export function outboxStatement(query: Query, scope: Scope) {
       sql`d.workspace_id=${scope.workspace}::uuid`,
       sql`${b.at}>=${since}::timestamptz`,
     ];
-    const enabled = process.env.OCMGR_WORKFLOWS === 'on';
+    const enabled = process.env.OCMGR_WORKFLOWS !== 'off';
     const tracked = remote && enabled;
     if (
       (query.workflow || query.attention === 'workflow' || query.attention === 'input') &&
@@ -277,6 +281,7 @@ export function outboxStatement(query: Query, scope: Scope) {
  ${tracked ? sql`w.latest_run` : sql`null::uuid`} as "runId",
  ${tracked ? sql`work.id` : sql`null::uuid`} as "issueId",
  ${tracked ? sql`work.kind` : empty} as "issueKind",
+ ${sink && enabled ? sql`case when d.status='sent' and d.action='upsert' and d.subject_kind='member' then d.provider_receipt end` : empty} as "providerReceipt",
  ${tracked ? sql`work.reason` : empty} as reason,
  ${tracked ? sql`work.has_input` : sql`false`} as has_input,
  ${tracked ? sql`work.has_issue` : sql`false`} as has_issue,
@@ -369,7 +374,7 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
   return OutboxPage.parse({
     deliveries: rows.slice(0, limit).map((row) => ({
       ...row,
-      ...(process.env.OCMGR_WORKFLOWS === 'on' ? deliveryResult(row) : {}),
+      ...(process.env.OCMGR_WORKFLOWS !== 'off' ? deliveryResult(row) : {}),
       createdAt: row.stamp,
       updatedAt: new Date(row.updated).toISOString(),
       nextAttemptAt: row.retry ? new Date(row.retry).toISOString() : null,

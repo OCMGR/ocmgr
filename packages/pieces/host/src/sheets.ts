@@ -80,7 +80,7 @@ export const SHEET_VERSION_COLUMN = 'version';
 export const SHEET_MERGED_COLUMN = 'merged_into';
 
 type Outcome =
-  | { status: 'ok'; farId?: string; response: unknown }
+  | { status: 'ok'; providerReceipt?: 'google-sheets'; farId?: string; response: unknown }
   | { status: 'skipped'; reason: string; code: number; repairable?: true }
   | { status: 'retry'; reason: string; seconds: number; paced?: true; mayHaveWritten?: true };
 
@@ -485,17 +485,25 @@ export async function invokeSheetAction(
       // Nothing of ours to blank, re-point or dissolve: a row we never wrote.
       if (input.op !== 'upsert') return { status: 'ok', response: { status: 200, body: {} } };
       const row = header.map((h) => (h === keyColumn ? input.key : cell(cells[h])));
-      await call(
+      const result = await call(
         'POST',
         `/values/${range(tab, 'A1')}:append`,
         { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' },
         { majorDimension: 'ROWS', values: [row] },
       );
-      return { status: 'ok', response: { status: 200, body: { appended: true } } };
+      const updates = record(result.updates);
+      return {
+        status: 'ok',
+        ...(updates.updatedRows === 1 && updates.updatedCells === row.length
+          ? { providerReceipt: 'google-sheets' as const }
+          : {}),
+        response: { status: 200, body: { appended: true } },
+      };
     }
     const row = rows[0] as number;
-    if (known.length > 0)
-      await call(
+    let confirmed = false;
+    if (known.length > 0) {
+      const result = await call(
         'POST',
         '/values:batchUpdate',
         {},
@@ -512,7 +520,18 @@ export async function invokeSheetAction(
           ),
         },
       );
-    return { status: 'ok', farId: String(row), response: { status: 200, body: { row } } };
+      confirmed =
+        input.op === 'upsert' &&
+        rows.length === 1 &&
+        result.totalUpdatedRows === 1 &&
+        result.totalUpdatedCells === known.length;
+    }
+    return {
+      status: 'ok',
+      ...(confirmed ? { providerReceipt: 'google-sheets' as const } : {}),
+      farId: String(row),
+      response: { status: 200, body: { row } },
+    };
   } catch (err) {
     if (err instanceof PieceCapacityError)
       return {

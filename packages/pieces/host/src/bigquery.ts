@@ -573,6 +573,18 @@ async function runFencedQuery(
   }
   return terminal(resource);
 }
+// Never attribute batch totals to one member. Keep missing or ambiguous
+// statistics as an ordinary successful delivery without provider evidence.
+function singleWrite(result: SinkOutcome, rows: number, ids: number): SinkOutcome {
+  if (result.status !== 'ok' || rows !== 1 || ids !== 1) return result;
+  const stats = record(record(record(result.response).body).dmlStats);
+  const inserted = stats.insertedRowCount ?? '0',
+    updated = stats.updatedRowCount ?? '0';
+  return (stats.deletedRowCount ?? '0') === '0' &&
+    ((inserted === '1' && updated === '0') || (updated === '1' && inserted === '0'))
+    ? { ...result, providerReceipt: 'bigquery' }
+    : result;
+}
 export async function invokeBigQuery(
   ctx: BigQueryContext,
   mapping: SinkMapping,
@@ -671,15 +683,10 @@ export async function invokeBigQuery(
     if (Buffer.byteLength(body) > 9_500_000 || Buffer.byteLength(query.query) > 1_000_000)
       return { status: 'skipped', code: 413, reason: 'BigQuery batch exceeds the request limit' };
     if (ctx.fence)
-      return await runFencedQuery(
-        ctx,
-        ctx.fence,
-        config,
-        mapping,
-        query,
-        fingerprint,
-        headers,
-        root,
+      return singleWrite(
+        await runFencedQuery(ctx, ctx.fence, config, mapping, query, fingerprint, headers, root),
+        rows.length,
+        deliveryIds.length,
       );
     submitting = true;
     let result = await json(ctx, `${root}/queries`, { method: 'POST', headers, body });
@@ -698,19 +705,23 @@ export async function invokeBigQuery(
           });
         }
         const stats = record(result.dmlStats);
-        return {
-          status: 'ok',
-          response: {
-            status: 200,
-            body: {
-              dmlStats: Object.fromEntries(
-                ['insertedRowCount', 'updatedRowCount', 'deletedRowCount']
-                  .filter((k) => /^\d+$/.test(String(stats[k])))
-                  .map((k) => [k, String(stats[k])]),
-              ),
+        return singleWrite(
+          {
+            status: 'ok',
+            response: {
+              status: 200,
+              body: {
+                dmlStats: Object.fromEntries(
+                  ['insertedRowCount', 'updatedRowCount', 'deletedRowCount']
+                    .filter((k) => /^\d+$/.test(String(stats[k])))
+                    .map((k) => [k, String(stats[k])]),
+                ),
+              },
             },
           },
-        };
+          rows.length,
+          deliveryIds.length,
+        );
       }
       const id = z
         .string()

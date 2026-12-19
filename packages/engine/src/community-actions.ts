@@ -2,6 +2,7 @@ import { RequestRefusedError } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { visibleAction as visible } from './action-access.js';
 import { erasedGuard } from './erasedGuard.js';
 import { resolveMemberId } from './member-resolution.js';
 import {
@@ -25,6 +26,8 @@ const kind = z.enum([
   'welcome',
   'resource',
   'shortlist',
+  'team_card',
+  'profile_sync',
   'contact',
   'decision',
 ]);
@@ -71,19 +74,11 @@ export const actionPage = z.object({ actions: z.array(view), nextCursor: z.uuid(
 export const actionDetail = view.extend({
   history: z.array(z.object({ source: z.string(), state, at: z.string() })),
 });
-function visible(a: OperationsAccess) {
-  return and(
-    sql`${actions.createdAt}>now()-interval '180 days' and ${subjects.memberId} is not null`,
-    a.owner || a.operator
-      ? undefined
-      : sql`${actions.principal}=${a.principal} and (${a.human} or ${actions.clientId}=${a.client})
-      and (${actions.runId} is null or exists(
-        select 1 from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id
-        join mcp_subscriptions s on s.id=d.destination_id
-        where r.id=${actions.runId} and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client}) and s.expires_at>now() and mcp_subscription_authorized(s.id)))`,
-  );
-}
-function project(row: { action: typeof actions.$inferSelect; member: string | null }) {
+function project(row: {
+  liveRun: string | null;
+  action: typeof actions.$inferSelect;
+  member: string | null;
+}) {
   const r = row.action;
   return view.parse({
     id: r.id,
@@ -94,12 +89,18 @@ function project(row: { action: typeof actions.$inferSelect; member: string | nu
     evidence: r.evidence,
     occurred_at: r.occurredAt.toISOString(),
     parent_id: r.parentId,
-    run_id: r.createdAt.getTime() > Date.now() - 14 * 86400000 ? r.runId : null,
+    run_id: row.liveRun,
   });
 }
 function select(tx: TenantTx) {
   return tx
-    .select({ action: actions, member: subjects.memberId })
+    .select({
+      action: actions,
+      member: subjects.memberId,
+      liveRun: sql<
+        string | null
+      >`(select r.id from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id where r.id=${actions.runId} and d.created_at>now()-interval '14 days')`,
+    })
     .from(actions)
     .innerJoin(subjects, eq(actions.id, subjects.actionId));
 }
@@ -174,8 +175,10 @@ export async function reportAction(
   await lockWorkspace(tx, 'shared');
   const member = await resolveMemberId(tx, q.member_id);
   await erasedGuard(tx, [member]);
+  let sourceSubscriptionId: string | null = null;
   if (q.run_id) {
     const { d } = await workflowAccess(tx, a, q.run_id, true);
+    sourceSubscriptionId = d.destinationId;
     const result =
       await tx.execute(sql`select 1 from outbound_events where id::text=${d.eventKey} and redacted_at is null and payload->>'member_id'=${member}
  union all select 1 from agent_member_sends where id::text=${d.eventKey} and subscription_id=${d.destinationId} and member_id=${member}`);
@@ -191,6 +194,7 @@ export async function reportAction(
     .insert(actions)
     .values({
       ...operation,
+      sourceSubscriptionId,
       kind: q.kind,
       state: q.state,
       evidence: 'reported',
@@ -201,9 +205,12 @@ export async function reportAction(
     .onConflictDoNothing()
     .returning();
   if (fresh)
-    await tx
-      .insert(subjects)
-      .values({ memberId: member, role: 'recipient', actionId: fresh.id, occurredAt });
+    await tx.insert(subjects).values({
+      memberId: member,
+      role: q.kind === 'team_card' || q.kind === 'profile_sync' ? 'subject' : 'recipient',
+      actionId: fresh.id,
+      occurredAt,
+    });
   const [row] = await select(tx)
     .where(
       and(
@@ -337,13 +344,15 @@ export async function bindContactDelivery(
   id: string,
   member: string,
   delivery?: string,
+  kind: 'contact' | 'profile_sync' = 'contact',
 ) {
   checkOperations();
+  const queue = kind === 'contact' ? 'crm_queue' : 'sync_queue';
   const [row] = await select(tx)
     .where(
       and(
         eq(actions.id, id),
-        eq(actions.kind, 'contact'),
+        eq(actions.kind, kind),
         eq(actions.principal, access.principal),
         eq(actions.clientId, access.client),
         eq(subjects.memberId, member),
@@ -353,19 +362,18 @@ export async function bindContactDelivery(
     .for('update');
   if (!row) return unavailable();
   if (!['approved', 'attempted'].includes(row.action.state))
-    return conflict('Link an approved or attempted contact action before sending.');
+    return conflict('Link an approved or attempted action before sending.');
   const [prior] = await tx
     .select()
     .from(evidence)
-    .where(and(eq(evidence.actionId, id), eq(evidence.source, 'crm_queue')));
-  if (prior)
-    return conflict('This action already has a CRM delivery. Check Outbox before retrying.');
+    .where(and(eq(evidence.actionId, id), eq(evidence.source, queue)));
+  if (prior) return conflict('This action already has a delivery. Check Outbox before retrying.');
   if (!delivery) return;
   await tx.insert(evidence).values({
     principal: access.principal,
     clientId: access.client,
     actionId: id,
-    source: 'crm_queue',
+    source: queue,
     evidenceKey: delivery,
     state: 'attempted',
   });
@@ -375,13 +383,81 @@ export async function bindContactDelivery(
 export async function confirmContact(tx: TenantTx, delivery: string) {
   await tx.execute(sql`with confirmed as (
  insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state)
- select 'system','',b.action_id,'crm_receipt',b.evidence_key,'succeeded'
+ select 'system','',b.action_id,case when b.source='crm_queue' then 'crm_receipt' else d.provider_receipt||'_receipt' end,b.evidence_key,'succeeded'
  from community_action_evidence b
- join community_actions a on a.id=b.action_id and a.kind='contact' and a.state in ('approved','attempted','succeeded','unknown') and a.created_at>now()-interval '180 days'
+ join community_actions a on a.id=b.action_id and a.state in ('approved','attempted','succeeded','unknown')
  join community_action_subjects s on s.action_id=b.action_id
  join sink_deliveries d on d.id=${delivery}::uuid and d.member_id=s.member_id and d.subject_kind='member' and d.action='upsert'
- join sinks t on t.id=d.sink_id and t.kind='crm'
- where b.source='crm_queue' and b.evidence_key=${delivery} and d.status='sent' and d.sent_at is not null and d.far_id is not null
+ join sinks t on t.id=d.sink_id
+ where b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=${delivery} and d.status='sent' and d.sent_at is not null
+ and ((b.source='crm_queue' and a.kind='contact' and t.kind='crm' and d.far_id is not null)
+  or (b.source='sync_queue' and a.kind='profile_sync' and t.kind='warehouse'
+    and d.provider_receipt in ('google-sheets','bigquery','s3','snowflake','postgres') and t.mapping=d.provider_receipt))
  on conflict do nothing returning action_id)
  update community_actions set state='succeeded',evidence='confirmed' where state in ('approved','attempted','succeeded','unknown') and id in (select action_id from confirmed)`);
+}
+
+// Team cards share information about a member with colleagues. They are
+// never evidence of contact with the person the card describes.
+export async function checkTeamCard(
+  tx: TenantTx,
+  access: OperationsAccess,
+  id: string,
+  member: string,
+) {
+  checkOperations();
+  const [row] = await select(tx)
+    .where(
+      and(
+        eq(actions.id, id),
+        eq(actions.kind, 'team_card'),
+        eq(actions.principal, access.principal),
+        eq(actions.clientId, access.client),
+        eq(subjects.memberId, member),
+        visible(access),
+      ),
+    )
+    .for('update');
+  if (!row) return unavailable();
+  if (row.action.evidence === 'confirmed' || !['attempted', 'approved'].includes(row.action.state))
+    return conflict('Choose an approved or attempted team card that has not already been posted.');
+}
+export async function confirmTeamCard(
+  tx: TenantTx,
+  access: OperationsAccess,
+  id: string,
+  member: string,
+  source: 'teams_receipt' | 'slack_receipt',
+  receipt: string,
+) {
+  const [row] = await select(tx)
+    .where(
+      and(
+        eq(actions.id, id),
+        eq(actions.kind, 'team_card'),
+        eq(actions.principal, access.principal),
+        eq(actions.clientId, access.client),
+        eq(subjects.memberId, member),
+        visible(access),
+      ),
+    )
+    .for('update');
+  if (!row || !['approved', 'attempted', 'unknown', 'succeeded'].includes(row.action.state))
+    return false;
+  await tx
+    .insert(evidence)
+    .values({
+      principal: 'system',
+      clientId: '',
+      actionId: id,
+      source,
+      evidenceKey: receipt,
+      state: 'succeeded',
+    })
+    .onConflictDoNothing();
+  await tx
+    .update(actions)
+    .set({ state: 'succeeded', evidence: 'confirmed' })
+    .where(eq(actions.id, id));
+  return true;
 }

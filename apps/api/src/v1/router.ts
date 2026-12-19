@@ -367,7 +367,7 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
           if (
             p?.kind === 'api_key' &&
             p.scopes.length === 0 &&
-            process.env.OCMGR_WORKFLOWS === 'on'
+            process.env.OCMGR_WORKFLOWS !== 'off'
           )
             return next();
           return requireScope(scope)(c, next);

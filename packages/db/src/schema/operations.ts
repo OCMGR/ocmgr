@@ -135,6 +135,7 @@ export const communityActions = pgTable(
     ...base(),
     ...principal(),
     runId: uuid('run_id'),
+    sourceSubscriptionId: text('source_subscription_id'),
     operationKey: str('operation_key'),
     kind: str('kind'),
     state: str('state'),
@@ -145,6 +146,7 @@ export const communityActions = pgTable(
   (t) => [
     tenantPolicy(),
     uniqueIndex('action_operation').on(t.workspaceId, t.principal, t.clientId, t.operationKey),
+    index('actions_by_run').on(t.workspaceId, t.runId, t.occurredAt).where(sql`run_id is not null`),
     index('action_timeline').on(t.workspaceId, t.occurredAt, t.id),
   ],
 );
@@ -177,6 +179,11 @@ export const communityActionEvidence = pgTable(
   },
   (t) => [
     tenantPolicy(),
+    uniqueIndex('sync_receipt_binding')
+      .on(t.workspaceId, t.evidenceKey)
+      .where(sql`source='sync_queue'`),
+    index('slack_card_receipt').on(t.workspaceId, t.evidenceKey).where(sql`source='slack_receipt'`),
+    index('action_evidence_time').on(t.workspaceId, t.actionId, t.createdAt),
     uniqueIndex('contact_receipt_binding')
       .on(t.workspaceId, t.evidenceKey)
       .where(sql`source='crm_queue'`),

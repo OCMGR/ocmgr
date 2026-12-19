@@ -411,6 +411,43 @@ describe('what each action shape sends', () => {
     pieceStore: {},
   } as unknown as ConnectorContext<PieceConfig>;
 
+  it.each(['postgres', 'snowflake'])(
+    'requires individual affected-row evidence for %s',
+    async (id) => {
+      const sink = loadSinkCatalogue().byId.get(id) as SinkMapping;
+      const send = (result: unknown, batched = false) =>
+        invokeSinkAction(ctx, {
+          sink,
+          action: sink.sink.actions.upsert,
+          piece: {
+            id: sink.id,
+            piece: {
+              name: sink.sink.piece,
+              version: sink.sink.version,
+              auth_type: 'OAUTH2',
+              auth_props: {},
+              props: {},
+            },
+          } as unknown as PieceMapping,
+          tokens: { key: 'm1', fields: { member_id: 'm1', name: 'Ada' } },
+          ...(batched
+            ? {
+                rows: [
+                  { member_id: 'm1', name: 'Ada' },
+                  { member_id: 'm2', name: 'Jo' },
+                ],
+                deliveryIds: ['first', 'second'],
+              }
+            : {}),
+          runtime: { invoke: async () => ({ ok: true, result, store: {} }) } as never,
+        });
+      const proof =
+        id === 'postgres' ? [{ datum_written: 1 }] : { status: 200, body: { singleRow: true } };
+      expect(await send(proof)).toHaveProperty('providerReceipt', id);
+      expect(await send(proof, true)).not.toHaveProperty('providerReceipt');
+      expect(await send({ status: 200 })).not.toHaveProperty('providerReceipt');
+    },
+  );
   const recorded = async (sink: SinkMapping, action: SinkAction) => {
     const sheet =
       sinkTransport(action) === 'sheet'
@@ -1125,6 +1162,7 @@ describe('what each action shape sends', () => {
       if (sink.id === 'postgres') {
         expect(props.query).toContain('INSERT INTO "public"."ocmgr_members"');
         expect(props.query).toContain('ON CONFLICT ("member_id") DO UPDATE');
+        expect(props.query).toContain('RETURNING 1 AS datum_written');
         expect(props.args).toEqual(['m1', 'Ada']);
         expect(props.query).not.toContain('Ada');
       } else if (sink.id === 'snowflake') {

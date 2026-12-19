@@ -54,13 +54,21 @@ export function Actions({ member }: { member?: string }) {
           onChange={(e) => choose((e.target.value || undefined) as Query['kind'])}
         >
           <option value="">All types</option>
-          {['invitation', 'thanks', 'welcome', 'shortlist', 'resource', 'contact', 'decision'].map(
-            (s) => (
-              <option key={s} value={s}>
-                {wording(s)}
-              </option>
-            ),
-          )}
+          {[
+            'invitation',
+            'thanks',
+            'welcome',
+            'shortlist',
+            'team_card',
+            'profile_sync',
+            'resource',
+            'contact',
+            'decision',
+          ].map((s) => (
+            <option key={s} value={s}>
+              {wording(s)}
+            </option>
+          ))}
         </select>
         <select
           aria-label="Action outcome"

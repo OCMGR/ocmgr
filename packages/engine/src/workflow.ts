@@ -4,6 +4,7 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
 import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { visibleAction } from './action-access.js';
 import { openAttention, recoverAttention } from './attention.js';
 import {
   checkOperations,
@@ -96,6 +97,19 @@ export const runOutput = z.object({
   link: z.string().nullable(),
   plan: plan.shape.steps,
   handoff_id: z.uuid().optional(),
+  actions: z
+    .array(
+      z.object({
+        id: z.uuid(),
+        kind: z.string(),
+        state: z.string(),
+        evidence: z.string(),
+        at: z.string(),
+        receipts: z.array(z.string()),
+      }),
+    )
+    .optional(),
+  more_actions: z.boolean().optional(),
   executions: z
     .array(z.object({ id: z.uuid(), state: z.string(), at: z.string(), latest: z.boolean() }))
     .optional(),
@@ -146,7 +160,7 @@ export async function configureReporting(
   if (q.plan.link && !a.owner)
     return forbidden('Only an owner can register an external execution link.');
   await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${`${tx.workspaceId}:workflow:${q.id}`},0))`,
+    sql`select pg_advisory_xact_lock(20261219,hashtext(${`${tx.workspaceId}:workflow:${q.id}`}))`,
   );
   const [old] = await tx
     .select()
@@ -263,6 +277,24 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
       updates: [],
       link: null,
     });
+  // Never return subjects, provider IDs, or user-authored text on the run.
+  const { communityActions: actions, communityActionSubjects: subjects } = schema;
+  const linked = await tx
+    .select({
+      id: actions.id,
+      kind: actions.kind,
+      state: actions.state,
+      evidence: actions.evidence,
+      at: actions.occurredAt,
+      receipts: sql<string[]>`array(select e.source from community_action_evidence e
+      where e.workspace_id=${tx.workspaceId}::uuid and e.action_id=${actions.id} and e.principal='system'
+      and e.state='succeeded' order by e.created_at limit 5)`,
+    })
+    .from(actions)
+    .innerJoin(subjects, eq(subjects.actionId, actions.id))
+    .where(and(eq(actions.runId, r.id), visibleAction(a)))
+    .orderBy(desc(actions.occurredAt), desc(actions.id))
+    .limit(21);
   const executions = await tx
     .select({ id: runs.id, state: runs.state, at: runs.createdAt })
     .from(runs)
@@ -282,6 +314,12 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     sequence: r.sequence,
     name: definition.name,
     plan: definition.steps,
+    ...(linked.length
+      ? {
+          actions: linked.slice(0, 20).map((v) => ({ ...v, at: v.at.toISOString() })),
+          more_actions: linked.length > 20,
+        }
+      : {}),
     executions: executions.map((e) => ({
       ...e,
       at: e.at.toISOString(),

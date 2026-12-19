@@ -883,6 +883,23 @@ function Receipt({
             <dd>{target.purpose}</dd>
           </>
         )}
+        {row.providerReceipt && (
+          <>
+            <dt>Provider confirmed</dt>
+            <dd>
+              {
+                {
+                  crm: 'CRM contact saved',
+                  s3: 'Export object stored in S3',
+                  postgres: 'One row written in PostgreSQL',
+                  snowflake: 'One row written in Snowflake',
+                  bigquery: 'One row written in BigQuery',
+                  'google-sheets': 'One row written in Google Sheets',
+                }[row.providerReceipt]
+              }
+            </dd>
+          </>
+        )}
         <dt>First recorded</dt>
         <dd>{stamp(row.createdAt)}</dd>
         <dt>Last update</dt>

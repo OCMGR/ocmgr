@@ -2563,6 +2563,20 @@
       "when": 1797647742229,
       "tag": "0365_operations_review",
       "breakpoints": true
+    },
+    {
+      "idx": 366,
+      "version": "7",
+      "when": 1797667128325,
+      "tag": "0366_durable_member_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 367,
+      "version": "7",
+      "when": 1797667505730,
+      "tag": "0367_provider_receipts",
+      "breakpoints": true
     }
   ]
 }

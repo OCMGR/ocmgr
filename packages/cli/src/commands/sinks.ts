@@ -581,7 +581,10 @@ export function registerSinks(program: Command): void {
     )
     .option('--organisation <key...>', 'Organisation ids or keys (1–500)')
     .option('--member <id...>', 'Member ids (1–500)')
-    .option('--action-id <uuid>', 'Link a single CRM write to a contact action')
+    .option(
+      '--action-id <uuid>',
+      'Link one member write to a contact (CRM) or profile_sync (warehouse) action',
+    )
     .option('--confirm', 'Confirm sending these records to the named external system')
     .option('--event-id <id>', 'Event data.event_id; derives a retry key')
     .option('--idempotency-key <key>', 'Retry key or workflow discriminator (1–200 characters)')

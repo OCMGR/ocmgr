@@ -3272,6 +3272,10 @@
         ],
         "options": [
           {
+            "flags": "--action-id <id>",
+            "description": "Confirm a team_card action on a provider receipt"
+          },
+          {
             "flags": "--event-id <id>",
             "description": "Event data.event_id; derives a retry key for 30 days"
           },
@@ -6167,7 +6171,7 @@
           },
           {
             "flags": "--action-id <uuid>",
-            "description": "Link a single CRM write to a contact action"
+            "description": "Link one member write to a contact (CRM) or profile_sync (warehouse) action"
           },
           {
             "flags": "--confirm",

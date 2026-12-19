@@ -244,7 +244,7 @@ export function warehouseSinkProps(
       query:
         props.ocmgr_check === true
           ? POSTGRES_CHECK
-          : `INSERT INTO ${target} (${columnList}) VALUES ${batch.map((_, row) => `(${names.map((_, i) => `$${row * names.length + i + 1}`).join(', ')})`).join(', ')} ON CONFLICT (${identifier(key)}) ${updates.length ? `DO UPDATE SET ${updates.join(', ')}` : 'DO NOTHING'}`,
+          : `INSERT INTO ${target} (${columnList}) VALUES ${batch.map((_, row) => `(${names.map((_, i) => `$${row * names.length + i + 1}`).join(', ')})`).join(', ')} ON CONFLICT (${identifier(key)}) ${updates.length ? `DO UPDATE SET ${updates.join(', ')}` : 'DO NOTHING'}${!rows && key === 'member_id' ? ' RETURNING 1 AS datum_written' : ''}`,
       args:
         props.ocmgr_check === true
           ? [schema, table, key, names]

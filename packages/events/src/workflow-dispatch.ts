@@ -10,7 +10,7 @@ export async function reserveDispatch(
   event: string,
   transport: string,
 ) {
-  if (process.env.OCMGR_WORKFLOWS !== 'on') return;
+  if (process.env.OCMGR_WORKFLOWS === 'off') return;
   await tx.execute(sql`insert into workflow_dispatches (definition_id,tenant,destination_id,event_key,transport_id)
  select id,${tenant},${destination},${event},${transport} from (
  select id,enabled from workflow_definitions where subscription_id=${destination} order by revision desc limit 1

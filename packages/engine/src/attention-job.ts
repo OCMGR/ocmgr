@@ -28,7 +28,7 @@ export async function projectAttention(tx: TenantTx) {
     .limit(100)
     .for('update', { skipLocked: true });
   for (const s of changes) {
-    if (s.source === 'crm_receipt') {
+    if (s.source === 'crm_receipt' || s.source === 'sync_receipt') {
       await confirmContact(tx, s.delivery);
       await tx.update(signals).set({ pending: false }).where(eq(signals.id, s.id));
       continue;
@@ -213,15 +213,6 @@ export async function pruneOperations(db: TenantDb) {
       sql`delete from workflow_dispatches where id in(select id from workflow_dispatches where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
     );
     await tx.execute(
-      sql`delete from community_action_evidence where id in(select id from community_action_evidence where created_at<now()-interval '180 days' order by created_at,id limit 1000)`,
-    );
-    await tx.execute(
-      sql`delete from community_action_subjects where id in(select id from community_action_subjects where created_at<now()-interval '180 days' order by created_at,id limit 1000)`,
-    );
-    await tx.execute(
-      sql`delete from community_actions where id in(select id from community_actions where created_at<now()-interval '180 days' order by created_at,id limit 1000)`,
-    );
-    await tx.execute(
       sql`delete from gateway_policy_requests where id in(select id from gateway_policy_requests where decided_at<now()-interval '90 days' order by decided_at,id limit 1000)`,
     );
     await tx.execute(
@@ -245,7 +236,7 @@ export function attentionJob(runtime: Pick<RoutingRuntime, 'posterFor' | 'public
     work: { localConcurrency: 1 },
     run: async (_payload, ctx) => {
       await pruneOperations(ctx.db);
-      if (process.env.OCMGR_WORKFLOWS !== 'on') return;
+      if (process.env.OCMGR_WORKFLOWS === 'off') return;
       let failures = 0;
       for (const ws of await usageWorkspaces(ctx.db)) {
         if (ctx.signal?.aborted) break;

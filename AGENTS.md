@@ -600,6 +600,9 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
   `create_tracked_link`, `update_tracked_link`, `archive_tracked_link`, `mint_link_recipients`
 - **admin** (reversible organisation aliases): `alias_organisation`, `unalias_organisation`, `exclude_organisation`, `restore_organisation`
 - **admin** (custom-field definitions): `update_custom_field` changes the name, description or agent visibility.
+- **read** (Outbox and protected actions) `list_gateway_actions`, `get_gateway_request`, `get_workflow_run`, `list_member_timeline`, `list_community_actions`, `get_community_action`, `list_attention_items`, `get_attention_summary`, `get_attention_item`, `get_attention_preferences`
+- **write** (Outbox and protected actions) `propose_gateway_policy`, `configure_workflow_reporting`, `start_workflow_run`, `report_workflow_progress`, `report_community_action`, `triage_issue`, `set_attention_preferences`
+- **admin** (Outbox and protected actions) `decide_gateway_request`
 - **admin** (gateway): `create_gateway_server`, `update_gateway_server`, `delete_gateway_server`, `connect_gateway_server`, `list_gateway_servers`, `get_gateway_server`, `set_gateway_policy`, `preview_resolution`. Read scope: `list_resolutions`.
 - **admin** (SCIM): `get_scim_connection`, `create_scim_connection`, `rotate_scim_token`, `revoke_scim_token`, `remove_scim_connection`. Owner-only provisioning; token issuance is withheld on hosted MCP.
 - **admin** (SSO): `list_sso_domains`, `add_sso_domain`, `verify_sso_domain`, `remove_sso_domain`, `get_sso_provider`, `set_sso_provider`, `remove_sso_provider`, `test_sso_provider`. Owner-only OIDC configuration and DNS verification (ADR 0050); client secrets never cross hosted MCP.

@@ -10701,6 +10701,16 @@ export interface operations {
             }[];
             /** Format: uuid */
             handoff_id?: string;
+            actions?: {
+              /** Format: uuid */
+              id: string;
+              kind: string;
+              state: string;
+              evidence: string;
+              at: string;
+              receipts: string[];
+            }[];
+            more_actions?: boolean;
             executions?: {
               /** Format: uuid */
               id: string;
@@ -10816,6 +10826,16 @@ export interface operations {
             }[];
             /** Format: uuid */
             handoff_id?: string;
+            actions?: {
+              /** Format: uuid */
+              id: string;
+              kind: string;
+              state: string;
+              evidence: string;
+              at: string;
+              receipts: string[];
+            }[];
+            more_actions?: boolean;
             executions?: {
               /** Format: uuid */
               id: string;
@@ -10901,6 +10921,16 @@ export interface operations {
             }[];
             /** Format: uuid */
             handoff_id?: string;
+            actions?: {
+              /** Format: uuid */
+              id: string;
+              kind: string;
+              state: string;
+              evidence: string;
+              at: string;
+              receipts: string[];
+            }[];
+            more_actions?: boolean;
             executions?: {
               /** Format: uuid */
               id: string;
@@ -10989,6 +11019,8 @@ export interface operations {
                     | 'welcome'
                     | 'resource'
                     | 'shortlist'
+                    | 'team_card'
+                    | 'profile_sync'
                     | 'contact'
                     | 'decision';
                   /** @enum {string} */
@@ -11047,6 +11079,8 @@ export interface operations {
           | 'welcome'
           | 'resource'
           | 'shortlist'
+          | 'team_card'
+          | 'profile_sync'
           | 'contact'
           | 'decision';
         state?:
@@ -11092,6 +11126,8 @@ export interface operations {
                 | 'welcome'
                 | 'resource'
                 | 'shortlist'
+                | 'team_card'
+                | 'profile_sync'
                 | 'contact'
                 | 'decision';
               /** @enum {string} */
@@ -11150,6 +11186,8 @@ export interface operations {
             | 'welcome'
             | 'resource'
             | 'shortlist'
+            | 'team_card'
+            | 'profile_sync'
             | 'contact'
             | 'decision';
           /** @enum {string} */
@@ -11195,6 +11233,8 @@ export interface operations {
               | 'welcome'
               | 'resource'
               | 'shortlist'
+              | 'team_card'
+              | 'profile_sync'
               | 'contact'
               | 'decision';
             /** @enum {string} */
@@ -11281,6 +11321,8 @@ export interface operations {
               | 'welcome'
               | 'resource'
               | 'shortlist'
+              | 'team_card'
+              | 'profile_sync'
               | 'contact'
               | 'decision';
             /** @enum {string} */
@@ -26066,6 +26108,11 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /**
+           * Format: uuid
+           * @description Link your approved or attempted team_card action for this member. A provider receipt confirms posting to the team only.
+           */
+          action_id?: string;
           /** @description Validate and render the card without posting or consuming a cooldown. */
           dryRun?: boolean;
           /** @description Optional retry key (1–200 characters). Prefer event_id for event-driven actions; add this key only to distinguish workflows acting on the same event. Completed retries return the first result even if input changes, with replayed: true and input_differed: true when different. Retained for 30 days. */
@@ -30045,6 +30092,15 @@ export interface operations {
               /** Format: uuid */
               issueId?: string | null;
               /** @enum {string|null} */
+              providerReceipt?:
+                | 'crm'
+                | 'bigquery'
+                | 'google-sheets'
+                | 's3'
+                | 'postgres'
+                | 'snowflake'
+                | null;
+              /** @enum {string|null} */
               issueKind?: 'issue' | 'request' | null;
               subject: string | null;
               /** Format: date-time */
@@ -31582,7 +31638,7 @@ export interface operations {
         'application/json': {
           /**
            * Format: uuid
-           * @description Bind a single CRM write to your reported contact action for independent confirmation.
+           * @description Link one member write to your contact (CRM) or profile_sync (Google Sheets, BigQuery, PostgreSQL, Snowflake or S3) action.
            */
           action_id?: string;
           /** @description Organisation ids or keys; live aliases resolve to their canonical organisation. */

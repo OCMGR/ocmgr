@@ -462,7 +462,7 @@ function scopedDb(pool: Pool, leased?: PoolClient): TenantDb {
           ),
           {
             'app.workspace_id': workspaceId,
-            'app.workflows': process.env.OCMGR_WORKFLOWS === 'on' ? 'on' : 'off',
+            'app.workflows': process.env.OCMGR_WORKFLOWS !== 'off' ? 'on' : 'off',
             'app.actor_via': JSON.stringify(attribution?.via ?? null),
             'app.actor_client': attribution?.client ? JSON.stringify(attribution.client) : '',
           },

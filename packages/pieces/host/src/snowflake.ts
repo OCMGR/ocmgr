@@ -285,12 +285,33 @@ export async function invokeSnowflakeSqlApi(
         return failed({ ok: false, error: 'failed' });
       }
       const result = z
-        .object({ code: z.string(), statementHandle: z.guid().optional() })
+        .object({
+          code: z.string(),
+          statementHandle: z.guid().optional(),
+          resultSetMetaData: z.unknown().optional(),
+          data: z.unknown().optional(),
+        })
         .parse(
           observe(
             await readJsonBounded(response, { maxBytes: 1024 * 1024, timeoutMs: budget, signal }),
           ),
         );
+      // Require the two named MERGE counters, regardless of their order.
+      const counts = z
+        .object({ rowType: z.array(z.object({ name: z.string() })).length(2) })
+        .safeParse(result.resultSetMetaData);
+      const values = z
+        .array(z.tuple([z.string(), z.string()]))
+        .length(1)
+        .safeParse(result.data);
+      const oneWrite =
+        counts.success &&
+        values.success &&
+        counts.data.rowType
+          .map((c) => c.name.toLowerCase())
+          .sort()
+          .join(',') === 'number of rows inserted,number of rows updated' &&
+        values.data[0]?.slice().sort().join(',') === '0,1';
       if (response.status === 200)
         return result.code === '090001'
           ? {
@@ -300,6 +321,7 @@ export async function invokeSnowflakeSqlApi(
                 status: 200,
                 body: {
                   success: true,
+                  ...(oneWrite ? { singleRow: true } : {}),
                   ...(invocation.propsValue.ocmgr_check === true
                     ? { targetColumns: 'present' }
                     : {}),

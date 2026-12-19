@@ -32,7 +32,7 @@ export const SendToSinkInput = z
       .uuid()
       .optional()
       .describe(
-        'Bind a single CRM write to your reported contact action for independent confirmation.',
+        'Link one member write to your contact (CRM) or profile_sync (Google Sheets, BigQuery, PostgreSQL, Snowflake or S3) action.',
       ),
     sink: z.string().min(1).describe('The sink id or name.'),
     organisation_ids: z
@@ -100,11 +100,17 @@ export async function sendToSink(
       );
     if (
       input.action_id &&
-      (sink.kind !== 'crm' || sink.subject !== 'member' || input.member_ids?.length !== 1)
+      ((sink.kind !== 'crm' &&
+        !(
+          sink.kind === 'warehouse' &&
+          ['google-sheets', 'bigquery', 's3', 'snowflake', 'postgres'].includes(sink.mapping)
+        )) ||
+        sink.subject !== 'member' ||
+        input.member_ids?.length !== 1)
     )
       throw new RequestRefusedError(
         'USAGE',
-        'Link a contact action only to a single CRM member write.',
+        'Link an action only to a single CRM, Google Sheets, BigQuery, PostgreSQL, Snowflake or S3 member write.',
       );
     const organisation = sink.subject === 'organisation';
     if (organisation !== (input.organisation_ids !== undefined))
@@ -204,6 +210,8 @@ export async function sendToSink(
           operationsAccess(actor, false, false),
           input.action_id,
           member,
+          undefined,
+          sink.kind === 'crm' ? 'contact' : 'profile_sync',
         );
     }
     if (dry_run)
@@ -277,6 +285,7 @@ export async function sendToSink(
         input.action_id,
         bound.memberId,
         bound.id,
+        sink.kind === 'crm' ? 'contact' : 'profile_sync',
       );
     const delivered = new Map(created.map((row) => [row.organisationId ?? row.memberId, row.id]));
     for (const id of chosen)

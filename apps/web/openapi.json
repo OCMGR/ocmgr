@@ -14798,6 +14798,47 @@
                       "type": "string",
                       "format": "uuid"
                     },
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "evidence": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "receipts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "state",
+                          "evidence",
+                          "at",
+                          "receipts"
+                        ]
+                      }
+                    },
+                    "more_actions": {
+                      "type": "boolean"
+                    },
                     "executions": {
                       "type": "array",
                       "items": {
@@ -15155,6 +15196,47 @@
                       "type": "string",
                       "format": "uuid"
                     },
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "evidence": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "receipts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "state",
+                          "evidence",
+                          "at",
+                          "receipts"
+                        ]
+                      }
+                    },
+                    "more_actions": {
+                      "type": "boolean"
+                    },
                     "executions": {
                       "type": "array",
                       "items": {
@@ -15415,6 +15497,47 @@
                       "type": "string",
                       "format": "uuid"
                     },
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "evidence": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "receipts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "state",
+                          "evidence",
+                          "at",
+                          "receipts"
+                        ]
+                      }
+                    },
+                    "more_actions": {
+                      "type": "boolean"
+                    },
                     "executions": {
                       "type": "array",
                       "items": {
@@ -15670,6 +15793,8 @@
                                   "welcome",
                                   "resource",
                                   "shortlist",
+                                  "team_card",
+                                  "profile_sync",
                                   "contact",
                                   "decision"
                                 ]
@@ -15864,6 +15989,8 @@
                 "welcome",
                 "resource",
                 "shortlist",
+                "team_card",
+                "profile_sync",
                 "contact",
                 "decision"
               ]
@@ -15969,6 +16096,8 @@
                               "welcome",
                               "resource",
                               "shortlist",
+                              "team_card",
+                              "profile_sync",
                               "contact",
                               "decision"
                             ]
@@ -16113,6 +16242,8 @@
                       "welcome",
                       "resource",
                       "shortlist",
+                      "team_card",
+                      "profile_sync",
                       "contact",
                       "decision"
                     ]
@@ -16201,6 +16332,8 @@
                         "welcome",
                         "resource",
                         "shortlist",
+                        "team_card",
+                        "profile_sync",
                         "contact",
                         "decision"
                       ]
@@ -16407,6 +16540,8 @@
                         "welcome",
                         "resource",
                         "shortlist",
+                        "team_card",
+                        "profile_sync",
                         "contact",
                         "decision"
                       ]
@@ -56790,6 +56925,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "action_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Link your approved or attempted team_card action for this member. A provider receipt confirms posting to the team only."
+                  },
                   "dryRun": {
                     "type": "boolean",
                     "description": "Validate and render the card without posting or consuming a cooldown."
@@ -67650,6 +67790,21 @@
                             ],
                             "format": "uuid"
                           },
+                          "providerReceipt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "crm",
+                              "bigquery",
+                              "google-sheets",
+                              "s3",
+                              "postgres",
+                              "snowflake",
+                              null
+                            ]
+                          },
                           "issueKind": {
                             "type": [
                               "string",
@@ -71421,7 +71576,7 @@
                   "action_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "Bind a single CRM write to your reported contact action for independent confirmation."
+                    "description": "Link one member write to your contact (CRM) or profile_sync (Google Sheets, BigQuery, PostgreSQL, Snowflake or S3) action."
                   },
                   "organisation_ids": {
                     "type": "array",

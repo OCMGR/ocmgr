@@ -36,6 +36,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { getAction, reportAction } from '../src/community-actions.js';
 import {
   claimMemberCard,
   classifyError,
@@ -50,7 +51,9 @@ import {
   TEAM_TAG,
   tagMember,
 } from '../src/index.js';
+import { operationsAccess } from '../src/operations-access.js';
 import { placeOf } from '../src/routing/member-card.js';
+import { writeThreadFacts } from '../src/thread-facts.js';
 
 it('omits addresses from activity locations and keeps ordinary channel names', () => {
   expect(placeOf({ channelName: 'support' }, null)).toBe('#support');
@@ -371,6 +374,81 @@ describe.skipIf(databaseUrl() === null)('send a member card', () => {
     },
   );
 
+  it.each(['slack', 'teams'])(
+    'confirms one %s team post on a matching provider response, without counting outreach',
+    async (provider) => {
+      const opts = wire();
+      if (provider === 'teams') {
+        destination = await dbx.db.tenant(ws, async (tx) => {
+          const id = await seedConnection(tx, 'generic');
+          await tx
+            .update(schema.connections)
+            .set({ config: { connector: 'teams' } })
+            .where(eq(schema.connections.id, id));
+          return id;
+        });
+        const post = slack.post.bind(slack);
+        slack.post = async (p) => ({ ...(await post(p)), ts: '1700000000000' });
+      }
+      const user = operationsAccess(opts.actor, false, false);
+      const action = await opts.run((tx) =>
+        reportAction(tx, user, {
+          member_id: memberId,
+          kind: 'team_card',
+          state: 'attempted',
+          operation_key: 'share',
+          update_id: 'started',
+        }),
+      );
+      const input = {
+        memberId,
+        connectionId: destination,
+        channelId: 'CGENERAL',
+        actionId: action.id,
+      };
+      await expect(
+        sendMemberCard(input, { ...opts, actor: { type: 'user', id: 'someone-else' } }),
+      ).rejects.toThrow();
+      expect((await sendMemberCard({ ...input, dryRun: true }, opts)).dryRun).toBe(true);
+      expect((await opts.run((tx) => getAction(tx, user, action.id))).evidence).toBe('reported');
+      expect(slack.posts).toHaveLength(0);
+      expect((await sendMemberCard(input, opts)).sent).toBe(true);
+      expect((await sendMemberCard(input, opts)).replayed).toBe(true);
+      expect(slack.posts).toHaveLength(1);
+      const detail = await opts.run((tx) => getAction(tx, user, action.id));
+      expect(detail).toMatchObject({
+        state: 'succeeded',
+        kind: 'team_card',
+        evidence: 'confirmed',
+      });
+      expect(detail.history.filter((e) => e.source === `${provider}_receipt`)).toHaveLength(1);
+      expect(JSON.stringify(detail)).not.toContain('CGENERAL');
+      if (provider === 'slack') {
+        const mirror = async (channel: string) =>
+          opts.run(async (tx) => {
+            await writeThreadFacts(tx, destination, [
+              {
+                source: 'tightknit',
+                origin: 'slack',
+                threadRef: `slack:${channel}:171000000.00001`,
+                title: null,
+                url: null,
+                rootExternalId: null,
+                answerCount: 0,
+                postedAt: new Date().toISOString(),
+                answeredAt: null,
+              },
+            ]);
+            return (await getAction(tx, user, action.id)).history.filter(
+              (e) => e.source === 'tightknit_mirror',
+            );
+          });
+        expect(await mirror('COTHER')).toHaveLength(0);
+        expect(await mirror('CGENERAL')).toHaveLength(1);
+        expect(await mirror('CGENERAL')).toHaveLength(1);
+      }
+    },
+  );
   it('replays an event-derived Slack send with regenerated text without a second post', async () => {
     const event = await dbx.db.tenant(ws, (tx) =>
       recordEvent(tx, {

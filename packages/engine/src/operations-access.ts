@@ -38,7 +38,7 @@ export function forbidden(message = 'This action requires an authorised teammate
   throw new RequestRefusedError('FORBIDDEN', message);
 }
 export function checkOperations() {
-  if (process.env.OCMGR_WORKFLOWS !== 'on')
+  if (process.env.OCMGR_WORKFLOWS === 'off')
     throw new RequestRefusedError('CONFIG', 'Enable OCMGR_WORKFLOWS=on to use workflow reporting.');
 }
 export function visibility(a: OperationsAccess) {

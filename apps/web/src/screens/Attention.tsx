@@ -15,6 +15,17 @@ import './attention.css';
 type Item = Json200<'get_attention_item'>['item'];
 type Query = NonNullable<operations['list_attention_items']['parameters']['query']>;
 const labels: Record<string, string> = {
+  team_card: 'Team card',
+  profile_sync: 'Profile sync',
+  sync_queue: 'Queued for sync',
+  'google-sheets_receipt': 'Google Sheets confirmed one row written',
+  s3_receipt: 'S3 stored the export object',
+  postgres_receipt: 'PostgreSQL confirmed one row written',
+  snowflake_receipt: 'Snowflake confirmed one row written',
+  bigquery_receipt: 'BigQuery confirmed one row written',
+  tightknit_mirror: 'Tightknit recorded the same Slack post',
+  slack_receipt: 'Slack confirmed the team post',
+  teams_receipt: 'Microsoft Teams confirmed the team post',
   crm_queue: 'Queued for CRM',
   crm_receipt: 'CRM record saved',
   contact: 'CRM contact',
@@ -334,6 +345,26 @@ function Run({ initial }: { initial: string }) {
           ))}
         </div>
       ))}
+      {r.actions?.length ? (
+        <>
+          <strong>Member actions</strong>
+          {r.actions.map((action) => (
+            <div key={action.id}>
+              <p>
+                {wording(action.kind)} · {wording(action.state)} · {wording(action.evidence)}
+              </p>
+              <small>
+                {stamp(action.at)}
+                {action.receipts
+                  .map(wording)
+                  .map((text) => ` · ${text}`)
+                  .join('')}
+              </small>
+            </div>
+          ))}
+          {r.more_actions && <small>Showing the latest 20 actions.</small>}
+        </>
+      ) : null}
       {r.link && (
         <a href={r.link} target="_blank" rel="noreferrer">
           Open original run ↗

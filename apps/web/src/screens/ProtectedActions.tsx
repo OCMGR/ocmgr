@@ -259,7 +259,7 @@ export function Reporting({ id, webhook = false }: { id: string; webhook?: boole
   const enabled = useSession().data?.workflows;
   const workspace = useSession().data?.activeWorkspaceId;
   const keys =
-    useApiKeys(!!enabled).data?.keys.filter((k) => !k.revokedAt && !k.scopes.length) ?? [];
+    useApiKeys(!!enabled).data?.keys.filter((k) => !k.revokedAt && k.scopes?.length === 0) ?? [];
   const [name, setName] = useState('Community workflow');
   const [steps, setSteps] = useState('Prepare draft, Review, Send');
   const save = useMutation({

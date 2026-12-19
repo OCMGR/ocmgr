@@ -815,6 +815,8 @@
             "welcome",
             "resource",
             "shortlist",
+            "team_card",
+            "profile_sync",
             "contact",
             "decision"
           ]
@@ -942,6 +944,8 @@
             "welcome",
             "resource",
             "shortlist",
+            "team_card",
+            "profile_sync",
             "contact",
             "decision"
           ]
@@ -17451,6 +17455,10 @@
     ],
     "cliOptions": [
       {
+        "flags": "--action-id <id>",
+        "description": "Confirm a team_card action on a provider receipt"
+      },
+      {
         "flags": "--event-id <id>",
         "description": "Event data.event_id; derives a retry key for 30 days"
       },
@@ -17488,6 +17496,12 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "action_id": {
+          "description": "Link your approved or attempted team_card action for this member. A provider receipt confirms posting to the team only.",
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
         "dryRun": {
           "description": "Validate and render the card without posting or consuming a cooldown.",
           "type": "boolean"
@@ -18967,7 +18981,7 @@
       },
       {
         "flags": "--action-id <uuid>",
-        "description": "Link a single CRM write to a contact action"
+        "description": "Link one member write to a contact (CRM) or profile_sync (warehouse) action"
       },
       {
         "flags": "--confirm",
@@ -18987,7 +19001,7 @@
       "type": "object",
       "properties": {
         "action_id": {
-          "description": "Bind a single CRM write to your reported contact action for independent confirmation.",
+          "description": "Link one member write to your contact (CRM) or profile_sync (Google Sheets, BigQuery, PostgreSQL, Snowflake or S3) action.",
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"

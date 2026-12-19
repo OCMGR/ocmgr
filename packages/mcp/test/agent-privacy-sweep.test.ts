@@ -95,6 +95,46 @@ function sweep(ids: Ids): Record<string, Entry> {
     await ocmgr.call('run_query', { sql: 'select member_id, display_name from analytics.members' }),
   ];`;
   return {
+    list_gateway_actions: { id: Z },
+    propose_gateway_policy: { id: Z, revision: 1, rules: [], reason: 'setup' },
+    get_gateway_request: { id: Z },
+    decide_gateway_request: { id: Z, decision: 'declined', digest: '0'.repeat(64) },
+    configure_workflow_reporting: {
+      id: Z,
+      enabled: false,
+      plan: { name: 'Example', steps: [{ key: 'review', label: 'Review' }] },
+    },
+    start_workflow_run: { delivery: Z, subscription: Z },
+    report_workflow_progress: {
+      run_id: Z,
+      update_id: 'start',
+      sequence: 1,
+      state: 'running',
+      steps: [],
+    },
+    get_workflow_run: { id: Z },
+    list_member_timeline: { id: M },
+    list_community_actions: { member_id: M },
+    get_community_action: { id: Z },
+    report_community_action: {
+      member_id: M,
+      kind: 'welcome',
+      state: 'attempted',
+      operation_key: 'welcome',
+      update_id: 'try',
+    },
+    list_attention_items: {},
+    get_attention_summary: {},
+    get_attention_item: { id: Z },
+    triage_issue: { id: Z, action: 'claim', version: 1, key: 'claim' },
+    get_attention_preferences: { target: 'personal' },
+    set_attention_preferences: {
+      target: 'personal',
+      enabled: false,
+      connection: Z,
+      destination: 'test',
+      events: [],
+    },
     // Gateway reads exercise a live policy/member; mutations exercise the pre-handler refusals.
     create_gateway_server: {
       slug: 'new-vendor',
