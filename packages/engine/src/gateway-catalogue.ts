@@ -60,13 +60,16 @@ function walk(
 ) {
   if (depth > 12 || !record(raw) || Object.keys(raw).some((k) => !allowed.has(k))) return invalid();
   if (raw.type === 'object') {
+    // A tool with no arguments commonly omits properties; treat it as an empty,
+    // closed object so it can still be reviewed (extra keys are refused below).
+    const properties = raw.properties === undefined ? {} : raw.properties;
     if (
-      !record(raw.properties) ||
+      !record(properties) ||
       typeof raw.additionalProperties === 'object' ||
       (validate && !record(args))
     )
       return invalid();
-    const keys = Object.keys(raw.properties);
+    const keys = Object.keys(properties);
     const req = raw.required ?? [];
     if (!Array.isArray(req) || req.some((k) => !keys.includes(k))) return invalid();
     if (validate && record(args) && Object.keys(args).some((k) => !keys.includes(k)))
@@ -82,7 +85,7 @@ function walk(
       const value = record(args) && Object.hasOwn(args, k) ? args[k] : undefined;
       if (validate && value === undefined && req.includes(k)) return invalid();
       walk(
-        raw.properties[k],
+        properties[k],
         `${path}/${k.replaceAll('~', '~0').replaceAll('/', '~1')}`,
         req.includes(k),
         inputs,
@@ -167,4 +170,39 @@ export function validateProtectedCall(
   if (!rule || policy.generation !== generation || rule.fingerprint !== actHash(schema))
     return invalid();
   walk(schema, '', true, [], args, true);
+}
+const IDEMPOTENCY_KEYS = ['idempotency_key', 'idempotencyKey'] as const;
+/** The declared string idempotency property an omitted act call key may fill, if any. */
+export function declaredIdempotencyKey(schema: unknown, args: Record<string, unknown>) {
+  const properties = record(schema) && record(schema.properties) ? schema.properties : {};
+  return IDEMPOTENCY_KEYS.find((key) => {
+    const property = properties[key];
+    return record(property) && property.type === 'string' && !Object.hasOwn(args, key);
+  });
+}
+/**
+ * Validate a protected call against the reviewed live schema, then add the act
+ * call key to a declared idempotency property when the caller omitted it, so a
+ * crash before journaling cannot repeat a vendor write the vendor could dedupe.
+ * The key is only added when the schema still accepts the call with it.
+ */
+export function protectedForwardArguments(
+  policy: GatewayPolicy,
+  generation: number,
+  tool: string,
+  schema: unknown,
+  args: Record<string, unknown>,
+  resolve: (args: Record<string, unknown>) => unknown,
+  callKey?: string,
+): Record<string, unknown> {
+  validateProtectedCall(policy, generation, tool, schema, resolve(args));
+  const key = callKey ? declaredIdempotencyKey(schema, args) : undefined;
+  if (!key) return args;
+  const candidate = { ...args, [key]: callKey };
+  try {
+    validateProtectedCall(policy, generation, tool, schema, resolve(candidate));
+    return candidate;
+  } catch {
+    return args;
+  }
 }

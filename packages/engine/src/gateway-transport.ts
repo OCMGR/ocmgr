@@ -10,7 +10,11 @@ import { readCredentials } from './credentials.js';
 import { RequestRefusedError } from './errors.js';
 import { gatewayServerRow } from './gateway.js';
 import { gatewayUpstreamToken } from './gateway-auth.js';
-import { boundedCatalogue, validateProtectedCall } from './gateway-catalogue.js';
+import {
+  boundedCatalogue,
+  protectedForwardArguments,
+  validateProtectedCall,
+} from './gateway-catalogue.js';
 import { ephemeralRow, storeEphemeralReferences } from './gateway-ephemeral.js';
 import { observeGateway } from './gateway-observation.js';
 import {
@@ -469,12 +473,14 @@ export async function gatewayCallTool(
                     const definition = live.get(tool);
                     if (!definition)
                       throw new RequestRefusedError('FORBIDDEN', 'Action no longer available.');
-                    validateProtectedCall(
+                    forwarded = protectedForwardArguments(
                       policy,
                       server.tokenVersion,
                       tool,
                       definition.inputSchema,
-                      replaceGatewayArguments(args, resolved.replacements),
+                      args,
+                      (value) => replaceGatewayArguments(value, resolved.replacements),
+                      callKey,
                     );
                   } else if (callKey) {
                     // Live vendor schema, never part of Datum tools/list. Bound pagination.
