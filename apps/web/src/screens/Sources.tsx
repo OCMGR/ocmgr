@@ -10,12 +10,14 @@ import { sourceName as kindName } from '../lib/language.js';
 import { shortAgo } from '../lib/since.js';
 import { isCompletedCsv, isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
+import { Explore } from '../ui/IntegrationCatalogue.js';
+import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Control, cx } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
-import { SourceIcon } from '../ui/SourceIcon.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { ActionsMenu, reconnectHref } from './Source.js';
+import { sourceOptions } from './SourceConnect.js';
 
 const reasons = {
   email_scope_missing: 'Email scope missing',
@@ -111,6 +113,72 @@ function healthTip(c: Connection): { content: string; docsHref: string } | undef
   };
 }
 
+function SourceRuns({ runs }: { runs: Connection['runs7d'] }) {
+  if (!runs) return <>—</>;
+  const { total, failed, days } = runs;
+  const peak = Math.max(1, ...(days ?? []).map((day) => day.total));
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+      {days?.length === 7 && (
+        <Tooltip
+          mark="none"
+          content={
+            <span className="flex flex-col gap-1 tabular-nums">
+              <strong>24 hours starting at {days[0]?.startedAt.slice(11, 16)} UTC</strong>
+              {days.map((day) => (
+                <span key={day.startedAt} className="flex justify-between gap-4">
+                  <span>{day.startedAt.slice(0, 10)}</span>
+                  <span>
+                    {grouped(day.total)} {day.total === 1 ? 'run' : 'runs'} · {grouped(day.failed)}{' '}
+                    failed
+                  </span>
+                </span>
+              ))}
+            </span>
+          }
+        >
+          <span
+            role="img"
+            aria-label="Daily runs and failures over the last seven days"
+            className="flex h-7 w-[80px] shrink-0 items-end gap-[3px]"
+          >
+            {days.map((day, i) => (
+              <span
+                key={day.startedAt}
+                className={cx(
+                  'flex grow flex-col overflow-hidden rounded-t-[2px]',
+                  !day.total && 'bg-rule',
+                )}
+                style={{ height: day.total ? `max(3px, ${(day.total / peak) * 100}%)` : '2px' }}
+              >
+                {day.failed > 0 && (
+                  <span
+                    className="min-h-0.5 bg-danger"
+                    style={{ height: `${(day.failed / day.total) * 100}%` }}
+                  />
+                )}
+                {day.total > day.failed && (
+                  <span
+                    className={cx('grow', i === days.length - 1 ? 'bg-accent' : 'bg-accent-tint')}
+                  />
+                )}
+              </span>
+            ))}
+          </span>
+        </Tooltip>
+      )}
+      {total === 0 ? (
+        <span className="text-muted">No runs</span>
+      ) : (
+        <span>
+          {grouped(total)} {total === 1 ? 'run' : 'runs'} ·{' '}
+          <span className={failed ? 'text-danger' : 'text-muted'}>{grouped(failed)} failed</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function Sources() {
   const phone = usePhone();
   const search = useSearch({ from: '/sources' });
@@ -138,6 +206,17 @@ export function Sources() {
   const all = (connections.data?.connections ?? []).filter(isShownSource);
   const unhealthy = all.filter((c) => sourceHealth(c).state === 'attention').length;
   const accounts = all.reduce((n, c) => n + (c.direction === 'sink' ? 0 : c.identityCount), 0);
+  const latest = all.reduce(
+    (at, c) => (c.lastEventAt && c.lastEventAt > at ? c.lastEventAt : at),
+    '',
+  );
+  const syncing = all.filter(
+    (c) => !isCompletedCsv(c) && ['healthy', 'ingesting'].includes(sourceHealth(c).state),
+  ).length;
+  const options = sourceOptions(
+    connectors.data?.connectors ?? [],
+    new Set(all.map((c) => c.connector ?? c.kind)),
+  );
   const rows = all
     .filter(
       (c) =>
@@ -189,12 +268,13 @@ export function Sources() {
     },
   });
   const connect = (
-    <a
+    <Link
       className="pressable inline-block rounded-full md:rounded-control bg-accent px-3 py-2 text-base font-semibold text-on-accent hover:opacity-90"
-      href="/sources/connect"
+      to="/sources/connect"
     >
-      {phone ? '+ Connect' : 'Connect a source'}
-    </a>
+      <span aria-hidden="true">+ </span>
+      {phone ? 'Connect' : 'Connect a source'}
+    </Link>
   );
   return (
     <>
@@ -263,8 +343,31 @@ export function Sources() {
           )}
         </p>
       )}
-      <div className="min-h-0 grow overflow-auto">
-        <div className="hidden md:flex min-h-toolbar items-center gap-2 border-b border-rule px-6 text-base">
+      <div className="min-h-0 grow overflow-auto md:px-7 md:py-6">
+        {connections.isSuccess && (
+          <div className="mb-6 hidden rounded-sheet border border-rule py-4 md:grid md:grid-cols-4 md:divide-x md:divide-rule">
+            {[
+              ['Syncing', syncing],
+              ['Needs attention', unhealthy],
+              ['Accounts', grouped(accounts)],
+              ['Latest event', latest ? shortAgo(latest) : '—'],
+            ].map(([label, value]) => (
+              <div key={label} className="px-5">
+                <div className="text-base text-muted">{label}</div>
+                <div className="mt-1 flex items-center gap-2 text-fact font-semibold tabular-nums">
+                  {label === 'Syncing' && !!syncing && (
+                    <span className="size-2 rounded-full bg-healthy" />
+                  )}
+                  {connections.isPending ? '—' : value}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="mb-3 hidden flex-wrap items-center gap-2 text-base md:flex">
+          <h2 className="mr-auto text-section font-semibold">
+            Connected <span className="text-base font-normal text-muted">{all.length}</span>
+          </h2>
           <label className="text-muted">
             Filter{' '}
             <select
@@ -282,7 +385,6 @@ export function Sources() {
           <Control aria-pressed={attention} onClick={() => setAttention(!attention)}>
             Needs attention <span className="ml-1 font-mono text-cap text-danger">{unhealthy}</span>
           </Control>
-          <div className="grow" />
           <select
             aria-label="Sort sources"
             value={sort}
@@ -294,7 +396,7 @@ export function Sources() {
           </select>
         </div>
         {!connections.error && (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:rounded-panel md:border md:border-rule">
             <table className="w-full md:min-w-[700px] table-fixed border-collapse text-left">
               <caption className="sr-only">Connected sources and their health</caption>
               <colgroup className="md:hidden">
@@ -302,11 +404,11 @@ export function Sources() {
                 <col className="w-20" />
               </colgroup>
               <colgroup className="hidden md:table-column-group">
-                <col className="w-[24%]" />
-                <col className="w-[24%]" />
-                <col className="w-[13%]" />
-                <col className="w-[8%]" />
-                <col className="w-[18%]" />
+                <col className="w-[20%] xl:w-[22%]" />
+                <col className="w-[22%]" />
+                <col className="w-[20%]" />
+                <col className="w-[10%] xl:w-[8%]" />
+                <col className="w-[15%]" />
                 <col className="w-[9%]" />
                 <col className="w-[4%]" />
               </colgroup>
@@ -315,11 +417,11 @@ export function Sources() {
                   <th className="pl-[62px] font-normal">Source</th>
                   <th className="font-normal">Health</th>
                   <th className="font-normal">
-                    <Tooltip content="Imports and polls started in the last seven days, and how many failed.">
+                    <Tooltip content="Each bar covers 24 hours, oldest first. Red shows failures, including deliveries that could not be imported.">
                       Runs 7d
                     </Tooltip>
                   </th>
-                  <th className="pr-4 text-right font-normal">Accounts</th>
+                  <th className="pr-2 text-right font-normal xl:pr-4">Accounts</th>
                   <th className="pl-4 font-normal">
                     <Tooltip
                       content="Share of this source's accounts with a verified email, which lets Datum link people automatically."
@@ -372,7 +474,12 @@ export function Sources() {
                     .filter((g) => g.rows.length)
                     .map((group) => (
                       <Fragment key={group.name}>
-                        <tr className="h-thead border-b border-rule bg-panel">
+                        <tr
+                          className={cx(
+                            'h-thead border-b border-rule bg-panel',
+                            !phone && !unhealthy && 'sr-only',
+                          )}
+                        >
                           <th
                             colSpan={phone ? 2 : 7}
                             scope="rowgroup"
@@ -448,17 +555,11 @@ export function Sources() {
                               key={c.id}
                               data-testid={`source-${c.id}`}
                               data-state={health.state}
-                              className="h-need-m md:h-row cursor-pointer border-b border-rule hover:bg-wash"
+                              className="h-need-m md:h-[72px] cursor-pointer border-b border-rule last:border-0 hover:bg-wash"
                             >
                               <td className="py-2 pr-4 pl-4 md:pl-6">
                                 <div className="flex items-center gap-2.5">
-                                  <span className="flex size-9 md:size-7 shrink-0 items-center justify-center rounded-control bg-wash text-cap font-semibold">
-                                    <SourceIcon
-                                      kind={c.connector ?? c.kind}
-                                      name={sourceName(c)}
-                                      size={16}
-                                    />
-                                  </span>
+                                  <IntegrationIcon kind={k} size={26} />
                                   <div className="min-w-0">
                                     <Link
                                       to="/sources/$id"
@@ -591,20 +692,9 @@ export function Sources() {
                                 )}
                               </td>
                               <td className="hidden md:table-cell text-cell">
-                                {!c.runs7d ? (
-                                  '—'
-                                ) : c.runs7d.total === 0 ? (
-                                  <span className="text-muted">No runs</span>
-                                ) : (
-                                  <>
-                                    {c.runs7d.total} {c.runs7d.total === 1 ? 'run' : 'runs'} ·{' '}
-                                    <span className={c.runs7d.failed ? 'text-danger' : ''}>
-                                      {c.runs7d.failed} failed
-                                    </span>
-                                  </>
-                                )}
+                                <SourceRuns runs={c.runs7d} />
                               </td>
-                              <td className="hidden md:table-cell pr-4 text-right text-row font-semibold tabular-nums text-ink">
+                              <td className="hidden md:table-cell pr-2 xl:pr-4 text-right text-row font-semibold tabular-nums text-ink">
                                 {c.direction === 'sink' ? (
                                   <span className="font-normal text-muted">—</span>
                                 ) : (
@@ -629,7 +719,7 @@ export function Sources() {
                                         </span>
                                       )}
                                     </div>
-                                    <div className="h-[3px] w-30 rounded-kbd bg-wash">
+                                    <div className="h-[3px] w-30 max-w-full rounded-kbd bg-wash">
                                       <div
                                         className="h-full rounded-kbd bg-muted"
                                         style={{ width: `${c.matching.share * 100}%` }}
@@ -639,11 +729,7 @@ export function Sources() {
                                 )}
                               </td>
                               <td className="hidden md:table-cell pr-3 text-right text-fine text-muted">
-                                {health.state === 'ingesting'
-                                  ? 'now'
-                                  : c.lastEventAt
-                                    ? shortAgo(c.lastEventAt)
-                                    : 'never'}
+                                {c.lastEventAt ? shortAgo(c.lastEventAt) : 'never'}
                               </td>
                               <td className="hidden md:table-cell pr-3">
                                 {isOwner && (
@@ -754,6 +840,11 @@ export function Sources() {
                 </div>
               )
             )}
+          </div>
+        )}
+        {isOwner && !phone && connections.isSuccess && (
+          <div className="mt-7">
+            <Explore area="sources" items={options} />
           </div>
         )}
       </div>

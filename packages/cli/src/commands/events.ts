@@ -377,7 +377,7 @@ export function registerEvents(program: Command): void {
           throw new CliError(
             'CONFIG',
             'The operator portal is self-host only.',
-            'Use events destination commands or Settings → Destinations.',
+            'Use events destination commands or Destinations.',
           );
         const client = eventsClientFromEnv();
         if (client === null) throw new OutpostNotConfiguredError();

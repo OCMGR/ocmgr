@@ -324,7 +324,7 @@ export function AgentPane({
         </p>
       ) : !loading && routines.length === 0 && agents.length === 0 ? (
         <p className="text-base text-muted">
-          <Link to="/settings" search={{ section: 'destinations' }} className="text-accent-text">
+          <Link to="/destinations" className="text-accent-text">
             Add a Claude routine
           </Link>
           , or ask ChatGPT to subscribe to <code>{event}</code>.

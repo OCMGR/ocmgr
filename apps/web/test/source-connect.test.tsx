@@ -16,7 +16,9 @@ it('groups the picker from catalogue data and searches it', async () => {
     'Enrichment',
     'CRM',
   ])
-    expect(await screen.findByRole('region', { name: category })).toBeVisible();
+    expect(
+      await screen.findByRole('button', { name: new RegExp('^' + category + ' ') }),
+    ).toBeVisible();
   for (const connector of CONNECTOR_FIXTURES.filter((c) => c.direction !== 'sink'))
     expect(screen.getByRole('heading', { name: connector.name, level: 3 })).toBeVisible();
   await user.type(screen.getByRole('searchbox', { name: 'Search connectors' }), 'Discourse');
@@ -32,7 +34,7 @@ it('groups the picker from catalogue data and searches it', async () => {
  */
 it('leaves write-only kinds off the source picker and sends them to Destinations', async () => {
   mountAt('/sources/connect');
-  await screen.findByRole('region', { name: 'Community platforms' });
+  await screen.findByRole('button', { name: /^Community platforms / });
   expect(screen.queryByRole('heading', { name: 'Snowflake', level: 3 })).toBeNull();
   expect(screen.queryByText('writes only')).toBeNull();
   expect(screen.getByRole('button', { name: /^All / })).toHaveTextContent(
@@ -43,23 +45,23 @@ it('leaves write-only kinds off the source picker and sends them to Destinations
 it('connects a write-only kind under Destinations, from an old source link too', async () => {
   mountAt('/sources/connect/piece:snowflake');
   expect(await screen.findByRole('heading', { name: 'Connect Snowflake', level: 1 })).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Destinations' })).toHaveAttribute(
-    'href',
-    '/settings?section=destinations',
-  );
+  expect(
+    within(screen.getByRole('main')).getByRole('link', { name: 'Destinations' }),
+  ).toHaveAttribute('href', '/destinations');
   expect(screen.queryByRole('link', { name: 'Back to the picker' })).toBeNull();
   expect(screen.queryByRole('searchbox', { name: 'Search connectors' })).toBeNull();
 });
 
-/**
- * `category` is a registry enum key, not a display label. The group heading
- * supplies the readable category name without repeating it on every card.
- */
-it('labels a group with the category word, never the enum key', async () => {
-  mountAt('/sources/connect');
-  const group = await screen.findByRole('region', { name: 'CRM' });
-  expect(within(group).queryByText(/crm-warehouse/i)).toBeNull();
-  expect(within(group).getAllByText('CRM')).toHaveLength(1);
+it('uses readable categories and narrows the grid without losing other connectors', async () => {
+  const { user } = mountAt('/sources/connect');
+  const crm = await screen.findByRole('button', { name: /^CRM / });
+  expect(screen.queryByText(/crm-warehouse/i)).toBeNull();
+  await user.click(crm);
+  expect(crm).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('heading', { name: 'HubSpot' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Slack' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: /^All / }));
+  expect(screen.getByRole('heading', { name: 'Slack' })).toBeVisible();
 });
 
 /**
@@ -89,13 +91,15 @@ it('shows a kind whose category this screen has never heard of', async () => {
   );
   mountAt('/sources/connect');
 
-  const group = await screen.findByRole('region', { name: 'telemetry' });
+  await screen.findByRole('button', { name: 'telemetry 1' });
   expect(screen.getByRole('button', { name: /^All / })).toHaveTextContent(
     `All ${CONNECTOR_FIXTURES.filter((c) => c.direction !== 'sink').length + 1}`,
   );
-  expect(within(group).getByRole('heading', { name: 'Telemetry Thing', level: 3 })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Telemetry Thing', level: 3 })).toBeVisible();
   // The known five keep their order, and the newcomer goes last.
-  const headings = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'));
+  const headings = screen
+    .getAllByRole('button', { pressed: false })
+    .map((r) => r.textContent?.replace(/ \d+$/, ''));
   expect(headings).toEqual([
     'Community platforms',
     'Developer',

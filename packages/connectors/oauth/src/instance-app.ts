@@ -301,7 +301,7 @@ export function oauthAppCredentials(
     throw new OAuthInstanceAppError('Reconnect this connection with the selected customer app.');
   const reconnect =
     kind === 'piece:google-sheets'
-      ? 'Reconnect Google Sheets from Settings → Destinations.'
+      ? 'Reconnect Google Sheets from Destinations.'
       : 'Reconnect this source from Settings → Sources.';
   const app = configuredApp(kind, env, true);
   if (!app) throw new OAuthInstanceAppError(`This instance's app is not configured. ${reconnect}`);

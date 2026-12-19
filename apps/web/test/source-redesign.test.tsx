@@ -185,6 +185,7 @@ it('groups attention first and reads runs, matching and last event from the serv
     'source-healthy',
   ]);
   expect(row).toHaveTextContent('12 runs · 1 failed');
+  expect(within(row).queryByRole('img', { name: /Daily runs and failures/ })).toBeNull();
   expect(row).toHaveTextContent('0%');
   expect(row).toHaveTextContent('no email scope');
   expect(within(row).getByRole('link', { name: 'Grant email scope' })).toHaveAttribute(
@@ -193,6 +194,47 @@ it('groups attention first and reads runs, matching and last event from the serv
   );
   await user.click(screen.getByRole('button', { name: /Needs attention/ }));
   expect(screen.queryByTestId('source-healthy')).toBeNull();
+});
+
+it('does not treat an in-progress import as a new event', async () => {
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [{ ...slack, health: { state: 'ingesting' }, lastEventAt: null }],
+      }),
+    ),
+  );
+  mountAt('/sources');
+  const row = await screen.findByTestId('source-c1');
+  expect(row).toHaveTextContent('never');
+  expect(screen.getByText('Latest event').parentElement).toHaveTextContent('—');
+});
+
+it('shows seven daily run bars, including quiet days, and gives keyboard users exact counts', async () => {
+  const days = [2, 0, 1, 4, 0, 2, 3].map((total, i) => ({
+    startedAt: new Date(Date.UTC(2026, 9, 13 + i, 12)).toISOString(),
+    total,
+    failed: i === 3 ? 1 : 0,
+  }));
+  server.use(
+    http.get('/v1/connections', () =>
+      HttpResponse.json({
+        connections: [{ ...slack, runs7d: { ...slack.runs7d, days } }],
+      }),
+    ),
+  );
+  mountAt('/sources');
+  const row = await screen.findByTestId('source-c1');
+  const chart = within(row).getByRole('img', { name: /Daily runs and failures/ });
+  expect(chart.children).toHaveLength(7);
+  expect(row).toHaveTextContent('12 runs · 1 failed');
+  keyboardFocus(chart);
+  const tooltip = await screen.findByRole('tooltip');
+  expect(tooltip).toHaveTextContent('12:00 UTC');
+  expect(tooltip).toHaveTextContent('2026-10-14');
+  expect(tooltip).toHaveTextContent('0 runs · 0 failed');
+  expect(tooltip).toHaveTextContent('4 runs · 1 failed');
+  expect(tooltip).toHaveTextContent('2026-10-19');
 });
 
 it('verifies every filtered source even if an earlier check fails', async () => {

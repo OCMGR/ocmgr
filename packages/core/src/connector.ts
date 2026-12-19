@@ -208,7 +208,7 @@ export function renderSetup(
   // A callback needs provider state and cannot start consent. Keep it in
   // the registration values, and send people to the actual setup screen.
   const setupUrl = new URL(
-    `${kind === 'piece:google-sheets' || kind === 'piece:salesforce' ? '/settings/destinations' : '/sources'}/connect/${encodeURIComponent(kind)}`,
+    `${kind === 'piece:google-sheets' || kind === 'piece:salesforce' ? '/destinations' : '/sources'}/connect/${encodeURIComponent(kind)}`,
     publicUrl,
   ).href;
   const render = (text: string) =>
@@ -733,8 +733,26 @@ export type SourceHealth = z.infer<typeof SourceHealth>;
 export const ConnectionHealth = z.object({
   health: SourceHealth,
   runs7d: z
-    .object({ total: z.int().nonnegative(), failed: z.int().nonnegative() })
-    .describe('Runs started in the last seven days, including enrichment provenance siblings.'),
+    .object({
+      total: z.int().nonnegative(),
+      failed: z.int().nonnegative(),
+      days: z
+        .array(
+          z.object({
+            startedAt: z.iso.datetime(),
+            total: z.int().nonnegative(),
+            failed: z.int().nonnegative(),
+          }),
+        )
+        .length(7)
+        .optional()
+        .describe(
+          'Seven consecutive 24-hour intervals, oldest first, including empty intervals. Each startedAt is the UTC start of that interval.',
+        ),
+    })
+    .describe(
+      'Run groups and failed inbound deliveries over the last seven days, including enrichment provenance siblings.',
+    ),
   matching: z
     .object({
       verifiedEmailAccounts: z.int().nonnegative(),

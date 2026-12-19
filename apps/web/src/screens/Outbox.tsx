@@ -136,8 +136,7 @@ export function Outbox() {
         </Link>
       )}
       <Link
-        to="/settings"
-        search={{ section: 'destinations' }}
+        to="/destinations"
         className="pressable rounded-control border border-rule px-2.5 py-1.5"
       >
         Manage destinations
@@ -818,9 +817,8 @@ function Receipt({
         )}
         <Link
           className="text-accent-text"
-          to="/settings"
+          to="/destinations"
           search={{
-            section: 'destinations',
             ...(row.channel === 'agent'
               ? { subscription: row.destinationId }
               : {

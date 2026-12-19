@@ -113,7 +113,7 @@ describe('phone shell', () => {
     expect(within(sheet).queryByRole('link', { name: 'Links' })).toBeNull();
     expect(within(sheet).getByRole('link', { name: 'Destinations' })).toHaveAttribute(
       'href',
-      '/settings?section=destinations',
+      '/destinations',
     );
     await user.click(within(sheet).getByRole('link', { name: 'Routing' }));
     await waitFor(() => expect(router.state.location.search).toMatchObject({ section: 'routing' }));

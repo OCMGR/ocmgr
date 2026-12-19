@@ -558,9 +558,11 @@ What to look at, not just that it exits 0:
       single id in `members` — still one person. Two ids means it really split.
 - [ ] `split_identity` without `never_again` writes no negative assertions:
       `negativeGroupId` is absent.
-- [ ] `list_connections` returns `health`, `runs7d: {total, failed}` and
+- [ ] `list_connections` returns `health`, `runs7d: {total, failed, days}` and
       `matching: {verifiedEmailAccounts, share, reason?}`, with no `config`,
-      credential or email address. `get_connection` agrees on `health`.
+      credential or email address. The seven entries in `days` are 24 hours
+      apart in ascending order. Their totals and failures add up to the
+      corresponding weekly figures. `get_connection` agrees on `health`.
       Paused is not attention; missing Slack email scope is attention. A
       non-OAuth reconnect fix is `replace_token`. Empty, sink and enrichment
       matching shares are null; source account counts include staff.

@@ -75,13 +75,12 @@ it('files a write-only connection under Destinations, not Sources', async () => 
 it('moves an old source link for a write-only connection to Destinations', async () => {
   mountAt('/sources/c-sink');
   expect(await screen.findByRole('heading', { name: 'Snowflake', level: 1 })).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Destinations' })).toHaveAttribute(
-    'href',
-    '/settings?section=destinations',
-  );
+  expect(
+    within(screen.getByRole('main')).getByRole('link', { name: 'Destinations' }),
+  ).toHaveAttribute('href', '/destinations');
   expect(screen.getByRole('link', { name: 'Overview' })).toHaveAttribute(
     'href',
-    '/settings/destinations/connections/c-sink',
+    '/destinations/connections/c-sink',
   );
   expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull();
 });

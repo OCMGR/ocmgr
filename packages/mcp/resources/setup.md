@@ -73,7 +73,7 @@ generic source's intake log. **Errors only** narrows that log; selecting a
 receipt shows the retained payload, and **Replay** creates a new receipt id.
 Transport payloads expire after 14 days. **Pause / Resume** updates a connection;
 it does not remove its history. Write-only connections stay labelled in Sources
-and link to **Settings → Destinations → Sinks**.
+and link to **Destinations → Add destination**.
 
 Ask the connector what it needs before creating anything:
 

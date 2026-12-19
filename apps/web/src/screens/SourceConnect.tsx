@@ -3,8 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from '@tanstack/react-router';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { ApiError, api, unwrap } from '../api/client.js';
+import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import {
+  type Connector,
   type ConnectorSetup,
   useConnector,
   useConnectors,
@@ -14,7 +16,15 @@ import {
 import { hasFileDiagnostics } from '../api/verification.js';
 import { setupGuideUrl } from '../lib/docs.js';
 import { providerHref } from '../lib/redirect.js';
+import { isShownSource } from '../lib/source-health.js';
 import { Field, inputClass, SearchInput } from '../ui/Field.js';
+import {
+  CatalogueToolbar,
+  IntegrationGrid,
+  IntegrationTile,
+  prioritize,
+} from '../ui/IntegrationCatalogue.js';
+import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { OwnAppSteps, SetupCliFooter, SetupValues } from '../ui/OwnAppSteps.js';
 import { Control, cx } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
@@ -46,7 +56,7 @@ function parseSetting(value: string): unknown {
  * Only kinds something is read from. A write-only kind (`direction: 'sink'`:
  * Amplitude, Segment, Mixpanel, PostHog Analytics, BigQuery, Salesforce,
  * Snowflake, Postgres, S3, Google Sheets) holds the credential a destination
- * writes with, so it is connected from Settings → Destinations and is not on
+ * writes with, so it is connected from Destinations and is not on
  * this picker. HubSpot reads and writes, so it is on both.
  */
 const CATEGORIES = [
@@ -82,6 +92,45 @@ function groupsFor(rows: readonly { category: string }[]): [string, string][] {
 const writesOnly = (connector: { direction: string } | undefined) =>
   connector?.direction === 'sink';
 
+// Stable starting order for the grid. Additional registry entries follow in
+// their original order, including connectors in newly introduced categories.
+const sourceOrder = [
+  'slack',
+  'github',
+  'discord',
+  'discourse',
+  'piece:hubspot',
+  'piece:zoom',
+  'teams',
+  'piece:reddit',
+  'piece:youtube',
+  'piece:calendly',
+  'meetup',
+  'luma',
+  'piece:posthog',
+  'piece:typeform',
+  'generic',
+  'csv',
+  'commonroom',
+  'enrichment',
+  'stackoverflow',
+  'dev',
+  'circle',
+];
+
+export function sourceOptions(connectors: Connector[], connected: Set<string>) {
+  return connectors
+    .filter((c) => !writesOnly(c))
+    .map((c) => ({
+      kind: c.kind,
+      name: c.name,
+      description: c.description,
+      credential: c.credential,
+      category: categoryLabel(c.category),
+      connected: connected.has(c.kind),
+    }));
+}
+
 export function SourceConnect({ kind }: { kind?: string } = {}) {
   const phone = usePhone();
   const catalogue = useConnectors();
@@ -89,13 +138,31 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
   const [category, setCategory] = useState('');
   const rows = (catalogue.data?.connectors ?? []).filter((r) => !writesOnly(r));
   const groups = groupsFor(rows);
+  const connections = useConnections();
+  const connected = new Set(
+    (connections.data?.connections ?? []).filter(isShownSource).map((c) => c.connector ?? c.kind),
+  );
+  const selected = rows.find((c) => c.kind === kind);
+  const activeCategory = selected?.category ?? category;
+  const options = sourceOptions(rows, connected);
+  const matches = prioritize(
+    options.filter(
+      (c) =>
+        (!activeCategory || c.category === categoryLabel(activeCategory)) &&
+        [c.kind, c.name, c.description, c.credential, c.category]
+          .join(' ')
+          .toLowerCase()
+          .includes(search.trim().toLowerCase()),
+    ),
+    kind ? [kind, ...sourceOrder.filter((k) => k !== kind)] : sourceOrder,
+  );
   return (
     <>
       <PageHeader
         {...(phone ? { parent: { label: 'Sources', to: '/sources' } } : {})}
         phoneActions={null}
         title="Connect a source"
-        summary="Bring the people and what they do into one place."
+        summary="Choose where to import people and activity from."
         actions={
           <Link to="/sources" className="text-base text-muted">
             Cancel
@@ -110,156 +177,175 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
           </p>
         </div>
       )}
-      <div className="flex min-h-0 grow overflow-hidden max-xl:flex-col max-xl:overflow-y-auto">
-        <div
-          className={cx(
-            'min-w-0 flex-1 overflow-y-auto px-4 md:px-6 py-5 max-xl:shrink-0',
-            kind && 'hidden md:block',
-          )}
-        >
-          <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-rule pb-5">
-            <SearchInput
-              label="Search connectors"
-              placeholder={phone ? 'Find a tool' : 'Search sources'}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="mb-2 w-full max-md:h-search-m max-md:rounded-sheet max-md:border-0 max-md:bg-wash"
-            />
-            <Control
-              aria-pressed={!category}
-              onClick={() => setCategory('')}
-              className={cx('hidden md:inline-flex', !category && 'bg-accent-wash')}
-            >
-              All {rows.length}
-            </Control>
-            {groups.map(([key, label]) => (
-              <Control
-                key={key}
-                aria-pressed={category === key}
-                onClick={() => setCategory(key)}
-                className={cx('hidden md:inline-flex', category === key && 'bg-accent-wash')}
-              >
-                {label} {rows.filter((r) => r.category === key).length}
-              </Control>
-            ))}
+      <div className="flex min-h-0 grow overflow-hidden">
+        {!phone ? (
+          <div
+            className={cx(
+              'min-w-0 overflow-y-auto px-7 py-6',
+              kind
+                ? 'hidden w-[38%] max-w-[454px] shrink-0 border-r border-rule bg-panel xl:block'
+                : 'grow',
+            )}
+          >
+            {kind ? (
+              <div className="mb-5 flex items-center justify-between gap-2">
+                <h2 className="text-row font-semibold">
+                  {selected ? categoryLabel(selected.category) : 'Sources'} · {matches.length}
+                </h2>
+                <Link to="/sources/connect" className="text-base font-medium text-accent-text">
+                  ← All sources
+                </Link>
+              </div>
+            ) : (
+              <CatalogueToolbar
+                area="sources"
+                groups={[
+                  { key: '', label: 'All', count: rows.length },
+                  ...groups.map(([key, label]) => ({
+                    key,
+                    label,
+                    count: rows.filter((c) => c.category === key).length,
+                  })),
+                ]}
+                category={category}
+                onCategory={setCategory}
+                search={search}
+                onSearch={setSearch}
+              />
+            )}
+            {catalogue.error && <p role="alert">{catalogue.error.message}</p>}
+            {catalogue.isPending && <p className="text-muted">Loading sources…</p>}
+            <IntegrationGrid single={!!kind}>
+              {matches.map((item) => (
+                <IntegrationTile
+                  key={item.kind}
+                  item={item}
+                  selected={kind === item.kind}
+                  compact={!!activeCategory}
+                  filtered={!!activeCategory}
+                />
+              ))}
+            </IntegrationGrid>
+            {!matches.length && !!rows.length && (
+              <p className="text-base text-muted">No sources match this search.</p>
+            )}
           </div>
-          {catalogue.error && <p role="alert">{catalogue.error.message}</p>}
-          {catalogue.isPending && <p className="text-muted">Loading sources…</p>}
-          {phone && !category && !search && (
-            <h2 className="mb-2 text-section-m font-semibold">Suggested</h2>
-          )}
-          {phone && category && (
-            <button
-              type="button"
-              className="mb-3 text-base text-accent-text"
-              onClick={() => setCategory('')}
-            >
-              ‹ All categories
-            </button>
-          )}
-          {groups
-            .filter(([key]) => !category || category === key)
-            .map(([key, label]) => {
-              const matches = rows.filter(
-                (r) =>
-                  r.category === key &&
-                  (!phone ||
-                    category ||
-                    search ||
-                    ['slack', 'github', 'discourse', 'piece:hubspot', 'piece:zoom'].includes(
-                      r.kind,
-                    )) &&
-                  `${r.name} ${r.kind} ${r.description}`
-                    .toLowerCase()
-                    .includes(search.toLowerCase()),
-              );
-              return (
-                matches.length > 0 && (
-                  <section key={key} aria-label={label} className="md:mb-7">
-                    <h2
-                      className={cx(
-                        'mb-3 text-base font-semibold text-ink',
-                        phone && !category && !search && 'hidden',
-                      )}
-                    >
-                      {label}{' '}
-                      <span className="text-fine font-normal text-muted">· {matches.length}</span>
-                    </h2>
-                    <div className="grid grid-cols-1 gap-0 md:grid-cols-2 md:gap-3 lg:grid-cols-3">
-                      {matches.map((r) => (
-                        <Link
-                          key={r.kind}
-                          to="/sources/connect/$kind"
-                          params={{ kind: r.kind }}
+        ) : (
+          !kind && (
+            <div className="min-w-0 flex-1 overflow-y-auto px-4 py-5">
+              <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-rule pb-5">
+                <SearchInput
+                  label="Search connectors"
+                  placeholder="Find a tool"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="mb-2 w-full max-md:h-search-m max-md:rounded-sheet max-md:border-0 max-md:bg-wash"
+                />
+              </div>
+              {catalogue.error && <p role="alert">{catalogue.error.message}</p>}
+              {catalogue.isPending && <p className="text-muted">Loading sources…</p>}
+              {!category && !search && (
+                <h2 className="mb-2 text-section-m font-semibold">Suggested</h2>
+              )}
+              {category && (
+                <button
+                  type="button"
+                  className="mb-3 text-base text-accent-text"
+                  onClick={() => setCategory('')}
+                >
+                  ‹ All categories
+                </button>
+              )}
+              {groups
+                .filter(([key]) => !category || category === key)
+                .map(([key, label]) => {
+                  const matches = rows.filter(
+                    (r) =>
+                      r.category === key &&
+                      (category ||
+                        search ||
+                        ['slack', 'github', 'discourse', 'piece:hubspot', 'piece:zoom'].includes(
+                          r.kind,
+                        )) &&
+                      `${r.name} ${r.kind} ${r.description}`
+                        .toLowerCase()
+                        .includes(search.toLowerCase()),
+                  );
+                  return (
+                    matches.length > 0 && (
+                      <section key={key} aria-label={label}>
+                        <h2
                           className={cx(
-                            'flex min-h-need-m items-center gap-3 border-b border-rule bg-ground py-3 raised source-picker-card md:min-h-[136px] md:items-stretch md:flex-col md:rounded-panel md:border md:border-transparent md:p-3.5 hover:border-accent',
-                            kind === r.kind && 'border-accent',
+                            'mb-3 text-base font-semibold text-ink',
+                            !category && !search && 'hidden',
                           )}
                         >
-                          <div className="flex min-w-0 grow items-center gap-2.5 md:grow-0">
-                            <span className="flex size-9 md:size-7 shrink-0 items-center justify-center rounded-control bg-wash font-mono text-cap uppercase">
-                              <SourceIcon decorative kind={r.kind} name={r.name} size={20} />
-                            </span>
-                            <div className="min-w-0">
-                              <h3 className="truncate text-row font-medium">{r.name}</h3>
-                              {phone && (
+                          {label}{' '}
+                          <span className="text-fine font-normal text-muted">
+                            · {matches.length}
+                          </span>
+                        </h2>
+                        <div className="flex flex-col">
+                          {matches.map((r) => (
+                            <Link
+                              key={r.kind}
+                              to="/sources/connect/$kind"
+                              params={{ kind: r.kind }}
+                              className="flex min-h-need-m items-center gap-3 border-b border-rule py-3 source-picker-card"
+                            >
+                              <IntegrationIcon kind={r.kind} size={24} />
+                              <div className="min-w-0 grow">
+                                <h3 className="truncate text-row font-medium">{r.name}</h3>
                                 <p
                                   className="mt-0.5 truncate text-base text-muted"
                                   title={r.description}
                                 >
                                   {r.description}
                                 </p>
-                              )}
-                            </div>
-                          </div>
-                          <p className="hidden md:block grow text-base text-muted">
-                            {r.description}
-                          </p>
-                          <span className="text-muted md:hidden" aria-hidden="true">
-                            ›
-                          </span>
-                          <div className="hidden md:flex flex-wrap items-center gap-1.5 text-fine">
-                            <span className="rounded-chip bg-wash px-1.5 py-0.5 text-muted">
-                              {r.credential}
-                            </span>
-                            <span className="ml-auto text-accent-text">Connect →</span>
-                          </div>
-                        </Link>
-                      ))}
-                    </div>
-                  </section>
-                )
-              );
-            })}
-          {phone && !search && !category && (
-            <section aria-label="Browse source categories" className="mt-6">
-              <h2 className="mb-2 text-section-m font-semibold">Browse</h2>
-              {groups.map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setCategory(key)}
-                  className="flex min-h-toolbar w-full items-center gap-3 border-b border-rule text-left text-row"
-                >
-                  <span className="grow">{label}</span>
-                  <span className="text-base text-muted">
-                    {rows.filter((r) => r.category === key).length}
-                  </span>
-                  <span aria-hidden="true" className="text-muted">
-                    ›
-                  </span>
-                </button>
-              ))}
-            </section>
-          )}
-          {!!rows.length &&
-            !rows.some(
-              (r) =>
-                (!category || r.category === category) &&
-                `${r.name} ${r.kind} ${r.description}`.toLowerCase().includes(search.toLowerCase()),
-            ) && <p className="text-base text-muted">No sources match this search.</p>}
-        </div>
-        {kind && <SetupPanel kind={kind} area="sources" />}
+                              </div>
+                              <span className="text-muted" aria-hidden="true">
+                                ›
+                              </span>
+                            </Link>
+                          ))}
+                        </div>
+                      </section>
+                    )
+                  );
+                })}
+              {!search && !category && (
+                <section aria-label="Browse source categories" className="mt-6">
+                  <h2 className="mb-2 text-section-m font-semibold">Browse</h2>
+                  {groups.map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setCategory(key)}
+                      className="flex min-h-toolbar w-full items-center gap-3 border-b border-rule text-left text-row"
+                    >
+                      <span className="grow">{label}</span>
+                      <span className="text-base text-muted">
+                        {rows.filter((r) => r.category === key).length}
+                      </span>
+                      <span aria-hidden="true" className="text-muted">
+                        ›
+                      </span>
+                    </button>
+                  ))}
+                </section>
+              )}
+              {!!rows.length &&
+                !rows.some(
+                  (r) =>
+                    (!category || r.category === category) &&
+                    `${r.name} ${r.kind} ${r.description}`
+                      .toLowerCase()
+                      .includes(search.toLowerCase()),
+                ) && <p className="text-base text-muted">No sources match this search.</p>}
+            </div>
+          )
+        )}
+        {kind && <SetupPanel key={kind} kind={kind} area="sources" />}
       </div>
     </>
   );
@@ -270,7 +356,7 @@ export function SourceSetup() {
   const catalogue = useConnectors();
   // A write-only kind is connected from Destinations; an old link lands there.
   if (writesOnly(catalogue.data?.connectors.find((c) => c.kind === kind)))
-    return <Navigate to="/settings/destinations/connect/$kind" params={{ kind }} replace />;
+    return <Navigate to="/destinations/connect/$kind" params={{ kind }} replace />;
   return <SourceConnect kind={kind} />;
 }
 
@@ -280,13 +366,13 @@ export function SourceSetup() {
  * Destinations, with no source picker beside it.
  */
 export function DestinationConnect() {
-  const { kind } = useParams({ from: '/settings/destinations/connect/$kind' });
+  const { kind } = useParams({ from: '/destinations/connect/$kind' });
   const catalogue = useConnectors();
   const connector = catalogue.data?.connectors.find((c) => c.kind === kind);
   return (
     <>
       <PageHeader
-        parent={{ label: 'Destinations', to: '/settings', search: { section: 'destinations' } }}
+        parent={{ label: 'Destinations', to: '/destinations' }}
         title={`Connect ${connector?.name ?? kind}`}
         summary="Store the account a destination writes with. Nothing is read from it."
       />
@@ -317,14 +403,17 @@ function SetupPanel({ kind, area }: { kind: string; area: 'sources' | 'destinati
       className={cx(
         'surface-enter overflow-y-auto',
         area === 'sources'
-          ? 'w-[520px] shrink-0 border-l border-rule max-xl:w-full max-xl:border-t'
+          ? 'min-w-0 w-full md:w-auto md:grow md:px-4 md:py-2'
           : 'raised rounded-panel bg-ground',
       )}
     >
       <div className="flex items-center justify-between border-b border-rule p-5">
-        <div>
-          <h2 className="text-section font-semibold">Connect {connector?.name ?? kind}</h2>
-          <p className="text-fine text-muted">{connector?.credential ?? kind}</p>
+        <div className="flex items-center gap-3">
+          <IntegrationIcon kind={kind} size={32} />
+          <div>
+            <h2 className="text-section font-semibold">Connect {connector?.name ?? kind}</h2>
+            <p className="text-fine text-muted">{connector?.credential ?? kind}</p>
+          </div>
         </div>
         {area === 'sources' && (
           <Link to="/sources/connect" className="text-fine text-accent-text">
@@ -1307,8 +1396,8 @@ function SetupForm({
         )}
         {id && area === 'destinations' && (
           <Link
-            to="/settings"
-            search={{ section: 'destinations', destination: `${ADD_SINK_PREFIX}${id}` }}
+            to="/destinations"
+            search={{ destination: `${ADD_SINK_PREFIX}${id}` }}
             className="text-base text-accent-text"
           >
             Add a destination through it →

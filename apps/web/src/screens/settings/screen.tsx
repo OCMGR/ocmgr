@@ -22,7 +22,6 @@ import { cx } from '../../ui/primitives.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
 import { PageHeader } from '../../ui/Shell.js';
 import { Billing } from '../Billing.js';
-import { Destinations } from '../Destinations.js';
 import { Enrichment } from '../Enrichment.js';
 import { Usage } from '../Usage.js';
 import { AgentsPrivacy } from './agents-privacy.js';
@@ -191,7 +190,6 @@ export function Settings() {
               ))}
 
             {section === 'routing' && <RoutingSettings isOwner={isOwner} />}
-            {section === 'destinations' && <Destinations isOwner={isOwner} />}
           </div>
         </div>
       </div>

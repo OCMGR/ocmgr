@@ -388,8 +388,8 @@ function Row({
     'min-w-0 truncate rounded-chip bg-wash px-1.5 py-0.5 text-fine text-ink hover:underline';
   const uses: {
     label: string;
-    to: '/settings' | '/reports';
-    section?: 'routing' | 'destinations';
+    to: '/settings' | '/reports' | '/destinations';
+    section?: 'routing';
   }[] = [
     ...(used?.routingRules
       ? [
@@ -402,8 +402,7 @@ function Row({
       : []),
     ...(used?.sinks ?? []).map((sink) => ({
       label: `${sink.count} ${sink.count === 1 ? 'sink' : 'sinks'} · ${sink.label}`,
-      to: '/settings' as const,
-      section: 'destinations' as const,
+      to: '/destinations' as const,
     })),
     ...(used?.reports
       ? [
@@ -1407,8 +1406,7 @@ function Detail({
                   {status.data.usedBy.sinks.map((sink) => (
                     <Link
                       key={sink.kind}
-                      to="/settings"
-                      search={{ section: 'destinations' }}
+                      to="/destinations"
                       className="flex justify-between border-b border-rule py-3 text-base"
                     >
                       <span>
@@ -2192,11 +2190,7 @@ function SegmentDeliveryDialog({
         </Link>
       )}
       {sinkId && (
-        <Link
-          to="/settings"
-          search={{ section: 'destinations' }}
-          className="text-base text-accent-text"
-        >
+        <Link to="/destinations" className="text-base text-accent-text">
           View sink
         </Link>
       )}

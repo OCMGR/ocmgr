@@ -93,7 +93,7 @@ export function EventSubscriptions({
   embedded?: boolean;
 }) {
   const cache = useQueryClient();
-  const search = useSearch({ from: '/settings' });
+  const search = useSearch({ strict: false });
   const subscriptions = useEventSubscriptions();
   const connectors = useConnectors();
   const keys = useApiKeys(false);
@@ -141,6 +141,7 @@ export function EventSubscriptions({
   };
   return (
     <section
+      id={view === 'destinations' ? 'agent-subscriptions' : undefined}
       aria-label={embedded || view === 'destinations' ? 'Agent subscriptions' : 'Agent rules'}
       className={embedded ? 'flex flex-col' : 'flex flex-col gap-3 border-t border-rule pt-5'}
     >
@@ -164,8 +165,8 @@ export function EventSubscriptions({
       )}
       {filtered && (
         <Link
-          to="/settings"
-          search={{ section: view, ...(view === 'routing' ? { routing_view: 'agents' } : {}) }}
+          to={view === 'routing' ? '/settings' : '/destinations'}
+          search={view === 'routing' ? { section: 'routing', routing_view: 'agents' } : {}}
           className={cx('text-base text-accent-text hover:underline', embedded && 'px-6 py-3')}
         >
           Show all agent subscriptions

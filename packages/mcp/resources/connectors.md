@@ -1183,9 +1183,9 @@ unique-ID set to 16 MiB; oversized individual records must be simplified.
 The web app's source picker and Sources page show only kinds something is read
 from. Every `direction: sink` kind (all of `analytics`, and Salesforce,
 Snowflake, Postgres, S3, Google Sheets and BigQuery) is a destination: it is
-connected from Settings → Destinations (the sink form's **Connect** link, at
-`/settings/destinations/connect/<kind>`), and its connection page lives at
-`/settings/destinations/connections/<id>`. HubSpot reads and writes, so it is
+connected from Destinations (the sink form's **Connect** link, at
+`/destinations/connect/<kind>`), and its connection page lives at
+`/destinations/connections/<id>`. HubSpot reads and writes, so it is
 on both. The API, CLI and MCP catalogue still list every kind, with `direction`
 saying which is which.
 
@@ -1543,7 +1543,7 @@ verify <connectionId> --json`; inspect with `ocmgr connection show
 
 The separate `posthog-analytics` kind avoids conflating capture/deletion keys
 with the existing `piece:posthog` ingest connector. All four are added from
-Settings → Destinations → Add destination → Analytics, not from Sources. Verification creates no data and only proves the documented
+Destinations → Add destination → Analytics, not from Sources. Verification creates no data and only proves the documented
 read-only API access. See [analytics sinks](https://ocmgr.com/docs/sinks/mappings#segment-analytics) for
 regional hosts, verification limits, group setup, preview and batching.
 Email/custom-field erasures wait for admin confirmation; member-ID erasures

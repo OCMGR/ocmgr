@@ -1978,9 +1978,16 @@ run has arrived within seven days. An import from CSV or a Slack export becomes
 import. Listing never opens that path. Enrichment runs on demand and has no
 seven-day freshness requirement.
 
-`runs7d: {total, failed}` counts runs started in the last seven days, including
-the boundary. Enrichment credential rows fold their own provider's provenance
-siblings. `matching: {verifiedEmailAccounts, share, reason?}` counts each source
+`runs7d` includes `total`, `failed` and `days`. Each of the seven entries in
+`days` gives a UTC `startedAt`, `total` and `failed` for a 24-hour interval.
+Entries run from oldest to newest and include quiet intervals with zero counts.
+The window starts exactly seven days before the read, including that boundary.
+Daily counts sum to the weekly figures. A multi-page run counts once, in the
+interval when its group started. Failed deliveries that left no run count at
+receipt time. Enrichment credential rows include their provider's provenance
+siblings.
+
+`matching: {verifiedEmailAccounts, share, reason?}` counts each source
 identity once when it has a verified, non-redacted email observation, including
 staff accounts. It returns no addresses. `share` is that count divided by
 `identityCount`, or null for no accounts, a sink or enrichment. Slack without

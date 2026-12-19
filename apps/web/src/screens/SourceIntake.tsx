@@ -215,10 +215,10 @@ export function SourceIntake({
                     ) : (
                       <>
                         Payloads are hidden while{' '}
-                        <a href="/settings?section=destinations" className="text-accent-text">
+                        <a href="/destinations" className="text-accent-text">
                           Include personal data in events
                         </a>{' '}
-                        is off in Settings → Event destinations.
+                        is off in Destinations.
                       </>
                     )}
                   </div>
