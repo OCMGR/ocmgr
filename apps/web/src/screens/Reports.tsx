@@ -142,8 +142,7 @@ export function Reports() {
     phone && selected ? [selected, ...reports.filter((r) => r.id !== selected.id)] : reports;
   const pageSize = phone ? PHONE_REPORT_PAGE : 40;
   const limit = Math.max(pageSize, visibleCount);
-  const visible = ordered.slice(0, limit);
-  const nextCount = Math.min(pageSize, reports.length - visible.length);
+  const page = ordered.slice(0, limit);
   const filtered = !!search || view !== 'all' || tag !== undefined;
   const changeView = (v: typeof view) => {
     setView(v);
@@ -151,10 +150,18 @@ export function Reports() {
     if (route.open) void navigate({ to: '/reports', search: {} });
   };
   // Refetches can drop reports from a filtered view (especially Untagged).
-  // Never apply a retry to a hidden row or count it toward Select all.
+  // Never apply a retry to a row that left the view.
   const matchingIds = new Set(reports.map((report) => report.id));
   const bulk =
     selection?.kind === 'bulk' ? selection.ids.filter((id) => matchingIds.has(id)) : null;
+  // Select all takes only the rows on screen, and a selected row stays on
+  // screen even when a save reorders it past the page, so a batch never
+  // includes a report the person cannot see.
+  const chosenIds = new Set(bulk ?? []);
+  const visible = bulk ? ordered.filter((r, i) => i < limit || chosenIds.has(r.id)) : page;
+  const nextCount = Math.min(pageSize, reports.length - visible.length);
+  const allShownSelected =
+    !!bulk && visible.length > 0 && visible.every((r) => chosenIds.has(r.id));
   const cancel = () => {
     saveTags.reset();
     setSelection(null);
@@ -174,8 +181,16 @@ export function Reports() {
       untagged={tag === null}
       onSave={(tags) => {
         const ids = selection.kind === 'edit' ? [selection.report.id] : (bulk ?? []);
+        // An edit sends what changed since it opened, never the whole old list.
+        const before = selection.kind === 'edit' ? (selection.report.tags ?? []) : [];
+        const has = (list: string[], t: string) =>
+          list.some((x) => x.toLowerCase() === t.toLowerCase());
         saveTags.mutate(
-          { ids, tags, append: selection.kind === 'bulk' },
+          {
+            ids,
+            add: tags.filter((t) => !has(before, t)),
+            remove: before.filter((t) => !has(tags, t)),
+          },
           {
             onSuccess: () => {
               cancel();
@@ -261,11 +276,11 @@ export function Reports() {
                   onClick={() =>
                     setSelection({
                       kind: 'bulk',
-                      ids: bulk.length === reports.length ? [] : reports.map((r) => r.id),
+                      ids: allShownSelected ? [] : visible.map((r) => r.id),
                     })
                   }
                 >
-                  {bulk.length === reports.length ? 'Clear selection' : 'Select all'}
+                  {allShownSelected ? 'Clear selection' : 'Select all'}
                 </button>
               </div>
             ) : null}

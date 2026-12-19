@@ -424,6 +424,9 @@ it('adds new shared tags in bulk and removes a single tag without changing the o
   const calls: unknown[] = [];
   server.use(
     http.get('/v1/reports', () => HttpResponse.json({ reports })),
+    http.get('/v1/reports/:id', ({ params }) =>
+      HttpResponse.json(reports.find((r) => r.id === params.id)),
+    ),
     http.patch('/v1/reports/:id', async ({ params, request }) => {
       const report = reports.find((r) => r.id === params.id);
       if (!report) throw new Error('Unknown report');
@@ -496,4 +499,77 @@ it('checks the combined tag limit before starting a batch', async () => {
   await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Weekly{Enter}');
   expect(screen.getByText(/would exceed 20 tags/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Add 1 tag to 1 report' })).toBeDisabled();
+});
+
+it('keeps a tag somebody else added while a single report’s tag editor was open', async () => {
+  const report = pinnedReport({ name: 'Growth', tags: ['Growth', 'Weekly'] });
+  const calls: unknown[] = [];
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
+    http.get('/v1/reports/:id', () => HttpResponse.json(report)),
+    http.patch('/v1/reports/:id', async ({ request }) => {
+      const patch = (await request.json()) as { tags?: string[]; add_tags?: string[] };
+      calls.push(patch);
+      report.tags = patch.tags ?? [...report.tags, ...(patch.add_tags ?? [])];
+      return HttpResponse.json(report);
+    }),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({ rows: [], columns: [], duration_ms: 1, truncated: false }),
+    ),
+  );
+  const { user } = mountAt(`/reports?open=${report.id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tags' }));
+  // An agent files the report under another tag after the editor opened.
+  report.tags = [...report.tags, 'Agent'];
+  await user.click(screen.getByRole('button', { name: 'Remove tag Weekly' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Board{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Save tags' }));
+  await screen.findByText('Report tags saved.');
+  expect(calls).toEqual([{ tags: ['Growth', 'Agent', 'Board'] }]);
+  expect(report.tags).toEqual(['Growth', 'Agent', 'Board']);
+});
+
+it('sends only additions when a single edit removes nothing', async () => {
+  const report = pinnedReport({ name: 'Growth', tags: ['Growth'] });
+  const calls: unknown[] = [];
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
+    http.patch('/v1/reports/:id', async ({ request }) => {
+      calls.push(await request.json());
+      return HttpResponse.json(report);
+    }),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({ rows: [], columns: [], duration_ms: 1, truncated: false }),
+    ),
+  );
+  const { user } = mountAt(`/reports?open=${report.id}`);
+  await user.click(await screen.findByRole('button', { name: 'Edit tags' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Board{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Save tags' }));
+  await screen.findByText('Report tags saved.');
+  expect(calls).toEqual([{ add_tags: ['Board'] }]);
+});
+
+it('selects only the reports on screen and never tags rows past the page', async () => {
+  const reports = Array.from({ length: 45 }, (_, i) =>
+    pinnedReport({ id: `r${i}`, name: `Report ${String(i).padStart(2, '0')}`, pinned: false }),
+  );
+  const calls: string[] = [];
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports })),
+    http.patch('/v1/reports/:id', ({ params }) => {
+      calls.push(String(params.id));
+      return HttpResponse.json(reports.find((r) => r.id === params.id));
+    }),
+  );
+  const { user } = mountAt('/reports');
+  await user.click(await screen.findByRole('button', { name: 'Select' }));
+  await user.click(screen.getByRole('button', { name: 'Select all' }));
+  expect(screen.getByText('40 selected')).toBeVisible();
+  expect(screen.getAllByRole('checkbox', { name: /^Select Report/ })).toHaveLength(40);
+  await user.type(screen.getByRole('searchbox', { name: 'Find or create a tag' }), 'Weekly{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Add 1 tag to 40 reports' }));
+  await screen.findByText('Tags added to 40 reports.');
+  expect(calls).toHaveLength(40);
+  expect(calls).not.toContain('r44');
 });
