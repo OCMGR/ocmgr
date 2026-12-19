@@ -87,6 +87,8 @@ export function IntegrationTile({
   filtered?: boolean;
   onSelect?: () => void;
 }) {
+  const TitleRow = onSelect ? 'span' : 'div';
+  const Title = onSelect ? 'span' : 'h3';
   const descriptionId = useId();
   const actionId = useId();
   const className = cx(
@@ -97,18 +99,18 @@ export function IntegrationTile({
   );
   const content = (
     <>
-      <div className="flex min-h-[34px] w-full items-center gap-3">
+      <TitleRow className="flex min-h-[34px] w-full items-center gap-3">
         <IntegrationIcon kind={item.kind} />
-        <h3 className="min-w-0 text-[16px] leading-[22px] font-semibold tracking-[-0.015em]">
+        <Title className="min-w-0 text-[16px] leading-[22px] font-semibold tracking-[-0.015em]">
           {item.name}
-        </h3>
+        </Title>
         {item.connected && (
           <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-fine text-muted">
             <span className="size-1.5 rounded-full bg-healthy" />
             Connected
           </span>
         )}
-      </div>
+      </TitleRow>
       <span id={descriptionId} className="grow text-[14px] leading-5 text-muted">
         {item.description}
       </span>

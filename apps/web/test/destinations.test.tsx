@@ -1419,6 +1419,14 @@ it('counts agent subscriptions as destinations on the standalone page', async ()
   mountAt('/destinations');
   expect(await screen.findByRole('heading', { name: 'Connected · 1' })).toBeVisible();
   expect(screen.queryByText('No destinations yet.')).toBeNull();
+  expect(screen.getByRole('link', { name: /Includes 1 agent subscription/ })).toHaveAttribute(
+    'href',
+    '/destinations#agent-subscriptions',
+  );
+  expect(screen.getByRole('region', { name: 'Agent subscriptions' })).toHaveAttribute(
+    'id',
+    'agent-subscriptions',
+  );
 });
 
 it('says in words why the Destinations navigation needs a check', async () => {

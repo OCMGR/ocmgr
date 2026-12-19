@@ -125,6 +125,8 @@ export function Destinations() {
       .map((s) => ({ kind: 'sink' as const, s })),
   ];
 
+  const subscriptionCount = agentSubscriptions.data?.subscriptions.length ?? 0;
+  const listReady = destinations.isSuccess && sinks.isSuccess && agentSubscriptions.isSuccess;
   const connected = new Set(
     rows.map((r) => (r.kind === 'sink' ? sinkSourceKind(r.s.mapping) : r.d.type)),
   );
@@ -291,19 +293,29 @@ export function Destinations() {
               )}
 
               <div className="flex flex-col gap-2.5">
-                <div className="flex items-baseline justify-between gap-3">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <h3 className="text-section font-semibold">
                     Connected{' '}
                     <span className="text-base font-normal text-muted">
-                      ·{' '}
-                      {destinations.isPending || sinks.isPending
-                        ? '—'
-                        : rows.length + (agentSubscriptions.data?.subscriptions.length ?? 0)}
+                      · {listReady ? rows.length + subscriptionCount : '—'}
                     </span>
                   </h3>
-                  <span className="hidden md:inline text-fine text-muted">
-                    Delivered vs failed, last 7 days
-                  </span>
+                  {listReady && subscriptionCount > 0 && (
+                    <Link
+                      to="/destinations"
+                      search={search}
+                      hash="agent-subscriptions"
+                      className="text-fine text-accent-text hover:underline"
+                    >
+                      Includes {subscriptionCount} agent{' '}
+                      {subscriptionCount === 1 ? 'subscription' : 'subscriptions'} ↓
+                    </Link>
+                  )}
+                  {rows.length > 0 && (
+                    <span className="ml-auto hidden md:inline text-fine text-muted">
+                      Delivered vs failed, last 7 days
+                    </span>
+                  )}
                 </div>
                 <div className="plumbing-destination-rows flex flex-col empty:hidden md:divide-y md:divide-rule md:rounded-panel md:border md:border-rule">
                   {rows.map((row) =>
@@ -326,12 +338,9 @@ export function Destinations() {
                     </>
                   )}
                 </div>
-                {!destinations.isPending &&
-                  !sinks.isPending &&
-                  !destinations.error &&
-                  !sinks.error &&
-                  (agentSubscriptions.data?.subscriptions.length ?? 0) === 0 &&
-                  rows.length === 0 && <p className="text-cell text-muted">No destinations yet.</p>}
+                {listReady && subscriptionCount === 0 && rows.length === 0 && (
+                  <p className="text-cell text-muted">No destinations yet.</p>
+                )}
                 {archivedDestinations.length + archivedSinks.length > 0 && (
                   <details className="flex flex-col gap-2.5">
                     <summary className="cursor-pointer text-fine text-muted">

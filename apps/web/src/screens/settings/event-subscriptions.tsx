@@ -141,6 +141,7 @@ export function EventSubscriptions({
   };
   return (
     <section
+      id={view === 'destinations' ? 'agent-subscriptions' : undefined}
       aria-label={embedded || view === 'destinations' ? 'Agent subscriptions' : 'Agent rules'}
       className={embedded ? 'flex flex-col' : 'flex flex-col gap-3 border-t border-rule pt-5'}
     >
