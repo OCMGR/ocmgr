@@ -936,9 +936,36 @@ function Receipt({
             <p>Checking attempts…</p>
           ) : (
             attempts.data.attempts.map((a) => (
-              <p key={a.id}>
-                {a.time ? stamp(a.time) : 'Pending'} · {attemptLabel(a)} {a.code}
-              </p>
+              <div key={a.id}>
+                <p>
+                  {a.time ? stamp(a.time) : 'Pending'} · {attemptLabel(a)} {a.code}
+                </p>
+                {a.reason && <p>{a.reason}</p>}
+                {a.memberId && (
+                  <p>
+                    Sent by hand ·{' '}
+                    <Link
+                      className="text-accent-text"
+                      to="/members/$id"
+                      params={{ id: a.memberId }}
+                    >
+                      View member
+                    </Link>
+                  </p>
+                )}
+                {a.organisationId && (
+                  <p>
+                    Sent by hand ·{' '}
+                    <Link
+                      className="text-accent-text"
+                      to="/organisations/$key"
+                      params={{ key: a.organisationId }}
+                    >
+                      View organization
+                    </Link>
+                  </p>
+                )}
+              </div>
             ))
           ))}
       </details>

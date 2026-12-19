@@ -293,6 +293,15 @@
         "plan": {
           "type": "object",
           "properties": {
+            "agent": {
+              "type": "string",
+              "enum": [
+                "Hermes",
+                "OpenClaw",
+                "Claude",
+                "Other"
+              ]
+            },
             "webhook_key": {
               "type": "string",
               "format": "uuid",
@@ -736,6 +745,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "record_type": {
+          "type": "string",
+          "enum": [
+            "member_event",
+            "intervention",
+            "contribution"
+          ]
+        },
         "id": {
           "type": "string",
           "format": "uuid",
@@ -755,6 +772,96 @@
       "required": [
         "id"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_automations",
+    "title": "List automation runs and pending reports",
+    "description": "List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum.",
+    "group": "agent-operations",
+    "write": false,
+    "scope": "read",
+    "cli": "ocmgr automations list",
+    "route": "GET /v1/automations",
+    "readOnly": true,
+    "cliArguments": [],
+    "cliOptions": [
+      {
+        "flags": "--input <json>",
+        "description": "JSON object matching the REST or MCP input"
+      },
+      {
+        "flags": "--id <uuid>",
+        "description": "Record identifier"
+      },
+      {
+        "flags": "--limit <n>",
+        "description": "Page size"
+      },
+      {
+        "flags": "--cursor <cursor>",
+        "description": "Next page"
+      }
+    ],
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "limit": {
+          "default": 40,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "datum",
+            "slack"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "waiting",
+            "failed",
+            "completed",
+            "skipped",
+            "unknown",
+            "no_update"
+          ]
+        },
+        "workflow_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "workflow": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "executor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "until": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
       "additionalProperties": false
     }
   },
@@ -791,6 +898,19 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "record_type": {
+          "type": "string",
+          "enum": [
+            "intervention",
+            "member_event",
+            "provider_execution"
+          ]
+        },
+        "until": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
         "cursor": {
           "type": "string",
           "format": "uuid",
@@ -1049,6 +1169,20 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 100
+        },
+        "area": {
+          "type": "string",
+          "enum": [
+            "sources",
+            "deliveries",
+            "automations",
+            "access"
+          ]
+        },
+        "connection_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "kind": {
           "type": "string",
@@ -15915,6 +16049,10 @@
         "description": "Literal topic prefix; not with --topic"
       },
       {
+        "flags": "--deliveries",
+        "description": "Include visible receipt counts for each event"
+      },
+      {
         "flags": "--summary",
         "description": "Include workspace-wide publication backlog and delivery configuration"
       },
@@ -15947,6 +16085,10 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "deliveries": {
+          "description": "Include visible receipt counts. Counts may be incomplete while delivery records arrive or after expiry.",
+          "type": "boolean"
+        },
         "summary": {
           "description": "Include a workspace-wide publication backlog, independent of these filters. Omitted by default.",
           "type": "boolean"

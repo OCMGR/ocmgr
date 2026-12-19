@@ -13,8 +13,8 @@ probabilistic tier and the human review queue.
 |---|---|---|---|---|---|
 | **Slack export** (kind `slack-export`) | none in ordinary exports, possible in compliance exports | some | when present | history included in the ZIP, even for channels a bot never joined | none: a ZIP path |
 | [**Microsoft Teams**](https://ocmgr.com/docs/routing/teams) (kind `teams`) | unverified directory address | display name and Entra ID | none | roster only | Entra app with delegated OAuth |
-| **Tightknit** (kind `tightknit`) | optional, unverified | member name | none | selected milestones, awards and registrations in Outbox | Admin API v1 key |
-| **Slack workflows** (kind `slack-workflows`) | none | none | none | selected workflow execution and step outcomes in Outbox | workflow app service token |
+| **Tightknit** (kind `tightknit`) | optional, unverified | member name | none | selected milestones, awards and registrations in Activity | Admin API v1 key |
+| **Slack workflows** (kind `slack-workflows`) | none | none | none | selected workflow execution and step outcomes in Automations | workflow app service token |
 | **Slack API** (kind `slack`) | `profile.email` when available with `users:read.email` | the same profile fields | the same images | only what the bot can see, and opt-in | `SLACK_BOT_TOKEN` |
 | **GitHub** (kind `github`) | public profile email (needs `read:user`; the run continues without it) plus commit author addresses | the login itself, and profile links | yes | public repo activity | `GITHUB_TOKEN` |
 | **Common Room migration** (kind `commonroom`) | unverified; native links require review | independently splittable account claims | source assertions | REST, MCP or completed bundles; reconciliation required | vault token, OAuth or files |

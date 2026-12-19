@@ -246,7 +246,7 @@ export const REGISTRATIONS: Record<string, Registration> = {
     idScope: CONNECTOR_ID_SCOPES.tightknit,
     name: 'Tightknit',
     category: 'community',
-    description: 'Member journeys, milestones, recognition and event registrations in Outbox.',
+    description: 'Member journeys, milestones, recognition and event registrations in Activity.',
     credential: 'Admin API v1 key',
     direction: 'source',
   }),
@@ -255,7 +255,7 @@ export const REGISTRATIONS: Record<string, Registration> = {
     name: 'Slack workflows',
     category: 'community',
     description:
-      'Track a selected community workflow in Outbox without importing its inputs or messages.',
+      'Track a selected community workflow in Automations without importing its inputs or messages.',
     credential: 'Slack workflow app service token',
     direction: 'source',
   }),

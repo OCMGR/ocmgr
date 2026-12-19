@@ -607,7 +607,7 @@ without schemas; direct `list_activity` still succeeds. Scope-withheld admin
 calls retain FORBIDDEN, and writes without write scope retain the HTTP 403
 challenge. Demote the person or reduce consent and list again.
 
-Repeat with `?tools=full`: the scope-allowed lists have 102/161/266 tools. Empty,
+Repeat with `?tools=full`: the scope-allowed lists have 103/162/267 tools. Empty,
 misspelled and repeated `tools` parameters fail with a clear connection error.
 For stdio the default has 180 tools; `OCMGR_MCP_TOOLS=full` lists the full 272.
 Use `?tools=act` or `OCMGR_MCP_TOOLS=act` for the lean profile: 13 tools for read,

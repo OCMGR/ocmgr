@@ -63,6 +63,7 @@ describe.skipIf(databaseUrl() === null)('combined delivery history', () => {
           destinationId: routineId,
           eventId: `event-${i}`,
           status: i === 0 ? 'success' : 'failed',
+          sessionUrl: i === 0 ? 'https://claude.ai/code/session_TEST' : null,
           attempts: 1,
           createdAt: time(100 - i),
           lastAttemptAt: time(3 * i),
@@ -118,6 +119,21 @@ describe.skipIf(databaseUrl() === null)('combined delivery history', () => {
           .reverse(),
       );
       expect(rows.filter((r) => r.destinationId === routineId)).toHaveLength(33);
+    },
+  );
+  it.each([true, false])(
+    'protects session links across both attempt reads (admin=%s)',
+    async (admin) => {
+      const ctx = context(undefined, admin);
+      const expected = admin ? 'https://claude.ai/code/session_TEST' : undefined;
+      const list = await list_delivery_attempts.handler(ctx, {
+        destinationId: routineId,
+        eventId: 'event-0',
+      });
+      expect(list.attempts).toHaveLength(1);
+      expect(list.attempts[0]?.sessionUrl).toBe(expected);
+      const detail = await get_delivery_attempt.handler(ctx, { id: 'rd_history_0' });
+      expect(detail.sessionUrl).toBe(expected);
     },
   );
   it('filters both sources by event and status, works with no delivery service, and isolates workspaces', async () => {

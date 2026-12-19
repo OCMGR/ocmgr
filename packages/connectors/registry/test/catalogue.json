@@ -121,7 +121,7 @@
           "available": true
         },
         "authKind": "secret",
-        "description": "Member journeys, milestones, recognition and event registrations in Outbox.",
+        "description": "Member journeys, milestones, recognition and event registrations in Activity.",
         "credential": "Admin API v1 key",
         "scheduledWalk": "incremental"
       },
@@ -136,7 +136,7 @@
           "available": true
         },
         "authKind": "secret",
-        "description": "Track a selected community workflow in Outbox without importing its inputs or messages.",
+        "description": "Track a selected community workflow in Automations without importing its inputs or messages.",
         "credential": "Slack workflow app service token",
         "scheduledWalk": "incremental"
       },

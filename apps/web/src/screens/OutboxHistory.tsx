@@ -9,7 +9,7 @@ const message = (err: unknown): string =>
   err instanceof Error ? err.message : 'That did not go through.';
 type Attempt = Json200<'list_delivery_attempts'>['attempts'][number];
 // Local routine and hold receipts keep a legacy binary status even while a
-// delivery is pending or skipped. Only a confirmed failure is a bulk candidate.
+// delivery is pending or skipped. Prefer the durable state when it is available.
 export const attemptOutcome = (a: Attempt) =>
   a.code === 'held_uncertain' || a.code === 'outcome_unknown'
     ? 'unconfirmed'
