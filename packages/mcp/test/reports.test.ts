@@ -17,6 +17,33 @@ describe.skipIf(databaseUrl() === null)('MCP report image content', () => {
     t = await freshDatabase();
   });
   afterAll(async () => t?.close());
+  it('lets an agent supply shared tags on create and reuse them in list', async () => {
+    const workspaceId = await seedWorkspace(t.system);
+    const server = createMcpServer(
+      directContext({ db: t.db, workspaceId, writeEnabled: true, agentChannel: true }),
+    );
+    const client = new Client({ name: 'report-test', version: '1' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    await client.connect(b);
+    try {
+      const created = await client.callTool({
+        name: 'create_report',
+        arguments: { name: 'Weekly', sql: 'select 1 as n', tags: ['Growth', 'Weekly review'] },
+      });
+      expect(created.structuredContent, JSON.stringify(created.content)).toMatchObject({
+        tags: ['Growth', 'Weekly review'],
+        via_agent: true,
+      });
+      const listed = await client.callTool({ name: 'list_reports', arguments: { tag: 'growth' } });
+      expect(listed.structuredContent).toMatchObject({
+        reports: [{ name: 'Weekly', tags: ['Growth', 'Weekly review'] }],
+      });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
   it('returns actual MCP image content beside structured rows', async () => {
     const ws = await seedWorkspace(t.system);
     const report = await t.db.tenant(ws, (tx) =>

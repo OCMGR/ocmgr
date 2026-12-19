@@ -62,6 +62,14 @@ type Options = GlobalOptions & {
   unpin?: boolean;
   query?: string;
   pinned?: boolean;
+  tag?: string;
+  untagged?: boolean;
+  starred?: boolean;
+  tags?: string;
+  addTags?: string;
+  removeTags?: string;
+  star?: boolean;
+  unstar?: boolean;
   param?: string[];
   format?: string;
   theme?: string;
@@ -71,6 +79,7 @@ type Options = GlobalOptions & {
   force?: boolean;
 };
 async function definition(opts: Options) {
+  if (opts.star && opts.unstar) throw new CliError('USAGE', 'Choose --star or --unstar');
   if (opts.pin && opts.unpin) throw new CliError('USAGE', 'Choose --pin or --unpin');
   return {
     ...(opts.name === undefined ? {} : { name: opts.name }),
@@ -80,6 +89,14 @@ async function definition(opts: Options) {
       : { sql: opts.sql.startsWith('@') ? await readFile(opts.sql.slice(1), 'utf8') : opts.sql }),
     ...(opts.params === undefined ? {} : { params: await jsonInput(opts.params, '--params') }),
     ...(opts.chart === undefined ? {} : { chart: await jsonInput(opts.chart, '--chart') }),
+    ...(opts.tags === undefined ? {} : { tags: await jsonInput(opts.tags, '--tags') }),
+    ...(opts.addTags === undefined
+      ? {}
+      : { add_tags: await jsonInput(opts.addTags, '--add-tags') }),
+    ...(opts.removeTags === undefined
+      ? {}
+      : { remove_tags: await jsonInput(opts.removeTags, '--remove-tags') }),
+    ...(opts.star ? { starred: true } : opts.unstar ? { starred: false } : {}),
     ...(opts.pin ? { pinned: true } : opts.unpin ? { pinned: false } : {}),
   };
 }
@@ -116,22 +133,34 @@ export function registerReports(program: Command) {
     .option('--segment <segment>', 'Only entries using this segment, by id or name')
     .description('Saved reports, newest first')
     .option('--query <text>')
+    .option('--tag <name>', 'Shared report tag')
+    .option('--untagged', 'Only reports without tags')
+    .option('--no-untagged', 'Only reports with tags')
+    .option('--starred', 'Only reports starred by this operator')
+    .option('--no-starred', 'Only reports this operator has not starred')
     .option('--pinned')
     .option('--no-pinned', 'Only reports that are not pinned to Home')
     .action(
       withOutput(async (out, opts: Options) => {
         const result = await transaction(opts, false, (tx) =>
-          listReports(tx, {
-            ...(opts.segment === undefined ? {} : { segment: opts.segment }),
-            ...(opts.query === undefined ? {} : { query: opts.query }),
-            ...(opts.pinned === undefined ? {} : { pinned: opts.pinned }),
-          }),
+          listReports(
+            tx,
+            {
+              ...(opts.segment === undefined ? {} : { segment: opts.segment }),
+              ...(opts.query === undefined ? {} : { query: opts.query }),
+              ...(opts.pinned === undefined ? {} : { pinned: opts.pinned }),
+              ...(opts.tag === undefined ? {} : { tag: opts.tag }),
+              ...(opts.untagged === undefined ? {} : { untagged: opts.untagged }),
+              ...(opts.starred === undefined ? {} : { starred: opts.starred }),
+            },
+            terminalActor(),
+          ),
         );
         if (out.json) out.result(result);
         else
           out.result(
             [
-              'ID\tNAME\tCHART\tCREATOR\tUPDATED\tDEFINITION',
+              'ID\tNAME\tCHART\tCREATOR\tUPDATED\tTAGS\tSTARRED\tDEFINITION',
               ...result.reports.map((report) =>
                 [
                   report.id,
@@ -139,6 +168,8 @@ export function registerReports(program: Command) {
                   report.chart_type,
                   report.created_by_label,
                   report.updated_at,
+                  report.tags.join(', '),
+                  report.starred ? 'yes' : 'no',
                   report.description ?? '',
                 ]
                   .map((value) => value.replace(/\s+/g, ' '))
@@ -153,7 +184,7 @@ export function registerReports(program: Command) {
     .description('One saved report, with its SQL, parameters and chart')
     .action(
       withOutput(async (out, opts: Options, id: string) =>
-        out.result(await transaction(opts, false, (tx) => getReport(tx, id))),
+        out.result(await transaction(opts, false, (tx) => getReport(tx, id, terminalActor()))),
       ),
     );
   for (const action of ['create', 'update'] as const) {
@@ -167,9 +198,16 @@ export function registerReports(program: Command) {
       .option('--description <text>')
       .option('--params <json>', 'JSON or @file')
       .option('--chart <json>', 'Vega-Lite JSON, @file or null')
+      .option('--tags <json>', 'Set shared tags from a JSON array or @file, [] clears')
       .option('--pin')
       .option('--unpin');
-    if (action === 'update') cmd.option('--name <name>');
+    if (action === 'update')
+      cmd
+        .option('--name <name>')
+        .option('--add-tags <json>', 'Append shared tags from a JSON array or @file')
+        .option('--remove-tags <json>', 'Remove shared tags from a JSON array or @file')
+        .option('--star', 'Star for this operator')
+        .option('--unstar', 'Remove this operator’s star');
     cmd =
       action === 'create'
         ? cmd.requiredOption('--sql <sql>', 'SQL or @file')
@@ -227,6 +265,8 @@ export function registerReports(program: Command) {
               palette: opts.palette,
               compact: opts.compact,
             }),
+            {},
+            terminalActor(),
           );
           if (opts.out) {
             // Report rows can be personal data, so the file is written the way

@@ -6,7 +6,14 @@ export const binding0 = bindTool(TOOL_DEFINITIONS.list_reports, {
   method: 'GET',
   path: '/reports',
   input: (c) => ({
-    ...only({ query: str(c, 'query'), pinned: bool(c, 'pinned'), segment: str(c, 'segment') }),
+    ...only({
+      query: str(c, 'query'),
+      tag: str(c, 'tag'),
+      untagged: bool(c, 'untagged'),
+      starred: bool(c, 'starred'),
+      pinned: bool(c, 'pinned'),
+      segment: str(c, 'segment'),
+    }),
   }),
 });
 

@@ -403,7 +403,8 @@ export function directContext(options: DirectContextOptions): ToolContext {
       );
       return { status: 'dry_run', connection_id: row.id, report: { ...report } };
     },
-    reportRun: (input, privacy) => runReport(options.db, options.workspaceId, input, privacy),
+    reportRun: (input, privacy) =>
+      runReport(options.db, options.workspaceId, input, privacy, actor),
     analyticsQuery: (input, privacy) => runQuery(options.db, options.workspaceId, input, privacy),
     analyticsDescribe: (privacy) => describeAnalytics(options.db, options.workspaceId, privacy),
     presenceSync: (id) =>

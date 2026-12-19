@@ -1,4 +1,15 @@
-import { boolean, index, jsonb, pgTable, text, unique } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  index,
+  jsonb,
+  pgPolicy,
+  pgTable,
+  primaryKey,
+  text,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { workspaces } from './tables.js';
 import { tenantPolicy, timestamptz, uuidPrimaryKey, workspaceIdColumn } from './tenant.js';
 export const reports = pgTable(
@@ -15,7 +26,9 @@ export const reports = pgTable(
       .notNull()
       .default({}),
     chart: jsonb('chart').$type<Record<string, unknown>>(),
+    viaAgent: boolean('via_agent').notNull().default(false),
     createdBy: text('created_by').notNull(),
+    tags: text('tags').array().notNull().default([]),
     pinned: boolean('pinned').notNull().default(false),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
     deletedAt: timestamptz('deleted_at'),
@@ -24,5 +37,27 @@ export const reports = pgTable(
     tenantPolicy(),
     unique('reports_workspace_default_key').on(t.workspaceId, t.defaultKey),
     index('reports_workspace_updated_idx').on(t.workspaceId, t.updatedAt),
+  ],
+);
+
+/** Personal preferences are separate from the shared definition and its update clock. */
+export const reportStars = pgTable(
+  'report_stars',
+  {
+    workspaceId: workspaceIdColumn().references(() => workspaces.id),
+    actor: text('actor').notNull(),
+    reportId: uuid('report_id')
+      .notNull()
+      .references(() => reports.id),
+  },
+  (t) => [
+    tenantPolicy(),
+    // A foreign key on id alone cannot enforce that the report belongs to this tenant.
+    pgPolicy('star_local_report', {
+      as: 'restrictive',
+      for: 'insert',
+      withCheck: sql`exists (select 1 from public.reports r where r.workspace_id = report_stars.workspace_id and r.id = report_stars.report_id and r.deleted_at is null)`,
+    }),
+    primaryKey({ columns: [t.workspaceId, t.actor, t.reportId] }),
   ],
 );
