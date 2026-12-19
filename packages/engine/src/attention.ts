@@ -3,7 +3,6 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
-  checkOperations,
   conflict,
   forbidden,
   type OperationsAccess,
@@ -16,6 +15,8 @@ import {
 // Private workflow items follow the live subscription grant even on direct
 // detail URLs. Reuse this predicate before pagination, counting and mutation.
 function visibility(a: OperationsAccess) {
+  if (process.env.OCMGR_WORKFLOWS === 'off')
+    return sql`source='source_connection' and principal='workspace'`;
   if (a.owner || a.operator) return principalVisibility(a);
   return sql`${principalVisibility(a)} and (source<>'remote' or principal='workspace' or exists(
  select 1 from mcp_subscriptions s where s.id=split_part(attention_items.source_key,':',1)
@@ -36,6 +37,7 @@ type Cause = {
   reason: string;
   principal: string;
   client: string;
+  silent?: boolean;
   request?: boolean;
   due?: Date;
   assignee?: string;
@@ -49,10 +51,12 @@ export async function journal(
   action: string,
   key: string,
   comment?: string,
+  silent = false,
 ) {
   await tx
     .insert(history)
     .values({ itemId: item.id, actor, action, key, comment: comment ?? null });
+  if (silent) return;
   // Only explicitly subscribed recipients can generate a delivery intent.
   await tx.execute(sql`insert into attention_notifications(item_id,recipient,key,kind)
  select ${item.id},recipient,${`${item.id}:${item.episode}:${key}`},${action}
@@ -121,7 +125,15 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
     .returning();
   if (!next) return unavailable();
   if (created.length || reopened)
-    await journal(tx, next, 'system', reopened ? 'reopened' : 'opened', `opened-${episode}`);
+    await journal(
+      tx,
+      next,
+      'system',
+      reopened ? 'reopened' : 'opened',
+      `opened-${episode}`,
+      undefined,
+      c.silent,
+    );
   return next;
 }
 export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recovered') {
@@ -160,6 +172,8 @@ export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recove
 }
 export const attentionQuery = z.strictObject({
   ...pageInput,
+  area: z.enum(['sources', 'deliveries', 'automations', 'access']).optional(),
+  connection_id: z.uuid().optional(),
   kind: z.enum(['issue', 'request']).optional(),
   state: z.enum(['active', 'closed', 'open', 'in_progress', 'needs_input']).optional(),
   assignee: z.string().max(220).optional(),
@@ -173,6 +187,8 @@ export const attentionView = z.object({
   state: z.string(),
   source: z.string(),
   sourceKey: z.string(),
+  connection_id: z.uuid().optional(),
+  detectedAt: z.string(),
   assignee: z.string().nullable(),
   mine: z.boolean(),
   shared: z.boolean(),
@@ -194,6 +210,13 @@ export const attentionSummary = z.object({
 });
 export const attentionDetail = z.object({
   item: attentionView,
+  connection: z
+    .object({
+      last_success_at: z.string().nullable(),
+      stage: z.enum(['resolved', 'waiting_for_sync', 'needs_repair']),
+      action: z.enum(['intake', 'runs', 'settings', 'overview']),
+    })
+    .optional(),
   activity: z.array(
     z.object({
       actor: z.string(),
@@ -215,6 +238,8 @@ export const attentionDetail = z.object({
 function show(i: Item, a: OperationsAccess) {
   return attentionView.parse({
     ...i,
+    detectedAt: i.createdAt.toISOString(),
+    ...(i.source === 'source_connection' ? { connection_id: i.sourceKey.split(':')[0] } : {}),
     shared: i.principal === 'workspace',
     mine: i.assignee === a.principal,
     updatedAt: i.updatedAt.toISOString(),
@@ -226,11 +251,18 @@ export async function listAttention(
   a: OperationsAccess,
   q: z.infer<typeof attentionQuery>,
 ) {
-  checkOperations();
   const checks = [
     visibility(a),
     q.state === 'closed' ? sql`closed_at is not null` : sql`closed_at is null`,
   ];
+  if (q.area)
+    checks.push(
+      sql`case when source='source_connection' then 'sources' when source in ('workflow','gateway_call','slack_workflow') then 'automations' when source='gateway' then 'access' else 'deliveries' end=${q.area}`,
+    );
+  if (q.connection_id)
+    checks.push(
+      sql`source='source_connection' and split_part(source_key,':',1)=${q.connection_id}`,
+    );
   if (q.kind) checks.push(eq(items.kind, q.kind));
   if (q.state && q.state !== 'closed' && q.state !== 'active')
     checks.push(eq(items.state, q.state));
@@ -257,7 +289,6 @@ export async function listAttention(
   };
 }
 export async function summariseAttention(tx: TenantTx, a: OperationsAccess) {
-  checkOperations();
   const [counts] = (
     await tx.execute<{ issues: number; requests: number; mine: number }>(
       sql`select count(*) filter(where kind='issue')::int issues,count(*) filter(where kind='request')::int requests,count(*) filter(where assignee=${a.principal})::int mine from attention_items where closed_at is null and ${visibility(a)}`,
@@ -278,7 +309,6 @@ export async function summariseAttention(tx: TenantTx, a: OperationsAccess) {
   };
 }
 export async function getAttention(tx: TenantTx, a: OperationsAccess, id: string) {
-  checkOperations();
   const [item] = await tx
     .select()
     .from(items)
@@ -302,7 +332,36 @@ export async function getAttention(tx: TenantTx, a: OperationsAccess, id: string
     .where(and(eq(links.itemId, id), eq(links.episode, item.episode)))
     .orderBy(sql`case when state='open' then 0 else 1 end`, desc(links.createdAt), desc(links.id))
     .limit(50);
+  const source =
+    item.source === 'source_connection'
+      ? (
+          await tx.execute<{ last_success_at: Date | null }>(
+            sql`select last_success_at from connections where id=split_part(${item.sourceKey},':',1)::uuid`,
+          )
+        ).rows[0]
+      : null;
   return {
+    ...(source
+      ? {
+          connection: {
+            last_success_at: source.last_success_at
+              ? new Date(source.last_success_at).toISOString()
+              : null,
+            stage: item.closedAt
+              ? ('resolved' as const)
+              : item.reason === 'waiting_for_sync'
+                ? ('waiting_for_sync' as const)
+                : ('needs_repair' as const),
+            action: item.sourceKey.endsWith(':intake')
+              ? ('intake' as const)
+              : item.reason === 'run_failed' || item.reason === 'waiting_for_sync'
+                ? ('runs' as const)
+                : a.owner || a.operator
+                  ? ('settings' as const)
+                  : ('overview' as const),
+          },
+        }
+      : {}),
     item: show(item, a),
     activity: activity.map((r) => ({
       actor: r.actor,
@@ -345,7 +404,6 @@ export async function triage(
   q: z.infer<typeof triageInput>,
   eligible: string[] = [],
 ) {
-  checkOperations();
   if (!a.human && !a.operator) return forbidden();
   const [item] = await tx
     .select()
@@ -353,6 +411,13 @@ export async function triage(
     .where(and(eq(items.id, q.id), visibility(a)))
     .for('update');
   if (!item) return unavailable();
+  if (
+    item.source === 'source_connection' &&
+    (q.action === 'resolve' || q.action === 'review') &&
+    !a.owner &&
+    !a.operator
+  )
+    return forbidden();
   if (item.kind !== 'issue') return forbidden('A request can only be decided at its source.');
   const prefix = `${a.principal}:${q.key}`;
   const key = `${prefix}:${createHash('sha256')

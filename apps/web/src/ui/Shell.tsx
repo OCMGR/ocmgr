@@ -244,7 +244,12 @@ export function MobileTabBar({
   const inMore =
     more ||
     !tabs.some((tab) =>
-      sectionActive(path, tab.to, tab.to === '/members' ? phoneMembers : undefined, tab.to === '/'),
+      sectionActive(
+        path === '/attention' ? '/' : path,
+        tab.to,
+        tab.to === '/members' ? phoneMembers : undefined,
+        tab.to === '/',
+      ),
     );
   const tabClass =
     'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.75 text-tab-m';
@@ -259,7 +264,7 @@ export function MobileTabBar({
         <div className="flex h-tabs-m px-1.5">
           {tabs.map((tab) => {
             const active = sectionActive(
-              path,
+              path === '/attention' ? '/' : path,
               tab.to,
               tab.to === '/members' ? phoneMembers : undefined,
               tab.to === '/',
@@ -315,10 +320,12 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
         .filter(isShownSource)
         .filter((c) => sourceHealth(c).state === 'attention');
   const one = unhappy.length === 1 ? unhappy[0] : undefined;
+  const workflows = useSession().data?.workflows;
   const tiles = [
     { label: 'Segments', to: '/segments', icon: <SegmentsIcon /> },
     { label: 'Tags', to: '/tags', icon: <TagIcon /> },
     { label: 'Reports', to: '/reports', icon: <ReportsIcon /> },
+    ...(workflows ? [{ label: 'Automations', to: '/automations', icon: <RoutingIcon /> }] : []),
     { label: 'Outbox', to: '/outbox', icon: <DestinationsIcon /> },
     { label: 'Network', to: '/network', icon: <NetworkIcon /> },
     ...(links.enabled ? [{ label: 'Links', to: '/links', icon: <LinksIcon /> }] : []),
@@ -418,12 +425,16 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
   const { questions, activity } = activityCount(needs);
   const review = stats.isError ? undefined : stats.data?.review.open;
   // Absent rather than disabled while OCMGR_LINKS is off (ADR 0046), as Billing is.
-  const work = useAttention().data;
+
   const links = useLinkSettings();
   // Review & merge and Network are views of Members, so they sit under it and
   // only while you are somewhere in Members: the top level stays one row per
   // thing you look at.
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const home = path === '/' || path === '/attention';
+  const work = useAttention(home).data;
+  const open = work ? work.issues + work.requests : 0;
+  const workflows = useSession().data?.workflows;
   const inMembers = sectionActive(path, '/members', MEMBERS_SECTION);
 
   return (
@@ -444,15 +455,16 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
       </button>
 
       <nav className="flex flex-col gap-0.5 pt-2.5" aria-label="Sections">
-        <NavItem
-          to="/"
-          icon={<HomeIcon />}
-          label="Home"
-          exact
-          count={needs?.open || undefined}
-          countLabel={needs?.open === 1 ? 'thing needs you' : 'things need you'}
-          tooltip="Open items in Needs you, not the total people or questions."
-        />
+        <NavItem to="/" icon={<HomeIcon />} label="Home" exact />
+        {home && open > 0 && (
+          <NavItem
+            to="/attention"
+            label="Needs attention"
+            sub
+            count={open}
+            countLabel="open issues and requests"
+          />
+        )}
         <NavItem
           to="/members"
           icon={<MembersIcon />}
@@ -498,13 +510,8 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
           label="Reports"
           count={reports.data?.reports.length}
         />
-        <NavItem
-          to="/outbox"
-          icon={<DestinationsIcon />}
-          label="Outbox"
-          count={work ? work.issues + work.requests || undefined : undefined}
-          countLabel="items needing attention"
-        />
+        {workflows && <NavItem to="/automations" label="Automations" icon={<RoutingIcon />} />}
+        <NavItem to="/outbox" icon={<DestinationsIcon />} label="Outbox" />
       </nav>
 
       <div className="grow" />

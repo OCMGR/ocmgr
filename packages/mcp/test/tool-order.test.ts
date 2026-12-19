@@ -12,6 +12,7 @@ test('tool listing order stays stable', () => {
     'report_workflow_progress',
     'get_workflow_run',
     'list_member_timeline',
+    'list_automations',
     'list_community_actions',
     'get_community_action',
     'report_community_action',

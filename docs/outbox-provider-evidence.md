@@ -27,7 +27,7 @@ The warehouse paths require an individual member upsert. Batch counts cannot ide
 
 ## Set up Community outcomes
 
-In **Settings → Sources**, add **Tightknit** or **Slack workflows**. Name the connection so your teammates can tell which community or workflow it covers. Verify access and run the initial sync. Open **Outbox → Community outcomes** to filter by provider, type or result and select an entry for evidence. Both sources poll every 15 minutes when enabled. Pausing a connection stops new collection. Turning off workflow reporting prevents reads from either source.
+In **Settings → Sources**, add **Tightknit** or **Slack workflows**. Name the connection so your teammates can tell which community or workflow it covers. Verify access and run the initial sync. Open **Automations → Runs** and choose **Independent Slack runs** to see Slack results. For Tightknit, open **Activity → Milestones & events** or a member’s History. Select a record to inspect its evidence. Both sources poll every 15 minutes when enabled. Pausing a connection stops new collection. Turning off workflow reporting prevents reads from either source.
 
 ### Tightknit
 

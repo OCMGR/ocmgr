@@ -1,0 +1,144 @@
+import { createHash } from 'node:crypto';
+import { RequestRefusedError } from '@ocmgr/core';
+import type { TenantTx } from '@ocmgr/db';
+import { type SQL, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { checkOperations, type OperationsAccess, pageInput } from './operations-access.js';
+
+const type = z.enum(['run', 'pending_dispatch', 'provider_execution']);
+const status = z.enum([
+  'running',
+  'waiting',
+  'failed',
+  'completed',
+  'skipped',
+  'unknown',
+  'no_update',
+]);
+const origin = z.enum(['datum', 'slack']);
+export const automationQuery = z.strictObject({
+  limit: pageInput.limit,
+  cursor: z.string().max(600).optional(),
+  origin: origin.optional(),
+  state: status.optional(),
+  workflow_id: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  workflow: z.string().trim().min(1).max(128).optional(),
+  executor: z.string().trim().min(1).max(256).optional(),
+  since: z.iso.datetime({ offset: true }).optional(),
+  until: z.iso.datetime({ offset: true }).optional(),
+});
+const row = z.object({
+  id: z.uuid(),
+  type,
+  origin,
+  state: status,
+  at: z.string(),
+  name: z.string(),
+  executor: z.string(),
+  workflow_id: z.string(),
+  evidence: z.enum(['agent_report', 'delivery', 'provider']),
+  revision: z.number().nullable(),
+  step: z.string().nullable(),
+  receipt: z.string().nullable(),
+  session_url: z.string().nullable(),
+});
+export const automationPage = z.object({ runs: z.array(row), nextCursor: z.string().nullable() });
+const cursor = z.tuple([z.string(), z.iso.datetime({ offset: true }), type, z.uuid()]);
+// Match workflow.binding on reads. A write-only paired key never inherits list access.
+export async function listAutomations(
+  tx: TenantTx,
+  a: OperationsAccess,
+  q: z.infer<typeof automationQuery>,
+) {
+  checkOperations();
+  const { limit, cursor: token, ...filters } = q;
+  const key = createHash('sha256')
+    .update(JSON.stringify([tx.workspaceId, a, filters]))
+    .digest('hex');
+  let after: z.infer<typeof cursor> | undefined;
+  if (token)
+    try {
+      after = cursor.parse(JSON.parse(Buffer.from(token, 'base64url').toString()));
+      if (after[0] !== key) throw new Error();
+    } catch {
+      throw new RequestRefusedError('USAGE', 'Invalid automation cursor.');
+    }
+  const branches: SQL[] = [];
+  const take = limit + 1;
+  function add(t: z.infer<typeof type>, source: SQL) {
+    const checks: SQL[] = [sql`true`];
+    if (q.state) checks.push(sql`state=${q.state}`);
+    if (q.workflow_id) checks.push(sql`workflow_id=${q.workflow_id}`);
+    if (q.workflow) checks.push(sql`name=${q.workflow}`);
+    if (q.executor) checks.push(sql`executor=${q.executor}`);
+    if (q.since) checks.push(sql`stamp>=${q.since}::timestamptz`);
+    if (q.until) checks.push(sql`stamp<${q.until}::timestamptz`);
+    if (after)
+      checks.push(
+        t === after[2]
+          ? sql`(stamp,id)<(${after[1]}::timestamptz,${after[3]}::uuid)`
+          : t < after[2]
+            ? sql`stamp<=${after[1]}::timestamptz`
+            : sql`stamp<${after[1]}::timestamptz`,
+      );
+    branches.push(
+      sql`(select *,${t}::text as type from (${source}) x where ${sql.join(checks, sql` and `)} order by stamp desc,id desc limit ${take})`,
+    );
+  }
+  if (q.origin !== 'slack') {
+    const allowed =
+      a.owner || a.operator
+        ? sql`true`
+        : sql`f.principal=${a.principal} and (${a.human} or f.client_id=${a.client}) and not(f.plan ? 'webhook_key') and exists(
+ select 1 from mcp_subscriptions s where s.id=d.destination_id and s.principal=f.principal and coalesce(s.client_id,'')=f.client_id and s.expires_at>now() and mcp_subscription_authorized(s.id))`;
+    const common = sql`'datum'::text origin,encode(sha256(convert_to(f.workspace_id::text||':datum:'||f.subscription_id,'UTF8')),'hex') workflow_id,f.plan->>'name' as name,coalesce(f.plan->>'agent',case when d.tenant='routine' then 'Claude' else 'Agent' end) executor,
+ f.revision,coalesce(b.id::text,c.id) receipt,${a.human || a.operator ? sql`case when c.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then c.session_url end` : sql`null::text`} session_url`;
+    const tables = sql`join workflow_definitions f on f.id=d.definition_id
+ left join outbox_deliveries b on b.workspace_id=d.workspace_id and b.tenant=d.tenant and b.destination_id=d.destination_id and b.event_key=d.event_key
+ left join routine_deliveries c on d.tenant='routine' and c.id=d.transport_id and c.destination_id=d.destination_id
+ where d.created_at>now()-interval '14 days' and ${allowed}`;
+    if (q.state !== 'no_update')
+      add(
+        'run',
+        sql`select r.id,r.created_at stamp,r.state,${common}
+ from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id ${tables}`,
+      );
+    if (!q.state || q.state === 'no_update')
+      add(
+        'pending_dispatch',
+        sql`select d.id,d.created_at stamp,'no_update'::text state,${common}
+ from workflow_dispatches d ${tables} and d.state='no_update' and d.latest_run is null and (b.state='received' or c.status='success')
+ and not exists(select 1 from workflow_runs r where r.dispatch_id=d.id)`,
+      );
+  }
+  if (q.origin !== 'datum')
+    add(
+      'provider_execution',
+      sql`select a.id,a.occurred_at stamp,
+ case a.state when 'succeeded' then 'completed' when 'failed' then 'failed' else 'unknown' end state,'slack'::text origin,encode(sha256(convert_to(a.workspace_id::text||':slack:'||a.client_id,'UTF8')),'hex') workflow_id,
+ ${a.human ? sql`coalesce(left(c.name,128),'Slack workflow')` : sql`'Slack workflow'::text`} name,
+ 'Slack'::text executor,null::int revision,null::text receipt,null::text session_url
+ from community_actions a join community_action_subjects s on s.action_id=a.id and s.role='execution'
+ ${a.human ? sql`left join connections c on c.id::text=a.client_id` : sql.empty()}
+ where a.principal='workspace' and a.kind='slack_workflow'`,
+    );
+  const rows = (
+    await tx.execute<
+      z.infer<typeof row>
+    >(sql`with page as materialized (select * from (${sql.join(branches, sql` union all `)}) u order by stamp desc,type desc,id desc limit ${take})
+ select p.*,case p.type when 'provider_execution' then 'provider' when 'pending_dispatch' then 'delivery' else 'agent_report' end evidence,to_char(stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
+ case when type='run' then (select s.detail->'steps'->-1->>'key' from workflow_steps s where s.run_id=p.id and jsonb_array_length(s.detail->'steps')>0 order by s.created_at desc,s.id desc limit 1) end step
+ from page p order by stamp desc,type desc,id desc`)
+  ).rows;
+  const last = rows[limit - 1];
+  return automationPage.parse({
+    runs: rows.slice(0, limit),
+    nextCursor:
+      last && rows.length > limit
+        ? Buffer.from(JSON.stringify([key, last.at, last.type, last.id])).toString('base64url')
+        : null,
+  });
+}

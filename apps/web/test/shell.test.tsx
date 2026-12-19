@@ -3,7 +3,7 @@
  * one piece of state this app keeps on the device.
  */
 
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { memberPresets } from '../src/lib/member-presets.js';
 import { daysAgo } from '../src/lib/since.js';
@@ -887,29 +887,35 @@ describe('the one selected nav treatment', () => {
   });
 });
 
-// The lightweight digest supplies both navigation badges.
-describe('digest sidebar counts', () => {
-  it('announces the item and unanswered counts, with hover and focus explanations', async () => {
-    const { user } = mountAt('/review');
-    const home = await screen.findByRole('link', { name: 'Home 4 things need you' });
-    expect(home.querySelector('.font-mono')).toHaveClass('text-muted');
-    expect(
-      screen.getByRole('link', { name: 'Activity 14 unanswered questions in the last 90 days' }),
-    ).toBeVisible();
-    await user.hover(home);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Open items in Needs you');
-    await user.keyboard('{Escape}');
-    await user.unhover(home);
-    const matches = home.matches.bind(home);
-    vi.spyOn(home, 'matches').mockImplementation(
-      (selector) => selector === ':focus-visible' || matches(selector),
+describe('sidebar counts', () => {
+  it('nests open work under Home and removes both links when the last item closes', async () => {
+    const { server, http, HttpResponse } = await import('./failing.js');
+    let issues = 1;
+    server.use(
+      http.get('/v1/attention/summary', () =>
+        HttpResponse.json({
+          issues,
+          requests: 0,
+          mine: issues,
+          items: [],
+          asOf: new Date().toISOString(),
+        }),
+      ),
     );
-    act(() => home.focus());
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Open items in Needs you');
-    await user.keyboard('{Escape}{Enter}');
-    expect(await screen.findByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+    const { queryClient } = mountAt('/');
+    const item = await screen.findByRole('link', { name: /Needs attention 1 open/ });
+    expect(item).toHaveAttribute('href', '/attention');
+    expect(screen.getByRole('link', { name: 'Home' })).toBeVisible();
+    expect(await screen.findByRole('region', { name: 'Needs attention' })).toHaveTextContent(
+      '1 assigned to me',
+    );
+    issues = 0;
+    await queryClient.invalidateQueries({ queryKey: ['attention'] });
+    await waitFor(() =>
+      expect(screen.queryByRole('link', { name: /^Needs attention/ })).toBeNull(),
+    );
+    expect(screen.queryByRole('region', { name: 'Needs attention' })).toBeNull();
   });
-
   it('hides counts on a failed refresh and recovers on the next successful read', async () => {
     const { server, http, HttpResponse } = await import('./failing.js');
     const { digestFixture } = await import('./digest-fixture.js');
@@ -922,14 +928,20 @@ describe('digest sidebar counts', () => {
       ),
     );
     const { queryClient } = mountAt('/review');
-    await screen.findByRole('link', { name: 'Home 4 things need you' });
+    await screen.findByRole('link', {
+      name: 'Activity 14 unanswered questions in the last 90 days',
+    });
     fail = true;
     await queryClient.invalidateQueries({ queryKey: ['digest'] });
     expect(await screen.findByRole('link', { name: /^Home$/ })).toBeVisible();
-    expect(screen.getByRole('link', { name: /^Activity$/ })).toBeVisible();
+    expect(await screen.findByRole('link', { name: /^Activity$/ })).toBeVisible();
     fail = false;
     await queryClient.invalidateQueries({ queryKey: ['digest'] });
-    expect(await screen.findByRole('link', { name: 'Home 4 things need you' })).toBeVisible();
+    expect(
+      await screen.findByRole('link', {
+        name: 'Activity 14 unanswered questions in the last 90 days',
+      }),
+    ).toBeVisible();
   });
 
   it.each(['paused', 'never', 'no_recent_data', 'sink'])(

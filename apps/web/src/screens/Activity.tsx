@@ -159,13 +159,13 @@ const VIEWS = [
   ['reply', 'Needs a reply'],
   ['first', 'First contributions'],
   ['all', 'All'],
-  ['actions', 'Actions'],
+  ['milestones', 'Milestones & events'],
   ['threads', 'Busiest threads'],
   ['presence', 'Presence'],
 ] as const;
 type View = (typeof VIEWS)[number][0];
 const VIEW_HELP = {
-  actions: 'Review agent and team actions separately from contributions.',
+  milestones: 'See journeys, awards and event registrations recorded by connected sources.',
   reply: 'A question from outside the team, unanswered past your reply window.',
   first: 'Someone outside the team contributing for the first time.',
   threads: 'Threads with the most replies and people in the range shown, team left out.',
@@ -173,7 +173,7 @@ const VIEW_HELP = {
     'Who was seen in your sources, even without posting. Only days a source reported count.',
 };
 const VIEW_DOCS = {
-  actions: docsUrl('activity'),
+  milestones: docsUrl('activity'),
   reply: docsUrl('activity', 'read-the-status-on-a-row'),
   first: docsUrl('activity', 'first-contributions'),
   threads: docsUrl('activity'),
@@ -197,7 +197,7 @@ function ViewTabs({
     <fieldset className="m-0 flex h-14 w-full min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-0 px-4 py-2 max-md:[scrollbar-width:none] md:overflow-visible md:h-[42px] md:w-auto md:items-stretch md:gap-6 md:px-6 md:py-0">
       <legend className="sr-only">Activity view</legend>
       {VIEWS.filter(([value]) =>
-        value === 'actions' ? enabled && presence : presence || value !== 'presence',
+        value === 'milestones' ? enabled : presence || value !== 'presence',
       ).map(([value, label]) => {
         const displayLabel =
           enabled && value === 'all'
@@ -256,17 +256,20 @@ export function Activity() {
   const search = useSearch({ from: '/activity' });
   const workflows = useSession().data?.workflows;
   const navigate = useNavigate();
-  if (workflows && search.view === 'actions')
+  if (workflows && search.view === 'milestones')
     return (
       <>
         <PageHeader title="Activity" />
         <ViewTabs
-          view="actions"
+          view="milestones"
           counts={{ reply: undefined, first: undefined }}
           onChange={(view) => void navigate({ to: '/activity', search: { view } })}
         />
         <div className="overflow-auto p-6">
-          <Actions />
+          <Link to="/automations" className="text-accent" search={{ view: 'actions' }}>
+            Agent actions →
+          </Link>
+          <Actions outcomes initial={search.item} />
         </div>
       </>
     );
@@ -370,7 +373,7 @@ function ActivityList({
       setDefaultView((reply.data.total ?? 0) > 0 ? 'reply' : 'all');
   }, [defaultView, reply.isSuccess, reply.data]);
   const view: View =
-    search.view === 'actions' || (scoped && search.view === 'presence')
+    search.view === 'milestones' || (scoped && search.view === 'presence')
       ? 'all'
       : (search.view ??
         (search.reply

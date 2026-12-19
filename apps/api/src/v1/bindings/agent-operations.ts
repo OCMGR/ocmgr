@@ -53,13 +53,38 @@ export const operationBindings = [
     method: 'GET',
     path: '/members/:id/timeline',
     provides: ['id'],
-    input: (c) => only({ id: c.req.param('id'), cursor: str(c, 'cursor'), limit: int(c, 'limit') }),
+    input: (c) =>
+      only({
+        id: c.req.param('id'),
+        record_type: str(c, 'record_type'),
+        cursor: str(c, 'cursor'),
+        limit: int(c, 'limit'),
+      }),
+  }),
+  bindTool(TOOL_DEFINITIONS.list_automations, {
+    method: 'GET',
+    path: '/automations',
+    input: (c) =>
+      only({
+        workflow_id: str(c, 'workflow_id'),
+        workflow: str(c, 'workflow'),
+        executor: str(c, 'executor'),
+        origin: str(c, 'origin'),
+        state: str(c, 'state'),
+        since: str(c, 'since'),
+        until: str(c, 'until'),
+        cursor: str(c, 'cursor'),
+        limit: int(c, 'limit'),
+      }),
   }),
   bindTool(TOOL_DEFINITIONS.list_community_actions, {
     method: 'GET',
     path: '/community-actions',
     input: (c) =>
       only({
+        record_type: str(c, 'record_type'),
+        provider: str(c, 'provider'),
+        until: str(c, 'until'),
         member_id: str(c, 'member_id'),
         kind: str(c, 'kind'),
         state: str(c, 'state'),
@@ -88,6 +113,8 @@ export const operationBindings = [
       only({
         kind: str(c, 'kind'),
         state: str(c, 'state'),
+        area: str(c, 'area'),
+        connection_id: str(c, 'connection_id'),
         assignee: str(c, 'assignee'),
         service: str(c, 'service'),
         limit: int(c, 'limit'),

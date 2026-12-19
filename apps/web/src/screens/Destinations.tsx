@@ -933,7 +933,7 @@ function DeliveryStatus({
           </div>
         ))}
         <div className="px-3 py-3 md:hidden">
-          <Link to="/outbox" search={{ view: 'attention' }} className="text-fine text-accent-text">
+          <Link to="/attention" className="text-fine text-accent-text">
             Needs attention →
           </Link>
         </div>

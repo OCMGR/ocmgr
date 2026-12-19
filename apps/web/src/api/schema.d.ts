@@ -1333,6 +1333,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/automations': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List automation runs and pending reports
+     * @description List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum.
+     *
+     *     Needs the `read` scope. The same capability is `list_automations` over MCP and `ocmgr automations list` at a terminal.
+     */
+    get: operations['list_automations'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/community-actions': {
     parameters: {
       query?: never;
@@ -10579,6 +10601,8 @@ export interface operations {
         'application/json': {
           enabled: boolean;
           plan: {
+            /** @enum {string} */
+            agent?: 'Hermes' | 'OpenClaw' | 'Claude' | 'Other';
             /** Format: uuid */
             webhook_key?: string;
             allow_trace_links?: boolean;
@@ -10693,6 +10717,8 @@ export interface operations {
             sequence: number;
             name: string;
             link: string | null;
+            receipt_id?: string;
+            session_url?: string;
             plan: {
               key: string;
               label: string;
@@ -10818,6 +10844,8 @@ export interface operations {
             sequence: number;
             name: string;
             link: string | null;
+            receipt_id?: string;
+            session_url?: string;
             plan: {
               key: string;
               label: string;
@@ -10913,6 +10941,8 @@ export interface operations {
             sequence: number;
             name: string;
             link: string | null;
+            receipt_id?: string;
+            session_url?: string;
             plan: {
               key: string;
               label: string;
@@ -10981,6 +11011,7 @@ export interface operations {
   list_member_timeline: {
     parameters: {
       query?: {
+        record_type?: 'member_event' | 'intervention' | 'contribution';
         limit?: number | null;
         cursor?: string;
       };
@@ -11012,6 +11043,8 @@ export interface operations {
                   at: string;
                   /** @enum {string} */
                   type: 'action';
+                  /** @enum {string} */
+                  record_type: 'intervention' | 'member_event' | 'provider_execution';
                   /** @enum {string} */
                   kind:
                     | 'invitation'
@@ -11073,9 +11106,92 @@ export interface operations {
       503: components['responses']['Error503'];
     };
   };
+  list_automations: {
+    parameters: {
+      query?: {
+        limit?: number | null;
+        cursor?: string;
+        origin?: 'datum' | 'slack';
+        state?:
+          | 'running'
+          | 'waiting'
+          | 'failed'
+          | 'completed'
+          | 'skipped'
+          | 'unknown'
+          | 'no_update';
+        workflow_id?: string;
+        workflow?: string;
+        executor?: string;
+        since?: string;
+        until?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List automation runs and pending reports */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            runs: {
+              /** Format: uuid */
+              id: string;
+              /** @enum {string} */
+              type: 'run' | 'pending_dispatch' | 'provider_execution';
+              /** @enum {string} */
+              origin: 'datum' | 'slack';
+              /** @enum {string} */
+              state:
+                | 'running'
+                | 'waiting'
+                | 'failed'
+                | 'completed'
+                | 'skipped'
+                | 'unknown'
+                | 'no_update';
+              at: string;
+              name: string;
+              executor: string;
+              workflow_id: string;
+              /** @enum {string} */
+              evidence: 'agent_report' | 'delivery' | 'provider';
+              revision: number | null;
+              step: string | null;
+              receipt: string | null;
+              session_url: string | null;
+            }[];
+            nextCursor: string | null;
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
   list_community_actions: {
     parameters: {
       query?: {
+        record_type?: 'intervention' | 'member_event' | 'provider_execution';
+        until?: string;
         cursor?: string;
         limit?: number | null;
         member_id?: string;
@@ -11127,6 +11243,8 @@ export interface operations {
         content: {
           'application/json': {
             actions: {
+              /** @enum {string} */
+              record_type: 'intervention' | 'member_event' | 'provider_execution';
               /** Format: uuid */
               id: string;
               /** Format: uuid */
@@ -11242,6 +11360,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @enum {string} */
+            record_type: 'intervention' | 'member_event' | 'provider_execution';
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -11338,6 +11458,8 @@ export interface operations {
         };
         content: {
           'application/json': {
+            /** @enum {string} */
+            record_type: 'intervention' | 'member_event' | 'provider_execution';
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -11415,6 +11537,8 @@ export interface operations {
       query?: {
         cursor?: string;
         limit?: number | null;
+        area?: 'sources' | 'deliveries' | 'automations' | 'access';
+        connection_id?: string;
         kind?: 'issue' | 'request';
         state?: 'active' | 'closed' | 'open' | 'in_progress' | 'needs_input';
         assignee?: string;
@@ -11446,6 +11570,9 @@ export interface operations {
               state: string;
               source: string;
               sourceKey: string;
+              /** Format: uuid */
+              connection_id?: string;
+              detectedAt: string;
               assignee: string | null;
               mine: boolean;
               shared: boolean;
@@ -11504,6 +11631,9 @@ export interface operations {
               state: string;
               source: string;
               sourceKey: string;
+              /** Format: uuid */
+              connection_id?: string;
+              detectedAt: string;
               assignee: string | null;
               mine: boolean;
               shared: boolean;
@@ -11560,6 +11690,9 @@ export interface operations {
               state: string;
               source: string;
               sourceKey: string;
+              /** Format: uuid */
+              connection_id?: string;
+              detectedAt: string;
               assignee: string | null;
               mine: boolean;
               shared: boolean;
@@ -11567,6 +11700,13 @@ export interface operations {
               version: number;
               updatedAt: string;
               dueAt: string | null;
+            };
+            connection?: {
+              last_success_at: string | null;
+              /** @enum {string} */
+              stage: 'resolved' | 'waiting_for_sync' | 'needs_repair';
+              /** @enum {string} */
+              action: 'intake' | 'runs' | 'settings' | 'overview';
             };
             activity: {
               actor: string;
@@ -11653,6 +11793,9 @@ export interface operations {
               state: string;
               source: string;
               sourceKey: string;
+              /** Format: uuid */
+              connection_id?: string;
+              detectedAt: string;
               assignee: string | null;
               mine: boolean;
               shared: boolean;
@@ -11660,6 +11803,13 @@ export interface operations {
               version: number;
               updatedAt: string;
               dueAt: string | null;
+            };
+            connection?: {
+              last_success_at: string | null;
+              /** @enum {string} */
+              stage: 'resolved' | 'waiting_for_sync' | 'needs_repair';
+              /** @enum {string} */
+              action: 'intake' | 'runs' | 'settings' | 'overview';
             };
             activity: {
               actor: string;
@@ -15933,6 +16083,12 @@ export interface operations {
                   estimated?: number;
                 };
               };
+              issues?: {
+                /** Format: uuid */
+                id: string;
+                reason: string;
+                assigned: boolean;
+              }[];
               /**
                * @description Read-only provider for enrichment credential connections only.
                * @enum {string}
@@ -28462,6 +28618,8 @@ export interface operations {
   list_events: {
     parameters: {
       query?: {
+        /** @description Include visible receipt counts. Counts may be incomplete while delivery records arrive or after expiry. */
+        deliveries?: boolean;
         /** @description Include a workspace-wide publication backlog, independent of these filters. Omitted by default. */
         summary?: boolean;
         /** @description Only this catalogue topic; not with topic_prefix. */
@@ -28538,6 +28696,10 @@ export interface operations {
             /** @description Immutable boundary: events recorded at or after it are published automatically. The first successful delivery probe, or the workspace’s creation when it was created later or was already publishing. */
             eventsDeliverySince: string | null;
             events: {
+              deliverySummary?: {
+                count: number | null;
+                complete: boolean;
+              };
               /** @description The event id, which is also the idempotency key it was published to the delivery service under. The same id will never arrive twice at a destination. */
               id: string;
               /** @description A topic from the catalogue, e.g. "member.merged". list_event_topics has the list. */
@@ -30129,6 +30291,7 @@ export interface operations {
                 | 'completed'
                 | 'skipped'
                 | null;
+              sessionUrl?: string | null;
               /** Format: uuid */
               runId?: string | null;
               /** Format: uuid */

@@ -8,6 +8,7 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
+import { PageHeader } from '../ui/Shell.js';
 import { NotificationSettings } from './NotificationSettings.js';
 import { ReviewAccess } from './ProtectedActions.js';
 import './attention.css';
@@ -15,6 +16,17 @@ import './attention.css';
 type Item = Json200<'get_attention_item'>['item'];
 type Query = NonNullable<operations['list_attention_items']['parameters']['query']>;
 const labels: Record<string, string> = {
+  waiting_for_sync: 'Connection restored · Waiting for a successful sync',
+  disconnected: 'Source disconnected',
+  reconnect_required: 'Reconnect this source',
+  email_scope_missing: 'Grant access for email matching',
+  setup_incomplete: 'Finish source setup',
+  delivery_failed: 'Check failed intake',
+  run_failed: 'Imports failed',
+  presence_failed: 'Presence checks failed',
+  gateway_rotation_pending: 'Finish credential rotation',
+  gateway_rotation_overdue: 'Credential rotation overdue',
+  verify_failed: 'Source verification failed',
   slack_workflow: 'Slack workflow',
   journey_completed: 'Journey completed',
   milestone_completed: 'Milestone reached',
@@ -91,39 +103,27 @@ function State({ item }: { item: Item }) {
 export function HomeAttention() {
   const q = useAttention(),
     data = q.data;
-  if (q.isError)
-    return (
-      <button type="button" onClick={() => void q.refetch()}>
-        Couldn’t check Outbox. Try again
-      </button>
-    );
-  if (!data) return null;
+  if (!data)
+    return q.isError ? (
+      <Control onClick={() => void q.refetch()}>Couldn’t check for issues. Retry</Control>
+    ) : null;
   const total = data.issues + data.requests;
+  if (!total && !q.isError) return null;
   return (
-    <section aria-label="Outbox summary" className="work-summary">
+    <section aria-label="Needs attention" className="work-summary">
       <header>
-        <strong>Outbox</strong>
-        <span className="text-muted">
-          {total ? `Live · ${data.issues} issues · ${data.requests} requests` : 'All caught up'}
+        <strong>Needs attention</strong>
+        {q.isError ? (
+          <Control onClick={() => void q.refetch()}>Counts may be out of date. Retry</Control>
+        ) : null}
+        <span>
+          {data.issues} {data.issues === 1 ? 'issue' : 'issues'} · {data.requests}{' '}
+          {data.requests === 1 ? 'request' : 'requests'} · {data.mine} assigned to me
         </span>
-        <Link className="ml-auto text-accent" to="/outbox" search={{ view: 'attention' }}>
-          View {total ? `all ${total}` : 'history'} →
+        <Link className="ml-auto text-accent" to="/attention">
+          View all {total} →
         </Link>
       </header>
-      {data.items.map((i) => (
-        <Link
-          className="work-short"
-          key={i.id}
-          to="/outbox"
-          search={{ view: 'attention', item: i.id }}
-        >
-          <span className="text-muted">{i.mine ? 'Assigned to me' : 'Unassigned'}</span>
-          <Kind item={i} />
-          <strong>{title(i)}</strong>
-          {i.impact > 1 && <span className="text-muted">{i.impact} affected</span>}
-          <State item={i} />
-        </Link>
-      ))}
     </section>
   );
 }
@@ -131,19 +131,21 @@ export function Attention() {
   const summary = useAttention().data,
     session = useSession().data;
   const owner = activeWorkspace(session)?.role === 'owner';
-  const search = useSearch({ from: '/outbox' }),
+  const search = useSearch({ from: '/attention' }),
     navigate = useNavigate();
   const filter: Query = {
+    ...(search.area ? { area: search.area as NonNullable<Query['area']> } : {}),
+    ...(search.connection_id ? { connection_id: search.connection_id } : {}),
     ...(search.kind ? { kind: search.kind as NonNullable<Query['kind']> } : {}),
     ...(search.state ? { state: search.state as NonNullable<Query['state']> } : {}),
     ...(search.assignee ? { assignee: search.assignee } : {}),
     ...(search.service ? { service: search.service } : {}),
   };
-  const [prefs, setPrefs] = useState(false);
+  const [prefs, setPrefs] = useState(!!search.preferences);
   const [pages, setPages] = useState<string[]>([]);
   const change = (v: Query) => {
     setPages([]);
-    void navigate({ to: '/outbox', search: { view: 'attention', ...v }, replace: true });
+    void navigate({ to: '/attention', search: { ...v }, replace: true });
   };
   const users = useWorkspaceUsers(owner);
   const name = (p: string | null) =>
@@ -167,145 +169,176 @@ export function Attention() {
   const closed = filter.state === 'closed';
   const next = q.data?.nextCursor;
   return (
-    <div className="ob work">
-      <div className="ob-tools">
-        <div className="ob-tabs">
-          <button type="button" onClick={() => void navigate({ to: '/outbox', search: {} })}>
-            All deliveries
-          </button>
-          <button type="button" aria-pressed="true" onClick={() => change({})}>
-            Needs attention {total ?? ''}
-          </button>
+    <>
+      <PageHeader
+        title="Needs attention"
+        summary={summary ? `${summary.issues} issues · ${summary.requests} requests` : undefined}
+        actions={
+          <div className="flex gap-4 items-center">
+            <Link to="/">Home</Link>
+            <Control onClick={() => setPrefs(true)}>Notifications</Control>
+          </div>
+        }
+      />
+      <div className="ob work">
+        <div className="ob-tools">
+          <div className="ob-tabs">
+            {(
+              [
+                ['All', undefined, total],
+                ['Issues', 'issue', summary?.issues],
+                ['Requests', 'request', summary?.requests],
+                ['Assigned to me', 'me', summary?.mine],
+              ] as const
+            ).map(([text, value, n]) => (
+              <button
+                type="button"
+                key={text}
+                aria-pressed={(filter.kind ?? filter.assignee) === value}
+                onClick={() =>
+                  change({
+                    ...(closed ? { state: 'closed' } : {}),
+                    ...(value === 'me' ? { assignee: 'me' } : value ? { kind: value } : {}),
+                  })
+                }
+              >
+                {text} {closed ? '' : n}
+              </button>
+            ))}
+          </div>
+          <select
+            aria-label="Area"
+            value={filter.area ?? ''}
+            onChange={(e) => {
+              const { area: _, connection_id: _id, ...rest } = filter;
+              change(
+                e.target.value
+                  ? { ...rest, area: e.target.value as NonNullable<Query['area']> }
+                  : rest,
+              );
+            }}
+          >
+            <option value="">All areas</option>
+            {['sources', 'deliveries', 'automations', 'access'].map((x) => (
+              <option key={x} value={x}>
+                {wording(x)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="State"
+            value={filter.state ?? 'active'}
+            onChange={(e) =>
+              change({ ...filter, state: e.target.value as NonNullable<Query['state']> })
+            }
+          >
+            {['active', 'open', 'in_progress', 'needs_input', 'closed'].map((s) => (
+              <option key={s} value={s}>
+                {s === 'closed' ? 'Resolved' : wording(s)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Assigned to"
+            value={filter.assignee ?? ''}
+            onChange={(e) => {
+              const { assignee: _, ...rest } = filter;
+              change(e.target.value ? { ...rest, assignee: e.target.value } : rest);
+            }}
+          >
+            <option value="">Assignee</option>
+            <option value="me">Me</option>
+            <option value="unassigned">Unassigned</option>
+            {users.data?.users.map((u) => (
+              <option key={u.userId} value={`user:${u.userId}`}>
+                {u.name}
+              </option>
+            ))}
+          </select>
+          <input
+            className="ob-find"
+            placeholder="Service"
+            aria-label="Service"
+            value={filter.service ?? ''}
+            onChange={(e) => {
+              const { service: _, ...rest } = filter;
+              change(e.target.value ? { ...rest, service: e.target.value } : rest);
+            }}
+          />
         </div>
-        <Control onClick={() => setPrefs(true)}>Notifications</Control>
-      </div>
-      <div className="ob-tools">
-        <div className="ob-tabs">
-          {(
-            [
-              ['All', undefined, total],
-              ['Issues', 'issue', summary?.issues],
-              ['Requests', 'request', summary?.requests],
-              ['Mine', 'me', summary?.mine],
-            ] as const
-          ).map(([text, value, n]) => (
+        <div className="work-grid work-heading">
+          <span>Issue or request</span>
+          <span>Impact</span>
+          <span>Status</span>
+          <span>Assigned to</span>
+          <span>Updated ↓</span>
+        </div>
+        <div className="ob-scroll">
+          {q.isPending ? (
+            <p className="p-6">Checking for work…</p>
+          ) : q.isError ? (
+            <Control onClick={() => void q.refetch()}>Couldn’t load work. Retry</Control>
+          ) : !q.data.items.length ? (
+            <p className="p-6">
+              No items in this view.{' '}
+              <button type="button" className="text-accent" onClick={() => change({})}>
+                Clear filters
+              </button>
+            </p>
+          ) : (
+            q.data.items.map((i) => (
+              <Link
+                className="work-grid"
+                key={i.id}
+                to="/attention"
+                search={{ ...filter, item: i.id }}
+              >
+                <span className="flex items-center gap-3">
+                  <Kind item={i} />
+                  <span>
+                    <strong>{wording(i.reason)}</strong>
+                    <small className="block text-muted">{i.service}</small>
+                  </span>
+                </span>
+                <span>
+                  {i.connection_id
+                    ? 'Source connection'
+                    : i.kind === 'request'
+                      ? 'Decision'
+                      : `${i.impact} updates`}
+                </span>
+                <State item={i} />
+                <span>{name(i.assignee)}</span>
+                <span className="text-muted">{stamp(i.updatedAt)}</span>
+              </Link>
+            ))
+          )}
+          <div className="ob-tools">
+            {pages.length > 0 && (
+              <Control onClick={() => setPages((p) => p.slice(0, -1))}>Previous</Control>
+            )}
+            {next && <Control onClick={() => setPages([...pages, next])}>Next</Control>}
             <button
               type="button"
-              key={text}
-              aria-pressed={(filter.kind ?? filter.assignee) === value}
-              onClick={() =>
-                change({
-                  ...(closed ? { state: 'closed' } : {}),
-                  ...(value === 'me' ? { assignee: 'me' } : value ? { kind: value } : {}),
-                })
-              }
+              className="ml-auto text-accent"
+              onClick={() => change(closed ? {} : { state: 'closed' })}
             >
-              {text} {closed ? '' : n}
+              {closed ? 'View active items' : 'View resolved items'} →
             </button>
-          ))}
+          </div>
         </div>
-        <select
-          aria-label="State"
-          value={filter.state ?? 'active'}
-          onChange={(e) =>
-            change({ ...filter, state: e.target.value as NonNullable<Query['state']> })
-          }
-        >
-          {['active', 'open', 'in_progress', 'needs_input', 'closed'].map((s) => (
-            <option key={s} value={s}>
-              {s === 'closed' ? 'Resolved' : wording(s)}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Assigned to"
-          value={filter.assignee ?? ''}
-          onChange={(e) => {
-            const { assignee: _, ...rest } = filter;
-            change(e.target.value ? { ...rest, assignee: e.target.value } : rest);
-          }}
-        >
-          <option value="">Assignee</option>
-          <option value="me">Me</option>
-          <option value="unassigned">Unassigned</option>
-          {users.data?.users.map((u) => (
-            <option key={u.userId} value={`user:${u.userId}`}>
-              {u.name}
-            </option>
-          ))}
-        </select>
-        <input
-          className="ob-find"
-          placeholder="Service"
-          aria-label="Service"
-          value={filter.service ?? ''}
-          onChange={(e) => {
-            const { service: _, ...rest } = filter;
-            change(e.target.value ? { ...rest, service: e.target.value } : rest);
-          }}
-        />
-      </div>
-      <div className="work-grid work-heading">
-        <span>Issue or request</span>
-        <span>Impact</span>
-        <span>Status</span>
-        <span>Assigned to</span>
-        <span>Updated ↓</span>
-      </div>
-      <div className="ob-scroll">
-        {q.isPending ? (
-          <p className="p-6">Checking for work…</p>
-        ) : q.isError ? (
-          <Control onClick={() => void q.refetch()}>Couldn’t load work. Retry</Control>
-        ) : !q.data.items.length ? (
-          <p className="p-6">No items in this view.</p>
-        ) : (
-          q.data.items.map((i) => (
-            <Link
-              className="work-grid"
-              key={i.id}
-              to="/outbox"
-              search={{ view: 'attention', ...filter, item: i.id }}
-            >
-              <span className="flex items-center gap-3">
-                <Kind item={i} />
-                <span>
-                  <strong>{wording(i.reason)}</strong>
-                  <small className="block text-muted">{i.service}</small>
-                </span>
-              </span>
-              <span>{i.kind === 'request' ? 'Decision' : `${i.impact} updates`}</span>
-              <State item={i} />
-              <span>{name(i.assignee)}</span>
-              <span className="text-muted">{stamp(i.updatedAt)}</span>
-            </Link>
-          ))
+        {search.item && (
+          <Issue
+            key={search.item}
+            id={search.item}
+            owner={owner}
+            close={() => void navigate({ to: '/attention', search: { ...filter } })}
+            name={name}
+          />
         )}
-        <div className="ob-tools">
-          {pages.length > 0 && (
-            <Control onClick={() => setPages((p) => p.slice(0, -1))}>Previous</Control>
-          )}
-          {next && <Control onClick={() => setPages([...pages, next])}>Next</Control>}
-          <button
-            type="button"
-            className="ml-auto text-accent"
-            onClick={() => change(closed ? {} : { state: 'closed' })}
-          >
-            {closed ? 'View active items' : 'View resolved items'} →
-          </button>
-        </div>
+        {prefs && <NotificationSettings owner={owner} close={() => setPrefs(false)} />}
       </div>
-      {search.item && (
-        <Issue
-          key={search.item}
-          id={search.item}
-          owner={owner}
-          close={() => void navigate({ to: '/outbox', search: { view: 'attention', ...filter } })}
-          name={name}
-        />
-      )}
-      {prefs && <NotificationSettings owner={owner} close={() => setPrefs(false)} />}
-    </div>
+    </>
   );
 }
 export function Workflow({ id }: { id: string }) {
@@ -328,6 +361,16 @@ function Run({ initial }: { initial: string }) {
       <strong>
         {r.name} · {wording(r.state)}
       </strong>
+      {r.receipt_id && (
+        <Link className="text-accent" to="/outbox" search={{ delivery: r.receipt_id }}>
+          Delivery receipt →
+        </Link>
+      )}
+      {r.session_url && (
+        <a className="text-accent" target="_blank" rel="noreferrer" href={r.session_url}>
+          Open session in Claude ↗
+        </a>
+      )}
       {r.executions && r.executions.length > 1 && (
         <label>
           Execution
@@ -470,14 +513,49 @@ function Issue({
               )
             ) : (
               <>
-                <p>
-                  {item.impact} affected updates.{' '}
-                  {item.source === 'slack_workflow'
-                    ? 'Check the failed step in Slack before repeating any actions.'
-                    : item.reason === 'reconnect'
-                      ? 'Reconnect the account in Settings, then check the remaining deliveries.'
-                      : 'Check the outcome before retrying a delivery.'}
-                </p>
+                {item.connection_id ? (
+                  <div className="work-panel">
+                    <span>Detected {stamp(item.detectedAt)}</span>
+                    {q.data?.connection?.last_success_at && (
+                      <p>Last successful sync {stamp(q.data.connection.last_success_at)}</p>
+                    )}
+                    {item.state !== 'resolved' && (
+                      <p>
+                        {item.reason === 'email_scope_missing'
+                          ? 'Matching by email may be incomplete.'
+                          : item.reason === 'presence_failed'
+                            ? 'Presence data may be incomplete.'
+                            : item.reason.startsWith('gateway_rotation')
+                              ? 'An owner needs to finish credential rotation.'
+                              : 'New activity may be missing until the source catches up.'}
+                      </p>
+                    )}
+                    <Link
+                      className="text-accent"
+                      to="/sources/$id"
+                      params={{ id: item.connection_id }}
+                      search={{ tab: q.data?.connection?.action ?? 'overview' }}
+                    >
+                      {q.data?.connection?.action === 'settings'
+                        ? 'Open source settings'
+                        : q.data?.connection?.action === 'intake'
+                          ? 'Check intake'
+                          : q.data?.connection?.action === 'runs'
+                            ? 'Check sync history'
+                            : 'View source'}{' '}
+                      →
+                    </Link>
+                  </div>
+                ) : (
+                  <p>
+                    {item.impact} affected updates.{' '}
+                    {item.source === 'slack_workflow'
+                      ? 'Check the failed step in Slack before repeating any actions.'
+                      : item.reason === 'reconnect'
+                        ? 'Reconnect the account in Settings, then check the remaining deliveries.'
+                        : 'Check the outcome before retrying a delivery.'}
+                  </p>
+                )}
                 {item.state !== 'resolved' && (
                   <div className="flex flex-wrap gap-2">
                     <Control onClick={() => save.mutate({ action: 'claim' })}>Assign to me</Control>
@@ -508,17 +586,17 @@ function Issue({
                 )}
               </>
             )}
-            {run && <Workflow id={run} />}
+            {run && (
+              <Link to="/automations" className="text-accent" search={{ run }}>
+                View automation →
+              </Link>
+            )}
             {q.data?.occurrences.map(
               (o) =>
                 (o.deliveryId || o.actionId) && (
                   <div key={o.id} className="flex flex-wrap items-center gap-2">
                     {o.actionId ? (
-                      <Link
-                        className="text-accent"
-                        to="/outbox"
-                        search={{ view: 'outcomes', item: o.actionId }}
-                      >
+                      <Link className="text-accent" to="/automations" search={{ item: o.actionId }}>
                         Check Slack workflow →
                       </Link>
                     ) : (
@@ -532,14 +610,16 @@ function Issue({
                         </Link>
                       )
                     )}
-                    {o.state === 'open' && item.kind === 'issue' && (
-                      <Control
-                        disabled={!comment.trim() || save.isPending}
-                        onClick={() => save.mutate({ action: 'review', occurrence: o.id })}
-                      >
-                        Mark checked
-                      </Control>
-                    )}
+                    {o.state === 'open' &&
+                      item.kind === 'issue' &&
+                      (!item.connection_id || owner) && (
+                        <Control
+                          disabled={!comment.trim() || save.isPending}
+                          onClick={() => save.mutate({ action: 'review', occurrence: o.id })}
+                        >
+                          Mark checked
+                        </Control>
+                      )}
                   </div>
                 ),
             )}
@@ -588,7 +668,9 @@ function Issue({
                       Comment
                     </Control>
                     <Control
-                      disabled={!comment.trim() || save.isPending}
+                      disabled={
+                        (!!item.connection_id && !owner) || !comment.trim() || save.isPending
+                      }
                       onClick={() => save.mutate({ action: 'resolve' })}
                     >
                       Resolve with note

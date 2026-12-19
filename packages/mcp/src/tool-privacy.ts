@@ -25,6 +25,7 @@ export const TOOL_PRIVACY = {
   report_workflow_progress: { freeText: ['name', 'plan[].label'] },
   get_workflow_run: { freeText: ['name', 'plan[].label'] },
   list_member_timeline: { members: [{ path: '', id: 'member_id' }], freeText: ['items[].title'] },
+  list_automations: { freeText: ['runs[].name', 'runs[].executor'] },
   list_community_actions: { members: [{ path: 'actions[]', id: 'member_id' }] },
   get_community_action: { members: [{ path: '', id: 'member_id' }] },
   report_community_action: { members: [{ path: '', id: 'member_id' }] },

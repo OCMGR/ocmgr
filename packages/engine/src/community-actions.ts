@@ -59,7 +59,11 @@ export const actionInput = z.strictObject({
   run_id: z.uuid().optional(),
   parent_id: z.uuid().optional(),
 });
+const recordType = z.enum(['intervention', 'member_event', 'provider_execution']);
+const classification = sql`case when community_actions.principal='workspace' and community_actions.kind='slack_workflow' then 'provider_execution' when community_actions.principal='workspace' and community_actions.kind in ('journey_completed','milestone_completed','award_given','event_registered','event_unregistered') then 'member_event' else 'intervention' end`;
 export const actionQuery = z.strictObject({
+  record_type: recordType.optional(),
+  until: z.iso.datetime({ offset: true }).optional(),
   ...pageInput,
   member_id: z.uuid().optional(),
   provider: z
@@ -73,6 +77,7 @@ export const actionQuery = z.strictObject({
   since: z.iso.datetime({ offset: true }).optional(),
 });
 const view = z.object({
+  record_type: recordType,
   id: z.uuid(),
   member_id: z.uuid().nullable(),
   provider: provider.optional(),
@@ -97,6 +102,12 @@ function project(row: {
   const r = row.action;
   return view.parse({
     id: r.id,
+    record_type:
+      r.principal === 'workspace' && r.kind === 'slack_workflow'
+        ? 'provider_execution'
+        : r.principal === 'workspace' && !reportable.safeParse(r.kind).success
+          ? 'member_event'
+          : 'intervention',
     member_id: row.member,
     actor:
       r.principal === 'workspace'
@@ -170,6 +181,8 @@ export async function listActions(
             : sql`${actions.kind}<>'slack_workflow'`,
       ),
     );
+  if (q.record_type) checks.push(sql`${classification}=${q.record_type}`);
+  if (q.until) checks.push(sql`${actions.occurredAt}<${q.until}::timestamptz`);
   if (q.actor) checks.push(eq(actions.principal, q.actor));
   if (q.kind) checks.push(eq(actions.kind, q.kind));
   if (q.state) checks.push(eq(actions.state, q.state));
@@ -232,6 +245,7 @@ export async function reportAction(
     sourceSubscriptionId = d.destinationId;
     const result =
       await tx.execute(sql`select 1 from outbound_events where id::text=${d.eventKey} and redacted_at is null and payload->>'member_id'=${member}
+ union all select 1 from routine_deliveries where ${d.tenant === 'routine'} and id=${d.transportId} and destination_id=${d.destinationId} and member_id=${member}
  union all select 1 from agent_member_sends where id::text=${d.eventKey} and subscription_id=${d.destinationId} and member_id=${member}`);
     if (!result.rows.length) return unavailable();
   }
@@ -311,6 +325,7 @@ export async function reportAction(
 // Seek both streams at the same microsecond boundary. The discriminator breaks
 // ties between independently generated activity and action IDs.
 export const timelineInput = z.strictObject({
+  record_type: z.enum(['member_event', 'intervention', 'contribution']).optional(),
   id: z.uuid(),
   limit: pageInput.limit,
   cursor: z.string().max(500).optional(),
@@ -325,7 +340,14 @@ export const timelineOutput = z.object({
   member_id: z.uuid(),
   items: z.array(
     z.discriminatedUnion('type', [
-      z.object({ ...entry, type: z.literal('action'), kind, state, evidence: z.string() }),
+      z.object({
+        ...entry,
+        type: z.literal('action'),
+        record_type: recordType,
+        kind,
+        state,
+        evidence: z.string(),
+      }),
       z.object({
         ...entry,
         type: z.literal('contribution'),
@@ -362,17 +384,17 @@ export async function memberTimeline(
   const rows = (
     await tx.execute<{ type: string; id: string; at: string }>(sql`
  with contributions as (
- select a.occurred_at at_time,'contribution'::text as type,a.id,a.type as kind,i.source_kind::text as source,${a.human ? sql`left(a.payload->>'title',256)` : sql`null::text`} as title,null::text as state,null::text as evidence
+ select a.occurred_at at_time,'contribution'::text as type,a.id,'contribution'::text as record_type,a.type as kind,i.source_kind::text as source,${a.human ? sql`left(a.payload->>'title',256)` : sql`null::text`} as title,null::text as state,null::text as evidence
  ${activityFrom(false, true)} where ${where}
  ), outreach as (
- select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,kind,null::text as source,null::text as title,state,evidence
+ select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence
  from community_action_subjects join community_actions on community_actions.id=community_action_subjects.action_id
  where ${visible(a)} and community_action_subjects.member_id in (with recursive family(id) as (select ${member}::uuid union select m.id from members m join family f on m.merged_into=f.id) select id from family)
  )
  select *,to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
- (select * from contributions where ${filter} order by at_time desc,id desc limit ${take})
+ (select * from contributions where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})
  union all
- (select * from outreach where ${filter} order by at_time desc,id desc limit ${take})
+ (select * from outreach where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})
  ) page order by at_time desc,type desc,id desc limit ${take}`)
   ).rows;
   const last = rows[q.limit - 1];

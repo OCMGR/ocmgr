@@ -17,6 +17,8 @@ import type { TenantRunner } from './publish.js';
 import { routineRow, routineVault } from './routine-store.js';
 import { agentPersonalData, agentPseudonymous } from './settings.js';
 
+import { routineReportContext } from './workflow-dispatch.js';
+
 const d = schema.routineDeliveries;
 type BillingMode = 'off' | 'polar';
 
@@ -298,6 +300,7 @@ export async function deliverRoutine(
         text = agentTextScrubber(graph.members, true)(text);
       }
     }
+    if (!row.test) text += await routineReportContext(tx, destination.id, row.eventId, id);
     // Vault fence shared (or held exclusive): only excludes erasure and rotation (ADR 0053).
     const vault = await routineVault().forWorkspace(tx);
     const token = vault
@@ -331,7 +334,7 @@ export async function deliverRoutine(
 /**
  * One POST to a routine's fire URL, and nothing else: no row is read or written.
  *
- * `retry` is a 429 or a 5xx, or the network; `failed` is any other refusal.
+ * `retry` is a 429 or a 5xx; `failed` is any other refusal.
  * The receiver's body is never kept — only the session link, and only when it
  * is the bounded public URL `routineSessionUrl` accepts.
  */
@@ -381,7 +384,8 @@ export async function fireRoutine(
       retryAfter: response.headers.get('retry-after'),
     };
   } catch {
-    return { outcome: 'retry', code: 'network_error', retryAfter: null };
+    // Fire has no idempotency key. A lost response may already have started a session.
+    return { outcome: 'failed', code: 'outcome_unknown', retryAfter: null };
   }
 }
 /** Only the restricted sweeper can delete history, and RLS enforces the cutoff. */

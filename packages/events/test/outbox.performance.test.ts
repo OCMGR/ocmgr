@@ -9,7 +9,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { mcpLiveEventId, mcpTenantId } from '../src/mcp-tenant.js';
-import { listOutbox, OutboxQuery, outboxStatement } from '../src/outbox.js';
+import { listOutbox, OutboxQuery, outboxStatement, triggerCounts } from '../src/outbox.js';
 import { publishTracked } from '../src/outbox-publish.js';
 import { expireOutbox, syncOutboxPage } from '../src/outbox-sync.js';
 import type { EventsClient } from '../src/outpost.js';
@@ -62,6 +62,10 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
         createdAt: new Date().toISOString(),
       }),
     );
+    const counts = await t.db.tenant(workspace, (tx) =>
+      triggerCounts(tx, [event, randomUUID()], []),
+    );
+    expect([...counts]).toEqual([[event, 2]]);
     expect((await read()).deliveries).toMatchObject([
       { channel: 'destination', status: 'waiting', attempts: 0 },
       { channel: 'sink', status: 'saved' },

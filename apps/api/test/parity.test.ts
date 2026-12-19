@@ -84,6 +84,7 @@ describe('route ↔ tool', () => {
       'report_workflow_progress | ocmgr events run report | POST /v1/workflow-runs/{run_id}/updates | write',
       'get_workflow_run | ocmgr events run show | GET /v1/workflow-runs/{id} | read',
       'list_member_timeline | ocmgr actions timeline | GET /v1/members/{id}/timeline | read',
+      'list_automations | ocmgr automations list | GET /v1/automations | read',
       'list_community_actions | ocmgr actions list | GET /v1/community-actions | read',
       'get_community_action | ocmgr actions show | GET /v1/community-actions/{id} | read',
       'report_community_action | ocmgr actions report | POST /v1/community-actions | write',

@@ -174,8 +174,14 @@ export function attentionCommands(root: Command) {
   );
 }
 export function registerOperations(program: Command) {
+  register(
+    program.command('automations').description('Inspect automation runs'),
+    'list',
+    'List automation runs and pending reports',
+    TOOL_DEFINITIONS.list_automations,
+  );
   actionsCommands(
     program.command('actions').description('Review community outreach and decisions'),
   );
-  attentionCommands(program.command('attention').description('Manage unresolved work in Outbox'));
+  attentionCommands(program.command('attention').description('Manage issues and requests'));
 }

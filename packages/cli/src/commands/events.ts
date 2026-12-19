@@ -202,6 +202,7 @@ export function registerEvents(program: Command): void {
       'The event log — what Datum has announced, newest first, or oldest first after a position',
     )
     .option('--topic-prefix <prefix>', 'Literal topic prefix; not with --topic')
+    .option('--deliveries', 'Include visible receipt counts for each event')
     .option('--summary', 'Include workspace-wide publication backlog and delivery configuration')
     .option('--topic <topic>', 'Only this topic (see `ocmgr events topics`)')
     .option('--status <status>', `One of ${STATUSES.join(', ')}`)
@@ -217,6 +218,7 @@ export function registerEvents(program: Command): void {
         async (
           out,
           opts: GlobalOptions & {
+            deliveries?: boolean;
             summary?: boolean;
             topic?: string;
             topicPrefix?: string;
@@ -247,6 +249,7 @@ export function registerEvents(program: Command): void {
                 }),
                 ListEventsInput.parse({
                   ...(opts.topicPrefix !== undefined ? { topic_prefix: opts.topicPrefix } : {}),
+                  ...(opts.deliveries ? { deliveries: true } : {}),
                   ...(opts.summary ? { summary: true } : {}),
                   ...(opts.topic !== undefined ? { topic: opts.topic } : {}),
                   ...(wanted !== undefined ? { status: wanted } : {}),

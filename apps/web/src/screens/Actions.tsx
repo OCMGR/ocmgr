@@ -1,9 +1,10 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
+import { MemberCondition } from '../ui/MemberCondition.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
 import { Workflow, wording } from './Attention.js';
@@ -30,13 +31,31 @@ export function Actions({
   initial?: string | undefined;
 }) {
   const session = useSession().data;
-  const [id, setId] = useState(initial ?? '');
-  const [provider, changeProvider] = useState<Query['provider']>('all');
+  const navigate = useNavigate();
+  const [selected, select] = useState('');
+  const id = member ? selected : (initial ?? '');
+  function setId(next: string) {
+    if (member) {
+      select(next);
+      return;
+    }
+    const choice = next ? { item: next } : {};
+    if (outcomes)
+      void navigate({ to: '/activity', search: { view: 'milestones', ...choice }, replace: !next });
+    else
+      void navigate({ to: '/automations', search: { view: 'actions', ...choice }, replace: !next });
+  }
+  const [since, setSince] = useState('');
+  const [actor, setActor] = useState('');
+  const [memberFilter, setMemberFilter] = useState('');
   const [kind, choose] = useState<Query['kind']>();
   const [state, set] = useState<Query['state']>();
   const [evidence, source] = useState<Query['evidence']>();
   const filter = {
-    ...(outcomes && provider ? { provider } : {}),
+    record_type: outcomes ? ('member_event' as const) : ('intervention' as const),
+    ...(since ? { since: new Date(since).toISOString() } : {}),
+    ...(actor ? { actor } : {}),
+    ...(!member && memberFilter ? { member_id: memberFilter } : {}),
     ...(member ? { member_id: member } : {}),
     ...(kind ? { kind } : {}),
     ...(state ? { state } : {}),
@@ -60,21 +79,29 @@ export function Actions({
   return (
     <div className="work-panel">
       <div className="flex items-center gap-2 flex-wrap">
-        {outcomes ? (
-          <select
-            aria-label="Source"
-            value={provider}
-            onChange={(e) => {
-              changeProvider(e.target.value as Query['provider']);
-              choose(undefined);
-            }}
-          >
-            <option value="all">All connected sources</option>
-            <option value="tightknit">Tightknit</option>
-            <option value="slack-workflows">Slack workflows</option>
+        <strong>{outcomes ? 'Milestones & events' : 'Agent actions'}</strong>
+        <label>
+          From <input type="date" value={since} onChange={(e) => setSince(e.target.value)} />
+        </label>
+        {!member && (
+          <MemberCondition
+            value={memberFilter}
+            onChange={setMemberFilter}
+            disabled={false}
+            placeholder="All members"
+          />
+        )}
+        {!outcomes && (
+          <select aria-label="Reported by" value={actor} onChange={(e) => setActor(e.target.value)}>
+            <option value="">All reporters</option>
+            {[...new Set([...rows.map((r) => r.actor), actor].filter((v): v is string => !!v))].map(
+              (a) => (
+                <option key={a} value={a}>
+                  {a.startsWith('api:') ? `Agent ${a.slice(4, 12)}` : a}
+                </option>
+              ),
+            )}
           </select>
-        ) : (
-          <strong>Actions</strong>
         )}
         <select
           aria-label="Action type"
@@ -83,8 +110,7 @@ export function Actions({
         >
           <option value="">All types</option>
           {[
-            ...(!member && (!outcomes || provider !== 'tightknit') ? ['slack_workflow'] : []),
-            ...(!outcomes || provider !== 'slack-workflows'
+            ...(outcomes
               ? [
                   'journey_completed',
                   'milestone_completed',
@@ -151,7 +177,7 @@ export function Actions({
       ) : !rows.length ? (
         <p>
           {outcomes
-            ? 'No matching outcomes yet. Connect Tightknit or Slack workflows in Settings → Sources, then run a sync.'
+            ? 'No matching outcomes yet. Connect Tightknit in Settings → Sources, then run a sync.'
             : 'No recorded actions in this view.'}
         </p>
       ) : (
@@ -185,7 +211,7 @@ export function Actions({
   );
 }
 
-function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => void }) {
+export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => void }) {
   const session = useSession().data;
   const detail = useQuery({
     queryKey: ['community-action', session?.activeWorkspaceId, id],
@@ -234,8 +260,9 @@ function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => void })
 export function MemberHistory({ member }: { member: string }) {
   const session = useSession().data;
   const [id, setId] = useState('');
+  const [record, setRecord] = useState<'' | 'member_event' | 'intervention' | 'contribution'>('');
   const history = useInfiniteQuery({
-    queryKey: ['community-actions', session?.activeWorkspaceId, 'timeline', member],
+    queryKey: ['community-actions', session?.activeWorkspaceId, 'timeline', member, record],
     initialPageParam: '',
     getNextPageParam: (p: Json200<'list_member_timeline'>) => p.nextCursor,
     queryFn: async ({ pageParam, signal }) =>
@@ -244,7 +271,11 @@ export function MemberHistory({ member }: { member: string }) {
           signal,
           params: {
             path: { id: member },
-            query: { limit: 25, ...(pageParam ? { cursor: pageParam } : {}) },
+            query: {
+              limit: 25,
+              ...(record ? { record_type: record } : {}),
+              ...(pageParam ? { cursor: pageParam } : {}),
+            },
           },
         }),
       ),
@@ -252,6 +283,25 @@ export function MemberHistory({ member }: { member: string }) {
   const rows = history.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <div className="work-panel">
+      <div className="ob-tabs">
+        {(
+          [
+            ['', 'All'],
+            ['contribution', 'Contributions'],
+            ['member_event', 'Milestones & events'],
+            ['intervention', 'Actions'],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={record === value}
+            onClick={() => setRecord(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       {history.isPending ? (
         <p>Loading history…</p>
       ) : history.isError ? (
@@ -267,7 +317,9 @@ export function MemberHistory({ member }: { member: string }) {
             className="flex items-center flex-wrap gap-3 border-b border-rule py-2 text-left"
             onClick={() => setId(r.id)}
           >
-            <span className="work-state">Action</span>
+            <span className="work-state">
+              {r.record_type === 'member_event' ? 'Milestone or event' : 'Action'}
+            </span>
             <strong>{wording(r.kind)}</strong>
             <span>
               {wording(r.state)} · {wording(r.evidence)}

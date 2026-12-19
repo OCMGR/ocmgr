@@ -72,6 +72,7 @@ export const OutboxDelivery = z.object({
     .optional(),
   attention_reasons: z.array(z.enum(['workflow', 'input', 'delivery'])).optional(),
   workflow: workflowState.nullable().optional(),
+  sessionUrl: z.string().nullable().optional(),
   runId: z.uuid().nullable().optional(),
   issueId: z.uuid().nullable().optional(),
   providerReceipt: z
@@ -145,7 +146,7 @@ const branches = {
     event: baseEvent,
     eventText: sql`d.event_id`,
     transport: sql`d.event_id`,
-    state: sql`case when d.status='success' then 'received' when d.status in ('pending','sending') then 'waiting' else d.status end`,
+    state: sql`case when d.status='failed' and d.error_code='outcome_unknown' then 'uncertain' when d.status='success' then 'received' when d.status in ('pending','sending') then 'waiting' else d.status end`,
     updated: sql`coalesce(d.finished_at,d.last_attempt_at,d.created_at)`,
     attempts: sql`d.attempts`,
     next: sql`case when d.status='pending' then d.next_attempt_at end`,
@@ -170,7 +171,7 @@ type Branch = (typeof branches)[Source] &
 const possibleStates: Record<Source, readonly string[]> = {
   remote: ['received', 'waiting', 'failed', 'rejected', 'attention'],
   sink: ['saved', 'waiting', 'held', 'failed', 'skipped', 'attention'],
-  routine: ['received', 'waiting', 'failed', 'skipped', 'attention'],
+  routine: ['uncertain', 'received', 'waiting', 'failed', 'skipped', 'attention'],
   hold: ['waiting', 'held', 'skipped', 'uncertain', 'attention'],
 };
 
@@ -203,7 +204,7 @@ export function outboxStatement(query: Query, scope: Scope) {
       sql`${b.at}>=${since}::timestamptz`,
     ];
     const enabled = process.env.OCMGR_WORKFLOWS !== 'off';
-    const tracked = remote && enabled;
+    const tracked = (remote || (source === 'routine' && scope.webhookReports === true)) && enabled;
     if (
       (query.workflow || query.attention === 'workflow' || query.attention === 'input') &&
       !tracked
@@ -273,10 +274,11 @@ export function outboxStatement(query: Query, scope: Scope) {
             ? sql`d.status='failed'`
             : sql`d.state='uncertain'`,
       );
-    else if (query.status === 'failed' && named) checks.push(sql`d.status='failed'`);
+    else if (query.status === 'failed' && sink) checks.push(sql`d.status='failed'`);
     else if (query.status) checks.push(sql`${b.state}=${query.status}`);
     streams.push(sql`(select d.id::text as id,${source}::text as source,${b.at} as created,
  ${b.channel} as channel,
+ ${source === 'routine' && scope.names ? sql`case when d.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then d.session_url end` : empty} as "sessionUrl",
  ${tracked ? sql`w.state` : empty} as workflow,
  ${tracked ? sql`w.latest_run` : sql`null::uuid`} as "runId",
  ${tracked ? sql`work.id` : sql`null::uuid`} as "issueId",
@@ -293,7 +295,7 @@ export function outboxStatement(query: Query, scope: Scope) {
  from ${sql.identifier(b.table)} d ${
    tracked
      ? sql`
- left join workflow_dispatches w on w.workspace_id=d.workspace_id and w.tenant=d.tenant and w.destination_id=d.destination_id and w.event_key=d.event_key and (d.tenant<>d.workspace_id::text or ${scope.webhookReports === true})
+ left join workflow_dispatches w on w.workspace_id=d.workspace_id and w.destination_id=d.destination_id and ${remote ? sql`w.tenant=d.tenant and w.event_key=d.event_key and (d.tenant<>d.workspace_id::text or ${scope.webhookReports === true})` : sql`w.tenant='routine' and w.transport_id=d.id`}
  left join lateral (select i.id,i.kind,i.reason,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null order by i.kind,i.updated_at desc limit 1) work on true`
      : sql.empty()
 } where ${sql.join(checks, sql` and `)}
@@ -388,4 +390,21 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
       : {}),
     remoteThrough: sync?.complete ? new Date(sync.complete).toISOString() : null,
   });
+}
+
+// Count the same logical rows as Outbox for a bounded event page. A positive
+// value is a visible lower bound, since remote transport history can lag or expire.
+export async function triggerCounts(tx: Tx, ids: string[], agents: Scope['agents']) {
+  if (!ids.length) return new Map<string, number>();
+  const result = await tx.execute<{ id: string; n: number }>(sql`
+ with triggers as materialized(select unnest(${sql.param(ids)}::uuid[]) id),
+ receipts as (
+ select t.id from triggers t join outbox_deliveries d on d.original_id=t.id where d.tenant=d.workspace_id::text or (d.tenant,d.destination_id) in
+ (select tenant,destination from jsonb_to_recordset(${JSON.stringify(agents)}::jsonb) as a(tenant text,destination text))
+ union all select t.id from triggers t join sink_deliveries d on d.event_id=t.id
+ union all select t.id from triggers t join routine_deliveries d on d.event_id in(t.id::text,t.id::text||'.commonroom')
+ union all select t.id from triggers t join destination_held_deliveries d on d.event_id=t.id where d.state<>'attempted' and (d.state<>'published' or not exists(
+ select 1 from outbox_deliveries r where r.workspace_id=d.workspace_id and r.tenant=d.workspace_id::text and r.destination_id=d.destination_id and r.event_key=d.original_id)))
+ select id,count(*)::int n from receipts group by id`);
+  return new Map(result.rows.map((r) => [r.id, r.n]));
 }

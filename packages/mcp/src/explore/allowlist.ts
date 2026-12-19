@@ -103,6 +103,7 @@ export const EXPLORE_EXCLUSIONS: Readonly<Record<string, string>> = Object.freez
   get_gateway_request: 'Scoped operational history or configuration. Use the direct tool.',
   get_workflow_run: 'Scoped operational history or configuration. Use the direct tool.',
   list_member_timeline: 'Mixed personal history. Use the scoped direct read.',
+  list_automations: 'Scoped run history. Use the direct tool.',
   list_community_actions: 'Scoped operational history or configuration. Use the direct tool.',
   get_community_action: 'Scoped operational history or configuration. Use the direct tool.',
   list_attention_items: 'Scoped operational history or configuration. Use the direct tool.',

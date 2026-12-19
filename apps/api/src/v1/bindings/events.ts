@@ -7,6 +7,7 @@ export const binding104 = bindTool(TOOL_DEFINITIONS.list_events, {
   path: '/events',
   input: (c) => ({
     ...only({
+      deliveries: bool(c, 'deliveries'),
       summary: bool(c, 'summary'),
       topic: str(c, 'topic'),
       topic_prefix: str(c, 'topic_prefix'),

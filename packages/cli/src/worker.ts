@@ -26,6 +26,7 @@ import { createTelemetrySampler, telemetrySamplerOps } from './telemetry-sampler
  */
 
 import {
+  connectionHealthDescriptor,
   connectorForConnection,
   credentialsFor,
   posterFor,
@@ -225,7 +226,15 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
         ),
       );
     });
-  const attention = attentionJob({ posterFor: resolvePoster, ...(publicUrl ? { publicUrl } : {}) });
+  const attention = attentionJob({
+    descriptor: connectionHealthDescriptor,
+    setup: {
+      connectorFor: options.connectorFor ?? connectorForConnection,
+      credentialsFor: (connector, stored) => credentialsFor(connector, credentialEnv, stored),
+    },
+    posterFor: resolvePoster,
+    ...(publicUrl ? { publicUrl } : {}),
+  });
   const jobs = routingJobs({
     billingMode,
     pacer,

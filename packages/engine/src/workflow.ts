@@ -26,6 +26,7 @@ const title = z
   .max(80)
   .regex(/^[\p{L}\p{N} _-]+$/u);
 const plan = z.strictObject({
+  agent: z.enum(['Hermes', 'OpenClaw', 'Claude', 'Other']).optional(),
   webhook_key: z.uuid().optional(),
   allow_trace_links: z.boolean().optional(),
   executor: z
@@ -95,6 +96,8 @@ export const runOutput = z.object({
   sequence: z.number(),
   name: z.string(),
   link: z.string().nullable(),
+  receipt_id: z.string().optional(),
+  session_url: z.string().optional(),
   plan: plan.shape.steps,
   handoff_id: z.uuid().optional(),
   actions: z
@@ -182,6 +185,17 @@ export async function configureReporting(
   if ((q.plan.webhook_key || q.plan.executor) && !a.owner && !a.operator) return forbidden();
   if (q.plan.webhook_key && (!/^[a-zA-Z0-9_-]{1,128}$/.test(q.id) || q.id.startsWith('sub_')))
     return unavailable();
+  if (
+    q.id.startsWith('cr_') &&
+    q.enabled &&
+    (!q.plan.webhook_key ||
+      !(
+        await tx.execute(
+          sql`select 1 from routine_destinations where id=${q.id} and disabled_at is null`,
+        )
+      ).rows.length)
+  )
+    return unavailable();
   if (q.plan.executor) {
     if (
       q.plan.executor.steps.some((key) => !q.plan.steps.some((s) => s.key === key)) ||
@@ -229,8 +243,18 @@ async function binding(tx: TenantTx, a: OperationsAccess, id: string, write: boo
     return unavailable();
   const definition = plan.parse(def.plan);
   if (write || (!a.owner && !a.operator)) {
-    if (definition.webhook_key) await reporter(tx, definition.webhook_key);
-    else await live(tx, d.destinationId, write ? a : { ...a, client: def.clientId });
+    if (definition.webhook_key) {
+      await reporter(tx, definition.webhook_key);
+      if (
+        d.tenant === 'routine' &&
+        !(
+          await tx.execute(
+            sql`select 1 from routine_destinations c join routine_deliveries r on r.destination_id=c.id where c.id=${d.destinationId} and c.disabled_at is null and r.id=${d.transportId} and not r.test and r.status<>'skipped'`,
+          )
+        ).rows.length
+      )
+        return unavailable();
+    } else await live(tx, d.destinationId, write ? a : { ...a, client: def.clientId });
   }
   if (write) {
     const [current] = await tx
@@ -277,6 +301,13 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
       updates: [],
       link: null,
     });
+  const receipt = (
+    await tx.execute<{ id: string; url: string | null }>(
+      d.tenant === 'routine'
+        ? sql`select id,case when ${a.owner || a.operator} and session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then session_url end url from routine_deliveries where id=${d.transportId} and destination_id=${d.destinationId}`
+        : sql`select id,null::text as url from outbox_deliveries where tenant=${d.tenant} and destination_id=${d.destinationId} and event_key=${d.eventKey}`,
+    )
+  ).rows[0];
   // Never return subjects, provider IDs, or user-authored text on the run.
   const { communityActions: actions, communityActionSubjects: subjects } = schema;
   const linked = await tx
@@ -313,6 +344,9 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     state: r.state,
     sequence: r.sequence,
     name: definition.name,
+    ...(receipt
+      ? { receipt_id: receipt.id, ...(receipt.url ? { session_url: receipt.url } : {}) }
+      : {}),
     plan: definition.steps,
     ...(linked.length
       ? {

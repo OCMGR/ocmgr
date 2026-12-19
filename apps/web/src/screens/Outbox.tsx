@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, Navigate, useSearch } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
-import { useAttention } from '../api/attention.js';
+
 import { api, type Json200, unwrap } from '../api/client.js';
 import { retryDelivery, useEventTopics } from '../api/destinations.js';
 import { subscriptionConnector, useEventSubscriptions } from '../api/event-subscriptions.js';
@@ -24,15 +24,13 @@ import {
 } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
-import { Actions } from './Actions.js';
-import { Attention, Workflow, wording } from './Attention.js';
+
+import { wording } from './Attention.js';
 import {
   attemptOutcome,
-  DestinationAttempts,
   destinationEnabled,
   EVENT_STATUS,
   eventSummary,
-  FailedAttempts,
   SkippedDeliveries,
   sinkAcceptsRetry,
 } from './OutboxHistory.js';
@@ -173,13 +171,42 @@ export function Outbox() {
   const phone = usePhone();
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
   const [filters, setFilters] = useState(false);
-  const workflows = useSession().data?.workflows;
-  const outcomes = workflows && search.view === 'outcomes';
+  const outcomes = search.view === 'outcomes';
+  const outcome = useQuery({
+    queryKey: ['community-action', useSession().data?.activeWorkspaceId, search.item],
+    enabled: outcomes && !!search.item,
+    retry: false,
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/v1/community-actions/{id}', {
+          params: { path: { id: search.item ?? '' } },
+        }),
+      ),
+  });
+  if (outcomes) {
+    if (search.item && outcome.isPending)
+      return <p className="p-6">Finding the original record…</p>;
+    if (outcome.data?.record_type === 'provider_execution')
+      return <Navigate replace to="/automations" search={{ item: outcome.data.id }} />;
+    if (outcome.data?.record_type === 'member_event')
+      return (
+        <Navigate replace to="/activity" search={{ view: 'milestones', item: outcome.data.id }} />
+      );
+    return (
+      <div className="work-panel p-6">
+        <h2>{search.item ? 'Record unavailable' : 'Community outcomes'}</h2>
+        <Link to="/automations">Automation runs →</Link>
+        <Link to="/activity" search={{ view: 'milestones' }}>
+          Milestones and events →
+        </Link>
+      </div>
+    );
+  }
   const history = search.view === 'events';
   const skipped = search.view === 'skipped';
-  const attempts = search.view === 'attempts' || skipped;
+
   const back =
-    attempts && search.destination ? (
+    skipped && search.destination ? (
       <Link to="/outbox" search={{ destination: search.destination }}>
         ← Deliveries
       </Link>
@@ -188,16 +215,11 @@ export function Outbox() {
     );
   const actions = (
     <>
-      {history || attempts || outcomes ? (
+      {history || skipped ? (
         back
       ) : (
         <Link to="/outbox" search={{ view: 'events' }}>
-          Event history
-        </Link>
-      )}
-      {workflows && !outcomes && (
-        <Link to="/outbox" search={{ view: 'outcomes' }}>
-          Community outcomes
+          Trigger history
         </Link>
       )}
       <Link
@@ -214,27 +236,15 @@ export function Outbox() {
       <PageHeader
         inlinePhoneActions
         phoneSummary={null}
-        title={
-          history
-            ? 'Event history'
-            : outcomes
-              ? 'Community outcomes'
-              : skipped
-                ? 'Skipped deliveries'
-                : attempts
-                  ? 'Delivery attempts'
-                  : 'Outbox'
-        }
+        title={history ? 'Trigger history' : skipped ? 'Skipped deliveries' : 'Outbox'}
         summary={
           history
-            ? 'Events recorded by Datum, including events with no destination'
-            : outcomes
-              ? 'Member milestones and selected Slack workflows'
-              : 'What Datum sends to your connected apps'
+            ? 'Changes recorded by Datum and the deliveries we can see'
+            : 'What Datum sends to your connected apps'
         }
         actions={<div className="flex items-center gap-4 text-cell">{actions}</div>}
         phoneActions={
-          history || attempts || outcomes ? (
+          history || skipped ? (
             back
           ) : (
             <button
@@ -249,25 +259,11 @@ export function Outbox() {
           )
         }
       />
-      {outcomes ? (
-        <div className="overflow-auto p-4 md:p-6">
-          <Actions outcomes initial={search.item} />
-        </div>
-      ) : workflows && search.view === 'attention' ? (
-        <Attention />
-      ) : history ? (
+      {history ? (
         <History />
-      ) : attempts ? (
-        <div className="overflow-auto p-4 md:p-6" key={JSON.stringify(search)}>
-          {search.destination ? (
-            skipped ? (
-              <SkippedDeliveries sinkId={search.destination} />
-            ) : (
-              <DestinationAttempts id={search.destination} isOwner={owner} />
-            )
-          ) : (
-            <WorkspaceAttempts owner={owner} />
-          )}
+      ) : skipped && search.destination ? (
+        <div className="overflow-auto p-4 md:p-6">
+          <SkippedDeliveries sinkId={search.destination} />
         </div>
       ) : (
         <Deliveries
@@ -279,20 +275,6 @@ export function Outbox() {
         />
       )}
     </>
-  );
-}
-function WorkspaceAttempts({ owner }: { owner: boolean }) {
-  const [since] = useState(() => new Date(Date.now() - 7 * 86400000).toISOString());
-  const destinations = useDestinations();
-  const sinks = useSinks(true);
-  return (
-    <FailedAttempts
-      since={since}
-      isOwner={owner}
-      destinations={destinations.data?.destinations ?? []}
-      sinks={sinks.data?.sinks ?? []}
-      configured={!!destinations.data?.configured}
-    />
   );
 }
 function Deliveries({
@@ -308,9 +290,9 @@ function Deliveries({
 }) {
   const search = useSearch({ from: '/outbox' });
   const pages = usePages();
-  const navigate = useNavigate();
+
   const enabled = useSession().data?.workflows;
-  const work = useAttention().data;
+
   const [comfortable, setComfortable] = useState(false);
   const [more, setMore] = useState(false);
   const [selected, setSelected] = useState<string | undefined>(search.delivery);
@@ -321,7 +303,6 @@ function Deliveries({
     ...(search.destination ? { destinationId: search.destination } : {}),
     ...(search.delivery ? { id: search.delivery } : {}),
     ...(search.event ? { eventId: search.event } : {}),
-    ...(search.view === 'attention' ? { status: 'attention' } : {}),
   }));
   const [find, setFind] = useState(search.event ?? '');
   function filter(change: { [K in keyof Query]?: Query[K] | undefined }) {
@@ -386,7 +367,7 @@ function Deliveries({
   });
   const rows = list.data?.deliveries ?? [];
   const active = rows.find((d) => d.id === selected);
-  const attention = query.status === 'attention';
+  const attention = query.attention === 'delivery';
   const through = list.data?.remoteThrough;
   const lagging =
     (destinations.data?.configured ||
@@ -401,6 +382,7 @@ function Deliveries({
     ...(query.topic ? [query.topic] : []),
   ]);
   const sink = sinks.data?.sinks.find((s) => s.id === query.destinationId);
+
   const destination = destinations.data?.destinations.find((d) => d.id === query.destinationId);
   const detail = active && (
     <Receipt
@@ -409,7 +391,8 @@ function Deliveries({
       target={target(active)}
       canRetry={
         owner &&
-        active.status === 'failed' &&
+        (active.status === 'failed' ||
+          (active.channel === 'routine' && active.status === 'uncertain')) &&
         (active.channel === 'sink'
           ? sinkAcceptsRetry(
               sinks.data?.sinks.find((s) => s.id === active.destinationId),
@@ -482,7 +465,7 @@ function Deliveries({
           <button
             type="button"
             aria-pressed={!attention}
-            onClick={() => filter({ status: undefined })}
+            onClick={() => filter({ status: undefined, attention: undefined, workflow: undefined })}
           >
             All deliveries
           </button>
@@ -490,12 +473,10 @@ function Deliveries({
             type="button"
             aria-pressed={attention}
             onClick={() =>
-              enabled
-                ? void navigate({ to: '/outbox', search: { view: 'attention' } })
-                : filter({ status: 'attention' })
+              filter({ attention: 'delivery', status: undefined, workflow: undefined })
             }
           >
-            Needs attention {work ? work.issues + work.requests : null}
+            Delivery problems
           </button>
         </div>
         {enabled && (
@@ -626,11 +607,6 @@ function Deliveries({
           >
             Clear filters
           </button>
-          {!query.destinationId && (
-            <Link to="/outbox" search={{ view: 'attempts' }}>
-              Attempt log
-            </Link>
-          )}
           {phone && actions}
         </div>
       )}
@@ -653,13 +629,13 @@ function Deliveries({
               <CrossIcon />
             </button>
           </div>
-          {(sink || destination) && (
+          {sink && (
             <Link
               className="shrink-0 text-accent-text hover:underline"
               to="/outbox"
-              search={{ destination: query.destinationId, view: sink ? 'skipped' : 'attempts' }}
+              search={{ destination: query.destinationId, view: 'skipped' }}
             >
-              {sink ? 'Skipped deliveries →' : 'Attempt log →'}
+              Skipped deliveries →
             </Link>
           )}
         </div>
@@ -868,19 +844,22 @@ function Receipt({
         {target.name}
       </h2>
       {row.issueId && (
-        <Link
-          className="text-accent-text"
-          to="/outbox"
-          search={{ view: 'attention', item: row.issueId }}
-        >
+        <Link className="text-accent-text" to="/attention" search={{ item: row.issueId }}>
           {row.issueKind === 'issue' ? 'View workflow issue' : 'Review request'} →
         </Link>
       )}
       {row.runId ? (
-        <Workflow id={row.runId} />
+        <Link className="text-accent" to="/automations" search={{ run: row.runId }}>
+          View run · {wording(row.workflow ?? 'running')} →
+        </Link>
       ) : row.workflow === 'no_update' ? (
         <p>No update from the agent yet. The receipt only confirms delivery.</p>
       ) : null}
+      {row.sessionUrl && (
+        <a className="text-accent" target="_blank" rel="noreferrer" href={row.sessionUrl}>
+          Session created · Open in Claude ↗
+        </a>
+      )}
       <Result status={row.status} />
       <p>{note}</p>
       <dl>
@@ -939,6 +918,27 @@ function Receipt({
         )}
       </dl>
       <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary>Delivery attempts{row.attempts != null ? ` · ${row.attempts}` : ''}</summary>
+        {!row.transportId && (
+          <p>Only the latest result and available attempt count are retained.</p>
+        )}
+        {row.transportId && attempts.data && !attempts.data.attempts.length && (
+          <p>Attempt details have expired or are still syncing.</p>
+        )}
+        {row.transportId &&
+          (attempts.isError ? (
+            <p>Attempt history unavailable.</p>
+          ) : attempts.isPending ? (
+            <p>Checking attempts…</p>
+          ) : (
+            attempts.data.attempts.map((a) => (
+              <p key={a.id}>
+                {a.time ? stamp(a.time) : 'Pending'} · {attemptLabel(a)} {a.code}
+              </p>
+            ))
+          ))}
+      </details>
+      <details>
         <summary>Technical details</summary>
         <dl>
           <dt>Event ID</dt>
@@ -954,18 +954,6 @@ function Receipt({
             </>
           )}
         </dl>
-        {row.transportId &&
-          (attempts.isError ? (
-            <p>Attempt history unavailable.</p>
-          ) : attempts.isPending ? (
-            <p>Checking attempts…</p>
-          ) : (
-            attempts.data.attempts.map((a) => (
-              <p key={a.id}>
-                {a.time ? stamp(a.time) : 'Pending'} · {attemptLabel(a)} {a.code}
-              </p>
-            ))
-          ))}
       </details>
       <div className="flex flex-wrap gap-3 items-center">
         <Control onClick={() => copy(text, 'Could not copy receipt.')}>Copy receipt</Control>
@@ -1011,6 +999,7 @@ function History() {
   const [topic, setTopic] = useState('');
   const catalogue = useEventTopics();
   const log = useDeliveryEvents({
+    deliveries: true,
     limit: 50,
     ...(pages.cursor ? { cursor: pages.cursor } : {}),
     ...(topic
@@ -1018,11 +1007,11 @@ function History() {
       : {}),
   });
   return (
-    <section className="ob" aria-label="Event history">
+    <section className="ob" aria-label="Trigger history">
       <div className="ob-tools">
         <select
           value={topic}
-          aria-label="Filter event history"
+          aria-label="Filter trigger history"
           onChange={(e) => {
             pages.reset();
             setTopic(e.target.value);
@@ -1052,7 +1041,14 @@ function History() {
               <span className="ob-time">{stamp(e.occurredAt)}</span>
               <strong>{eventName(e.topic)}</strong>
               <span className="truncate">{eventSummary(e.topic, e.payload)}</span>
-              <span>{EVENT_STATUS[e.status] ?? e.status} ›</span>
+              <span>
+                {e.deliverySummary?.count
+                  ? `${e.deliverySummary.count} visible`
+                  : e.status === 'published'
+                    ? 'No receipt yet'
+                    : (EVENT_STATUS[e.status] ?? e.status)}{' '}
+                ›
+              </span>
             </Link>
           ))
         )}

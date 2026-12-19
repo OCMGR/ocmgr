@@ -39,6 +39,7 @@ import {
   routineVolume,
   setDestinationHeld,
   testRoutine,
+  triggerCounts,
   updateRoutine,
 } from '@ocmgr/events';
 import { inArray, sql } from 'drizzle-orm';
@@ -138,9 +139,15 @@ export const list_events = // --------------------------------------------------
     write: false,
     cli: 'ocmgr events list',
     route: 'GET /v1/events',
-    handler: (ctx, input) =>
-      ctx.run(async (tx) => ({
-        ...(await listEvents(tx, {
+    handler: async (ctx, input) => {
+      const agents = input.deliveries
+        ? (await visibleMcpSubscriptions(ctx)).map((s) => ({
+            tenant: mcpTenantId(ctx.workspaceId, s.principal),
+            destination: s.id,
+          }))
+        : [];
+      return ctx.run(async (tx) => {
+        const page = await listEvents(tx, {
           ...(input.topic !== undefined ? { topic: input.topic } : {}),
           ...(input.topic_prefix !== undefined ? { topic_prefix: input.topic_prefix } : {}),
           ...(input.status !== undefined ? { status: input.status } : {}),
@@ -148,16 +155,35 @@ export const list_events = // --------------------------------------------------
           ...(input.limit !== undefined ? { limit: input.limit } : {}),
           ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
           ...(input.after !== undefined ? { after: input.after } : {}),
-        })),
-        ...(input.summary
-          ? {
-              summary: {
-                ...(await eventBacklog(tx)),
-                configured: (ctx.eventsClient?.() ?? null) !== null,
-              },
-            }
-          : {}),
-      })),
+        });
+        const counts = input.deliveries
+          ? await triggerCounts(
+              tx,
+              page.events.map((e) => e.id),
+              agents,
+            )
+          : null;
+        return {
+          ...page,
+          ...(counts
+            ? {
+                events: page.events.map((e) => ({
+                  ...e,
+                  deliverySummary: { count: counts.get(e.id) ?? null, complete: false },
+                })),
+              }
+            : {}),
+          ...(input.summary
+            ? {
+                summary: {
+                  ...(await eventBacklog(tx)),
+                  configured: (ctx.eventsClient?.() ?? null) !== null,
+                },
+              }
+            : {}),
+        };
+      });
+    },
   });
 
 export const list_event_topics = defineTool({

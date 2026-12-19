@@ -68,6 +68,7 @@ export {
   attributionJobs,
   workspacesWithLinks,
 } from './attribution-jobs.js';
+export * from './automation-read.js';
 export * from './avatars.js';
 export * from './backfill.js';
 export * from './backfill-jobs.js';

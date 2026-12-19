@@ -240,7 +240,7 @@ describe('Sources', () => {
    */
   it('paints Sources as the current section, including after a connection redirect', async () => {
     const home = mountAt('/');
-    expect(await screen.findByRole('heading', { name: 'Needs you' })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Community checks' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Sources' }).className).not.toContain('bg-raised');
     home.unmount();
 
@@ -264,7 +264,7 @@ describe('Sources', () => {
   it('keeps one page-level heading on Home and no per-screen palette', async () => {
     server.use(http.get('/v1/connections', () => HttpResponse.json({ connections: CONNECTIONS })));
     const { container } = mountAt('/');
-    await screen.findByRole('heading', { name: 'Needs you' });
+    await screen.findByRole('heading', { name: 'Community checks' });
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(container.querySelector('.pulse-dashboard')).toBeNull();
     expect(container.querySelector('.reports-shell')).toBeNull();

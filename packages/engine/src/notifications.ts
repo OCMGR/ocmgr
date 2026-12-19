@@ -1,7 +1,7 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { checkOperations, forbidden, type OperationsAccess } from './operations-access.js';
+import { forbidden, type OperationsAccess } from './operations-access.js';
 import { slackUserIdForEmail, validateRoutingTarget } from './routing/destinations.js';
 
 const prefs = schema.attentionPreferences;
@@ -54,7 +54,6 @@ export const preferencesView = z.object({
   configured: z.boolean(),
 });
 function recipient(a: OperationsAccess, q: z.infer<typeof preferencesQuery>) {
-  checkOperations();
   if ((!a.human && !a.operator) || (q.target === 'workspace' && !a.owner && !a.operator))
     return forbidden();
   return q.target === 'personal' ? a.principal : 'workspace';

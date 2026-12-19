@@ -7,6 +7,8 @@ import {
   attentionPage,
   attentionQuery,
   attentionSummary,
+  automationPage,
+  automationQuery,
   catalogue,
   catalogueView,
   configureReporting,
@@ -18,6 +20,7 @@ import {
   idInput,
   listActions,
   listAttention,
+  listAutomations,
   memberTimeline,
   operationsAccess,
   preferencesInput,
@@ -244,6 +247,28 @@ export const list_member_timeline = defineTool({
         q,
       ),
     ),
+});
+export const list_automations = defineTool({
+  name: 'list_automations',
+  title: 'List automation runs and pending reports',
+  description:
+    'List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum.',
+  input: automationQuery,
+  output: automationPage,
+  annotations: READ('List automation runs and pending reports'),
+  write: false,
+  privacy: TOOL_PRIVACY.list_automations,
+  cli: 'ocmgr automations list',
+  route: 'GET /v1/automations',
+  handler: async (ctx, q) => {
+    const a = operationsAccess(
+      ctx.actor,
+      ctx.adminEnabled,
+      ctx.surface === 'web' && !ctx.agentChannel,
+    );
+
+    return ctx.run((tx) => listAutomations(tx, a, q));
+  },
 });
 export const list_community_actions = defineTool({
   name: 'list_community_actions',

@@ -589,6 +589,19 @@ function ConnectionScreen({
       />
 
       <ScrollPage>
+        {c.issues?.map((issue) => (
+          <Link
+            key={issue.id}
+            className="block px-6 pt-3 text-accent"
+            to="/attention"
+            search={{ item: issue.id, connection_id: c.id, area: 'sources' }}
+          >
+            {issue.reason === 'waiting_for_sync'
+              ? 'Connection restored · Waiting for a successful sync'
+              : issue.reason.replaceAll('_', ' ')}{' '}
+            · {issue.assigned ? 'Assigned' : 'Unassigned'} · View issue →
+          </Link>
+        ))}
         <div className="flex shrink-0 flex-wrap items-center gap-4 px-4 py-6 md:px-7">
           <span className="flex size-16 md:size-12 shrink-0 items-center justify-center rounded-panel border border-rule bg-wash">
             <SourceIcon kind={kind} name={name} size={25} />

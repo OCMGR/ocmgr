@@ -15,7 +15,7 @@ import { publishTracked } from './outbox-publish.js';
 import type { EventsClient } from './outpost.js';
 import type { TenantRunner } from './publish.js';
 import { agentPseudonymous } from './settings.js';
-import { reserveDispatch } from './workflow-dispatch.js';
+import { reportingReference } from './workflow-dispatch.js';
 
 /** Minimum durable retry spacing: 30s, 60s, ... 64min (127.5min before attempt nine).
  * Shared by the sweep and the atomic claim, so replacement jobs cannot spend it early.
@@ -133,12 +133,16 @@ export async function publishMcpEvent(
                 destinationIds: sql`array_append(${d.destinationIds}, ${subscription.id})`,
               })
               .where(and(key, sql`not (${subscription.id} = any(${d.destinationIds}))`));
-            await reserveDispatch(tx, tenant, subscription.id, eventId, id);
+            const reporting = await reportingReference(tx, tenant, subscription.id, eventId, id);
             return {
               id,
               workspaceId: tenant,
               topic: `mcp.${row.topic}`,
-              data: { ...envelope, eventId: id },
+              data: {
+                ...envelope,
+                eventId: id,
+                ...(reporting ? { data: { ...envelope.data, reporting } } : {}),
+              },
               occurredAt: row.occurredAt,
               createdAt: row.createdAtIso,
               destinationId: subscription.id,

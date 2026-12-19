@@ -2,11 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 import { api, unwrap } from './client.js';
 import { useSession } from './session.js';
 
-export function useAttention() {
+export function useAttention(enabled = true) {
   const session = useSession().data;
   return useQuery({
     queryKey: ['attention', session?.activeWorkspaceId, session?.user?.id, 'summary'],
-    enabled: !!session?.workflows,
+    enabled: enabled && !!session?.activeWorkspaceId,
     staleTime: 15000,
     refetchInterval: 60000,
     retry: false,

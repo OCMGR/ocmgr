@@ -103,6 +103,7 @@ $INSPECT --method tools/call --tool-name start_workflow_run --tool-arg delivery=
 $INSPECT --method tools/call --tool-name report_workflow_progress --tool-arg run_id=<runId> --tool-arg update_id=progress_1 --tool-arg sequence=1 --tool-arg state=running --tool-arg steps=<stepsJSON>
 $INSPECT --method tools/call --tool-name get_workflow_run --tool-arg id=<runId>
 $INSPECT --method tools/call --tool-name list_member_timeline --tool-arg id=<memberId>
+$INSPECT --method tools/call --tool-name list_automations --tool-arg origin=datum
 $INSPECT --method tools/call --tool-name list_community_actions --tool-arg kind=team_card --tool-arg evidence=confirmed
 $INSPECT --method tools/call --tool-name get_community_action --tool-arg id=<actionId>
 $INSPECT --method tools/call --tool-name report_community_action --tool-arg member_id=<memberId> --tool-arg kind=team_card --tool-arg state=attempted --tool-arg operation_key=card_1 --tool-arg update_id=start --tool-arg run_id=<runId>
@@ -464,7 +465,7 @@ $WRITE --method tools/call --tool-name create_destinations_portal
 
 What to look at, not just that it exits 0:
 
-- [ ] The full catalogue contains **271** tools. Set `OCMGR_MCP_TOOLS=full`
+- [ ] The full catalogue contains **272** tools. Set `OCMGR_MCP_TOOLS=full`
       and verify `tools/list`, including the analytics, saved-report
       and native-destination tools below. Each has a description, an input
       **and** an output schema. `redact_member` and `resolve_hubspot_conflict`
@@ -608,7 +609,7 @@ challenge. Demote the person or reduce consent and list again.
 
 Repeat with `?tools=full`: the scope-allowed lists have 102/161/266 tools. Empty,
 misspelled and repeated `tools` parameters fail with a clear connection error.
-For stdio the default has 180 tools; `OCMGR_MCP_TOOLS=full` lists the full 271.
+For stdio the default has 180 tools; `OCMGR_MCP_TOOLS=full` lists the full 272.
 Use `?tools=act` or `OCMGR_MCP_TOOLS=act` for the lean profile: 13 tools for read,
 14 with write access. Verify that only explore, `submit_feedback`, the eleven essential reads and
 (write-enabled) act are listed. Compact and act listings omit output schemas;
@@ -744,7 +745,7 @@ claude   # then /mcp
    ```
 
 2. Restart Claude Desktop. Check:
-   - [ ] The server defaults to compact discovery; full mode lists 271 tools
+   - [ ] The server defaults to compact discovery; full mode lists 272 tools
          with `OCMGR_MCP_TOOLS=full`. Neither list is truncated or
          marked in error.
    - [ ] "Who from Acme is in the community?" calls `search_members` with a
@@ -914,7 +915,7 @@ pass exactly one `segment` or `organisation`, and optionally `days` (default 30)
 `evaluate_tone` mirrors `ocmgr tone eval` and admin `GET /v1/activity/tone-eval`:
 pass `connection`, `labels: [{event_id,label}]` and `dryRun: true` first. Confirm
 zero calls, then omit dryRun only for an authorised provider-spending run.
-Both tools are in the 271-tool count. See [tone.md](tone.md).
+Both tools are in the 272-tool count. See [tone.md](tone.md).
 
 ```sh
 $INSPECT --method tools/call --tool-name list_event_triggers
@@ -1214,7 +1215,7 @@ next call and reconnects after an SSO sign-in,
 an owner can still receive an email link, and an affected member receives an SSO
 invitation. Public lookup returns `required: true`. Set `--no-require-sso` and
 confirm `requireSso: false`; disabling the provider also clears it. The MCP tool
-count remains 271 and `set_sso_provider` still refuses agent-channel calls.
+count remains 272 and `set_sso_provider` still refuses agent-channel calls.
 
 ### SCIM owner administration
 

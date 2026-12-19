@@ -29,6 +29,7 @@ import {
   routineFailureReason,
   routineMemberText,
   routineOrganisationText,
+  routineReportContext,
   routineRow,
   routineVault,
   safeAgentNote,
@@ -424,33 +425,39 @@ async function memberToRoutine(
     const token = await routineToken(tx, destination);
     // `sending` before the POST: a process that dies mid-call leaves a row the
     // sweeper closes as `outcome_unknown` rather than one nobody can explain.
-    await tx.insert(d).values({
-      id: attemptId,
-      destinationId: destination.id,
-      eventId: `${ROUTINE_MEMBER_EVENT_PREFIX}${randomUUID()}`,
-      memberId,
-      status: 'sending',
-      attempts: 1,
-      manual: true,
-      createdAt: now,
-      lastAttemptAt: now,
-    });
+    const [delivery] = await tx
+      .insert(d)
+      .values({
+        id: attemptId,
+        destinationId: destination.id,
+        eventId: `${ROUTINE_MEMBER_EVENT_PREFIX}${randomUUID()}`,
+        memberId,
+        status: 'sending',
+        attempts: 1,
+        manual: true,
+        createdAt: now,
+        lastAttemptAt: now,
+      })
+      .returning({ event: d.eventId });
+    if (!delivery) throw new Error('Routine reservation failed.');
+    const reporting = await routineReportContext(tx, destination.id, delivery.event, attemptId);
     return {
       subjectId: memberId,
       url: destination.url,
       token,
-      text: scrub(
-        routineMemberText(
-          memberId,
-          personal,
-          destination.instructions,
-          name,
-          input.note,
-          activity,
-          pseudonymous,
-          scrub,
-        ),
-      ),
+      text:
+        scrub(
+          routineMemberText(
+            memberId,
+            personal,
+            destination.instructions,
+            name,
+            input.note,
+            activity,
+            pseudonymous,
+            scrub,
+          ),
+        ) + reporting,
     };
   });
   const fired = await fireAndRecord(prepared, attemptId, options, 'member', {
@@ -483,27 +490,29 @@ async function organisationToRoutine(
       (await agentPersonalData(tx)) ||
       !(await communityAtMost(tx, organisation.id, await getWorkspaceSettings(tx)));
     const token = await routineToken(tx, destination);
-    await tx.insert(d).values({
-      id: attemptId,
-      destinationId: destination.id,
-      eventId: `${ROUTINE_ORGANISATION_EVENT_PREFIX}${randomUUID()}`,
-      organisationId: organisation.id,
-      status: 'sending',
-      attempts: 1,
-      manual: true,
-      createdAt: now,
-      lastAttemptAt: now,
-    });
+    const [delivery] = await tx
+      .insert(d)
+      .values({
+        id: attemptId,
+        destinationId: destination.id,
+        eventId: `${ROUTINE_ORGANISATION_EVENT_PREFIX}${randomUUID()}`,
+        organisationId: organisation.id,
+        status: 'sending',
+        attempts: 1,
+        manual: true,
+        createdAt: now,
+        lastAttemptAt: now,
+      })
+      .returning({ event: d.eventId });
+    if (!delivery) throw new Error('Routine reservation failed.');
+    const reporting = await routineReportContext(tx, destination.id, delivery.event, attemptId);
     return {
       subjectId: organisation.id,
       url: destination.url,
       token,
-      text: routineOrganisationText(
-        organisation,
-        destination.instructions,
-        input.note,
-        includeName,
-      ),
+      text:
+        routineOrganisationText(organisation, destination.instructions, input.note, includeName) +
+        reporting,
     };
   });
   const fired = await fireAndRecord(prepared, attemptId, options, 'organisation', {

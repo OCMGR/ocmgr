@@ -114,6 +114,7 @@ function sweep(ids: Ids): Record<string, Entry> {
     },
     get_workflow_run: { id: Z },
     list_member_timeline: { id: M },
+    list_automations: {},
     list_community_actions: { member_id: M },
     get_community_action: { id: Z },
     report_community_action: {

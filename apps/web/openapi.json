@@ -14427,6 +14427,15 @@
                   "plan": {
                     "type": "object",
                     "properties": {
+                      "agent": {
+                        "type": "string",
+                        "enum": [
+                          "Hermes",
+                          "OpenClaw",
+                          "Claude",
+                          "Other"
+                        ]
+                      },
                       "webhook_key": {
                         "type": "string",
                         "format": "uuid"
@@ -14765,6 +14774,12 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "receipt_id": {
+                      "type": "string"
+                    },
+                    "session_url": {
+                      "type": "string"
                     },
                     "plan": {
                       "type": "array",
@@ -15164,6 +15179,12 @@
                         "null"
                       ]
                     },
+                    "receipt_id": {
+                      "type": "string"
+                    },
+                    "session_url": {
+                      "type": "string"
+                    },
                     "plan": {
                       "type": "array",
                       "items": {
@@ -15465,6 +15486,12 @@
                         "null"
                       ]
                     },
+                    "receipt_id": {
+                      "type": "string"
+                    },
+                    "session_url": {
+                      "type": "string"
+                    },
                     "plan": {
                       "type": "array",
                       "items": {
@@ -15720,6 +15747,19 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "member_event",
+                "intervention",
+                "contribution"
+              ]
+            },
+            "required": false,
+            "name": "record_type",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": [
                 "number",
                 "null"
@@ -15785,6 +15825,14 @@
                                   "action"
                                 ]
                               },
+                              "record_type": {
+                                "type": "string",
+                                "enum": [
+                                  "intervention",
+                                  "member_event",
+                                  "provider_execution"
+                                ]
+                              },
                               "kind": {
                                 "type": "string",
                                 "enum": [
@@ -15825,6 +15873,7 @@
                               "id",
                               "at",
                               "type",
+                              "record_type",
                               "kind",
                               "state",
                               "evidence"
@@ -15943,6 +15992,288 @@
         }
       }
     },
+    "/v1/automations": {
+      "get": {
+        "operationId": "list_automations",
+        "summary": "List automation runs and pending reports",
+        "description": "List automation runs and pending reports. Pending dispatches are receipts awaiting evidence. Slack executions may originate independently of Datum.\n\nNeeds the `read` scope. The same capability is `list_automations` over MCP and `ocmgr automations list` at a terminal.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 600
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "datum",
+                "slack"
+              ]
+            },
+            "required": false,
+            "name": "origin",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "running",
+                "waiting",
+                "failed",
+                "completed",
+                "skipped",
+                "unknown",
+                "no_update"
+              ]
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "required": false,
+            "name": "workflow_id",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "workflow",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "required": false,
+            "name": "executor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "until",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List automation runs and pending reports",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests allowed per rate-limit window.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "run",
+                              "pending_dispatch",
+                              "provider_execution"
+                            ]
+                          },
+                          "origin": {
+                            "type": "string",
+                            "enum": [
+                              "datum",
+                              "slack"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "running",
+                              "waiting",
+                              "failed",
+                              "completed",
+                              "skipped",
+                              "unknown",
+                              "no_update"
+                            ]
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "executor": {
+                            "type": "string"
+                          },
+                          "workflow_id": {
+                            "type": "string"
+                          },
+                          "evidence": {
+                            "type": "string",
+                            "enum": [
+                              "agent_report",
+                              "delivery",
+                              "provider"
+                            ]
+                          },
+                          "revision": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "step": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "receipt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "session_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "type",
+                          "origin",
+                          "state",
+                          "at",
+                          "name",
+                          "executor",
+                          "workflow_id",
+                          "evidence",
+                          "revision",
+                          "step",
+                          "receipt",
+                          "session_url"
+                        ]
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "runs",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/v1/community-actions": {
       "get": {
         "operationId": "list_community_actions",
@@ -15957,6 +16288,28 @@
           }
         ],
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "intervention",
+                "member_event",
+                "provider_execution"
+              ]
+            },
+            "required": false,
+            "name": "record_type",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "until",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "string",
@@ -16101,6 +16454,14 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "record_type": {
+                            "type": "string",
+                            "enum": [
+                              "intervention",
+                              "member_event",
+                              "provider_execution"
+                            ]
+                          },
                           "id": {
                             "type": "string",
                             "format": "uuid"
@@ -16192,6 +16553,7 @@
                           }
                         },
                         "required": [
+                          "record_type",
                           "id",
                           "member_id",
                           "kind",
@@ -16353,6 +16715,14 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "record_type": {
+                      "type": "string",
+                      "enum": [
+                        "intervention",
+                        "member_event",
+                        "provider_execution"
+                      ]
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid"
@@ -16475,6 +16845,7 @@
                     }
                   },
                   "required": [
+                    "record_type",
                     "id",
                     "member_id",
                     "kind",
@@ -16577,6 +16948,14 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "record_type": {
+                      "type": "string",
+                      "enum": [
+                        "intervention",
+                        "member_event",
+                        "provider_execution"
+                      ]
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid"
@@ -16699,6 +17078,7 @@
                     }
                   },
                   "required": [
+                    "record_type",
                     "id",
                     "member_id",
                     "kind",
@@ -16781,6 +17161,29 @@
             },
             "required": false,
             "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sources",
+                "deliveries",
+                "automations",
+                "access"
+              ]
+            },
+            "required": false,
+            "name": "area",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "connection_id",
             "in": "query"
           },
           {
@@ -16878,6 +17281,13 @@
                           "sourceKey": {
                             "type": "string"
                           },
+                          "connection_id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "detectedAt": {
+                            "type": "string"
+                          },
                           "assignee": {
                             "type": [
                               "string",
@@ -16914,6 +17324,7 @@
                           "state",
                           "source",
                           "sourceKey",
+                          "detectedAt",
                           "assignee",
                           "mine",
                           "shared",
@@ -17047,6 +17458,13 @@
                           "sourceKey": {
                             "type": "string"
                           },
+                          "connection_id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "detectedAt": {
+                            "type": "string"
+                          },
                           "assignee": {
                             "type": [
                               "string",
@@ -17083,6 +17501,7 @@
                           "state",
                           "source",
                           "sourceKey",
+                          "detectedAt",
                           "assignee",
                           "mine",
                           "shared",
@@ -17215,6 +17634,13 @@
                         "sourceKey": {
                           "type": "string"
                         },
+                        "connection_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "detectedAt": {
+                          "type": "string"
+                        },
                         "assignee": {
                           "type": [
                             "string",
@@ -17251,6 +17677,7 @@
                         "state",
                         "source",
                         "sourceKey",
+                        "detectedAt",
                         "assignee",
                         "mine",
                         "shared",
@@ -17258,6 +17685,39 @@
                         "version",
                         "updatedAt",
                         "dueAt"
+                      ]
+                    },
+                    "connection": {
+                      "type": "object",
+                      "properties": {
+                        "last_success_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "stage": {
+                          "type": "string",
+                          "enum": [
+                            "resolved",
+                            "waiting_for_sync",
+                            "needs_repair"
+                          ]
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "intake",
+                            "runs",
+                            "settings",
+                            "overview"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "last_success_at",
+                        "stage",
+                        "action"
                       ]
                     },
                     "activity": {
@@ -17499,6 +17959,13 @@
                         "sourceKey": {
                           "type": "string"
                         },
+                        "connection_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "detectedAt": {
+                          "type": "string"
+                        },
                         "assignee": {
                           "type": [
                             "string",
@@ -17535,6 +18002,7 @@
                         "state",
                         "source",
                         "sourceKey",
+                        "detectedAt",
                         "assignee",
                         "mine",
                         "shared",
@@ -17542,6 +18010,39 @@
                         "version",
                         "updatedAt",
                         "dueAt"
+                      ]
+                    },
+                    "connection": {
+                      "type": "object",
+                      "properties": {
+                        "last_success_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "stage": {
+                          "type": "string",
+                          "enum": [
+                            "resolved",
+                            "waiting_for_sync",
+                            "needs_repair"
+                          ]
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "intake",
+                            "runs",
+                            "settings",
+                            "overview"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "last_success_at",
+                        "stage",
+                        "action"
                       ]
                     },
                     "activity": {
@@ -30108,6 +30609,29 @@
                               "status",
                               "startedAt"
                             ]
+                          },
+                          "issues": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "assigned": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "reason",
+                                "assigned"
+                              ]
+                            }
                           },
                           "provider": {
                             "type": "string",
@@ -63734,6 +64258,16 @@
           {
             "schema": {
               "type": "boolean",
+              "description": "Include visible receipt counts. Counts may be incomplete while delivery records arrive or after expiry."
+            },
+            "required": false,
+            "description": "Include visible receipt counts. Counts may be incomplete while delivery records arrive or after expiry.",
+            "name": "deliveries",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "boolean",
               "description": "Include a workspace-wide publication backlog, independent of these filters. Omitted by default."
             },
             "required": false,
@@ -63928,6 +64462,24 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "deliverySummary": {
+                            "type": "object",
+                            "properties": {
+                              "count": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "complete": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "count",
+                              "complete"
+                            ]
+                          },
                           "id": {
                             "type": "string",
                             "description": "The event id, which is also the idempotency key it was published to the delivery service under. The same id will never arrive twice at a destination."
@@ -67857,6 +68409,12 @@
                               "completed",
                               "skipped",
                               null
+                            ]
+                          },
+                          "sessionUrl": {
+                            "type": [
+                              "string",
+                              "null"
                             ]
                           },
                           "runId": {

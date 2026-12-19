@@ -1177,6 +1177,15 @@ export const MERGE = {
 };
 
 export const handlers = [
+  http.get('/v1/attention/summary', () =>
+    HttpResponse.json({
+      issues: 0,
+      requests: 0,
+      mine: 0,
+      items: [],
+      asOf: new Date().toISOString(),
+    }),
+  ),
   http.get('/v1/presence/summary', () =>
     HttpResponse.json(
       { error: { code: 'DATABASE', message: 'Summary unavailable' } },
