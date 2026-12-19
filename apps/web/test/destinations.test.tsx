@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { keyboardFocus } from './member-focus.js';
 import { mountAt } from './render.js';
 import { recorded, reset, server, setAuth } from './server.js';
 
@@ -1384,3 +1385,57 @@ it.each(['deliver', 'skip'] as const)(
     await waitFor(() => expect(body).toEqual({ held }));
   },
 );
+
+it('counts agent subscriptions as destinations on the standalone page', async () => {
+  server.use(
+    http.get('/v1/sinks', () => HttpResponse.json({ sinks: [] })),
+    http.get('/v1/events/subscriptions', () =>
+      HttpResponse.json({
+        subscriptions: [
+          {
+            id: `sub_${'a'.repeat(64)}`,
+            workspaceId: 'ws-1',
+            principal: 'user:u-1',
+            grantId: 'workspace-grant',
+            clientId: 'oauth:https://claude.ai/mcp-client.json',
+            mine: true,
+            active: true,
+            eventName: 'member.created',
+            triggerLabel: 'A person appeared in the community for the first time.',
+            arguments: {},
+            purpose: 'Draft a welcome note',
+            expiresAt: '2026-11-27T10:00:00Z',
+            createdAt: '2026-10-27T10:00:00Z',
+            lastDeliveryAt: null,
+            eventsLast7Days: 0,
+            highVolume: false,
+            recommended: true,
+          },
+        ],
+        failedDeliveries: [],
+      }),
+    ),
+  );
+  mountAt('/destinations');
+  expect(await screen.findByRole('heading', { name: 'Connected · 1' })).toBeVisible();
+  expect(screen.queryByText('No destinations yet.')).toBeNull();
+});
+
+it('says in words why the Destinations navigation needs a check', async () => {
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        hosted: false,
+        destinations: [{ ...destination, recentFailures: 2, lastAttemptStatus: 'failed' }],
+      }),
+    ),
+  );
+  mountAt('/destinations');
+  const nav = await screen.findByRole('link', { name: 'Destinations' });
+  await waitFor(() => expect(nav).toHaveTextContent('Check'));
+  keyboardFocus(nav);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'A destination has failed deliveries.',
+  );
+});

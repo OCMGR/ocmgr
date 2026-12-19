@@ -878,6 +878,20 @@ function DestinationsHealth() {
       label="Destinations"
       muted
       count={known && count ? (failing ? 'Check' : count + ' active') : undefined}
+      // The count is hidden from assistive technology, as Sources' is, so
+      // the tooltip carries the state in words rather than only in colour.
+      // Always set: adding the tooltip later would remount the link.
+      tooltip={
+        events.isError || sinks.isError
+          ? "Couldn't check destinations."
+          : !known
+            ? 'Where your community data goes.'
+            : !count
+              ? 'No destinations switched on.'
+              : failing
+                ? 'A destination has failed deliveries.'
+                : `${count} ${count === 1 ? 'destination' : 'destinations'} active.`
+      }
       icon={
         <span
           aria-hidden="true"

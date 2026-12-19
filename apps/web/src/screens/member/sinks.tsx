@@ -36,8 +36,8 @@ export function MemberSinks({ memberId }: { memberId: string }) {
           onClick={() => void navigate({ to: '/destinations' })}
           title={
             row.sentAt === undefined
-              ? `${row.sink} — open in Settings`
-              : `${row.sink} — last written ${dayMonthYear(row.sentAt)} — open in Settings`
+              ? `${row.sink} — open in Destinations`
+              : `${row.sink} — last written ${dayMonthYear(row.sentAt)} — open in Destinations`
           }
         >
           <span className="truncate">In {row.sink} as</span>

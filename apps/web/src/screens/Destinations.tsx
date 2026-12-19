@@ -20,6 +20,7 @@ import {
   useDestination,
   useDestinationTypes,
 } from '../api/destinations.js';
+import { useEventSubscriptions } from '../api/event-subscriptions.js';
 import { useDeliveryEvents, useDeliveryStatus } from '../api/queries/delivery-screen.js';
 import {
   useConnections,
@@ -74,6 +75,8 @@ type Destination = NonNullable<ReturnType<typeof useDestinations>['data']>['dest
 export function Destinations() {
   const isOwner = activeWorkspace(useSession().data)?.role === 'owner';
   const destinations = useDestinations();
+  // Agent subscriptions are listed below and count as destinations too.
+  const agentSubscriptions = useEventSubscriptions();
   const sinks = useSinks(true);
   const search = useSearch({ from: '/destinations' });
   const [secret, setSecret] = useState<string | null>(null);
@@ -292,7 +295,10 @@ export function Destinations() {
                   <h3 className="text-section font-semibold">
                     Connected{' '}
                     <span className="text-base font-normal text-muted">
-                      · {destinations.isPending || sinks.isPending ? '—' : rows.length}
+                      ·{' '}
+                      {destinations.isPending || sinks.isPending
+                        ? '—'
+                        : rows.length + (agentSubscriptions.data?.subscriptions.length ?? 0)}
                     </span>
                   </h3>
                   <span className="hidden md:inline text-fine text-muted">
@@ -324,6 +330,7 @@ export function Destinations() {
                   !sinks.isPending &&
                   !destinations.error &&
                   !sinks.error &&
+                  (agentSubscriptions.data?.subscriptions.length ?? 0) === 0 &&
                   rows.length === 0 && <p className="text-cell text-muted">No destinations yet.</p>}
                 {archivedDestinations.length + archivedSinks.length > 0 && (
                   <details className="flex flex-col gap-2.5">
