@@ -165,7 +165,8 @@ docker build -t ocmgr-outpost:cf-flypabvs -f deploy/events/Dockerfile.outpost .
 pnpm --filter @ocmgr/web exec playwright install chromium --only-shell
 pnpm --filter @ocmgr/web build
 OCMGR_HOST_REPORTING_LIVE=1 OCMGR_REQUIRE_DOCKER=1 \
-  pnpm exec vitest run apps/api/test/host-reporting-live.test.ts --reporter=verbose
+  pnpm exec vitest run apps/api/test/host-reporting-live.test.ts \
+    apps/api/test/attention-live.test.ts --no-file-parallelism --reporter=verbose
 ```
 
 Rebuild the web app after UI changes. The suite starts temporary host profiles, installs
@@ -178,5 +179,13 @@ The test drives five fictional member events through both hosts. It checks appro
 denial, clarification, signed redelivery, restart, a temporary callback outage and a lost
 report acknowledgement. It also checks a model error, recovery and a missing report. An independent chat client checks the messages. Stopping chat
 must leave a successful execution and a failed announcement. Chromium checks filtered
-receipts, delayed updates and issue handling at desktop and phone widths. The suite
-cleans up its temporary profiles and containers on exit and is skipped by default.
+receipts, delayed updates, Automations filters, step history and links back to the
+matching receipt at desktop and phone widths.
+
+The second test uses separate owner and teammate sessions. It checks Home counts,
+assignment, mentions, resolution, reopening and muting. It exercises the notification
+worker against a local Slack discovery fixture and recording poster. It verifies
+recipients, private links, omitted comments and duplicate prevention without contacting
+Slack. To run just this test, use the same command with only `attention-live.test.ts`.
+That test needs a web build, Chromium and Docker for PostgreSQL, and can run without
+either gateway. Both tests clean up their temporary resources and are skipped by default.

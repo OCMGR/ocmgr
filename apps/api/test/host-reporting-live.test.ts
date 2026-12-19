@@ -266,7 +266,7 @@ it.runIf(process.env.OCMGR_HOST_REPORTING_LIVE === '1')(
             expect([200, 202, 409]).toContain(r.status);
             await r.body?.cancel();
           }
-          await browser.openRequest();
+          await browser.openRequest(request.id);
         }
         if (answer === 'deny') {
           expect(gateway.offline.size).toBe(0);
@@ -320,7 +320,8 @@ it.runIf(process.env.OCMGR_HOST_REPORTING_LIVE === '1')(
         if (!chatDown) await waitFor(async () => g.messages.length >= (answer === 'once' ? 1 : 2));
         else {
           expect((await attention()).find((i) => i.id === claw.issueId)?.kind).toBe('issue');
-          await browser.resolve(event, claw.id);
+          assert(claw.runId);
+          await browser.resolve(event, claw.id, claw.runId);
           expect((await attention()).some((i) => i.id === claw.issueId)).toBe(false);
         }
       };
@@ -358,6 +359,9 @@ it.runIf(process.env.OCMGR_HOST_REPORTING_LIVE === '1')(
         runId: null,
       });
       expect(receipts.find((r) => r.destinationId === Hermes)?.workflow).toBe('completed');
+      const missingReceipt = receipts.find((r) => r.destinationId === OpenClaw);
+      assert(missingReceipt);
+      await browser.missing(missingReceipt.id);
       gateway.reporting.refuse = false;
       await waitFor(async () => g.messages.length >= 3);
       g.stopChat();

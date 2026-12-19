@@ -343,7 +343,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
       await tx.execute(
-        sql`insert into attention_preferences(recipient,settings) values('workspace','{"enabled":true,"events":["opened"]}')`,
+        sql`insert into attention_preferences(recipient,settings) values('workspace','{"enabled":true,"events":["opened","reopened"]}')`,
       );
       await tx.execute(
         sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state) select ${ws},'hook',n::text,n::text,now(),now(),'failed' from generate_series(1,143)n`,
@@ -401,6 +401,11 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         key: 'reopen',
       });
       expect(reopened.item.impact).toBe(2);
+      expect(reopened.activity.some((entry) => entry.action === 'reopen')).toBe(true);
+      expect(
+        (await tx.execute(sql`select kind from attention_notifications where kind='reopened'`))
+          .rows,
+      ).toHaveLength(1);
       await tx.execute(sql`update outbox_deliveries set state='received'`);
       await projectAttention(tx);
       expect((await summariseAttention(tx, owner)).issues).toBe(0);

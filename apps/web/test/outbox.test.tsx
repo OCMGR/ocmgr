@@ -295,3 +295,33 @@ it('uses a bounded 31-day window when opening a receipt from Needs attention', a
   await waitFor(() => expect(ranges).toEqual([month, month]));
   expect(screen.getByLabelText('Time range')).toHaveValue('31');
 });
+
+it.each([true, false])(
+  'offers assignment and mentions to an owner only for shared issues (shared=%s)',
+  async (shared) => {
+    setAuth({ role: 'owner', workflows: true });
+    const id = '018f0000-0000-7000-8000-000000000103';
+    const item = {
+      id,
+      shared,
+      kind: 'issue',
+      reason: 'failed',
+      service: 'Welcome',
+      state: 'open',
+      impact: 1,
+      assignee: null,
+      updatedAt: at,
+    };
+    server.use(
+      http.get('/v1/attention', () => HttpResponse.json({ items: [item] })),
+      http.get(`/v1/attention/${id}`, () =>
+        HttpResponse.json({ item, occurrences: [], activity: [] }),
+      ),
+    );
+    mountAt(`/attention?item=${id}`);
+    const panel = within(await screen.findByRole('dialog', { name: 'Issue' }));
+    expect(panel.getByRole('button', { name: 'Assign to me' })).toBeVisible();
+    expect(!!panel.queryByLabelText('Assign to')).toBe(shared);
+    expect(!!panel.queryByLabelText(/Notify with comment/)).toBe(shared);
+  },
+);
