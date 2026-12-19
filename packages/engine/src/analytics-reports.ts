@@ -1,7 +1,7 @@
 import { chartConfig } from '@ocmgr/chart-theme';
 import type { Actor } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantDb, type TenantTx } from '@ocmgr/db';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { runQuery } from './analytics.js';
 import { boundQuery, QueryInput, QueryResult } from './analytics-guard.js';
@@ -22,12 +22,32 @@ export const ChartSpec = z.record(z.string(), z.unknown()).superRefine((value, c
     ctx.addIssue({ code: 'custom', message: e instanceof Error ? e.message : 'Invalid chart' });
   }
 });
+const ReportTag = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(/^[^\p{Cc}]+$/u);
+const ReportTags = z.array(ReportTag).max(20);
+function uniqueTags(tags: string[]) {
+  const seen = new Set<string>();
+  return tags.filter((tag) => {
+    const key = tag.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export const CreateReportInput = z.strictObject({
   name: z.string().trim().min(1).max(160),
   description: z.string().max(1000).nullable().default(null),
   sql: QueryInput.shape.sql,
   params: Params,
   chart: ChartSpec.nullable().default(null),
+  tags: ReportTags.default([]).describe(
+    'Shared report tags, e.g. ["Engagement", "Weekly review"]. Reuse existing names from list_reports where possible.',
+  ),
   pinned: z.boolean().default(false),
 });
 export const ReportId = z.strictObject({ id: z.uuid() });
@@ -38,6 +58,21 @@ export const UpdateReportInput = z.strictObject({
   sql: QueryInput.shape.sql.optional(),
   params: Params.removeDefault().optional(),
   chart: ChartSpec.nullable().optional(),
+  tags: ReportTags.optional().describe(
+    'Replace all shared tags. Send [] to clear them or omit to preserve.',
+  ),
+  add_tags: ReportTags.min(1)
+    .optional()
+    .describe('Add shared tags without replacing existing tags. Cannot be combined with tags.'),
+  remove_tags: ReportTags.min(1)
+    .optional()
+    .describe(
+      'Remove shared tags by name, ignoring case, before applying add_tags. Cannot be combined with tags.',
+    ),
+  starred: z
+    .boolean()
+    .optional()
+    .describe('Set the caller’s personal star without changing Home pins.'),
   pinned: z.boolean().optional(),
 });
 export const ReportOutput = z.object({
@@ -47,6 +82,9 @@ export const ReportOutput = z.object({
   sql: z.string(),
   params: Params,
   chart: z.record(z.string(), z.unknown()).nullable(),
+  tags: ReportTags,
+  starred: z.boolean(),
+  via_agent: z.boolean(),
   pinned: z.boolean(),
   default_key: z.string().nullable(),
   created_by: z.string(),
@@ -64,6 +102,12 @@ export const ListReportsInput = z.strictObject({
     .boolean()
     .optional()
     .describe('true selects pinned reports; false selects unpinned reports; omit for both.'),
+  tag: ReportTag.optional().describe('Shared tag, exact match ignoring case.'),
+  untagged: z.boolean().optional().describe('Set true to find reports without tags.'),
+  starred: z
+    .boolean()
+    .optional()
+    .describe('Filter on the calling user, API key or operator’s own stars.'),
   query: z.string().max(160).optional(),
 });
 export const ListReportsOutput = z.object({ reports: z.array(ReportOutput) });
@@ -126,7 +170,16 @@ function chartType(chart: Record<string, unknown> | null): string {
     )[mark] ?? 'Chart'
   );
 }
-async function reportViews(tx: TenantTx, rows: (typeof schema.reports.$inferSelect)[]) {
+type ReportRow = typeof schema.reports.$inferSelect & { starred?: boolean };
+function callerStar(actor?: Actor) {
+  if (!actor?.id) return sql<boolean>`false`;
+  const owner = `${actor.type}:${actor.id}`;
+  return sql<boolean>`exists (select 1 from report_stars s
+    where s.workspace_id = ${schema.reports.workspaceId}
+      and s.report_id = ${schema.reports.id} and s.actor = ${owner})`;
+}
+
+async function reportViews(tx: TenantTx, rows: ReportRow[]) {
   const ids = rows.filter((r) => r.createdBy.startsWith('user:')).map((r) => r.id);
   const names = ids.length
     ? new Map(
@@ -142,16 +195,16 @@ async function reportViews(tx: TenantTx, rows: (typeof schema.reports.$inferSele
     : new Map<string, string>();
   return rows.map((r) => reportView(r, names.get(r.id) ?? undefined));
 }
-const reportView = (
-  row: typeof schema.reports.$inferSelect,
-  creator?: string,
-): z.infer<typeof ReportOutput> => ({
+const reportView = (row: ReportRow, creator?: string): z.infer<typeof ReportOutput> => ({
   id: row.id,
   name: row.name,
   description: row.description,
   sql: row.sql,
   params: row.params,
   chart: row.chart,
+  tags: row.tags,
+  starred: row.starred ?? false,
+  via_agent: row.viaAgent,
   pinned: row.pinned,
   default_key: row.defaultKey,
   created_by: row.createdBy,
@@ -164,9 +217,13 @@ const reportView = (
   chart_type: chartType(row.chart),
   updated_at: row.updatedAt.toISOString(),
 });
-export async function getReport(tx: TenantTx, id: string): Promise<z.infer<typeof ReportOutput>> {
+export async function getReport(
+  tx: TenantTx,
+  id: string,
+  actor?: Actor,
+): Promise<z.infer<typeof ReportOutput>> {
   const [row] = await tx
-    .select()
+    .select({ ...getTableColumns(schema.reports), starred: callerStar(actor) })
     .from(schema.reports)
     .where(and(eq(schema.reports.id, id), isNull(schema.reports.deletedAt)));
   if (!row) throw new ReportNotFoundError();
@@ -175,11 +232,12 @@ export async function getReport(tx: TenantTx, id: string): Promise<z.infer<typeo
 export async function listReports(
   tx: TenantTx,
   input: z.input<typeof ListReportsInput> = {},
+  actor?: Actor,
 ): Promise<z.infer<typeof ListReportsOutput>> {
   const options = ListReportsInput.parse(input);
   const segment = options.segment === undefined ? undefined : await getSegment(tx, options.segment);
   const rows = await tx
-    .select()
+    .select({ ...getTableColumns(schema.reports), starred: callerStar(actor) })
     .from(schema.reports)
     .where(
       and(
@@ -190,13 +248,20 @@ export async function listReports(
               id: sql`${segment.id}`,
               name: sql`${segment.name}`,
             }),
+        options.starred === undefined ? undefined : sql`${callerStar(actor)} = ${options.starred}`,
+        options.untagged === undefined
+          ? undefined
+          : sql`(cardinality(${schema.reports.tags}) = 0) = ${options.untagged}`,
+        options.tag === undefined
+          ? undefined
+          : sql`exists (select 1 from unnest(${schema.reports.tags}) t where lower(t) = lower(${options.tag}))`,
         options.pinned === undefined ? undefined : eq(schema.reports.pinned, options.pinned),
         options.query
           ? sql`position(lower(${options.query}) in lower(${schema.reports.name})) > 0`
           : undefined,
       ),
     )
-    .orderBy(desc(schema.reports.updatedAt));
+    .orderBy(desc(schema.reports.updatedAt), schema.reports.id);
   return { reports: await reportViews(tx, rows) };
 }
 /** How many reports Home shows pinned. */
@@ -233,8 +298,9 @@ export async function createReport(
   tx: TenantTx,
   raw: z.input<typeof CreateReportInput>,
   actor: Actor,
+  viaAgent = false,
 ): Promise<z.infer<typeof ReportOutput>> {
-  return insertReport(tx, raw, actor);
+  return insertReport(tx, raw, actor, undefined, viaAgent);
 }
 /** Internal seeding path: validate exact current SQL and assign its key atomically. */
 export async function createSeededReport(
@@ -252,6 +318,7 @@ async function insertReport(
   raw: z.input<typeof CreateReportInput>,
   actor: Actor,
   defaultKey?: string,
+  viaAgent = false,
 ): Promise<z.infer<typeof ReportOutput>> {
   const parsed = CreateReportInput.parse(raw);
   const input = { ...parsed, params: savedParams(parsed.sql, parsed.params) };
@@ -262,7 +329,13 @@ async function insertReport(
   await checkPins(tx, input.pinned);
   const [row] = await tx
     .insert(schema.reports)
-    .values({ ...input, defaultKey, createdBy: `${actor.type}:${actor.id ?? ''}` })
+    .values({
+      ...input,
+      tags: uniqueTags(input.tags),
+      viaAgent,
+      defaultKey,
+      createdBy: `${actor.type}:${actor.id ?? ''}`,
+    })
     .returning();
   if (!row) throw new Error('Report insert returned no row');
   await tx.insert(schema.auditEvents).values({
@@ -270,7 +343,7 @@ async function insertReport(
     actorId: actor.id ?? null,
     action: 'report.created',
     subjects: { reportId: row.id },
-    after: { name: row.name, pinned: row.pinned },
+    after: { name: row.name, pinned: row.pinned, tagCount: row.tags.length },
   });
   return (await reportViews(tx, [row]))[0] as z.infer<typeof ReportOutput>;
 }
@@ -279,9 +352,37 @@ export async function updateReport(
   raw: z.input<typeof UpdateReportInput>,
   actor: Actor,
 ): Promise<z.infer<typeof ReportOutput>> {
-  const { id, ...patch } = UpdateReportInput.parse(raw);
+  const { id, starred, add_tags, remove_tags, ...patch } = UpdateReportInput.parse(raw);
+  if (patch.tags !== undefined && (add_tags || remove_tags))
+    throw new AnalyticsQueryError(
+      'Use tags alone to replace tags, or add_tags and remove_tags to edit them',
+    );
   await lockWorkspace(tx, 'exclusive', 'reports.update');
-  const before = await getReport(tx, id);
+  const before = await getReport(tx, id, actor);
+  if (starred !== undefined) {
+    if (!actor.id) throw new AnalyticsQueryError('A personal star needs an identified caller');
+    const owner = `${actor.type}:${actor.id}`;
+    if (starred)
+      await tx
+        .insert(schema.reportStars)
+        .values({ actor: owner, reportId: id })
+        .onConflictDoNothing();
+    else
+      await tx
+        .delete(schema.reportStars)
+        .where(and(eq(schema.reportStars.actor, owner), eq(schema.reportStars.reportId, id)));
+  }
+  // Apply the editor's changes to the latest tags under the same lock as other writers.
+  const removed = new Set(remove_tags?.map((tag) => tag.toLowerCase()));
+  const kept = before.tags.filter((tag) => !removed.has(tag.toLowerCase()));
+  const tags = uniqueTags(patch.tags ?? [...kept, ...(add_tags ?? [])]);
+  // A personal star or a retried tag edit must leave the shared clock and audit alone.
+  if (
+    !Object.keys(patch).length &&
+    tags.length === before.tags.length &&
+    tags.every((tag, i) => tag === before.tags[i])
+  )
+    return { ...before, starred: starred ?? before.starred };
   const parsed = CreateReportInput.parse({
     name: before.name,
     description: before.description,
@@ -290,6 +391,7 @@ export async function updateReport(
     chart: before.chart,
     pinned: before.pinned,
     ...patch,
+    tags,
   });
   const input = { ...parsed, params: savedParams(parsed.sql, parsed.params) };
   boundQuery(input.sql, input.params, {
@@ -308,10 +410,12 @@ export async function updateReport(
     actorId: actor.id ?? null,
     action: 'report.updated',
     subjects: { reportId: id },
-    before: { name: before.name, pinned: before.pinned },
-    after: { name: row.name, pinned: row.pinned },
+    before: { name: before.name, pinned: before.pinned, tagCount: before.tags.length },
+    after: { name: row.name, pinned: row.pinned, tagCount: row.tags.length },
   });
-  return (await reportViews(tx, [row]))[0] as z.infer<typeof ReportOutput>;
+  return (await reportViews(tx, [{ ...row, starred: starred ?? before.starred }]))[0] as z.infer<
+    typeof ReportOutput
+  >;
 }
 export async function deleteReport(
   tx: TenantTx,
@@ -322,6 +426,7 @@ export async function deleteReport(
   const [before] = await tx.select().from(schema.reports).where(eq(schema.reports.id, id));
   if (!before || before.deletedAt) throw new ReportNotFoundError();
   if (!before.deletedAt) {
+    await tx.delete(schema.reportStars).where(eq(schema.reportStars.reportId, id));
     await tx
       .update(schema.reports)
       .set({ deletedAt: new Date(), pinned: false, updatedAt: new Date() })
@@ -343,9 +448,10 @@ export async function runReport(
   workspaceId: string,
   raw: z.input<typeof RunReportInput>,
   privacy: { agentPseudonymous?: boolean } = {},
+  actor?: Actor,
 ): Promise<z.infer<typeof RunReportOutput>> {
   const input = RunReportInput.parse(raw);
-  const report = await db.tenant(workspaceId, (tx) => getReport(tx, input.id));
+  const report = await db.tenant(workspaceId, (tx) => getReport(tx, input.id, actor));
   const params = savedParams(report.sql, { ...report.params, ...input.params });
   // MCP renders alternate themes and the web shows the header from this
   // caption. `report` stays the saved definition, so a client that copies it

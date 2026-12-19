@@ -30,6 +30,9 @@ const reports: Report[] = Array.from({ length: 4 }, (_, index) => ({
   pinned: index < 2,
   default_key: null,
   created_by: 'system:',
+  starred: false,
+  tags: [],
+  via_agent: false,
   created_by_label: 'Datum default',
   chart_type: 'Line chart',
   updated_at: '2026-12-01T00:00:00Z',
@@ -252,4 +255,27 @@ describe('phone insight screens', () => {
     expect(screen.queryByRole('button', { name: 'Duplicate' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Download CSV' })).toBeNull();
   });
+});
+
+it('finds a report beyond the first mobile page using its tag or star', async () => {
+  const items = reports.map((r, index) => ({
+    ...r,
+    starred: index === 3,
+    tags: index === 3 ? ['Weekly review'] : [],
+  }));
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports: items })),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({ rows: [], columns: [], duration_ms: 1, truncated: false }),
+    ),
+  );
+  const { user } = mountAt('/reports');
+  const saved = await screen.findByRole('complementary', { name: 'Saved reports' });
+  await within(saved).findByRole('button', { name: 'Share Community report 1' });
+  await user.click(within(saved).getByRole('button', { name: 'Tags' }));
+  await user.click(await screen.findByRole('menuitem', { name: /Weekly review/ }));
+  expect(within(saved).getByRole('button', { name: 'Share Community report 4' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Remove filter: Weekly review' }));
+  await user.click(within(saved).getByRole('button', { name: 'Starred 1' }));
+  expect(within(saved).getAllByRole('button', { name: /^Share Community/ })).toHaveLength(1);
 });

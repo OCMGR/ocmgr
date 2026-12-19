@@ -2116,6 +2116,26 @@
             "description": ""
           },
           {
+            "flags": "--tag <name>",
+            "description": "Shared report tag"
+          },
+          {
+            "flags": "--untagged",
+            "description": "Only reports without tags"
+          },
+          {
+            "flags": "--no-untagged",
+            "description": "Only reports with tags"
+          },
+          {
+            "flags": "--starred",
+            "description": "Only reports starred by this operator"
+          },
+          {
+            "flags": "--no-starred",
+            "description": "Only reports this operator has not starred"
+          },
+          {
             "flags": "--pinned",
             "description": ""
           },
@@ -2160,6 +2180,10 @@
             "description": "Vega-Lite JSON, @file or null"
           },
           {
+            "flags": "--tags <json>",
+            "description": "Set shared tags from a JSON array or @file, [] clears"
+          },
+          {
             "flags": "--pin",
             "description": ""
           },
@@ -2198,6 +2222,10 @@
             "description": "Vega-Lite JSON, @file or null"
           },
           {
+            "flags": "--tags <json>",
+            "description": "Set shared tags from a JSON array or @file, [] clears"
+          },
+          {
             "flags": "--pin",
             "description": ""
           },
@@ -2208,6 +2236,22 @@
           {
             "flags": "--name <name>",
             "description": ""
+          },
+          {
+            "flags": "--add-tags <json>",
+            "description": "Append shared tags from a JSON array or @file"
+          },
+          {
+            "flags": "--remove-tags <json>",
+            "description": "Remove shared tags from a JSON array or @file"
+          },
+          {
+            "flags": "--star",
+            "description": "Star for this operator"
+          },
+          {
+            "flags": "--unstar",
+            "description": "Remove this operator’s star"
           },
           {
             "flags": "--sql <sql>",

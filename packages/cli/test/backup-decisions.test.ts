@@ -195,6 +195,7 @@ describe.skipIf(databaseUrl() === null || !tools.all)('hourly decision recovery'
       'notes',
       'note_revisions',
       'reports',
+      'report_stars',
       'organisation_aliases',
       'organisation_exclusions',
       'organisation_tags',
@@ -240,12 +241,19 @@ describe.skipIf(databaseUrl() === null || !tools.all)('hourly decision recovery'
           .returning();
         if (!note) throw new Error('missing note');
         await tx.insert(schema.noteRevisions).values({ noteId: note.id, body: 'Original plan' });
-        await tx.insert(schema.reports).values({
-          name: 'My report',
-          sql: 'select 1 as total',
-          createdBy: 'user:operator',
-          pinned: true,
-        });
+        const [report] = await tx
+          .insert(schema.reports)
+          .values({
+            name: 'My report',
+            sql: 'select 1 as total',
+            createdBy: 'user:operator',
+            pinned: true,
+            tags: ['Review'],
+            viaAgent: true,
+          })
+          .returning();
+        if (!report) throw new Error('missing report');
+        await tx.insert(schema.reportStars).values({ actor: 'user:operator', reportId: report.id });
         await tx.insert(schema.organisationAliases).values({
           canonicalKey: organisation.key,
           aliasKey: 'github:example',

@@ -115,11 +115,16 @@ async function populate(tx: TenantTx, rnd: () => number): Promise<{ identityIds:
     message: 'Isolation feedback',
     surface: 'cli',
   });
-  await tx.insert(schema.reports).values({
-    name: 'Isolation report',
-    sql: 'select count(*) from analytics.members',
-    createdBy: 'system',
-  });
+  const [report] = await tx
+    .insert(schema.reports)
+    .values({
+      name: 'Isolation report',
+      sql: 'select count(*) from analytics.members',
+      createdBy: 'system',
+    })
+    .returning({ id: schema.reports.id });
+  if (!report) throw new Error('Missing isolation report');
+  await tx.insert(schema.reportStars).values({ actor: 'user:isolation', reportId: report.id });
   await tx.insert(schema.presenceSources).values({ connectionId, mode: 'push' });
   const [gateway] = await tx
     .insert(schema.gatewayServers)

@@ -33,14 +33,15 @@ export const list_reports = defineTool({
   name: 'list_reports',
   privacy: TOOL_PRIVACY.list_reports,
   title: 'List saved reports',
-  description: 'List saved SQL reports, optionally filtering by name or Home pins.',
+  description:
+    'List saved SQL reports, optionally filtering by name, shared tag, untagged status, personal stars or Home pins.',
   input: ListReportsInput,
   output: ListReportsOutput,
   annotations: READ('List saved reports'),
   write: false,
   cli: 'ocmgr reports list',
   route: 'GET /v1/reports',
-  handler: (ctx, input) => ctx.run((tx) => listReports(tx, input)),
+  handler: (ctx, input) => ctx.run((tx) => listReports(tx, input, ctx.actor)),
 });
 
 export const get_report = defineTool({
@@ -54,7 +55,7 @@ export const get_report = defineTool({
   write: false,
   cli: 'ocmgr reports show',
   route: 'GET /v1/reports/{id}',
-  handler: (ctx, input) => ctx.run((tx) => getReport(tx, input.id)),
+  handler: (ctx, input) => ctx.run((tx) => getReport(tx, input.id, ctx.actor)),
 });
 
 export const create_report = defineTool({
@@ -62,14 +63,14 @@ export const create_report = defineTool({
   privacy: TOOL_PRIVACY.create_report,
   title: 'Create a report',
   description:
-    'Save a validated SELECT and optional Vega-Lite chart over the report rows. At most six reports can be pinned to Home.',
+    'Save a validated SELECT and optional Vega-Lite chart over the report rows. Include shared tags when saving, reusing names from list_reports. At most six reports can be pinned to Home.',
   input: CreateReportInput,
   output: ReportOutput,
   annotations: WRITE('Create a report', true),
   write: true,
   cli: 'ocmgr reports create',
   route: 'POST /v1/reports',
-  handler: (ctx, input) => ctx.run((tx) => createReport(tx, input, ctx.actor)),
+  handler: (ctx, input) => ctx.run((tx) => createReport(tx, input, ctx.actor, ctx.agentChannel)),
 });
 
 export const update_report = defineTool({
@@ -77,7 +78,7 @@ export const update_report = defineTool({
   privacy: TOOL_PRIVACY.update_report,
   title: 'Update a report',
   description:
-    'Edit a saved report or pin it to Home. SQL and chart validation is the same as creation.',
+    'Edit a saved report, replace tags with tags, edit with add_tags and remove_tags, set a personal star or pin it to Home. SQL and chart validation is the same as creation.',
   input: UpdateReportInput,
   output: ReportOutput,
   annotations: WRITE('Update a report', true),
