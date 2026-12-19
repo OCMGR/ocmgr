@@ -76,6 +76,7 @@ export const workflowDispatches = pgTable(
     destinationId: str('destination_id'),
     eventKey: str('event_key'),
     transportId: str('transport_id'),
+    replayTransportId: text('replay_transport_id'),
     latestRun: uuid('latest_run'),
     state: str('state').default('no_update'),
     updatedAt: writeStamp('updated_at'),
@@ -84,6 +85,9 @@ export const workflowDispatches = pgTable(
     tenantPolicy(),
     uniqueIndex('workflow_delivery').on(t.workspaceId, t.tenant, t.destinationId, t.eventKey),
     uniqueIndex('workflow_transport').on(t.workspaceId, t.transportId, t.destinationId),
+    uniqueIndex('workflow_replay_transport')
+      .on(t.workspaceId, t.replayTransportId, t.destinationId)
+      .where(sql`replay_transport_id is not null`),
     index('workflow_states').on(t.workspaceId, t.state, t.createdAt, t.id),
   ],
 );

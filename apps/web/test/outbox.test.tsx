@@ -147,3 +147,26 @@ it('uses phone rows and a sheet, with no retry for a member', async () => {
   expect(screen.getByRole('dialog', { name: 'Delivery receipt' })).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
 });
+
+it('surfaces a workflow failure while preserving the successful receipt and withholding retry', async () => {
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 1, requests: 0, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [{ ...receipt, workflow: 'failed', issueId: 'case', issueKind: 'issue' }],
+        remoteThrough: at,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  const row = await screen.findByRole('button', { name: /New member/ });
+  expect(within(row).getByText('Workflow failed')).toBeVisible();
+  expect(within(row).queryByText('Received')).toBeNull();
+  await user.click(row);
+  expect(await screen.findByText('Received')).toBeVisible();
+  expect(screen.getByText(/View workflow issue/)).toBeVisible();
+  expect(screen.queryByText('Retry delivery')).toBeNull();
+});

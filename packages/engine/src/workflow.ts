@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { openAttention, recoverAttention } from './attention.js';
 import {
@@ -24,6 +24,10 @@ const title = z
   .max(80)
   .regex(/^[\p{L}\p{N} _-]+$/u);
 const plan = z.strictObject({
+  webhook_key: z.uuid().optional(),
+  executor: z
+    .strictObject({ key_id: z.uuid(), steps: z.array(operationKey).min(1).max(100) })
+    .optional(),
   name: title,
   steps: z
     .array(
@@ -67,6 +71,7 @@ const update = z.strictObject({
   state,
   steps: z.array(transition).max(20),
   external_id: operationKey.optional(),
+  request_handoff: z.boolean().optional(),
 });
 export const runInput = z.strictObject({
   delivery: z.string().min(1).max(512),
@@ -75,7 +80,7 @@ export const runInput = z.strictObject({
   previous_run: z.uuid().optional(),
   update: update.optional(),
 });
-export const progressInput = update.extend({ run_id: z.uuid() });
+export const progressInput = update.extend({ run_id: z.uuid(), handoff_id: z.uuid().optional() });
 export const runOutput = z.object({
   id: z.uuid(),
   state: z.string(),
@@ -83,6 +88,7 @@ export const runOutput = z.object({
   name: z.string(),
   link: z.string().nullable(),
   plan: plan.shape.steps,
+  handoff_id: z.uuid().optional(),
   updates: z.array(
     z.object({
       source: z.string(),
@@ -93,6 +99,17 @@ export const runOutput = z.object({
     }),
   ),
 });
+// Empty general scopes alone confer no rights. The owner must explicitly
+// pair a live credential with this definition, and the dispatch must match.
+async function reporter(tx: TenantTx, key: string) {
+  const [result] = (
+    await tx.execute(
+      sql`select id from api_keys where id=${key} and cardinality(scopes)=0 and revoked_at is null`,
+    )
+  ).rows;
+  if (!result) return unavailable();
+  return { principal: `api:${key}`, client_id: `api:${key}` };
+}
 async function live(tx: TenantTx, id: string, a: OperationsAccess, configure = false) {
   const [sub] = (
     await tx.execute<{ principal: string; client_id: string }>(
@@ -117,13 +134,35 @@ export async function configureReporting(
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`${tx.workspaceId}:workflow:${q.id}`},0))`,
   );
-  const sub = await live(tx, q.id, a, true);
+  if ((q.plan.webhook_key || q.plan.executor) && !a.owner && !a.operator) return forbidden();
+  if (q.plan.webhook_key && (!/^[a-zA-Z0-9_-]{1,128}$/.test(q.id) || q.id.startsWith('sub_')))
+    return unavailable();
+  if (q.plan.executor) {
+    if (
+      q.plan.executor.steps.some((key) => !q.plan.steps.some((s) => s.key === key)) ||
+      q.plan.executor.key_id === q.plan.webhook_key
+    )
+      return conflict('Choose known steps and a separate executor credential.');
+    await reporter(tx, q.plan.executor.key_id);
+  }
+  const sub = q.plan.webhook_key
+    ? q.enabled
+      ? await reporter(tx, q.plan.webhook_key)
+      : { principal: `api:${q.plan.webhook_key}`, client_id: `api:${q.plan.webhook_key}` }
+    : await live(tx, q.id, a, true);
   const [old] = await tx
     .select()
     .from(definitions)
     .where(eq(definitions.subscriptionId, q.id))
     .orderBy(desc(definitions.revision))
     .limit(1);
+  if (
+    old &&
+    !a.owner &&
+    !a.operator &&
+    (old.plan.executor || old.plan.webhook_key || old.plan.link)
+  )
+    return forbidden('An owner manages this workflow.');
   const revision = (old?.revision ?? 0) + 1;
   await tx.insert(definitions).values({
     subscriptionId: q.id,
@@ -149,10 +188,12 @@ async function binding(tx: TenantTx, a: OperationsAccess, id: string, write: boo
       (def.principal !== a.principal || (!a.human && def.clientId !== a.client)))
   )
     return unavailable();
-  if (!write && !a.owner && !a.operator)
-    await live(tx, d.destinationId, { ...a, client: def.clientId });
+  const definition = plan.parse(def.plan);
+  if (write || (!a.owner && !a.operator)) {
+    if (definition.webhook_key) await reporter(tx, definition.webhook_key);
+    else await live(tx, d.destinationId, { ...a, client: def.clientId });
+  }
   if (write) {
-    await live(tx, d.destinationId, a);
     const [current] = await tx
       .select()
       .from(definitions)
@@ -162,11 +203,12 @@ async function binding(tx: TenantTx, a: OperationsAccess, id: string, write: boo
     if (
       !current?.enabled ||
       current.principal !== def.principal ||
-      current.clientId !== def.clientId
+      current.clientId !== def.clientId ||
+      ((definition.executor || definition.webhook_key) && current.id !== def.id)
     )
       return unavailable();
   }
-  return { d, definition: plan.parse(def.plan) };
+  return { d, definition };
 }
 export async function workflowAccess(
   tx: TenantTx,
@@ -211,7 +253,10 @@ export async function startRun(tx: TenantTx, a: OperationsAccess, q: z.infer<typ
     .select()
     .from(dispatches)
     .where(
-      and(eq(dispatches.transportId, q.delivery), eq(dispatches.destinationId, q.subscription)),
+      and(
+        or(eq(dispatches.transportId, q.delivery), eq(dispatches.replayTransportId, q.delivery)),
+        eq(dispatches.destinationId, q.subscription),
+      ),
     )
     .for('update');
   if (!d) return unavailable();
@@ -253,7 +298,12 @@ export async function reportProgress(
   a: OperationsAccess,
   q: z.infer<typeof progressInput>,
 ) {
+  if (q.handoff_id) return delegatedProgress(tx, a, q);
   const { r, d, definition } = await workflowAccess(tx, a, q.run_id, true);
+  if (q.request_handoff && (!definition.executor || !['running', 'waiting'].includes(q.state)))
+    return forbidden('An owner must pair a second executor before handoff.');
+  if (q.steps.some((s) => definition.executor?.steps.includes(s.key)))
+    return forbidden('Only the paired executor can report delegated steps.');
   const body = JSON.stringify(q);
   if (Buffer.byteLength(body) > 65536)
     throw new RequestRefusedError('USAGE', 'Report exceeds 64 KiB.');
@@ -266,7 +316,10 @@ export async function reportProgress(
     );
   if (prior) {
     if (prior.digest !== digest) return conflict('Update ID was used with a different report.');
-    return showRun(tx, a, r.id);
+    return {
+      ...(await showRun(tx, a, r.id)),
+      ...(q.request_handoff ? { handoff_id: prior.id } : {}),
+    };
   }
   if (d.latestRun !== r.id || !['waiting', 'running'].includes(r.state) || q.sequence <= r.sequence)
     return conflict('This run is terminal or the report sequence is stale.');
@@ -284,14 +337,17 @@ export async function reportProgress(
     return forbidden('Report only steps defined in this workflow, once per update.');
   if (q.external_id && r.externalId && q.external_id !== r.externalId)
     return conflict('Execution ID changed.');
-  await tx.insert(steps).values({
-    runId: r.id,
-    updateId: q.update_id,
-    source: 'reported',
-    sequence: q.sequence,
-    digest,
-    detail: { state: q.state, steps: q.steps },
-  });
+  const [recorded] = await tx
+    .insert(steps)
+    .values({
+      runId: r.id,
+      updateId: q.update_id,
+      source: 'reported',
+      sequence: q.sequence,
+      digest,
+      detail: { state: q.state, steps: q.steps, ...(q.request_handoff ? { handoff: true } : {}) },
+    })
+    .returning({ id: steps.id });
   await tx
     .update(runs)
     .set({
@@ -355,5 +411,116 @@ export async function reportProgress(
       },
       { operation: `${r.id}:failed`, runId: r.id, dispatchId: d.id },
     );
-  return showRun(tx, a, r.id);
+  return {
+    ...(await showRun(tx, a, r.id)),
+    ...(q.request_handoff && recorded ? { handoff_id: recorded.id } : {}),
+  };
+}
+
+// A handoff is single-run and short-lived. Its opaque ID is returned only in
+// the initiating response. Never return the parent plan, history or link to a
+// subordinate executor. Its sequence cannot advance the primary reporter.
+async function delegatedProgress(
+  tx: TenantTx,
+  a: OperationsAccess,
+  q: z.infer<typeof progressInput>,
+) {
+  if (!q.handoff_id || q.request_handoff || q.external_id || !q.steps.length) return unavailable();
+  const [parent] = await tx.select().from(runs).where(eq(runs.id, q.run_id));
+  if (!parent) return unavailable();
+  const owner = {
+    principal: parent.principal,
+    client: parent.clientId,
+    human: false,
+    operator: false,
+    owner: false,
+  };
+  const { r, d, definition } = await workflowAccess(tx, owner, q.run_id, true);
+  const executor = definition.executor;
+  if (
+    !executor ||
+    a.principal !== `api:${executor.key_id}` ||
+    a.client !== a.principal ||
+    d.latestRun !== r.id ||
+    !['running', 'waiting'].includes(r.state)
+  )
+    return unavailable();
+  await reporter(tx, executor.key_id);
+  const [handoff] = await tx
+    .select()
+    .from(steps)
+    .where(
+      and(
+        eq(steps.runId, r.id),
+        eq(steps.source, 'reported'),
+        sql`detail->>'handoff'='true' and created_at>now()-interval '15 minutes'`,
+      ),
+    )
+    .orderBy(desc(steps.sequence))
+    .limit(1);
+  if (!handoff || handoff.id !== q.handoff_id) return unavailable();
+  if (
+    q.steps.some((s) => !executor.steps.includes(s.key)) ||
+    new Set(q.steps.map((s) => s.key)).size !== q.steps.length
+  )
+    return forbidden();
+  const digest = createHash('sha256').update(JSON.stringify(q)).digest('hex');
+  const [prior] = await tx
+    .select()
+    .from(steps)
+    .where(
+      and(eq(steps.runId, r.id), eq(steps.source, 'executor'), eq(steps.updateId, q.update_id)),
+    );
+  const ack = {
+    id: r.id,
+    name: 'Executor update',
+    sequence: q.sequence,
+    state: q.state,
+    link: null,
+    plan: [],
+    updates: [],
+  };
+  if (prior) {
+    if (prior.digest !== digest) return conflict('Mismatched executor update.');
+    return ack;
+  }
+  const [count] = (
+    await tx.execute<{ total: number; latest: number }>(
+      sql`select sum(greatest(1,jsonb_array_length(detail->'steps')))::int total,coalesce(max(sequence) filter(where source='executor'),0)::int latest from workflow_steps where run_id=${r.id}`,
+    )
+  ).rows;
+  if (!count || count.total + q.steps.length > 500 || q.sequence <= count.latest)
+    return conflict('Stale executor update or transition limit reached.');
+  await tx.insert(steps).values({
+    runId: r.id,
+    source: 'executor',
+    updateId: q.update_id,
+    sequence: q.sequence,
+    digest,
+    detail: { state: q.state, steps: q.steps },
+  });
+  for (const s of q.steps) {
+    const key = `${r.id}:${s.key}:executor`;
+    const needs =
+      s.state === 'waiting' && ['approval_required', 'input_required'].includes(s.reason ?? '');
+    if (!needs)
+      await recoverAttention(tx, sql`run_id=${r.id} and operation=${`${key}:request`}`, 'decided');
+    if (['completed', 'skipped'].includes(s.state))
+      await recoverAttention(tx, sql`run_id=${r.id} and operation=${`${key}:failure`}`);
+    if (needs || s.state === 'failed')
+      await openAttention(
+        tx,
+        {
+          source: 'workflow',
+          key: needs ? key : `${d.definitionId}:executor:${s.key}:${s.reason ?? 'failed'}`,
+          principal: r.principal,
+          client: r.clientId,
+          service: definition.name,
+          request: needs,
+          reason: s.reason ?? 'workflow_failed',
+        },
+        { operation: key + (needs ? ':request' : ':failure'), runId: r.id, dispatchId: d.id },
+      );
+  }
+  return ack;
 }

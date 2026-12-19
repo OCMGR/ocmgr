@@ -563,7 +563,12 @@ export const list_outbox_deliveries = defineTool({
       destination: row.id,
     }));
     return ctx.run((tx) =>
-      listOutbox(tx, input, { workspace: ctx.workspaceId, agents, names: ctx.surface === 'web' }),
+      listOutbox(tx, input, {
+        workspace: ctx.workspaceId,
+        agents,
+        names: ctx.surface === 'web',
+        webhookReports: ctx.adminEnabled && (ctx.surface === 'web' || ctx.surface === 'cli'),
+      }),
     );
   },
 });

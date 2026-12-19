@@ -15,6 +15,9 @@ import './attention.css';
 type Item = Json200<'get_attention_item'>['item'];
 type Query = NonNullable<operations['list_attention_items']['parameters']['query']>;
 const labels: Record<string, string> = {
+  crm_queue: 'Queued for CRM',
+  crm_receipt: 'CRM record saved',
+  contact: 'CRM contact',
   reconnect: 'Reconnect',
   failed: 'Failed',
   workflow_failed: 'Workflow failed',
@@ -338,9 +341,11 @@ function Issue({
     mutationFn: async ({
       action,
       assignee,
+      occurrence,
     }: {
       action: operations['triage_issue']['requestBody']['content']['application/json']['action'];
       assignee?: string;
+      occurrence?: string;
     }) =>
       unwrap(
         await api.POST('/v1/attention/issues/{id}', {
@@ -349,8 +354,9 @@ function Issue({
             version: item?.version ?? 0,
             key: crypto.randomUUID(),
             action,
+            ...(occurrence ? { occurrence } : {}),
             ...(assignee ? { assignee } : {}),
-            ...(comment.trim() && ['comment', 'resolve'].includes(action)
+            ...(comment.trim() && ['comment', 'review', 'resolve'].includes(action)
               ? { comment: comment.trim() }
               : {}),
           },
@@ -421,6 +427,7 @@ function Issue({
                       </select>
                     )}
                     <Control onClick={() => save.mutate({ action: 'follow' })}>Follow</Control>
+                    <Control onClick={() => save.mutate({ action: 'unfollow' })}>Unfollow</Control>
                     <Control onClick={() => save.mutate({ action: 'mute' })}>Mute for 24h</Control>
                   </div>
                 )}
@@ -430,14 +437,19 @@ function Issue({
             {q.data?.occurrences.map(
               (o) =>
                 o.deliveryId && (
-                  <Link
-                    className="text-accent"
-                    key={o.deliveryId}
-                    to="/outbox"
-                    search={{ delivery: o.deliveryId }}
-                  >
-                    Check delivery · {o.deliveryId.slice(0, 8)} · {wording(o.state)} →
-                  </Link>
+                  <div key={o.id} className="flex flex-wrap items-center gap-2">
+                    <Link className="text-accent" to="/outbox" search={{ delivery: o.deliveryId }}>
+                      Check delivery · {o.deliveryId.slice(0, 8)} · {wording(o.state)} →
+                    </Link>
+                    {o.state === 'open' && item.kind === 'issue' && (
+                      <Control
+                        disabled={!comment.trim() || save.isPending}
+                        onClick={() => save.mutate({ action: 'review', occurrence: o.id })}
+                      >
+                        Mark checked
+                      </Control>
+                    )}
+                  </div>
                 ),
             )}
             <h3>Activity</h3>
@@ -456,7 +468,7 @@ function Issue({
               ) : (
                 <>
                   <textarea
-                    placeholder="Add a note for your team"
+                    placeholder="Add a note before marking an update checked or resolving the issue"
                     aria-label="Comment"
                     maxLength={1000}
                     value={comment}

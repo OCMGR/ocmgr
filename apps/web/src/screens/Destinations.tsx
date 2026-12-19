@@ -72,6 +72,7 @@ type Adding =
   | { kind: 'sink'; family: SinkFamily; mapping?: SinkMappingId; connectionId?: string }
   | null;
 
+import { Reporting } from './ProtectedActions.js';
 export function Destinations({ isOwner }: { isOwner: boolean }) {
   const destinations = useDestinations();
   const agentSubscriptions = useEventSubscriptions();
@@ -750,6 +751,7 @@ function DestinationPage({
       >
         View in Outbox →
       </Link>
+      {d && isOwner && !archived && <Reporting id={id} webhook />}
       {d && (
         <section aria-label="Setup" className="flex flex-col gap-2">
           <h3 className="text-section font-semibold text-ink">Setup</h3>

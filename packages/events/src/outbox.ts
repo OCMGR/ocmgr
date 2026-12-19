@@ -87,6 +87,7 @@ type Scope = {
   workspace: string;
   agents: { tenant: string; destination: string }[];
   names: boolean;
+  webhookReports?: boolean;
 };
 const empty = sql.raw('null::text');
 const none = sql.raw('null::timestamptz');
@@ -276,7 +277,7 @@ export function outboxStatement(query: Query, scope: Scope) {
  from ${sql.identifier(b.table)} d ${
    tracked
      ? sql`
- left join workflow_dispatches w on w.workspace_id=d.workspace_id and w.tenant=d.tenant and w.destination_id=d.destination_id and w.event_key=d.event_key
+ left join workflow_dispatches w on w.workspace_id=d.workspace_id and w.tenant=d.tenant and w.destination_id=d.destination_id and w.event_key=d.event_key and (d.tenant<>d.workspace_id::text or ${scope.webhookReports === true})
  left join lateral (select i.id,i.kind,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null order by i.kind,i.updated_at desc limit 1) work on true`
      : sql.empty()
 } where ${sql.join(checks, sql` and `)}

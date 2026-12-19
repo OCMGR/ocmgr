@@ -74,6 +74,7 @@ export const WORKSPACES = [
 ];
 
 export interface AuthState {
+  workflows?: boolean;
   twoFactorRequired?: boolean;
   twoFactorEnabled?: boolean;
   signedIn: boolean;
@@ -1246,6 +1247,7 @@ export const handlers = [
     return HttpResponse.json({
       signedIn: true,
       methods: auth.methods,
+      ...(auth.workflows ? { workflows: true } : {}),
       user: {
         id: 'user-1',
         email: 'ada@lattice.com',

@@ -10,6 +10,7 @@ export type OperationsAccess = {
   operator: boolean;
 };
 export function operationsAccess(actor: Actor, admin: boolean, web: boolean): OperationsAccess {
+  if (!actor.id) return forbidden('This action needs an identified reporter or teammate.');
   const principal = `${actor.type}:${actor.id}`;
   const human = web && actor.type === 'user';
   const operator = actor.type === 'operator' && admin;

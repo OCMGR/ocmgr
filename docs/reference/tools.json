@@ -293,6 +293,35 @@
         "plan": {
           "type": "object",
           "properties": {
+            "webhook_key": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "executor": {
+              "type": "object",
+              "properties": {
+                "key_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "steps": {
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,96}$"
+                  }
+                }
+              },
+              "required": [
+                "key_id",
+                "steps"
+              ],
+              "additionalProperties": false
+            },
             "name": {
               "type": "string",
               "minLength": 1,
@@ -471,6 +500,9 @@
             "external_id": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{1,96}$"
+            },
+            "request_handoff": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -591,7 +623,15 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,96}$"
         },
+        "request_handoff": {
+          "type": "boolean"
+        },
         "run_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "handoff_id": {
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
@@ -1137,9 +1177,15 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,96}$"
         },
+        "occurrence": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
         "action": {
           "type": "string",
           "enum": [
+            "review",
             "claim",
             "assign",
             "comment",
@@ -8064,7 +8110,7 @@
       },
       {
         "flags": "--scopes <list>",
-        "description": "Comma-separated: read, write, admin",
+        "description": "Comma-separated: read, write, admin or report by itself",
         "default": "read"
       }
     ],
@@ -8086,7 +8132,7 @@
           "description": "A label explaining who uses this key."
         },
         "scopes": {
-          "description": "admin implies write, which implies read.",
+          "description": "Admin implies write, which implies read. Report grants no general scopes. An owner must pair the key with a workflow.",
           "minItems": 1,
           "maxItems": 3,
           "type": "array",
@@ -8095,7 +8141,8 @@
             "enum": [
               "read",
               "write",
-              "admin"
+              "admin",
+              "report"
             ]
           }
         }
@@ -18889,6 +18936,10 @@
         "description": "Member ids (1–500)"
       },
       {
+        "flags": "--action-id <uuid>",
+        "description": "Link a single CRM write to a contact action"
+      },
+      {
         "flags": "--confirm",
         "description": "Confirm sending these records to the named external system"
       },
@@ -18905,6 +18956,12 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "action_id": {
+          "description": "Bind a single CRM write to your reported contact action for independent confirmation.",
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
         "sink": {
           "type": "string",
           "minLength": 1,

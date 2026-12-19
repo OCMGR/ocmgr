@@ -5,14 +5,18 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
+  seedConnection,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { reserveDispatch } from '../../events/src/workflow-dispatch.js';
 import { projectAttention, pruneOperations } from '../src/attention-job.js';
 import { describeAction, validateProtectedCall } from '../src/gateway-catalogue.js';
 import { checkPolicy, findReferences, parseGatewayPolicy } from '../src/gateway-resolve.js';
 import {
+  bindContactDelivery,
   configureReporting,
+  getAction,
   getAttention,
   listActions,
   memberTimeline,
@@ -78,7 +82,21 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       );
       await projectAttention(tx);
       await projectAttention(tx);
-      expect((await summariseAttention(tx, owner)).items[0]?.impact).toBe(2);
+      const summary = await summariseAttention(tx, owner);
+      expect(summary.items[0]?.impact).toBe(2);
+      const active = summary.items[0];
+      if (!active) throw Error('Missing issue');
+      const occurrence = (await getAttention(tx, owner, active.id)).occurrences[0];
+      if (!occurrence) throw Error('Missing update');
+      const reviewed = await triage(tx, owner, {
+        id: active.id,
+        action: 'review',
+        occurrence: occurrence.id,
+        version: active.version,
+        key: 'verified',
+        comment: 'Verified this update.',
+      });
+      expect(reviewed.item.impact).toBe(1);
       await tx.execute(sql`update outbox_deliveries set state='received'`);
       await projectAttention(tx);
       expect((await summariseAttention(tx, owner)).issues).toBe(0);
@@ -152,6 +170,42 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect((await tx.execute(sql`select 1 from activity_events`)).rows).toHaveLength(0);
     });
   });
+  it('confirms only an explicitly linked CRM operation with a provider receipt', async () => {
+    const ws = await seedWorkspace(t.system),
+      member = randomUUID(),
+      sink = randomUUID(),
+      id = randomUUID();
+    const connection = await t.db.tenant(ws, (tx) => seedConnection(tx));
+    await t.superuser.query(
+      "insert into sinks(id,workspace_id,name,kind,mapping,connection_id) values($1,$2,'Contacts','crm','hubspot',$3)",
+      [sink, ws, connection],
+    );
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+    await t.superuser.query(
+      "insert into sink_deliveries(workspace_id,id,event_id,sink_id,member_id,status,attempts) values($1,$2,gen_random_uuid(),$3,$4,'pending',1)",
+      [ws, id, sink, member],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      const input = {
+        member_id: member,
+        kind: 'contact' as const,
+        operation_key: 'upsert',
+        state: 'attempted' as const,
+        update_id: 'one',
+      };
+      const action = await reportAction(tx, owner, input);
+      await bindContactDelivery(tx, owner, action.id, member, id);
+      await tx.execute(
+        sql`update sink_deliveries set status='sent',sent_at=now(),far_id='contact_42' where id=${id}`,
+      );
+      await projectAttention(tx);
+      await projectAttention(tx);
+      const read = await getAction(tx, owner, action.id);
+      expect(read).toMatchObject({ evidence: 'confirmed', state: 'succeeded' });
+      expect(read.history.filter((e) => e.source === 'crm_receipt')).toHaveLength(1);
+      expect(await reportAction(tx, owner, input)).toEqual(read);
+    });
+  });
   it('allows an early report only on its exact binding and preserves the later receipt', async () => {
     const ws = await seedWorkspace(t.system),
       id = randomUUID(),
@@ -174,9 +228,8 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         enabled: true,
         plan: { name: 'Welcome', steps: [{ key: 'invite', label: 'Invitation', optional: false }] },
       });
-      await tx.execute(
-        sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id) select id,${tenant},${sub},${event},${delivery} from workflow_definitions`,
-      );
+      await reserveDispatch(tx, tenant, sub, event, delivery);
+      await reserveDispatch(tx, tenant, sub, event, `mcp.${ws}.${event}.${sub}`);
     });
     const start = { delivery, subscription: sub, execution_key: 'first' };
     await expect(
@@ -186,6 +239,13 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       t.db.tenant(ws, (tx) => startRun(tx, { ...actor, client: 'wrong' }, start)),
     ).rejects.toThrow();
     const r = await t.db.tenant(ws, (tx) => startRun(tx, actor, start));
+    expect(
+      (
+        await t.db.tenant(ws, (tx) =>
+          startRun(tx, actor, { ...start, delivery: `mcp.${ws}.${event}.${sub}` }),
+        )
+      ).id,
+    ).toBe(r.id);
     const report = {
       run_id: r.id,
       sequence: 1,
@@ -216,6 +276,36 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         ).deliveries[0],
       ).toMatchObject({ status: 'received', issueKind: 'request', workflow: 'waiting' });
       expect((await summariseAttention(tx, other)).requests).toBe(0);
+      expect((await summariseAttention(tx, actor)).requests).toBe(1);
+      await openAttention(
+        tx,
+        {
+          source: 'gateway_call',
+          key: 'fail',
+          service: 'CRM',
+          reason: 'unknown',
+          principal: actor.principal,
+          client: actor.client,
+        },
+        {
+          dispatchId: (await tx.execute<{ id: string }>(sql`select id from workflow_dispatches`))
+            .rows[0]?.id as string,
+          operation: 'call',
+          runId: r.id,
+        },
+      );
+      for (const attention of ['input', 'workflow'] as const)
+        expect(
+          (
+            await listOutbox(
+              tx,
+              { attention },
+              { workspace: ws, agents: [{ tenant, destination: sub }], names: false },
+            )
+          ).deliveries,
+        ).toMatchObject([{ status: 'received', issueKind: 'issue' }]);
+      await tx.execute(sql`update api_keys set revoked_at=now() where id=${id}`);
+      expect((await summariseAttention(tx, actor)).requests).toBe(0);
     });
     await expect(
       t.db.tenant(ws, (tx) => reportProgress(tx, actor, { ...report, state: 'completed' })),

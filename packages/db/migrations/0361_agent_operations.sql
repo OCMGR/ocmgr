@@ -258,7 +258,7 @@ CREATE POLICY "tenant_isolation" ON "workflow_steps" AS PERMISSIVE FOR ALL TO pu
 --> statement-breakpoint
 ALTER TABLE attention_activity FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
-GRANT SELECT, INSERT, UPDATE ON attention_activity TO ocmgr_app;
+GRANT SELECT, INSERT ON attention_activity TO ocmgr_app;
 --> statement-breakpoint
 ALTER TABLE attention_followers FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint

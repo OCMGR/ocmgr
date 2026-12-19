@@ -14,5 +14,7 @@ export async function reserveDispatch(
   await tx.execute(sql`insert into workflow_dispatches (definition_id,tenant,destination_id,event_key,transport_id)
  select id,${tenant},${destination},${event},${transport} from (
  select id,enabled from workflow_definitions where subscription_id=${destination} order by revision desc limit 1
- ) current_plan where enabled on conflict do nothing`);
+ ) current_plan where enabled on conflict(workspace_id,tenant,destination_id,event_key) do update
+ set replay_transport_id=excluded.transport_id
+ where workflow_dispatches.transport_id<>excluded.transport_id and workflow_dispatches.replay_transport_id is null`);
 }

@@ -21,6 +21,8 @@ ALTER TABLE attention_signals FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 GRANT SELECT,INSERT,UPDATE ON attention_signals TO ocmgr_app;
 --> statement-breakpoint
+CREATE UNIQUE INDEX contact_receipt_binding ON community_action_evidence(workspace_id,evidence_key) WHERE source='crm_queue';
+--> statement-breakpoint
 -- Coalesce retries on the same delivery. Only persist actionable changes.
 CREATE FUNCTION public.capture_attention_signal() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
 DECLARE
@@ -32,6 +34,12 @@ BEGIN
  IF current_setting('app.workflows',true) IS DISTINCT FROM 'on' OR current_user <> 'ocmgr_app' THEN RETURN NEW; END IF;
  IF TG_TABLE_NAME='sink_deliveries' THEN
    category:='sink'; target:=NEW.sink_id::text;
+   IF NEW.status='sent' AND NEW.far_id IS NOT NULL AND EXISTS (
+     SELECT 1 FROM community_action_evidence WHERE workspace_id=NEW.workspace_id AND source='crm_queue' AND evidence_key=NEW.id::text
+   ) THEN
+     INSERT INTO attention_signals(workspace_id,source,delivery,service,reason,state)
+     VALUES(NEW.workspace_id,'crm_receipt',NEW.id::text,target,'confirmed','recovered') ON CONFLICT DO NOTHING;
+   END IF;
    outcome:=CASE WHEN NEW.status='pending' AND NEW.last_error LIKE 'The sink connection needs reconnecting%' THEN 'reconnect' ELSE NEW.status END;
  ELSIF TG_TABLE_NAME='routine_deliveries' THEN
    category:='routine'; target:=NEW.destination_id; outcome:=NEW.status;
@@ -76,3 +84,11 @@ $$;
 REVOKE ALL ON FUNCTION public.attention_team_member(text) FROM PUBLIC;
 --> statement-breakpoint
 GRANT EXECUTE ON FUNCTION public.attention_team_member(text) TO ocmgr_app;
+--> statement-breakpoint
+CREATE FUNCTION public.attention_owner(person text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+ SELECT EXISTS(SELECT 1 FROM public.auth_member WHERE organization_id=nullif(current_setting('app.workspace_id',true),'')::uuid AND user_id=person AND role='owner')
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.attention_owner(text) FROM PUBLIC;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION public.attention_owner(text) TO ocmgr_app;

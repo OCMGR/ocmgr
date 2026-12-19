@@ -5,6 +5,7 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { assertPieceEgress, sinkMappingById } from '@ocmgr/pieces-host';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { bindContactDelivery } from '../community-actions.js';
 import { RequestRefusedError } from '../errors.js';
 import {
   IdempotencyEventId,
@@ -13,6 +14,7 @@ import {
   idempotencyPrincipal,
   idempotentWrite,
 } from '../idempotency.js';
+import { operationsAccess } from '../operations-access.js';
 import { organisationReadySql } from '../organisation-erasure.js';
 import { organisationKeyOf } from '../organisation-key.js';
 import {
@@ -26,6 +28,12 @@ import { SinkFilter } from './shared.js';
 
 export const SendToSinkInput = z
   .strictObject({
+    action_id: z
+      .uuid()
+      .optional()
+      .describe(
+        'Bind a single CRM write to your reported contact action for independent confirmation.',
+      ),
     sink: z.string().min(1).describe('The sink id or name.'),
     organisation_ids: z
       .array(z.string().min(1))
@@ -89,6 +97,14 @@ export async function sendToSink(
       throw new RequestRefusedError(
         'USAGE',
         'Use sink backfill with the member filter to send activity rows.',
+      );
+    if (
+      input.action_id &&
+      (sink.kind !== 'crm' || sink.subject !== 'member' || input.member_ids?.length !== 1)
+    )
+      throw new RequestRefusedError(
+        'USAGE',
+        'Link a contact action only to a single CRM member write.',
       );
     const organisation = sink.subject === 'organisation';
     if (organisation !== (input.organisation_ids !== undefined))
@@ -233,6 +249,15 @@ export async function sendToSink(
               memberId: schema.sinkDeliveries.memberId,
               organisationId: schema.sinkDeliveries.organisationId,
             });
+    const bound = created[0];
+    if (input.action_id && bound?.memberId)
+      await bindContactDelivery(
+        tx,
+        operationsAccess(actor, false, false),
+        input.action_id,
+        bound.memberId,
+        bound.id,
+      );
     const delivered = new Map(created.map((row) => [row.organisationId ?? row.memberId, row.id]));
     for (const id of chosen)
       if (!delivered.has(id))

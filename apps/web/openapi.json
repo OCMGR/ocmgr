@@ -14427,6 +14427,33 @@
                   "plan": {
                     "type": "object",
                     "properties": {
+                      "webhook_key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "executor": {
+                        "type": "object",
+                        "properties": {
+                          "key_id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "steps": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{1,96}$"
+                            },
+                            "minItems": 1,
+                            "maxItems": 100
+                          }
+                        },
+                        "required": [
+                          "key_id",
+                          "steps"
+                        ],
+                        "additionalProperties": false
+                      },
                       "name": {
                         "type": "string",
                         "minLength": 1,
@@ -14669,6 +14696,9 @@
                       "external_id": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9_-]{1,96}$"
+                      },
+                      "request_handoff": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -14756,6 +14786,10 @@
                         "additionalProperties": false
                       },
                       "maxItems": 100
+                    },
+                    "handoff_id": {
+                      "type": "string",
+                      "format": "uuid"
                     },
                     "updates": {
                       "type": "array",
@@ -14983,6 +15017,13 @@
                   "external_id": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_-]{1,96}$"
+                  },
+                  "request_handoff": {
+                    "type": "boolean"
+                  },
+                  "handoff_id": {
+                    "type": "string",
+                    "format": "uuid"
                   }
                 },
                 "required": [
@@ -15063,6 +15104,10 @@
                         "additionalProperties": false
                       },
                       "maxItems": 100
+                    },
+                    "handoff_id": {
+                      "type": "string",
+                      "format": "uuid"
                     },
                     "updates": {
                       "type": "array",
@@ -15284,6 +15329,10 @@
                         "additionalProperties": false
                       },
                       "maxItems": 100
+                    },
+                    "handoff_id": {
+                      "type": "string",
+                      "format": "uuid"
                     },
                     "updates": {
                       "type": "array",
@@ -16898,6 +16947,10 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
                           "deliveryId": {
                             "type": [
                               "string",
@@ -16915,6 +16968,7 @@
                           }
                         },
                         "required": [
+                          "id",
                           "deliveryId",
                           "runId",
                           "state"
@@ -17006,9 +17060,14 @@
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_-]{1,96}$"
                   },
+                  "occurrence": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
                   "action": {
                     "type": "string",
                     "enum": [
+                      "review",
                       "claim",
                       "assign",
                       "comment",
@@ -17160,6 +17219,10 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
                           "deliveryId": {
                             "type": [
                               "string",
@@ -17177,6 +17240,7 @@
                           }
                         },
                         "required": [
+                          "id",
                           "deliveryId",
                           "runId",
                           "state"
@@ -29009,12 +29073,13 @@
                       "enum": [
                         "read",
                         "write",
-                        "admin"
+                        "admin",
+                        "report"
                       ]
                     },
                     "minItems": 1,
                     "maxItems": 3,
-                    "description": "admin implies write, which implies read."
+                    "description": "Admin implies write, which implies read. Report grants no general scopes. An owner must pair the key with a workflow."
                   }
                 },
                 "required": [
@@ -71115,6 +71180,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "action_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Bind a single CRM write to your reported contact action for independent confirmation."
+                  },
                   "organisation_ids": {
                     "type": "array",
                     "items": {

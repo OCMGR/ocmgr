@@ -3,6 +3,7 @@ import { defineSystemJob } from '@ocmgr/jobs';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { openAttention, recoverAttention } from './attention.js';
+import { confirmContact } from './community-actions.js';
 import { preferencesInput } from './notifications.js';
 import { validateRoutingTarget } from './routing/destinations.js';
 import { directMessageChannel, postPrepared } from './routing/slack.js';
@@ -27,6 +28,11 @@ export async function projectAttention(tx: TenantTx) {
     .limit(100)
     .for('update', { skipLocked: true });
   for (const s of changes) {
+    if (s.source === 'crm_receipt') {
+      await confirmContact(tx, s.delivery);
+      await tx.update(signals).set({ pending: false }).where(eq(signals.id, s.id));
+      continue;
+    }
     const operation = `${s.source}:${s.delivery}:${s.revision}`;
     if (s.state !== 'open' || s.revision > 1)
       await recoverAttention(
@@ -77,7 +83,7 @@ export async function scheduleSummaries(tx: TenantTx) {
  cross join lateral(select now() at time zone (p.settings->>'timezone') local_time) t
  where p.recipient like 'user:%' and p.settings->>'summary'='true' and p.settings->>'enabled'='true'
  and extract(isodow from local_time)<6 and local_time::time>=(p.settings->>'time')::time
- and exists(select 1 from attention_items i where i.assignee=p.recipient and i.closed_at is null and i.principal in (p.recipient,'workspace'))
+ and exists(select 1 from attention_items i where i.closed_at is null and ((i.assignee=p.recipient and i.principal in (p.recipient,'workspace')) or (i.source='gateway' and attention_owner(substr(p.recipient,6)))))
  on conflict do nothing`);
 }
 async function sendOne(
@@ -117,9 +123,9 @@ async function sendOne(
         return;
       if (n.item_id) {
         const valid =
-          await tx.execute(sql`select 1 from attention_items i where i.id=${n.item_id} and i.principal in ('workspace',${n.recipient}) and (i.closed_at is not null)=${['resolve', 'resolved'].includes(n.kind)}
+          await tx.execute(sql`select 1 from attention_items i where i.id=${n.item_id} and (i.principal in ('workspace',${n.recipient}) or (i.source='gateway' and attention_owner(substr(${n.recipient},6)))) and (i.closed_at is not null)=${['resolve', 'resolved'].includes(n.kind)}
  and not exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and muted_until>now())
- and (${n.recipient}='workspace' or i.assignee=${n.recipient} or exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and following))`);
+ and (${n.recipient}='workspace' or (i.source='gateway' and attention_owner(substr(${n.recipient},6))) or i.assignee=${n.recipient} or exists(select 1 from attention_followers f where f.item_id=i.id and f.recipient=${n.recipient} and following))`);
         if (!valid.rows.length) return;
       }
       await validateRoutingTarget(

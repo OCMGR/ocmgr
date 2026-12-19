@@ -1,0 +1,2 @@
+ALTER TABLE "workflow_dispatches" ADD COLUMN "replay_transport_id" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "workflow_replay_transport" ON "workflow_dispatches" USING btree ("workspace_id","replay_transport_id","destination_id") WHERE replay_transport_id is not null;

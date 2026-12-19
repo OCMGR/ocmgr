@@ -53,7 +53,7 @@ export async function journal(
   await tx.execute(sql`insert into attention_notifications(item_id,recipient,key,kind)
  select ${item.id},recipient,${`${item.id}:${item.episode}:${key}`},${action}
  from attention_preferences p where (recipient='workspace' and ${item.principal === 'workspace' && item.kind === 'issue'}
- or recipient=${item.assignee} or exists(select 1 from attention_followers f where f.item_id=${item.id} and f.recipient=p.recipient and following))
+ or (${item.source === 'gateway' && item.kind === 'request'} and recipient like 'user:%' and attention_owner(substr(recipient,6))) or recipient=${item.assignee} or exists(select 1 from attention_followers f where f.item_id=${item.id} and f.recipient=p.recipient and following))
  and (settings->'events') ? ${action} and not exists(select 1 from attention_followers f where f.item_id=${item.id} and f.recipient=p.recipient and muted_until>now())
  on conflict do nothing`);
 }
@@ -198,6 +198,7 @@ export const attentionDetail = z.object({
   ),
   occurrences: z.array(
     z.object({
+      id: z.uuid(),
       deliveryId: z.string().nullable(),
       runId: z.string().nullable(),
       state: z.string(),
@@ -282,10 +283,10 @@ export async function getAttention(tx: TenantTx, a: OperationsAccess, id: string
     .orderBy(desc(history.createdAt))
     .limit(50);
   const occurrences = await tx
-    .select({ deliveryId: links.deliveryId, runId: links.runId, state: links.state })
+    .select({ id: links.id, deliveryId: links.deliveryId, runId: links.runId, state: links.state })
     .from(links)
     .where(and(eq(links.itemId, id), eq(links.episode, item.episode)))
-    .orderBy(desc(links.state), desc(links.createdAt))
+    .orderBy(sql`case when state='open' then 0 else 1 end`, desc(links.createdAt), desc(links.id))
     .limit(50);
   return {
     item: show(item, a),
@@ -302,7 +303,18 @@ export const triageInput = z.strictObject({
   id: z.uuid(),
   version: z.int().positive(),
   key: operationKey,
-  action: z.enum(['claim', 'assign', 'comment', 'follow', 'unfollow', 'mute', 'resolve', 'reopen']),
+  occurrence: z.uuid().optional(),
+  action: z.enum([
+    'review',
+    'claim',
+    'assign',
+    'comment',
+    'follow',
+    'unfollow',
+    'mute',
+    'resolve',
+    'reopen',
+  ]),
   assignee: z.string().max(200).optional(),
   comment: z.string().trim().min(1).max(1000).optional(),
 });
@@ -332,7 +344,7 @@ export async function triage(
     return getAttention(tx, a, q.id);
   }
   if (item.version !== q.version) return conflict('This issue changed. Refresh before continuing.');
-  if ((q.action === 'resolve' || q.action === 'comment') && !q.comment)
+  if (['resolve', 'comment', 'review'].includes(q.action) && !q.comment)
     return conflict('Include a note for the team.');
   if (item.closedAt && q.action !== 'reopen') return conflict('This issue is closed.');
   const patch: Partial<Item> = { version: item.version + 1, updatedAt: new Date() };
@@ -347,6 +359,27 @@ export async function triage(
       return forbidden();
     patch.assignee = q.action === 'claim' ? a.principal : (q.assignee ?? null);
     patch.state = 'in_progress';
+  }
+  if (q.action === 'review') {
+    if (!q.occurrence) return conflict('Select one update to review.');
+    const [reviewed] = await tx
+      .update(links)
+      .set({ state: 'reviewed' })
+      .where(
+        and(
+          eq(links.id, q.occurrence),
+          eq(links.itemId, q.id),
+          eq(links.episode, item.episode),
+          eq(links.state, 'open'),
+        ),
+      )
+      .returning({ id: links.id });
+    if (!reviewed) return conflict('That update is no longer outstanding.');
+    patch.impact = Math.max(0, item.impact - 1);
+    if (!patch.impact) {
+      patch.closedAt = new Date();
+      patch.state = 'resolved';
+    }
   }
   if (q.action === 'resolve') {
     await tx
@@ -389,5 +422,7 @@ export async function triage(
   const [next] = await tx.update(items).set(patch).where(eq(items.id, item.id)).returning();
   if (!next) return unavailable();
   await journal(tx, next, a.principal, q.action, key, q.comment);
+  if (q.action === 'review' && next.closedAt)
+    await journal(tx, next, 'system', 'resolved', `closed-${item.episode}`);
   return getAttention(tx, a, q.id);
 }

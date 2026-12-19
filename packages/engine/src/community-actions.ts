@@ -311,3 +311,57 @@ export async function memberTimeline(
         : null,
   });
 }
+
+// A CRM acknowledgement proves the contact record was saved. It cannot
+// confirm an invitation, an email delivery or any other form of outreach.
+export async function bindContactDelivery(
+  tx: TenantTx,
+  access: OperationsAccess,
+  id: string,
+  member: string,
+  delivery: string,
+) {
+  checkOperations();
+  const [row] = await select(tx)
+    .where(
+      and(
+        eq(actions.id, id),
+        eq(actions.kind, 'contact'),
+        eq(actions.principal, access.principal),
+        eq(actions.clientId, access.client),
+        eq(subjects.memberId, member),
+        visible(access),
+      ),
+    )
+    .for('update');
+  if (!row) return unavailable();
+  const [prior] = await tx
+    .select()
+    .from(evidence)
+    .where(and(eq(evidence.actionId, id), eq(evidence.source, 'crm_queue')));
+  if (prior)
+    return conflict('This action already has a CRM delivery. Check Outbox before retrying.');
+  await tx.insert(evidence).values({
+    principal: access.principal,
+    clientId: access.client,
+    actionId: id,
+    source: 'crm_queue',
+    evidenceKey: delivery,
+    state: 'attempted',
+  });
+}
+// Process only the exact provider receipt that was bound before execution.
+// Retried worker projections, even across processes, share one evidence key.
+export async function confirmContact(tx: TenantTx, delivery: string) {
+  await tx.execute(sql`with confirmed as (
+ insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state)
+ select 'system','',b.action_id,'crm_receipt',b.evidence_key,'succeeded'
+ from community_action_evidence b
+ join community_actions a on a.id=b.action_id and a.kind='contact' and a.created_at>now()-interval '180 days'
+ join community_action_subjects s on s.action_id=b.action_id
+ join sink_deliveries d on d.id=${delivery}::uuid and d.member_id=s.member_id and d.subject_kind='member' and d.action='upsert'
+ join sinks t on t.id=d.sink_id and t.kind='crm'
+ where b.source='crm_queue' and b.evidence_key=${delivery} and d.status='sent' and d.sent_at is not null and d.far_id is not null
+ on conflict do nothing returning action_id)
+ update community_actions set state='succeeded',evidence='confirmed' where id in (select action_id from confirmed)`);
+}

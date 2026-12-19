@@ -41,14 +41,25 @@ function receiptsFor(
  */
 export async function recordOutboxReceipts(run: TenantRunner, receipts: OutboxReceipt[]) {
   if (!receipts.length) return;
-  await run((tx) =>
-    tx.execute(sql`insert into outbox_deliveries
+  await run(async (tx) => {
+    await tx.execute(sql`insert into outbox_deliveries
  (tenant,destination_id,event_key,original_id,transport_id,topic,first_at,last_at,state,attempts)
  select r.tenant,r.dest,r.key,r.original,r.transport,r.topic,now(),now(),'waiting',0
  from jsonb_to_recordset(${JSON.stringify(receipts)}::jsonb)
  as r(tenant text,dest text,key text,original uuid,transport text,topic text)
- on conflict(workspace_id,tenant,destination_id,event_key) do nothing`),
-  ).catch(() => undefined);
+ on conflict(workspace_id,tenant,destination_id,event_key) do nothing`);
+    // Webhooks fan out through Outpost. Reserve only its actual matches and
+    // keep the webhook payload byte-for-byte stable for existing consumers.
+    if (process.env.OCMGR_WORKFLOWS === 'on' && receipts.some((r) => !r.dest.startsWith('sub_'))) {
+      await tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
+      select f.id,r.tenant,r.dest,r.key,'webhook.'||r.tenant||'.'||r.transport||'.'||r.dest
+      from jsonb_to_recordset(${JSON.stringify(receipts)}::jsonb) as r(tenant text,dest text,key text,transport text)
+      cross join lateral(select id,enabled,plan,created_at from workflow_definitions where subscription_id=r.dest order by revision desc limit 1) f
+      join outbox_deliveries d on d.tenant=r.tenant and d.destination_id=r.dest and d.event_key=r.key
+      where f.enabled and f.plan ? 'webhook_key' and d.first_at>=f.created_at and r.tenant=d.workspace_id::text
+      on conflict do nothing`);
+    }
+  }).catch(() => undefined);
 }
 
 /**

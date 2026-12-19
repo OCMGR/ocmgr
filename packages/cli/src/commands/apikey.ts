@@ -47,7 +47,11 @@ export function registerApiKeys(program: Command): void {
     .description('Issue an API key for this workspace; prints the secret once')
     .requiredOption('--name <name>', 'What this key is for: "zapier push", "ci"')
     .option('--purpose <purpose>', 'agent or integration; defaults from workspace agent privacy')
-    .option('--scopes <list>', `Comma-separated: ${API_SCOPES.join(', ')}`, 'read')
+    .option(
+      '--scopes <list>',
+      `Comma-separated: ${API_SCOPES.join(', ')} or report by itself`,
+      'read',
+    )
     .action(
       withOutput(
         async (out, opts: GlobalOptions & { name: string; scopes: string; purpose?: string }) => {
@@ -55,7 +59,7 @@ export function registerApiKeys(program: Command): void {
           const { name, scopes, purpose } = CreateApiKeyInput.parse({
             purpose: opts.purpose,
             name: opts.name,
-            scopes: parseScopes(opts.scopes),
+            scopes: opts.scopes === 'report' ? ['report'] : parseScopes(opts.scopes),
           });
           if (opts.dryRun === true) {
             out.result({ dryRun: true, name: opts.name, scopes, purpose, workspaceId: ws });

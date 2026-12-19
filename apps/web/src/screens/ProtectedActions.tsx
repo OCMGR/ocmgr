@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { type Gateway, useGateways } from '../api/gateways.js';
-import { useSession } from '../api/session.js';
+import { useApiKeys, useSession } from '../api/session.js';
 import { CONTACT_FIELDS } from '../lib/gateway-fields.js';
 import { Control } from '../ui/primitives.js';
 
@@ -231,8 +231,15 @@ export function ProtectedActions({ gateway }: { gateway: Gateway }) {
     </section>
   );
 }
-export function Reporting({ id }: { id: string }) {
+export function Reporting({ id, webhook = false }: { id: string; webhook?: boolean }) {
+  const [key, setKey] = useState('');
+  const [executionLink, setLink] = useState('');
+  const [executor, pair] = useState('');
+  const [delegated, select] = useState<string[]>([]);
   const enabled = useSession().data?.workflows;
+  const workspace = useSession().data?.activeWorkspaceId;
+  const keys =
+    useApiKeys(!!enabled).data?.keys.filter((k) => !k.revokedAt && !k.scopes.length) ?? [];
   const [name, setName] = useState('Community workflow');
   const [steps, setSteps] = useState('Prepare draft, Review, Send');
   const save = useMutation({
@@ -244,6 +251,9 @@ export function Reporting({ id }: { id: string }) {
             enabled: on,
             plan: {
               name,
+              ...(webhook && key ? { webhook_key: key } : {}),
+              ...(on && executionLink ? { link: executionLink } : {}),
+              ...(on && executor ? { executor: { key_id: executor, steps: delegated } } : {}),
               steps: steps.split(',').map((s, i) => ({ key: `step_${i + 1}`, label: s.trim() })),
             },
           },
@@ -255,10 +265,34 @@ export function Reporting({ id }: { id: string }) {
     <details>
       <summary>Workflow reporting</summary>
       <div className="work-panel">
-        <p>
-          Ask the agent to start a run using the full delivery ID. It must report each step for
-          progress to appear in Outbox.
-        </p>
+        {webhook ? (
+          <>
+            <label>
+              Reporting key
+              <select value={key} onChange={(e) => setKey(e.target.value)}>
+                <option value="">Choose a key</option>
+                {keys.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>
+              Create a workflow reports only key in Settings → Access. Give it to this destination
+              only. Use the delivery reference{' '}
+              <code>
+                webhook.{workspace}.{'{event_id}'}.{id}
+              </code>{' '}
+              after the webhook arrives.
+            </p>
+          </>
+        ) : (
+          <p>
+            Ask the agent to start a run using the full delivery ID. It must report each step for
+            progress to appear in Outbox.
+          </p>
+        )}
         <label>
           Workflow name
           <input value={name} onChange={(e) => setName(e.target.value)} />
@@ -267,9 +301,72 @@ export function Reporting({ id }: { id: string }) {
           Steps, separated by commas
           <input value={steps} onChange={(e) => setSteps(e.target.value)} />
         </label>
+        <label>
+          External run link (optional)
+          <input
+            value={executionLink}
+            placeholder="https://example.org/runs/{id}"
+            onChange={(e) => setLink(e.target.value)}
+          />
+        </label>
+        <label>
+          Let another service report selected steps
+          <select
+            value={executor}
+            onChange={(e) => {
+              pair(e.target.value);
+              select([]);
+            }}
+          >
+            <option value="">No other service</option>
+            {keys
+              .filter((k) => k.id !== key)
+              .map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.name}
+                </option>
+              ))}
+          </select>
+        </label>
+        {executor && (
+          <fieldset>
+            <legend>Only this service can report these steps</legend>
+            {steps.split(',').map((s, i) => {
+              const k = `step_${i + 1}`;
+              return (
+                <label key={k}>
+                  <input
+                    type="checkbox"
+                    checked={delegated.includes(k)}
+                    onChange={(e) =>
+                      select(
+                        e.target.checked ? [...delegated, k] : delegated.filter((t) => t !== k),
+                      )
+                    }
+                  />
+                  {s.trim()}
+                </label>
+              );
+            })}
+            <p>
+              The main reporter requests a handoff and sends its ID to this service. It expires in
+              15 minutes.
+            </p>
+          </fieldset>
+        )}
         <div className="flex gap-2">
-          <Control onClick={() => save.mutate(true)}>Enable reporting</Control>
-          <Control onClick={() => save.mutate(false)}>Stop reporting</Control>
+          <Control
+            disabled={save.isPending || (webhook && !key) || (!!executor && !delegated.length)}
+            onClick={() => save.mutate(true)}
+          >
+            Enable reporting
+          </Control>
+          <Control
+            disabled={save.isPending || (webhook && !key)}
+            onClick={() => save.mutate(false)}
+          >
+            Stop reporting
+          </Control>
         </div>
         {save.data && (
           <p>

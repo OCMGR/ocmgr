@@ -6166,6 +6166,10 @@
             "description": "Member ids (1–500)"
           },
           {
+            "flags": "--action-id <uuid>",
+            "description": "Link a single CRM write to a contact action"
+          },
+          {
             "flags": "--confirm",
             "description": "Confirm sending these records to the named external system"
           },
@@ -7176,7 +7180,7 @@
           },
           {
             "flags": "--scopes <list>",
-            "description": "Comma-separated: read, write, admin",
+            "description": "Comma-separated: read, write, admin or report by itself",
             "defaultValue": "read"
           }
         ],

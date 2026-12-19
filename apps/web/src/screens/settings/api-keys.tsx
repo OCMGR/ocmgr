@@ -1,3 +1,4 @@
+import { useSession } from '../../api/session.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { ChevronDown, Control, cx, Panel } from '../../ui/primitives.js';
@@ -9,16 +10,24 @@ import { useApiKeySettings } from './use-api-keys.js';
 // API keys
 // ---------------------------------------------------------------------------
 
-export const SCOPE_SETS: { label: string; scopes: ('read' | 'write' | 'admin')[]; what: string }[] =
-  [
-    { label: 'Read', scopes: ['read'], what: 'Search members, read the queue, export.' },
-    {
-      label: 'Read and write',
-      scopes: ['read', 'write'],
-      what: 'Also decide the queue and merge.',
-    },
-    { label: 'Admin', scopes: ['admin'], what: 'Also undo a pinned merge, and erase a person.' },
-  ];
+export const SCOPE_SETS: {
+  label: string;
+  scopes: ('read' | 'write' | 'admin' | 'report')[];
+  what: string;
+}[] = [
+  { label: 'Read', scopes: ['read'], what: 'Search members, read the queue, export.' },
+  {
+    label: 'Read and write',
+    scopes: ['read', 'write'],
+    what: 'Also decide the queue and merge.',
+  },
+  { label: 'Admin', scopes: ['admin'], what: 'Also undo a pinned merge, and erase a person.' },
+  {
+    label: 'Workflow reports only',
+    scopes: ['report'],
+    what: 'Report progress for a paired workflow. No access to member data.',
+  },
+];
 
 const MODE_NAMES = {
   standard: 'Standard',
@@ -27,6 +36,7 @@ const MODE_NAMES = {
 } as const;
 
 export function ApiKeys({ isOwner }: { isOwner: boolean }) {
+  const workflows = useSession().data?.workflows;
   const {
     keys,
     issueKey,
@@ -156,7 +166,7 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
                 onChange={(e) => setScopeSet(Number(e.target.value))}
                 className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
               >
-                {SCOPE_SETS.map((s, i) => (
+                {SCOPE_SETS.filter((s) => workflows || !s.scopes.includes('report')).map((s, i) => (
                   <option key={s.label} value={i}>
                     {s.label}
                   </option>
@@ -241,11 +251,13 @@ export function ApiKeys({ isOwner }: { isOwner: boolean }) {
               </span>
             </span>
             <span className="truncate text-base text-ink">
-              {k.scopes.includes('admin')
-                ? 'Admin'
-                : k.scopes.includes('write')
-                  ? 'Read and write'
-                  : 'Read'}
+              {!k.scopes.length
+                ? 'Reports only'
+                : k.scopes.includes('admin')
+                  ? 'Admin'
+                  : k.scopes.includes('write')
+                    ? 'Read and write'
+                    : 'Read'}
             </span>
             <span className="text-fine text-muted">
               {k.lastUsedAt === null ? 'Never used' : dayMonthYear(k.lastUsedAt)}

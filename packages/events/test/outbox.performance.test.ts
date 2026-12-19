@@ -156,7 +156,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
     expect(OutboxQuery.safeParse({ since: old(40), until: old(10) }).success).toBe(true);
     expect(OutboxQuery.safeParse({ since: old(30) }).success).toBe(true);
     const workspace = await seedWorkspace(t.system);
-    const scope = { workspace, agents: [], names: false };
+    const scope = { workspace, agents: [], names: false, webhookReports: true };
     await t.superuser.query(
       `insert into outbox_deliveries(workspace_id,tenant,destination_id,event_key,transport_id,first_at,last_at,state)
  values ($1::uuid,$1::uuid::text,'des_old','old','old',now()-interval '10 days',now()-interval '10 days','received')`,
@@ -171,7 +171,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
     'filters sparse failed runs without reading half a million transitions',
     async () => {
       const workspace = await seedWorkspace(t.system);
-      const scope = { workspace, agents: [], names: false };
+      const scope = { workspace, agents: [], names: false, webhookReports: true };
       vi.stubEnv('OCMGR_WORKFLOWS', 'on');
       try {
         await t.superuser.query(

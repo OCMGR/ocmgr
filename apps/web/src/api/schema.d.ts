@@ -10579,6 +10579,13 @@ export interface operations {
         'application/json': {
           enabled: boolean;
           plan: {
+            /** Format: uuid */
+            webhook_key?: string;
+            executor?: {
+              /** Format: uuid */
+              key_id: string;
+              steps: string[];
+            };
             name: string;
             steps: {
               key: string;
@@ -10661,6 +10668,7 @@ export interface operations {
                 | 'unknown';
             }[];
             external_id?: string;
+            request_handoff?: boolean;
           };
         };
       };
@@ -10689,6 +10697,8 @@ export interface operations {
               /** @default false */
               optional: boolean;
             }[];
+            /** Format: uuid */
+            handoff_id?: string;
             updates: {
               source: string;
               sequence: number;
@@ -10762,6 +10772,9 @@ export interface operations {
               | 'unknown';
           }[];
           external_id?: string;
+          request_handoff?: boolean;
+          /** Format: uuid */
+          handoff_id?: string;
         };
       };
     };
@@ -10789,6 +10802,8 @@ export interface operations {
               /** @default false */
               optional: boolean;
             }[];
+            /** Format: uuid */
+            handoff_id?: string;
             updates: {
               source: string;
               sequence: number;
@@ -10863,6 +10878,8 @@ export interface operations {
               /** @default false */
               optional: boolean;
             }[];
+            /** Format: uuid */
+            handoff_id?: string;
             updates: {
               source: string;
               sequence: number;
@@ -11442,6 +11459,8 @@ export interface operations {
               at: string;
             }[];
             occurrences: {
+              /** Format: uuid */
+              id: string;
               deliveryId: string | null;
               runId: string | null;
               state: string;
@@ -11476,8 +11495,11 @@ export interface operations {
         'application/json': {
           version: number;
           key: string;
+          /** Format: uuid */
+          occurrence?: string;
           /** @enum {string} */
           action:
+            | 'review'
             | 'claim'
             | 'assign'
             | 'comment'
@@ -11526,6 +11548,8 @@ export interface operations {
               at: string;
             }[];
             occurrences: {
+              /** Format: uuid */
+              id: string;
               deliveryId: string | null;
               runId: string | null;
               state: string;
@@ -15586,8 +15610,8 @@ export interface operations {
           purpose?: 'agent' | 'integration';
           /** @description A label explaining who uses this key. */
           name: string;
-          /** @description admin implies write, which implies read. */
-          scopes: ('read' | 'write' | 'admin')[];
+          /** @description Admin implies write, which implies read. Report grants no general scopes. An owner must pair the key with a workflow. */
+          scopes: ('read' | 'write' | 'admin' | 'report')[];
         };
       };
     };
@@ -31495,6 +31519,11 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /**
+           * Format: uuid
+           * @description Bind a single CRM write to your reported contact action for independent confirmation.
+           */
+          action_id?: string;
           /** @description Organisation ids or keys; live aliases resolve to their canonical organisation. */
           organisation_ids?: string[];
           member_ids?: string[];
