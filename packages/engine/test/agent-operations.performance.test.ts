@@ -40,7 +40,7 @@ import {
 } from '../src/index.js';
 import { readPieceStore } from '../src/piece-store.js';
 import { writeProviderOutcomes } from '../src/provider-outcomes.js';
-import { projectSources } from '../src/source-attention.js';
+import { claimSources, projectSources } from '../src/source-attention.js';
 
 it('binds every protected reference to a tool, exact pointer and live generation', () => {
   const schema = {
@@ -600,6 +600,56 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect(await reportAction(tx, owner, input)).toEqual(read);
     });
   });
+  it('preserves writes made between claiming and projecting a source', async () => {
+    const ws = await seedWorkspace(t.system);
+    const id = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic'));
+    const claimed = await t.db.tenant(ws, claimSources);
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`update connections set status='needs_reauth' where id=${id}`),
+    );
+    await t.db.tenant(ws, (tx) => projectSources(tx, {}, claimed));
+    const changed = await t.db.tenant(ws, claimSources);
+    expect(changed).toMatchObject([{ delivery: id }]);
+    await t.db.tenant(ws, async (tx) => {
+      await projectSources(tx, {}, changed);
+      expect((await summariseAttention(tx, owner)).issues).toBe(1);
+      expect((await tx.execute(sql`select 1 from issue_occurrences`)).rows).toHaveLength(1);
+    });
+  });
+  it('retains an intake failure after the detection window until its own successful replay', async () => {
+    const ws = await seedWorkspace(t.system);
+    const id = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic')),
+      intake = randomUUID();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into inbound_events(id,connection_id,provider_event_id,status,verified) values(${intake},${id},'original','failed',true)`,
+      );
+      await projectSources(tx);
+      const page = await listAttention(tx, owner, { area: 'sources', limit: 10 });
+      expect(page.items).toMatchObject([{ reason: 'delivery_failed' }]);
+      expect((await getAttention(tx, owner, page.items[0]?.id ?? '')).connection).toMatchObject({
+        action: 'intake',
+        intake_id: intake,
+      });
+    });
+    // Retention time is immutable to the application role.
+    await t.superuser.query(
+      "update inbound_events set received_at=now()-interval '8 days' where id=$1",
+      [intake],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into inbound_events(connection_id,provider_event_id,status,verified,replayed_from) values(${id},'other#replay-1','processed',true,${intake})`,
+      );
+      await projectSources(tx);
+      expect((await summariseAttention(tx, owner)).issues).toBe(1);
+      await tx.execute(
+        sql`insert into inbound_events(connection_id,provider_event_id,status,verified,replayed_from) values(${id},'original#replay-1','processed',true,${intake})`,
+      );
+      await projectSources(tx);
+      expect((await summariseAttention(tx, owner)).issues).toBe(0);
+    });
+  });
   it('ties routine receipts and manual reports to single sends, checking revocation and safe links', async () => {
     const ws = await seedWorkspace(t.system);
     const key = randomUUID(),
@@ -875,7 +925,10 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         ).toHaveLength(1000);
       });
       const started = performance.now();
-      for (let i = 0; i < 11; i++) await t.db.tenant(ws, (tx) => projectSources(tx));
+      for (let i = 0; i < 11; i++) {
+        const batch = await t.db.tenant(ws, claimSources);
+        await t.db.tenant(ws, (tx) => projectSources(tx, {}, batch));
+      }
       expect(performance.now() - started).toBeLessThan(30000);
       await t.db.tenant(ws, async (tx) => {
         expect((await summariseAttention(tx, owner)).issues).toBe(1000);

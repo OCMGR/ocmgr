@@ -278,7 +278,7 @@ export function outboxStatement(query: Query, scope: Scope) {
     else if (query.status) checks.push(sql`${b.state}=${query.status}`);
     streams.push(sql`(select d.id::text as id,${source}::text as source,${b.at} as created,
  ${b.channel} as channel,
- ${source === 'routine' && scope.names ? sql`case when d.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then d.session_url end` : empty} as "sessionUrl",
+ ${source === 'routine' && scope.names && scope.webhookReports ? sql`case when d.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then d.session_url end` : empty} as "sessionUrl",
  ${tracked ? sql`w.state` : empty} as workflow,
  ${tracked ? sql`w.latest_run` : sql`null::uuid`} as "runId",
  ${tracked ? sql`work.id` : sql`null::uuid`} as "issueId",

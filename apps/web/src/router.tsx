@@ -803,7 +803,8 @@ const sourcesRoute = createRoute({
   },
 });
 
-const connectionTab = discarding(['tab'], (search: Record<string, unknown>) => ({
+const connectionTab = discarding(['tab', 'intake'], (search: Record<string, unknown>) => ({
+  ...(search.tab === 'intake' ? uuidParam(search, 'intake') : {}),
   ...(typeof search.tab === 'string' && (SOURCE_TABS as readonly string[]).includes(search.tab)
     ? { tab: search.tab as (typeof SOURCE_TABS)[number] }
     : {}),

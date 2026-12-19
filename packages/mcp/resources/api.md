@@ -2685,7 +2685,7 @@ for populated-default conversion, sweep bounds and operator checks.
 
 ## Tool index
 
-The catalogue has 271 MCP tools. Each one is also a CLI command and a REST route.
+The catalogue has 272 MCP tools. Each one is also a CLI command and a REST route.
 
 | Tool | CLI | Route | Scope and notes |
 |---|---|---|---|

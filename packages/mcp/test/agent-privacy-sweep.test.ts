@@ -24,7 +24,7 @@ import {
 } from '@ocmgr/engine';
 import type { DestinationView, EventsClient } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
@@ -477,10 +477,12 @@ describe.skipIf(databaseUrl() === null)('agent privacy canary sweep', { timeout:
   let t: TestDatabase;
   let exportDir: string;
   beforeAll(async () => {
+    vi.stubEnv('OCMGR_MASTER_KEYS', `test:${Buffer.alloc(32, 7).toString('base64')}`);
     t = await freshDatabase();
     exportDir = await mkdtemp(join(tmpdir(), 'ocmgr-sweep-export-'));
   });
   afterAll(async () => {
+    vi.unstubAllEnvs();
     await t?.close();
     await rm(exportDir, { recursive: true, force: true });
   });

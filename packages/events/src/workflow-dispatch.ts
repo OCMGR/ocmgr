@@ -26,7 +26,8 @@ export async function reserveDispatch(
 }
 
 // An envelope identifies a send. Reporting still needs the live subscription or paired key.
-// Retrying an existing reservation must use its original plan, never a later revision.
+// Writes require the current revision in workflow.binding. Omit superseded references
+// on replay, since an edited plan may have changed reporter or delegated authority.
 export async function reportingReference(
   tx: Tx,
   tenant: string,

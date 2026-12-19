@@ -11,6 +11,7 @@ import { recordEvent } from '../src/log.js';
 import type { TenantRunner } from '../src/publish.js';
 import {
   deliverRoutine,
+  fireRoutine,
   pruneRoutineDeliveries,
   ROUTINE_FIRES_PER_HOUR,
   routineRetryAt,
@@ -406,6 +407,20 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
     ).toBe('outcome_unknown');
     status = 200;
   });
+  it.each(['EAI_AGAIN', 'ECONNREFUSED', 'ENOTFOUND'])(
+    'retries a pre-request %s error',
+    async (code) => {
+      const response = await fireRoutine(
+        { url: 'https://example.invalid', token, text: 'test' },
+        async () => {
+          throw new TypeError('fetch failed', {
+            cause: Object.assign(new Error('lookup'), { code }),
+          });
+        },
+      );
+      expect(response).toMatchObject({ outcome: 'retry', code: 'connection_failed' });
+    },
+  );
   it.each([429, 503, 200, 401, 'network'] as const)(
     'measures delayed %s completion and backoff from receipt, preserving the start time',
     async (responseStatus) => {

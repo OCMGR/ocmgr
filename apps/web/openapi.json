@@ -17696,6 +17696,10 @@
                             "null"
                           ]
                         },
+                        "intake_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
                         "stage": {
                           "type": "string",
                           "enum": [
@@ -18020,6 +18024,10 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "intake_id": {
+                          "type": "string",
+                          "format": "uuid"
                         },
                         "stage": {
                           "type": "string",

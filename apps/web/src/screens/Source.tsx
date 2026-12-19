@@ -188,6 +188,7 @@ export function Source() {
     <ConnectionScreen
       key={id}
       area="sources"
+      intake={search.intake}
       id={id}
       requestedTab={search.tab}
       presence={presence}
@@ -212,6 +213,7 @@ export function DestinationConnection() {
 }
 
 function ConnectionScreen({
+  intake,
   area,
   id,
   requestedTab,
@@ -219,6 +221,7 @@ function ConnectionScreen({
 }: {
   area: Area;
   id: string;
+  intake?: string | undefined;
   requestedTab: SourceTab | undefined;
   presence: ReturnType<typeof usePresenceSources>;
 }) {
@@ -1369,7 +1372,12 @@ function ConnectionScreen({
 
         {tab === 'intake' && (
           <div className="min-w-0 px-4 md:px-6 py-6">
-            <SourceIntake key={c.id} connectionId={c.id} upload={slackUpload} />
+            <SourceIntake
+              key={intake ?? c.id}
+              initial={intake}
+              connectionId={c.id}
+              upload={slackUpload}
+            />
           </div>
         )}
       </ScrollPage>

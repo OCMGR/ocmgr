@@ -48,7 +48,7 @@ const labels: Record<Delivery['status'], string> = {
   skipped: 'Skipped',
   failed: 'Needs attention',
   rejected: 'Rejected',
-  uncertain: 'Unconfirmed',
+  uncertain: 'Check outcome',
 };
 const topics: Record<string, string> = {
   'member.created': 'New member',
@@ -797,9 +797,11 @@ function Receipt({
   });
   const received = row.status === 'received';
   const note = received
-    ? row.channel === 'agent'
-      ? `${target.name} confirmed receipt. It may group several events into a single task. Datum can’t see whether a task ran or the chat updated.`
-      : 'The destination confirmed receipt. Processing can continue there.'
+    ? row.runId
+      ? 'The destination received this event. Open the linked automation for the reported result.'
+      : row.channel === 'agent'
+        ? `${target.name} confirmed receipt. It may group several events into a single task. Datum can’t see whether a task ran or the chat updated.`
+        : 'The destination confirmed receipt. Processing can continue there.'
     : row.status === 'saved'
       ? 'The destination confirmed the write.'
       : row.status === 'held'
@@ -811,9 +813,11 @@ function Receipt({
             ? 'This subscription is no longer active. Create a new subscription in the app.'
             : 'The receiving app rejected the size of the event.'
           : row.status === 'failed'
-            ? row.channel === 'agent'
-              ? 'No receipt was confirmed. Check the agent subscription before requesting a replay.'
-              : 'The last attempt failed. Check the connection before trying again.'
+            ? row.runId
+              ? 'The destination received this event. Open the linked automation for the reported result.'
+              : row.channel === 'agent'
+                ? 'No receipt was confirmed. Check the agent subscription before requesting a replay.'
+                : 'The last attempt failed. Check the connection before trying again.'
             : row.status === 'uncertain'
               ? 'Check the destination before sending again. Datum could not verify delivery.'
               : row.status === 'waiting'

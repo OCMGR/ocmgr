@@ -213,6 +213,7 @@ export const attentionDetail = z.object({
   connection: z
     .object({
       last_success_at: z.string().nullable(),
+      intake_id: z.uuid().optional(),
       stage: z.enum(['resolved', 'waiting_for_sync', 'needs_repair']),
       action: z.enum(['intake', 'runs', 'settings', 'overview']),
     })
@@ -332,6 +333,10 @@ export async function getAttention(tx: TenantTx, a: OperationsAccess, id: string
     .where(and(eq(links.itemId, id), eq(links.episode, item.episode)))
     .orderBy(sql`case when state='open' then 0 else 1 end`, desc(links.createdAt), desc(links.id))
     .limit(50);
+  const intake =
+    item.source === 'source_connection' && item.sourceKey.endsWith(':intake')
+      ? z.uuid().safeParse(occurrences[0]?.operation.split(':').at(-1)).data
+      : undefined;
   const source =
     item.source === 'source_connection'
       ? (
@@ -344,6 +349,7 @@ export async function getAttention(tx: TenantTx, a: OperationsAccess, id: string
     ...(source
       ? {
           connection: {
+            ...(intake ? { intake_id: intake } : {}),
             last_success_at: source.last_success_at
               ? new Date(source.last_success_at).toISOString()
               : null,

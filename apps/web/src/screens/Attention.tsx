@@ -482,6 +482,7 @@ function Issue({
       notify('');
       await client.invalidateQueries({ queryKey: ['attention'] });
       await client.invalidateQueries({ queryKey: ['outbox'] });
+      if (item?.connection_id) await client.invalidateQueries({ queryKey: ['connections'] });
     },
   });
   const run = q.data?.occurrences.find((o) => o.runId)?.runId;
@@ -534,7 +535,12 @@ function Issue({
                       className="text-accent"
                       to="/sources/$id"
                       params={{ id: item.connection_id }}
-                      search={{ tab: q.data?.connection?.action ?? 'overview' }}
+                      search={{
+                        tab: q.data?.connection?.action ?? 'overview',
+                        ...(q.data?.connection?.intake_id
+                          ? { intake: q.data.connection.intake_id }
+                          : {}),
+                      }}
                     >
                       {q.data?.connection?.action === 'settings'
                         ? 'Open source settings'

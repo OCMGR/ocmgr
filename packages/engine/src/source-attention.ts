@@ -1,6 +1,6 @@
-import type { TenantTx } from '@ocmgr/db';
-import { sql } from 'drizzle-orm';
-import { openAttention, recoverAttention } from './attention.js';
+import { schema, type TenantTx } from '@ocmgr/db';
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import { journal, openAttention, recoverAttention } from './attention.js';
 import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import {
   type ConnectionHealthDescriptor,
@@ -12,22 +12,35 @@ export type SourceReader = {
   descriptor?: ConnectionHealthDescriptor;
   setup?: ConnectionReadOptions['setup'];
 };
-// Connection-level markers are coalesced in the writer transaction. Include a small
-// rotating sample to seed pre-upgrade sources and catch time-based rotation changes.
-export async function projectSources(tx: TenantTx, reader: SourceReader = {}) {
-  const pending = await tx.execute<{
-    delivery: string;
-    id: string;
-  }>(sql`select id,delivery from attention_signals
- where source in ('source_dirty','source_verify','source_presence') and pending order by updated_at,id limit 100 for update skip locked`);
+// Release these locks before reading setup or projecting cases. A concurrent writer
+// sets pending again. A worker lost between transactions leaves a reclaimable lease.
+export async function claimSources(tx: TenantTx) {
+  return (
+    await tx.execute<{ delivery: string; id: string }>(sql`
+ update attention_signals set pending=false,state='checking',updated_at=clock_timestamp()
+ where id in (select id from attention_signals
+ where source in ('source_dirty','source_verify','source_presence') and
+ (pending or (state='checking' and updated_at<now()-interval '5 minutes'))
+ order by updated_at,id limit 100 for update skip locked)
+ returning id,delivery`)
+  ).rows;
+}
+export async function projectSources(
+  tx: TenantTx,
+  reader: SourceReader = {},
+  claimed?: Awaited<ReturnType<typeof claimSources>>,
+) {
+  const pending = claimed ?? (await claimSources(tx));
   const scan = await tx.execute<{
     id: string;
-  }>(sql`select c.id from connections c left join attention_signals s
+    initial: boolean;
+  }>(sql`select c.id,s.id is null as initial from connections c left join attention_signals s
  on s.source='source_dirty' and s.delivery=c.id::text and s.workspace_id=c.workspace_id
  where s.id is null or s.updated_at<now()-interval '1 hour' order by s.updated_at nulls first,c.id limit 20`);
-  const changed = new Set(pending.rows.map((r) => r.delivery));
+  const initial = new Set(scan.rows.filter((r) => r.initial).map((r) => r.id));
+  for (const row of pending) initial.delete(row.delivery);
   const ids = [
-    ...new Set([...pending.rows.map((r) => r.delivery), ...scan.rows.map((r) => r.id)]),
+    ...new Set([...pending.map((r) => r.delivery), ...scan.rows.map((r) => r.id)]),
   ].sort();
   if (!ids.length) return;
   const keys = sql`${sql.param(ids)}::uuid[]`;
@@ -44,11 +57,13 @@ export async function projectSources(tx: TenantTx, reader: SourceReader = {}) {
     failing: boolean;
     polled: Date | null;
     failed: boolean;
+    signed_intake: Date | null;
     last_sync: Date | null;
     intake: string | null;
   }>(sql`
  select c.id,coalesce(v.revision,0) verify,coalesce(p.revision,0) presence,h.enabled,h.failing_since is not null failing,h.last_success_at polled,
- runs.failed,runs.last_sync,intake.id intake
+ runs.failed,runs.last_sync,intake.id intake,case when c.kind='generic' then
+ (select received_at from inbound_events e where e.connection_id=c.id and e.workspace_id=c.workspace_id and e.verified and e.status='processed' and e.replayed_from is null order by received_at desc limit 1) end signed_intake
  from connections c
  left join attention_signals v on v.source='source_verify' and v.delivery=c.id::text
  left join attention_signals p on p.source='source_presence' and p.delivery=c.id::text
@@ -56,7 +71,9 @@ export async function projectSources(tx: TenantTx, reader: SourceReader = {}) {
  left join lateral(select count(*) filter(where status='failed')=2 failed,max(finished_at) filter(where status='succeeded') last_sync from (
  select r.status,r.finished_at from ingest_runs r where r.connection_id=c.id and r.workspace_id=c.workspace_id and r.kind<>'webhook' and (r.status='failed' or (r.status='succeeded' and ${NOT_ZERO_PAGE_CLOSE})) order by r.started_at desc,r.id desc limit 2) recent) runs on true
  left join lateral(select e.id from inbound_events e where e.connection_id=c.id and e.workspace_id=c.workspace_id and e.status='failed' and e.received_at>=coalesce((select min(o.created_at)-interval '7 days' from attention_items i join issue_occurrences o on o.item_id=i.id and i.episode=o.episode where i.source='source_connection' and i.source_key=c.id::text||':intake' and i.closed_at is null),now()-interval '7 days')
- and not exists(select 1 from inbound_events r where r.workspace_id=e.workspace_id and r.connection_id=e.connection_id and r.status='processed' and r.replayed_from is not null and regexp_replace(r.provider_event_id,'#replay-.*$','')=regexp_replace(e.provider_event_id,'#replay-.*$',''))
+ and not exists(select 1 from inbound_events r where r.workspace_id=e.workspace_id and r.connection_id=e.connection_id and r.status='processed' and r.replayed_from is not null and r.provider_event_id like '%#replay-%'
+ and r.provider_event_id collate "C">=regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay-'
+ and r.provider_event_id collate "C"<regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay.')
  order by e.received_at desc limit 1) intake on true where c.id=any(${keys})`);
   const byId = new Map(facts.rows.map((r) => [r.id, r]));
   const previous = await tx.execute<{
@@ -103,10 +120,29 @@ export async function projectSources(tx: TenantTx, reader: SourceReader = {}) {
       }
       if (failed) {
         if (old && !old.closed_at) {
-          if (old.reason !== failed)
-            await tx.execute(
-              sql`update attention_items set reason=${failed},updated_at=clock_timestamp(),version=version+1 where id=${old.id} and closed_at is null`,
-            );
+          if (old.reason !== failed) {
+            const items = schema.attentionItems;
+            const escalate =
+              old.reason === 'waiting_for_sync' || failed === 'gateway_rotation_overdue';
+            const [next] = await tx
+              .update(items)
+              .set({
+                reason: failed,
+                updatedAt: new Date(),
+                version: sql`version+1`,
+                ...(escalate ? { state: 'open' } : {}),
+              })
+              .where(and(eq(items.id, old.id), isNull(items.closedAt)))
+              .returning();
+            if (next)
+              await journal(
+                tx,
+                next,
+                'system',
+                escalate ? 'reopened' : failed,
+                `reason-${next.version}`,
+              );
+          }
           return;
         }
         const operation = `source:${key}:${(old?.episode ?? 0) + 1}:${proof ?? ''}`;
@@ -115,7 +151,7 @@ export async function projectSources(tx: TenantTx, reader: SourceReader = {}) {
           {
             source: 'source_connection',
             key,
-            silent: !changed.has(c.id) && !old,
+            silent: initial.has(c.id) && !old,
             principal: 'workspace',
             client: '',
             reason: failed,
@@ -146,17 +182,19 @@ export async function projectSources(tx: TenantTx, reader: SourceReader = {}) {
     const successful = f.last_sync ?? (c.lastSuccessAt ? new Date(c.lastSuccessAt) : null);
     const affected = prior.get(`${c.id}:sync`);
     const restored =
-      affected?.reason === 'waiting_for_sync' ||
-      affected?.reason === 'reconnect_required' ||
-      affected?.reason === 'disconnected' ||
-      affected?.reason === 'setup_incomplete'
-        ? verified &&
-          successful &&
-          verified > new Date(affected.opened) &&
-          new Date(successful) > new Date(affected.opened)
-        : affected?.reason === 'verify_failed'
-          ? verified
-          : successful;
+      affected && f.signed_intake && new Date(f.signed_intake) > new Date(affected.opened)
+        ? true
+        : affected?.reason === 'waiting_for_sync' ||
+            affected?.reason === 'reconnect_required' ||
+            affected?.reason === 'disconnected' ||
+            affected?.reason === 'setup_incomplete'
+          ? verified &&
+            successful &&
+            verified > new Date(affected.opened) &&
+            new Date(successful) > new Date(affected.opened)
+          : affected?.reason === 'verify_failed'
+            ? verified
+            : successful;
     const fault = access
       ? reason
       : reason === 'setup_incomplete' && c.lastSuccessAt
@@ -201,7 +239,9 @@ export async function projectSources(tx: TenantTx, reader: SourceReader = {}) {
       const target = priorIntake.operation.split(':').at(-1);
       replayed = !!(
         await tx.execute(
-          sql`select 1 from inbound_events e join inbound_events r on r.connection_id=e.connection_id and r.replayed_from is not null and r.status='processed' and regexp_replace(r.provider_event_id,'#replay-.*$','')=regexp_replace(e.provider_event_id,'#replay-.*$','') where e.id=${target}::uuid and e.connection_id=${c.id} limit 1`,
+          sql`select 1 from inbound_events e join inbound_events r on r.connection_id=e.connection_id and r.replayed_from is not null and r.status='processed' and r.provider_event_id like '%#replay-%'
+ and r.provider_event_id collate "C">=regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay-'
+ and r.provider_event_id collate "C"<regexp_replace(e.provider_event_id,'#replay-.*$','')||'#replay.' where e.id=${target}::uuid and e.connection_id=${c.id} limit 1`,
         )
       ).rows.length;
     }
@@ -215,6 +255,6 @@ export async function projectSources(tx: TenantTx, reader: SourceReader = {}) {
   await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state,pending)
  select 'source_dirty',id::text,id::text,'checked','recovered',false from unnest(${keys}) x(id) on conflict(workspace_id,source,delivery) do nothing`);
   await tx.execute(
-    sql`update attention_signals set pending=false,updated_at=clock_timestamp(),state='recovered' where id=any(${sql.param(pending.rows.map((r) => r.id))}::uuid[]) or (not pending and source='source_dirty' and delivery=any(${sql.param(ids)}::text[]))`,
+    sql`update attention_signals set pending=false,updated_at=clock_timestamp(),state='recovered' where not pending and ((state='checking' and id=any(${sql.param(pending.map((r) => r.id))}::uuid[])) or (state='recovered' and source='source_dirty' and delivery=any(${sql.param(scan.rows.map((r) => r.id))}::text[])))`,
   );
 }

@@ -11703,6 +11703,8 @@ export interface operations {
             };
             connection?: {
               last_success_at: string | null;
+              /** Format: uuid */
+              intake_id?: string;
               /** @enum {string} */
               stage: 'resolved' | 'waiting_for_sync' | 'needs_repair';
               /** @enum {string} */
@@ -11806,6 +11808,8 @@ export interface operations {
             };
             connection?: {
               last_success_at: string | null;
+              /** Format: uuid */
+              intake_id?: string;
               /** @enum {string} */
               stage: 'resolved' | 'waiting_for_sync' | 'needs_repair';
               /** @enum {string} */

@@ -9,7 +9,7 @@ import { validateRoutingTarget } from './routing/destinations.js';
 import { directMessageChannel, postPrepared } from './routing/slack.js';
 import type { RoutingRuntime } from './routing-jobs.js';
 
-import { projectSources, type SourceReader } from './source-attention.js';
+import { claimSources, projectSources, type SourceReader } from './source-attention.js';
 
 const signals = schema.attentionSignals;
 export async function projectAttention(tx: TenantTx) {
@@ -39,6 +39,12 @@ export async function projectAttention(tx: TenantTx) {
       await confirmContact(tx, s.delivery);
       await tx.update(signals).set({ pending: false }).where(eq(signals.id, s.id));
       continue;
+    }
+    if (s.source === 'routine' && s.state === 'open' && s.reason === 'failed') {
+      const unknown = await tx.execute(
+        sql`select 1 from routine_deliveries where id=${s.delivery} and error_code='outcome_unknown'`,
+      );
+      if (unknown.rows.length) s.reason = 'uncertain';
     }
     const operation = `${s.source}:${s.delivery}:${s.revision}`;
     if (s.state !== 'open' || s.revision > 1)
@@ -251,7 +257,8 @@ export function attentionJob(
       for (const ws of await usageWorkspaces(ctx.db)) {
         if (ctx.signal?.aborted) break;
         try {
-          await ctx.db.tenant(ws, (tx) => projectSources(tx, runtime));
+          const claimed = await ctx.db.tenant(ws, claimSources);
+          await ctx.db.tenant(ws, (tx) => projectSources(tx, runtime, claimed));
           if (process.env.OCMGR_WORKFLOWS !== 'off') await ctx.db.tenant(ws, projectAttention);
           if (process.env.OCMGR_ATTENTION_ALERTS !== 'on') continue;
           await ctx.db.tenant(ws, scheduleSummaries);

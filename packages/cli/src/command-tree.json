@@ -1,5 +1,34 @@
 [
   {
+    "name": "automations",
+    "description": "Inspect automation runs",
+    "commands": [
+      {
+        "name": "list",
+        "description": "List automation runs and pending reports",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      }
+    ]
+  },
+  {
     "name": "actions",
     "description": "Review community outreach and decisions",
     "commands": [
@@ -99,7 +128,7 @@
   },
   {
     "name": "attention",
-    "description": "Manage unresolved work in Outbox",
+    "description": "Manage issues and requests",
     "commands": [
       {
         "name": "list",
@@ -6682,6 +6711,10 @@
           {
             "flags": "--topic-prefix <prefix>",
             "description": "Literal topic prefix; not with --topic"
+          },
+          {
+            "flags": "--deliveries",
+            "description": "Include visible receipt counts for each event"
           },
           {
             "flags": "--summary",

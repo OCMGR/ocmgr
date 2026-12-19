@@ -17,7 +17,10 @@ BEGIN
    category:='source_presence';
    observed:=CASE WHEN NEW.enabled AND NEW.failing_since IS NOT NULL THEN 'failed' ELSE 'clear' END;
  ELSIF TG_TABLE_NAME='inbound_events' THEN
-   IF NEW.status<>'failed' AND NEW.replayed_from IS NULL THEN RETURN NEW; END IF;
+   IF NEW.status<>'failed' AND NEW.replayed_from IS NULL AND
+      (NOT NEW.verified OR NOT EXISTS (SELECT 1 FROM attention_items WHERE workspace_id=NEW.workspace_id
+         AND source='source_connection' AND source_key=NEW.connection_id::text||':sync' AND closed_at IS NULL))
+   THEN RETURN NEW; END IF;
    target:=NEW.connection_id::text;
  ELSE
    target:=NEW.connection_id::text;
@@ -38,6 +41,6 @@ CREATE TRIGGER source_health_dirty AFTER INSERT OR UPDATE OF status,config,crede
 --> statement-breakpoint
 CREATE TRIGGER source_runs_dirty AFTER INSERT OR UPDATE OF status ON ingest_runs FOR EACH ROW WHEN (NEW.status IN ('failed','succeeded')) EXECUTE FUNCTION public.mark_source_attention();
 --> statement-breakpoint
-CREATE TRIGGER source_presence_dirty AFTER INSERT OR UPDATE OF enabled,failing_since,next_poll_at,last_success_at ON presence_sources FOR EACH ROW EXECUTE FUNCTION public.mark_source_attention();
+CREATE TRIGGER source_presence_dirty AFTER INSERT OR UPDATE OF enabled,failing_since,last_success_at ON presence_sources FOR EACH ROW EXECUTE FUNCTION public.mark_source_attention();
 --> statement-breakpoint
 CREATE TRIGGER source_intake_dirty AFTER INSERT OR UPDATE OF status ON inbound_events FOR EACH ROW WHEN (NEW.status IN ('failed','processed')) EXECUTE FUNCTION public.mark_source_attention();

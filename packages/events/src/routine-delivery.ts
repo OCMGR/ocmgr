@@ -334,7 +334,7 @@ export async function deliverRoutine(
 /**
  * One POST to a routine's fire URL, and nothing else: no row is read or written.
  *
- * `retry` is a 429 or a 5xx; `failed` is any other refusal.
+ * Retry a 429, 5xx or a connection failure that precedes the HTTP request.
  * The receiver's body is never kept — only the session link, and only when it
  * is the bounded public URL `routineSessionUrl` accepts.
  */
@@ -383,7 +383,27 @@ export async function fireRoutine(
       code: `http_${response.status}`,
       retryAfter: response.headers.get('retry-after'),
     };
-  } catch {
+  } catch (error) {
+    // Fetch exposes the OS failure on cause. Never infer dispatch from an error message.
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+    if (
+      cause instanceof Error &&
+      'code' in cause &&
+      typeof cause.code === 'string' &&
+      [
+        'ENOTFOUND',
+        'EAI_AGAIN',
+        'ECONNREFUSED',
+        'ENETUNREACH',
+        'EHOSTUNREACH',
+        'UND_ERR_CONNECT_TIMEOUT',
+        'CERT_HAS_EXPIRED',
+        'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+        'ERR_TLS_CERT_ALTNAME_INVALID',
+      ].includes(cause.code)
+    ) {
+      return { outcome: 'retry', code: 'connection_failed', retryAfter: null };
+    }
     // Fire has no idempotency key. A lost response may already have started a session.
     return { outcome: 'failed', code: 'outcome_unknown', retryAfter: null };
   }
