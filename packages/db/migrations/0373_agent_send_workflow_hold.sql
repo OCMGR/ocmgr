@@ -3,8 +3,8 @@
 -- removes the workflow history named by each one. Sends expired after seven
 -- days and that history after fourteen, so an erasure in between left the
 -- history behind. The sweeper now keeps a send while a dispatch names it; the
--- dispatch's own fourteen days bound the hold. It reads only the two columns
--- that decide eligibility, on every dispatch.
+-- dispatch's own fourteen days bound the hold. The sweeper can read these
+-- two columns alongside id and created_at (0363) on every dispatch.
 GRANT SELECT (workspace_id, event_key) ON workflow_dispatches TO ocmgr_sweeper;
 --> statement-breakpoint
 CREATE POLICY workflow_dispatches_send_hold ON workflow_dispatches AS PERMISSIVE FOR SELECT TO ocmgr_sweeper USING (true);

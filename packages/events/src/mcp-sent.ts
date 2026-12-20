@@ -97,7 +97,7 @@ export async function publishMcpSent(
   input: {
     agentPseudonymous?: boolean;
     run: import('./publish.js').TenantRunner;
-    authorize: () => Promise<void>;
+    authorize: (tx: TenantTx) => Promise<void>;
     workspaceId: string;
     subscription: { id: string; principal: string; replayCursor: string | null };
     eventId: string;
@@ -142,10 +142,10 @@ export async function publishMcpSent(
   });
   const id = mcpLiveEventId(input.workspaceId, input.eventId, tenant, input.subscription.id);
   const published = await publishTracked(input.run, client, tenant, async () => {
-    await input.authorize();
-    const reporting = await input.run((tx) =>
-      reportingReference(tx, tenant, input.subscription.id, input.eventId, id),
-    );
+    const reporting = await input.run(async (tx) => {
+      await input.authorize(tx);
+      return reportingReference(tx, tenant, input.subscription.id, input.eventId, id);
+    });
     return {
       id,
       workspaceId: tenant,

@@ -138,6 +138,22 @@ describe.skipIf(databaseUrl() === null)('hand-send retention bounds', () => {
     expect(removed).toHaveLength(1);
   });
 
+  it('the sweeper reads only dispatch age and send identifiers', async () => {
+    const { rows } = await t.superuser.query<{ name: string; readable: boolean }>(
+      `select attname as name, has_column_privilege('ocmgr_sweeper', attrelid, attnum, 'SELECT') as readable
+       from pg_attribute where attrelid = 'workflow_dispatches'::regclass and attnum > 0 and not attisdropped`,
+    );
+    expect(
+      rows
+        .filter((r) => r.readable)
+        .map((r) => r.name)
+        .sort(),
+    ).toEqual(['created_at', 'event_key', 'id', 'workspace_id']);
+    expect(rows.filter((r) => !r.readable).map((r) => r.name)).toEqual(
+      expect.arrayContaining(['tenant', 'destination_id', 'transport_id', 'definition_id']),
+    );
+  });
+
   it.each([
     ['with', true],
     ['without', false],
@@ -146,6 +162,7 @@ describe.skipIf(databaseUrl() === null)('hand-send retention bounds', () => {
     async (_, guc) => {
       // Erasure reaches workflow history only through the send (migration 0363's
       // trigger), so the send must outlive the seven days while a dispatch names it.
+      const other = await seedWorkspace(t.system);
       const client = await t.pool.connect();
       try {
         await client.query('begin');
@@ -167,8 +184,19 @@ describe.skipIf(databaseUrl() === null)('hand-send retention bounds', () => {
          values (gen_random_uuid(), 'workspace', 'sub_x', $1, 'tr_x')`,
           [held?.id],
         );
-        if (!guc) await client.query("select set_config('app.workspace_id', '', true)");
+        // An identical event key in a different workspace cannot hold our second send.
+        await client.query("select set_config('app.workspace_id', $1, true)", [other]);
+        await client.query(
+          `insert into workflow_dispatches(definition_id, tenant, destination_id, event_key, transport_id)
+           values (gen_random_uuid(), 'workspace', 'sub_x', $1, 'tr_x')`,
+          [free?.id],
+        );
+        await client.query("select set_config('app.workspace_id', $1, true)", [guc ? ws : '']);
         await client.query('set local role ocmgr_sweeper');
+        expect((await client.query('select id from workflow_dispatches')).rows).toHaveLength(2);
+        expect((await client.query('delete from workflow_dispatches returning id')).rows).toEqual(
+          [],
+        );
         const removed = await client.query('delete from agent_member_sends returning id');
         expect(removed.rows).toEqual([{ id: free?.id }]);
         // The batch the job runs skips the held row instead of choosing it again.
