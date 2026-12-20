@@ -124,7 +124,7 @@ export function destinationOptions(
   }));
   const events = [
     { type: 'claude_routine', label: 'Claude routine' },
-    // Automations are delivered natively, so they need no Outpost.
+    // Datum delivers automations itself, so they are always available.
     ...Object.entries(automationNames).map(([type, label]) => ({ type, label })),
     { type: 'webhook', label: 'Webhook' },
     ...(configured && types?.types
