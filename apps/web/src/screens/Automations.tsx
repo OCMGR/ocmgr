@@ -2,12 +2,13 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
-import { useSession } from '../api/session.js';
+import { activeWorkspace, useSession } from '../api/session.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
 import { PageHeader } from '../ui/Shell.js';
 import { ActionDrawer, Actions } from './Actions.js';
 import { Workflow, wording } from './Attention.js';
+import { AutomationsEmpty } from './empty-states.js';
 import './outbox.css';
 import './automations.css';
 
@@ -103,17 +104,30 @@ export function Automations() {
       replace: true,
     });
   if (!session?.workflows) return <p className="p-6">Workflow reporting is unavailable.</p>;
+  const header = (
+    <PageHeader
+      title="Automations"
+      summary="Follow runs and actions across your connected tools"
+      actions={
+        <Link className="text-accent" to="/outbox">
+          View deliveries →
+        </Link>
+      }
+    />
+  );
+  // First run: no run has ever been reported and no filter is set.
+  if (!actions && results.isSuccess && !rows.length && !Object.keys(params).length)
+    return (
+      <>
+        {header}
+        <div className="grow overflow-y-auto">
+          <AutomationsEmpty owner={activeWorkspace(session)?.role === 'owner'} />
+        </div>
+      </>
+    );
   return (
     <>
-      <PageHeader
-        title="Automations"
-        summary="Follow runs and actions across your connected tools"
-        actions={
-          <Link className="text-accent" to="/outbox">
-            View deliveries →
-          </Link>
-        }
-      />
+      {header}
       <div className="ob">
         <div className="ob-tools">
           <div className="ob-tabs">

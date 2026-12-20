@@ -38,6 +38,7 @@ import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, MenuItem, MoreMenu } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
+import { TagsEmpty } from './empty-states.js';
 
 const SKELETON_ROWS = ['a', 'b', 'c', 'd', 'e'] as const;
 
@@ -71,6 +72,8 @@ export function Tags() {
         .filter((tag) => kind === 'people' || count(tag) > 0)
         .sort((a, b) => count(b) - count(a) || a.name.localeCompare(b.name))
     : allRows;
+  // First run: the workspace has no tags. Search and the archive keep their line.
+  const firstRun = tags.isSuccess && allRows.length === 0 && query.trim() === '' && !archived;
   const openNew = () => void navigate({ to: '/tags', search: { new: true } });
   const closeNew = () => void navigate({ to: '/tags', search: {} });
 
@@ -80,148 +83,146 @@ export function Tags() {
         title="Tags"
         inlinePhoneActions
         summary={
-          phone
-            ? 'Your own labels. They never change matching.'
-            : tags.isPending
-              ? undefined
-              : `${grouped(rows.length)} ${rows.length === 1 ? 'label' : 'labels'}`
+          firstRun
+            ? undefined
+            : phone
+              ? 'Your own labels. They never change matching.'
+              : tags.isPending
+                ? undefined
+                : `${grouped(rows.length)} ${rows.length === 1 ? 'label' : 'labels'}`
         }
         actions={
           canWrite && (
-            <Control variant={phone ? 'accent' : 'solid'} onClick={openNew}>
+            <Control variant={firstRun ? 'outline' : phone ? 'accent' : 'solid'} onClick={openNew}>
               New tag
             </Control>
           )
         }
       />
 
-      <div className="flex min-h-toolbar shrink-0 flex-wrap items-center gap-3 md:gap-2 border-b border-rule px-4 md:px-6 py-2.5">
-        <Segmented
-          label="Which tags"
-          value={archived ? 'archived' : 'all'}
-          onChange={(tab) =>
-            void navigate({ to: '/tags', search: tab === 'archived' ? { tab } : {} })
-          }
-          options={[
-            { value: 'all', label: 'All tags' },
-            { value: 'archived', label: 'Archived' },
-          ]}
-        />
-        <SearchInput
-          phone
-          label="Search tags"
-          placeholder={phone ? 'Find or create a tag' : 'Search tags'}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (phone && canWrite && e.key === 'Enter' && query.trim()) openNew();
-          }}
-          className="order-first w-full md:order-none md:ml-auto md:w-[220px]"
-        />
-      </div>
-
-      {phone && (
+      {firstRun ? (
+        <div className="grow overflow-y-auto">
+          <TagsEmpty onCreate={canWrite ? openNew : undefined} />
+        </div>
+      ) : (
         <>
-          <fieldset
-            aria-label="Tag kinds"
-            className="flex gap-2 overflow-x-auto px-4 py-3 [scrollbar-width:none]"
-          >
-            {(['people', 'companies', 'activity'] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={kind === value}
-                onClick={() => setKind(value)}
-                className={cx(
-                  'h-9 shrink-0 rounded-full px-3 text-base',
-                  kind === value ? 'bg-ink text-ground' : 'bg-wash text-ink',
-                )}
+          <div className="flex min-h-toolbar shrink-0 flex-wrap items-center gap-3 md:gap-2 border-b border-rule px-4 md:px-6 py-2.5">
+            <Segmented
+              label="Which tags"
+              value={archived ? 'archived' : 'all'}
+              onChange={(tab) =>
+                void navigate({ to: '/tags', search: tab === 'archived' ? { tab } : {} })
+              }
+              options={[
+                { value: 'all', label: 'All tags' },
+                { value: 'archived', label: 'Archived' },
+              ]}
+            />
+            <SearchInput
+              phone
+              label="Search tags"
+              placeholder={phone ? 'Find or create a tag' : 'Search tags'}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (phone && canWrite && e.key === 'Enter' && query.trim()) openNew();
+              }}
+              className="order-first w-full md:order-none md:ml-auto md:w-[220px]"
+            />
+          </div>
+
+          {phone && (
+            <>
+              <fieldset
+                aria-label="Tag kinds"
+                className="flex gap-2 overflow-x-auto px-4 py-3 [scrollbar-width:none]"
               >
-                {value === 'people' ? 'People' : value === 'companies' ? 'Companies' : 'Activity'}{' '}
-                {
-                  allRows.filter((tag) =>
-                    value === 'people'
-                      ? tag.memberCount > 0
+                {(['people', 'companies', 'activity'] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={kind === value}
+                    onClick={() => setKind(value)}
+                    className={cx(
+                      'h-9 shrink-0 rounded-full px-3 text-base',
+                      kind === value ? 'bg-ink text-ground' : 'bg-wash text-ink',
+                    )}
+                  >
+                    {value === 'people'
+                      ? 'People'
                       : value === 'companies'
-                        ? tag.organisationCount > 0
-                        : (tag.activity_count ?? 0) > 0,
-                  ).length
-                }
-              </button>
-            ))}
-          </fieldset>
-          <div className="flex justify-between bg-panel px-4 py-2 text-fine text-muted">
-            <span>Most used</span>
-            <span>
-              {kind === 'people' ? 'People' : kind === 'companies' ? 'Companies' : 'Activity'}
-            </span>
+                        ? 'Companies'
+                        : 'Activity'}{' '}
+                    {
+                      allRows.filter((tag) =>
+                        value === 'people'
+                          ? tag.memberCount > 0
+                          : value === 'companies'
+                            ? tag.organisationCount > 0
+                            : (tag.activity_count ?? 0) > 0,
+                      ).length
+                    }
+                  </button>
+                ))}
+              </fieldset>
+              <div className="flex justify-between bg-panel px-4 py-2 text-fine text-muted">
+                <span>Most used</span>
+                <span>
+                  {kind === 'people' ? 'People' : kind === 'companies' ? 'Companies' : 'Activity'}
+                </span>
+              </div>
+            </>
+          )}
+          <div className="grow overflow-y-auto">
+            {tags.isError && <p className="px-6 py-6 text-nav text-ink">{tags.error.message}</p>}
+            {/* Phones hide most columns; a fixed layout would still split the width
+            between all of them. */}
+            <table className="w-full border-collapse md:table-fixed">
+              <caption className="sr-only">
+                The workspace’s tags, with what each is for, how many members carry it, and when it
+                was first used.
+              </caption>
+              <thead className="hidden md:table-header-group">
+                <tr className="h-thead border-b border-rule text-left">
+                  <Th className="w-[280px] pl-6">Tag</Th>
+                  <Th>What it is for</Th>
+                  <Th className="w-[110px] text-right">Activity</Th>
+                  <Th className="w-[110px] text-right">Members</Th>
+                  <Th className="w-[130px] text-right">Organizations</Th>
+                  <Th className="w-[120px] text-right">{archived ? 'Archived' : 'First used'}</Th>
+                  <Th className="w-[150px] pr-6" />
+                </tr>
+              </thead>
+              <tbody>
+                {tags.isPending &&
+                  SKELETON_ROWS.map((row) => (
+                    <tr key={row} className="h-row border-b border-rule">
+                      <td className="pl-6" colSpan={6}>
+                        <span className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
+                      </td>
+                    </tr>
+                  ))}
+                {!tags.isPending && rows.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-6 py-8 text-base text-muted">
+                      {archived && query === ''
+                        ? 'No archived tags.'
+                        : query === ''
+                          ? 'No tags of this kind yet.'
+                          : `No tag matches “${query}”.`}
+                    </td>
+                  </tr>
+                )}
+                {rows.map((tag) => (
+                  <Row key={tag.id} tag={tag} kind={kind} onArchive={() => setArchiving(tag)} />
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       )}
-      <div className="grow overflow-y-auto">
-        {tags.isError && <p className="px-6 py-6 text-nav text-ink">{tags.error.message}</p>}
-        {/* Phones hide most columns; a fixed layout would still split the width
-            between all of them. */}
-        <table className="w-full border-collapse md:table-fixed">
-          <caption className="sr-only">
-            The workspace’s tags, with what each is for, how many members carry it, and when it was
-            first used.
-          </caption>
-          <thead className="hidden md:table-header-group">
-            <tr className="h-thead border-b border-rule text-left">
-              <Th className="w-[280px] pl-6">Tag</Th>
-              <Th>What it is for</Th>
-              <Th className="w-[110px] text-right">Activity</Th>
-              <Th className="w-[110px] text-right">Members</Th>
-              <Th className="w-[130px] text-right">Organizations</Th>
-              <Th className="w-[120px] text-right">{archived ? 'Archived' : 'First used'}</Th>
-              <Th className="w-[150px] pr-6" />
-            </tr>
-          </thead>
-          <tbody>
-            {tags.isPending &&
-              SKELETON_ROWS.map((row) => (
-                <tr key={row} className="h-row border-b border-rule">
-                  <td className="pl-6" colSpan={6}>
-                    <span className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
-                  </td>
-                </tr>
-              ))}
-            {!tags.isPending && rows.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-6 py-8 text-base text-muted">
-                  {archived && query === '' ? (
-                    'No archived tags.'
-                  ) : query === '' ? (
-                    <>
-                      No tags yet. Tags are your own labels for people, like “champion” or
-                      “speaker”.{' '}
-                      <span data-testid="tags-segment-hint">
-                        Want this applied automatically?{' '}
-                        <Link
-                          to="/segments"
-                          search={{ open: 'new', tab: 'filter' }}
-                          className="text-accent-text hover:underline"
-                        >
-                          Make it a segment
-                        </Link>
-                        .
-                      </span>
-                    </>
-                  ) : (
-                    `No tag matches “${query}”.`
-                  )}
-                </td>
-              </tr>
-            )}
-            {rows.map((tag) => (
-              <Row key={tag.id} tag={tag} kind={kind} onArchive={() => setArchiving(tag)} />
-            ))}
-          </tbody>
-        </table>
-      </div>
 
-      {phone && (
+      {phone && !firstRun && (
         <p className="px-4 py-4 text-fine text-muted">
           To tag several people, select them on{' '}
           <Link to="/members" className="text-accent-text">

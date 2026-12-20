@@ -31,6 +31,7 @@ import { Overlay } from '../ui/Overlay.js';
 import { Control, CopyIcon, cx, FilterToggle } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
+import { LinksEmpty } from './empty-states.js';
 import { LinkDialog } from './LinkDialog.js';
 import { RowMenu } from './Sinks.js';
 
@@ -102,6 +103,10 @@ export function Links() {
     );
   }
 
+  // First run: no link has ever been made. Search and the archive keep their line.
+  const firstRun =
+    list.isSuccess && links.length === 0 && typed === '' && query === '' && !archived;
+
   return (
     <>
       <PageHeader
@@ -115,7 +120,7 @@ export function Links() {
         actions={
           canWrite && (
             <Control
-              variant="solid"
+              variant={firstRun ? 'outline' : 'solid'}
               className="rounded-full px-3.5 md:rounded-control md:px-2.5"
               onClick={openNew}
             >
@@ -124,76 +129,78 @@ export function Links() {
           )
         }
       />
-      <div className="flex grow flex-col overflow-y-auto">
-        <div className="flex w-full max-w-[1080px] flex-col gap-3 px-4 py-3 md:px-6 md:py-5">
-          <div className="flex items-center gap-3">
-            <SearchInput
-              label="Search links"
-              placeholder="Search links"
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              className="h-search-m! grow basis-0 rounded-sheet! border-0! bg-wash md:h-control! md:rounded-control! md:border! md:bg-ground md:max-w-[220px]"
-            />
-            <span className="ml-auto shrink-0">
-              <FilterToggle
-                label="Show archived"
-                on={archived}
-                onChange={(on) =>
-                  void navigate({ to: '/links', search: on ? { archived: true } : {} })
-                }
-              />
-            </span>
-          </div>
-
-          {list.isError && <p className="py-4 text-base text-ink">{list.error.message}</p>}
-          {(list.isPending || settings.pending) && (
-            <div className="flex flex-col gap-2" aria-hidden="true">
-              {['a', 'b', 'c'].map((row) => (
-                <div key={row} className="h-[62px] animate-pulse rounded-panel bg-wash" />
-              ))}
-            </div>
-          )}
-          {list.isSuccess && links.length === 0 && (
-            <div className="flex flex-col items-start gap-3 py-8" data-testid="links-empty">
-              <p className="text-base text-muted">
-                {query !== '' ? `No link matches “${query}”.` : 'No links yet.'}
-              </p>
-              {canWrite && query === '' && (
-                <Control variant="solid" className="max-md:hidden" onClick={openNew}>
-                  Create link
-                </Control>
-              )}
-            </div>
-          )}
-          {links.length > 0 && (
-            <>
-              <div className="-mx-4 flex h-9 items-center justify-between border-y border-rule bg-panel px-4 text-base text-muted md:hidden">
-                <span>Most conversions · loaded links</span>
-                <span>Conversions / clicks</span>
-              </div>
-              <ul className="flex flex-col md:gap-2" aria-label="Links">
-                {links.map((link) => (
-                  <LinkCard
-                    key={link.id}
-                    link={link}
-                    onEdit={() => setEditing(link)}
-                    onDuplicate={() => setDuplicating(link)}
-                    onQr={() => setQr(link)}
-                    onArchive={() => setArchiving(link)}
-                  />
-                ))}
-              </ul>
-            </>
-          )}
-          {list.hasNextPage && (
-            <div>
-              <Control disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-                {list.isFetchingNextPage ? 'Loading…' : 'Show more'}
-              </Control>
-            </div>
-          )}
+      {firstRun ? (
+        <div className="flex grow flex-col overflow-y-auto">
+          <LinksEmpty onCreate={canWrite ? openNew : undefined} />
         </div>
-      </div>
+      ) : (
+        <div className="flex grow flex-col overflow-y-auto">
+          <div className="flex w-full max-w-[1080px] flex-col gap-3 px-4 py-3 md:px-6 md:py-5">
+            <div className="flex items-center gap-3">
+              <SearchInput
+                label="Search links"
+                placeholder="Search links"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                className="h-search-m! grow basis-0 rounded-sheet! border-0! bg-wash md:h-control! md:rounded-control! md:border! md:bg-ground md:max-w-[220px]"
+              />
+              <span className="ml-auto shrink-0">
+                <FilterToggle
+                  label="Show archived"
+                  on={archived}
+                  onChange={(on) =>
+                    void navigate({ to: '/links', search: on ? { archived: true } : {} })
+                  }
+                />
+              </span>
+            </div>
+
+            {list.isError && <p className="py-4 text-base text-ink">{list.error.message}</p>}
+            {(list.isPending || settings.pending) && (
+              <div className="flex flex-col gap-2" aria-hidden="true">
+                {['a', 'b', 'c'].map((row) => (
+                  <div key={row} className="h-[62px] animate-pulse rounded-panel bg-wash" />
+                ))}
+              </div>
+            )}
+            {list.isSuccess && links.length === 0 && (
+              <p className="py-8 text-base text-muted" data-testid="links-none">
+                {query !== '' ? `No link matches “${query}”.` : 'No archived links.'}
+              </p>
+            )}
+            {links.length > 0 && (
+              <>
+                <div className="-mx-4 flex h-9 items-center justify-between border-y border-rule bg-panel px-4 text-base text-muted md:hidden">
+                  <span>Most conversions · loaded links</span>
+                  <span>Conversions / clicks</span>
+                </div>
+                <ul className="flex flex-col md:gap-2" aria-label="Links">
+                  {links.map((link) => (
+                    <LinkCard
+                      key={link.id}
+                      link={link}
+                      onEdit={() => setEditing(link)}
+                      onDuplicate={() => setDuplicating(link)}
+                      onQr={() => setQr(link)}
+                      onArchive={() => setArchiving(link)}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
+            {list.hasNextPage && (
+              <div>
+                <Control
+                  disabled={list.isFetchingNextPage}
+                  onClick={() => void list.fetchNextPage()}
+                >
+                  {list.isFetchingNextPage ? 'Loading…' : 'Show more'}
+                </Control>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {canWrite && search.new === true && (
         <LinkDialog

@@ -282,13 +282,30 @@ describe('the list', () => {
     expect(withIcon).toHaveTextContent('l');
   });
 
-  it('says so in one line when there are none', async () => {
+  it('explains links and how to start when there are none', async () => {
     linksOn();
     linkRoutes([]);
-    mountAt('/links');
+    const { user, router } = mountAt('/links');
     const empty = await screen.findByTestId('links-empty');
-    expect(empty).toHaveTextContent('No links yet.');
-    expect(within(empty).getByRole('button', { name: 'Create link' })).toBeVisible();
+    expect(
+      within(empty).getByRole('heading', { name: 'Know who came from each link you share' }),
+    ).toBeVisible();
+    expect(within(empty).getByRole('link', { name: 'Read the Links guide' })).toHaveAttribute(
+      'href',
+      'https://ocmgr.com/docs/links',
+    );
+    // The header keeps its add, as an outline beside the page's one primary.
+    expect(screen.getByRole('button', { name: 'Create link' })).toBeVisible();
+    await user.click(within(empty).getByRole('button', { name: 'Create your first link' }));
+    expect(router.state.location.search).toMatchObject({ new: true });
+  });
+
+  it('keeps one line when the archive is empty', async () => {
+    linksOn();
+    linkRoutes([]);
+    mountAt('/links?archived=true');
+    expect(await screen.findByTestId('links-none')).toHaveTextContent('No archived links.');
+    expect(screen.queryByTestId('links-empty')).toBeNull();
   });
 
   it('asks before archiving, then archives', async () => {

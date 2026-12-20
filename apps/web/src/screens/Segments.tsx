@@ -84,6 +84,7 @@ import { useRowLinks } from '../ui/useRowLinks.js';
 import { ViewChips } from '../ui/ViewChips.js';
 import { WriteAccess } from '../ui/WriteAccess.js';
 import { SegmentActivity } from './Activity.js';
+import { SegmentsEmpty } from './empty-states.js';
 import {
   FilterBuilder,
   problemsOffTheRows,
@@ -204,160 +205,183 @@ function SegmentList() {
             c.value.every((v) => typeof v === 'string' && tagNames.has(v.toLowerCase()))),
       ),
   );
+  // First run: no segment saved yet. The page explains segments and offers templates.
+  const firstRun = query.isSuccess && segments.length === 0;
+  const canWrite = useCanWrite();
   return (
     <>
       <PageHeader
         title="Segments"
         inlinePhoneActions
         summary={
-          phone && query.data
-            ? `${grouped(total)} saved groups, kept up to date`
-            : query.data
-              ? `${grouped(total)} saved ${total === 1 ? 'audience' : 'audiences'}${excluded && excluded.total > 0 ? ` · excludes ${memberTotalLabel(excluded)} team` : ''}`
-              : undefined
+          firstRun
+            ? undefined
+            : phone && query.data
+              ? `${grouped(total)} saved groups, kept up to date`
+              : query.data
+                ? `${grouped(total)} saved ${total === 1 ? 'audience' : 'audiences'}${excluded && excluded.total > 0 ? ` · excludes ${memberTotalLabel(excluded)} team` : ''}`
+                : undefined
         }
         actions={
           <WriteAccess>
             <Link
               to="/segments"
               search={{ open: 'new', tab: 'filter' }}
-              className="pressable rounded-full md:rounded-control bg-accent px-3 py-1.5 text-base font-semibold text-on-accent"
+              className={cx(
+                'pressable rounded-full md:rounded-control px-3 py-1.5 text-base',
+                firstRun
+                  ? 'border border-rule text-ink hover:bg-wash'
+                  : 'bg-accent font-semibold text-on-accent',
+              )}
             >
               {phone ? '+ New' : 'New segment'}
             </Link>
           </WriteAccess>
         }
       />
-      <details open={!phone} className="md:contents">
-        <summary className="px-4 pb-3 text-base text-muted md:hidden">
-          Start from a template
-        </summary>
-        <div className="flex min-h-toolbar shrink-0 flex-wrap items-center gap-2 border-b border-rule px-4 md:px-6 py-2.5 text-base">
-          <WriteAccess>
-            <span className="text-muted">Templates:</span>
-            {offered.map((template, index) => (
-              <span key={template.name} className="inline-flex items-center gap-2">
-                {index > 0 && <span className="text-faint">·</span>}
-                <Tooltip
-                  content="Opens New segment with this filter filled in."
-                  docsHref={docsUrl('segments')}
-                >
-                  <Link
-                    to="/segments"
-                    search={{ open: 'new', tab: 'filter', filter: encodeFilter(template.filter) }}
-                    className="text-accent-text hover:underline"
-                  >
-                    {template.name}
-                  </Link>
-                </Tooltip>
-              </span>
-            ))}
-          </WriteAccess>
+      {firstRun ? (
+        <div className="grow overflow-y-auto">
+          <SegmentsEmpty
+            canWrite={canWrite}
+            templates={offered.map((t) => ({
+              name: t.name.replace(/ \(.*\)$/, ''),
+              filter: encodeFilter(t.filter),
+            }))}
+          />
         </div>
-      </details>
-      <div className="grow overflow-visible md:overflow-auto">
-        {query.isError && (
-          <div role="alert" className="flex items-center gap-3 px-6 py-6 text-base text-ink">
-            <span>
-              {query.error instanceof ApiError && query.error.isAuth
-                ? query.error.message
-                : "Segments can't be read right now."}
-            </span>
-            <Control onClick={() => void query.refetch()}>Retry</Control>
-          </div>
-        )}
-        <table className="w-full table-fixed border-collapse">
-          <caption className="sr-only">
-            Saved segments, community size, movement, usage, freshness and owner
-          </caption>
-          <thead className="hidden md:table-header-group">
-            <tr className="border-b border-rule text-left">
-              <Th className="w-[33%] pl-6">Segment</Th>
-              <Th className="w-[150px] text-right">
-                <Tooltip
-                  content="Community members in the segment now, with your team left out. The line shows the last 12 weeks."
-                  docsHref={docsUrl('segments', 'read-a-segment')}
-                >
-                  Size · 12 weeks
-                </Tooltip>
-              </Th>
-              <Th className="w-[90px] text-right">
-                <Tooltip
-                  content="People who entered / left in the last 7 days. Click a number to see who moved."
-                  docsHref={docsUrl('segments', 'membership-history')}
-                >
-                  This week
-                </Tooltip>
-              </Th>
-              <Th className="w-[25%] pl-4">
-                <Tooltip
-                  content="Routing rules, sinks and reports that read this segment. Editing its filter changes what they get."
-                  docsHref={docsUrl('segments')}
-                >
-                  Used by
-                </Tooltip>
-              </Th>
-              <Th className="w-[110px]">
-                <Tooltip
-                  content="When membership was last checked against the filter. Time-based filters are re-checked hourly."
-                  docsHref={docsUrl('segments', 'refresh')}
-                >
-                  Freshness
-                </Tooltip>
-              </Th>
-              <Th className="w-[130px] pr-6">Owner</Th>
-            </tr>
-          </thead>
-          <tbody ref={body}>
-            {query.isPending &&
-              SKELETON_ROWS.map((row) => (
-                <tr key={row} className="h-row border-b border-rule" data-testid="segment-skeleton">
-                  <td colSpan={6} className="pl-6">
-                    <span className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
-                  </td>
-                </tr>
-              ))}
-            {query.isSuccess && segments.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-6 py-8 text-base text-muted">
-                  <Tooltip
-                    content="A segment is a filter you keep; people enter and leave it as the graph changes."
-                    docsHref={docsUrl('segments')}
-                  >
-                    No segments yet.
-                  </Tooltip>
-                </td>
-              </tr>
+      ) : (
+        <>
+          <details open={!phone} className="md:contents">
+            <summary className="px-4 pb-3 text-base text-muted md:hidden">
+              Start from a template
+            </summary>
+            <div className="flex min-h-toolbar shrink-0 flex-wrap items-center gap-2 border-b border-rule px-4 md:px-6 py-2.5 text-base">
+              <WriteAccess>
+                <span className="text-muted">Templates:</span>
+                {offered.map((template, index) => (
+                  <span key={template.name} className="inline-flex items-center gap-2">
+                    {index > 0 && <span className="text-faint">·</span>}
+                    <Tooltip
+                      content="Opens New segment with this filter filled in."
+                      docsHref={docsUrl('segments')}
+                    >
+                      <Link
+                        to="/segments"
+                        search={{
+                          open: 'new',
+                          tab: 'filter',
+                          filter: encodeFilter(template.filter),
+                        }}
+                        className="text-accent-text hover:underline"
+                      >
+                        {template.name}
+                      </Link>
+                    </Tooltip>
+                  </span>
+                ))}
+              </WriteAccess>
+            </div>
+          </details>
+          <div className="grow overflow-visible md:overflow-auto">
+            {query.isError && (
+              <div role="alert" className="flex items-center gap-3 px-6 py-6 text-base text-ink">
+                <span>
+                  {query.error instanceof ApiError && query.error.isAuth
+                    ? query.error.message
+                    : "Segments can't be read right now."}
+                </span>
+                <Control onClick={() => void query.refetch()}>Retry</Control>
+              </div>
             )}
-            {shown.map((segment, index) => (
-              <Fragment key={segment.id}>
-                {phone && (index === 0 || index === moved.length) && (
-                  <tr className="bg-panel">
-                    <td colSpan={2} className="px-4 py-2 text-base">
-                      <span>
-                        {index < moved.length
-                          ? `Moved this week · ${moved.length}`
-                          : `No change · ${still.length}`}
-                      </span>
-                      {index < moved.length && (
-                        <span className="float-right text-fine text-muted">Joined / left</span>
-                      )}
-                    </td>
-                  </tr>
-                )}
-                <Row segment={segment} fields={fields.data?.fields ?? []} />
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
-        {query.hasNextPage && (
-          <div className="px-6 py-3">
-            <Control disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-              {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
-            </Control>
+            <table className="w-full table-fixed border-collapse">
+              <caption className="sr-only">
+                Saved segments, community size, movement, usage, freshness and owner
+              </caption>
+              <thead className="hidden md:table-header-group">
+                <tr className="border-b border-rule text-left">
+                  <Th className="w-[33%] pl-6">Segment</Th>
+                  <Th className="w-[150px] text-right">
+                    <Tooltip
+                      content="Community members in the segment now, with your team left out. The line shows the last 12 weeks."
+                      docsHref={docsUrl('segments', 'read-a-segment')}
+                    >
+                      Size · 12 weeks
+                    </Tooltip>
+                  </Th>
+                  <Th className="w-[90px] text-right">
+                    <Tooltip
+                      content="People who entered / left in the last 7 days. Click a number to see who moved."
+                      docsHref={docsUrl('segments', 'membership-history')}
+                    >
+                      This week
+                    </Tooltip>
+                  </Th>
+                  <Th className="w-[25%] pl-4">
+                    <Tooltip
+                      content="Routing rules, sinks and reports that read this segment. Editing its filter changes what they get."
+                      docsHref={docsUrl('segments')}
+                    >
+                      Used by
+                    </Tooltip>
+                  </Th>
+                  <Th className="w-[110px]">
+                    <Tooltip
+                      content="When membership was last checked against the filter. Time-based filters are re-checked hourly."
+                      docsHref={docsUrl('segments', 'refresh')}
+                    >
+                      Freshness
+                    </Tooltip>
+                  </Th>
+                  <Th className="w-[130px] pr-6">Owner</Th>
+                </tr>
+              </thead>
+              <tbody ref={body}>
+                {query.isPending &&
+                  SKELETON_ROWS.map((row) => (
+                    <tr
+                      key={row}
+                      className="h-row border-b border-rule"
+                      data-testid="segment-skeleton"
+                    >
+                      <td colSpan={6} className="pl-6">
+                        <span className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
+                      </td>
+                    </tr>
+                  ))}
+                {shown.map((segment, index) => (
+                  <Fragment key={segment.id}>
+                    {phone && (index === 0 || index === moved.length) && (
+                      <tr className="bg-panel">
+                        <td colSpan={2} className="px-4 py-2 text-base">
+                          <span>
+                            {index < moved.length
+                              ? `Moved this week · ${moved.length}`
+                              : `No change · ${still.length}`}
+                          </span>
+                          {index < moved.length && (
+                            <span className="float-right text-fine text-muted">Joined / left</span>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                    <Row segment={segment} fields={fields.data?.fields ?? []} />
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+            {query.hasNextPage && (
+              <div className="px-6 py-3">
+                <Control
+                  disabled={query.isFetchingNextPage}
+                  onClick={() => void query.fetchNextPage()}
+                >
+                  {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                </Control>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
     </>
   );
 }

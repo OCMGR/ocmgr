@@ -26,6 +26,7 @@ import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 
 import { wording } from './Attention.js';
+import { OutboxEmpty } from './empty-states.js';
 import {
   attemptOutcome,
   destinationEnabled,
@@ -501,6 +502,22 @@ function Deliveries({
       </select>
     </>
   );
+  // First run: nothing connected and nothing ever sent. A filtered view that
+  // comes back empty keeps its one line below.
+  const untouched = !Object.keys(query).length && !find && days === 7 && !pages.cursor;
+  const nothingConnected =
+    destinations.isSuccess &&
+    sinks.isSuccess &&
+    subscriptions.isSuccess &&
+    !destinations.data.destinations.length &&
+    !sinks.data.sinks.length &&
+    !subscriptions.data.subscriptions.length;
+  if (list.isSuccess && !rows.length && untouched && nothingConnected)
+    return (
+      <div className="grow overflow-y-auto">
+        <OutboxEmpty owner={owner} />
+      </div>
+    );
   return (
     <div className="ob">
       <div className="ob-tools" data-expanded={more}>
