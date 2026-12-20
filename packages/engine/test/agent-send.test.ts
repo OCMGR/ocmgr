@@ -374,6 +374,58 @@ describe.skipIf(databaseUrl() === null)('sending one member to a Claude routine'
       ),
     ).rejects.toThrow(/Claude routine/);
   });
+
+  it('erases the workflow history of a member’s hand sends with the member', async () => {
+    const destinationId = await routine('Report on this member.');
+    const memberId = await member('agent-routine-history');
+    const other = await member('agent-routine-kept');
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.workflowDefinitions).values({
+        principal: 'routine',
+        subscriptionId: destinationId,
+        revision: 1,
+        enabled: true,
+      }),
+    );
+    const dispatchFor = async (subject: string) => {
+      const sent = await sendMemberToAgent(
+        { memberId: subject, destinationId },
+        { run, actor: { type: 'user', id: 'u-1' }, fetch: transport },
+      );
+      expect(sent.sent).toBe(true);
+      const { rows } = await t.superuser.query<{ id: string }>(
+        `select d.id from workflow_dispatches d
+         join routine_deliveries r on r.workspace_id = d.workspace_id and r.event_id = d.event_key
+         where d.workspace_id = $1 and d.tenant = 'routine' and r.id = $2`,
+        [ws, sent.attemptId],
+      );
+      expect(rows).toHaveLength(1);
+      const dispatchId = rows[0]?.id as string;
+      const runId = crypto.randomUUID();
+      await t.db.tenant(ws, async (tx) => {
+        await tx
+          .insert(schema.workflowRuns)
+          .values({ id: runId, dispatchId, executionKey: 'first', principal: 'routine' });
+        await tx
+          .insert(schema.workflowSteps)
+          .values({ runId, source: 'agent', updateId: 'first', sequence: 1, digest: 'test' });
+      });
+      return { dispatchId, runId };
+    };
+    const erased = await dispatchFor(memberId);
+    const kept = await dispatchFor(other);
+    const history = (ids: { dispatchId: string; runId: string }) =>
+      t.db.tenant(ws, async (tx) => {
+        const { rows } = await tx.execute(sql`
+          select exists(select 1 from workflow_dispatches where id = ${ids.dispatchId}) as dispatch,
+                 exists(select 1 from workflow_runs where id = ${ids.runId}) as run,
+                 exists(select 1 from workflow_steps where run_id = ${ids.runId}) as step`);
+        return rows[0];
+      });
+    await redactMember(t.db, ws, { memberId, reason: 'erasure request' });
+    expect(await history(erased)).toEqual({ dispatch: false, run: false, step: false });
+    expect(await history(kept)).toEqual({ dispatch: true, run: true, step: true });
+  });
 });
 
 describe.skipIf(databaseUrl() === null)('sending one member to an agent subscription', () => {

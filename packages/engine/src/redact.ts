@@ -641,6 +641,13 @@ export async function redactMember(
           sql`${schema.agentMemberSends.createdAt}`,
         ),
       );
+    // A hand send to a Claude routine has no send row; its routine delivery
+    // names the workflow dispatch instead (migration 0374). The send path holds
+    // the same graph lock, so no reservation can land after this read.
+    const routine = schema.routineDeliveries;
+    await tx.execute(sql`select public.erase_workflow_dispatches(${tx.workspaceId}::uuid, array(
+      select ${routine.eventId} from ${routine}
+      where ${scopeWhere(scope, sql`${routine.memberId}`, sql`${routine.createdAt}`)}))`);
     const attributed = await attributedLabels(tx, scope, erasedIds);
     const restorations = await labelRestorations(tx, scope, attributed);
     const labels = withoutRestored(attributed, restorations);

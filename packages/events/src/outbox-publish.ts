@@ -68,6 +68,10 @@ export async function recordOutboxReceipts(run: TenantRunner, receipts: OutboxRe
   if (paired) await reserveWebhooks(run, receipts);
 }
 
+/** An outbound event id, alone or with the Common Room compatibility suffix. */
+const OUTBOUND_KEY =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.commonroom)?$/i;
+
 // Use an independent transaction so a reporting failure cannot discard the
 // receipt. The attempt scan retries this projection without resending data.
 export async function reserveWebhooks(
@@ -77,9 +81,24 @@ export async function reserveWebhooks(
   if (process.env.OCMGR_WORKFLOWS === 'off' || !receipts.some((r) => !r.dest.startsWith('sub_')))
     return;
   await run(async (tx) => {
+    // A redacted event's workflow history is erased by the redaction trigger
+    // (0363, with Common Room keys from 0374). Lock the events this batch names,
+    // in the delivery paths' ascending order, so a redaction either committed
+    // first and is skipped here, or waits and then finds the dispatch.
+    const ids = [...new Set(receipts.flatMap((r) => OUTBOUND_KEY.exec(r.key)?.[1] ?? []))].sort();
+    const redacted = new Set<string>();
+    if (ids.length) {
+      const rows = await tx.execute<{ id: string; redacted: boolean }>(
+        sql`select id::text as id, redacted_at is not null as redacted from outbound_events
+          where id = any(${sql.param(ids)}::uuid[]) order by id for share`,
+      );
+      for (const row of rows.rows) if (row.redacted) redacted.add(row.id);
+    }
+    const live = receipts.filter((r) => !redacted.has(OUTBOUND_KEY.exec(r.key)?.[1] ?? ''));
+    if (!live.length) return;
     await tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
       select f.id,r.tenant,r.dest,r.key,'webhook.'||r.tenant||'.'||r.transport||'.'||r.dest
-      from jsonb_to_recordset(${JSON.stringify(receipts)}::jsonb) as r(tenant text,dest text,key text,transport text)
+      from jsonb_to_recordset(${JSON.stringify(live)}::jsonb) as r(tenant text,dest text,key text,transport text)
       cross join lateral(select id,enabled,plan,created_at from workflow_definitions where subscription_id=r.dest order by revision desc limit 1) f
       join outbox_deliveries d on d.tenant=r.tenant and d.destination_id=r.dest and d.event_key=r.key
       where d.transport_id=r.transport and f.enabled and f.plan ? 'webhook_key' and d.first_at>=f.created_at and r.tenant=d.workspace_id::text
