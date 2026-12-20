@@ -6,6 +6,8 @@ For changes to the code, read [CONTRIBUTING.md](../CONTRIBUTING.md) and
 
 For Outbox work, see [provider evidence and source coverage](outbox-provider-evidence.md).
 
+For post-delivery reports, see the [Hermes and OpenClaw plugins](../plugins/README.md).
+
 ## Run the checks
 
 Use the Node and pnpm versions specified by the repository. Start Docker for

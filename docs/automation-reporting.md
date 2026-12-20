@@ -47,7 +47,13 @@ The same plan works through `ocmgr events reporting --input '…' --json` and `P
 
 Settle the same step when the decision arrives. Report timeout on expiry. Keep message text, prompts and credentials out of reports. For Claude routines an owner supplies the `cr_` destination and pairs a dedicated empty-scope API key by ID in `plan.webhook_key`. Use a separately authenticated reporting connector. Manual and scheduled fires include a per-send reference. A session link opens Claude for authorised users. If the result is uncertain, inspect the routine history before firing again.
 
-## Optional local lifecycle pilot
+## Install a host reporter
+
+The [Hermes and OpenClaw plugins](../plugins/README.md) observe the host for you.
+Use the Hermes plugin with a single `execution` step. OpenClaw can also track `announcement`.
+Use the step label **Run agent**. A completed turn alone cannot confirm a welcome message.
+
+## Write a custom reporter
 
 [The adapter](../scripts/agent-reporting.mjs) runs inside a trusted plugin. It has no network listener. Only enable it where the host can persist an exact mapping between an incoming delivery and a local execution. Choose one reporter for each workflow. The adapter and explicit agent calls should not compete for the same execution.
 

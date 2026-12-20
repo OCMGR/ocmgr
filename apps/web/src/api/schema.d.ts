@@ -10671,6 +10671,11 @@ export interface operations {
           execution_key?: string;
           /** Format: uuid */
           previous_run?: string;
+          /**
+           * @description For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.
+           * @enum {string}
+           */
+          reporting_host?: 'Hermes' | 'OpenClaw';
           update?: {
             update_id: string;
             sequence: number;

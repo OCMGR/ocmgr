@@ -57,12 +57,15 @@ export async function journal(
     .insert(history)
     .values({ itemId: item.id, actor, action, key, comment: comment ?? null });
   if (silent) return;
+  // A manual reopen keeps its command name in the activity history. Both
+  // manual and automatic reopens use the same notification preference.
+  const event = action === 'reopen' ? 'reopened' : action;
   // Only explicitly subscribed recipients can generate a delivery intent.
   await tx.execute(sql`insert into attention_notifications(item_id,recipient,key,kind)
- select ${item.id},recipient,${`${item.id}:${item.episode}:${key}`},${action}
+ select ${item.id},recipient,${`${item.id}:${item.episode}:${key}`},${event}
  from attention_preferences p where (recipient='workspace' and ${item.principal === 'workspace' && item.kind === 'issue'}
  or (${item.source === 'gateway' && item.kind === 'request'} and recipient like 'user:%' and attention_owner(substr(recipient,6))) or recipient=${item.assignee} or exists(select 1 from attention_followers f where f.item_id=${item.id} and f.recipient=p.recipient and following))
- and (settings->'events') ? ${action} and not exists(select 1 from attention_followers f where f.item_id=${item.id} and f.recipient=p.recipient and muted_until>now())
+ and (settings->'events') ? ${event} and not exists(select 1 from attention_followers f where f.item_id=${item.id} and f.recipient=p.recipient and muted_until>now())
  on conflict do nothing`);
 }
 export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {

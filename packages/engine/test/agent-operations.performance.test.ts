@@ -34,6 +34,7 @@ import {
   recoverAttention,
   reportAction,
   reportProgress,
+  runInput,
   startRun,
   summariseAttention,
   triage,
@@ -342,7 +343,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     const ws = await seedWorkspace(t.system);
     await t.db.tenant(ws, async (tx) => {
       await tx.execute(
-        sql`insert into attention_preferences(recipient,settings) values('workspace','{"enabled":true,"events":["opened"]}')`,
+        sql`insert into attention_preferences(recipient,settings) values('workspace','{"enabled":true,"events":["opened","reopened"]}')`,
       );
       await tx.execute(
         sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state) select ${ws},'hook',n::text,n::text,now(),now(),'failed' from generate_series(1,143)n`,
@@ -400,6 +401,11 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         key: 'reopen',
       });
       expect(reopened.item.impact).toBe(2);
+      expect(reopened.activity.some((entry) => entry.action === 'reopen')).toBe(true);
+      expect(
+        (await tx.execute(sql`select kind from attention_notifications where kind='reopened'`))
+          .rows,
+      ).toHaveLength(1);
       await tx.execute(sql`update outbox_deliveries set state='received'`);
       await projectAttention(tx);
       expect((await summariseAttention(tx, owner)).issues).toBe(0);
@@ -707,22 +713,92 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       ),
     ).rejects.toThrow();
   });
-  it('allows an early report only on its exact binding and preserves the later receipt', async () => {
+  async function testSubscription() {
     const ws = await seedWorkspace(t.system),
       id = randomUUID(),
-      event = randomUUID(),
       sub = `sub_${randomUUID()}`;
     const actor = operationsAccess({ type: 'api', id }, false, false),
-      tenant = mcpTenantId(ws, actor.principal),
-      delivery = mcpLiveEventId(ws, event, tenant, sub);
+      tenant = mcpTenantId(ws, actor.principal);
     await t.superuser.query(
-      "insert into api_keys(id,workspace_id,name,prefix,secret_hash,scopes,created_by_type) values($1::uuid,$2,'Test',$1::uuid::text,repeat('a',64),array['read','write'],'user')",
+      "insert into api_keys(id,workspace_id,name,prefix,secret_hash,scopes,created_by_type) values($1::uuid,$2,'Test',$1::uuid::text,repeat(replace($1::uuid::text,'-',''),2),array['read','write'],'user')",
       [id, ws],
     );
     await t.superuser.query(
       "insert into mcp_subscriptions(workspace_id,id,principal,client_id,event_name,arguments,callback_hash,expires_at) values($1,$2,$3,$3,'member.created','{}','test',now()+interval '1 day')",
       [ws, sub, actor.principal],
     );
+    return { ws, actor, tenant, sub, id };
+  }
+  it('checks the host and plan before recording any part of a plugin update', async () => {
+    const { ws, actor, tenant, sub } = await testSubscription();
+    const setup = (keys: string[], host: 'OpenClaw' | 'Hermes' = 'OpenClaw') =>
+      t.db.tenant(ws, async (tx) => {
+        const next = randomUUID();
+        const transport = mcpLiveEventId(ws, next, tenant, sub);
+        await configureReporting(tx, actor, {
+          id: sub,
+          enabled: true,
+          plan: {
+            agent: host,
+            name: 'Welcome',
+            steps: keys.map((key) => ({ key, label: key, optional: false })),
+          },
+        });
+        await reportingReference(tx, tenant, sub, next, transport);
+        return transport;
+      });
+    const basic = { key: 'execution', state: 'completed' };
+    const send = (delivery: string, host: string, extra = false, sequence = 1) =>
+      t.db.tenant(ws, (tx) =>
+        startRun(
+          tx,
+          actor,
+          runInput.parse({
+            subscription: sub,
+            delivery,
+            reporting_host: host,
+            execution_key: 'host_run',
+            update: {
+              update_id: `update_${sequence}`,
+              sequence,
+              state: 'completed',
+              steps: extra ? [basic, { key: 'announcement', state: 'failed' }] : [basic],
+            },
+          }),
+        ),
+      );
+    const custom = await setup(['step_1']);
+    await expect(send(custom, 'OpenClaw')).rejects.toThrow('matching host');
+    const one = await setup(['execution']);
+    await expect(send(one, 'Hermes')).rejects.toThrow('matching host');
+    expect((await t.db.tenant(ws, (tx) => listAutomations(tx, owner, { limit: 20 }))).runs).toEqual(
+      [],
+    );
+    const first = await send(one, 'OpenClaw', true);
+    expect(first.state).toBe('completed');
+    expect(first.updates[0]?.steps).toEqual([expect.objectContaining(basic)]);
+    expect((await send(one, 'OpenClaw', true)).id).toBe(first.id);
+    const both = await setup(['execution', 'announcement']);
+    const missing = await send(both, 'OpenClaw');
+    expect(missing.state).toBe('waiting');
+    expect(missing.updates[0]?.steps[1]).toMatchObject({
+      key: 'announcement',
+      state: 'waiting',
+      reason: 'unknown',
+    });
+    expect((await t.db.tenant(ws, (tx) => summariseAttention(tx, owner))).requests).toBe(0);
+    const failed = await send(both, 'OpenClaw', true, 2);
+    expect(failed.state).toBe('failed');
+    expect(failed.updates).toHaveLength(2);
+    expect((await send(both, 'OpenClaw', true, 2)).updates).toHaveLength(2);
+    const hermes = await setup(['execution'], 'Hermes');
+    await expect(send(hermes, 'Hermes', true)).rejects.toThrow('execution result');
+    expect((await send(hermes, 'Hermes')).state).toBe('completed');
+  });
+  it('allows an early report only on its exact binding and preserves the later receipt', async () => {
+    const { ws, actor, tenant, sub, id } = await testSubscription();
+    const event = randomUUID();
+    const delivery = mcpLiveEventId(ws, event, tenant, sub);
     await t.db.tenant(ws, async (tx) => {
       await configureReporting(tx, actor, {
         id: sub,

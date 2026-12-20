@@ -1,0 +1,9 @@
+name: datum-reporting
+version: 0.1.0
+description: Report selected MCP webhook turns and human input requests to Datum.
+provides_hooks:
+  - pre_gateway_dispatch
+  - pre_llm_call
+  - on_human_input_request
+  - on_human_input_resolved
+  - on_session_end

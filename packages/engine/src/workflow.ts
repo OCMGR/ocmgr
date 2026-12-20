@@ -87,6 +87,12 @@ export const runInput = z.strictObject({
   subscription: z.string().max(256),
   execution_key: operationKey.default('initial'),
   previous_run: z.uuid().optional(),
+  reporting_host: z
+    .enum(['Hermes', 'OpenClaw'])
+    .optional()
+    .describe(
+      'For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.',
+    ),
   update: update.optional(),
 });
 export const progressInput = update.extend({ run_id: z.uuid(), handoff_id: z.uuid().optional() });
@@ -368,6 +374,55 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     })),
   });
 }
+// Check the opted-in host and project its observation in the same transaction
+// as the start. A failed check must never create a phantom running workflow.
+// The host is a precondition, not a credential. binding() still authenticates it.
+function hostUpdate(q: z.infer<typeof runInput>, definition: z.infer<typeof plan>) {
+  const { reporting_host: host, update: observed } = q;
+  if (!host) return observed;
+  const keys = definition.steps
+    .map((step) => step.key)
+    .sort()
+    .join(',');
+  if (
+    !observed ||
+    definition.agent !== host ||
+    !q.subscription.startsWith('sub_') ||
+    definition.executor ||
+    definition.webhook_key ||
+    !(keys === 'execution' || (host === 'OpenClaw' && keys === 'announcement,execution'))
+  )
+    return conflict('The subscription needs a matching host reporting plan.');
+  const [execution, announcement] = observed.steps;
+  if (
+    execution?.key !== 'execution' ||
+    observed.steps.length > 2 ||
+    (announcement &&
+      (host !== 'OpenClaw' ||
+        announcement.key !== 'announcement' ||
+        execution.state !== 'completed'))
+  )
+    return conflict('Expected an execution result and optional OpenClaw announcement.');
+  if (keys === 'execution') return { ...observed, steps: [execution], state: execution.state };
+  if (execution.state !== 'completed') return { ...observed, state: execution.state };
+  if (announcement) {
+    return {
+      ...observed,
+      state: announcement.state === 'skipped' ? ('completed' as const) : announcement.state,
+    };
+  }
+  // Execution ended. Missing delivery evidence is neither success nor a
+  // request for the user. A later receipt may still settle the same run.
+  return {
+    ...observed,
+    state: 'waiting' as const,
+    steps: [
+      execution,
+      { key: 'announcement', attempt: 1, state: 'waiting' as const, reason: 'unknown' as const },
+    ],
+  };
+}
+
 export async function startRun(
   tx: TenantTx,
   a: OperationsAccess,
@@ -389,7 +444,8 @@ export async function startRun(
     )
     .for('update');
   if (!d) return unavailable();
-  await binding(tx, a, d.id, true);
+  const { definition } = await binding(tx, a, d.id, true);
+  const initial = hostUpdate(q, definition);
   const [prior] = await tx
     .select()
     .from(runs)
@@ -431,7 +487,7 @@ export async function startRun(
       .set({ latestRun: id, state: 'running', updatedAt: new Date() })
       .where(eq(dispatches.id, d.id));
   }
-  return q.update ? reportProgress(tx, a, { ...q.update, run_id: id }) : showRun(tx, a, id);
+  return initial ? reportProgress(tx, a, { ...initial, run_id: id }) : showRun(tx, a, id);
 }
 export async function reportProgress(
   tx: TenantTx,
