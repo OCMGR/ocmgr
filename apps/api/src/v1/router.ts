@@ -129,9 +129,11 @@ export function v1Router(deps: ServerDeps & { limiter: RateLimiter }): Hono<ApiE
   for (const route of boundRoutes()) {
     const scope = route.scope ?? (route.definition.write ? 'write' : 'read');
     // An explicitly paired report-only credential has zero general API scopes.
-    // Only the two progress endpoints may ask the engine to verify its binding.
+    // Only the progress endpoints may ask the engine to verify its binding.
     const reporting =
-      route.tool === 'start_workflow_run' || route.tool === 'report_workflow_progress';
+      route.tool === 'automation_callback' ||
+      route.tool === 'start_workflow_run' ||
+      route.tool === 'report_workflow_progress';
     const handler = async (c: Context<ApiEnv>) => {
       const principal = c.get('principal');
       // Hono discards the GET body for HEAD. Avoid opening an unread file stream

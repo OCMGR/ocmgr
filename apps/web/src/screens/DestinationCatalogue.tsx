@@ -9,6 +9,7 @@ import {
 } from '../ui/IntegrationCatalogue.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { cx } from '../ui/primitives.js';
+import { automationNames } from './AutomationSetup.js';
 import { recordOptions } from './Sinks.js';
 
 // Labels and descriptions only. Supported transports always come from the instance.
@@ -65,6 +66,13 @@ const copy: Record<string, [string, string, string]> = {
     'Run a Claude routine when a community event matches your filters.',
     'AI routine',
   ],
+  chatgpt_workspace_agent: [
+    'ChatGPT workspace agent',
+    'Start a ChatGPT workspace agent and follow the run in Automations.',
+    'Automation',
+  ],
+  n8n: ['n8n', 'Start an n8n workflow and report each step back to Datum.', 'Automation'],
+  zapier: ['Zapier', 'Trigger a Zap and report its progress back to Datum.', 'Automation'],
   webhook: ['Webhook', 'Send selected events as signed HTTP requests to your endpoint.', 'HTTP'],
   rabbitmq: ['RabbitMQ', 'Publish community events to a RabbitMQ exchange.', 'Message broker'],
   aws_sqs: ['Amazon SQS', 'Queue events for your workers to process at their own pace.', 'Queue'],
@@ -116,12 +124,15 @@ export function destinationOptions(
   }));
   const events = [
     { type: 'claude_routine', label: 'Claude routine' },
+    // Datum delivers automations itself, so they are always available.
+    ...Object.entries(automationNames).map(([type, label]) => ({ type, label })),
     { type: 'webhook', label: 'Webhook' },
     ...(configured && types?.types
       ? types.types.filter(
           (t) =>
             t.type !== 'webhook' &&
             t.type !== 'claude_routine' &&
+            !Object.hasOwn(automationNames, t.type) &&
             (t.type !== 'hookdeck' || types.webhooksOnly === false),
         )
       : []),

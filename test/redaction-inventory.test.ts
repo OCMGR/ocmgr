@@ -11,6 +11,7 @@ import { Output } from '../packages/cli/src/output.js';
 import { CONNECTORS } from '../packages/connectors/registry/src/index.js';
 import { renderSetup } from '../packages/core/src/connector.js';
 import { SECRET_COLUMNS } from '../packages/db/src/schema/vault.js';
+import { AUTOMATION_TYPES } from '../packages/events/src/automation-providers.js';
 import { RoutineCredentials } from '../packages/events/src/claude-routine.js';
 import { DestinationKind } from '../packages/events/src/destinations.js';
 import { redactDeliveryFields } from '../packages/events/src/logging.js';
@@ -30,10 +31,15 @@ function keysOf(schema: {
   if (schema._def?.schema) return keysOf(schema._def.schema as Parameters<typeof keysOf>[0]);
   throw new Error('Destination schema no longer exposes its object shape; update this inventory');
 }
+// Kinds OCMGR delivers itself rather than through the delivery service.
+const ownDelivery = new Set<string>(['claude_routine', ...AUTOMATION_TYPES.map((t) => t.type)]);
 const destinationFields = DestinationKind.options.map((kind) => {
   // This OCMGR sender uses its own HTTP delivery; its public credential schema
   // belongs to OCMGR rather than to the upstream SDK's transport catalogue.
   if (kind === 'claude_routine') return { kind, fields: Object.keys(RoutineCredentials.shape) };
+  // Automations are delivered by OCMGR too; their credential fields are its own.
+  const automation = AUTOMATION_TYPES.find((t) => t.type === kind);
+  if (automation) return { kind, fields: automation.credentialFields.map((f) => f.key) };
   const module = requireEvents(
     `@hookdeck/outpost-sdk/models/components/${kind.replaceAll('_', '')}credentials.js`,
   );
@@ -139,7 +145,7 @@ describe('redaction inventory against the existing logger boundary', () => {
     // Names come from all supported SDK credential schemas. A non-secret-sounding
     // config name proves registration, rather than the regex safety net, protects it.
     const metadata = destinationFields
-      .filter(({ kind }) => kind !== 'claude_routine')
+      .filter(({ kind }) => !ownDelivery.has(kind))
       .map(({ kind, fields }) => ({
         type: kind,
         label: kind,
@@ -161,7 +167,7 @@ describe('redaction inventory against the existing logger boundary', () => {
         apiKey: marker,
       });
       const types = await client.destinationTypes();
-      expect(types).toHaveLength(DestinationKind.options.length - 1);
+      expect(types).toHaveLength(DestinationKind.options.length - ownDelivery.size);
       for (const type of types) {
         for (const field of [
           ...type.credentialFields,

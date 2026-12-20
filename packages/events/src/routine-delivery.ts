@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { agentTextScrubber } from '@ocmgr/core';
+import { agentTextScrubber, memberRef } from '@ocmgr/core';
 import { readUsageLimit, schema, type TenantTx, type Tx } from '@ocmgr/db';
 import { egressFetch, readJsonBounded } from '@ocmgr/egress';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
 import { and, eq, inArray, isNull, lte, not, sql } from 'drizzle-orm';
 import { agentGraph } from './agent-privacy.js';
+import {
+  isAutomation,
+  type ProviderResult,
+  type ProviderSend,
+  sendProvider,
+} from './automation-providers.js';
 import {
   RoutineUrl,
   routineHeaders,
@@ -16,8 +22,7 @@ import { recordedEventColumns } from './log.js';
 import type { TenantRunner } from './publish.js';
 import { routineRow, routineVault } from './routine-store.js';
 import { agentPersonalData, agentPseudonymous } from './settings.js';
-
-import { routineReportContext } from './workflow-dispatch.js';
+import { reportingReference, routineReportContext } from './workflow-dispatch.js';
 
 const d = schema.routineDeliveries;
 type BillingMode = 'off' | 'polar';
@@ -158,6 +163,7 @@ export async function scanRoutineEvents(tx: TenantTx, now = new Date()) {
           .values({
             id: `rd_${randomUUID()}`,
             destinationId: destination.id,
+            routeVersion: destination.routeVersion,
             eventId: event.id,
             nextAttemptAt: now,
           });
@@ -173,7 +179,11 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
   // Do not automatically repeat an HTTP call whose process died before recording its result.
   await tx
     .update(d)
-    .set({ status: 'failed', errorCode: 'outcome_unknown', finishedAt: now })
+    .set({
+      status: sql`case when consumed_at is null then 'failed' else 'success' end`,
+      errorCode: sql`case when consumed_at is null then 'outcome_unknown' end`,
+      finishedAt: now,
+    })
     .where(
       and(
         eq(d.status, 'sending'),
@@ -191,6 +201,7 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
       select ${d.destinationId} as destination_id, sum(cardinality(${recentAttempts(now)}))::int as fired
       from ${d}
       where ${d.lastAttemptAt} > ${now}::timestamptz - interval '1 hour'
+      and ${d.destinationId} in (select id from routine_destinations where provider='claude_routine')
       group by ${d.destinationId}
     ), ranked as (
       select ${d.id} as id, ${d.nextAttemptAt} as next_attempt_at,
@@ -198,14 +209,15 @@ export async function sweepRoutines(tx: TenantTx, now = new Date(), billing: Bil
           partition by ${d.destinationId}
           order by ${d.test} desc, ${d.nextAttemptAt}, ${d.id}
         ) as position,
-        coalesce(recent.fired, 0) as fired
+        coalesce(recent.fired, 0) as fired,
+        (select provider from routine_destinations r where r.id=${d.destinationId}) provider
       from ${d}
       left join recent on recent.destination_id = ${d.destinationId}
       where ${d.status} = 'pending' and ${d.nextAttemptAt} <= ${now}::timestamptz
         ${capped ? sql`and ${capped}` : sql``}
     )
     select id from ranked
-    where position <= ${ROUTINE_FIRES_PER_HOUR} - fired
+    where provider<>'claude_routine' or position <= ${ROUTINE_FIRES_PER_HOUR} - fired
     order by next_attempt_at, id
     limit 500`);
   return due.rows.map((row) => ({ id: row.id }));
@@ -242,11 +254,13 @@ export async function deliverRoutine(
       .update(d)
       .set({ status: 'skipped', errorCode: 'backlog_expired', finishedAt: now })
       .where(and(eq(d.id, id), eq(d.status, 'pending'), backlogExpired(now)));
-    const usage = await tx.execute<{ fired: number }>(sql`
+    if (destination.provider === 'claude_routine') {
+      const usage = await tx.execute<{ fired: number }>(sql`
       select coalesce(sum(cardinality(${recentAttempts(now)})), 0)::int as fired
       from ${d} where ${d.destinationId} = ${destination.id}
         and ${d.lastAttemptAt} > ${now}::timestamptz - interval '1 hour'`);
-    if ((usage.rows[0]?.fired ?? 0) >= ROUTINE_FIRES_PER_HOUR) return null;
+      if ((usage.rows[0]?.fired ?? 0) >= ROUTINE_FIRES_PER_HOUR) return null;
+    }
     const [row] = await tx
       .update(d)
       .set({
@@ -265,8 +279,20 @@ export async function deliverRoutine(
         .where(eq(d.id, id));
       return null;
     }
+    if (row.consumedAt) {
+      await tx
+        .update(d)
+        .set({ status: 'success', finishedAt: now, errorCode: null })
+        .where(eq(d.id, id));
+      return null;
+    }
     if (destination.disabledAt) return skip('disabled');
-    if (!RoutineUrl.safeParse(destination.url).success) return skip('invalid_url');
+    if (row.routeVersion !== null && row.routeVersion !== destination.routeVersion)
+      return skip('route_changed');
+    if (destination.provider === 'claude_routine' && !RoutineUrl.safeParse(destination.url).success)
+      return skip('invalid_url');
+    let topic = 'test',
+      subject: string | undefined;
     let text: string;
     if (row.test)
       text = `DATUM TEST — this is a connection test, not a community event. Confirm that the Datum connector is available. Do not perform community actions or fetch this test ID.\nTest id: ${row.eventId}`;
@@ -291,6 +317,9 @@ export async function deliverRoutine(
           .where(eq(schema.memberProfiles.memberId, event.payload.member_id));
         if (typeof profile?.attrs.name === 'string') name = profile.attrs.name;
       }
+      topic = event.topic;
+      if (typeof event.payload.member_id === 'string')
+        subject = pseudonymous ? memberRef(event.payload.member_id) : event.payload.member_id;
       text = routineText(event, personal, destination.instructions, name, pseudonymous);
       if (pseudonymous) {
         const graph = await agentGraph(
@@ -300,7 +329,14 @@ export async function deliverRoutine(
         text = agentTextScrubber(graph.members, true)(text);
       }
     }
-    if (!row.test) text += await routineReportContext(tx, destination.id, row.eventId, id);
+    const provider = destination.provider;
+    if (!isAutomation(provider) && provider !== 'claude_routine') return skip('invalid_url');
+    // n8n and Zapier must claim each delivery through the callback, which is refused
+    // while workflows are off. Sending anyway would only start runs that fail and retry.
+    if ((provider === 'n8n' || provider === 'zapier') && process.env.OCMGR_WORKFLOWS === 'off')
+      return skip('workflows_off');
+    if (!row.test && provider === 'claude_routine')
+      text += await routineReportContext(tx, destination.id, row.eventId, id);
     // Vault fence shared (or held exclusive): only excludes erasure and rotation (ADR 0053).
     const vault = await routineVault().forWorkspace(tx);
     const token = vault
@@ -308,12 +344,51 @@ export async function deliverRoutine(
       .toString();
     await tx
       .update(d)
-      .set({ attemptTimes: sql`array_append(${d.attemptTimes}, ${now}::timestamptz)` })
+      .set({
+        routeVersion: destination.routeVersion,
+        attemptTimes: sql`array_append(${d.attemptTimes}, ${now}::timestamptz)`,
+      })
       .where(eq(d.id, id));
-    return { url: destination.url, token, text, attempts: row.attempts };
+    let send: ProviderSend | undefined;
+    if (isAutomation(provider)) {
+      const ref = row.test
+        ? undefined
+        : await reportingReference(tx, 'routine', destination.id, row.eventId, id);
+      const config = destination.providerConfig;
+      if (
+        config.reporter_key &&
+        ((!ref && !row.test) ||
+          !(
+            await tx.execute(
+              sql`select 1 from api_keys where id=${config.reporter_key} and revoked_at is null and cardinality(scopes)=0`,
+            )
+          ).rows.length)
+      )
+        return skip('reporter_unavailable');
+      if (provider === 'chatgpt_workspace_agent' && ref && config.reporter_key)
+        text += `\nUse the paired Datum reporter for this reference only: ${JSON.stringify(ref)}`;
+      send = {
+        provider,
+        config,
+        ...(destination.hookId ? { hookId: destination.hookId } : {}),
+        secrets: JSON.parse(token),
+        id,
+        destination: destination.id,
+        text,
+        topic,
+        eventId: row.eventId,
+        ...(subject ? { memberRef: subject } : {}),
+        tracking: !!ref,
+        steps: ref?.steps ?? [],
+        test: row.test,
+      };
+    }
+    return { url: destination.url, token, text, attempts: row.attempts, send };
   });
   if (!prepared) return;
-  const fired = await fireRoutine(prepared, options.fetch);
+  const fired: ProviderResult = prepared.send
+    ? await sendProvider(prepared.send, options.fetch)
+    : await fireRoutine(prepared, options.fetch);
   let status: typeof d.$inferSelect.status = fired.outcome === 'retry' ? 'pending' : fired.outcome;
   const { code, sessionUrl, retryAfter } = fired;
   const completedAt = options.now ?? new Date();
@@ -322,11 +397,16 @@ export async function deliverRoutine(
     await tx
       .update(d)
       .set({
-        status,
-        errorCode: code,
+        status: sql`case when consumed_at is not null then 'success' else ${status} end`,
+        errorCode: sql`case when consumed_at is not null then null else ${code} end`,
         sessionUrl: sessionUrl ?? null,
+        sessionId: fired.sessionId ?? null,
+        ...(fired.providerRun ? { providerRun: fired.providerRun, checkAfter: completedAt } : {}),
         nextAttemptAt: routineRetryAt(prepared.attempts, retryAfter, completedAt),
-        finishedAt: status === 'pending' ? null : completedAt,
+        finishedAt:
+          status === 'pending'
+            ? sql`case when consumed_at is not null then now() end`
+            : completedAt,
       })
       .where(and(eq(d.id, id), eq(d.status, 'sending')));
   });
@@ -345,6 +425,7 @@ export async function fireRoutine(
   outcome: 'success' | 'retry' | 'failed';
   code: string | null;
   sessionUrl?: string;
+  sessionId?: string;
   retryAfter: string | null;
 }> {
   try {
@@ -360,11 +441,18 @@ export async function fireRoutine(
     );
     if (response.ok) {
       // HTTP success is final even when the optional session link cannot be read.
-      let sessionUrl: string | undefined;
+      let sessionUrl: string | undefined, sessionId: string | undefined;
       try {
-        sessionUrl = routineSessionUrl(
-          await readJsonBounded(response, { maxBytes: 16384, timeoutMs: 5000 }),
-        );
+        const body = await readJsonBounded(response, { maxBytes: 16384, timeoutMs: 5000 });
+        sessionUrl = routineSessionUrl(body);
+        const sid = (body as { claude_code_session_id?: unknown })?.claude_code_session_id;
+        if (
+          typeof sid === 'string' &&
+          /^session_[a-zA-Z0-9_-]{1,200}$/.test(sid) &&
+          !sid.includes(prepared.token) &&
+          (!(body as { claude_code_session_url?: unknown }).claude_code_session_url || sessionUrl)
+        )
+          sessionId = sid;
       } catch {
         /* Never retry a successful fire. */
       }
@@ -373,6 +461,7 @@ export async function fireRoutine(
         outcome: 'success',
         code: null,
         ...(sessionUrl ? { sessionUrl } : {}),
+        ...(sessionId ? { sessionId } : {}),
         retryAfter: null,
       };
     }
