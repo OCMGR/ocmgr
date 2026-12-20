@@ -164,6 +164,11 @@ async function saveAutomation(
   actor: Actor,
   row?: typeof destinations.$inferSelect,
 ) {
+  if (provider !== 'chatgpt_workspace_agent' && process.env.OCMGR_WORKFLOWS === 'off')
+    throw new DestinationConfigError(
+      'Workflow reporting is off on this instance.',
+      'n8n and Zapier destinations confirm each delivery through workflow reporting. Set OCMGR_WORKFLOWS=on.',
+    );
   const id = row?.id ?? `cr_${randomUUID()}`;
   const old = row ? await automationSecrets(tx, row) : {};
   const fields = { ...row?.providerConfig, ...input.config };
@@ -209,11 +214,9 @@ async function saveAutomation(
         'Create an API key with no general scopes and enter its ID.',
       );
   }
-  if (provider === 'zapier' && row?.hookId && row.providerConfig.reporter_key !== key)
-    throw new DestinationConfigError(
-      'Disconnect the Zap first.',
-      'Turn off the Zap before changing its reporting key.',
-    );
+  // Rotating the reporter also revokes a stale hook, even if the Zap was deleted.
+  const unpair = provider === 'zapier' && row && row.providerConfig.reporter_key !== key;
+  if (unpair) delete old.endpoint;
   const tokenEnc = await sealAutomation(tx, id, provider === 'zapier' ? old : secrets);
   const values = {
     provider,
@@ -235,6 +238,7 @@ async function saveAutomation(
       .update(destinations)
       .set({
         ...values,
+        ...(unpair ? { hookId: null, disabledAt: row.disabledAt ?? new Date() } : {}),
         routeVersion: row.routeVersion + 1,
         ...(added.length
           ? {
@@ -373,17 +377,27 @@ export async function enableRoutine(
   actor: Actor,
   archive = false,
 ) {
+  await lockWorkspace(tx, 'shared');
   const current = await routineRow(tx, id, { lockForUpdate: true });
-  if (enabled && current.provider === 'zapier' && !current.hookId)
+  const unpaired = current.provider === 'zapier' && !current.hookId;
+  if (enabled && unpaired && !current.archivedAt)
     throw new DestinationConfigError('No Zap is paired.', 'Enable the Zap in Zapier first.');
   if (!enabled && current.archivedAt) return routineDestination(tx, id);
   // Switching on (or restoring) a destination that was off starts it from now:
   // a backlog of the events it missed would be one Claude run each.
-  const switchedOn = enabled && current.disabledAt !== null;
+  const switchedOn = enabled && !unpaired && current.disabledAt !== null;
+  // A Zap may disconnect and reconnect while the workspace owner has delivery paused.
+  // Keep this owner-only state out of the public provider settings and webhook input.
+  const zapState = current.provider === 'zapier' ? await automationSecrets(tx, current) : undefined;
+  if (zapState) {
+    if (enabled) delete zapState.ownerPaused;
+    else zapState.ownerPaused = 'true';
+  }
   await tx
     .update(destinations)
     .set({
-      disabledAt: enabled ? null : new Date(),
+      disabledAt: enabled && !unpaired ? null : new Date(),
+      ...(zapState ? { tokenEnc: await sealAutomation(tx, id, zapState) } : {}),
       archivedAt: archive ? new Date() : null,
       ...(switchedOn ? { enabledAt: sql`clock_timestamp()` } : {}),
     })

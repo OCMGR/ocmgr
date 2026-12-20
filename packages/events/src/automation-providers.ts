@@ -284,7 +284,12 @@ export async function checkProvider(
       return [401, 403, 404].includes(res.status) ? 'unavailable' : 'retry';
     }
     const data = z
-      .object({ id: z.string().optional(), workflowId: z.string().optional(), status: z.string() })
+      .object({
+        // n8n's public API documents numeric IDs while current releases return strings.
+        id: z.union([z.string(), z.number().transform(String)]).optional(),
+        workflowId: z.union([z.string(), z.number().transform(String)]).optional(),
+        status: z.string(),
+      })
       .parse(await readJsonBounded(res, { maxBytes: 32768, timeoutMs: 5000 }));
     if (!chat && (data.workflowId !== config.workflow_id || data.id !== id)) return 'unavailable';
     if (chat) return z.enum(providerStates).safeParse(data.status).data ?? 'retry';

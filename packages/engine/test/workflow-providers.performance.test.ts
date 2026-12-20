@@ -3,12 +3,15 @@ import {
   checkProvider,
   createRoutine,
   deliverRoutine,
+  enableRoutine,
   fireRoutine,
   listOutbox,
   recordEvent,
+  routineRow,
   sendProvider,
   sweepRoutines,
   type TenantRunner,
+  updateRoutine,
 } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -75,6 +78,21 @@ it('uses one OpenAI idempotency key, requests tracking only on opt-in and keeps 
       async () => Response.json({ workflowId: 'other', id: '11', status: 'success' }),
     ),
   ).toBe('unavailable');
+});
+it('reads n8n execution IDs whether the API returns them as strings or numbers', async () => {
+  for (const ids of [
+    { id: '11', workflowId: '77' },
+    { id: 11, workflowId: 77 },
+  ])
+    expect(
+      await checkProvider(
+        'n8n',
+        { workflow_id: '77' },
+        { endpoint: url, read_key: token },
+        '11',
+        async () => Response.json({ ...ids, status: 'success' }),
+      ),
+    ).toBe('completed');
 });
 it('rejects conflicting Claude IDs without repeating a fire', async () => {
   const result = await fireRoutine(
@@ -292,6 +310,67 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     const second = await call({ ...ref, execution_id: '181', action: 'claim', delivery: other.id });
     expect(second.proceed).toBe(true);
     expect(second.run_id).not.toEqual(first.run_id);
+  });
+  it('neither creates nor sends n8n deliveries while workflows are off', async () => {
+    const { run, id, ws } = await setup('n8n');
+    vi.stubEnv('OCMGR_WORKFLOWS', 'off');
+    try {
+      let sent = 0;
+      await deliverRoutine(run, id, {
+        fetch: async () => {
+          sent++;
+          return Response.json({ ok: true });
+        },
+      });
+      expect(sent).toBe(0);
+      const row = await run((tx) =>
+        tx.execute<{ status: string; error_code: string | null }>(
+          sql`select status,error_code from routine_deliveries where id=${id}`,
+        ),
+      );
+      expect(row.rows[0]).toEqual({ status: 'skipped', error_code: 'workflows_off' });
+      await expect(
+        t.db.tenant(ws, (tx) =>
+          createRoutine(
+            tx,
+            {
+              type: 'n8n',
+              topics: ['member.created'],
+              config: { workflow: 'Off', workflow_id: '9', reporter_key: randomUUID() },
+              credentials: { token, endpoint: url },
+            },
+            actor,
+          ),
+        ),
+      ).rejects.toThrow(/Workflow reporting is off/);
+    } finally {
+      vi.stubEnv('OCMGR_WORKFLOWS', undefined);
+    }
+  });
+  it('does not let a Zap undo an owner pause and lets the owner revoke an orphaned hook', async () => {
+    const { ws, run, subscription, call } = await setup('zapier');
+    const route = () => run((tx) => routineRow(tx, subscription));
+    const first = await route();
+    await run((tx) => enableRoutine(tx, subscription, false, actor));
+    await call({ action: 'unsubscribe', hook_id: first.hookId });
+    const second = await call({
+      action: 'subscribe',
+      hook_url: 'https://hooks.zapier.com/hooks/standard/123/replaced/',
+    });
+    expect((await route()).disabledAt).not.toBeNull();
+    await call({ action: 'unsubscribe', hook_id: first.hookId });
+    expect((await route()).hookId).toBe(second.hook_id);
+    await run((tx) => enableRoutine(tx, subscription, true, actor));
+    expect((await route()).disabledAt).toBeNull();
+    const key = randomUUID();
+    await t.superuser.query(
+      "insert into api_keys(id,workspace_id,name,prefix,secret_hash,scopes,created_by_type) values($1::uuid,$2,'Replacement',$1::uuid::text,repeat(replace($1::uuid::text,'-',''),2),'{}','user')",
+      [key, ws],
+    );
+    await run((tx) => updateRoutine(tx, subscription, { config: { reporter_key: key } }, actor));
+    expect((await route()).hookId).toBeNull();
+    expect((await route()).disabledAt).not.toBeNull();
+    await expect(call({ action: 'verify' })).rejects.toThrow();
   });
   it('finds only due reads in a backlog and bounds indexed paging', async () => {
     const { subscription, run } = await setup('chatgpt_workspace_agent');

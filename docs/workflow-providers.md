@@ -24,7 +24,7 @@ For individual steps, enable tracking, pair the key and configure the agent with
 
 ### Zapier
 
-Use version 0.2.0 of the private integration in deploy/zapier. Existing searches and writes keep their existing account connection. Create the destination in Datum and copy its ID. Connect a separate account using the instance URL, destination ID and reporting token. Choose **New Datum Event**, test with its inert sample, build the Zap and publish. Turning on the Zap registers the hook and starts delivery. Turning it off removes that hook.
+Use version 0.2.0 of the private integration in deploy/zapier. Existing searches and writes keep their existing account connection. Create the destination in Datum and copy its ID. Connect a separate account using the instance URL, destination ID and reporting token. Choose **New Datum Event**, test with its inert sample, build the Zap and publish. Turning on the Zap registers the hook and starts delivery. Turning it off removes that hook. If the Zap was deleted without disconnecting, change the reporting key on the destination to remove the stale hook and then connect a new Zap. If an owner paused the destination in Datum, they must enable it again in Datum.
 
 After each important action add **Report Workflow Progress**, mapping Delivery ID from the trigger and the step key from your plan. Add **Finish Workflow** to every final path. Use a separate member connection for ordinary contact actions. Extra actions can incur task costs. If a filter or a failed action prevents reporting, check Zap History. No automatic access to unrelated Zaps or their logs is required.
 

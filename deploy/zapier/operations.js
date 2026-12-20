@@ -607,7 +607,7 @@ function reportAction(final) {
           state,
           ...(!final ? { step } : {}),
           ...(reason ? { reason } : {}),
-          checkpoint_id: `${final ? 'finish' : step}_${state}`,
+          checkpoint_id: `${final ? 'finish' : step}_${state}${reason ? `_${reason}` : ''}`,
         });
         return { id: data.run_id, state };
       },

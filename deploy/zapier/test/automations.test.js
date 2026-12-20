@@ -56,5 +56,12 @@ test('REST hook consumes one delivery, reports progress and unsubscribes without
   );
   assert.equal(calls[4].checkpoint_id, 'step_1_completed');
   assert.equal(calls[5].final, true);
+  for (const reason of ['input_required', 'approval_required', 'approval_required'])
+    await creates.report_workflow_progress.operation.perform(z, {
+      ...b,
+      inputData: { delivery: event.id, state: 'waiting', step: 'step_1', reason },
+    });
+  assert.notEqual(calls[7].checkpoint_id, calls[8].checkpoint_id);
+  assert.equal(calls[8].checkpoint_id, calls[9].checkpoint_id);
   assert.equal(calls[6].hook_id, 'hook');
 });

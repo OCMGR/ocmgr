@@ -65,7 +65,10 @@ export async function automationCallback(
     q.subscription,
     hook ? { lockForUpdate: true } : { lockForDelivery: true },
   );
-  if (route.archivedAt || !['zapier', 'n8n', 'chatgpt_workspace_agent'].includes(route.provider))
+  if (
+    (route.archivedAt && q.action !== 'unsubscribe') ||
+    !['zapier', 'n8n', 'chatgpt_workspace_agent'].includes(route.provider)
+  )
     return unavailable();
   if (q.action === 'refresh') {
     if ((!a.owner && !a.operator) || !q.delivery || route.disabledAt) return unavailable();
@@ -107,10 +110,11 @@ export async function automationCallback(
   const zap = route.provider === 'zapier';
   if (hook) {
     if (!zap) return unavailable();
+    const settings = await automationSecrets(tx, route);
     if (q.action === 'subscribe') {
       if (!q.hook_url) return unavailable();
       if (route.hookId) {
-        if ((await automationSecrets(tx, route)).endpoint !== q.hook_url)
+        if (settings.endpoint !== q.hook_url)
           return conflict('Disconnect the current Zap before replacing it.');
         return { ok: true, hook_id: route.hookId };
       }
@@ -119,8 +123,8 @@ export async function automationCallback(
         .update(routes)
         .set({
           hookId,
-          tokenEnc: await sealAutomation(tx, route.id, { endpoint: q.hook_url }),
-          disabledAt: null,
+          tokenEnc: await sealAutomation(tx, route.id, { ...settings, endpoint: q.hook_url }),
+          disabledAt: settings.ownerPaused ? (route.disabledAt ?? new Date()) : null,
           enabledAt: sql`clock_timestamp()`,
           routeVersion: route.routeVersion + 1,
         })
@@ -128,13 +132,14 @@ export async function automationCallback(
       return { ok: true, hook_id: hookId };
     }
     if (!q.hook_id) return unavailable();
+    delete settings.endpoint;
     if (q.hook_id === route.hookId)
       await tx
         .update(routes)
         .set({
           hookId: null,
           disabledAt: new Date(),
-          tokenEnc: await sealAutomation(tx, route.id, {}),
+          tokenEnc: await sealAutomation(tx, route.id, settings),
           routeVersion: route.routeVersion + 1,
         })
         .where(eq(routes.id, route.id));
@@ -166,6 +171,23 @@ export async function automationCallback(
     if (delivery.consumedAt) return { ok: true, proceed: false };
     const secrets = zap ? undefined : await automationSecrets(tx, route);
     const read = !!secrets?.read_key;
+    // A delayed error workflow carries only the execution number. Reassigning a
+    // number after an instance reset would attach old errors to the new delivery.
+    if (!zap) {
+      const execution = q.execution_id ?? unavailable();
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(20261221,hashtext(${`${route.id}:${execution}`}))`,
+      );
+      const [prior] = await tx
+        .select({ id: deliveries.id })
+        .from(deliveries)
+        .where(and(eq(deliveries.destinationId, route.id), eq(deliveries.providerRun, execution)))
+        .limit(1);
+      if (prior)
+        return conflict(
+          'This execution number is already bound. After an n8n reset, pair a new destination.',
+        );
+    }
     await tx
       .update(deliveries)
       .set({

@@ -58,6 +58,12 @@ export function routineJobs(
           const pending = await ctx.db.tenant(row.workspace_id, (tx) =>
             sweepRoutines(tx, ctx.now(), billing),
           );
+          for (const item of pending)
+            await ctx.enqueue(
+              deliver,
+              { workspaceId: row.workspace_id, deliveryId: item.id },
+              { singletonKey: item.id },
+            );
           if (poll && process.env.OCMGR_WORKFLOWS !== 'off') {
             const due = await ctx.db.tenant(row.workspace_id, (tx) =>
               tx.execute<{ id: string }>(
@@ -68,15 +74,10 @@ export function routineJobs(
               await ctx.enqueue(
                 deliver,
                 { workspaceId: row.workspace_id, deliveryId: item.id, poll: true },
-                { singletonKey: `poll:${item.id}` },
+                // Status checks share the delivery slots, so they never queue ahead of a send.
+                { singletonKey: `poll:${item.id}`, priority: -1 },
               );
           }
-          for (const item of pending)
-            await ctx.enqueue(
-              deliver,
-              { workspaceId: row.workspace_id, deliveryId: item.id },
-              { singletonKey: item.id },
-            );
         }
         if (rows.rows.length < 100) break;
         const last = rows.rows.at(-1);
