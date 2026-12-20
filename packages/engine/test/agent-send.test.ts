@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createApiKey, lockWorkspace as lockGraph, revokeApiKey, schema } from '@ocmgr/db';
 import {
   createRoutine,
@@ -260,6 +261,44 @@ describe.skipIf(databaseUrl() === null)('sending one member to a Claude routine'
     expect(await send).toMatchObject({ memberId, sent: true });
     expect(sent).toHaveLength(1);
   });
+
+  it('dates a send that waited for the graph after the wait, so a merge in between owns it', async () => {
+    const destinationId = await routine();
+    const memberId = await member('agent-stamp-after-fence');
+    const waiting = async () => {
+      const { rows } = await t.superuser.query<{ n: number }>(
+        "select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'",
+      );
+      return (rows[0]?.n ?? 0) > 0;
+    };
+    let send: ReturnType<typeof sendMemberToAgent> | undefined;
+    let released = new Date(0);
+    await t.db.tenant(ws, async (tx) => {
+      await lockGraph(tx);
+      send = sendMemberToAgent(
+        { memberId, destinationId },
+        { run, actor: { type: 'user', id: 'u-1' }, fetch: transport },
+      );
+      const deadline = Date.now() + 5_000;
+      while (!(await waiting())) {
+        if (Date.now() >= deadline) throw new Error('the send never reached the fence');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // What a merge holding the fence would stamp its new ownership with.
+      const { rows } = await tx.execute<{ at: string }>(sql`select clock_timestamp() as at`);
+      released = new Date(rows[0]?.at ?? 0);
+    });
+    const result = await send;
+    expect(result).toMatchObject({ memberId, sent: true });
+    const [row] = await t.db.tenant(ws, (tx) =>
+      tx
+        .select({ at: schema.routineDeliveries.createdAt })
+        .from(schema.routineDeliveries)
+        .where(eq(schema.routineDeliveries.id, result?.attemptId ?? '')),
+    );
+    expect(row?.at.getTime()).toBeGreaterThanOrEqual(released.getTime());
+  });
   it('cannot reach another workspace’s routine', async () => {
     const other = await seedWorkspace(t.system);
     const foreign = (
@@ -424,6 +463,31 @@ describe.skipIf(databaseUrl() === null)('sending one member to a Claude routine'
       });
     await redactMember(t.db, ws, { memberId, reason: 'erasure request' });
     expect(await history(erased)).toEqual({ dispatch: false, run: false, step: false });
+    expect(await history(kept)).toEqual({ dispatch: true, run: true, step: true });
+
+    // What an erasure before 0375 left behind: the same dispatch, still there.
+    const [{ event } = { event: '' }] = (
+      await t.superuser.query<{ event: string }>(
+        `select event_id as event from routine_deliveries where workspace_id = $1 and member_id = $2`,
+        [ws, memberId],
+      )
+    ).rows;
+    const left = crypto.randomUUID();
+    await t.superuser.query(
+      `insert into workflow_dispatches(id, workspace_id, definition_id, tenant, destination_id, event_key, transport_id)
+       select $2, $1, id, 'routine', subscription_id, $3, 'rd_left' from workflow_definitions
+       where workspace_id = $1 and subscription_id = $4`,
+      [ws, left, event, destinationId],
+    );
+    const repair = await readFile(
+      new URL('../../db/migrations/0377_workflow_erasure_repair.sql', import.meta.url),
+      'utf8',
+    );
+    await t.superuser.query(repair);
+    const { rows } = await t.superuser.query('select 1 from workflow_dispatches where id = $1', [
+      left,
+    ]);
+    expect(rows).toEqual([]);
     expect(await history(kept)).toEqual({ dispatch: true, run: true, step: true });
   });
 });

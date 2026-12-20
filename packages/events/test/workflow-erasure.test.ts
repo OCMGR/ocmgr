@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -9,6 +10,8 @@ import {
 } from '../../db/test/harness.js';
 import { recordEvent } from '../src/log.js';
 import { reserveWebhooks } from '../src/outbox-publish.js';
+import { syncOutboxPage } from '../src/outbox-sync.js';
+import type { EventsClient } from '../src/outpost.js';
 
 /**
  * Workflow history reachable by erasure (migration 0375): Common Room
@@ -138,5 +141,83 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
       return rows.map((r) => r.key).sort();
     });
     expect(reserved).toEqual([live.id, `${live.id}.commonroom`, 'other-key'].sort());
+  });
+  it('reads a page again when its webhook reservation fails, instead of moving past it', async () => {
+    const event = await record();
+    const dest = 'des_scan';
+    await run((tx) =>
+      tx.execute(sql`insert into workflow_definitions(principal, subscription_id, revision, enabled, plan, created_at)
+        values ('api:test', ${dest}, 1, true, '{"webhook_key":"k"}'::jsonb, now() - interval '1 minute')`),
+    );
+    const at = new Date();
+    const client = {
+      attempts: async () => ({
+        attempts: [
+          {
+            id: 'att_scan',
+            destinationId: dest,
+            eventId: event.id,
+            time: at.toISOString(),
+            attemptNumber: 1,
+            status: 'success',
+            code: '200',
+            manual: false,
+          },
+        ],
+      }),
+    } as unknown as EventsClient;
+    const state = () =>
+      run(async (tx) => {
+        const { rows } = await tx.execute(sql`
+          select exists(select 1 from workflow_dispatches where destination_id = ${dest}) as dispatch,
+                 exists(select 1 from outbox_deliveries where destination_id = ${dest}) as receipt,
+                 exists(select 1 from outbox_scans where tenant = ${ws} and through is not null) as scanned`);
+        return rows[0];
+      });
+    // A deadlock or timeout in the reservation, simulated where the dispatch is written.
+    await t.superuser.query(`create function pg_temp_fail_dispatch() returns trigger language plpgsql as $$
+      begin raise exception 'simulated reservation failure'; end $$`);
+    await t.superuser.query(
+      'create trigger fail_dispatch before insert on workflow_dispatches for each row execute function pg_temp_fail_dispatch()',
+    );
+    try {
+      const failure = await syncOutboxPage(t.db, client, ws, ws, new Date()).catch((e) => e);
+      expect(String((failure as Error).cause ?? failure)).toMatch(/simulated reservation failure/);
+      expect(await state()).toEqual({ dispatch: false, receipt: false, scanned: false });
+    } finally {
+      await t.superuser.query('drop trigger fail_dispatch on workflow_dispatches');
+      await t.superuser.query('drop function pg_temp_fail_dispatch()');
+    }
+    await syncOutboxPage(t.db, client, ws, ws, new Date());
+    expect(await state()).toEqual({ dispatch: true, receipt: true, scanned: true });
+  });
+  it('repairs dispatches an erasure before 0375 left behind for redacted events', async () => {
+    const redacted = await record();
+    const live = await record();
+    await redact(redacted.id);
+    // Reserved after the redaction, as a late receipt or the old trigger left them.
+    const plain = await dispatchWithRun(redacted.id);
+    const commonroom = await dispatchWithRun(`${redacted.id}.commonroom`);
+    const kept = await dispatchWithRun(`${live.id}.commonroom`);
+    const repair = await readFile(
+      new URL('../../db/migrations/0377_workflow_erasure_repair.sql', import.meta.url),
+      'utf8',
+    );
+    await t.superuser.query(repair);
+    expect(await history(plain.dispatch, plain.runId)).toEqual({
+      dispatch: false,
+      run: false,
+      step: false,
+    });
+    expect(await history(commonroom.dispatch, commonroom.runId)).toEqual({
+      dispatch: false,
+      run: false,
+      step: false,
+    });
+    expect(await history(kept.dispatch, kept.runId)).toEqual({
+      dispatch: true,
+      run: true,
+      step: true,
+    });
   });
 });
