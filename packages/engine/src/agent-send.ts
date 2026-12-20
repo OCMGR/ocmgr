@@ -69,8 +69,9 @@ export interface SendMemberToAgentInput {
   activityId?: string;
   /**
    * A line of the sender's own. To a routine it is sent once and not kept; to
-   * a subscription it is kept in `agent_member_sends` for seven days, for the
-   * subscription's owner and admins, and deleted on erasure.
+   * a subscription it is readable by the owner and admins for seven days,
+   * kept longer only while a workflow dispatch names the send so erasure
+   * can reach that history, and deleted on erasure.
    */
   note?: string;
 }
@@ -176,8 +177,9 @@ const SENT_ACTION = {
  *
  * An agent subscription (`sub_…`, ChatGPT's MCP events) takes the other branch,
  * `sendToSubscription`: the same member and cooldown, published as one
- * `member.sent` event to that subscription alone. There the note is not sent
- * but kept, for seven days, for the agent to read through `get_event_context`.
+ * `member.sent` event to that subscription alone. The note is readable through
+ * `get_event_context` for seven days and kept longer only while a workflow
+ * dispatch names the send so erasure can reach that history.
  */
 export async function sendMemberToAgent(
   input: SendMemberToAgentInput,
@@ -224,7 +226,8 @@ export async function sendMemberToAgent(
  * Send one organisation to a Claude routine or to one of the caller's own
  * `organisation.sent` subscriptions: `sendMemberToAgent`, one subject over
  * (ADR 0041's amendment). The same routine fire, the same note rules
- * (sent once to a routine; kept seven days for a subscription's owner), the same
+ * (sent once to a routine, readable for seven days by a subscription's owner
+ * and admins, kept longer only while a workflow dispatch names the send), the same
  * claim-and-outcome cooldown under the workspace lock, per organisation per
  * agent per minute. An organisation that dissolved, is excluded, or that only
  * the workspace's own staff are in is refused (`sendableOrganisation`).
@@ -762,8 +765,8 @@ async function organisationToSubscription(
  * that subscription's destination, which delivers and retries it. The event
  * carries pointers only (ADR 0041). The note stays here, in
  * `agent_member_sends`, for the owner's `get_event_context` to read: pruned
- * after seven days (and, for a member, erased with them), never in the
- * delivery service's log.
+ * after seven days, or once the workflow history that names it expires (and,
+ * for a member, erased with them), never in the delivery service's log.
  *
  * Two audit rows per send, both append-only. The **claim** (`sending`) is
  * written in the same locked transaction as the cooldown check, so two
@@ -847,23 +850,32 @@ async function sendToSubscription(
   try {
     await publishMcpSent(client, {
       run: options.run,
-      authorize: () =>
-        options.run(async (tx) => {
-          await lockWorkspace(tx, 'exclusive', 'agent.send.receipt');
-          await mcpSentSubscription(
-            tx,
-            destinationId,
-            prepared.subscription.principal,
-            now,
-            eventName,
-          );
-          const subject = prepared.subject;
-          if (subject.kind === 'member') {
-            const memberId = await resolveMemberId(tx, subject.memberId);
-            await erasedGuard(tx, [subject.memberId, memberId]);
-            if (subject.activityId) await sendActivity(tx, memberId, subject.activityId);
-          } else await sendableOrganisation(tx, subject.organisationId);
-        }),
+      authorize: async (tx) => {
+        await lockWorkspace(tx, 'exclusive', 'agent.send.receipt');
+        await mcpSentSubscription(
+          tx,
+          destinationId,
+          prepared.subscription.principal,
+          now,
+          eventName,
+        );
+        const subject = prepared.subject;
+        if (subject.kind === 'member') {
+          const memberId = await resolveMemberId(tx, subject.memberId);
+          await erasedGuard(tx, [subject.memberId, memberId]);
+          if (subject.activityId) await sendActivity(tx, memberId, subject.activityId);
+        } else await sendableOrganisation(tx, subject.organisationId);
+        // A split can leave this member live but erase the send. Erasure takes
+        // the same exclusive graph lock, so it either deleted the send already
+        // or runs after the reservation commits and finds the dispatch.
+        const sends = schema.agentMemberSends;
+        const [send] = await tx
+          .select({ id: sends.id })
+          .from(sends)
+          .where(and(eq(sends.workspaceId, tx.workspaceId), eq(sends.id, eventId)));
+        if (!send)
+          throw new RequestRefusedError('CONFLICT', 'This send was erased before delivery.');
+      },
       agentPseudonymous: prepared.agentPseudonymous,
       workspaceId: prepared.subscription.workspaceId,
       subscription: prepared.subscription,

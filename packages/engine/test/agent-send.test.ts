@@ -29,6 +29,7 @@ import {
 } from '../../db/test/harness.js';
 import { setAgentPrivacyMode } from '../src/agent-privacy.js';
 import { AGENT_SEND_COOLDOWN_SECONDS, sendMemberToAgent } from '../src/agent-send.js';
+import { pruneOperations } from '../src/attention-job.js';
 import { AgentSendCooldownError, classifyError, MemberErasedError } from '../src/errors.js';
 import { redactMember } from '../src/redact.js';
 import { unmergeLink } from '../src/unmerge.js';
@@ -685,17 +686,30 @@ describe.skipIf(databaseUrl() === null)('sending one member to an agent subscrip
     expect(published).toEqual([]);
   });
 
-  it('erases a note saved during a merge even when the send request predates the merge', async () => {
-    await subscribe('sub_merge_window', `api:${mine}`);
-    const requestAt = new Date(Date.now() - 60_000);
+  const mergedPair = async () => {
     const { holder, other, linkId } = await t.db.tenant(ws, async (tx) => {
       const holder = await seedIdentity(tx, source, { activity: 2 });
       const other = await seedIdentity(tx, source);
       const { linkId } = await linkPair(tx, holder.id, other.id);
       return { holder, other, linkId };
     });
+    const eraseOther = async () => {
+      const splitOff = await t.db.tenant(ws, async (tx) => {
+        await unmergeLink(tx, linkId, { by: userActor, reason: 'separate members' });
+        return memberOf(tx, other.id);
+      });
+      expect(splitOff).not.toBe(holder.memberId);
+      await redactMember(t.db, ws, { memberId: splitOff, reason: 'erase member' });
+    };
+    return { memberId: holder.memberId, eraseOther };
+  };
+
+  it('erases a note saved during a merge even when the send request predates the merge', async () => {
+    await subscribe('sub_merge_window', `api:${mine}`);
+    const requestAt = new Date(Date.now() - 60_000);
+    const { memberId, eraseOther } = await mergedPair();
     const sent = await sendMemberToAgent(
-      { memberId: holder.memberId, destinationId: 'sub_merge_window', note: 'About both members' },
+      { memberId, destinationId: 'sub_merge_window', note: 'About both members' },
       { run, actor: as(mine), eventsClient, now: () => requestAt },
     );
     expect(sent.sent).toBe(true);
@@ -704,12 +718,7 @@ describe.skipIf(databaseUrl() === null)('sending one member to an agent subscrip
         mcpSentContext(tx, sent.eventId as string, { principal: `api:${mine}`, admin: false }),
       );
     expect(await context()).toMatchObject({ note: 'About both members' });
-    const splitOff = await t.db.tenant(ws, async (tx) => {
-      await unmergeLink(tx, linkId, { by: userActor, reason: 'separate members' });
-      return memberOf(tx, other.id);
-    });
-    expect(splitOff).not.toBe(holder.memberId);
-    await redactMember(t.db, ws, { memberId: splitOff, reason: 'erase member' });
+    await eraseOther();
     expect(await context()).toBeUndefined();
   });
 
@@ -736,6 +745,139 @@ describe.skipIf(databaseUrl() === null)('sending one member to an agent subscrip
     const left = await t.db.tenant(ws, (tx) => tx.select().from(schema.agentMemberSends));
     expect(left.map((r) => r.id)).toContain(recent.eventId);
     expect(left.map((r) => r.id)).not.toContain(sent.eventId);
+  });
+
+  describe('workflow dispatches for hand sends', () => {
+    beforeAll(() => vi.stubEnv('OCMGR_WORKFLOWS', undefined));
+    afterAll(() => vi.unstubAllEnvs());
+
+    const workflow = async (destinationId: string) => {
+      const principal = `api:${mine}`;
+      await subscribe(destinationId, principal);
+      await t.db.tenant(ws, (tx) =>
+        tx.insert(schema.workflowDefinitions).values({
+          principal,
+          subscriptionId: destinationId,
+          revision: 1,
+          enabled: true,
+        }),
+      );
+    };
+
+    it('refuses a send erased after the claim even when its member is still live', async () => {
+      const destinationId = 'sub_split_before_dispatch';
+      await workflow(destinationId);
+      const { memberId, eraseOther } = await mergedPair();
+      published.length = 0;
+      const interrupted: EventsClient = {
+        ...client,
+        async publishCurrent(_, read) {
+          // The claim committed, but the final authorization has not run yet.
+          await eraseOther();
+          const input = await read();
+          return input ? ((await client.publish(input)) ?? undefined) : null;
+        },
+      };
+      await expect(
+        sendMemberToAgent(
+          { memberId, destinationId },
+          { run, actor: as(mine), eventsClient: () => interrupted },
+        ),
+      ).rejects.toMatchObject({
+        code: 'CONFLICT',
+        message: 'This send was erased before delivery.',
+      });
+      expect(published).toEqual([]);
+      expect((await sentRows(memberId)).map((r) => r.after)).toContainEqual({
+        status: 'failed',
+      });
+      expect(
+        await t.db.tenant(ws, (tx) =>
+          tx
+            .select()
+            .from(schema.workflowDispatches)
+            .where(eq(schema.workflowDispatches.destinationId, destinationId)),
+        ),
+      ).toEqual([]);
+    });
+
+    const agedSend = async (destinationId: string, days: number) => {
+      await workflow(destinationId);
+      const memberId = await member(destinationId);
+      const sent = await sendMemberToAgent(
+        { memberId, destinationId, note: 'old news' },
+        { run, actor: as(mine), eventsClient },
+      );
+      expect(sent.sent).toBe(true);
+      const eventId = sent.eventId as string;
+      await t.superuser.query(
+        `update agent_member_sends set created_at = now() - $2 * interval '1 day' where workspace_id = $1 and id = $3`,
+        [ws, days, eventId],
+      );
+      const { rows } = await t.superuser.query<{ id: string }>(
+        `update workflow_dispatches set created_at = now() - $2 * interval '1 day'
+         where workspace_id = $1 and event_key = $3 returning id`,
+        [ws, days, eventId],
+      );
+      expect(rows).toHaveLength(1);
+      return { memberId, eventId, dispatchId: rows[0]?.id as string };
+    };
+
+    it('keeps an unreadable eight-day-old send until erasure removes it and its workflow history', async () => {
+      const { memberId, eventId, dispatchId } = await agedSend('sub_hold_erasure', 8);
+      const runId = crypto.randomUUID();
+      await t.db.tenant(ws, async (tx) => {
+        await tx.insert(schema.workflowRuns).values({
+          id: runId,
+          dispatchId,
+          executionKey: 'first',
+          principal: `api:${mine}`,
+        });
+        await tx.insert(schema.workflowSteps).values({
+          runId,
+          source: 'agent',
+          updateId: 'first',
+          sequence: 1,
+          digest: 'test',
+        });
+      });
+      const history = () =>
+        t.db.tenant(ws, async (tx) => {
+          const { rows } = await tx.execute(sql`
+          select exists(select 1 from agent_member_sends where id = ${eventId}) as send,
+                 exists(select 1 from workflow_dispatches where id = ${dispatchId}) as dispatch,
+                 exists(select 1 from workflow_runs where id = ${runId}) as run,
+                 exists(select 1 from workflow_steps where run_id = ${runId}) as step`);
+          return rows[0];
+        });
+      expect(await t.db.sweeper(pruneAgentMemberSends)).toBe(0);
+      expect(await history()).toEqual({ send: true, dispatch: true, run: true, step: true });
+      expect(
+        await run((tx) => mcpSentContext(tx, eventId, { principal: `api:${mine}`, admin: true })),
+      ).toBeUndefined();
+      await redactMember(t.db, ws, { memberId, reason: 'erasure request' });
+      expect(await history()).toEqual({ send: false, dispatch: false, run: false, step: false });
+    });
+
+    it('prunes the send once the operations sweep removes its expired dispatch', async () => {
+      const { eventId, dispatchId } = await agedSend('sub_hold_expiry', 15);
+      expect(await t.db.sweeper(pruneAgentMemberSends)).toBe(0);
+      await pruneOperations(t.db);
+      expect(
+        await t.db.tenant(ws, (tx) =>
+          tx
+            .select()
+            .from(schema.workflowDispatches)
+            .where(eq(schema.workflowDispatches.id, dispatchId)),
+        ),
+      ).toEqual([]);
+      expect(await t.db.sweeper(pruneAgentMemberSends)).toBe(1);
+      expect(
+        await t.db.tenant(ws, (tx) =>
+          tx.select().from(schema.agentMemberSends).where(eq(schema.agentMemberSends.id, eventId)),
+        ),
+      ).toEqual([]);
+    });
   });
 
   it('lets a person send to their own ChatGPT subscription', async () => {
