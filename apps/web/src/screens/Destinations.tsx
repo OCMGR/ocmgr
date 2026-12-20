@@ -542,7 +542,7 @@ function EventDestinationRow({
   const { actions, dialogs, busy } = useDestinationActions(d, { onSecret, secretPending });
   return (
     <DeliveryCard
-      name={host(d.target) ?? d.target ?? d.id}
+      name={d.config.workflow ?? host(d.target) ?? d.target ?? d.id}
       {...(host(d.target) !== undefined && d.target !== null ? { subtitle: d.target } : {})}
       status={destinationStatus(d)}
       last={destinationLast(d)}
@@ -649,7 +649,7 @@ function DestinationPage({
             <div className="flex min-w-0 grow flex-col gap-1">
               <div className="flex min-w-0 items-center gap-2.5">
                 <h3 className="truncate text-hero font-semibold text-ink">
-                  {host(d.target) ?? d.target ?? d.id}
+                  {d.config.workflow ?? host(d.target) ?? d.target ?? d.id}
                 </h3>
                 <StatusPill status={destinationStatus(d)} />
               </div>
@@ -668,7 +668,7 @@ function DestinationPage({
                 <Control disabled={busy} onClick={() => setEditing(true)}>
                   Edit
                 </Control>
-                {d.type === 'claude_routine' && (
+                {['claude_routine', 'chatgpt_workspace_agent', 'n8n'].includes(d.type) && (
                   <>
                     <Control
                       disabled={busy || d.disabledAt !== null}
@@ -683,7 +683,9 @@ function DestinationPage({
                           .then(() => {
                             toast({
                               message:
-                                'Test queued. Open the session from delivery history when it arrives.',
+                                d.type === 'claude_routine'
+                                  ? 'Test queued. Open the session from delivery history when it arrives.'
+                                  : 'Test queued. Check Outbox for the receipt.',
                             });
                             refresh();
                           })
@@ -693,10 +695,18 @@ function DestinationPage({
                     >
                       Send test
                     </Control>
-                    <RoutineHelp label="About sending a test">
-                      Starts one labelled test run against your Claude plan. A successful delivery
-                      means the run started; open it to check the result.
-                    </RoutineHelp>
+                    {d.type === 'claude_routine' ? (
+                      <RoutineHelp label="About sending a test">
+                        Starts one labelled test run against your Claude plan. A successful delivery
+                        means the run started; open it to check the result.
+                      </RoutineHelp>
+                    ) : (
+                      <span className="text-fine text-muted">
+                        {d.type === 'n8n'
+                          ? 'This calls the live webhook. Check that test events stop before your actions.'
+                          : 'Starts a labelled ChatGPT run and may use credits.'}
+                      </span>
+                    )}
                   </>
                 )}
                 {actions.map((action) => (

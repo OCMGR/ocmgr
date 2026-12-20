@@ -49,6 +49,15 @@ Use --input with JSON and --json on automation commands. The new destination typ
 
 The callback takes an action and subscription. Verify checks the pairing. Subscribe and unsubscribe manage one Zap hook. Claim takes the delivery and, for n8n, workflow_id and execution_id. Only proceed=true permits effects. Checkpoint takes a stable checkpoint_id, state, optional step and reason, and final. The n8n error handler looks up its original execution. An owner may request refresh for a scheduled provider check. Never send member details, raw errors or messages in reports.
 
+## Interpret a run
+
+| What you see | What to check |
+| --- | --- |
+| Received with no update | The destination accepted the event. Check for a missing reporter or a filtered path before sending again. |
+| Provider reports a completed run | Open the session or execution for context. A run status alone cannot confirm delivery to a member. |
+| Waiting | Check the most recent step and any request in Needs attention. A suspended provider run may still resume on its own. |
+| Failed after receipt | Open the failed step. Check which actions already ran before restarting the workflow at the provider. |
+
 ## Operations
 
 Provider routes reuse the encrypted routine credential store, destination-specific deduplication receipts and the routine sweep. Run both schema migrations before updating the workers. Upgrade workers before enabling the new destinations. Polling is separate from sending. The callback and progress endpoints require live paired credentials. Keep OCMGR_WORKFLOWS enabled for templates that require claims. No additional queue, collector or application database is needed.

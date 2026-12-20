@@ -56,6 +56,59 @@ beforeEach(() => {
     ),
   );
 });
+it('offers native n8n setup without Outpost and downloads inactive templates without credentials', async () => {
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: false, hosted: false, destinations: [] }),
+    ),
+    http.get('/v1/destinations/types', () =>
+      HttpResponse.json({
+        configured: false,
+        webhooksOnly: true,
+        types: [
+          {
+            type: 'n8n',
+            label: 'n8n',
+            configFields: [
+              {
+                key: 'reporter_key',
+                type: 'text',
+                label: 'Reporter',
+                required: true,
+                sensitive: false,
+              },
+            ],
+            credentialFields: [],
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/api-keys', () =>
+      HttpResponse.json({
+        keys: [
+          { id: 'general', name: 'General credentials', scopes: ['read'] },
+          { id: 'report', name: 'Welcome reports', scopes: [] },
+          { id: 'revoked', name: 'Retired', scopes: [], revokedAt: '2026-01-01T00:00:00Z' },
+        ],
+      }),
+    ),
+    http.get('/v1/events/subscriptions/triggers', () => HttpResponse.json({ events: [] })),
+  );
+  const { user } = mountAt('/settings?section=destinations');
+  await user.click(await screen.findByRole('button', { name: 'Add destination' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'n8n' }));
+  expect(await screen.findByRole('option', { name: 'Welcome reports' })).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: 'General credentials' })).toBeNull();
+  expect(screen.queryByRole('option', { name: 'Retired' })).toBeNull();
+  for (const name of [/Download n8n template/, /Download error workflow/]) {
+    const link = screen.getByRole('link', { name }).getAttribute('href') ?? '';
+    const json = decodeURIComponent(link.slice(link.indexOf(',') + 1));
+    expect(JSON.parse(json).active).toBe(false);
+    expect(json).toContain(`${window.location.origin}/v1/automations/callback`);
+    expect(json).not.toContain('ocmgr_live_');
+  }
+  expect(screen.getByRole('button', { name: 'Create destination' })).toBeDisabled();
+});
 it('creates a webhook, protects the one-time secret, and keeps it out of query caches', async () => {
   let received: unknown;
   server.use(
