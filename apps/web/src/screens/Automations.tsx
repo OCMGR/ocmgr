@@ -2,12 +2,13 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
-import { useSession } from '../api/session.js';
+import { activeWorkspace, useSession } from '../api/session.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
 import { PageHeader } from '../ui/Shell.js';
 import { ActionDrawer, Actions } from './Actions.js';
 import { Workflow, wording } from './Attention.js';
+import { AutomationsEmpty } from './empty-states.js';
 import './outbox.css';
 import './automations.css';
 
@@ -105,13 +106,25 @@ export function Automations() {
       replace: true,
     });
   if (!session?.workflows) return <p className="p-6">Workflow reporting is unavailable.</p>;
+  // Only owners see workspace-wide runs. Actions and deep links are independent.
+  const firstRun =
+    activeWorkspace(session)?.role === 'owner' &&
+    !actions &&
+    !run &&
+    !item &&
+    !Object.keys(params).length &&
+    results.isSuccess &&
+    // A background poll must not unmount the focused link every minute.
+    (results.fetchStatus === 'idle' || results.isFetchedAfterMount) &&
+    !results.hasNextPage &&
+    !rows.length;
   return (
     <>
       <PageHeader
         title="Automations"
         summary="Follow runs and actions across your connected tools"
         actions={
-          <Link className="text-accent" to="/outbox">
+          <Link className="text-accent-text" to="/outbox">
             View deliveries →
           </Link>
         }
@@ -134,7 +147,7 @@ export function Automations() {
               Agent actions
             </button>
           </div>
-          {!actions && (
+          {!actions && !firstRun && (
             <>
               <select
                 aria-label="Origin"
@@ -195,6 +208,10 @@ export function Automations() {
         {actions ? (
           <div className="overflow-auto p-5">
             <Actions initial={item} />
+          </div>
+        ) : firstRun ? (
+          <div className="grow overflow-y-auto">
+            <AutomationsEmpty />
           </div>
         ) : (
           <>

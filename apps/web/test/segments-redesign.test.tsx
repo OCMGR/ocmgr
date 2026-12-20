@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeFilter, encodeFilter } from '../src/lib/filter-url.js';
@@ -122,13 +122,21 @@ describe('approved segments list', () => {
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Gone quiet');
     expect(writes('/v1/segments')).toHaveLength(0);
   });
-  it('has an honest empty state and hover help', async () => {
+  it('explains segments and offers templates when there are none', async () => {
     server.use(http.get('/v1/segments', () => HttpResponse.json({ segments: [], total: 0 })));
-    const { user } = mountAt('/segments');
-    const empty = await screen.findByText('No segments yet.');
-    await user.hover(empty);
-    expect(await screen.findByRole('dialog', { name: 'No segments yet.' })).toHaveTextContent(
-      'A segment is a filter you keep',
+    mountAt('/segments');
+    const empty = await screen.findByTestId('segments-empty');
+    expect(
+      within(empty).getByRole('heading', { name: 'Groups that keep themselves up to date' }),
+    ).toBeVisible();
+    expect(within(empty).getByText(/A segment is a filter you keep/)).toBeVisible();
+    expect(within(empty).getByRole('link', { name: 'Newcomers' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('filter='),
+    );
+    expect(within(empty).getByRole('link', { name: 'Read the Segments guide' })).toHaveAttribute(
+      'href',
+      'https://ocmgr.com/docs/segments',
     );
     expect(screen.getByRole('link', { name: 'New segment' })).toBeVisible();
   });

@@ -97,7 +97,7 @@ export async function publishMcpSent(
   input: {
     agentPseudonymous?: boolean;
     run: import('./publish.js').TenantRunner;
-    authorize: () => Promise<void>;
+    authorize: (tx: TenantTx) => Promise<void>;
     workspaceId: string;
     subscription: { id: string; principal: string; replayCursor: string | null };
     eventId: string;
@@ -142,10 +142,10 @@ export async function publishMcpSent(
   });
   const id = mcpLiveEventId(input.workspaceId, input.eventId, tenant, input.subscription.id);
   const published = await publishTracked(input.run, client, tenant, async () => {
-    await input.authorize();
-    const reporting = await input.run((tx) =>
-      reportingReference(tx, tenant, input.subscription.id, input.eventId, id),
-    );
+    const reporting = await input.run(async (tx) => {
+      await input.authorize(tx);
+      return reportingReference(tx, tenant, input.subscription.id, input.eventId, id);
+    });
     return {
       id,
       workspaceId: tenant,
@@ -234,11 +234,17 @@ export async function mcpSentContext(
 
 /**
  * Only the restricted sweeper deletes, and its policy enforces the seven days,
- * for member and organisation sends alike.
+ * for member and organisation sends alike. A send that a workflow dispatch
+ * still names stays until that dispatch expires (migration 0373), so erasure
+ * can still reach the workflow history; the batch skips those rows rather than
+ * selecting them again every run.
  */
 export async function pruneAgentMemberSends(tx: Tx) {
   const result = await tx.execute(sql`delete from agent_member_sends where (workspace_id, id) in (
-    select workspace_id, id from agent_member_sends where created_at < now() - interval '7 days' order by created_at limit 1000
+    select s.workspace_id, s.id from agent_member_sends s
+    where s.created_at < now() - interval '7 days'
+      and not exists (select 1 from workflow_dispatches w where w.workspace_id = s.workspace_id and w.event_key = s.id::text)
+    order by s.created_at limit 1000
   ) returning id`);
   return result.rows.length;
 }

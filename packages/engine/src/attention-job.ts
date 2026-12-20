@@ -4,6 +4,7 @@ import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { openAttention, recoverAttention } from './attention.js';
 import { confirmContact } from './community-actions.js';
+import { failureIdentity } from './errors.js';
 import { preferencesInput } from './notifications.js';
 import { validateRoutingTarget } from './routing/destinations.js';
 import { directMessageChannel, postPrepared } from './routing/slack.js';
@@ -217,12 +218,7 @@ async function sendOne(
 // Retention continues while new reporting is paused. RLS independently bounds every delete.
 export async function pruneOperations(db: TenantDb) {
   await db.sweeper(async (tx) => {
-    await tx.execute(
-      sql`delete from workflow_steps where id in(select id from workflow_steps where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
-    );
-    await tx.execute(
-      sql`delete from workflow_runs where id in(select id from workflow_runs where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
-    );
+    // Runs and steps are stamped after their parents and cascade with the dispatch.
     await tx.execute(
       sql`delete from workflow_dispatches where id in(select id from workflow_dispatches where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
     );
@@ -264,8 +260,13 @@ export function attentionJob(
           await ctx.db.tenant(ws, scheduleSummaries);
           for (let n = 0; n < 10 && !ctx.signal?.aborted; n++)
             if (!(await sendOne(ctx.db, ws, runtime))) break;
-        } catch {
+        } catch (error) {
           failures++;
+          // The job's own error carries only the count; this line says why.
+          ctx.log('Attention processing failed', {
+            workspaceId: ws,
+            failure: failureIdentity(error),
+          });
         }
       }
       if (failures) throw new Error(`Attention processing failed for ${failures} workspaces.`);

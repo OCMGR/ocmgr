@@ -1,11 +1,11 @@
-import { type TenantDb, usageWorkspaces } from '@ocmgr/db';
+import { lockWorkspace, type TenantDb, usageWorkspaces } from '@ocmgr/db';
 import { defineSystemJob } from '@ocmgr/jobs';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DestinationError } from './destinations.js';
 import { heldOriginalId } from './held.js';
 import { mcpTenantId } from './mcp-tenant.js';
-import { reserveWebhooks } from './outbox-publish.js';
+import { reservesWebhooks, reserveWebhooksIn } from './outbox-publish.js';
 import type { EventsClient } from './outpost.js';
 
 const horizon = 14 * 86400000;
@@ -79,7 +79,11 @@ export async function syncOutboxPage(
       },
     ];
   });
+  const reserve = reservesWebhooks(rows);
   await db.tenant(workspace, async (tx) => {
+    // The reservation below takes the graph fence. Take it before the receipt
+    // rows, in erasure's graph-before-rows order.
+    if (reserve) await lockWorkspace(tx, 'shared', 'outbox.reserve');
     if (rows.length)
       await tx.execute(sql`
  with batch as (
@@ -102,16 +106,18 @@ export async function syncOutboxPage(
  ) x order by (state='received') desc,(state<>'waiting') desc,last_at desc,attempt_id desc limit 1)
  where d.state='waiting' or excluded.first_at<d.first_at or (d.topic is null and excluded.topic is not null) or
  (excluded.state='received',excluded.last_at,excluded.attempt_id)>(d.state='received',d.last_at,d.attempt_id)`);
+    // In the cursor's transaction: a reservation that fails (a deadlock, a
+    // timeout) rolls the page back, and the next run reads it again.
+    if (reserve)
+      await reserveWebhooksIn(
+        tx,
+        rows.map((r) => ({ ...r, tenant })),
+      );
     await tx.execute(sql`insert into outbox_scans(tenant,through,until,"cursor",checked_at)
  values (${tenant},${page.nextCursor ? (scan?.through ?? null) : until},${page.nextCursor ? until : null},${page.nextCursor ?? null},${now})
  on conflict(workspace_id,tenant) do update set through=excluded.through,until=excluded.until,
  "cursor"=excluded."cursor",checked_at=excluded.checked_at`);
   });
-  if (!agent && rows.length)
-    await reserveWebhooks(
-      (fn) => db.tenant(workspace, fn),
-      rows.map((r) => ({ ...r, tenant })),
-    );
   return !!page.nextCursor;
 }
 

@@ -11,6 +11,7 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { listEvents, markPublished } from '../src/log.js';
+import { recordOutboxReceipts } from '../src/outbox-publish.js';
 import { pruneLedgerBatch, sweepLedgerRetention } from '../src/retention.js';
 
 // Deliberately DB-backed: run on an isolated CI database, never the shared Mac.
@@ -419,6 +420,69 @@ describe.skipIf(databaseUrl() === null)('outbound ledger retention', () => {
       expect((await prune(ws)).outbound_events).toBe(0);
     },
   );
+
+  async function pairedWebhook(ws: string) {
+    const dest = 'des_paired';
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`insert into workflow_definitions(principal, subscription_id, revision, enabled, plan)
+        values ('workspace', ${dest}, 1, true, '{"webhook_key":"test"}')`),
+    );
+    return (id: string, suffix = '') =>
+      recordOutboxReceipts(
+        (fn) => t.db.tenant(ws, fn),
+        [
+          {
+            tenant: ws,
+            dest,
+            key: id + suffix,
+            original: id,
+            transport: id + suffix,
+            topic: 'member.created',
+          },
+        ],
+      );
+  }
+
+  it.each(['', '.commonroom'])(
+    'holds a late publication past the usage window while its paired webhook dispatch exists (suffix "%s")',
+    async (suffix) => {
+      const ws = await workspace();
+      const id = await event(ws, 200, 'member.created');
+      const receipt = await pairedWebhook(ws);
+      await receipt(id, suffix);
+      await t.superuser.query(
+        "update outbound_publications set published_at = now() - interval '8 days' where id = $1",
+        [id],
+      );
+      await t.superuser.query(
+        "update workflow_dispatches set created_at = now() - interval '8 days' where workspace_id = $1",
+        [ws],
+      );
+      expect((await prune(ws)).outbound_events).toBe(0);
+      expect(await remaining(ws)).toEqual([id]);
+      await t.superuser.query(
+        "update workflow_dispatches set created_at = now() - interval '15 days' where workspace_id = $1",
+        [ws],
+      );
+      await t.db.sweeper((tx) =>
+        tx.execute(sql`delete from workflow_dispatches where workspace_id = ${ws}`),
+      );
+      expect((await prune(ws)).outbound_events).toBe(1);
+    },
+  );
+
+  it('skips paired webhook reservations when retention removed the event first', async () => {
+    const ws = await workspace();
+    const receipt = await pairedWebhook(ws);
+    const expired = await event(ws, 100, 'member.created');
+    const live = await event(ws, 1, 'member.created');
+    expect((await prune(ws)).outbound_events).toBe(1);
+    await receipt(expired);
+    await receipt(expired, '.commonroom');
+    await receipt(live);
+    const dispatches = await t.db.tenant(ws, (tx) => tx.select().from(schema.workflowDispatches));
+    expect(dispatches.map((d) => d.eventKey)).toEqual([live]);
+  });
 
   it('keeps publications through the collection window, then expires those without successes', async () => {
     const ws = await workspace();

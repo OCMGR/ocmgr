@@ -59,6 +59,10 @@ export function ledgerRetentionCandidates(workspaceId: string, ids?: string[]) {
           and d.status in ('pending', 'sending'))
       and not exists (select 1 from deliveries d
         where d.workspace_id = e.workspace_id and d.event_id = e.id and d.status = 'pending')
+      -- Rechecked under the event lock. A late dispatch still needs the event
+      -- for erasure, even after the publication's usage window closes.
+      and not exists (select 1 from workflow_dispatches w
+        where w.workspace_id = e.workspace_id and w.event_key in (e.id::text, e.id::text || '.commonroom'))
       -- Holds are closed to the sweeper; a fixed definer helper answers per row
       -- (COST 1000 encourages cheaper predicates to filter first).
       and not public.ledger_retention_held(e.workspace_id, e.id)

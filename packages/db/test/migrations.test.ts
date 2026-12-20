@@ -57,6 +57,8 @@ const WIDE_POLICIES = new Map<string, string>([
   ['workflow_runs.workflow_runs_expired', '{ocmgr_sweeper}'],
   ['workflow_dispatches.workflow_dispatches_old', '{ocmgr_sweeper}'],
   ['workflow_dispatches.workflow_dispatches_expired', '{ocmgr_sweeper}'],
+  // The sweeper can read id, created_at (0363) and workspace_id, event_key (0373) on every dispatch.
+  ['workflow_dispatches.workflow_dispatches_send_hold', '{ocmgr_sweeper}'],
   ['gateway_policy_requests.gateway_policy_requests_old', '{ocmgr_sweeper}'],
   ['gateway_policy_requests.gateway_policy_requests_expired', '{ocmgr_sweeper}'],
   ['attention_notifications.attention_notifications_old', '{ocmgr_sweeper}'],
@@ -79,7 +81,7 @@ const WIDE_POLICIES = new Map<string, string>([
   ['destination_usage_receipts.ledger_retention_delete', '{ocmgr_sweeper}'],
   ['routine_destinations.routine_discovery', '{ocmgr_sweeper}'],
   ['routine_deliveries.routine_retention', '{ocmgr_sweeper}'],
-  // ADR 0041: hand-sent notes, deleted seven days after the send.
+  // ADR 0041: hand-sent notes expire after seven days unless a dispatch still names the send.
   ['agent_member_sends.agent_member_sends_retention', '{ocmgr_sweeper}'],
   ['api_keys.api_key_resolution', '{ocmgr_key_resolver}'],
   // Fixed id-only search function enforces the tenant; app cannot assume this role.
@@ -256,6 +258,7 @@ it('widens the tenant boundary only in the explicitly named places', () => {
       ['workflow_runs.workflow_runs_expired', '{ocmgr_sweeper}'],
       ['workflow_dispatches.workflow_dispatches_old', '{ocmgr_sweeper}'],
       ['workflow_dispatches.workflow_dispatches_expired', '{ocmgr_sweeper}'],
+      ['workflow_dispatches.workflow_dispatches_send_hold', '{ocmgr_sweeper}'],
       ['gateway_policy_requests.gateway_policy_requests_old', '{ocmgr_sweeper}'],
       ['gateway_policy_requests.gateway_policy_requests_expired', '{ocmgr_sweeper}'],
       ['attention_notifications.attention_notifications_old', '{ocmgr_sweeper}'],

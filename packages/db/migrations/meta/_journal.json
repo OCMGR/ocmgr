@@ -2605,6 +2605,48 @@
       "when": 1797728253501,
       "tag": "0371_workflow_lookup_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 372,
+      "version": "7",
+      "when": 1797779178770,
+      "tag": "0372_source_attention_skip_pending",
+      "breakpoints": true
+    },
+    {
+      "idx": 373,
+      "version": "7",
+      "when": 1797780011375,
+      "tag": "0373_agent_send_workflow_hold",
+      "breakpoints": true
+    },
+    {
+      "idx": 374,
+      "version": "7",
+      "when": 1797783555719,
+      "tag": "0374_workflow_parent_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 375,
+      "version": "7",
+      "when": 1797783569137,
+      "tag": "0375_workflow_erasure_gaps",
+      "breakpoints": true
+    },
+    {
+      "idx": 376,
+      "version": "7",
+      "when": 1797783577478,
+      "tag": "0376_validate_workflow_parents",
+      "breakpoints": true
+    },
+    {
+      "idx": 377,
+      "version": "7",
+      "when": 1797784848684,
+      "tag": "0377_workflow_erasure_repair",
+      "breakpoints": true
     }
   ]
 }

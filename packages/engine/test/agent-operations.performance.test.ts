@@ -622,6 +622,53 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect((await tx.execute(sql`select 1 from issue_occurrences`)).rows).toHaveLength(1);
     });
   });
+  async function pendingSource() {
+    const ws = await seedWorkspace(t.system);
+    const id = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic'));
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(
+        sql`insert into inbound_events(connection_id,provider_event_id,status,verified) values(${id},'first','failed',true)`,
+      ),
+    );
+    const readSignal = () =>
+      t.db.tenant(ws, async (tx) => {
+        const { rows } = await tx.execute<{ id: string; pending: boolean; reason: string }>(
+          sql`select id,pending,reason from attention_signals where source='source_dirty' and delivery=${id}`,
+        );
+        return rows[0];
+      });
+    const signal = await readSignal();
+    expect(signal).toMatchObject({ pending: true, reason: 'changed' });
+    return { ws, id, signal, readSignal };
+  }
+  it('lets concurrent intake on one source skip a signal that is already pending', async () => {
+    const { ws, id, signal, readSignal } = await pendingSource();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into inbound_events(connection_id,provider_event_id,status,verified) values(${id},'second','failed',true)`,
+      );
+      // The first transaction is still open. Before 0372 its skipped upsert held
+      // the signal row's lock, so this insert waited for it.
+      await t.db.tenant(ws, async (other) => {
+        await other.execute(sql`set local lock_timeout = '1s'`);
+        await other.execute(
+          sql`insert into inbound_events(connection_id,provider_event_id,status,verified) values(${id},'third','failed',true)`,
+        );
+      });
+    });
+    expect(await readSignal()).toEqual(signal);
+  });
+  it('skips a pending source claim while a delivery is still open', async () => {
+    const { ws, id, signal, readSignal } = await pendingSource();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(
+        sql`insert into inbound_events(connection_id,provider_event_id,status,verified) values(${id},'second','failed',true)`,
+      );
+      const claimed = await t.db.tenant(ws, claimSources);
+      expect(claimed.map((row) => row.id)).not.toContain(signal?.id);
+    });
+    expect(await readSignal()).toEqual(signal);
+  });
   it('retains an intake failure after the detection window until its own successful replay', async () => {
     const ws = await seedWorkspace(t.system);
     const id = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic')),

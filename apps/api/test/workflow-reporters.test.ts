@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { recordEvent } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -98,7 +99,12 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
         method: 'PUT',
       });
       expect(response.status, await response.clone().text()).toBe(200);
-      const event = randomUUID();
+      const { id: event } = await h.t.db.tenant(ws, (tx) =>
+        recordEvent(tx, {
+          topic: 'member.created',
+          data: { member_id: randomUUID(), sources: ['github'] },
+        }),
+      );
       const receipts = [
         {
           tenant: ws,

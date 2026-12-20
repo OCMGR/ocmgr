@@ -687,7 +687,7 @@ export function registerMembers(program: Command): void {
     )
     .option(
       '--note <text>',
-      'A line of your own for the agent. A routine gets it once and nothing keeps it; a subscription keeps it seven days for its owner',
+      'A line of your own for the agent. A routine gets it once and nothing keeps it. A subscription’s owner and admins can read it for seven days. It is kept longer only while workflow history refers to it so erasure can reach that history',
     )
     .action(
       withOutput(

@@ -1,3 +1,4 @@
+import { lockWorkspace, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { type EventsClient, type PublishInput, publishCurrent } from './outpost.js';
@@ -43,8 +44,7 @@ export async function recordOutboxReceipts(run: TenantRunner, receipts: OutboxRe
   if (!receipts.length) return;
   // Check the whole batch for paired webhooks in the receipt statement. Avoid a
   // second transaction on the ordinary path, including disabled and MCP-only plans.
-  const check =
-    process.env.OCMGR_WORKFLOWS !== 'off' && receipts.some((r) => !r.dest.startsWith('sub_'));
+  const check = reservesWebhooks(receipts);
   const paired = await run(async (tx) => {
     const result = await tx.execute<{ paired: boolean }>(sql`
  with batch as materialized (
@@ -68,23 +68,54 @@ export async function recordOutboxReceipts(run: TenantRunner, receipts: OutboxRe
   if (paired) await reserveWebhooks(run, receipts);
 }
 
+/** Match the whole shape so case variants cannot fall through as unrelated keys. */
+const OUTBOUND_KEY_SHAPE =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.commonroom)?$/i;
+
+type WebhookReceipt = Pick<OutboxReceipt, 'tenant' | 'dest' | 'key' | 'transport'>;
+
+export const reservesWebhooks = (receipts: readonly Pick<WebhookReceipt, 'dest'>[]) =>
+  process.env.OCMGR_WORKFLOWS !== 'off' && receipts.some((r) => !r.dest.startsWith('sub_'));
+
 // Use an independent transaction so a reporting failure cannot discard the
-// receipt. The attempt scan retries this projection without resending data.
-export async function reserveWebhooks(
-  run: TenantRunner,
-  receipts: Pick<OutboxReceipt, 'tenant' | 'dest' | 'key' | 'transport'>[],
-) {
-  if (process.env.OCMGR_WORKFLOWS === 'off' || !receipts.some((r) => !r.dest.startsWith('sub_')))
-    return;
-  await run(async (tx) => {
-    await tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
+// receipt. The attempt scan repairs a miss with reserveWebhooksIn.
+export async function reserveWebhooks(run: TenantRunner, receipts: WebhookReceipt[]) {
+  if (!reservesWebhooks(receipts)) return;
+  await run((tx) => reserveWebhooksIn(tx, receipts)).catch(() => undefined);
+}
+
+/** The reservation inside the caller's transaction; a failure propagates, so the
+ * attempt scan can roll back its page and cursor and read the page again. */
+export async function reserveWebhooksIn(tx: TenantTx, receipts: WebhookReceipt[]) {
+  if (!reservesWebhooks(receipts)) return;
+  const candidates = receipts.flatMap((receipt) => {
+    const id = OUTBOUND_KEY_SHAPE.exec(receipt.key)?.[1];
+    // Erasure and retention look up exact lowercase keys, so skip noncanonical spellings.
+    if (id && receipt.key !== receipt.key.toLowerCase()) return [];
+    return [{ receipt, id }];
+  });
+  const ids = [...new Set(candidates.flatMap(({ id }) => id ?? []))];
+  const present = new Set<string>();
+  if (ids.length) {
+    // Follow erasure's graph-before-event order. Hold the rows through dispatch
+    // insertion so retention either sees the dispatch or removes the event first.
+    await lockWorkspace(tx, 'shared', 'outbox.reserve');
+    const rows = await tx.execute<{ id: string }>(
+      sql`select e.id::text as id from outbound_events e
+          where e.id = any(${sql.param(ids)}::uuid[]) and e.redacted_at is null
+          order by e.id for share`,
+    );
+    for (const row of rows.rows) present.add(row.id);
+  }
+  const live = candidates.flatMap(({ receipt, id }) => (!id || present.has(id) ? [receipt] : []));
+  if (!live.length) return;
+  await tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
       select f.id,r.tenant,r.dest,r.key,'webhook.'||r.tenant||'.'||r.transport||'.'||r.dest
-      from jsonb_to_recordset(${JSON.stringify(receipts)}::jsonb) as r(tenant text,dest text,key text,transport text)
+      from jsonb_to_recordset(${JSON.stringify(live)}::jsonb) as r(tenant text,dest text,key text,transport text)
       cross join lateral(select id,enabled,plan,created_at from workflow_definitions where subscription_id=r.dest order by revision desc limit 1) f
       join outbox_deliveries d on d.tenant=r.tenant and d.destination_id=r.dest and d.event_key=r.key
       where d.transport_id=r.transport and f.enabled and f.plan ? 'webhook_key' and d.first_at>=f.created_at and r.tenant=d.workspace_id::text
       on conflict do nothing`);
-  }).catch(() => undefined);
 }
 
 /**
