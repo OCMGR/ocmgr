@@ -4,6 +4,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
 import { erasedGuard } from './erasedGuard.js';
+import { MemberNotFoundError } from './errors.js';
 import { resolveMemberId } from './member-resolution.js';
 import {
   checkOperations,
@@ -243,15 +244,29 @@ export async function reportAction(
   if (q.run_id) {
     const { d } = await workflowAccess(tx, a, q.run_id, true);
     sourceSubscriptionId = d.destinationId;
-    const result =
-      await tx.execute(sql`select 1 from outbound_events where id::text=${d.eventKey} and redacted_at is null and payload->>'member_id'=${member}
- union all select 1 from routine_deliveries where ${d.tenant === 'routine'} and id=${d.transportId} and destination_id=${d.destinationId} and member_id=${member}
- union all select 1 from agent_member_sends where id::text=${d.eventKey} and subscription_id=${d.destinationId} and member_id=${member}`);
-    if (!result.rows.length) return unavailable();
+    const named = await tx.execute<{
+      member: string | null;
+    }>(sql`select payload->>'member_id' as member from outbound_events where id::text=${d.eventKey} and redacted_at is null
+ union all select member_id::text from routine_deliveries where ${d.tenant === 'routine'} and id=${d.transportId} and destination_id=${d.destinationId}
+ union all select member_id::text from agent_member_sends where id::text=${d.eventKey} and subscription_id=${d.destinationId}`);
+    // The run names the member as it was when the event left. A merge since
+    // then moved that person onto the survivor the reporter resolves to.
+    let holds = false;
+    for (const { member: id } of named.rows) {
+      if (holds || !id || !z.uuid().safeParse(id).success) continue;
+      try {
+        holds = (await resolveMemberId(tx, id)) === member;
+      } catch (error) {
+        if (!(error instanceof MemberNotFoundError)) throw error;
+      }
+    }
+    if (!holds) return unavailable();
   }
   if (q.parent_id) {
     const parent = await getAction(tx, a, q.parent_id);
-    if (parent.member_id !== member) return unavailable();
+    // Recorded against the member as it was then; compare who holds it now.
+    if (!parent.member_id || (await resolveMemberId(tx, parent.member_id)) !== member)
+      return unavailable();
   }
   const operation = { principal: a.principal, clientId: a.client, operationKey: q.operation_key };
   const occurredAt = new Date();
