@@ -398,11 +398,17 @@ export async function checkOrganisationToAgent(
 
 type Sent = { retryable: boolean };
 
+/** The database's `clock_timestamp()` once the caller holds its fences, unless a test fixes the clock. */
+async function writeClock(tx: TenantTx, options: SendMemberToAgentOptions): Promise<Date> {
+  if (options.now) return options.now();
+  const { rows } = await tx.execute<{ at: string | Date }>(sql`select clock_timestamp() as at`);
+  return new Date(rows[0]?.at ?? Date.now());
+}
+
 async function memberToRoutine(
   input: { memberId: string; destinationId: string; activityId?: string; note?: string },
   options: SendMemberToAgentOptions,
 ): Promise<SendMemberToAgentResult & Sent> {
-  const now = (options.now ?? (() => new Date()))();
   const attemptId = `rd_${randomUUID()}`;
   const prepared = await options.run(async (tx) => {
     // Opening the routine's token below takes the vault, which goes first. The graph
@@ -411,6 +417,9 @@ async function memberToRoutine(
     // Vault fence shared: only excludes erasure and rotation (ADR 0053).
     await lockVault(tx, 'shared');
     await lockWorkspace(tx, 'exclusive', 'agent.send.member');
+    // Dated after the fence, like every write stamp: a send that queued behind a
+    // merge belongs to the survivor, and erasure dates it against that merge.
+    const now = await writeClock(tx, options);
     const { memberId, destination, activity } = await checkMemberToAgent(tx, input, now);
     const personal = await agentPersonalData(tx);
     const pseudonymous = await agentPseudonymous(tx);
@@ -480,12 +489,12 @@ async function organisationToRoutine(
   input: { organisation: string; destinationId: string; note?: string },
   options: SendOrganisationToAgentOptions,
 ): Promise<SendOrganisationToAgentResult & Sent> {
-  const now = (options.now ?? (() => new Date()))();
   const attemptId = `rd_${randomUUID()}`;
   const prepared = await options.run(async (tx) => {
     // Vault fence shared: only excludes erasure and rotation (ADR 0053).
     await lockVault(tx, 'shared');
     await lockWorkspace(tx, 'exclusive', 'agent.send.organisation');
+    const now = await writeClock(tx, options);
     const { organisation, destination } = await checkOrganisationToAgent(tx, input, now);
     // A one-person organisation's name can be personal (a vanity domain), so
     // it follows the personal-data switch; a larger company's never does.
