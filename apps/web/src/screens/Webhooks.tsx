@@ -13,6 +13,8 @@ const friendly: Record<string, string> = {
   'segment.member_left': 'Member leaves a segment',
   'member.tagged': 'Tag added',
   'member.untagged': 'Tag removed',
+  'member.merged': 'Member profiles merged',
+  'member.split': 'Accounts moved to separate profiles',
   'activity.created': 'Activity recorded',
   'workflow.subject_linked': 'Run linked to a member',
   'attention.opened': 'Issue opened',
@@ -108,6 +110,7 @@ export function Webhooks() {
       />
       <div className="oc">
         <div className="oc-inner">
+          <h1 className="mb-4 text-title-m font-semibold md:hidden">Webhooks</h1>
           {create.data && (
             <div className="oc-note" role="status">
               <div>
@@ -204,6 +207,12 @@ export function Webhooks() {
               </section>
               <section>
                 <h2>Events to send</h2>
+                {!ops && (
+                  <p>
+                    Choose both profile merges and account moves to keep member history in sync.
+                    Account moves add a private account reference to linked events.
+                  </p>
+                )}
                 {list?.topics
                   .filter((t) => t.startsWith('attention.') === ops)
                   .map((t) => (
@@ -327,6 +336,10 @@ export function WebhookHistory() {
       />
       <div className="oc">
         <div className="oc-inner">
+          <div className="mb-4 md:hidden">
+            <h1 className="text-title-m font-semibold">Webhook deliveries</h1>
+            <p>Analytics and shared issues · Last 14 days</p>
+          </div>
           <div className="oc-line">
             <select
               aria-label="Webhook"

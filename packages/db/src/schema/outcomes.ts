@@ -87,6 +87,7 @@ export const signalWebhooks = pgTable(
     ...base(),
     name: text('name').notNull(),
     destination: text('destination').notNull(),
+    graphRevision: integer('graph_revision').notNull().default(0),
     topics: text('topics').array().notNull(),
     filters: body('filters'),
     enabled: boolean('enabled').notNull().default(false),
@@ -102,6 +103,7 @@ export const signalDeliveries = pgTable(
     topic: text('topic').notNull(),
     memberId: uuid('member_id'),
     data: body('data'),
+    relatedMembers: uuid('related_members').array(),
     attempts: integer('attempts').notNull().default(0),
     state: text('state').notNull().default('queued'),
     nextTry: timestamptz('next_try').defaultNow(),
@@ -115,6 +117,27 @@ export const signalDeliveries = pgTable(
     }),
     index('signal_claim').on(t.workspaceId, t.nextTry, t.id).where(sql`next_try is not null`),
     index('signal_page').on(t.workspaceId, t.createdAt, t.id),
+    index('signal_related').using('gin', t.relatedMembers).where(sql`related_members is not null`),
     index('signal_member').on(t.workspaceId, t.memberId),
+  ],
+);
+
+// Record actual transitions independently of member_tags.created_at. A merge
+// carries that provenance stamp to the survivor, even on a much later day.
+export const outcomeTagPeriods = pgTable(
+  'outcome_tag_periods',
+  {
+    ...base(),
+    memberId: uuid('member_id'),
+    tagId: uuid('tag_id').notNull(),
+    enteredAt: timestamptz('entered_at').notNull(),
+    leftAt: timestamptz('left_at'),
+  },
+  (t) => [
+    tenantPolicy(),
+    index('audience_tag_at').on(t.workspaceId, t.memberId, t.tagId, t.enteredAt),
+    uniqueIndex('audience_tag_open')
+      .on(t.workspaceId, t.memberId, t.tagId)
+      .where(sql`left_at is null`),
   ],
 );

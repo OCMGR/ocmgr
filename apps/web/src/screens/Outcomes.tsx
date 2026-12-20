@@ -626,7 +626,10 @@ function Builder({
             </select>
             <Link to="/segments">Manage segments</Link>
           </div>
-          <small>Membership is checked at the start. Later changes won’t remove anyone.</small>
+          <small>
+            We check tags and segments at the time of the starting event. Later changes won’t remove
+            anyone.
+          </small>
         </section>
         <section>
           <h2>3 · What counts as success?</h2>

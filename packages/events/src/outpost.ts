@@ -70,6 +70,8 @@ export const SIGNAL_TOPICS = [
   'segment.member_left',
   'member.tagged',
   'member.untagged',
+  'member.merged',
+  'member.split',
   'activity.created',
   ...scopedTopics,
 ] as const;

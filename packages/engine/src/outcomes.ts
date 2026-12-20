@@ -209,6 +209,32 @@ export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInp
   return p ? view(p) : unavailable();
 }
 
+// The first recorded move after a post names its owner when posted. Compute
+// the windows once per batch. Keep the present member as the case owner.
+// Audit record shapes follow membershipRecord in @ocmgr/db.
+function holders(d: Definition) {
+  if ((!d.audience.length && d.goal !== 'segment') || !['activity', 'first'].includes(d.start))
+    return sql`matches as materialized (select r.*,member_id holder from raw_matches r)`;
+  return sql`changes as materialized (
+    select created_at,action,subjects from audit_events
+    where action in ('member.merged','member.split','identity.split','cache.rebuilt')
+      and created_at>(select min(at_time) from raw_matches)
+  ), moves as (
+    select created_at,account,(subjects->>'loser')::uuid holder from changes
+      cross join lateral jsonb_array_elements_text(subjects->'moved') account where action='member.merged'
+    union all
+    select created_at,account,coalesce(move->>'from',subjects->>'from')::uuid holder from changes
+      cross join lateral jsonb_array_elements(subjects->'moves') move
+      cross join lateral jsonb_array_elements_text(move->'identities') account where action<>'member.merged'
+  ), windows as (
+    select *,lag(created_at) over(partition by account order by created_at) since from moves
+      where account in (select identity_id::text from raw_matches)
+  ), matches as materialized (
+    select r.*,coalesce(w.holder,r.member_id) holder from raw_matches r left join windows w
+    on w.account=r.identity_id::text and w.created_at>r.at_time and (w.since is null or w.since<=r.at_time)
+  )`;
+}
+
 // Same first-across-identities predicate as Home. Do not replay historical imports.
 export async function enrolActivities(tx: TenantTx, ids: string[]) {
   if (!ids.length) return;
@@ -224,12 +250,14 @@ export async function enrolActivities(tx: TenantTx, ids: string[]) {
       d.start === 'first'
         ? await firstContributionSql(tx, settings, outside)
         : sql`a.type=${d.startActivity} and not ${outside}`;
-    await tx.execute(sql`select enrol_outcome(p,i.member_id,e.id,a.id,a.connection_id,a.occurred_at)
+    await tx.execute(sql`with raw_matches as materialized (select i.member_id,i.id identity_id,e.id anchor,a.id,a.connection_id,a.occurred_at at_time
  from outcome_plans p join activity_events a on a.workspace_id=p.workspace_id
  join identities i on i.id=a.identity_id join outbound_events e on e.workspace_id=a.workspace_id and e.activity_id=a.id::text and e.topic='activity.created'
  where p.id=${p.id} and p.state='active' and a.id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
  and ${predicate} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}
- and ${notErasedIdentitySql(sql`i.id`)} order by a.occurred_at,a.id`);
+ and ${notErasedIdentitySql(sql`i.id`)}), ${holders(d)}
+ select enrol_outcome_for_holder(p,m.member_id,m.anchor,m.id,m.connection_id,m.at_time,m.holder)
+ from matches m join outcome_plans p on p.id=${p.id} order by m.at_time,m.id`);
   }
 }
 export const previewOutcomeInput = z.strictObject({ definition: outcomeDefinition });
@@ -242,31 +270,93 @@ export async function previewOutcome(
   tx: TenantTx,
   { definition: d }: z.infer<typeof previewOutcomeInput>,
 ) {
-  const unknown = {
-    candidates: null,
-    eligible: null,
-    note: 'Tracking starts with new matches. Historical membership cannot be verified for this selection.',
-  };
-  if (d.audience.length || d.start === 'workflow') return unknown;
+  // Match the dispatch subject lookup in capture_outcome_workflow. Using
+  // the UUID key keeps both event and member-send lookups indexable.
+  const triggerId = sql`case when w.event_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then w.event_key::uuid end`;
+  const tags = d.audience.filter((a) => a.type === 'tag').map((a) => a.id);
   const settings = await getWorkspaceSettings(tx);
   const start =
-    d.start === 'segment'
-      ? sql`select member_id,entered_at at_time from segment_memberships where segment_id=${d.startSegment}`
-      : d.start === 'question'
-        ? sql`select i.member_id,r.created_at at_time from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
-        : sql`select i.member_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days' and ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}`;
+    d.start === 'workflow'
+      ? sql`select coalesce((e.payload->>'member_id')::uuid,rd.member_id,ms.member_id) member_id,r.created_at at_time
+        from workflow_runs r join workflow_dispatches w on w.id=r.dispatch_id
+        left join outbound_events e on e.id=${triggerId} and e.redacted_at is null
+        left join routine_deliveries rd on w.tenant='routine' and rd.id=w.transport_id and not rd.test
+        left join agent_member_sends ms on ms.id=${triggerId} and ms.subscription_id=w.destination_id
+        where w.destination_id=${d.workflow}`
+      : d.start === 'segment'
+        ? sql`select member_id,entered_at at_time from segment_memberships where segment_id=${d.startSegment}`
+        : d.start === 'question'
+          ? sql`select i.member_id,r.created_at at_time from deliveries r join activity_events a on a.id=r.activity_id join identities i on i.id=a.identity_id where r.rule_id=${d.rule}`
+          : sql`select i.member_id,i.id identity_id,a.occurred_at at_time from activity_events a join identities i on i.id=a.identity_id where a.workspace_id=${tx.workspaceId} and a.occurred_at>=now()-interval '60 days' and ${d.start === 'first' ? await firstContributionSql(tx, settings) : sql`a.type=${d.startActivity}`} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}`;
   const [result] = (
     await tx.execute<{
       candidates: number;
       eligible: number;
-    }>(sql`with matches as (select * from (${start}) q where at_time>=now()-interval '60 days' and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001)
- select count(*)::int candidates,count(${d.once && d.start !== 'question' ? sql`distinct member_id` : sql`*`}) filter(where ${d.goal === 'segment' ? sql`not exists(select from segment_memberships s where s.segment_id=${d.goalSegment} and s.member_id=m.member_id and s.entered_at<=m.at_time and (s.left_at is null or s.left_at>m.at_time))` : sql`true`})::int eligible from matches m`)
+      uncertain: number;
+    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders(d)},
+    -- Bound the fallback for installations with pre-journal tag changes.
+    -- A truncated set cannot prove the latest transition, so ignore it all.
+    prior as materialized (
+      select id,created_at,occurred_at,topic,payload->>'tag_id' tag,(payload->>'member_id')::uuid who
+      from outbound_events where ${tags.length > 0} and workspace_id=${tx.workspaceId}
+      and exists(select from matches where at_time<outcome_history_since())
+      and topic in ('member.tagged','member.untagged') and redacted_at is null
+      and occurred_at>=now()-interval '90 days' and occurred_at<outcome_history_since() limit 10001
+    ), periods as (
+      select *,lead(occurred_at) over(partition by who,tag order by occurred_at,created_at,id) until_at
+      from prior where (select count(*) from prior)<=10000 and tag in (select jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb))
+    ), conditions as (
+      select * from jsonb_to_recordset(${JSON.stringify(d.audience)}::jsonb) c(type text,id uuid,exclude boolean)
+      union all select 'everyone',null::uuid,false where ${!d.audience.length}
+    ), audience as materialized (
+      select distinct holder from matches where (select count(*) from matches)<=5000
+    ), intervals as (
+      select member_id holder,tag_id id,'tag' kind,entered_at,left_at from outcome_tag_periods
+        where member_id in (select holder from audience) and tag_id in (select id from conditions where type='tag')
+      union all
+      select t.member_id,t.tag_id,'tag',t.created_at,null from member_tags t
+        where t.member_id in (select holder from audience) and t.tag_id in (select id from conditions where type='tag')
+        and not exists(select from outcome_tag_periods p where p.member_id=t.member_id and p.tag_id=t.tag_id and p.left_at is null)
+      union all
+      select member_id,segment_id,'segment',entered_at,left_at from segment_memberships
+        where member_id in (select holder from audience) and segment_id in (select id from conditions where type='segment')
+    ), periods_by_member as materialized (
+      select holder,id,kind,range_agg(tstzrange(entered_at,left_at,'[)')) spans from intervals group by holder,id,kind
+    ), tests as (
+      select m.n,m.member_id,m.holder,m.at_time,c.exclude <> case
+        when c.type='everyone' or s.spans @> m.at_time then true
+        when c.type='segment' or m.at_time>=outcome_history_since() or t.created_at>m.at_time then false
+        else p.topic='member.tagged' end ok
+      from (select *,row_number() over() n from matches) m cross join conditions c
+      left join periods_by_member s on s.holder=m.holder and s.id=c.id and s.kind=c.type
+      left join tags t on c.type='tag' and t.id=c.id
+      left join periods p on p.who=m.holder and p.tag=c.id::text and m.at_time<outcome_history_since()
+        and p.occurred_at<=m.at_time and (p.until_at is null or p.until_at>m.at_time)
+      where (select count(*) from matches)<=5000
+    ), checked as materialized (
+      select m.member_id,case when ${d.match === 'any'} then
+        case when bool_or(ok) then true when count(ok)=count(*) then false end
+        else case when not bool_and(ok) then false when count(ok)=count(*) then true end end
+       and ${d.goal === 'segment' ? sql`not exists(select from segment_memberships s where s.segment_id=${d.goalSegment} and s.member_id=m.holder and s.entered_at<=m.at_time and (s.left_at is null or s.left_at>m.at_time))` : sql`true`} ok
+      from tests m group by m.n,m.member_id,m.holder,m.at_time
+    )
+ select (select count(*)::int from matches) candidates,count(${d.once && d.start !== 'question' ? sql`distinct member_id` : sql`*`}) filter(where ok)::int eligible,
+ count(*) filter(where ok is null)::int uncertain from checked`)
   ).rows;
   if (!result || result.candidates > 5000)
-    return { ...unknown, note: 'More than 5,000 matches. Narrow the audience to preview.' };
+    return {
+      candidates: null,
+      eligible: null,
+      note: 'More than 5,000 matches. Choose a more specific starting event to preview.',
+    };
   return {
-    ...result,
-    note: 'Estimate using the last 60 days. Saving does not send messages or enrol past matches.',
+    candidates: result.candidates,
+    eligible: result.uncertain && !result.eligible ? null : result.eligible,
+    note:
+      (result.uncertain
+        ? `Audience history was unavailable for ${result.uncertain} of ${result.candidates} matches. These are left out. `
+        : '') +
+      'Estimate using the last 60 days. Saving does not send messages or enrol past matches.',
   };
 }
 
@@ -310,7 +400,7 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  select m.id ref,m.entered_at at_time from segment_memberships m join segments s on s.id=m.segment_id
  where c.goal='segment' and m.member_id=c.member_id and m.segment_id=(c.definition->>'goalSegment')::uuid
  and s.deleted_at is null and s.definition_version=(c.definition->>'segmentVersion')::int
- and (m.entered_at>c.created_at and not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and m.entered_at>c.started_at and m.entered_at<=least(c.deadline,now())
+ and (not exists(select 1 from activity_events anchor where anchor.id=c.activity_id and anchor.xmin=m.xmin)) and m.entered_at>c.started_at and m.entered_at<=least(c.deadline,now())
  and (m.kind='filter' and coalesce(m.entered_reason->>'by','') not like 'segment.%' or m.kind='explicit' and (c.definition->>'manual')::boolean)
  union all
  select a.id,a.occurred_at from identities i join activity_events a on a.identity_id=i.id and a.workspace_id=c.workspace_id

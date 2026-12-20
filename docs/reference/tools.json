@@ -1402,7 +1402,7 @@
         },
         "topics": {
           "minItems": 1,
-          "maxItems": 20,
+          "maxItems": 22,
           "type": "array",
           "items": {
             "type": "string",
@@ -1411,6 +1411,8 @@
               "segment.member_left",
               "member.tagged",
               "member.untagged",
+              "member.merged",
+              "member.split",
               "activity.created",
               "workflow.dispatched",
               "workflow.started",
