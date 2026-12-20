@@ -462,6 +462,12 @@ $CF sink show <sinkId> --json             # backfill cursor / completedAt
 $CF sink deliveries --sink <sinkId> --json       # individual outcomes and skip reasons
 ```
 
+New analytics sinks use `event_format: descriptive`. In Amplitude and Mixpanel,
+choose `Community: Message Sent` and break it down by `Community Source` or
+`Community Channel`. Older sinks keep `classic` names. Changing the format
+splits chart history, so leave it unchanged when editing unrelated settings.
+Unrecognised types share `Community: Other Activity Recorded` in descriptive mode.
+
 Titles require `include_titles: true` and the personal-data switch. Message
 text never travels. Groups (`groups: true`) need Amplitude's paid Accounts
 add-on and default off, as do optional segment track events (`segment_events`).

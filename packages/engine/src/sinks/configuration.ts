@@ -147,6 +147,8 @@ export async function createSink(
   const mapping = (options.catalogue ?? sinkMappingById)(input.mapping);
   const subject = mapping.subject;
   const config = await validateAnalyticsConfig(tx, mapping, input.config ?? {});
+  // Only default at creation. Stored sinks without a format predate descriptive events.
+  if (mapping.sink.kind === 'analytics') config.event_format ??= 'descriptive';
   const carried = await assertConnectionCarriesPiece(tx, input.connectionId, mapping);
   /*
    * A second subject on a warehouse connection whose one table both would
@@ -409,6 +411,8 @@ export async function updateSink(
     await validateAnalyticsConfig(tx, mapping, input.config ?? row.config);
   if (input.config !== undefined) {
     patch.config = await validateAnalyticsConfig(tx, mapping, input.config);
+    if (mapping.sink.kind === 'analytics')
+      patch.config.event_format ??= row.config.event_format ?? 'classic';
     if (
       supportsWarehouseMergeMarker(mapping) &&
       (patch.config.mark_merges === true) !== (row.config.mark_merges === true)

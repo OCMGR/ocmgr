@@ -2316,13 +2316,48 @@ privacy, retries and direct-delivery details.
 
 From [Analytics sinks](https://ocmgr.com/docs/sinks/analytics).
 
-The existing sink routes also accept the `amplitude` mapping (`kind: analytics`,
-`subject: activity`) with a write-only `amplitude` connection. Create/update
-accept `config` containing `user_key` (`verified_email`, `member_id` or
-`custom_field:<key>`), `missing_key`, `lowercase_email`, `include_titles`,
-`groups`, `group_type` and `segment_events`. Verified-email keys and titles
-require `events_include_personal_data`; refusal uses `CONFIG` with a hint.
-Filters select the activity's member and exclude team and classified bots.
+The sink routes accept `amplitude`, `mixpanel`, `segment` and `posthog` mappings
+(`kind: analytics`, `subject: activity`). Each mapping requires a write-only connection.
+
+Use `config` to set `user_key`, `missing_key`, `lowercase_email`, `include_titles`,
+`groups`, `group_type`, `event_format` and `segment_events`.
+For `user_key`, choose `verified_email`, `member_id` or `custom_field:<key>`.
+Verified email keys and activity titles require `events_include_personal_data`.
+Datum returns `CONFIG` with a hint if permission is missing.
+Audience filters apply to the member. Datum excludes staff and classified bots.
+
+### Choosing events and filters
+
+New analytics sinks use `event_format: descriptive`. Existing sinks without this setting keep `classic`.
+Omit `event_format` when replacing the configuration to keep the current format.
+A change applies to newly queued events, including new backfill rows.
+Queued events and retries keep their original format.
+
+In Amplitude and Mixpanel, search for `Community:` in the event picker.
+
+| Question | Event | Breakdown or filter |
+| --- | --- | --- |
+| Where do members send messages? | `Community: Message Sent` | Compare Slack and Discord by `Community Source`. Use `Community Channel` within one source. |
+| Which projects attract contributors? | `Community: Pull Request Opened` | Group by `Community Repository`, such as `acme/widgets`. |
+| Where do people start discussions? | `Community: Topic Created` | Filter `Community Source` to Discourse. For responses, select `Community: Reply Posted`. |
+| Which platforms record attendance? | `Community: Event Attended` | Group by `Community Source`, such as Zoom or Luma. |
+| Who joined Champions? | `Community: Segment Entered` | Enable `segment_events`. Filter `Community Segment` to Champions. Datum uses the segment name at delivery. |
+
+To count contributions across sources, filter all events by `Community Is Contribution` set to true.
+This includes reactions. Use `Community Activity Category` to separate reactions from conversations.
+`Community Activity Tags` contains a list of tags on the activity.
+
+Datum omits Discord thread names from `Community Channel`.
+Datum does not send Discourse category names.
+`Community Title` requires both `include_titles` and `events_include_personal_data`.
+Unrecognized activity types share `Community: Other Activity Recorded` to keep arbitrary input out of event menus.
+Use `classic` if charts depend on custom names.
+
+Segment uses the same event names and snake_case keys such as `community_source`.
+PostHog also uses snake_case for events, such as `community_message_sent`.
+Both formats keep the same user IDs, group keys and profile properties such as `ocmgr_segments` and `ocmgr_tags`.
+
+### Backfill and erasure
 
 `POST /v1/sinks/{id}/backfill` with `{"preview":true}` returns
 `{"id":"…","queued":false,"preview":{"users":0,"events":0,"groups":0}}`

@@ -22,7 +22,7 @@ export interface EnqueuedSinkDelivery {
   activityId?: string;
   farId?: string;
   usageBackfill?: boolean;
-  analyticsEvent?: { type: string; time: number; segmentId?: string };
+  analyticsEvent?: NonNullable<DeliveryRow['analyticsEvent']>;
   /** The same id again when the subject is an organisation. */
   organisationId?: string;
   action: SinkActionName;

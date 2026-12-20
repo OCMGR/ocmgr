@@ -31152,6 +31152,11 @@ export interface operations {
                 groups?: boolean;
                 /** @default ocmgr_organisation */
                 group_type?: string;
+                /**
+                 * @description New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history.
+                 * @enum {string}
+                 */
+                event_format?: 'descriptive' | 'classic';
                 /** @default false */
                 segment_events?: boolean;
               };
@@ -31486,6 +31491,11 @@ export interface operations {
                 groups?: boolean;
                 /** @default ocmgr_organisation */
                 group_type?: string;
+                /**
+                 * @description New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history.
+                 * @enum {string}
+                 */
+                event_format?: 'descriptive' | 'classic';
                 /** @default false */
                 segment_events?: boolean;
               };

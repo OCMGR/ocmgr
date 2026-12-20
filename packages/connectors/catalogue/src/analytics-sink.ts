@@ -13,6 +13,12 @@ export const AnalyticsSinkConfig = z.strictObject({
   include_titles: z.boolean().default(false),
   groups: z.boolean().default(false),
   group_type: z.string().min(1).max(128).default('ocmgr_organisation'),
+  event_format: z
+    .enum(['descriptive', 'classic'])
+    .optional()
+    .describe(
+      'New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history.',
+    ),
   segment_events: z.boolean().default(false),
 });
 export type AnalyticsSinkConfig = z.infer<typeof AnalyticsSinkConfig>;

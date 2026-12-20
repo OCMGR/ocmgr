@@ -18357,7 +18357,7 @@
     "cliOptions": [
       {
         "flags": "--config <json>",
-        "description": "Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events)"
+        "description": "Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events, event_format [descriptive or classic])"
       },
       {
         "flags": "--mapping <id>",
@@ -18547,6 +18547,14 @@
                   "minLength": 1,
                   "maxLength": 128
                 },
+                "event_format": {
+                  "description": "New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history.",
+                  "type": "string",
+                  "enum": [
+                    "descriptive",
+                    "classic"
+                  ]
+                },
                 "segment_events": {
                   "default": false,
                   "type": "boolean"
@@ -18585,7 +18593,7 @@
     "cliOptions": [
       {
         "flags": "--config <json>",
-        "description": "Replace analytics or warehouse settings (changing mark_merges requires verification)"
+        "description": "Replace analytics or warehouse settings (omit event_format to keep current names, changing mark_merges requires verification)"
       },
       {
         "flags": "--name <name>",
@@ -18749,6 +18757,14 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 128
+                },
+                "event_format": {
+                  "description": "New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history.",
+                  "type": "string",
+                  "enum": [
+                    "descriptive",
+                    "classic"
+                  ]
                 },
                 "segment_events": {
                   "default": false,

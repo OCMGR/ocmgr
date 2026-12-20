@@ -205,7 +205,7 @@ export function registerSinks(program: Command): void {
     )
     .option(
       '--config <json>',
-      'Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events)',
+      'Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events, event_format [descriptive or classic])',
     )
     .requiredOption(
       '--mapping <id>',
@@ -273,7 +273,7 @@ export function registerSinks(program: Command): void {
     .description('Rename a sink, change who it is about, or switch it on and off')
     .option(
       '--config <json>',
-      'Replace analytics or warehouse settings (changing mark_merges requires verification)',
+      'Replace analytics or warehouse settings (omit event_format to keep current names, changing mark_merges requires verification)',
     )
     .option('--name <name>', 'Rename it')
     .option('--topics <list>', 'Replace the topic list whole; at least one')

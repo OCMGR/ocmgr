@@ -1639,6 +1639,7 @@ export function createSlackApiConnector(
           .filter((id): id is string => typeof id === 'string'),
       );
       const token = tokenOf(ctx);
+      const channelNames = new Map<string, string>();
       for (const id of channelIds) {
         const row = await channels.get(
           ctx.connectionId,
@@ -1674,10 +1675,16 @@ export function createSlackApiConnector(
           !channelSelected(info, ctx.config.channels)
         )
           return { fragments: [], activities: [], discardUnselectedChannel: true };
+        if (typeof row.name === 'string' && row.name.length > 0) channelNames.set(id, row.name);
       }
       for (const activity of parsed.activities)
-        if (channelIds.has(String(activity.payload.channel)))
+        if (channelIds.has(String(activity.payload.channel))) {
           activity.payload.networkVisibility = 'public';
+          // History and membership rows carry the public channel's name. Keep
+          // live rows comparable, e.g. as one analytics sink chart dimension.
+          const name = channelNames.get(String(activity.payload.channel));
+          if (name !== undefined) activity.payload.channel_name = name;
+        }
       const actors = new SlackActors(ctx, client, () =>
         tokenTeams.get(ctx.connectionId, token, 'auth.test', async () => {
           const team = (await client.call<{ team_id?: string }>('auth.test')).data.team_id;

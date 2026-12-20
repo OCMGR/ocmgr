@@ -464,6 +464,9 @@ describe('Destinations → Sinks', () => {
       'wait for an admin',
     );
     expect(screen.getByLabelText('Include activity titles')).toBeDisabled();
+    expect(screen.getByLabelText('Event format')).toHaveValue('descriptive');
+    expect(screen.getByText('Community: Message Sent')).toBeVisible();
+    expect(screen.getByText('Community Source')).toBeVisible();
     expect(screen.getByLabelText(/Send organization groups/)).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'Create it' })).toBeDisabled();
     await user.selectOptions(
@@ -568,6 +571,14 @@ describe('Destinations → Sinks', () => {
     const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
     const about = await screen.findByLabelText('About');
     await waitFor(() => expect(about).toHaveDisplayValue('Champions'));
+    if (!warehouse) {
+      const format = screen.getByLabelText('Event format');
+      expect(format).toHaveValue('classic');
+      await user.selectOptions(format, 'descriptive');
+      expect(screen.getByText(/Update saved charts/)).toBeVisible();
+      await user.selectOptions(format, 'classic');
+      expect(screen.queryByText(/Update saved charts/)).toBeNull();
+    } else expect(screen.queryByLabelText('Event format')).toBeNull();
     await user.type(screen.getByLabelText('Call it'), ' renamed');
     const save = screen.getByRole('button', { name: 'Save' });
     await waitFor(() => expect(save).toBeEnabled());
