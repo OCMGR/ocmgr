@@ -125,6 +125,7 @@ export type FenceSite =
   | 'organisation.tag'
   | 'organisation.tags'
   | 'organisation.untag'
+  | 'outbox.reserve'
   | 'piece.poll'
   | 'piece.store'
   | 'presence.record'

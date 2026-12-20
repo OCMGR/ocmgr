@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -84,6 +85,7 @@ export const workflowDispatches = pgTable(
   },
   (t) => [
     tenantPolicy(),
+    uniqueIndex('workflow_dispatches_workspace_ref').on(t.workspaceId, t.id),
     uniqueIndex('workflow_delivery').on(t.workspaceId, t.tenant, t.destinationId, t.eventKey),
     uniqueIndex('workflow_transport').on(t.workspaceId, t.transportId, t.destinationId),
     uniqueIndex('workflow_alternate_transport')
@@ -109,6 +111,12 @@ export const workflowRuns = pgTable(
   },
   (t) => [
     tenantPolicy(),
+    uniqueIndex('workflow_runs_workspace_ref').on(t.workspaceId, t.id),
+    foreignKey({
+      name: 'workflow_runs_dispatch_ref',
+      columns: [t.workspaceId, t.dispatchId],
+      foreignColumns: [workflowDispatches.workspaceId, workflowDispatches.id],
+    }).onDelete('cascade'),
     uniqueIndex('workflow_execution').on(t.workspaceId, t.dispatchId, t.executionKey),
   ],
 );
@@ -125,6 +133,11 @@ export const workflowSteps = pgTable(
   },
   (t) => [
     tenantPolicy(),
+    foreignKey({
+      name: 'workflow_steps_run_ref',
+      columns: [t.workspaceId, t.runId],
+      foreignColumns: [workflowRuns.workspaceId, workflowRuns.id],
+    }).onDelete('cascade'),
     uniqueIndex('workflow_update').on(t.workspaceId, t.runId, t.source, t.updateId),
     index('workflow_history').on(t.workspaceId, t.runId, t.sequence),
   ],

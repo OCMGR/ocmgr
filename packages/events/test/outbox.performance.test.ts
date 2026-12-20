@@ -189,6 +189,11 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
           [workspace],
         );
         await t.superuser.query(
+          `insert into workflow_runs(workspace_id,id,dispatch_id,principal,execution_key,state,sequence)
+      select workspace_id,latest_run,id,'workspace','initial',state,5 from workflow_dispatches where workspace_id=$1`,
+          [workspace],
+        );
+        await t.superuser.query(
           `insert into workflow_steps(workspace_id,run_id,source,update_id,sequence,digest)
     select workspace_id,latest_run,'reported',n::text,n,'fixture' from workflow_dispatches cross join generate_series(1,5)n where workspace_id=$1`,
           [workspace],

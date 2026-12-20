@@ -2619,6 +2619,27 @@
       "when": 1797780011375,
       "tag": "0373_agent_send_workflow_hold",
       "breakpoints": true
+    },
+    {
+      "idx": 374,
+      "version": "7",
+      "when": 1797783555719,
+      "tag": "0374_workflow_parent_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 375,
+      "version": "7",
+      "when": 1797783569137,
+      "tag": "0375_workflow_erasure_gaps",
+      "breakpoints": true
+    },
+    {
+      "idx": 376,
+      "version": "7",
+      "when": 1797783577478,
+      "tag": "0376_validate_workflow_parents",
+      "breakpoints": true
     }
   ]
 }
