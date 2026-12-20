@@ -236,8 +236,12 @@ it('keeps Agent actions reachable with no runs, including its own empty line', a
   );
   const { user } = mountAt('/automations');
   await screen.findByTestId('automations-empty');
-  await user.click(screen.getByRole('link', { name: 'Agent actions' }));
+  await user.click(screen.getByRole('button', { name: 'Agent actions' }));
   expect(await screen.findByText('No recorded actions in this view.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Agent actions' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   expect(screen.queryByTestId('automations-empty')).toBeNull();
 });
 
@@ -384,7 +388,11 @@ it.each(['member', 'viewer'] as const)('keeps the normal Runs list for a %s', as
   mountAt('/automations');
   expect(await screen.findByText(/No matching runs/)).toBeVisible();
   expect(screen.getByRole('combobox', { name: 'Run status' })).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Agent actions' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Agent actions' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  expect(screen.getByRole('button', { name: 'Runs' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByTestId('automations-empty')).toBeNull();
 });
 
