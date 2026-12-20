@@ -104,7 +104,7 @@ it.each([
     route: '/settings?section=destinations',
     endpoint: '/v1/sinks',
     open: 'Add destination',
-    menuItem: 'CRM sync',
+    tile: 'HubSpot',
     label: 'Call it',
     value: 'Pending sink',
     submit: 'Create it',
@@ -151,8 +151,7 @@ it.each([
     );
     const { user } = mountAt(example.route);
     if (example.open) await user.click(await screen.findByRole('button', { name: example.open }));
-    if (example.menuItem)
-      await user.click(await screen.findByRole('menuitem', { name: example.menuItem }));
+    if (example.tile) await user.click(await screen.findByRole('button', { name: example.tile }));
     const input = await screen.findByLabelText(example.label);
     await user.type(input, example.value);
     if (example.kind === 'sink')

@@ -8,7 +8,6 @@ export const settingsSections = [
   { id: 'enrichment', label: 'Enrichment', group: 'Workspace' },
   { id: 'billing', label: 'Billing', group: 'Workspace' },
   { id: 'routing', label: 'Routing', group: 'Delivery' },
-  { id: 'destinations', label: 'Destinations', group: 'Delivery' },
 ] as const;
 
 export function settingsSection(value: unknown) {

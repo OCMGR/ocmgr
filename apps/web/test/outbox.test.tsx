@@ -55,6 +55,18 @@ it('starts compact, distinguishes a receipt from a chat update and pages by curs
   expect(await screen.findByRole('button', { name: /Contact updated/ })).toBeVisible();
   expect(screen.queryByRole('button', { name: /New member/ })).toBeNull();
 });
+it('opens the destination behind a delivery receipt on its dedicated page', async () => {
+  const { user, router } = mountAt('/outbox');
+  expect(await screen.findByRole('link', { name: 'Manage destinations' })).toHaveAttribute(
+    'href',
+    '/destinations',
+  );
+  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(screen.getByRole('link', { name: 'Destination settings' }));
+  await waitFor(() => expect(router.state.location.pathname).toBe('/destinations'));
+  expect(router.state.location.search).toEqual({ destination: 'sink:sink-1' });
+});
+
 it('requires explicit confirmation before retrying one sink delivery', async () => {
   const retry = vi.fn(() => HttpResponse.json({ queued: true }));
   server.use(http.post('/v1/sink-deliveries/r2/retry', retry));

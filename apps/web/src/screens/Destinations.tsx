@@ -1,21 +1,25 @@
 /**
- * Settings → Destinations: one list of everywhere this community is sent.
+ * Destinations: one list of everywhere this community is sent.
  *
  * Event destinations (webhooks and queues through the delivery service, ADR
  * 0017) and sinks (CRM and warehouse records, ADR 0031) are different machines
  * and the same question to the person reading — "where does our data go, and
  * is it getting there?" — so they share one list, one row shape and one "Add
- * destination" menu. Each row opens its own detail view.
+ * destination" catalogue. Each row opens its own detail view.
  *
  * Credentials live only in the current form or a one-time result.
  */
 
-import { isMemberWarehouse } from '@ocmgr/connector-catalogue/browser';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, api, type Json200, type SinkMappingId, unwrap } from '../api/client.js';
-import { changeDestination, type DestinationDetail, useDestination } from '../api/destinations.js';
+import { ApiError, api, type Json200, unwrap } from '../api/client.js';
+import {
+  changeDestination,
+  type DestinationDetail,
+  useDestination,
+  useDestinationTypes,
+} from '../api/destinations.js';
 import { useEventSubscriptions } from '../api/event-subscriptions.js';
 import { useDeliveryEvents, useDeliveryStatus } from '../api/queries/delivery-screen.js';
 import {
@@ -26,34 +30,35 @@ import {
   useWorkspaceSettings,
 } from '../api/queries.js';
 import { useScreenScope } from '../api/screen-request.js';
+import { activeWorkspace, useSession } from '../api/session.js';
 import { useCopyText } from '../lib/clipboard.js';
 import { docsUrl } from '../lib/docs.js';
 import { ago } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
+import { Explore, type Integration } from '../ui/IntegrationCatalogue.js';
 import { Overlay } from '../ui/Overlay.js';
-import { ChevronDown, Control, cx, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
+import { Control, cx, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
-import { grouped } from '../ui/Shell.js';
+import { grouped, PageHeader } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
+import { DestinationCatalogue, destinationOptions } from './DestinationCatalogue.js';
 import { DestinationForm, RoutineHelp } from './DestinationForm.js';
+import { Reporting } from './ProtectedActions.js';
 import {
-  ActionMenu,
   ADD_SINK_PREFIX,
   DeliveryCard,
-  FAMILY_LABEL,
   IconTile,
   type MenuAction,
-  mappingForConnectionKind,
   RowMenu,
   type RowStatus,
+  recordOptions,
   SINK_PREFIX,
-  type SinkFamily,
   SinkForm,
   SinkPage,
   SinkRow,
   StatusPill,
-  sinkDestination,
+  sinkSourceKind,
   toneText,
   WebhookIcon,
 } from './Sinks.js';
@@ -67,114 +72,46 @@ const inputClass =
 const EVENTS_DOCS = docsUrl('self-hosting/profiles', 'event-delivery');
 
 type Destination = NonNullable<ReturnType<typeof useDestinations>['data']>['destinations'][number];
-type Adding =
-  | { kind: 'event'; type: string }
-  | { kind: 'sink'; family: SinkFamily; mapping?: SinkMappingId; connectionId?: string }
-  | null;
 
-import { Reporting } from './ProtectedActions.js';
-export function Destinations({ isOwner }: { isOwner: boolean }) {
+export function Destinations() {
+  const isOwner = activeWorkspace(useSession().data)?.role === 'owner';
   const destinations = useDestinations();
+  // Agent subscriptions are listed below and count as destinations too.
   const agentSubscriptions = useEventSubscriptions();
   const sinks = useSinks(true);
-  const search = useSearch({ from: '/settings' });
-  const [adding, setAdding] = useState<Adding>(null);
+  const search = useSearch({ from: '/destinations' });
   const [secret, setSecret] = useState<string | null>(null);
   const cache = useQueryClient();
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: ['destinations'] });
   };
   const configured = destinations.data?.configured === true;
-  /*
-   * The queue and stream types the menu may offer. `useDestinationTypes`'s own
-   * key, read here only once delivery is on: an instance without the events
-   * profile has no types to offer and nothing to ask.
-   */
-  const types = useQuery({
-    queryKey: ['destination-types'],
-    retry: false,
-    queryFn: async () => unwrap(await api.GET('/v1/destinations/types', {})),
-  });
+  const types = useDestinationTypes(isOwner);
   /*
    * `?destination=add:<connectionId>` is where "Add a destination through it →"
    * lands after somebody connects Amplitude, Snowflake or Salesforce: the sink
-   * form opens on that connection, and the URL goes back to the list.
+   * form opens on that connection and replaces the hand-off link.
    */
   const addThrough = search.destination?.startsWith(ADD_SINK_PREFIX)
     ? search.destination.slice(ADD_SINK_PREFIX.length)
     : undefined;
   const detail = addThrough === undefined ? search.destination : undefined;
   const events = useDeliveryEvents({ limit: 1 }, detail === undefined);
-  const memberWarehouseDetail =
-    detail?.startsWith(SINK_PREFIX) &&
-    sinks.data?.sinks.some(
-      (sink) => detail === sinkDestination(sink.id) && isMemberWarehouse(sink.mapping),
-    );
   const connections = useConnections();
   const navigate = useNavigate();
   useEffect(() => {
-    if (addThrough === undefined || !connections.data) return;
+    if (!isOwner || addThrough === undefined || !connections.data) return;
     const connection = connections.data.connections.find((c) => c.id === addThrough);
-    const start = connection && mappingForConnectionKind(connection.connector ?? connection.kind);
-    if (start)
-      setAdding({
-        kind: 'sink',
-        family: start.family,
-        mapping: start.mapping,
-        connectionId: addThrough,
-      });
-    void navigate({ to: '/settings', search: { section: 'destinations' }, replace: true });
-  }, [addThrough, connections.data, navigate]);
-
-  const eventTypes: MenuAction[] = [
-    {
-      heading: 'Events',
-      label: 'Webhook',
-      disabled: !configured || secret !== null || adding !== null,
-      ...(configured ? {} : { title: "Delivery isn't switched on yet." }),
-      onSelect: () => setAdding({ kind: 'event', type: 'webhook' }),
-    },
-    {
-      label: 'Claude routine',
-      disabled: secret !== null || adding !== null,
-      onSelect: () => setAdding({ kind: 'event', type: 'claude_routine' }),
-    },
-    // Under deny the service lists only the transports the egress boundary
-    // covers; of those, Hookdeck stays off the menu (CLI and API only).
-    ...(configured && types.data
-      ? types.data.types
-          .filter(
-            (t) =>
-              t.type !== 'webhook' &&
-              t.type !== 'claude_routine' &&
-              (types.data.webhooksOnly === false || t.type !== 'hookdeck'),
-          )
-          .map((t) => ({
-            label: t.label,
-            disabled: secret !== null || adding !== null,
-            onSelect: () => setAdding({ kind: 'event', type: t.type }),
-          }))
-      : []),
-  ];
-  const addItems: MenuAction[] = [
-    ...eventTypes,
-    {
-      heading: 'Records',
-      label: FAMILY_LABEL.crm,
-      disabled: adding !== null,
-      onSelect: () => setAdding({ kind: 'sink', family: 'crm' }),
-    },
-    {
-      label: FAMILY_LABEL.warehouse,
-      disabled: adding !== null,
-      onSelect: () => setAdding({ kind: 'sink', family: 'warehouse' }),
-    },
-    {
-      label: FAMILY_LABEL.analytics,
-      disabled: adding !== null,
-      onSelect: () => setAdding({ kind: 'sink', family: 'analytics' }),
-    },
-  ];
+    const kind = connection?.connector ?? connection?.kind;
+    void navigate({
+      to: '/destinations',
+      replace: true,
+      search:
+        kind && recordOptions.some((item) => item.kind === kind)
+          ? { add: kind, through: addThrough }
+          : {},
+    });
+  }, [addThrough, isOwner, connections.data, navigate]);
 
   // Archived destinations keep their history, so they stay readable, but apart
   // from the live ones.
@@ -189,170 +126,257 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
       .map((s) => ({ kind: 'sink' as const, s })),
   ];
 
+  const subscriptionCount = agentSubscriptions.data?.subscriptions.length ?? 0;
+  const listReady = destinations.isSuccess && sinks.isSuccess && agentSubscriptions.isSuccess;
+  const connected = new Set(
+    rows.map((r) => (r.kind === 'sink' ? sinkSourceKind(r.s.mapping) : r.d.type)),
+  );
+  const options = destinationOptions(configured, types.data, connected);
+  const select = (item: Integration) =>
+    void navigate({ to: '/destinations', search: { add: item.kind } });
+  const browse = () => void navigate({ to: '/destinations', search: { add: 'all' } });
+  const picking = isOwner && !detail && !!search.add && secret === null;
+  const chosen = options.find((o) => o.kind === search.add && !o.disabledReason);
+  // A tile starts a fresh history entry. Changing the mapping inside a form
+  // replaces that entry so the URL and selection follow the draft in place.
+  const entry = useLocation({ select: (location) => location.state.__TSR_index });
+  const record = recordOptions.find((r) => r.kind === chosen?.kind);
+  // A hand-off can only preselect an account for this provider.
+  const through = connections.data?.connections.find(
+    (c) => c.id === search.through && (c.connector ?? c.kind) === chosen?.kind,
+  );
+  // Called only after a successful save or the form's own discard flow.
+  const done = () => void navigate({ to: '/destinations', replace: true, ignoreBlocker: true });
+  const back = (
+    <Link to="/destinations" className="text-base text-muted">
+      Cancel
+    </Link>
+  );
+  const add = (
+    <Control variant="accent" disabled={secret !== null} onClick={browse}>
+      <span aria-hidden="true">+ </span>Add destination
+    </Control>
+  );
   return (
-    <section className="plumbing-settings-page flex flex-col gap-6">
-      <SettingsLeaveGuard dirty={false} secret={secret !== null} />
-      {!memberWarehouseDetail && (
-        <div className="flex flex-wrap items-end justify-between gap-6">
-          <div className="flex flex-col gap-1.5">
-            <h2 className="text-title-m font-semibold md:text-section md:tracking-normal">
-              Destinations
-            </h2>
+    <>
+      <PageHeader
+        title={picking ? 'Add destination' : 'Destinations'}
+        summary={
+          picking ? (
+            'Choose where to send community events and records.'
+          ) : (
             <Tooltip
               content="Send community events and records to your own tools."
               docsHref={docsUrl('events/destinations')}
             >
-              <span>
-                <span className="hidden md:inline text-fine text-muted">Events and records</span>
-                <span className="text-base text-muted md:hidden">
-                  Where member and activity changes are sent
-                </span>
-              </span>
+              <span>Where your community data goes</span>
             </Tooltip>
-          </div>
-          {isOwner && detail === undefined && (
-            <ActionMenu
-              label={
-                <>
-                  Add destination
-                  <ChevronDown />
-                </>
-              }
-              items={addItems}
-              triggerClassName="pressable inline-flex h-8 min-h-0! items-center gap-1.5 rounded-control bg-accent px-3 text-base font-semibold text-on-accent hover:opacity-90"
-            />
-          )}
-        </div>
-      )}
-
-      {detail === undefined && (
-        <DeliveryStatus isOwner={isOwner} destinations={destinations} events={events} />
-      )}
-
-      {secret !== null && <Secret value={secret} dismiss={() => setSecret(null)} />}
-
-      {detail?.startsWith(SINK_PREFIX) ? (
-        <SinkPage id={detail.slice(SINK_PREFIX.length)} isOwner={isOwner} />
-      ) : detail !== undefined && destinations.isPending ? (
-        <p className="text-cell text-muted">Checking…</p>
-      ) : detail !== undefined && (configured || detail.startsWith('cr_')) ? (
-        <DestinationPage
-          key={detail}
-          id={detail}
-          isOwner={isOwner}
-          onSecret={setSecret}
-          secretPending={secret !== null}
-        />
+          )
+        }
+        inlinePhoneActions
+        phoneActions={picking ? back : isOwner && !detail ? add : null}
+        actions={
+          picking ? (
+            back
+          ) : !detail ? (
+            <>
+              <Link to="/outbox" className="mr-2 text-base text-muted">
+                View outbox
+              </Link>
+              {isOwner && add}
+            </>
+          ) : null
+        }
+      />
+      <SettingsLeaveGuard dirty={false} secret={secret !== null} />
+      {picking ? (
+        <DestinationCatalogue
+          items={options}
+          selected={chosen}
+          onSelect={select}
+          notice={
+            <>
+              {types.isError && (
+                <p role="alert" className="mb-4">
+                  Could not load event destinations.{' '}
+                  <Control onClick={() => void types.refetch()}>Try again</Control>
+                </p>
+              )}
+              {search.add !== 'all' && !types.isPending && !destinations.isPending && (
+                <p role="status" className="mb-4">
+                  This destination is unavailable. Choose another option.
+                </p>
+              )}
+              {!configured && !destinations.isPending && (
+                <p className="mb-4 text-base text-muted">
+                  <Link to="/destinations" className="text-accent-text">
+                    Switch on delivery
+                  </Link>{' '}
+                  to send webhooks.
+                </p>
+              )}
+            </>
+          }
+        >
+          {chosen &&
+            (record ? (
+              search.through && connections.isPending ? (
+                <p>Loading connection…</p>
+              ) : (
+                <SinkForm
+                  key={entry}
+                  family={record.family}
+                  onProviderChange={(kind) => {
+                    if (kind !== record.kind)
+                      void navigate({
+                        to: '/destinations',
+                        search: { add: kind },
+                        replace: true,
+                        ignoreBlocker: true,
+                      });
+                  }}
+                  initialMapping={record.mapping}
+                  {...(through ? { initialConnectionId: through.id } : {})}
+                  onClose={() => void navigate({ to: '/destinations', replace: true })}
+                  onSaved={done}
+                />
+              )
+            ) : (
+              <DestinationForm
+                key={chosen.kind}
+                type={chosen.kind}
+                onClose={done}
+                onSaved={(value) => {
+                  if (value !== undefined) setSecret(value);
+                  done();
+                  refresh();
+                }}
+              />
+            ))}
+        </DestinationCatalogue>
       ) : (
-        <>
-          {adding?.kind === 'event' && (
-            <DestinationForm
-              key={adding.type}
-              type={adding.type}
-              onClose={() => setAdding(null)}
-              onSaved={(value) => {
-                if (value !== undefined) setSecret(value);
-                setAdding(null);
-                refresh();
-              }}
-            />
-          )}
-          {adding?.kind === 'sink' && (
-            <SinkForm
-              key={`${adding.family}:${adding.connectionId ?? ''}`}
-              family={adding.family}
-              {...(adding.mapping ? { initialMapping: adding.mapping } : {})}
-              {...(adding.connectionId ? { initialConnectionId: adding.connectionId } : {})}
-              onClose={() => setAdding(null)}
-            />
+        <section
+          key={detail ?? 'overview'}
+          className="flex min-h-0 grow flex-col gap-6 overflow-auto px-4 py-5 md:px-7 md:py-6"
+        >
+          {detail === undefined && (
+            <DeliveryStatus isOwner={isOwner} destinations={destinations} events={events} />
           )}
 
-          {destinations.error && (
-            <Panel className="flex-row items-center justify-between gap-3 px-4 py-3">
-              <p role="alert" className="text-cell">
-                {message(destinations.error)}
-              </p>
-              <Control onClick={() => void destinations.refetch()}>Try again</Control>
-            </Panel>
-          )}
-          {sinks.error && (
-            <p role="alert" className="text-cell">
-              {message(sinks.error)}
-            </p>
-          )}
+          {secret !== null && <Secret value={secret} dismiss={() => setSecret(null)} />}
 
-          <div className="flex flex-col gap-2.5">
-            <div className="flex items-baseline justify-between gap-3">
-              <h3 className="text-section font-semibold">
-                Connected{' '}
-                <span className="text-base font-normal text-muted">
-                  ·{' '}
-                  {destinations.isPending || sinks.isPending
-                    ? '—'
-                    : rows.length + (agentSubscriptions.data?.subscriptions.length ?? 0)}
-                </span>
-              </h3>
-              <span className="hidden md:inline text-fine text-muted">
-                Delivered vs failed, last 7 days
-              </span>
-            </div>
-            <div className="plumbing-destination-rows grid grid-cols-1 gap-0 md:gap-4 xl:grid-cols-2">
-              {rows.map((row) =>
-                row.kind === 'event' ? (
-                  <EventDestinationRow
-                    key={`event-${row.d.id}`}
-                    destination={row.d}
-                    isOwner={isOwner}
-                    onSecret={setSecret}
-                    secretPending={secret !== null}
-                  />
-                ) : (
-                  <SinkRow key={`sink-${row.s.id}`} sink={row.s} isOwner={isOwner} />
-                ),
+          {detail?.startsWith(SINK_PREFIX) ? (
+            <SinkPage id={detail.slice(SINK_PREFIX.length)} isOwner={isOwner} />
+          ) : detail !== undefined && destinations.isPending ? (
+            <p className="text-cell text-muted">Checking…</p>
+          ) : detail !== undefined && (configured || detail.startsWith('cr_')) ? (
+            <DestinationPage
+              key={detail}
+              id={detail}
+              isOwner={isOwner}
+              onSecret={setSecret}
+              secretPending={secret !== null}
+            />
+          ) : (
+            <>
+              {destinations.error && (
+                <Panel className="flex-row items-center justify-between gap-3 px-4 py-3">
+                  <p role="alert" className="text-cell">
+                    {message(destinations.error)}
+                  </p>
+                  <Control onClick={() => void destinations.refetch()}>Try again</Control>
+                </Panel>
               )}
-              {(destinations.isPending || sinks.isPending) && (
-                <>
-                  <DeliverySkeleton label="Loading destinations" />
-                  <DeliverySkeleton label="Loading destination cards" />
-                </>
+              {sinks.error && (
+                <p role="alert" className="text-cell">
+                  {message(sinks.error)}
+                </p>
               )}
-            </div>
-            {!destinations.isPending &&
-              !sinks.isPending &&
-              !destinations.error &&
-              !sinks.error &&
-              (agentSubscriptions.data?.subscriptions.length ?? 0) === 0 &&
-              rows.length === 0 && <p className="text-cell text-muted">No destinations yet.</p>}
-            {archivedDestinations.length + archivedSinks.length > 0 && (
-              <details className="flex flex-col gap-2.5">
-                <summary className="cursor-pointer text-fine text-muted">
-                  Archived · {archivedDestinations.length + archivedSinks.length}
-                </summary>
-                <div className="mt-2.5 grid grid-cols-1 gap-4 xl:grid-cols-2">
-                  {archivedSinks.map((s) => (
-                    <SinkRow key={`sink-${s.id}`} sink={s} isOwner={isOwner} />
-                  ))}
-                  {archivedDestinations.map((d) => (
-                    <EventDestinationRow
-                      key={`event-${d.id}`}
-                      destination={d}
-                      isOwner={isOwner}
-                      onSecret={setSecret}
-                      secretPending={secret !== null}
-                    />
-                  ))}
+
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <h3 className="text-section font-semibold">
+                    Connected{' '}
+                    <span className="text-base font-normal text-muted">
+                      · {listReady ? rows.length + subscriptionCount : '—'}
+                    </span>
+                  </h3>
+                  {listReady && subscriptionCount > 0 && (
+                    <Link
+                      to="/destinations"
+                      search={search}
+                      hash="agent-subscriptions"
+                      className="text-fine text-accent-text hover:underline"
+                    >
+                      Includes {subscriptionCount} agent{' '}
+                      {subscriptionCount === 1 ? 'subscription' : 'subscriptions'} ↓
+                    </Link>
+                  )}
+                  {rows.length > 0 && (
+                    <span className="ml-auto hidden md:inline text-fine text-muted">
+                      Delivered vs failed, last 7 days
+                    </span>
+                  )}
                 </div>
-              </details>
-            )}
-          </div>
-          <Link className="text-cell text-accent-text" to="/outbox">
-            View delivery history in Outbox →
-          </Link>
-          <EventSubscriptions owner={isOwner} view="destinations" />
-          <PersonalData isOwner={isOwner} />
-        </>
+                <div className="plumbing-destination-rows flex flex-col empty:hidden md:divide-y md:divide-rule md:rounded-panel md:border md:border-rule">
+                  {rows.map((row) =>
+                    row.kind === 'event' ? (
+                      <EventDestinationRow
+                        key={`event-${row.d.id}`}
+                        destination={row.d}
+                        isOwner={isOwner}
+                        onSecret={setSecret}
+                        secretPending={secret !== null}
+                      />
+                    ) : (
+                      <SinkRow key={`sink-${row.s.id}`} sink={row.s} isOwner={isOwner} />
+                    ),
+                  )}
+                  {(destinations.isPending || sinks.isPending) && (
+                    <>
+                      <DeliverySkeleton label="Loading destinations" />
+                      <DeliverySkeleton label="Loading destination cards" />
+                    </>
+                  )}
+                </div>
+                {listReady && subscriptionCount === 0 && rows.length === 0 && (
+                  <p className="text-cell text-muted">No destinations yet.</p>
+                )}
+                {archivedDestinations.length + archivedSinks.length > 0 && (
+                  <details className="flex flex-col gap-2.5">
+                    <summary className="cursor-pointer text-fine text-muted">
+                      Archived · {archivedDestinations.length + archivedSinks.length}
+                    </summary>
+                    <div className="mt-2.5 flex flex-col divide-y divide-rule rounded-panel border border-rule">
+                      {archivedSinks.map((s) => (
+                        <SinkRow key={`sink-${s.id}`} sink={s} isOwner={isOwner} />
+                      ))}
+                      {archivedDestinations.map((d) => (
+                        <EventDestinationRow
+                          key={`event-${d.id}`}
+                          destination={d}
+                          isOwner={isOwner}
+                          onSecret={setSecret}
+                          secretPending={secret !== null}
+                        />
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+              {isOwner && secret === null && (
+                <Explore area="destinations" items={options} onSelect={select} onBrowse={browse} />
+              )}
+              <Link className="text-cell text-accent-text" to="/outbox">
+                View delivery history in Outbox →
+              </Link>
+              <EventSubscriptions owner={isOwner} view="destinations" />
+              <PersonalData isOwner={isOwner} />
+            </>
+          )}
+        </section>
       )}
-    </section>
+    </>
   );
 }
 
@@ -539,6 +563,7 @@ function EventDestinationRow({
       status={destinationStatus(d)}
       last={destinationLast(d)}
       destination={d.id}
+      sourceKind={d.type}
       kind={d.type === 'claude_routine' ? 'Claude routine' : d.type}
       topics={d.topics}
       stats={d.deliveryStats}
@@ -616,7 +641,7 @@ function DestinationPage({
    * an unfinished request.
    */
   useEffect(() => {
-    if (archived && !busy) void navigate({ to: '/settings', search: { section: 'destinations' } });
+    if (archived && !busy) void navigate({ to: '/destinations' });
   }, [archived, busy, navigate]);
   // The single read carries no statistics; the list read beside it does.
   const listed = useDestinations().data?.destinations.find((row) => row.id === id);
@@ -625,11 +650,7 @@ function DestinationPage({
     <div className="flex flex-col gap-7">
       <SettingsLeaveGuard dirty={false} pending={busy} />
       <div className="flex flex-col gap-3.5">
-        <Link
-          className="w-fit text-base text-muted hover:text-ink"
-          to="/settings"
-          search={{ section: 'destinations' }}
-        >
+        <Link className="w-fit text-base text-muted hover:text-ink" to="/destinations">
           ← Destinations
         </Link>
         {destination.error && <p role="alert">{message(destination.error)}</p>}

@@ -124,9 +124,11 @@ describe.skipIf(databaseUrl() === null)('enrichment connection summaries', () =>
       await fragment(ada.memberId, 'before.example', 'lookup', '2026-09-20T09:00:00.000Z');
       await fragment(grace.memberId, 'before.example', 'lookup', '2026-09-20T09:05:00.000Z');
       await fragment(ada.memberId, 'now.example', 'person', '2026-09-25T10:00:00.000Z');
-      const rows = await listConnections(tx);
+      // Compare both read modes over the same rolling seven-day window.
+      const now = new Date('2026-09-26T12:00:00.000Z');
+      const rows = await listConnections(tx, undefined, { now });
       meter.statements.length = 0;
-      const summaries = await listConnections(tx, undefined, { counts: false });
+      const summaries = await listConnections(tx, undefined, { now, counts: false });
       expect(summaries).toEqual(
         rows.map(({ identityCount: _count, matching: _matching, ...summary }) => summary),
       );
@@ -142,6 +144,7 @@ describe.skipIf(databaseUrl() === null)('enrichment connection summaries', () =>
       expect(rows.find((r) => r.id === credential?.id)).toMatchObject({
         provider: 'mcp',
         identityCount: 2,
+        runs7d: { total: 3, failed: 0 },
         lastRun: { finishedAt: '2026-09-25T10:00:00.000Z' },
       });
     });

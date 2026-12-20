@@ -15,7 +15,7 @@ Datum, and it changes how you work:
   selects. Say what each will do before running it, and never run a backfill
   without telling the user how many people it covers.
 - **All six writes need the `admin` scope.** A hosted agent holding `write`
-  cannot create or enable a sink; direct the owner to Settings → Destinations.
+  cannot create or enable a sink; direct the owner to Destinations.
 - **A sink is created switched off, and stays off until it has verified.** That
   is not caution for its own sake: without the key property on the far side,
   every delivery creates a new record instead of updating one.

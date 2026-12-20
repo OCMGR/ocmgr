@@ -221,7 +221,9 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
           finishedAt: new Date(now.getTime() + i),
         })),
       );
-      expect((await listConnections(tx, connectionHealthDescriptor, { now }))[0]?.runs7d).toEqual({
+      expect(
+        (await listConnections(tx, connectionHealthDescriptor, { now }))[0]?.runs7d,
+      ).toMatchObject({
         total: 1,
         failed: 1,
       });
@@ -234,7 +236,9 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
         finishedAt: new Date(now.getTime() + 3),
         counts: { pages: 1 },
       });
-      expect((await listConnections(tx, connectionHealthDescriptor, { now }))[0]?.runs7d).toEqual({
+      expect(
+        (await listConnections(tx, connectionHealthDescriptor, { now }))[0]?.runs7d,
+      ).toMatchObject({
         total: 1,
         failed: 0,
       });
@@ -341,7 +345,7 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
       cases.set(webhook, { total: 1, failed: 1 });
       const rows = await listConnections(tx, connectionHealthDescriptor, { now });
       for (const [id, expected] of cases)
-        expect(rows.find((row) => row.id === id)?.runs7d).toEqual(expected);
+        expect(rows.find((row) => row.id === id)?.runs7d).toMatchObject(expected);
     });
   });
 
@@ -420,6 +424,13 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
         runs7d: { total: 2, failed: 1 },
         matching: { verifiedEmailAccounts: 2, share: 0.4 },
       });
+      expect(row?.runs7d.days).toEqual(
+        Array.from({ length: 7 }, (_, i) => ({
+          startedAt: new Date(boundary.getTime() + i * 86400000).toISOString(),
+          total: i === 0 || i === 6 ? 1 : 0,
+          failed: i === 0 ? 1 : 0,
+        })),
+      );
       const legacy = await tx.execute<{ n: number; verified: number }>(sql`
         select count(*)::int n, count(*) filter (where exists (
           select 1 from observations o where o.identity_id = i.id
@@ -464,7 +475,11 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
       });
       await tx
         .insert(schema.inboundEvents)
-        .values([delivery('processed', 30), delivery('failed', 20), delivery('failed', 10)]);
+        .values([
+          delivery('processed', 30),
+          delivery('failed', 3 * 24 * 60),
+          delivery('failed', 10),
+        ]);
       await tx
         .update(schema.connections)
         .set({ lastEventAt: now })
@@ -474,6 +489,7 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
         health: { state: 'attention', reason: 'delivery_failed' },
         runs7d: { total: 2, failed: 2 },
       });
+      expect(row?.runs7d.days?.map((d) => d.failed)).toEqual([0, 0, 0, 0, 1, 0, 1]);
       // An unrelated success cannot repair these failed payloads.
       await tx.insert(schema.inboundEvents).values(delivery('processed', 5));
       const [after] = await listConnections(tx, connectionHealthDescriptor, { now });
@@ -605,6 +621,8 @@ describe.skipIf(databaseUrl() === null)('source health read', () => {
         now,
         id: present(rows[0]).id,
       });
+      expect(view?.runs7d.days?.map((d) => d.total)).toEqual([1, 0, 0, 0, 0, 0, 1]);
+      expect(view?.runs7d.days?.map((d) => d.failed)).toEqual([0, 0, 0, 0, 0, 0, 1]);
       expect(view).toMatchObject({
         runs7d: { total: 2, failed: 1 },
         matching: { share: null },

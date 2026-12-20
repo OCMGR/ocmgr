@@ -62,8 +62,11 @@ describe('Settings sections', () => {
     );
     expect(navigation().getByRole('link', { name: 'General' })).not.toHaveAttribute('aria-current');
     expect(screen.queryByLabelText('Team email domains')).toBeNull();
-    await user.click(navigation().getByRole('link', { name: 'Destinations' }));
-    expect(await screen.findByRole('heading', { name: 'Destinations', level: 2 })).toBeVisible();
+    expect(navigation().queryByRole('link', { name: 'Destinations' })).toBeNull();
+    const destinations = screen.getByRole('link', { name: 'Destinations' });
+    expect(destinations).toHaveAttribute('href', '/destinations');
+    await user.click(destinations);
+    expect(await screen.findByRole('heading', { name: 'Destinations', level: 1 })).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'API keys' })).toBeNull();
     router.history.back();
     expect(await screen.findByRole('heading', { name: 'Access', level: 2 })).toBeVisible();

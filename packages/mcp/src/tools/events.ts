@@ -842,7 +842,7 @@ export const create_destinations_portal = defineTool({
     if (isHostedDelivery(ctx.billingMode))
       throw new ToolAccessError(
         'FORBIDDEN',
-        'The operator portal is self-host only. Use the native destination commands or Settings → Destinations.',
+        'The operator portal is self-host only. Use the native destination commands or Destinations.',
       );
     const client = ctx.eventsClient?.() ?? null;
     if (client === null) throw new OutpostNotConfiguredError();

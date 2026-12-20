@@ -1145,7 +1145,13 @@ export async function listConnections(
   // key, with no vault lock: every inbound delivery holds that lock while it
   // commits, and this read runs on every page load and in Home's digest.
   const now = options.now ?? new Date();
-  const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const dayMs = 24 * 60 * 60 * 1000;
+  const since = new Date(now.getTime() - 7 * dayMs);
+  // Keep the rolling cutoff inclusive. The right endpoint (now) belongs to
+  // the last interval, including runs that started in the current millisecond.
+  const dayIndex = (at: SQL) =>
+    sql`least(6, floor(extract(epoch from (${at} - ${since.toISOString()}::timestamptz)) / 86400)::int)`;
+  type RunCount = { connectionId: string; bucket: number; total: number; failed: number };
   const keyed = await tx
     .select({
       row: connections,
@@ -1207,7 +1213,7 @@ export async function listConnections(
   // a run, so the runs started since the cutoff are exactly those of the
   // groups started since it, plus later runs of older groups the join drops.
   const recentRuns = (
-    await tx.execute<{ connectionId: string; total: number; failed: number }>(sql`
+    await tx.execute<RunCount>(sql`
     with runs as (
       select r.connection_id, r.history_group_id,
         not bool_or(r.status = 'running') and bool_or(r.status = 'failed') as any_failed,
@@ -1219,16 +1225,15 @@ export async function listConnections(
         and r.history_group_id is not null
       group by r.connection_id, r.history_group_id
     )
-    select h.connection_id as "connectionId", count(*)::int total,
+    select h.connection_id as "connectionId", ${dayIndex(sql`h.started_at`)} as bucket, count(*)::int total,
       count(*) filter (where r.any_failed and (h.kind = 'webhook' or r.unrecovered))::int failed
     from ingest_run_groups h
     join runs r on r.history_group_id = h.id and r.connection_id = h.connection_id
     where h.workspace_id = ${tx.workspaceId}::uuid
       and h.connection_id = any(${sql.param(readIds)}::uuid[]) and h.started_at >= ${since}
-    group by h.connection_id
+    group by h.connection_id, bucket
   `)
   ).rows;
-  const recentByConnection = new Map(recentRuns.map((run) => [run.connectionId, run]));
   /*
    * A delivery that fails to map rolls its ingest run back with it, leaving
    * no failed run behind. Count failed deliveries and retain attention until
@@ -1239,13 +1244,12 @@ export async function listConnections(
   // week of the whole workspace's intake: a live Slack app's week is tens of
   // thousands of rows, and this runs on every Sources page load.
   const ids = sql`unnest(${sql.param(readIds)}::uuid[]) as c(id)`;
-  const failedDeliveries = new Map(
-    (
-      await tx.execute<{ connection_id: string; failed: number; unresolved: number }>(sql`
-        select c.id as connection_id, f.failed, f.unresolved
+  const failedDeliveries = (
+    await tx.execute<RunCount & { unresolved: number }>(sql`
+        select c.id as "connectionId", f.bucket, f.failed as total, f.failed, f.unresolved
         from ${ids}
         cross join lateral (
-          select count(*)::int as failed,
+          select ${dayIndex(sql`e.received_at`)} as bucket, count(*)::int as failed,
             count(*) filter (where not exists (
               select 1 from inbound_events r
               where r.workspace_id = e.workspace_id and r.connection_id = e.connection_id
@@ -1257,9 +1261,20 @@ export async function listConnections(
           from inbound_events e
           where e.workspace_id = ${tx.workspaceId}::uuid and e.connection_id = c.id
             and e.status = 'failed' and e.received_at >= ${since.toISOString()}::timestamptz
-        ) f
-        where f.failed > 0`)
-    ).rows.map((row) => [row.connection_id, row]),
+          group by bucket
+        ) f`)
+  ).rows;
+  const unresolvedDeliveries = new Set(
+    failedDeliveries.filter((d) => d.unresolved > 0).map((d) => d.connectionId),
+  );
+  const recentByConnection = new Map<string, RunCount[]>();
+  for (const count of [...recentRuns, ...failedDeliveries]) {
+    const rows = recentByConnection.get(count.connectionId);
+    if (rows) rows.push(count);
+    else recentByConnection.set(count.connectionId, [count]);
+  }
+  const starts = Array.from({ length: 7 }, (_, i) =>
+    new Date(since.getTime() + i * dayMs).toISOString(),
   );
   // One backward probe of ingest_runs_connection_started_idx per connection,
   // then the rows by primary key. `distinct on (connection_id)` read and
@@ -1407,17 +1422,20 @@ export async function listConnections(
     const identityCount = summary ? summary.people : (byConnection.get(row.id) ?? 0);
     const verifiedEmailAccounts = verifiedByConnection.get(row.id) ?? 0;
     const siblingIds = provider ? enrichmentSiblings(provider, provenance).map((p) => p.id) : [];
-    const runs7d = [row.id, ...siblingIds].reduce(
-      (count, id) => {
-        const recent = recentByConnection.get(id);
-        const deliveries = failedDeliveries.get(id)?.failed ?? 0;
-        return {
-          total: count.total + (recent?.total ?? 0) + deliveries,
-          failed: count.failed + (recent?.failed ?? 0) + deliveries,
-        };
-      },
-      { total: 0, failed: 0 },
-    );
+    const days = starts.map((startedAt) => ({ startedAt, total: 0, failed: 0 }));
+    for (const id of [row.id, ...siblingIds]) {
+      for (const count of recentByConnection.get(id) ?? []) {
+        const day = days[count.bucket];
+        if (!day) throw new Error('Run group outside the seven-day window');
+        day.total += count.total;
+        day.failed += count.failed;
+      }
+    }
+    const runs7d = {
+      total: days.reduce((sum, day) => sum + day.total, 0),
+      failed: days.reduce((sum, day) => sum + day.failed, 0),
+      days,
+    };
     const stagedAt = stagedImports.get(row.id);
     const newerImportStaged = !!(
       stagedAt &&
@@ -1463,7 +1481,7 @@ export async function listConnections(
           !verify.data.ok &&
           verify.data.details.status === 401,
         ...(run ? { runStatus: run.status } : {}),
-        unresolvedDeliveryFailed: (failedDeliveries.get(row.id)?.unresolved ?? 0) > 0,
+        unresolvedDeliveryFailed: unresolvedDeliveries.has(row.id),
         hasRun: !!run,
         lastEventAt: row.lastEventAt,
         lastSuccessAt: succeeded ? (run.finishedAt ?? row.lastSuccessAt) : row.lastSuccessAt,

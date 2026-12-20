@@ -7,7 +7,7 @@ import { legacySourceHealth } from './source-health-legacy.js';
  * provenance row the engine keeps (`manual`, `enrichment:*`, `api:<client>`),
  * which it flags `internal`, or a write-only connection that holds the
  * credential a destination writes with. Nothing is read from those, so they
- * live under Settings → Destinations beside the sinks that use them
+ * live under Destinations beside the sinks that use them
  * (Amplitude, Segment, Mixpanel, PostHog Analytics, BigQuery, Salesforce,
  * Snowflake, Postgres, S3, Google Sheets). Sources, the sidebar's health dot
  * and Home's source lines all show the same rows, through this one predicate.

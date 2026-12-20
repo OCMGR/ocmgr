@@ -168,7 +168,7 @@ it('opens the selected destination’s receipt from phone settings and lets the 
   const sheet = await screen.findByRole('dialog', { name: 'Delivery receipt' });
   expect(within(sheet).getByRole('link', { name: 'Destination settings' })).toHaveAttribute(
     'href',
-    '/settings?section=destinations&destination=webhook-phone',
+    '/destinations?destination=webhook-phone',
   );
   await user.click(within(sheet).getByText('Retry delivery'));
   const confirm = await screen.findByRole('dialog', { name: /Send Member updated to/ });

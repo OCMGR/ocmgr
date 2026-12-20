@@ -30684,13 +30684,39 @@
                               "failed": {
                                 "type": "integer",
                                 "minimum": 0
+                              },
+                              "days": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "startedAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "total": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    },
+                                    "failed": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "startedAt",
+                                    "total",
+                                    "failed"
+                                  ]
+                                },
+                                "description": "Seven consecutive 24-hour intervals, oldest first, including empty intervals. Each startedAt is the UTC start of that interval."
                               }
                             },
                             "required": [
                               "total",
                               "failed"
                             ],
-                            "description": "Runs started in the last seven days, including enrichment provenance siblings."
+                            "description": "Run groups and failed inbound deliveries over the last seven days, including enrichment provenance siblings."
                           },
                           "matching": {
                             "type": "object",
