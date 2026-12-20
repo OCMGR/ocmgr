@@ -213,7 +213,7 @@ export function registerOperations(program: Command) {
   register(
     webhooks,
     'create',
-    'Create a disabled Outpost subscription and return its signing secret once',
+    'Create a disabled webhook and return its signing secret once',
     TOOL_DEFINITIONS.create_signal_webhook,
   );
   register(
