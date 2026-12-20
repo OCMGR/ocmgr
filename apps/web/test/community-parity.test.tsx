@@ -1043,6 +1043,13 @@ describe('custom fields, note authors and the quick wins (decision 10)', () => {
     expect(bodyOf(patches()[0])).toEqual({ name: 'speakers', description: 'Gave a talk' });
   });
 
+  it('says every tag is archived rather than showing the first-run page', async () => {
+    TAGS.splice(0, TAGS.length, ...TAGS.filter((t) => t.deletedAt));
+    mountAt('/tags');
+    expect(await screen.findByText(/Every tag is archived/)).toBeVisible();
+    expect(screen.queryByTestId('tags-empty')).toBeNull();
+  });
+
   it('says an empty Tags screen can be a segment instead', async () => {
     TAGS.splice(0, TAGS.length);
     mountAt('/tags');

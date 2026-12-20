@@ -160,3 +160,11 @@ it('switches tag counts by kind, and the row menu opens the existing editor', as
   await user.click(screen.getByRole('menuitemradio', { name: 'Edit' }));
   expect(await screen.findByRole('textbox', { name: 'Tag name' })).toHaveValue('champion');
 });
+
+it('keeps the empty Activity kind on Tags', async () => {
+  const { user } = mountAt('/tags');
+  await screen.findByText('champion');
+  await user.click(screen.getByRole('button', { name: 'Activity 0' }));
+  expect(screen.getByText('No tags of this kind yet.')).toBeVisible();
+  expect(screen.queryByTestId('tags-empty')).toBeNull();
+});
