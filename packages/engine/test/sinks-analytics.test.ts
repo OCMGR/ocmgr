@@ -502,6 +502,34 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     expect(await sendActivity()).toMatchObject([{ event_type: 'Community: Issue Opened' }]);
   });
 
+  it('keeps the queued format across changes while rechecking title permissions', async () => {
+    const f = await fixture();
+    await identify(f);
+    await t.db.tenant(f.ws, async (tx) => {
+      await setEventsIncludePersonalData(tx, true);
+      await updateSink(tx, f.sink.id, {
+        config: { user_key: 'member_id', include_titles: true, segment_events: true },
+      });
+    });
+    const activityRows = await enqueue(f, 'activity.created', { activity_id: await activity(f) });
+    const transition = await enqueue(f, 'segment.member_entered', { segment_id: randomUUID() });
+    await t.db.tenant(f.ws, async (tx) => {
+      await updateSink(tx, f.sink.id, {
+        config: { user_key: 'member_id', event_format: 'classic', segment_events: true },
+      });
+      await setEventsIncludePersonalData(tx, false);
+    });
+    for (const row of [...activityRows, ...transition])
+      expect(await deliverSink(t.db, f.ws, row.deliveryId, f.runtime)).toMatchObject({
+        status: 'sent',
+      });
+    expect(f.calls.flatMap((call) => call.body.events ?? [])).toMatchObject([
+      { event_type: 'Community: Issue Opened' },
+      { event_type: 'Community: Segment Entered' },
+    ]);
+    expect(JSON.stringify(f.calls)).not.toContain('not sent');
+  });
+
   it('sweeps activity.created into identify then one idempotent event, and fences reversed delivery order', async () => {
     const f = await fixture();
     const id = await activity(f);
@@ -1319,7 +1347,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       },
     ]);
     expect(f.calls[2]?.body.events).toMatchObject([
-      { groups: { ocmgr_organisation: [organisationId] } },
+      { event_type: 'Community: Issue Opened', groups: { ocmgr_organisation: [organisationId] } },
     ]);
     await expect(
       t.db.tenant(f.ws, (tx) =>

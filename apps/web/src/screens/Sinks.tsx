@@ -2272,7 +2272,7 @@ export function SinkForm({
           </p>
           {sink && analytics.event_format !== (sink.config?.event_format ?? 'classic') && (
             <p role="alert">
-              Changing the format affects future deliveries only. Update saved charts to include
+              Changing the format affects newly queued events only. Update saved charts to include
               both sets of names.
             </p>
           )}

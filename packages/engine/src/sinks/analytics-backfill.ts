@@ -278,6 +278,15 @@ export async function analyticsBackfillPage(
         subjectId: a.member_id,
         memberId: a.member_id,
         activityId: a.id,
+        ...(config.event_format === 'descriptive'
+          ? {
+              analyticsEvent: {
+                type: 'activity',
+                time: Date.parse(a.occurred_at),
+                format: 'descriptive' as const,
+              },
+            }
+          : {}),
         action: 'upsert',
         usageBackfill: true,
       });

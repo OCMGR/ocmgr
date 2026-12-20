@@ -112,18 +112,30 @@ export async function enqueueAnalyticsEvent(
   // Activity belongs to the current member, which can differ from its log
   // payload after matching. Never revive a losing ID from an old event body.
   let memberId = id;
+  let activityEvent: PendingSinkDelivery['analyticsEvent'];
   const activityId = event.payload.activity_id;
   if (event.topic === 'activity.created') {
     if (typeof activityId !== 'string') return [];
     const activity = (
       await tx
-        .select({ memberId: schema.identities.memberId })
+        .select({
+          memberId: schema.identities.memberId,
+          occurredAt: schema.activityEvents.occurredAt,
+        })
         .from(schema.activityEvents)
         .innerJoin(schema.identities, eq(schema.identities.id, schema.activityEvents.identityId))
         .where(eq(schema.activityEvents.id, activityId))
     )[0];
     if (!activity) return [];
     memberId = activity.memberId;
+    // Mixpanel includes the event name in its deduplication key. Pin only
+    // the format, never the source payload or mutable privacy settings.
+    if (config.event_format === 'descriptive')
+      activityEvent = {
+        type: 'activity',
+        time: activity.occurredAt.getTime(),
+        format: 'descriptive',
+      };
   }
   // A segment departure must clear ocmgr_segments even after leaving the very
   // segment the sink selects, if that sink already holds this person.
@@ -170,6 +182,7 @@ export async function enqueueAnalyticsEvent(
         eventId: deterministicId('analytics-activity', sink.id, activityId),
         subjectKind: 'activity',
         activityId,
+        ...(activityEvent ? { analyticsEvent: activityEvent } : {}),
       },
     ]);
   }
@@ -179,6 +192,7 @@ export async function enqueueAnalyticsEvent(
       ...identify,
       eventId: deterministicId('analytics-segment', event.eventId),
       analyticsEvent: {
+        ...(config.event_format === 'descriptive' ? { format: 'descriptive' as const } : {}),
         type:
           event.topic === 'segment.member_entered'
             ? 'Community: Segment entered'

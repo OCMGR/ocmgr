@@ -19,7 +19,7 @@ import {
 } from '../sinks-render.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
 import { descriptiveActivity, descriptiveEvent } from './analytics-taxonomy.js';
-import { sinkSelects } from './configuration.js';
+import { sinkSelects, UUID } from './configuration.js';
 import { possibleSinkCopy } from './copy-evidence.js';
 import type { LoadedSink } from './runtime.js';
 import { type DeliveryRow, deterministicId, SinkFilter, sinkDeliveries } from './shared.js';
@@ -209,6 +209,8 @@ export async function analyticsProperties(
   departedAudience = false,
 ): Promise<{ properties: Record<string, unknown>; reason?: string }> {
   const config = AnalyticsSinkConfig.parse(loaded.sink.config);
+  // Old receipts, including interrupted sends, predate the format marker.
+  config.event_format = row.analyticsEvent?.format ?? 'classic';
   const personal = await eventsIncludePersonalData(tx);
   if (row.organisationId) {
     if (!config.groups && row.action !== 'dissolve')
@@ -445,6 +447,8 @@ export async function analyticsProperties(
   }
   if (row.analyticsEvent) {
     const { segmentId, type } = row.analyticsEvent;
+    if (segmentId && !UUID.test(segmentId))
+      return { properties: {}, reason: 'invalid analytics segment ID' };
     // Resolve only the transition's own active segment, including when the
     // member just left. No other memberships travel with this event.
     const [segment] =

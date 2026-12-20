@@ -2321,8 +2321,8 @@ Filters select the activity's member and exclude team and classified bots.
 
 New analytics sinks use `event_format: descriptive`. Existing sinks without this
 setting keep `classic`. Omitting the format when replacing the config keeps the
-current format. A switch affects subsequent deliveries, including queued events
-and backfills. It leaves historical events in place. Include both names in saved
+current format. A switch applies to newly queued events, including new backfill
+rows. Queued events and retries keep their original format. Include both names in saved
 charts that span the switch. No second copy of an event is sent for compatibility.
 
 In Amplitude and Mixpanel, search for `Community:` in the event picker.
