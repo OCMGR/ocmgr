@@ -9,25 +9,38 @@
 -- 3. A hand send to a Claude routine is keyed member_<uuid> on a
 --    routine_deliveries row; nothing reached its workflow history. The redactor
 --    now reads those rows' keys and erases through the same function.
-CREATE UNIQUE INDEX workflow_dispatches_workspace_ref ON workflow_dispatches(workspace_id,id);
+-- FORCE RLS applies to the migration owner. Enumerate workspaces as the
+-- sweeper, then remove orphans as the owner within each tenant.
+DO $$
+DECLARE
+  ws uuid;
+  tenants uuid[];
+  previous_workspace text := current_setting('app.workspace_id', true);
+BEGIN
+  SET LOCAL ROLE ocmgr_sweeper;
+  tenants := ARRAY(SELECT id FROM public.workspaces);
+  RESET ROLE;
+  FOREACH ws IN ARRAY tenants LOOP
+    PERFORM set_config('app.workspace_id', ws::text, true);
+    DELETE FROM workflow_steps s WHERE s.workspace_id = ws AND NOT EXISTS (
+      SELECT 1 FROM workflow_runs r JOIN workflow_dispatches d
+        ON d.workspace_id = r.workspace_id AND d.id = r.dispatch_id
+      WHERE r.workspace_id = s.workspace_id AND r.id = s.run_id
+    );
+    DELETE FROM workflow_runs r WHERE r.workspace_id = ws AND NOT EXISTS (
+      SELECT 1 FROM workflow_dispatches d WHERE d.workspace_id = r.workspace_id AND d.id = r.dispatch_id
+    );
+  END LOOP;
+  PERFORM set_config('app.workspace_id', coalesce(previous_workspace, ''), true);
+END;
+$$;
 --> statement-breakpoint
-CREATE UNIQUE INDEX workflow_runs_workspace_ref ON workflow_runs(workspace_id,id);
+ALTER TABLE "workflow_runs" ADD CONSTRAINT "workflow_runs_dispatch_ref" FOREIGN KEY ("workspace_id","dispatch_id") REFERENCES "public"."workflow_dispatches"("workspace_id","id") ON DELETE CASCADE NOT VALID;
 --> statement-breakpoint
-DELETE FROM workflow_steps s WHERE NOT EXISTS (SELECT 1 FROM workflow_runs r WHERE r.workspace_id=s.workspace_id AND r.id=s.run_id)
-  OR EXISTS (SELECT 1 FROM workflow_runs r WHERE r.workspace_id=s.workspace_id AND r.id=s.run_id
-    AND NOT EXISTS (SELECT 1 FROM workflow_dispatches d WHERE d.workspace_id=r.workspace_id AND d.id=r.dispatch_id));
+ALTER TABLE "workflow_steps" ADD CONSTRAINT "workflow_steps_run_ref" FOREIGN KEY ("workspace_id","run_id") REFERENCES "public"."workflow_runs"("workspace_id","id") ON DELETE CASCADE NOT VALID;
 --> statement-breakpoint
-DELETE FROM workflow_runs r WHERE NOT EXISTS (SELECT 1 FROM workflow_dispatches d WHERE d.workspace_id=r.workspace_id AND d.id=r.dispatch_id);
---> statement-breakpoint
-ALTER TABLE workflow_runs ADD CONSTRAINT workflow_runs_dispatch_ref FOREIGN KEY(workspace_id,dispatch_id) REFERENCES workflow_dispatches(workspace_id,id) ON DELETE CASCADE NOT VALID;
---> statement-breakpoint
-ALTER TABLE workflow_runs VALIDATE CONSTRAINT workflow_runs_dispatch_ref;
---> statement-breakpoint
-ALTER TABLE workflow_steps ADD CONSTRAINT workflow_steps_run_ref FOREIGN KEY(workspace_id,run_id) REFERENCES workflow_runs(workspace_id,id) ON DELETE CASCADE NOT VALID;
---> statement-breakpoint
-ALTER TABLE workflow_steps VALIDATE CONSTRAINT workflow_steps_run_ref;
---> statement-breakpoint
--- The loop body is 0363's. Only the redaction transaction runs it: lock each
+-- The cascade removes runs and steps. Keep 0363's attention cleanup.
+-- Only the redaction transaction runs it: lock each
 -- affected attention item before removing its occurrences, so a delayed
 -- reporter cannot resurrect the history.
 CREATE FUNCTION public.erase_workflow_dispatches(ws uuid, keys text[]) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
@@ -35,8 +48,6 @@ DECLARE d uuid; affected record;
 BEGIN
  IF current_user <> 'ocmgr_redactor' OR keys IS NULL OR cardinality(keys) = 0 THEN RETURN; END IF;
  FOR d IN DELETE FROM workflow_dispatches WHERE workspace_id=ws AND event_key=ANY(keys) RETURNING id LOOP
-   DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE dispatch_id=d);
-   DELETE FROM workflow_runs WHERE dispatch_id=d;
    FOR affected IN SELECT id FROM attention_items WHERE id IN (SELECT item_id FROM issue_occurrences WHERE dispatch_id=d) ORDER BY id FOR UPDATE LOOP
      DELETE FROM issue_occurrences WHERE item_id=affected.id AND dispatch_id=d;
      UPDATE attention_activity SET comment=NULL WHERE item_id=affected.id;
@@ -61,4 +72,4 @@ BEGIN
  RETURN NULL;
 END $$;
 --> statement-breakpoint
-GRANT SELECT (workspace_id, event_id, member_id, created_at) ON routine_deliveries TO ocmgr_redactor;
+GRANT SELECT (event_id, member_id, created_at) ON routine_deliveries TO ocmgr_redactor;

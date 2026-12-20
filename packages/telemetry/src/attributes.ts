@@ -202,6 +202,7 @@ export const ATTRIBUTE_VALUES = {
     'organisation.tag',
     'organisation.tags',
     'organisation.untag',
+    'outbox.reserve',
     'piece.poll',
     'piece.store',
     'presence.record',

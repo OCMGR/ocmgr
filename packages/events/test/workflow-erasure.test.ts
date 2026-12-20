@@ -11,7 +11,7 @@ import { recordEvent } from '../src/log.js';
 import { reserveWebhooks } from '../src/outbox-publish.js';
 
 /**
- * Workflow history reachable by erasure (migration 0374): Common Room
+ * Workflow history reachable by erasure (migration 0375): Common Room
  * compatibility keys, runs that outlive their dispatch, and webhook
  * reservations for an event that was redacted first.
  */
@@ -102,7 +102,7 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
     expect(await history(dispatch, runId)).toEqual({ dispatch: false, run: false, step: false });
   });
 
-  it('does not reserve a webhook dispatch for an event that was redacted first', async () => {
+  it('skips redacted events and noncanonical outbound keys when reserving webhooks', async () => {
     const redacted = await record();
     const live = await record();
     await redact(redacted.id);
@@ -111,7 +111,18 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
       tx.execute(sql`insert into workflow_definitions(principal, subscription_id, revision, enabled, plan, created_at)
         values ('api:test', ${dest}, 1, true, '{"webhook_key":"k"}'::jsonb, now() - interval '1 minute')`),
     );
-    const keys = [`${redacted.id}.commonroom`, redacted.id, live.id, `${live.id}.commonroom`];
+    const keys = [
+      ...new Set([
+        `${redacted.id}.commonroom`,
+        redacted.id,
+        live.id,
+        `${live.id}.commonroom`,
+        live.id.toUpperCase(),
+        `${live.id.toUpperCase()}.commonroom`,
+        `${live.id}.CommonRoom`,
+        'other-key',
+      ]),
+    ];
     await run((tx) =>
       tx.execute(sql`insert into outbox_deliveries(tenant, destination_id, event_key, transport_id, first_at, last_at, state)
         select ${ws}, ${dest}, k, 'tr_' || k, now(), now(), 'waiting' from unnest(${sql.param(keys)}::text[]) k`),
@@ -122,10 +133,10 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
     );
     const reserved = await run(async (tx) => {
       const { rows } = await tx.execute<{ key: string }>(
-        sql`select event_key as key from workflow_dispatches where destination_id = ${dest} order by event_key`,
+        sql`select event_key as key from workflow_dispatches where destination_id = ${dest}`,
       );
-      return rows.map((r) => r.key);
+      return rows.map((r) => r.key).sort();
     });
-    expect(reserved).toEqual([live.id, `${live.id}.commonroom`].sort());
+    expect(reserved).toEqual([live.id, `${live.id}.commonroom`, 'other-key'].sort());
   });
 });

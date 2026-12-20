@@ -1,3 +1,4 @@
+import { lockWorkspace } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { type EventsClient, type PublishInput, publishCurrent } from './outpost.js';
@@ -68,8 +69,8 @@ export async function recordOutboxReceipts(run: TenantRunner, receipts: OutboxRe
   if (paired) await reserveWebhooks(run, receipts);
 }
 
-/** An outbound event id, alone or with the Common Room compatibility suffix. */
-const OUTBOUND_KEY =
+/** Match the whole shape so case variants cannot fall through as unrelated keys. */
+const OUTBOUND_KEY_SHAPE =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.commonroom)?$/i;
 
 // Use an independent transaction so a reporting failure cannot discard the
@@ -81,20 +82,26 @@ export async function reserveWebhooks(
   if (process.env.OCMGR_WORKFLOWS === 'off' || !receipts.some((r) => !r.dest.startsWith('sub_')))
     return;
   await run(async (tx) => {
-    // A redacted event's workflow history is erased by the redaction trigger
-    // (0363, with Common Room keys from 0374). Lock the events this batch names,
-    // in the delivery paths' ascending order, so a redaction either committed
-    // first and is skipped here, or waits and then finds the dispatch.
-    const ids = [...new Set(receipts.flatMap((r) => OUTBOUND_KEY.exec(r.key)?.[1] ?? []))].sort();
-    const redacted = new Set<string>();
+    const candidates = receipts.flatMap((receipt) => {
+      const id = OUTBOUND_KEY_SHAPE.exec(receipt.key)?.[1];
+      // Erasure and retention look up exact lowercase keys, so skip noncanonical spellings.
+      if (id && receipt.key !== receipt.key.toLowerCase()) return [];
+      return [{ receipt, id }];
+    });
+    const ids = [...new Set(candidates.flatMap(({ id }) => id ?? []))];
+    const present = new Set<string>();
     if (ids.length) {
-      const rows = await tx.execute<{ id: string; redacted: boolean }>(
-        sql`select id::text as id, redacted_at is not null as redacted from outbound_events
-          where id = any(${sql.param(ids)}::uuid[]) order by id for share`,
+      // Follow erasure's graph-before-event order. Hold the rows through dispatch
+      // insertion so retention either sees the dispatch or removes the event first.
+      await lockWorkspace(tx, 'shared', 'outbox.reserve');
+      const rows = await tx.execute<{ id: string }>(
+        sql`select e.id::text as id from outbound_events e
+          where e.id = any(${sql.param(ids)}::uuid[]) and e.redacted_at is null
+          order by e.id for share`,
       );
-      for (const row of rows.rows) if (row.redacted) redacted.add(row.id);
+      for (const row of rows.rows) present.add(row.id);
     }
-    const live = receipts.filter((r) => !redacted.has(OUTBOUND_KEY.exec(r.key)?.[1] ?? ''));
+    const live = candidates.flatMap(({ receipt, id }) => (!id || present.has(id) ? [receipt] : []));
     if (!live.length) return;
     await tx.execute(sql`insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
       select f.id,r.tenant,r.dest,r.key,'webhook.'||r.tenant||'.'||r.transport||'.'||r.dest

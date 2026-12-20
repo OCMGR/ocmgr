@@ -218,12 +218,7 @@ async function sendOne(
 // Retention continues while new reporting is paused. RLS independently bounds every delete.
 export async function pruneOperations(db: TenantDb) {
   await db.sweeper(async (tx) => {
-    await tx.execute(
-      sql`delete from workflow_steps where id in(select id from workflow_steps where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
-    );
-    await tx.execute(
-      sql`delete from workflow_runs where id in(select id from workflow_runs where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
-    );
+    // Runs and steps are stamped after their parents and cascade with the dispatch.
     await tx.execute(
       sql`delete from workflow_dispatches where id in(select id from workflow_dispatches where created_at<now()-interval '14 days' order by created_at,id limit 1000)`,
     );
