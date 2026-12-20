@@ -93,7 +93,7 @@ workflow file, and `test/ci-gates.test.ts` keeps it that way. Two commands:
 `all`. Follow the [live setup](plugins/README.md#run-the-live-outbox-regression-suite)
 on each machine. `scripts/live-host-prereqs.sh` writes `~/.ocmgr/live-hosts/env`.
 Verify it with `scripts/live-host-prereqs.sh --check`. Missing prerequisites fail
-the selected status before the lock. Live tests always run afresh.
+the selected status before the lock. Live tests always run afresh; a failure reruns both suites once and the status says when that passed.
 
 The next train runs the tests that targeted selection left out. If it fails,
 check what merged since the last green train. `ci:local` holds a machine-wide lock: one run at a time. Runs that

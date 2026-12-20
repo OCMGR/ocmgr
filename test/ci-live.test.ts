@@ -159,7 +159,13 @@ it('pins the documented hosts and checks a missing installation without creating
 });
 
 // Run a copy of the driver with an isolated lock and no real external commands.
-function driver(target: string, missing: boolean, cached = false, failProjects = false) {
+function driver(
+  target: string,
+  missing: boolean,
+  cached = false,
+  failProjects = false,
+  liveFailures = 0,
+) {
   for (const folder of ['bin', 'scripts', 'packages/db/test', 'apps/api/test'])
     mkdirSync(join(dir, folder), { recursive: true });
   for (const file of [
@@ -208,6 +214,8 @@ function driver(target: string, missing: boolean, cached = false, failProjects =
         [ -z "$OCMGR_CI_PROGRESS" ] && [ "$OCMGR_REQUIRE_DOCKER" = 1 ] &&
         [ "$DATUM_OPENCLAW" = "$HOME/bin/git" ] && [ "$DATUM_HERMES_PYTHON" = "$HOME/bin/git" ] &&
         [ "$DATUM_IRC_PLUGIN" = "$HOME/bin" ] || exit 9
+        n=0; [ -f live-runs ] && read -r n < live-runs; n=$((n + 1)); echo "$n" > live-runs
+        [ "$n" -gt ${liveFailures} ] || exit 1
       else
         exit ${failProjects ? 1 : 0}
       fi
@@ -273,6 +281,20 @@ it.each(['targeted', 'live'])(
       expect(r.stdout).toContain('live host-reporting suites (plugins/hermes/__init__.py changed)');
       expect(r.steps.join('\n')).toMatch(/--project fixture.*\nimage inspect/);
     }
+  },
+);
+
+it.each([
+  [1, 0, 'live passed on rerun (flaky)'],
+  [2, 1, 'state=failure'],
+])(
+  'reruns the live suites once after %i failure(s)',
+  { timeout: 30000 },
+  (failures, exit, text) => {
+    const r = driver('live', false, true, false, failures);
+    expect(r.status, r.stderr).toBe(exit);
+    expect(r.steps.filter((step) => step.startsWith('exec vitest'))).toHaveLength(2);
+    expect(r.statuses).toContain(text);
   },
 );
 

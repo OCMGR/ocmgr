@@ -629,13 +629,21 @@ async function main() {
         notes.push('Chromium cannot start; see the log');
         return false;
       }
-      // No ledger or file retries: every run starts both disposable fixtures afresh.
+      // No ledger: every run starts both disposable fixtures afresh. Like the
+      // shards, a failure reruns once (a few minutes) before it blocks a release.
       notes.unshift('live suites ran');
-      return vitest([], {
-        maxWorkers: '1',
-        filters: ['--no-file-parallelism', '--reporter=verbose', ...live.LIVE_TESTS],
-        env: { ...hosts.values, OCMGR_HOST_REPORTING_LIVE: '1' },
-      });
+      const suites = () =>
+        vitest([], {
+          maxWorkers: '1',
+          filters: ['--no-file-parallelism', '--reporter=verbose', ...live.LIVE_TESTS],
+          env: { ...hosts.values, OCMGR_HOST_REPORTING_LIVE: '1' },
+        });
+      if (await suites()) return true;
+      console.log('ci:local: rerunning the live suites once');
+      if (!(await suites())) return false;
+      console.log('ci:local: live suites passed on rerun (flaky)');
+      notes.push('live passed on rerun (flaky)');
+      return true;
     },
     performance: async () => {
       const { projects, filters } = JSON.parse(
