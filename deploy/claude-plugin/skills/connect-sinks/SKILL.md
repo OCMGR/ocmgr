@@ -15,7 +15,7 @@ Datum, and it changes how you work:
   selects. Say what each will do before running it, and never run a backfill
   without telling the user how many people it covers.
 - **All six writes need the `admin` scope.** A hosted agent holding `write`
-  cannot create or enable a sink; direct the owner to Settings → Destinations.
+  cannot create or enable a sink; direct the owner to Destinations.
 - **A sink is created switched off, and stays off until it has verified.** That
   is not caution for its own sake: without the key property on the far side,
   every delivery creates a new record instead of updating one.
@@ -461,6 +461,12 @@ $CF sink backfill <sinkId> --json
 $CF sink show <sinkId> --json             # backfill cursor / completedAt
 $CF sink deliveries --sink <sinkId> --json       # individual outcomes and skip reasons
 ```
+
+New analytics sinks use `event_format: descriptive`. In Amplitude and Mixpanel,
+choose `Community: Message Sent` and break it down by `Community Source` or
+`Community Channel`. Older sinks keep `classic` names. Changing the format
+splits chart history, so leave it unchanged when editing unrelated settings.
+Unrecognised types share `Community: Other Activity Recorded` in descriptive mode.
 
 Titles require `include_titles: true` and the personal-data switch. Message
 text never travels. Groups (`groups: true`) need Amplitude's paid Accounts

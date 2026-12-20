@@ -7,8 +7,9 @@ export type DestinationTypes = Json200<'list_destination_types'>;
 export type DestinationType = DestinationTypes['types'][number];
 export type DestinationRequest =
   operations['create_destination']['requestBody']['content']['application/json'];
-export function useDestinationTypes() {
+export function useDestinationTypes(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['destination-types'],
     retry: false,
     queryFn: async () => unwrap(await api.GET('/v1/destinations/types', {})),

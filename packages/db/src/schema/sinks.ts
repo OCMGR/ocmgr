@@ -218,6 +218,8 @@ export const sinkDeliveries = pgTable(
       type: string;
       time: number;
       segmentId?: string;
+      /** Set at enqueue. Unmarked rows retain classic analytics names on retry. */
+      format?: 'descriptive';
     }>(),
     /** S3 erasure only. Original delivery sequence through which objects were
      * scrubbed, with the affected membership spans for a shared member key. */

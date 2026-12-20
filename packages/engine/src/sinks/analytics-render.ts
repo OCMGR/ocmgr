@@ -18,7 +18,8 @@ import {
   type SinkSubject,
 } from '../sinks-render.js';
 import { getWorkspaceSettings, isOutsideCommunitySql } from '../team-state.js';
-import { sinkSelects } from './configuration.js';
+import { descriptiveActivity, descriptiveEvent } from './analytics-taxonomy.js';
+import { sinkSelects, UUID } from './configuration.js';
 import { possibleSinkCopy } from './copy-evidence.js';
 import type { LoadedSink } from './runtime.js';
 import { type DeliveryRow, deterministicId, SinkFilter, sinkDeliveries } from './shared.js';
@@ -123,6 +124,8 @@ export function analyticsActivityEvent(input: {
   userId: string;
   type: string;
   source: string;
+  connector?: string | null;
+  adapter?: string;
   connectionId: string;
   occurredAt: Date | string;
   ref: string | null;
@@ -144,21 +147,42 @@ export function analyticsActivityEvent(input: {
     input.config.include_titles && input.personal && typeof input.payload.title === 'string'
       ? input.payload.title.slice(0, 1024)
       : undefined;
+  const tags = input.tags.map((tag) => tag.slice(0, 1024));
+  const event =
+    input.config.event_format === 'descriptive'
+      ? descriptiveActivity({
+          adapter: input.adapter ?? 'amplitude',
+          source: input.source,
+          connector: input.connector,
+          type: input.type,
+          payload: input.payload,
+          tags,
+          ref,
+          url,
+          container,
+          title,
+        })
+      : {
+          name: analyticsEventName(input.type),
+          properties: {
+            source: input.source,
+            tags,
+            ...(ref ? { ref } : {}),
+            ...(url ? { url } : {}),
+            ...(container ? { container } : {}),
+            ...(title ? { title } : {}),
+          },
+        };
   return {
     userId: input.userId,
-    name: analyticsEventName(input.type),
+    name: event.name,
     time: new Date(input.occurredAt).getTime(),
     insertId: deterministicId('analytics-activity', input.sinkId, input.activityId),
     properties: {
-      source: input.source,
+      ...event.properties,
       connection_id: input.connectionId,
       ocmgr_member_id: input.memberId,
       ocmgr_activity_id: input.activityId,
-      tags: input.tags.map((tag) => tag.slice(0, 1024)),
-      ...(ref ? { ref } : {}),
-      ...(url ? { url } : {}),
-      ...(container ? { container } : {}),
-      ...(title ? { title } : {}),
     },
     ...(input.config.groups && input.groups?.length
       ? { groups: { [input.config.group_type]: input.groups.slice(0, 10) } }
@@ -185,6 +209,8 @@ export async function analyticsProperties(
   departedAudience = false,
 ): Promise<{ properties: Record<string, unknown>; reason?: string }> {
   const config = AnalyticsSinkConfig.parse(loaded.sink.config);
+  // Old receipts, including interrupted sends, predate the format marker.
+  config.event_format = row.analyticsEvent?.format ?? 'classic';
   const personal = await eventsIncludePersonalData(tx);
   if (row.organisationId) {
     if (!config.groups && row.action !== 'dissolve')
@@ -312,14 +338,8 @@ export async function analyticsProperties(
             .limit(1)
         )[0]?.value ?? undefined)
       : undefined;
-  const userId = analyticsUserKey(
-    config,
-    subject,
-    analyticsAdapter(loaded.mapping.sink.adapter),
-    personal,
-    custom,
-    sticky,
-  );
+  const adapter = analyticsAdapter(loaded.mapping.sink.adapter);
+  const userId = analyticsUserKey(config, subject, adapter, personal, custom, sticky);
   if (!userId)
     return {
       properties: {},
@@ -376,8 +396,13 @@ export async function analyticsProperties(
     if (!activity) return { properties: {}, reason: 'activity no longer exists' };
     const actor = (
       await tx
-        .select({ memberId: schema.identities.memberId, source: schema.identities.sourceKind })
+        .select({
+          memberId: schema.identities.memberId,
+          source: schema.identities.sourceKind,
+          connector: sql<string | null>`${schema.connections.config}->>'connector'`,
+        })
         .from(schema.identities)
+        .innerJoin(schema.connections, eq(schema.connections.id, activity.connectionId))
         .where(eq(schema.identities.id, activity.identityId))
     )[0];
     if (actor?.memberId !== memberId)
@@ -405,6 +430,8 @@ export async function analyticsProperties(
           userId,
           type: activity.type,
           source: actor.source,
+          connector: actor.connector,
+          adapter: adapter.id,
           connectionId: activity.connectionId,
           occurredAt: activity.occurredAt,
           ref: activity.ref,
@@ -418,22 +445,44 @@ export async function analyticsProperties(
       },
     };
   }
-  if (row.analyticsEvent)
+  if (row.analyticsEvent) {
+    const { segmentId, type } = row.analyticsEvent;
+    if (segmentId && !UUID.test(segmentId))
+      return { properties: {}, reason: 'invalid analytics segment ID' };
+    // Resolve only the transition's own active segment, including when the
+    // member just left. No other memberships travel with this event.
+    const [segment] =
+      config.event_format === 'descriptive' && segmentId
+        ? await tx
+            .select({ name: schema.segments.name })
+            .from(schema.segments)
+            .where(and(eq(schema.segments.id, segmentId), isNull(schema.segments.deletedAt)))
+        : [];
+    const event =
+      config.event_format === 'descriptive'
+        ? descriptiveEvent(
+            adapter.id,
+            type === 'Community: Segment entered' ? 'Segment Entered' : 'Segment Left',
+            { Segment: segment?.name.slice(0, 1024) },
+          )
+        : { name: type, properties: {} };
     return {
       properties: {
         event: {
           userId: userId,
-          name: row.analyticsEvent.type,
+          name: event.name,
           time: row.analyticsEvent.time,
           insertId: row.eventId,
           properties: {
             ocmgr_member_id: memberId,
-            ...(row.analyticsEvent.segmentId ? { segment_id: row.analyticsEvent.segmentId } : {}),
+            ...event.properties,
+            ...(segmentId ? { segment_id: segmentId } : {}),
           },
         },
         backfill: row.usageBackfill === true,
       },
     };
+  }
   // The sink still needs the departure, but no longer selects this person's
   // profile, tags or other segment memberships.
   const properties = departedAudience

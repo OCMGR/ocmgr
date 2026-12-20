@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useConnections, useDiscoveredTargets } from '../api/queries.js';
@@ -12,13 +12,21 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
   const [target, set] = useState<Settings['target']>('personal');
   const session = useSession().data;
   const enabled = session?.attentionAlerts;
+  const client = useQueryClient();
+  const queryKey = [
+    'attention',
+    session?.activeWorkspaceId,
+    session?.user?.id,
+    'preferences',
+    target,
+  ];
   const prefs = useQuery({
-    queryKey: ['attention', session?.activeWorkspaceId, session?.user?.id, 'preferences', target],
+    queryKey,
     queryFn: async () =>
       unwrap(await api.GET('/v1/attention-notifications', { params: { query: { target } } })),
   });
   return (
-    <Overlay side mobile="fullscreen" title="Outbox notifications" onClose={close}>
+    <Overlay side mobile="fullscreen" title="Needs attention notifications" onClose={close}>
       <div className="work-panel">
         {owner && (
           <div className="ob-tabs">
@@ -40,11 +48,19 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
         )}
         {!enabled ? (
           <p>
-            External notifications are disabled on this instance. You can still manage work in
-            Outbox.
+            External notifications are disabled on this instance. You can still review issues and
+            requests in Needs attention.
           </p>
         ) : prefs.data ? (
-          <Preferences key={target} target={target} saved={prefs.data.settings} close={close} />
+          <Preferences
+            key={target}
+            target={target}
+            saved={prefs.data.settings}
+            onSaved={(value) => {
+              client.setQueryData(queryKey, value);
+              close();
+            }}
+          />
         ) : (
           <p>{prefs.isError ? 'Unable to load preferences.' : 'Checking settings…'}</p>
         )}
@@ -55,11 +71,11 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
 function Preferences({
   target,
   saved,
-  close,
+  onSaved,
 }: {
   target: Settings['target'];
   saved: Settings | null;
-  close: () => void;
+  onSaved: (value: Json200<'get_attention_preferences'>) => void;
 }) {
   const personal = target === 'personal';
   const connections = useConnections();
@@ -95,7 +111,7 @@ function Preferences({
           },
         }),
       ),
-    onSuccess: close,
+    onSuccess: onSaved,
   });
   return (
     <>
@@ -228,7 +244,7 @@ function Preferences({
           )}
           <div className="bg-wash rounded-panel p-4">
             <small>Preview</small>
-            <p>There is an Outbox update in Datum · View in Outbox →</p>
+            <p>There is an update in Datum · View in Needs attention →</p>
           </div>
           {save.isError && <p role="alert">Check your account, connection and permissions.</p>}
           <Control disabled={!dest || save.isPending} onClick={() => save.mutate()}>

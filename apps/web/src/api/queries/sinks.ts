@@ -24,8 +24,9 @@ export type UpdateSinkBody =
  * verified or backfilled one and wants to know whether it worked, and a minute
  * of staleness reads as "nothing happened".
  */
-export function useSinks(includeArchived = false) {
+export function useSinks(includeArchived = false, enabled = true) {
   return useQuery<SinkList, Error>({
+    enabled,
     queryKey: includeArchived ? [...SINKS_KEY, { includeArchived }] : SINKS_KEY,
     staleTime: 5_000,
     // Read every page on the route's cursor, as `useRoutingRules` does, so

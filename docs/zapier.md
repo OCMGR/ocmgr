@@ -1,5 +1,11 @@
 # Test and register a Zapier integration
 
+## Test a workflow connection
+
+Version 0.2.0 adds a separate connection for the [Datum event trigger and reporting actions](workflow-providers.md#zapier).
+Leave the destination ID blank on existing contact connections. Verify that a report-only connection can pair with its own destination and cannot look up a member.
+Test the trigger with the sample before publishing a private Zap. With a disposable member event, check that a repeated delivery runs the action once, progress appears under Automations, and turning off the Zap stops delivery. A filtered path can leave an event with no reported outcome. Check Zap History before retrying.
+
 ## Register and release
 
 Use Node 22.9 or later and the pinned official Zapier Platform SDK/CLI. The package overrides pin security fixes for multipart boundaries, ZIP extraction, temporary files, brace expansion, HTTP parsing and the CLI's Yeoman dependency tree. The generator compatibility test covers the Yeoman upgrade. Its `simple-git` override uses 4.0.2 because the older release allows unsafe Git configuration and editor commands; it retains the `simpleGit`, `env` and `getConfig` APIs Yeoman uses. Git configuration reads now refuse inherited pager/editor command variables. For a generator command that reports this refusal, unset `PAGER`, `GIT_PAGER`, `EDITOR`, `VISUAL`, `GIT_EDITOR` and `GIT_SEQUENCE_EDITOR` for that invocation rather than enabling unsafe execution. This is a separate deployment artifact; it adds no SDK dependency or service to the OCMGR container.

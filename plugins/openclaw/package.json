@@ -1,0 +1,13 @@
+{
+  "name": "@ocmgr/datum-reporting",
+  "version": "0.1.0",
+  "description": "Report OpenClaw MCP Events automation outcomes to Datum",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "openclaw": {
+    "extensions": [
+      "./index.mjs"
+    ]
+  }
+}

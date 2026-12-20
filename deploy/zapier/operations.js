@@ -1,4 +1,4 @@
-const { createHash } = require('node:crypto');
+const { createHash, createHmac, timingSafeEqual } = require('node:crypto');
 
 function origin(z, bundle) {
   let url;
@@ -54,7 +54,9 @@ async function request(z, bundle, path, { method = 'GET', body, params, notFound
    */
   if (response.status === 401 || response.status === 403)
     throw new z.errors.Error(
-      'Reconnect using an OCMGR API key with read and write scopes.',
+      bundle.authData.automationRoute
+        ? 'Check the automation ID and its paired reporting credential.'
+        : 'Reconnect using an OCMGR API key with read and write scopes.',
       'AuthenticationError',
       response.status,
     );
@@ -350,6 +352,8 @@ async function segmentTargetId(z, bundle) {
   return id;
 }
 const creates = {
+  report_workflow_progress: reportAction(false),
+  finish_workflow: reportAction(true),
   add_contact: action(
     'add_contact',
     'Add or Update Contact From Third Party Signal',
@@ -540,7 +544,145 @@ function dropdown(
     },
   };
 }
+function callback(z, b, body) {
+  const subscription = b.authData.automationRoute;
+  if (!subscription)
+    throw new z.errors.Error(
+      'Connect a Datum automation with its destination ID and report-only key.',
+      'MissingRoute',
+      400,
+    );
+  return request(z, b, '/v1/automations/callback', {
+    method: 'POST',
+    body: { ...body, subscription },
+  });
+}
+const sampleEvent = {
+  id: 'sample_delivery',
+  topic: 'member.created',
+  member_ref: 'example_member',
+  event_id: 'sample_event',
+  event: 'A member joined the community.',
+};
+function reportAction(final) {
+  const key = final ? 'finish_workflow' : 'report_workflow_progress';
+  return {
+    key,
+    noun: 'Workflow',
+    display: {
+      label: final ? 'Finish Workflow' : 'Report Workflow Progress',
+      description: final
+        ? 'Reports the outcome of this path to Datum.'
+        : 'Reports a selected step to Datum.',
+    },
+    operation: {
+      inputFields: [
+        field('delivery', 'Delivery ID from New Datum Event', { required: true }),
+        ...(final ? [] : [field('step', 'Step key (for example step_1)', { required: true })]),
+        field('state', 'Result', {
+          required: true,
+          choices: final
+            ? ['completed', 'failed', 'skipped']
+            : ['running', 'waiting', 'completed', 'failed', 'skipped'],
+        }),
+        field('reason', 'Reason', {
+          choices: [
+            'approval_required',
+            'input_required',
+            'connection',
+            'rejected',
+            'timeout',
+            'blocked',
+            'unknown',
+          ],
+        }),
+      ],
+      perform: async (z, b) => {
+        const { delivery, step, state, reason } = b.inputData;
+        if (delivery === sampleEvent.id) return { id: 'sample_run', state };
+        const data = await callback(z, b, {
+          action: 'checkpoint',
+          delivery,
+          final,
+          state,
+          ...(!final ? { step } : {}),
+          ...(reason ? { reason } : {}),
+          checkpoint_id: `${final ? 'finish' : step}_${state}${reason ? `_${reason}` : ''}`,
+        });
+        return { id: data.run_id, state };
+      },
+      sample: { id: 'sample_run', state: 'completed' },
+    },
+  };
+}
 const triggers = {
+  new_datum_event: {
+    key: 'new_datum_event',
+    noun: 'Event',
+    display: {
+      label: 'New Datum Event',
+      description: 'Triggers when a paired Datum destination sends a community event.',
+    },
+    operation: {
+      type: 'hook',
+      performSubscribe: async (z, b) => {
+        const data = await callback(z, b, { action: 'subscribe', hook_url: b.targetUrl });
+        return { id: data.hook_id };
+      },
+      performUnsubscribe: async (z, b) =>
+        callback(z, b, { action: 'unsubscribe', hook_id: b.subscribeData.id }),
+      performList: async () => [sampleEvent],
+      perform: async (z, b) => {
+        const data = b.cleanedRequest;
+        if (b.meta?.isLoadingSample) return [sampleEvent];
+        if (
+          !data ||
+          data.test ||
+          data.subscription !== b.authData.automationRoute ||
+          !/^rd_[A-Za-z0-9_-]+$/.test(data.id)
+        )
+          return [];
+        if (
+          !b.subscribeData?.id ||
+          typeof data.signature !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(data.signature)
+        )
+          return [];
+        const digest = createHmac('sha256', b.subscribeData.id)
+          .update(
+            JSON.stringify([
+              data.id,
+              data.subscription,
+              data.topic,
+              data.event_id,
+              data.member_ref,
+              data.event,
+            ]),
+          )
+          .digest();
+        if (!timingSafeEqual(digest, Buffer.from(data.signature, 'hex'))) return [];
+        const result = await callback(z, b, { action: 'claim', delivery: data.id });
+        if (!result.proceed) return [];
+        return [
+          {
+            id: data.id,
+            event_id: data.event_id,
+            member_ref: data.member_ref,
+            topic: data.topic,
+            event: data.event,
+          },
+        ];
+      },
+      sample: sampleEvent,
+      outputFields: [
+        field('id', 'Delivery ID'),
+        field('event_id', 'Event ID'),
+        field('topic', 'Event topic'),
+        field('member_ref', 'Member reference'),
+        field('event', 'Event summary'),
+      ],
+    },
+  },
   segments: dropdown('segments', '/v1/segments', 'segments', { paginated: true }),
   tags: dropdown('tags', '/v1/tags', 'tags', { paginated: true }),
   custom_fields: dropdown('custom_fields', '/v1/custom-fields?entity_type=contact', 'fields', {
@@ -617,6 +759,11 @@ const authentication = {
       helpText:
         'Your hosted or self-hosted public HTTPS address, for example https://community.example.com. No trailing path.',
     }),
+    field('automationRoute', 'Automation destination ID', {
+      required: false,
+      helpText:
+        'For New Datum Event and progress actions only. Use a separate connection with the paired report-only key. Leave blank for member actions.',
+    }),
     field('apiKey', 'API Key', {
       required: true,
       type: 'password',
@@ -631,6 +778,10 @@ const authentication = {
    * is read+write, `admin` is both and more.
    */
   test: async (z, b) => {
+    if (b.authData.automationRoute) {
+      await callback(z, b, { action: 'verify' });
+      return { communityName: `Datum workflow ${b.authData.automationRoute}` };
+    }
     const status = await request(z, b, '/community/v1/api-token-status');
     const me = await request(z, b, '/api/v2/me');
     const role = me?.data?.role ?? me?.role;

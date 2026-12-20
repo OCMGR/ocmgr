@@ -39,12 +39,13 @@ function client(response) {
     request: async (input) => (typeof response === 'function' ? response(input) : response),
   };
 }
-test('official SDK validates the app and all seven actions plus search', () => {
+test('official SDK validates the app and all actions, trigger and search', () => {
   const errors = validateApp(app);
   assert.equal(errors.length, 0, JSON.stringify(errors));
-  assert.equal(Object.keys(app.creates).length, 7);
+  assert.equal(Object.keys(app.creates).length, 9);
   assert.equal(Object.keys(app.searches).length, 1);
-  assert.ok(Object.values(app.triggers).every((t) => t.display.hidden));
+  assert.equal(app.triggers.new_datum_event.operation.type, 'hook');
+  assert.equal(Object.values(app.triggers).filter((t) => t.display.hidden).length, 4);
 });
 test('SDK executes the real auth operation and rejects an unsafe origin', async () => {
   const tester = createAppTester(app);

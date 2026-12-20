@@ -1995,9 +1995,16 @@ run has arrived within seven days. An import from CSV or a Slack export becomes
 import. Listing never opens that path. Enrichment runs on demand and has no
 seven-day freshness requirement.
 
-`runs7d: {total, failed}` counts runs started in the last seven days, including
-the boundary. Enrichment credential rows fold their own provider's provenance
-siblings. `matching: {verifiedEmailAccounts, share, reason?}` counts each source
+`runs7d` includes `total`, `failed` and `days`. Each of the seven entries in
+`days` gives a UTC `startedAt`, `total` and `failed` for a 24-hour interval.
+Entries run from oldest to newest and include quiet intervals with zero counts.
+The window starts exactly seven days before the read, including that boundary.
+Daily counts sum to the weekly figures. A multi-page run counts once, in the
+interval when its group started. Failed deliveries that left no run count at
+receipt time. Enrichment credential rows include their provider's provenance
+siblings.
+
+`matching: {verifiedEmailAccounts, share, reason?}` counts each source
 identity once when it has a verified, non-redacted email observation, including
 staff accounts. It returns no addresses. `share` is that count divided by
 `identityCount`, or null for no accounts, a sink or enrichment. Slack without
@@ -2309,13 +2316,48 @@ privacy, retries and direct-delivery details.
 
 From [Analytics sinks](https://ocmgr.com/docs/sinks/analytics).
 
-The existing sink routes also accept the `amplitude` mapping (`kind: analytics`,
-`subject: activity`) with a write-only `amplitude` connection. Create/update
-accept `config` containing `user_key` (`verified_email`, `member_id` or
-`custom_field:<key>`), `missing_key`, `lowercase_email`, `include_titles`,
-`groups`, `group_type` and `segment_events`. Verified-email keys and titles
-require `events_include_personal_data`; refusal uses `CONFIG` with a hint.
-Filters select the activity's member and exclude team and classified bots.
+The sink routes accept `amplitude`, `mixpanel`, `segment` and `posthog` mappings
+(`kind: analytics`, `subject: activity`). Each mapping requires a write-only connection.
+
+Use `config` to set `user_key`, `missing_key`, `lowercase_email`, `include_titles`,
+`groups`, `group_type`, `event_format` and `segment_events`.
+For `user_key`, choose `verified_email`, `member_id` or `custom_field:<key>`.
+Verified email keys and activity titles require `events_include_personal_data`.
+Datum returns `CONFIG` with a hint if permission is missing.
+Audience filters apply to the member. Datum excludes staff and classified bots.
+
+### Choosing events and filters
+
+New analytics sinks use `event_format: descriptive`. Existing sinks without this setting keep `classic`.
+Omit `event_format` when replacing the configuration to keep the current format.
+A change applies to newly queued events, including new backfill rows.
+Queued events and retries keep their original format.
+
+In Amplitude and Mixpanel, search for `Community:` in the event picker.
+
+| Question | Event | Breakdown or filter |
+| --- | --- | --- |
+| Where do members send messages? | `Community: Message Sent` | Compare Slack and Discord by `Community Source`. Use `Community Channel` within one source. |
+| Which projects attract contributors? | `Community: Pull Request Opened` | Group by `Community Repository`, such as `acme/widgets`. |
+| Where do people start discussions? | `Community: Topic Created` | Filter `Community Source` to Discourse. For responses, select `Community: Reply Posted`. |
+| Which platforms record attendance? | `Community: Event Attended` | Group by `Community Source`, such as Zoom or Luma. |
+| Who joined Champions? | `Community: Segment Entered` | Enable `segment_events`. Filter `Community Segment` to Champions. Datum uses the segment name at delivery. |
+
+To count contributions across sources, filter all events by `Community Is Contribution` set to true.
+This includes reactions. Use `Community Activity Category` to separate reactions from conversations.
+`Community Activity Tags` contains a list of tags on the activity.
+
+Datum omits Discord thread names from `Community Channel`.
+Datum does not send Discourse category names.
+`Community Title` requires both `include_titles` and `events_include_personal_data`.
+Unrecognized activity types share `Community: Other Activity Recorded` to keep arbitrary input out of event menus.
+Use `classic` if charts depend on custom names.
+
+Segment uses the same event names and snake_case keys such as `community_source`.
+PostHog also uses snake_case for events, such as `community_message_sent`.
+Both formats keep the same user IDs, group keys and profile properties such as `ocmgr_segments` and `ocmgr_tags`.
+
+### Backfill and erasure
 
 `POST /v1/sinks/{id}/backfill` with `{"preview":true}` returns
 `{"id":"…","queued":false,"preview":{"users":0,"events":0,"groups":0}}`
@@ -2702,7 +2744,7 @@ for populated-default conversion, sweep bounds and operator checks.
 
 ## Tool index
 
-The catalogue has 272 MCP tools. Each one is also a CLI command and a REST route.
+The catalogue has 273 MCP tools. Each one is also a CLI command and a REST route.
 
 | Tool | CLI | Route | Scope and notes |
 |---|---|---|---|
@@ -2712,6 +2754,7 @@ The catalogue has 272 MCP tools. Each one is also a CLI command and a REST route
 | `decide_gateway_request` | `ocmgr gateway decision` | `POST /v1/gateway-requests/{id}/decision` | admin |
 | `configure_workflow_reporting` | `ocmgr events reporting` | `PUT /v1/events/subscriptions/{id}/reporting` | write |
 | `start_workflow_run` | `ocmgr events run start` | `POST /v1/workflow-runs` | write |
+| `automation_callback` | `ocmgr automations callback` | `POST /v1/automations/callback` | write |
 | `report_workflow_progress` | `ocmgr events run report` | `POST /v1/workflow-runs/{run_id}/updates` | write |
 | `get_workflow_run` | `ocmgr events run show` | `GET /v1/workflow-runs/{id}` | read |
 | `list_member_timeline` | `ocmgr actions timeline` | `GET /v1/members/{id}/timeline` | read |

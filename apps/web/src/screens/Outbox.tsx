@@ -81,6 +81,13 @@ const date = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const stamp = (iso: string) => `${date(iso)} ${time(iso)}`;
 
+function isPending(row: Delivery | undefined | null) {
+  return (
+    !!row &&
+    (row.status === 'waiting' || ['running', 'waiting', 'no_update'].includes(row.workflow ?? ''))
+  );
+}
+
 function Outcome({ d }: { d: Delivery }) {
   if (d.result && d.workflow) {
     const display =
@@ -223,8 +230,7 @@ export function Outbox() {
         </Link>
       )}
       <Link
-        to="/settings"
-        search={{ section: 'destinations' }}
+        to="/destinations"
         className="pressable rounded-control border border-rule px-2.5 py-1.5"
       >
         Manage destinations
@@ -299,6 +305,9 @@ function Deliveries({
   const [days, setDays] = useState(search.delivery ? 31 : search.event ? 14 : 7);
   const [now, setNow] = useState(Date.now);
   const since = new Date(now - days * 86400000).toISOString();
+  // Receipt links use the API's full 31-day window. Without an explicit end,
+  // even the trip to the server makes that range exceed the allowed maximum.
+  const range = { since, ...(days === 31 ? { until: new Date(now).toISOString() } : {}) };
   const [query, setQuery] = useState<Query>(() => ({
     ...(search.destination ? { destinationId: search.destination } : {}),
     ...(search.delivery ? { id: search.delivery } : {}),
@@ -334,7 +343,15 @@ function Deliveries({
       d.id,
       d.type === 'claude_routine'
         ? { name: 'Claude', purpose: d.target, icon: logo(claudeLogo) }
-        : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
+        : d.type === 'chatgpt_workspace_agent'
+          ? { name: 'ChatGPT', purpose: d.config.workflow, icon: logo(openaiLogo) }
+          : d.type === 'n8n' || d.type === 'zapier'
+            ? {
+                name: d.type === 'n8n' ? 'n8n' : 'Zapier',
+                purpose: d.config.workflow,
+                icon: <DestinationsIcon />,
+              }
+            : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
     );
   for (const s of subscriptions.data?.subscriptions ?? []) {
     const name =
@@ -358,15 +375,49 @@ function Deliveries({
   }
   const target = (row: Delivery): Target =>
     targets.get(row.destinationId) ?? { name: row.destinationId, icon: <DestinationsIcon /> };
-  const params = { ...query, since, limit: 50, ...(pages.cursor ? { cursor: pages.cursor } : {}) };
+  const params = {
+    ...query,
+    ...range,
+    limit: 50,
+    ...(pages.cursor ? { cursor: pages.cursor } : {}),
+  };
   const list = useQuery({
     queryKey: ['outbox', params],
-    refetchInterval: pages.cursor || selected ? false : 60000,
+    refetchOnWindowFocus: !selected,
+    refetchOnReconnect: !selected,
+    refetchInterval: ({ state }) =>
+      pages.cursor || state.data?.deliveries.some((row) => row.id === selected) ? false : 60000,
     retry: false,
     queryFn: async () => unwrap(await api.GET('/v1/events/outbox', { params: { query: params } })),
   });
-  const rows = list.data?.deliveries ?? [];
-  const active = rows.find((d) => d.id === selected);
+  // Pin the list while reading. A new delivery or a change to the active
+  // filter (e.g. a request being answered) must not evict an open receipt.
+  const original = list.data?.deliveries.find((d) => d.id === selected);
+  const receipt = useQuery({
+    queryKey: ['outbox', 'receipt', selected, since],
+    enabled: isPending(original),
+    retry: false,
+    gcTime: 0,
+    queryFn: async () => {
+      if (!selected) return null;
+      const page = unwrap(
+        await api.GET('/v1/events/outbox', {
+          params: { query: { id: selected, ...range, limit: 1 } },
+        }),
+      );
+      return page.deliveries.find((d) => d.id === selected) ?? null;
+    },
+    refetchInterval: ({ state }) =>
+      isPending(state.data === undefined ? original : state.data) ? 10000 : false,
+  });
+  const active = original && receipt.data !== undefined ? receipt.data : original;
+  const rows = (list.data?.deliveries ?? []).map((d) =>
+    active && d.id === active.id ? active : d,
+  );
+  function closeReceipt() {
+    setSelected(undefined);
+    if (receipt.data !== undefined) void list.refetch();
+  }
   const attention = query.attention === 'delivery';
   const through = list.data?.remoteThrough;
   const lagging =
@@ -404,7 +455,7 @@ function Deliveries({
             ) &&
             !(active.channel === 'routine' && /^(member|organisation)_/.test(active.eventId)))
       }
-      close={() => setSelected(undefined)}
+      close={closeReceipt}
     />
   );
   const controls = (
@@ -518,7 +569,7 @@ function Deliveries({
             filter({});
           }}
         >
-          {[1, 7, 14].map((d) => (
+          {(days === 31 ? [1, 7, 14, 31] : [1, 7, 14]).map((d) => (
             <option key={d} value={d}>
               {d === 1 ? '24 hours' : `${d} days`}
             </option>
@@ -560,6 +611,10 @@ function Deliveries({
           className="ob-refresh"
           aria-label="Refresh deliveries"
           onClick={() => {
+            if (active) {
+              void receipt.refetch();
+              return;
+            }
             setNow(Date.now());
             filter({});
           }}
@@ -577,7 +632,7 @@ function Deliveries({
           >
             <option value="">All channels</option>
             <option value="agent">Agents</option>
-            <option value="routine">Claude routines</option>
+            <option value="routine">Automation destinations</option>
             <option value="destination">Webhooks and queues</option>
             <option value="sink">Record syncs</option>
             <option value="hold">Paused destinations</option>
@@ -698,7 +753,7 @@ function Deliveries({
                       type="button"
                       className="ob-grid ob-row"
                       aria-pressed={selected === d.id}
-                      onClick={() => setSelected(d.id === selected ? undefined : d.id)}
+                      onClick={() => (d.id === selected ? closeReceipt() : setSelected(d.id))}
                     >
                       {phone ? (
                         <>
@@ -735,7 +790,7 @@ function Deliveries({
         </section>
         {detail &&
           (phone ? (
-            <Overlay title="Delivery receipt" onClose={() => setSelected(undefined)}>
+            <Overlay title="Delivery receipt" onClose={closeReceipt}>
               {detail}
             </Overlay>
           ) : (
@@ -861,7 +916,9 @@ function Receipt({
       ) : null}
       {row.sessionUrl && (
         <a className="text-accent" target="_blank" rel="noreferrer" href={row.sessionUrl}>
-          Session created · Open in Claude ↗
+          {row.sessionUrl.startsWith('https://chatgpt.com/')
+            ? 'Open conversation in ChatGPT ↗'
+            : 'Session created · Open in Claude ↗'}
         </a>
       )}
       <Result status={row.status} />
@@ -993,9 +1050,8 @@ function Receipt({
         )}
         <Link
           className="text-accent-text"
-          to="/settings"
+          to="/destinations"
           search={{
-            section: 'destinations',
             ...(row.channel === 'agent'
               ? { subscription: row.destinationId }
               : {

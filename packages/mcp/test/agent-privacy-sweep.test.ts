@@ -105,6 +105,7 @@ function sweep(ids: Ids): Record<string, Entry> {
       plan: { name: 'Example', steps: [{ key: 'review', label: 'Review' }] },
     },
     start_workflow_run: { delivery: Z, subscription: Z },
+    automation_callback: { subscription: 'cr_example', action: 'verify' },
     report_workflow_progress: {
       run_id: Z,
       update_id: 'start',

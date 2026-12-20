@@ -109,9 +109,9 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
         connectionId: f.connection.id,
         identityId: f.identityId,
         externalId: id,
-        type: 'github.issue_opened',
+        type: 'message',
         occurredAt: new Date(date),
-        ref: 'acme/project#1',
+        ref: '#help',
         payload: { title: 'not sent', text: 'never sent' },
       }),
     );
@@ -408,7 +408,13 @@ describe.skipIf(databaseUrl() === null)('Segment analytics sinks', () => {
       {
         type: 'track',
         userId: f.memberId,
-        event: 'Community: GitHub issue opened',
+        event: 'Community: Message Sent',
+        properties: {
+          community_source: 'Slack',
+          community_channel: '#help',
+          community_activity_category: 'Conversation',
+          community_is_contribution: true,
+        },
         timestamp: '2020-01-01T00:00:00.000Z',
       },
     ]);

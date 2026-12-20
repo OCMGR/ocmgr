@@ -368,7 +368,9 @@ function Run({ initial }: { initial: string }) {
       )}
       {r.session_url && (
         <a className="text-accent" target="_blank" rel="noreferrer" href={r.session_url}>
-          Open session in Claude ↗
+          {r.session_url.startsWith('https://chatgpt.com/')
+            ? 'Open conversation in ChatGPT ↗'
+            : 'Open session in Claude ↗'}
         </a>
       )}
       {r.executions && r.executions.length > 1 && (
@@ -393,6 +395,12 @@ function Run({ initial }: { initial: string }) {
             {stamp(u.at)} · {wording(u.source)} {u.tool && <> · {u.tool}</>}{' '}
             {u.duration !== undefined && <> · {u.duration} ms</>}
           </small>
+          {u.source === 'provider' && (
+            <p>
+              Run status · {wording(u.state)}
+              {u.state === 'completed' ? ' · Individual actions need separate confirmation.' : ''}
+            </p>
+          )}
           {u.steps.map((s) => (
             <p key={s.key}>
               {r.plan.find((p) => p.key === s.key)?.label ?? wording(s.key)} · {wording(s.state)}{' '}
@@ -565,7 +573,7 @@ function Issue({
                 {item.state !== 'resolved' && (
                   <div className="flex flex-wrap gap-2">
                     <Control onClick={() => save.mutate({ action: 'claim' })}>Assign to me</Control>
-                    {owner && (
+                    {owner && item.shared && (
                       <select
                         aria-label="Assign to"
                         value={item.assignee ?? ''}

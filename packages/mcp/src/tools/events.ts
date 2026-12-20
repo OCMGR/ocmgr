@@ -4,6 +4,7 @@ import {
   AttemptPage,
   AttemptQuery,
   AttemptView,
+  AUTOMATION_TYPES,
   auditedEventsClient,
   createRoutine,
   DestinationConfigError,
@@ -21,6 +22,7 @@ import {
   heldAttempt,
   heldAttempts,
   heldOriginalId,
+  isAutomation,
   isHostedDelivery,
   isRoutine,
   isRoutineAttempt,
@@ -301,7 +303,11 @@ export const list_destination_types = defineTool({
     const client = ctx.eventsClient?.() ?? null;
     return {
       configured: client !== null,
-      types: [ROUTINE_TYPE, ...(client ? await client.destinationTypes() : [])],
+      types: [
+        ROUTINE_TYPE,
+        ...AUTOMATION_TYPES,
+        ...(client ? await client.destinationTypes() : []),
+      ],
       webhooksOnly: !queueDestinationsAllowed(),
     };
   },
@@ -341,7 +347,7 @@ export const create_destination = defineTool({
   route: 'POST /v1/destinations',
   handler: async (ctx, input) => {
     requireDestinationsAdmin(ctx, 'create_destination');
-    if (input.type === 'claude_routine')
+    if (input.type === 'claude_routine' || isAutomation(input.type))
       return ctx.run((tx) => createRoutine(tx, input, ctx.actor));
     const client = ctx.eventsClient?.() ?? null;
     if (!client) throw new OutpostNotConfiguredError();
@@ -842,7 +848,7 @@ export const create_destinations_portal = defineTool({
     if (isHostedDelivery(ctx.billingMode))
       throw new ToolAccessError(
         'FORBIDDEN',
-        'The operator portal is self-host only. Use the native destination commands or Settings → Destinations.',
+        'The operator portal is self-host only. Use the native destination commands or Destinations.',
       );
     const client = ctx.eventsClient?.() ?? null;
     if (client === null) throw new OutpostNotConfiguredError();

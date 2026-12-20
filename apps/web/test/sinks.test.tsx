@@ -40,7 +40,7 @@ const PIECE = {
 
 const openSinks = async () => {
   const view = mountAt('/settings?section=destinations');
-  await screen.findByRole('heading', { name: 'Destinations', level: 2 });
+  await screen.findByRole('heading', { name: 'Destinations', level: 1 });
   return view;
 };
 
@@ -58,10 +58,13 @@ const addSink = async (
   family: 'CRM sync' | 'Warehouse sync' | 'Analytics' = 'CRM sync',
 ) => {
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('menuitem', { name: family }));
+  const name = { 'CRM sync': 'HubSpot', 'Warehouse sync': 'BigQuery', Analytics: 'Amplitude' }[
+    family
+  ];
+  await user.click(await screen.findByRole('button', { name }));
 };
 
-describe('Settings → Destinations → Sinks', () => {
+describe('Destinations → Sinks', () => {
   /*
    * A write-only connection has no row under Sources, so the sink is
    * where somebody learns which account it writes through and that it stopped.
@@ -84,7 +87,7 @@ describe('Settings → Destinations → Sinks', () => {
     );
     mountAt(`/settings?section=destinations&destination=sink:${SINKS[1]?.id}`);
     const through = await screen.findByRole('link', { name: 'Analytics warehouse' });
-    expect(through).toHaveAttribute('href', '/settings/destinations/connections/conn-snowflake');
+    expect(through).toHaveAttribute('href', '/destinations/connections/conn-snowflake');
     expect(screen.getByText(/needs reconnecting/)).toBeVisible();
     expect(screen.getByText(/Reconnect Analytics warehouse/)).toBeVisible();
   });
@@ -461,6 +464,9 @@ describe('Settings → Destinations → Sinks', () => {
       'wait for an admin',
     );
     expect(screen.getByLabelText('Include activity titles')).toBeDisabled();
+    expect(screen.getByLabelText('Event format')).toHaveValue('descriptive');
+    expect(screen.getByText('Community: Message Sent')).toBeVisible();
+    expect(screen.getByText('Community Source')).toBeVisible();
     expect(screen.getByLabelText(/Send organization groups/)).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'Create it' })).toBeDisabled();
     await user.selectOptions(
@@ -565,6 +571,14 @@ describe('Settings → Destinations → Sinks', () => {
     const { user } = mountAt('/settings?section=destinations&destination=sink:sink-1');
     const about = await screen.findByLabelText('About');
     await waitFor(() => expect(about).toHaveDisplayValue('Champions'));
+    if (!warehouse) {
+      const format = screen.getByLabelText('Event format');
+      expect(format).toHaveValue('classic');
+      await user.selectOptions(format, 'descriptive');
+      expect(screen.getByText(/Update saved charts/)).toBeVisible();
+      await user.selectOptions(format, 'classic');
+      expect(screen.queryByText(/Update saved charts/)).toBeNull();
+    } else expect(screen.queryByLabelText('Event format')).toBeNull();
     await user.type(screen.getByLabelText('Call it'), ' renamed');
     const save = screen.getByRole('button', { name: 'Save' });
     await waitFor(() => expect(save).toBeEnabled());
@@ -1015,7 +1029,7 @@ describe('Settings → Destinations → Sinks', () => {
     expect(screen.queryByLabelText('Through')).toBeNull();
     expect(screen.getByRole('link', { name: 'Connect Salesforce →' })).toHaveAttribute(
       'href',
-      '/settings/destinations/connect/piece%3Asalesforce',
+      '/destinations/connect/piece%3Asalesforce',
     );
   });
 

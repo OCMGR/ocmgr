@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { keyboardFocus } from './member-focus.js';
 import { mountAt } from './render.js';
 import { recorded, reset, server, setAuth } from './server.js';
 
@@ -56,6 +57,104 @@ beforeEach(() => {
     ),
   );
 });
+it('offers native n8n setup without Outpost and downloads inactive templates without credentials', async () => {
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: false, hosted: false, destinations: [] }),
+    ),
+    http.get('/v1/destinations/types', () =>
+      HttpResponse.json({
+        configured: false,
+        webhooksOnly: true,
+        types: [
+          {
+            type: 'n8n',
+            label: 'n8n',
+            configFields: [
+              {
+                key: 'reporter_key',
+                type: 'text',
+                label: 'Reporter',
+                required: true,
+                sensitive: false,
+              },
+            ],
+            credentialFields: [],
+          },
+        ],
+      }),
+    ),
+    http.get('/v1/api-keys', () =>
+      HttpResponse.json({
+        keys: [
+          { id: 'general', name: 'General credentials', scopes: ['read'] },
+          { id: 'report', name: 'Welcome reports', scopes: [] },
+          { id: 'revoked', name: 'Retired', scopes: [], revokedAt: '2026-01-01T00:00:00Z' },
+        ],
+      }),
+    ),
+    http.get('/v1/events/subscriptions/triggers', () => HttpResponse.json({ events: [] })),
+  );
+  const { user } = mountAt('/destinations');
+  await user.click(await screen.findByRole('button', { name: 'Add destination' }));
+  await user.click(await screen.findByRole('button', { name: 'n8n' }));
+  expect(await screen.findByRole('option', { name: 'Welcome reports' })).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: 'General credentials' })).toBeNull();
+  expect(screen.queryByRole('option', { name: 'Retired' })).toBeNull();
+  for (const name of [/Download n8n template/, /Download error workflow/]) {
+    const link = screen.getByRole('link', { name }).getAttribute('href') ?? '';
+    const json = decodeURIComponent(link.slice(link.indexOf(',') + 1));
+    expect(JSON.parse(json).active).toBe(false);
+    expect(json).toContain(`${window.location.origin}/v1/automations/callback`);
+    expect(json).not.toContain('ocmgr_live_');
+  }
+  expect(screen.getByRole('button', { name: 'Create destination' })).toBeDisabled();
+});
+
+it('opens a filtered destination grid from Sources and starts the selected mapping', async () => {
+  const { user, router } = mountAt('/sources');
+  await user.click(await screen.findByRole('link', { name: 'Destinations' }));
+  expect(await screen.findByRole('heading', { name: 'Explore destinations' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Destinations' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await user.click(await screen.findByRole('button', { name: 'Add destination' }));
+  await user.click(await screen.findByRole('button', { name: /^Storage / }));
+  expect(screen.queryByRole('button', { name: 'Salesforce' })).toBeNull();
+  await user.type(screen.getByRole('searchbox', { name: 'Search destinations' }), 'snow');
+  expect(screen.queryByRole('button', { name: 'BigQuery' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Snowflake' }));
+  expect(await screen.findByLabelText('Write to')).toHaveValue('snowflake');
+  expect(router.state.location.search).toMatchObject({ add: 'piece:snowflake' });
+  await user.type(screen.getByLabelText('Call it'), 'Member backup');
+  await user.selectOptions(screen.getByLabelText('Write to'), 'postgres');
+  expect(await screen.findByRole('heading', { name: 'Set up Postgres' })).toBeVisible();
+  expect(router.state.location.search).toMatchObject({ add: 'piece:postgres' });
+  expect(screen.getByLabelText('Call it')).toHaveValue('Member backup');
+  expect(screen.getByLabelText('Write to')).toHaveValue('postgres');
+  const setup = within(screen.getByRole('complementary', { name: 'Set up Postgres' }));
+  await user.click(setup.getByRole('button', { name: 'Cancel' }));
+  const guard = await screen.findByRole('dialog', { name: 'Unsaved changes' });
+  await user.click(within(guard).getByRole('button', { name: 'Stay here' }));
+  expect(screen.getByLabelText('Call it')).toHaveValue('Member backup');
+});
+
+it.each(['/settings?section=destinations&', '/settings/destinations?'])(
+  'preserves old links from %s',
+  async (prefix) => {
+    const { router } = mountAt(prefix + 'agent=a&grant=g&subscription=s&subscriber=client#details');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/destinations'));
+    expect(router.state.location.search).toEqual({
+      agent: 'a',
+      grant: 'g',
+      subscription: 's',
+      subscriber: 'client',
+    });
+    expect(router.state.location.hash).toBe('details');
+  },
+);
+
 it('creates a webhook, protects the one-time secret, and keeps it out of query caches', async () => {
   let received: unknown;
   server.use(
@@ -66,7 +165,7 @@ it('creates a webhook, protects the one-time secret, and keeps it out of query c
   );
   const { user, queryClient } = mountAt('/settings?section=destinations');
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('menuitem', { name: 'Webhook' }));
+  await user.click(await screen.findByRole('button', { name: 'Webhook' }));
   fireEvent.change(await screen.findByLabelText('URL *'), {
     target: { value: destination.target },
   });
@@ -83,11 +182,7 @@ it('creates a webhook, protects the one-time secret, and keeps it out of query c
     ),
   ).not.toContain('test-only-signing-secret');
   expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-  await user.click(
-    within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
-      name: 'General',
-    }),
-  );
+  await user.click(screen.getByRole('link', { name: 'Sources' }));
   expect(await screen.findByRole('dialog', { name: 'Keep your new credential' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Stay here' }));
   await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
@@ -99,7 +194,7 @@ it('uses Outbox for self-hosted history and keeps portal links out of setup', as
     await screen.findByRole('link', { name: /View delivery history in Outbox/ }),
   ).toHaveAttribute('href', '/outbox');
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  expect(screen.queryByRole('menuitem', { name: 'Open delivery portal' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open delivery portal' })).toBeNull();
 });
 
 it('shows service failure as an error rather than a missing profile', async () => {
@@ -372,7 +467,7 @@ it('shows the full type picker on a hosted instance whose operator allows queue 
   const { user } = mountAt('/settings?section=destinations');
   await screen.findByRole('link', { name: 'Champions → HubSpot' });
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('menuitem', { name: 'RabbitMQ' }));
+  await user.click(await screen.findByRole('button', { name: 'RabbitMQ' }));
   expect(await screen.findByRole('heading', { name: 'New rabbitmq' })).toBeVisible();
 });
 
@@ -385,11 +480,11 @@ it('keeps the picker to the boundary transports on a hosted instance when queue 
   const { user } = mountAt('/settings?section=destinations');
   await screen.findByRole('link', { name: 'Champions → HubSpot' });
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  expect(await screen.findByRole('menuitem', { name: 'Webhook' })).toBeEnabled();
+  expect(await screen.findByRole('button', { name: 'Webhook' })).toBeEnabled();
   // RabbitMQ tunnels through the egress proxy; Hookdeck stays CLI and API only.
-  expect(screen.getByRole('menuitem', { name: 'RabbitMQ' })).toBeEnabled();
-  expect(screen.queryByRole('menuitem', { name: 'Hookdeck' })).toBeNull();
-  await user.click(screen.getByRole('menuitem', { name: 'Webhook' }));
+  expect(await screen.findByRole('button', { name: 'RabbitMQ' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Hookdeck' })).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Webhook' }));
   expect(await screen.findByLabelText('URL *')).toBeVisible();
 });
 
@@ -452,32 +547,20 @@ it.each(['Cancel', 'Escape'])(
       await user.click(screen.getByRole('button', { name: 'Rotate secret' }));
       if (dismiss === 'Cancel') await user.click(screen.getByRole('button', { name: 'Cancel' }));
       else await user.keyboard('{Escape}');
-      await user.click(
-        within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
-          name: 'General',
-        }),
-      );
+      await user.click(screen.getByRole('link', { name: 'Sources' }));
       const waiting = await screen.findByRole('dialog', { name: 'Please wait' });
       expect(within(waiting).queryByRole('button', { name: 'Discard changes' })).toBeNull();
-      expect(router.state.location.search).toMatchObject({ section: 'destinations' });
+      expect(router.state.location.pathname).toBe('/destinations');
       await user.click(within(waiting).getByRole('button', { name: 'Stay here' }));
       finish();
       expect(await screen.findByText('row-rotated-secret')).toBeVisible();
-      await user.click(
-        within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
-          name: 'General',
-        }),
-      );
+      await user.click(screen.getByRole('link', { name: 'Sources' }));
       expect(await screen.findByRole('dialog', { name: 'Keep your new credential' })).toBeVisible();
       await user.click(screen.getByRole('button', { name: 'Stay here' }));
       expect(screen.getByText('row-rotated-secret')).toBeVisible();
       await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
-      await user.click(
-        within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
-          name: 'General',
-        }),
-      );
-      await waitFor(() => expect(router.state.location.search.section).not.toBe('destinations'));
+      await user.click(screen.getByRole('link', { name: 'Sources' }));
+      await waitFor(() => expect(router.state.location.pathname).toBe('/sources'));
     } finally {
       finish();
     }
@@ -493,7 +576,7 @@ it('blocks every event type until a newly created webhook secret is saved', asyn
   );
   const { user } = mountAt('/settings?section=destinations');
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Webhook' }));
+  await user.click(await screen.findByRole('button', { name: 'Webhook' }));
   fireEvent.change(await screen.findByLabelText('URL *'), {
     target: { value: destination.target },
   });
@@ -505,15 +588,14 @@ it('blocks every event type until a newly created webhook secret is saved', asyn
     await screen.findByText('Copy failed. Select the secret and copy it manually.'),
   ).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Add destination' }));
-  expect(screen.getByRole('menuitem', { name: 'Webhook' })).toBeDisabled();
-  expect(screen.getByRole('menuitem', { name: 'RabbitMQ' })).toBeDisabled();
-  await user.click(screen.getByRole('menuitem', { name: 'RabbitMQ' }));
+  expect(screen.getByRole('button', { name: 'Add destination' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'RabbitMQ' })).toBeNull();
   expect(screen.getByText('keep-webhook-secret')).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'New rabbitmq' })).toBeNull();
   await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: 'I’ve saved it' }));
   await user.click(screen.getByRole('button', { name: 'Add destination' }));
-  expect(screen.getByRole('menuitem', { name: 'RabbitMQ' })).toBeEnabled();
+  expect(await screen.findByRole('button', { name: 'RabbitMQ' })).toBeEnabled();
 });
 
 it('requires discarding a draft before changing type and sends only the new type fields', async () => {
@@ -527,17 +609,16 @@ it('requires discarding a draft before changing type and sends only the new type
   );
   const { user } = mountAt('/settings?section=destinations');
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('menuitem', { name: 'RabbitMQ' }));
+  await user.click(await screen.findByRole('button', { name: 'RabbitMQ' }));
   fireEvent.change(await screen.findByLabelText('Server *'), {
     target: { value: 'amqp://example.com' },
   });
   fireEvent.change(screen.getByLabelText('Password * · write-only'), {
     target: { value: 'draft-only-password' },
   });
-  await user.click(screen.getByRole('button', { name: 'Add destination' }));
-  expect(screen.getByRole('menuitem', { name: 'Webhook' })).toBeDisabled();
-  expect(screen.getByRole('menuitem', { name: 'CRM sync' })).toBeDisabled();
-  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: 'Webhook' }));
+  const blocked = await screen.findByRole('dialog', { name: 'Unsaved changes' });
+  await user.click(within(blocked).getByRole('button', { name: 'Stay here' }));
   await user.click(screen.getByRole('button', { name: 'Cancel' }));
   const discard = await screen.findByRole('dialog', { name: 'Discard changes?' });
   await user.click(within(discard).getByRole('button', { name: 'Cancel' }));
@@ -545,7 +626,7 @@ it('requires discarding a draft before changing type and sends only the new type
   await user.click(screen.getByRole('button', { name: 'Cancel' }));
   await user.click(screen.getByRole('button', { name: 'Discard changes' }));
   await user.click(screen.getByRole('button', { name: 'Add destination' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Webhook' }));
+  await user.click(await screen.findByRole('button', { name: 'Webhook' }));
   fireEvent.change(await screen.findByLabelText('URL *'), {
     target: { value: destination.target },
   });
@@ -572,7 +653,7 @@ it('keeps private destination write failures off the page and out of the mutatio
   );
   const { user, queryClient } = mountAt('/settings?section=destinations');
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('menuitem', { name: 'RabbitMQ' }));
+  await user.click(await screen.findByRole('button', { name: 'RabbitMQ' }));
   fireEvent.change(await screen.findByLabelText('Server *'), {
     target: { value: 'amqps://queue.example' },
   });
@@ -604,21 +685,16 @@ it('keeps a saving editor mounted when another destination type or section is ch
   try {
     const { user } = mountAt('/settings?section=destinations');
     await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Webhook' }));
+    await user.click(await screen.findByRole('button', { name: 'Webhook' }));
     fireEvent.change(await screen.findByLabelText('URL *'), {
       target: { value: destination.target },
     });
     await user.click(screen.getByRole('button', { name: 'Create destination' }));
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: 'Add destination' }));
-    expect(screen.getByRole('menuitem', { name: 'RabbitMQ' })).toBeDisabled();
-    expect(screen.getByRole('menuitem', { name: 'CRM sync' })).toBeDisabled();
-    await user.keyboard('{Escape}');
-    await user.click(
-      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', {
-        name: 'General',
-      }),
-    );
+    await user.click(screen.getByRole('button', { name: 'RabbitMQ' }));
+    const blocked = await screen.findByRole('dialog', { name: 'Please wait' });
+    await user.click(within(blocked).getByRole('button', { name: 'Stay here' }));
+    await user.click(screen.getByRole('link', { name: 'Sources' }));
     expect(await screen.findByRole('dialog', { name: 'Please wait' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Stay here' }));
     finish();
@@ -684,7 +760,7 @@ it('omits publication status from recent events, keeping attempt failures separa
   expect(screen.queryByText('Sent')).toBeNull();
 });
 
-it('does not clear a rotation secret when an already pending queue creation returns without one', async () => {
+it('keeps rotation unavailable during creation and protects the next rotation secret', async () => {
   allowQueues();
   let finish = () => {};
   const response = new Promise<void>((resolve) => {
@@ -705,7 +781,7 @@ it('does not clear a rotation secret when an already pending queue creation retu
   try {
     const { user } = mountAt('/settings?section=destinations');
     await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'RabbitMQ' }));
+    await user.click(await screen.findByRole('button', { name: 'RabbitMQ' }));
     fireEvent.change(await screen.findByLabelText('Server *'), {
       target: { value: 'amqp://example.com' },
     });
@@ -713,12 +789,13 @@ it('does not clear a rotation secret when an already pending queue creation retu
       target: { value: 'draft-password' },
     });
     await user.click(screen.getByRole('button', { name: 'Create destination' }));
-    await user.click(screen.getByRole('button', { name: 'Actions for example.com' }));
+    expect(screen.queryByRole('button', { name: 'Actions for example.com' })).toBeNull();
+    finish();
+    await user.click(await screen.findByRole('button', { name: 'Actions for example.com' }));
     await user.click(screen.getByRole('menuitem', { name: 'Rotate signing secret' }));
     await user.click(screen.getByRole('button', { name: 'Rotate secret' }));
     expect(await screen.findByText('keep-concurrent-secret')).toBeVisible();
-    finish();
-    await waitFor(() => expect(screen.queryByRole('heading', { name: 'New rabbitmq' })).toBeNull());
+    expect(screen.queryByRole('heading', { name: 'New rabbitmq' })).toBeNull();
     expect(screen.getByText('keep-concurrent-secret')).toBeVisible();
   } finally {
     finish();
@@ -800,7 +877,7 @@ it('points at the Fire URL when the routine URL is wrong, before and after savin
   );
   const { user } = mountAt('/settings?section=destinations');
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('menuitem', { name: 'Claude routine' }));
+  await user.click(await screen.findByRole('button', { name: 'Claude routine' }));
   const url = await screen.findByLabelText('Fire URL *');
   fireEvent.change(url, { target: { value: 'https://example.com/hook' } });
   expect(await screen.findByText(/Paste the Fire URL from Claude/)).toBeVisible();
@@ -860,7 +937,7 @@ it('sets up a Claude routine with filters, volume advice and write-only credenti
   );
   const { user, queryClient } = mountAt('/settings?section=destinations');
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('menuitem', { name: 'Claude routine' }));
+  await user.click(await screen.findByRole('button', { name: 'Claude routine' }));
   fireEvent.change(await screen.findByLabelText('Fire URL *'), {
     target: { value: 'https://api.anthropic.com/v1/claude_code/routines/trig_TEST/fire' },
   });
@@ -1328,3 +1405,65 @@ it.each(['deliver', 'skip'] as const)(
     await waitFor(() => expect(body).toEqual({ held }));
   },
 );
+
+it('counts agent subscriptions as destinations on the standalone page', async () => {
+  server.use(
+    http.get('/v1/sinks', () => HttpResponse.json({ sinks: [] })),
+    http.get('/v1/events/subscriptions', () =>
+      HttpResponse.json({
+        subscriptions: [
+          {
+            id: `sub_${'a'.repeat(64)}`,
+            workspaceId: 'ws-1',
+            principal: 'user:u-1',
+            grantId: 'workspace-grant',
+            clientId: 'oauth:https://claude.ai/mcp-client.json',
+            mine: true,
+            active: true,
+            eventName: 'member.created',
+            triggerLabel: 'A person appeared in the community for the first time.',
+            arguments: {},
+            purpose: 'Draft a welcome note',
+            expiresAt: '2026-11-27T10:00:00Z',
+            createdAt: '2026-10-27T10:00:00Z',
+            lastDeliveryAt: null,
+            eventsLast7Days: 0,
+            highVolume: false,
+            recommended: true,
+          },
+        ],
+        failedDeliveries: [],
+      }),
+    ),
+  );
+  mountAt('/destinations');
+  expect(await screen.findByRole('heading', { name: 'Connected · 1' })).toBeVisible();
+  expect(screen.queryByText('No destinations yet.')).toBeNull();
+  expect(screen.getByRole('link', { name: /Includes 1 agent subscription/ })).toHaveAttribute(
+    'href',
+    '/destinations#agent-subscriptions',
+  );
+  expect(screen.getByRole('region', { name: 'Agent subscriptions' })).toHaveAttribute(
+    'id',
+    'agent-subscriptions',
+  );
+});
+
+it('says in words why the Destinations navigation needs a check', async () => {
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        hosted: false,
+        destinations: [{ ...destination, recentFailures: 2, lastAttemptStatus: 'failed' }],
+      }),
+    ),
+  );
+  mountAt('/destinations');
+  const nav = await screen.findByRole('link', { name: 'Destinations' });
+  await waitFor(() => expect(nav).toHaveTextContent('Check'));
+  keyboardFocus(nav);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'A destination has failed deliveries.',
+  );
+});

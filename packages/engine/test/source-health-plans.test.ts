@@ -222,7 +222,8 @@ it.skipIf(databaseUrl() === null)(
           id: connection,
           now,
         });
-        expect(source?.runs7d).toEqual({ total: 2016, failed: 0 });
+        expect(source?.runs7d).toMatchObject({ total: 2016, failed: 0 });
+        expect(source?.runs7d.days?.map((day) => day.total)).toEqual(Array(7).fill(288));
         if (!benchmark) return;
         const query = meter.statements.find(
           (q) => q.text.includes('ingest_run_groups') && q.text.includes('ingest_runs'),

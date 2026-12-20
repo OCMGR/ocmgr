@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import {
   AttemptId,
   AttemptQuery,
+  AUTOMATION_TYPES,
   auditedEventsClient,
   createOutpostClient,
   DestinationCreateInput,
@@ -120,7 +121,7 @@ export function registerEventDestinations(events: Command): void {
         const remote = eventsClientFromEnv();
         out.result({
           configured: remote !== null,
-          types: [ROUTINE_TYPE, ...((await remote?.destinationTypes()) ?? [])],
+          types: [ROUTINE_TYPE, ...AUTOMATION_TYPES, ...((await remote?.destinationTypes()) ?? [])],
           webhooksOnly: !queueDestinationsAllowed(),
         });
       }),

@@ -4,7 +4,10 @@ For installation and product guides, start at [Datum documentation](https://ocmg
 For changes to the code, read [CONTRIBUTING.md](../CONTRIBUTING.md) and
 [the repository rules](../AGENTS.md).
 
-For Outbox work, see [provider evidence and source coverage](outbox-provider-evidence.md).
+For Outbox work, see [provider evidence and source coverage](outbox-provider-evidence.md)
+and [testing Datum-triggered workflows](workflow-providers.md).
+
+For post-delivery reports, see the [Hermes and OpenClaw plugins](../plugins/README.md).
 
 ## Run the checks
 
@@ -20,7 +23,9 @@ pnpm test
 
 For a quick check without Docker, run `pnpm exec vitest run --project '* (unit)'`.
 Run `pnpm test:matcher` after changing identity matching. For a pull request,
-run `pnpm ci:local` on the committed changes.
+run `pnpm ci:local` on the committed changes. For plugin changes, follow the
+[live host setup](../plugins/README.md#run-the-live-outbox-regression-suite)
+on each CI machine. Run both suites separately with `pnpm ci:local live`.
 
 ## Work on a specific area
 

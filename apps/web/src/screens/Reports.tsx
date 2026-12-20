@@ -176,8 +176,9 @@ export function Reports() {
       selection={bulk ? { kind: 'bulk', ids: bulk } : selection}
       reports={all}
       onCancel={cancel}
+      clearError={saveTags.reset}
       pending={saveTags.isPending}
-      error={saveTags.error?.message}
+      error={saveTags.error}
       untagged={tag === null}
       onSave={(tags) => {
         const ids = selection.kind === 'edit' ? [selection.report.id] : (bulk ?? []);

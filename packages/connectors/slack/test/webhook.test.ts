@@ -505,6 +505,8 @@ describe('events', () => {
       // The same id `conversations.history` would give it, so a backfill that
       // covers the same message appends nothing.
       externalId: 'msg:C0GENERAL:1767229200.000100',
+      // Live rows name the public channel as history and membership rows do.
+      payload: { channel: 'C0GENERAL', channel_name: 'general', networkVisibility: 'public' },
     });
     expect(result?.activities[0]?.payload.text).toBeUndefined();
     expect(result?.fragments.map((f) => `${f.field}:${f.value}`)).toEqual([

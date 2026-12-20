@@ -80,16 +80,23 @@ workflow file, and `test/ci-gates.test.ts` keeps it that way. Two commands:
   test helper), the packages whose tests name a root file it changed, and the
   `@ocmgr/repo` checks, always. A change to the toolchain (the lockfile,
   `tsconfig`, the vitest config, `patches/`, the CI scripts) selects
-  everything. `node scripts/ci-changed.mjs` prints the selection without
-  running it.
+  every ordinary project. When a path matches `LIVE_TRIGGERS` in
+  `scripts/ci-live.mjs`, `targeted` also runs both live suites under the same
+  status. `node scripts/ci-changed.mjs` prints the selection and the first
+  matching path without running it.
 - **Releases** run full CI on the public commit before publication. The
   maintainer's scheduled driver and hosted deployment runbooks live in the
-  internal repository. Contributors can reproduce the checks locally.
+  internal repository. The train requires `RELEASE_TARGETS` from
+  `scripts/ci-local.mjs`. Run `pnpm ci:local all live` to reproduce that gate.
 
-`pnpm ci:local all` by hand is the same gate the train applies. A test the
-targeted selection left out shows up on the next train, not on the pull
-request, so a red train is the signal to look at what merged since the last
-green one. `ci:local` holds a machine-wide lock: one run at a time. Runs that
+`pnpm ci:local live` runs host reporting and attention serially, outside
+`all`. Follow the [live setup](plugins/README.md#run-the-live-outbox-regression-suite)
+on each machine. `scripts/live-host-prereqs.sh` writes `~/.ocmgr/live-hosts/env`.
+Verify it with `scripts/live-host-prereqs.sh --check`. Missing prerequisites fail
+the selected status before the lock. Live tests always run afresh; a failure reruns both suites once and the status says when that passed.
+
+The next train runs the tests that targeted selection left out. If it fails,
+check what merged since the last green train. `ci:local` holds a machine-wide lock: one run at a time. Runs that
 `--wait` take a ticket in `<lock>.queue/` and go first in, first out; a train
 queues ahead of all ordinary runs on whichever machine runs its CI and waits
 up to `--max-wait` minutes (180) for the run in progress rather than skipping its turn. **From an agent session, start runs
@@ -105,7 +112,10 @@ repository there, runs in a worktree per commit under that machine's own lock,
 and posts the same statuses naming the machine; the host needs git, Node, pnpm,
 Docker, pg_dump 17+, age 1.3+ (post-quantum recipients; Ubuntu's package is
 older, so use the upstream release), jq, zip, GNU time (`/usr/bin/time`) and a `gh` that
-may post statuses, never read access to GitHub. `--on auto` prefers this Mac
+may post statuses, never read access to GitHub. Each remote also needs OpenSSL,
+Chromium's system libraries and its own live hosts. Run the setup script there
+with curl, tar, git and shasum or sha256sum; it needs no root access.
+`--on auto` prefers this Mac
 for both detached and foreground PR runs: it uses `$OCMGR_CI_REMOTE` only
 when this Mac is busy and the remote is idle. When both machines are busy, PR runs stay here.
 Each machine runs one job at a time, so this machine and the remote can each
@@ -566,7 +576,7 @@ Client configuration is the same JSON everywhere:
 - **Claude Code**: `claude mcp add datum --env DATABASE_URL=… --env OCMGR_WORKSPACE=… -- node /absolute/path/to/packages/cli/dist/bin.js mcp`, then `/mcp`.
 - **Cursor**: `.cursor/mcp.json` in the project, same shape.
 
-Full catalogue — all two hundred and seventy-two of them. Capability parity
+Full catalogue — all two hundred and seventy-three of them. Capability parity
 covers this complete catalogue; compact discovery selects a smaller initial
 list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS`:
 
@@ -602,7 +612,7 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
 - **admin** (reversible organisation aliases): `alias_organisation`, `unalias_organisation`, `exclude_organisation`, `restore_organisation`
 - **admin** (custom-field definitions): `update_custom_field` changes the name, description or agent visibility.
 - **read** (Outbox and protected actions) `list_gateway_actions`, `get_gateway_request`, `get_workflow_run`, `list_automations`, `list_member_timeline`, `list_community_actions`, `get_community_action`, `list_attention_items`, `get_attention_summary`, `get_attention_item`, `get_attention_preferences`
-- **write** (Outbox and protected actions) `propose_gateway_policy`, `configure_workflow_reporting`, `start_workflow_run`, `report_workflow_progress`, `report_community_action`, `triage_issue`, `set_attention_preferences`
+- **write** (Outbox and protected actions) `propose_gateway_policy`, `configure_workflow_reporting`, `start_workflow_run`, `automation_callback`, `report_workflow_progress`, `report_community_action`, `triage_issue`, `set_attention_preferences`
 - **admin** (Outbox and protected actions) `decide_gateway_request`
 - **admin** (gateway): `create_gateway_server`, `update_gateway_server`, `delete_gateway_server`, `connect_gateway_server`, `list_gateway_servers`, `get_gateway_server`, `set_gateway_policy`, `preview_resolution`. Read scope: `list_resolutions`.
 - **admin** (SCIM): `get_scim_connection`, `create_scim_connection`, `rotate_scim_token`, `revoke_scim_token`, `remove_scim_connection`. Owner-only provisioning; token issuance is withheld on hosted MCP.
@@ -640,7 +650,7 @@ list. `test/docs-claims.test.ts` checks these names and the count against `TOOLS
 Resources `ocmgr://docs/{setup,connectors,api}`, prompt
 `setup_ocmgr` and the five `workflow_*` recipes documented in `https://ocmgr.com/docs/agents/workflows`. `https://ocmgr.com/docs/reference` is the full table with each tool's CLI command
 and its REST route; `docs/mcp-smoke.md` is the checklist, with an
-`@modelcontextprotocol/inspector --cli` line for every one of the two hundred and seventy-two
+`@modelcontextprotocol/inspector --cli` line for every one of the two hundred and seventy-three
 tools (a test asserts the count in the doc matches `TOOLS.length`, so it cannot
 go stale again).
 
@@ -709,7 +719,7 @@ and Claude.ai treat an unlisted tool as absent). `run_report` carries
 dark SVGs the server adds to result `_meta` for other formats (standard agent
 privacy only), so the agent neither redraws the chart nor explains how it was drawn. The same compact selection applies to stdio;
 its write/admin tools keep their existing permission refusals. All handlers remain
-registered, including unlisted reads, so ground rule 1 still covers all 272
+registered, including unlisted reads, so ground rule 1 still covers all 273
 capabilities. Compact listing does not change REST, CLI or direct calls. Compact
 and act listings omit output schemas; full listings and explore's `ocmgr.help`
 retain them. Registered output schemas still validate results in MCP SDK 1.32.0;
@@ -1070,7 +1080,7 @@ policy in one tenant transaction with a value-free `member.fields_resolved` audi
 committed before bounded pinned upstream I/O. Responses apply injected-value and
 graph-email redaction, encrypted 24-hour same-server ephemeral references and binary withholding. `embed: true` permits embedded references with preview/plan positions. `phone` is ephemeral-only. `ephemeral_refs` is vault-encrypted with a keyed per-server deduplication hash; rotation refreshes hashes. A `kind: piece` gateway names an existing piece connection and reviewed `catalogue/actions` mapping; props need their own field allowlist as well as policy. HubSpot create_contact uses the existing pinned custom_api_call through the isolated action runner. `tools/list` needs
 read; all upstream calls need write. Admin configuration/preview and read-only
-resolution history have CLI/REST/MCP parity (272 tools).
+resolution history have CLI/REST/MCP parity (273 tools).
 See `https://ocmgr.com/docs/agents/client-setup#gateway-servers` for the policy and setup.
 
 **Act** (ADR 0047 Phase 3): `act` / `ocmgr act --code <js>|--file <path> --json` /

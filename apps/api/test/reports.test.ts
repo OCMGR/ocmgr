@@ -59,6 +59,27 @@ describe.skipIf(databaseUrl() === null)('report REST exports', () => {
     expect(await (await h.request(path, { token: h.readToken })).json()).toEqual({ reports: [] });
     expect(await h.json('/v1/reports?untagged=true&query=Tagged')).toEqual({ reports: [] });
   });
+  it('explains the per-report limit when an addition would exceed 20 tags', async () => {
+    const tags = Array.from({ length: 20 }, (_, i) => String(i));
+    const report = await h.json<{ id: string }>('/v1/reports', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Full', sql: 'select 1', tags }),
+    });
+    const path = `/v1/reports/${report.id}`;
+    const response = await h.request(path, {
+      method: 'PATCH',
+      body: JSON.stringify({ add_tags: ['Weekly'] }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: 'USAGE',
+        message: expect.stringContaining('A report can have up to 20 tags.'),
+        details: [{ code: 'too_big', path: ['tags'], maximum: 20 }],
+      },
+    });
+    expect(await h.json(path)).toMatchObject({ tags });
+  });
   it('normalizes blank date overrides and returns ISO timestamp columns', async () => {
     const report = await h.json<{ id: string }>('/v1/reports', {
       method: 'POST',

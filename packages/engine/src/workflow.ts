@@ -26,7 +26,7 @@ const title = z
   .max(80)
   .regex(/^[\p{L}\p{N} _-]+$/u);
 const plan = z.strictObject({
-  agent: z.enum(['Hermes', 'OpenClaw', 'Claude', 'Other']).optional(),
+  agent: z.enum(['Hermes', 'OpenClaw', 'Claude', 'Other', 'ChatGPT', 'Zapier', 'n8n']).optional(),
   webhook_key: z.uuid().optional(),
   allow_trace_links: z.boolean().optional(),
   executor: z
@@ -87,6 +87,12 @@ export const runInput = z.strictObject({
   subscription: z.string().max(256),
   execution_key: operationKey.default('initial'),
   previous_run: z.uuid().optional(),
+  reporting_host: z
+    .enum(['Hermes', 'OpenClaw'])
+    .optional()
+    .describe(
+      'For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.',
+    ),
   update: update.optional(),
 });
 export const progressInput = update.extend({ run_id: z.uuid(), handoff_id: z.uuid().optional() });
@@ -158,6 +164,15 @@ export async function configureReporting(
   q: z.infer<typeof reportingInput>,
 ) {
   checkOperations();
+  if (
+    q.id.startsWith('cr_') &&
+    (
+      await tx.execute(
+        sql`select 1 from routine_destinations where id=${q.id} and provider<>'claude_routine'`,
+      )
+    ).rows.length
+  )
+    return forbidden('Update reporting in this automation destination.');
   if (q.plan.allow_trace_links && !a.owner)
     return forbidden('Only owners can approve trace links.');
   if (q.plan.link && !a.owner)
@@ -249,7 +264,7 @@ async function binding(tx: TenantTx, a: OperationsAccess, id: string, write: boo
         d.tenant === 'routine' &&
         !(
           await tx.execute(
-            sql`select 1 from routine_destinations c join routine_deliveries r on r.destination_id=c.id where c.id=${d.destinationId} and c.disabled_at is null and r.id=${d.transportId} and not r.test and r.status<>'skipped'`,
+            sql`select 1 from routine_destinations c join routine_deliveries r on r.destination_id=c.id where c.id=${d.destinationId} and c.disabled_at is null and r.id=${d.transportId} and (c.provider='claude_routine' or (c.route_version=r.route_version and (c.provider='chatgpt_workspace_agent' or r.consumed_at is not null))) and not r.test and r.status<>'skipped'`,
           )
         ).rows.length
       )
@@ -304,7 +319,7 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
   const receipt = (
     await tx.execute<{ id: string; url: string | null }>(
       d.tenant === 'routine'
-        ? sql`select id,case when ${a.owner || a.operator} and session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then session_url end url from routine_deliveries where id=${d.transportId} and destination_id=${d.destinationId}`
+        ? sql`select id,case when ${a.owner || a.operator} and (session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' or session_url ~ '^https://chatgpt[.]com/c/[a-zA-Z0-9_-]{1,128}$') then session_url end url from routine_deliveries where id=${d.transportId} and destination_id=${d.destinationId}`
         : sql`select id,null::text as url from outbox_deliveries where tenant=${d.tenant} and destination_id=${d.destinationId} and event_key=${d.eventKey}`,
     )
   ).rows[0];
@@ -337,7 +352,7 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     .select()
     .from(steps)
     .where(eq(steps.runId, r.id))
-    .orderBy(steps.sequence, steps.createdAt)
+    .orderBy(steps.createdAt, steps.sequence)
     .limit(500);
   return runOutput.parse({
     id,
@@ -359,7 +374,12 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
       at: e.at.toISOString(),
       latest: e.id === d.latestRun,
     })),
-    link: r.externalId && definition.link ? definition.link.replace('{id}', r.externalId) : null,
+    link:
+      r.externalId && definition.link
+        ? definition.link.replace('{id}', r.externalId)
+        : definition.agent === 'Zapier'
+          ? 'https://zapier.com/app/history'
+          : null,
     updates: updates.map((s) => ({
       ...s.detail,
       source: s.source,
@@ -368,6 +388,55 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     })),
   });
 }
+// Check the opted-in host and project its observation in the same transaction
+// as the start. A failed check must never create a phantom running workflow.
+// The host is a precondition, not a credential. binding() still authenticates it.
+function hostUpdate(q: z.infer<typeof runInput>, definition: z.infer<typeof plan>) {
+  const { reporting_host: host, update: observed } = q;
+  if (!host) return observed;
+  const keys = definition.steps
+    .map((step) => step.key)
+    .sort()
+    .join(',');
+  if (
+    !observed ||
+    definition.agent !== host ||
+    !q.subscription.startsWith('sub_') ||
+    definition.executor ||
+    definition.webhook_key ||
+    !(keys === 'execution' || (host === 'OpenClaw' && keys === 'announcement,execution'))
+  )
+    return conflict('The subscription needs a matching host reporting plan.');
+  const [execution, announcement] = observed.steps;
+  if (
+    execution?.key !== 'execution' ||
+    observed.steps.length > 2 ||
+    (announcement &&
+      (host !== 'OpenClaw' ||
+        announcement.key !== 'announcement' ||
+        execution.state !== 'completed'))
+  )
+    return conflict('Expected an execution result and optional OpenClaw announcement.');
+  if (keys === 'execution') return { ...observed, steps: [execution], state: execution.state };
+  if (execution.state !== 'completed') return { ...observed, state: execution.state };
+  if (announcement) {
+    return {
+      ...observed,
+      state: announcement.state === 'skipped' ? ('completed' as const) : announcement.state,
+    };
+  }
+  // Execution ended. Missing delivery evidence is neither success nor a
+  // request for the user. A later receipt may still settle the same run.
+  return {
+    ...observed,
+    state: 'waiting' as const,
+    steps: [
+      execution,
+      { key: 'announcement', attempt: 1, state: 'waiting' as const, reason: 'unknown' as const },
+    ],
+  };
+}
+
 export async function startRun(
   tx: TenantTx,
   a: OperationsAccess,
@@ -389,7 +458,8 @@ export async function startRun(
     )
     .for('update');
   if (!d) return unavailable();
-  await binding(tx, a, d.id, true);
+  const { definition } = await binding(tx, a, d.id, true);
+  const initial = hostUpdate(q, definition);
   const [prior] = await tx
     .select()
     .from(runs)
@@ -431,7 +501,7 @@ export async function startRun(
       .set({ latestRun: id, state: 'running', updatedAt: new Date() })
       .where(eq(dispatches.id, d.id));
   }
-  return q.update ? reportProgress(tx, a, { ...q.update, run_id: id }) : showRun(tx, a, id);
+  return initial ? reportProgress(tx, a, { ...initial, run_id: id }) : showRun(tx, a, id);
 }
 export async function reportProgress(
   tx: TenantTx,

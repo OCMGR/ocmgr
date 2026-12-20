@@ -55,6 +55,18 @@ it('starts compact, distinguishes a receipt from a chat update and pages by curs
   expect(await screen.findByRole('button', { name: /Contact updated/ })).toBeVisible();
   expect(screen.queryByRole('button', { name: /New member/ })).toBeNull();
 });
+it('opens the destination behind a delivery receipt on its dedicated page', async () => {
+  const { user, router } = mountAt('/outbox');
+  expect(await screen.findByRole('link', { name: 'Manage destinations' })).toHaveAttribute(
+    'href',
+    '/destinations',
+  );
+  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(screen.getByRole('link', { name: 'Destination settings' }));
+  await waitFor(() => expect(router.state.location.pathname).toBe('/destinations'));
+  expect(router.state.location.search).toEqual({ destination: 'sink:sink-1' });
+});
+
 it('requires explicit confirmation before retrying one sink delivery', async () => {
   const retry = vi.fn(() => HttpResponse.json({ queued: true }));
   server.use(http.post('/v1/sink-deliveries/r2/retry', retry));
@@ -241,3 +253,87 @@ it('filters automation runs and opens a failed Slack execution without a member 
   expect(await screen.findByText(/Step 2 result/)).toBeVisible();
   expect(screen.queryByText('View member')).toBeNull();
 });
+
+it('refreshes an open request by receipt ID without losing the selection or the filter', async () => {
+  setAuth({ workflows: true });
+  let answered = false;
+  const ids: string[] = [];
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 1, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/events/outbox', ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      const id = query.get('id');
+      if (id) ids.push(id);
+      const state = answered
+        ? { workflow: 'completed', result: 'completed' }
+        : { workflow: 'waiting', result: 'needs_input', issueId: 'approval', issueKind: 'request' };
+      return HttpResponse.json({
+        deliveries:
+          answered && query.has('attention') ? [] : [{ ...receipt, runId: 'run1', ...state }],
+      });
+    }),
+  );
+  const { user } = mountAt('/outbox');
+  await user.selectOptions(await screen.findByLabelText('Reason for attention'), 'input');
+  await user.click(await screen.findByRole('button', { name: /New member/ }));
+  await waitFor(() => expect(ids).toEqual(['r1']));
+  expect(await screen.findByText(/Review request/)).toBeVisible();
+  answered = true;
+  await user.click(screen.getByLabelText('Refresh deliveries'));
+  expect(await screen.findByText(/View run · Completed/)).toBeVisible();
+  expect(screen.queryByText(/Review request/)).toBeNull();
+  expect(ids).toEqual(['r1', 'r1']);
+  await user.click(screen.getByLabelText('Close receipt'));
+  await waitFor(() => expect(screen.queryByRole('button', { name: /New member/ })).toBeNull());
+  expect(screen.getByLabelText('Reason for attention')).toHaveValue('input');
+});
+
+it('uses a bounded 31-day window when opening a receipt from Needs attention', async () => {
+  const ranges: number[] = [];
+  server.use(
+    http.get('/v1/events/outbox', ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      if (query.get('id') === 'r1') {
+        ranges.push(Date.parse(query.get('until') ?? '') - Date.parse(query.get('since') ?? ''));
+      }
+      return HttpResponse.json({ deliveries: [{ ...receipt, status: 'waiting' }] });
+    }),
+  );
+  mountAt('/outbox?delivery=r1');
+  expect(await screen.findByLabelText('Receipt')).toBeVisible();
+  const month = 31 * 86400000;
+  await waitFor(() => expect(ranges).toEqual([month, month]));
+  expect(screen.getByLabelText('Time range')).toHaveValue('31');
+});
+
+it.each([true, false])(
+  'offers assignment and mentions to an owner only for shared issues (shared=%s)',
+  async (shared) => {
+    setAuth({ role: 'owner', workflows: true });
+    const id = '018f0000-0000-7000-8000-000000000103';
+    const item = {
+      id,
+      shared,
+      kind: 'issue',
+      reason: 'failed',
+      service: 'Welcome',
+      state: 'open',
+      impact: 1,
+      assignee: null,
+      updatedAt: at,
+    };
+    server.use(
+      http.get('/v1/attention', () => HttpResponse.json({ items: [item] })),
+      http.get(`/v1/attention/${id}`, () =>
+        HttpResponse.json({ item, occurrences: [], activity: [] }),
+      ),
+    );
+    mountAt(`/attention?item=${id}`);
+    const panel = within(await screen.findByRole('dialog', { name: 'Issue' }));
+    expect(panel.getByRole('button', { name: 'Assign to me' })).toBeVisible();
+    expect(!!panel.queryByLabelText('Assign to')).toBe(shared);
+    expect(!!panel.queryByLabelText(/Notify with comment/)).toBe(shared);
+  },
+);

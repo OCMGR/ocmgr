@@ -5,6 +5,9 @@ import { RoutineFilters } from './claude-routine.js';
 
 export const DestinationKind = z.enum([
   'claude_routine',
+  'chatgpt_workspace_agent',
+  'n8n',
+  'zapier',
   'webhook',
   'aws_sqs',
   'rabbitmq',
@@ -34,6 +37,9 @@ export const DestinationKind = z.enum([
  */
 export const BOUNDARY_DESTINATION_KINDS: readonly z.infer<typeof DestinationKind>[] = [
   'claude_routine',
+  'chatgpt_workspace_agent',
+  'n8n',
+  'zapier',
   'webhook',
   'hookdeck',
   'rabbitmq',
@@ -97,10 +103,15 @@ const DestinationFields = z.strictObject({
 export const DestinationCreateInput = DestinationFields.refine(
   (input) => input.type === 'claude_routine' || input.topics.length > 0,
   { path: ['topics'], message: 'Choose at least one topic for this destination type.' },
-).refine((input) => input.type === 'claude_routine' || input.filters === undefined, {
-  path: ['filters'],
-  message: 'filters is supported only for Claude routine destinations.',
-});
+).refine(
+  (input) =>
+    ['claude_routine', 'chatgpt_workspace_agent', 'n8n', 'zapier'].includes(input.type) ||
+    input.filters === undefined,
+  {
+    path: ['filters'],
+    message: 'filters is supported only for automation destinations.',
+  },
+);
 // Updates resolve the destination type before applying its topic requirements.
 export const DestinationPatch = DestinationFields.omit({ type: true }).partial();
 export const DestinationField = z.object({
@@ -389,7 +400,7 @@ export class DestinationEgressError extends Error {
         ? 'Queue transports open their own network connections, which the delivery boundary cannot inspect. Use a webhook or RabbitMQ destination, or disable this one. See https://ocmgr.com/docs/events/destinations.'
         : reason === 'address'
           ? 'Use a publicly reachable endpoint or broker. Every delivery, and every redirect it follows, is checked again when it is sent. See https://ocmgr.com/docs/events/destinations.'
-          : 'The portal can create queue destinations the delivery boundary does not cover. Use the destination commands, the destination API or Settings → Destinations.';
+          : 'The portal can create queue destinations the delivery boundary does not cover. Use the destination commands, the destination API or Destinations.';
     this.name = 'DestinationEgressError';
   }
 }
