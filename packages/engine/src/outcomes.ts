@@ -250,9 +250,11 @@ export async function enrolActivities(tx: TenantTx, ids: string[]) {
       d.start === 'first'
         ? await firstContributionSql(tx, settings, outside)
         : sql`a.type=${d.startActivity} and not ${outside}`;
+    // `redacted_at is null` matches the predicate of outbound_events_activity_idx.
+    // Without it each ingest page scans every outbound event in the workspace.
     await tx.execute(sql`with raw_matches as materialized (select i.member_id,i.id identity_id,e.id anchor,a.id,a.connection_id,a.occurred_at at_time
  from outcome_plans p join activity_events a on a.workspace_id=p.workspace_id
- join identities i on i.id=a.identity_id join outbound_events e on e.workspace_id=a.workspace_id and e.activity_id=a.id::text and e.topic='activity.created'
+ join identities i on i.id=a.identity_id join outbound_events e on e.workspace_id=a.workspace_id and e.activity_id=a.id::text and e.topic='activity.created' and e.redacted_at is null
  where p.id=${p.id} and p.state='active' and a.id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
  and ${predicate} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}
  and ${notErasedIdentitySql(sql`i.id`)}), ${holders(d)}
