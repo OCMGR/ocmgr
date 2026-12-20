@@ -110,10 +110,10 @@ export const mcpSubscriptionMembers = pgTable(
  * A member or an organisation sent by hand to one agent subscription
  * (`member.sent`, `organisation.sent`): the pointer the event carries resolves
  * here, and the sender's note lives here rather than in the delivery service's
- * log (ADR 0041). Read through `get_event_context` by the
- * subscription's owner or an admin; deleted when the member is erased, and by
- * the restricted sweeper seven days after the send, organisation sends
- * included.
+ * log (ADR 0041). The subscription's owner and admins can read either kind
+ * through `get_event_context` for seven days. The sweeper keeps a send longer
+ * only while a workflow dispatch names it so member erasure can delete both
+ * the send and its workflow history.
  *
  * One table for both subjects (ADR 0041's amendment) rather
  * than a twin: the seven-day RESTRICTIVE bound, the sweeper, the grants and
