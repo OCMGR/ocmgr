@@ -609,6 +609,25 @@ async function main() {
         ]))
       )
         return false;
+      // Linux needs Chromium's system libraries, which only root can install.
+      // Fail here, in seconds, rather than midway through the first suite.
+      if (
+        !(await step('pnpm', [
+          '--filter',
+          '@ocmgr/web',
+          'exec',
+          'node',
+          '-e',
+          "require('playwright').chromium.launch().then((b) => b.close(), (e) => { console.error(e.message); process.exit(1); })",
+        ]))
+      ) {
+        console.error(
+          'ci:local: Chromium cannot start. On Linux, install its system packages once, as root:\n' +
+            '  sudo env "PATH=$PATH" pnpm --filter @ocmgr/web exec playwright install-deps chromium-headless-shell',
+        );
+        notes.push('Chromium cannot start; see the log');
+        return false;
+      }
       // No ledger or file retries: every run starts both disposable fixtures afresh.
       notes.unshift('live suites ran');
       return vitest([], {

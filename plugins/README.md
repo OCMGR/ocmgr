@@ -153,7 +153,8 @@ These tests use simulated hosts and local SQLite. Verify a test subscription bef
 Run `scripts/live-host-prereqs.sh` once per machine, then `pnpm ci:local live`
 from a clean checkout. Use Docker Desktop on macOS or Docker Engine on Linux,
 OpenSSL and pnpm. Leave ports 19893–19898 free and run one copy at a time.
-On Linux, install the system libraries Playwright needs for Chromium.
+On Linux, install Chromium's system packages once, as root:
+`sudo env "PATH=$PATH" pnpm --filter @ocmgr/web exec playwright install-deps chromium-headless-shell`.
 Use the repository's Node for CI. Only OpenClaw needs Node 24. The script
 installs Node 24.24.0 privately alongside OpenClaw and IRC 2026.12.16.
 

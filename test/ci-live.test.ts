@@ -256,6 +256,7 @@ it.each(['targeted', 'live'])(
       `image inspect ${tag}`,
       ...(target === 'live' ? [] : [`build -t ${tag} -f deploy/events/Dockerfile.outpost .`]),
       '--filter @ocmgr/web exec playwright install chromium --only-shell',
+      expect.stringMatching(/^--filter @ocmgr\/web exec node -e .*chromium\.launch\(\)/),
       `exec vitest run --maxWorkers 1 --no-file-parallelism --reporter=verbose ${LIVE_TESTS.join(' ')}`,
     ]);
     expect(r.statuses.trim().split('\n')).toHaveLength(2);
