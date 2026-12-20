@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -141,6 +142,7 @@ it.runIf(process.env.OCMGR_HOST_REPORTING_LIVE === '1')(
     const g = new Gateways(dir, ws, h.token);
     const model = localModel();
     let b: ReturnType<typeof bridge> | undefined;
+    const proxies: ReturnType<typeof bridge>['api'][] = [];
     let ui: Awaited<ReturnType<typeof outboxBrowser>> | undefined;
     try {
       execFileSync('sh', [join(import.meta.dirname, 'host-reporting/certificates.sh')], {
@@ -149,11 +151,18 @@ it.runIf(process.env.OCMGR_HOST_REPORTING_LIVE === '1')(
       receiver.ca = readFileSync(join(dir, 'cert.pem'));
       const gateway = bridge(h, dir);
       b = gateway;
-      gateway.proxy.listen(19894, '127.0.0.1');
+      await stack.prepare(h.t);
+      // Verification comes from this process, delivery from Outpost. Binding
+      // each address also checks the bridge port before either host starts.
+      for (const address of new Set(['127.0.0.1', stack.callbackAddress()])) {
+        const proxy = gateway.makeProxy();
+        proxies.push(proxy);
+        proxy.listen(19894, address);
+        await once(proxy, 'listening');
+      }
       gateway.api.listen(19895, '127.0.0.1');
       model.server.listen(19898, '127.0.0.1');
       await h.t.db.tenant(ws, (tx) => recordEventsDeliverySince(tx));
-      await stack.prepare(h.t);
       Object.assign(stack.env, {
         SSL_CERT_FILE: '/receiver-ca.pem',
         LOG_BATCH_THRESHOLD_SECONDS: '1',
@@ -378,7 +387,7 @@ it.runIf(process.env.OCMGR_HOST_REPORTING_LIVE === '1')(
       try {
         await Promise.all([ui?.close(), g.close()]);
       } finally {
-        b?.proxy.close();
+        for (const proxy of proxies) proxy.close();
         b?.api.close();
         model.server.close();
         stack.close();

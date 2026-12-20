@@ -80,16 +80,23 @@ workflow file, and `test/ci-gates.test.ts` keeps it that way. Two commands:
   test helper), the packages whose tests name a root file it changed, and the
   `@ocmgr/repo` checks, always. A change to the toolchain (the lockfile,
   `tsconfig`, the vitest config, `patches/`, the CI scripts) selects
-  everything. `node scripts/ci-changed.mjs` prints the selection without
-  running it.
+  every ordinary project. When a path matches `LIVE_TRIGGERS` in
+  `scripts/ci-live.mjs`, `targeted` also runs both live suites under the same
+  status. `node scripts/ci-changed.mjs` prints the selection and the first
+  matching path without running it.
 - **Releases** run full CI on the public commit before publication. The
   maintainer's scheduled driver and hosted deployment runbooks live in the
-  internal repository. Contributors can reproduce the checks locally.
+  internal repository. The train requires `RELEASE_TARGETS` from
+  `scripts/ci-local.mjs`. Run `pnpm ci:local all live` to reproduce that gate.
 
-`pnpm ci:local all` by hand is the same gate the train applies. A test the
-targeted selection left out shows up on the next train, not on the pull
-request, so a red train is the signal to look at what merged since the last
-green one. `ci:local` holds a machine-wide lock: one run at a time. Runs that
+`pnpm ci:local live` runs host reporting and attention serially, outside
+`all`. Follow the [live setup](plugins/README.md#run-the-live-outbox-regression-suite)
+on each machine. `scripts/live-host-prereqs.sh` writes `~/.ocmgr/live-hosts/env`.
+Verify it with `scripts/live-host-prereqs.sh --check`. Missing prerequisites fail
+the selected status before the lock. Live tests always run afresh.
+
+The next train runs the tests that targeted selection left out. If it fails,
+check what merged since the last green train. `ci:local` holds a machine-wide lock: one run at a time. Runs that
 `--wait` take a ticket in `<lock>.queue/` and go first in, first out; a train
 queues ahead of all ordinary runs on whichever machine runs its CI and waits
 up to `--max-wait` minutes (180) for the run in progress rather than skipping its turn. **From an agent session, start runs
@@ -105,7 +112,10 @@ repository there, runs in a worktree per commit under that machine's own lock,
 and posts the same statuses naming the machine; the host needs git, Node, pnpm,
 Docker, pg_dump 17+, age 1.3+ (post-quantum recipients; Ubuntu's package is
 older, so use the upstream release), jq, zip, GNU time (`/usr/bin/time`) and a `gh` that
-may post statuses, never read access to GitHub. `--on auto` prefers this Mac
+may post statuses, never read access to GitHub. Each remote also needs OpenSSL,
+Chromium's system libraries and its own live hosts. Run the setup script there
+with curl, tar, shasum or sha256sum, Python with venv and the local Hermes wheels.
+`--on auto` prefers this Mac
 for both detached and foreground PR runs: it uses `$OCMGR_CI_REMOTE` only
 when this Mac is busy and the remote is idle. When both machines are busy, PR runs stay here.
 Each machine runs one job at a time, so this machine and the remote can each

@@ -21,13 +21,14 @@
  *   of its folders as a whole (`namesRootPath`), because those tests read it.
  *   A root test helper selects the packages that import it.
  * - A change to the toolchain itself (`FULL_FILES`, `FULL_PREFIXES`) selects
- *   everything.
+ *   every project. Only LIVE_TRIGGERS add the separate live run.
  * - `@ocmgr/repo`, the checks about the repository, always runs.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { touchesLive } from './ci-live.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -212,6 +213,7 @@ export function select({ changed, packages, projects, references }) {
     (a, b) => b.dir.length - a.dir.length,
   );
   const projectPackage = (project) => project.replace(/ \([^)]*\)$/, '');
+  const liveBecause = touchesLive(changed);
   const zapier = changed.some((path) => path.startsWith('deploy/zapier/'));
   const fullBecause = changed.find(
     (path) => FULL_FILES.has(path) || FULL_PREFIXES.some((prefix) => path.startsWith(prefix)),
@@ -224,6 +226,8 @@ export function select({ changed, packages, projects, references }) {
       packages: [...new Set(projects.map(projectPackage))].sort(),
       projects: [...projects],
       zapier,
+      live: liveBecause !== null,
+      liveBecause,
     };
 
   const direct = new Set();
@@ -277,6 +281,8 @@ export function select({ changed, packages, projects, references }) {
     because: Object.fromEntries([...reasons].sort(([a], [b]) => a.localeCompare(b))),
     projects: projects.filter((project) => selected.has(projectPackage(project))),
     zapier,
+    live: liveBecause !== null,
+    liveBecause,
   };
 }
 
@@ -337,5 +343,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     );
     for (const project of selection.projects) console.log(`  ${project}`);
     if (selection.zapier) console.log('  and the Zapier app contract');
+    console.log(
+      selection.live
+        ? `  and the live host-reporting suites (${selection.liveBecause} changed)`
+        : '  live host-reporting suites not selected',
+    );
   }
 }

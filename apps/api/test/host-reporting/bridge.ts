@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type { RequestListener } from 'node:http';
 import { createServer } from 'node:https';
 import { join } from 'node:path';
 import type { ApiHarness } from '../harness.js';
@@ -21,7 +22,7 @@ export function bridge(h: ApiHarness, dir: string) {
   const offline = new Set<Host>();
   const reports: string[] = [];
   const reporting = { refuse: false, refused: 0 };
-  const proxy = createServer(tls, async (req, res) => {
+  const callback: RequestListener = async (req, res) => {
     const path = req.url ?? '';
     const name = host(path);
     if (!name || req.method !== 'POST') {
@@ -57,7 +58,8 @@ export function bridge(h: ApiHarness, dir: string) {
     } catch {
       res.writeHead(503).end();
     }
-  });
+  };
+  const makeProxy = () => createServer(tls, callback);
   const api = createServer(tls, async (req, res) => {
     try {
       const path = req.url ?? '';
@@ -119,5 +121,5 @@ export function bridge(h: ApiHarness, dir: string) {
       res.writeHead(500).end();
     }
   });
-  return { api, proxy, subs, offline, reports, replay, reporting };
+  return { api, makeProxy, subs, offline, reports, replay, reporting };
 }

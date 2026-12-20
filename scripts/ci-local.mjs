@@ -4,7 +4,8 @@
  * on GitHub Actions (ADR 0055): this is the only place it runs.
  *
  *   pnpm ci:local                    # targeted: what a pull request needs
- *   pnpm ci:local all                # everything; what a release needs
+ *   pnpm ci:local all                # check, Zapier and the ordinary shards
+ *   pnpm ci:local all live           # what a release needs
  *   pnpm ci:local check zapier unit  # any subset
  *   pnpm ci:local performance        # the benchmark-gated plan suites (monthly, or by hand)
  *   pnpm ci:local evidence           # image, restore and self-host proofs (monthly, by the train)
@@ -19,7 +20,9 @@
  *   targeted  install, build, lint, shellcheck, typecheck, audit, then the test projects
  *             scripts/ci-changed.mjs selects for the change against origin/main
  *             (the packages it touches and their dependents), and the Zapier
- *             contract when deploy/zapier changed. A pull request merges on it.
+ *             contract when deploy/zapier changed. Runs live for LIVE_TRIGGERS.
+ *             A pull request merges on it.
+ *   live      serial host-reporting and attention suites, outside `all`
  *   check     install, build, lint, shellcheck, typecheck, audit
  *   zapier    the Zapier app contract (npm ci, test, validate)
  *   unit, engine, database   the test shards in scripts/ci-shards.json
@@ -32,9 +35,7 @@
  *
  * Each result is posted as a `local / <target>` commit status (shards as
  * `local / test (<shard>)`), marked as having run on a workstation.
- * The hosted deploy (ocmgr-internal) deploys a commit only when every target `all` runs is
- * green here, and the maintainer’s release train is what runs `all` on main a few times a
- * day and releases what passes.
+ * The release train in ocmgr-internal requires RELEASE_TARGETS on main.
  *
  * It refuses a dirty tree (a status must describe a commit), refuses a commit
  * GitHub has not seen unless `--no-status`, runs at low priority, one target at
@@ -94,10 +95,12 @@ import { ledgerPath, readLedger, remainingFiles, sealLedger } from './ci-resume.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARDS = Object.keys(JSON.parse(readFileSync(join(ROOT, 'scripts/ci-shards.json'), 'utf8')));
-/** What `all` runs, and what a release requires. */
+/** What `all` runs. */
 export const TARGETS = ['check', 'zapier', ...SHARDS];
-/** Targets outside `all`: a pull request's run, the monthly benchmarks and evidence. */
-export const EXTRA_TARGETS = ['targeted', 'performance', 'evidence'];
+/** Release trains require the ordinary checks plus both live suites. */
+export const RELEASE_TARGETS = [...TARGETS, 'live'];
+/** Individually selectable targets outside `all`. */
+export const EXTRA_TARGETS = ['targeted', 'performance', 'evidence', 'live'];
 const DEFAULT = ['targeted'];
 /** Named in each status description; set on another machine by `--on` (scripts/ci-remote.mjs). */
 const MACHINE = process.env.OCMGR_CI_MACHINE || 'a workstation';
@@ -210,49 +213,14 @@ async function main() {
     console.log(
       `ci:local: targeted against ${base} (merge base ${selection.mergeBase.slice(0, 8)}, ${selection.reason}): ${selection.full ? 'every' : selection.projects.length} test project(s)${selection.zapier ? ' and the Zapier contract' : ''}`,
     );
+    if (selection.live)
+      console.log(`  and the live host-reporting suites (${selection.liveBecause} changed)`);
     for (const project of selection.projects) console.log(`  ${project}`);
   }
   const shardProjects = JSON.parse(readFileSync(join(ROOT, 'scripts/ci-shards.json'), 'utf8'));
   const selects = (shard) =>
     targets.includes(shard) ||
     (selection?.projects.some((p) => shardProjects[shard]?.includes(p)) ?? false);
-
-  const shards = targets.filter((t) => SHARDS.includes(t));
-  const testing = shards.length || selection || targets.includes('performance');
-  if (
-    (testing || targets.includes('evidence')) &&
-    run('docker', ['info'], { stdio: 'ignore' }).status !== 0
-  )
-    fail('Docker is not running (open -a Docker); the database-backed suites need it');
-  if (targets.includes('evidence') && out('python3', ['--version']) === null)
-    fail('the evidence target needs python3');
-  if (selects('database')) {
-    const pg = out('pg_dump', ['--version']) ?? '';
-    const major = Number(/\b(\d+)\./.exec(pg)?.[1] ?? 0);
-    if (major < 17)
-      fail('the database shard needs pg_dump 17 or newer (brew install postgresql@17)');
-    if (out('age', ['--version']) === null) fail('the database shard needs age (brew install age)');
-  }
-  // shellcheck from the PATH, else the pinned image (Homebrew builds it from
-  // source on older macOS, which takes hours).
-  let shellcheck;
-  if (targets.includes('check') || selection) {
-    if (out('shellcheck', ['--version']) !== null) shellcheck = ['shellcheck'];
-    else if (run('docker', ['info'], { stdio: 'ignore' }).status === 0)
-      shellcheck = [
-        'docker',
-        'run',
-        '--rm',
-        '-v',
-        `${ROOT}:/mnt:ro`,
-        '-w',
-        '/mnt',
-        SHELLCHECK_IMAGE,
-      ];
-    else fail('the check target needs shellcheck (brew install shellcheck) or Docker');
-  }
-  if ((targets.includes('zapier') || selection?.zapier) && out('npm', ['--version']) === null)
-    fail('the zapier target needs npm');
 
   let repo = null;
   if (post) {
@@ -298,6 +266,68 @@ async function main() {
     statuses.set(target, intended);
     await postStatus(target, intended);
   };
+
+  const live = targets.includes('live') || selection?.live ? await import('./ci-live.mjs') : null;
+  let hosts;
+  if (live) {
+    let problems;
+    try {
+      hosts = live.liveHostEnv();
+      problems = live.checkLivePrereqs(hosts);
+    } catch (error) {
+      problems = [
+        `OCMGR_LIVE_HOSTS_ENV cannot be read: ${error.message}`,
+        ...live.checkLivePrereqs({ values: process.env }),
+      ];
+    }
+    if (problems.length) {
+      const description =
+        `live prerequisites missing on ${MACHINE}: ${problems.map((p) => p.split(' ')[0]).join(', ')}`.slice(
+          0,
+          140,
+        );
+      if (targets.includes('live')) await status('live', 'failure', description);
+      if (selection?.live) await status('targeted', 'failure', description);
+      fail(`the live suites need:\n  - ${problems.join('\n  - ')}`);
+    }
+  }
+  const shards = targets.filter((t) => SHARDS.includes(t));
+  const testing = shards.length || selection || live || targets.includes('performance');
+  if (
+    !live &&
+    (testing || targets.includes('evidence')) &&
+    run('docker', ['info'], { stdio: 'ignore' }).status !== 0
+  )
+    fail('Docker is not running (open -a Docker); the database-backed suites need it');
+  if (targets.includes('evidence') && out('python3', ['--version']) === null)
+    fail('the evidence target needs python3');
+  if (selects('database')) {
+    const pg = out('pg_dump', ['--version']) ?? '';
+    const major = Number(/\b(\d+)\./.exec(pg)?.[1] ?? 0);
+    if (major < 17)
+      fail('the database shard needs pg_dump 17 or newer (brew install postgresql@17)');
+    if (out('age', ['--version']) === null) fail('the database shard needs age (brew install age)');
+  }
+  // shellcheck from the PATH, else the pinned image (Homebrew builds it from
+  // source on older macOS, which takes hours).
+  let shellcheck;
+  if (targets.includes('check') || selection) {
+    if (out('shellcheck', ['--version']) !== null) shellcheck = ['shellcheck'];
+    else if (run('docker', ['info'], { stdio: 'ignore' }).status === 0)
+      shellcheck = [
+        'docker',
+        'run',
+        '--rm',
+        '-v',
+        `${ROOT}:/mnt:ro`,
+        '-w',
+        '/mnt',
+        SHELLCHECK_IMAGE,
+      ];
+    else fail('the check target needs shellcheck (brew install shellcheck) or Docker');
+  }
+  if ((targets.includes('zapier') || selection?.zapier) && out('npm', ['--version']) === null)
+    fail('the zapier target needs npm');
 
   const lock = lockPath();
   const holder = {
@@ -481,8 +511,9 @@ async function main() {
           env: {
             ...process.env,
             OCMGR_REQUIRE_DOCKER: '1',
+            OCMGR_HOST_REPORTING_LIVE: '0',
             OCMGR_REQUIRE_BACKUP_TOOLS: '1',
-            ...(progress ? { OCMGR_CI_PROGRESS: progress } : {}),
+            OCMGR_CI_PROGRESS: progress,
             ...env,
           },
         },
@@ -540,12 +571,52 @@ async function main() {
     return ok;
   };
 
+  // An explicit `targeted live` can select the same suites twice. Share
+  // that one run between the two statuses, including any failure.
+  let liveRun;
   /** The target-specific steps after any shared workspace build. */
   const work = {
     targeted: async () =>
       (await work.check()) &&
       (!selection.zapier || (await work.zapier())) &&
-      (await vitest(selection.projects, { resume: 'targeted' })),
+      (await vitest(selection.projects, { resume: 'targeted' })) &&
+      (!selection.live || (await work.live())),
+    live: () => (liveRun ??= work.runLive()),
+    runLive: async () => {
+      // The shared pnpm -r build already runs apps/web's vite build.
+      const image = live.outpostImage();
+      if (
+        !(await step('docker', ['image', 'inspect', image], { stdio: 'ignore' })) &&
+        !(await step('docker', [
+          'build',
+          '-t',
+          image,
+          '-f',
+          'deploy/events/Dockerfile.outpost',
+          '.',
+        ]))
+      )
+        return false;
+      if (
+        !(await step('pnpm', [
+          '--filter',
+          '@ocmgr/web',
+          'exec',
+          'playwright',
+          'install',
+          'chromium',
+          '--only-shell',
+        ]))
+      )
+        return false;
+      // No ledger or file retries: every run starts both disposable fixtures afresh.
+      notes.unshift('live suites ran');
+      return vitest([], {
+        maxWorkers: '1',
+        filters: ['--no-file-parallelism', '--reporter=verbose', ...live.LIVE_TESTS],
+        env: { ...hosts.values, OCMGR_HOST_REPORTING_LIVE: '1' },
+      });
+    },
     performance: async () => {
       const { projects, filters } = JSON.parse(
         readFileSync(join(ROOT, 'scripts/ci-performance.json'), 'utf8'),
@@ -563,6 +634,8 @@ async function main() {
         ...shellcheck.slice(1),
         'deploy/droplet/install.sh',
         'deploy/entrypoint.sh',
+        'scripts/live-host-prereqs.sh',
+        'apps/api/test/host-reporting/certificates.sh',
         ...EVIDENCE_SCRIPTS,
       ])) &&
       (await step('pnpm', ['typecheck'])) &&

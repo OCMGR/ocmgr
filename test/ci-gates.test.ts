@@ -18,6 +18,7 @@ import {
   select,
   workspacePackages,
 } from '../scripts/ci-changed.mjs';
+import { EXTRA_TARGETS, TARGETS } from '../scripts/ci-local.mjs';
 import { ROOT, read } from './workspace.js';
 
 /** Every TypeScript source under `roots`, outside dependencies and builds. */
@@ -162,6 +163,17 @@ describe('targeted selection (scripts/ci-changed.mjs)', () => {
     expect(FULL_FILES.has('scripts/ci-shards.json')).toBe(true);
   });
 
+  it('selects live independently of full project selection', () => {
+    const plugin = 'plugins/hermes/__init__.py';
+    expect(run([plugin])).toMatchObject({ full: false, live: true, liveBecause: plugin });
+    expect(run(['pnpm-lock.yaml'])).toMatchObject({ full: true, live: false, liveBecause: null });
+    expect(run(['pnpm-lock.yaml', plugin])).toMatchObject({
+      full: true,
+      live: true,
+      liveBecause: plugin,
+    });
+  });
+
   it('adds the Zapier contract only when the Zapier app changed', () => {
     expect(run(['deploy/zapier/operations.js']).zapier).toBe(true);
     expect(run(['deploy/docker-compose.yml']).zapier).toBe(false);
@@ -224,10 +236,8 @@ describe('pnpm ci:local performance', () => {
     const source = read('scripts/ci-local.mjs');
     expect(source).toContain("maxWorkers: '1'");
     expect(source).toContain("DATABASE_PERFORMANCE_BENCHMARK: '1'");
-    expect(source).toContain(
-      "export const EXTRA_TARGETS = ['targeted', 'performance', 'evidence'];",
-    );
-    expect(source).toContain("export const TARGETS = ['check', 'zapier', ...SHARDS];");
+    expect(EXTRA_TARGETS).toEqual(['targeted', 'performance', 'evidence', 'live']);
+    expect(TARGETS).toEqual(['check', 'zapier', ...Object.keys(shards)]);
   });
 
   it('keeps the event backlog index assertions', () => {
