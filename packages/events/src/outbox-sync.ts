@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { DestinationError } from './destinations.js';
 import { heldOriginalId } from './held.js';
 import { mcpTenantId } from './mcp-tenant.js';
-import { reserveWebhooksIn } from './outbox-publish.js';
+import { reservesWebhooks, reserveWebhooksIn } from './outbox-publish.js';
 import type { EventsClient } from './outpost.js';
 
 const horizon = 14 * 86400000;
@@ -79,7 +79,7 @@ export async function syncOutboxPage(
       },
     ];
   });
-  const reserve = !agent && rows.length > 0;
+  const reserve = reservesWebhooks(rows);
   await db.tenant(workspace, async (tx) => {
     // The reservation below takes the graph fence. Take it before the receipt
     // rows, in erasure's graph-before-rows order.

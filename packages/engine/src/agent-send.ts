@@ -489,12 +489,12 @@ async function organisationToRoutine(
   input: { organisation: string; destinationId: string; note?: string },
   options: SendOrganisationToAgentOptions,
 ): Promise<SendOrganisationToAgentResult & Sent> {
-  const now = (options.now ?? (() => new Date()))();
   const attemptId = `rd_${randomUUID()}`;
   const prepared = await options.run(async (tx) => {
     // Vault fence shared: only excludes erasure and rotation (ADR 0053).
     await lockVault(tx, 'shared');
     await lockWorkspace(tx, 'exclusive', 'agent.send.organisation');
+    const now = await writeClock(tx, options);
     const { organisation, destination } = await checkOrganisationToAgent(tx, input, now);
     // A one-person organisation's name can be personal (a vanity domain), so
     // it follows the personal-data switch; a larger company's never does.

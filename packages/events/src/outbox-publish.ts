@@ -44,8 +44,7 @@ export async function recordOutboxReceipts(run: TenantRunner, receipts: OutboxRe
   if (!receipts.length) return;
   // Check the whole batch for paired webhooks in the receipt statement. Avoid a
   // second transaction on the ordinary path, including disabled and MCP-only plans.
-  const check =
-    process.env.OCMGR_WORKFLOWS !== 'off' && receipts.some((r) => !r.dest.startsWith('sub_'));
+  const check = reservesWebhooks(receipts);
   const paired = await run(async (tx) => {
     const result = await tx.execute<{ paired: boolean }>(sql`
  with batch as materialized (
@@ -75,7 +74,7 @@ const OUTBOUND_KEY_SHAPE =
 
 type WebhookReceipt = Pick<OutboxReceipt, 'tenant' | 'dest' | 'key' | 'transport'>;
 
-const reservesWebhooks = (receipts: WebhookReceipt[]) =>
+export const reservesWebhooks = (receipts: readonly Pick<WebhookReceipt, 'dest'>[]) =>
   process.env.OCMGR_WORKFLOWS !== 'off' && receipts.some((r) => !r.dest.startsWith('sub_'));
 
 // Use an independent transaction so a reporting failure cannot discard the

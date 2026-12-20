@@ -10,7 +10,7 @@ import {
 } from '../../db/test/harness.js';
 import { recordEvent } from '../src/log.js';
 import { reserveWebhooks } from '../src/outbox-publish.js';
-import { syncOutboxPage } from '../src/outbox-sync.js';
+import { outboxJob, syncOutboxPage } from '../src/outbox-sync.js';
 import type { EventsClient } from '../src/outpost.js';
 
 /**
@@ -31,34 +31,34 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
 
   const run = <T>(fn: Parameters<TestDatabase['db']['tenant']>[1]) =>
     t.db.tenant(ws, fn) as Promise<T>;
-  const record = () =>
-    run<{ id: string }>((tx) =>
+  const record = (workspace = ws) =>
+    t.db.tenant(workspace, (tx) =>
       recordEvent(tx, {
         topic: 'member.created',
         data: { member_id: randomUUID(), sources: ['github'] },
       }),
     );
-  const redact = (id: string) =>
-    t.db.redactor(ws, (tx) =>
+  const redact = (id: string, workspace = ws) =>
+    t.db.redactor(workspace, (tx) =>
       tx.execute(
         sql`update outbound_events set payload = '{}'::jsonb, redacted_at = now() where id = ${id}`,
       ),
     );
-  const history = (dispatch: string, runId: string) =>
-    run(async (tx) => {
+  const history = (dispatch: string, runId: string, workspace = ws) =>
+    t.db.tenant(workspace, async (tx) => {
       const { rows } = await tx.execute(sql`
         select exists(select 1 from workflow_dispatches where id = ${dispatch}) as dispatch,
                exists(select 1 from workflow_runs where id = ${runId}) as run,
                exists(select 1 from workflow_steps where run_id = ${runId}) as step`);
       return rows[0];
     });
-  const dispatchWithRun = async (eventKey: string) => {
+  const dispatchWithRun = async (eventKey: string, workspace = ws) => {
     const dispatch = randomUUID();
     const runId = randomUUID();
-    await run((tx) =>
+    await t.db.tenant(workspace, (tx) =>
       tx.execute(sql`with d as (
         insert into workflow_dispatches(id, definition_id, tenant, destination_id, event_key, transport_id)
-        values (${dispatch}, gen_random_uuid(), ${ws}, 'des_hook', ${eventKey}, ${`tr_${dispatch}`}) returning id
+        values (${dispatch}, gen_random_uuid(), ${workspace}, 'des_hook', ${eventKey}, ${`tr_${dispatch}`}) returning id
       ), r as (
         insert into workflow_runs(id, dispatch_id, execution_key, principal)
         select ${runId}, id, 'first', 'api:test' from d returning id
@@ -142,21 +142,23 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
     });
     expect(reserved).toEqual([live.id, `${live.id}.commonroom`, 'other-key'].sort());
   });
-  it('reads a page again when its webhook reservation fails, instead of moving past it', async () => {
+  it('retries a failed reservation at the same cursor while the next tenant progresses', async () => {
     const event = await record();
     const dest = 'des_scan';
     await run((tx) =>
       tx.execute(sql`insert into workflow_definitions(principal, subscription_id, revision, enabled, plan, created_at)
         values ('api:test', ${dest}, 1, true, '{"webhook_key":"k"}'::jsonb, now() - interval '1 minute')`),
     );
+    const healthy = await seedWorkspace(t.system);
+    const other = await record(healthy);
     const at = new Date();
     const client = {
-      attempts: async () => ({
+      attempts: async (tenant: string) => ({
         attempts: [
           {
             id: 'att_scan',
             destinationId: dest,
-            eventId: event.id,
+            eventId: tenant === ws ? event.id : other.id,
             time: at.toISOString(),
             attemptNumber: 1,
             status: 'success',
@@ -184,6 +186,38 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
       const failure = await syncOutboxPage(t.db, client, ws, ws, new Date()).catch((e) => e);
       expect(String((failure as Error).cause ?? failure)).toMatch(/simulated reservation failure/);
       expect(await state()).toEqual({ dispatch: false, receipt: false, scanned: false });
+
+      // The oldest tenant fails again in the job. Only its check time advances.
+      const checked = new Date(at.getTime() - 60_000);
+      await run((tx) =>
+        tx.execute(sql`insert into outbox_scans(tenant, until, "cursor", checked_at)
+          values (${ws}, ${at}, 'resume', ${checked})`),
+      );
+      await t.db.tenant(healthy, (tx) =>
+        tx.execute(sql`insert into outbox_scans(tenant, checked_at) values (${healthy}, ${at})`),
+      );
+      await outboxJob(() => client).run(
+        {},
+        {
+          db: t.db,
+          jobId: randomUUID(),
+          jobName: 'events.outbox',
+          now: () => new Date(),
+          log: () => {},
+          enqueue: async () => null,
+        },
+      );
+      expect(await state()).toEqual({ dispatch: false, receipt: false, scanned: false });
+      const scan = await t.db.tenant(ws, (tx) =>
+        tx.execute(sql`select "cursor", until = ${at} as same_window, checked_at > ${checked} as checked
+          from outbox_scans where tenant = ${ws}`),
+      );
+      expect(scan.rows).toEqual([{ cursor: 'resume', same_window: true, checked: true }]);
+      const progress = await t.db.tenant(healthy, (tx) =>
+        tx.execute(sql`select 1 from outbox_scans s join outbox_deliveries d using (workspace_id, tenant)
+          where s.tenant = ${healthy} and s.through is not null and d.event_key = ${other.id}`),
+      );
+      expect(progress.rows).toHaveLength(1);
     } finally {
       await t.superuser.query('drop trigger fail_dispatch on workflow_dispatches');
       await t.superuser.query('drop function pg_temp_fail_dispatch()');
@@ -191,33 +225,59 @@ describe.skipIf(databaseUrl() === null)('workflow history and erasure', () => {
     await syncOutboxPage(t.db, client, ws, ws, new Date());
     expect(await state()).toEqual({ dispatch: true, receipt: true, scanned: true });
   });
-  it('repairs dispatches an erasure before 0375 left behind for redacted events', async () => {
-    const redacted = await record();
-    const live = await record();
-    await redact(redacted.id);
-    // Reserved after the redaction, as a late receipt or the old trigger left them.
-    const plain = await dispatchWithRun(redacted.id);
-    const commonroom = await dispatchWithRun(`${redacted.id}.commonroom`);
-    const kept = await dispatchWithRun(`${live.id}.commonroom`);
+  it('repairs both outbound keys and their attention items once, within each workspace', async () => {
+    const second = await seedWorkspace(t.system);
+    const fixtures = [];
+    const first = await record();
+    for (const workspace of [ws, second]) {
+      const redacted = workspace === ws ? first : await record(workspace);
+      await redact(redacted.id, workspace);
+      // Reserved after redaction, as a late receipt or the old trigger left them.
+      const plain = await dispatchWithRun(redacted.id, workspace);
+      const commonroom = await dispatchWithRun(`${redacted.id}.commonroom`, workspace);
+      // The first workspace's redacted key must survive in the second.
+      const live = workspace === ws ? await record() : first;
+      const kept = await dispatchWithRun(`${live.id}.commonroom`, workspace);
+      const single = randomUUID();
+      const shared = randomUUID();
+      await t.db.tenant(workspace, async (tx) => {
+        await tx.execute(sql`insert into attention_items
+          (id, principal, kind, source, source_key, service, reason, impact) values
+          (${single}, 'api:test', 'issue', 'workflow', 'single', 'test', 'failed', 1),
+          (${shared}, 'api:test', 'issue', 'workflow', 'shared', 'test', 'failed', 2)`);
+        await tx.execute(sql`insert into issue_occurrences(item_id, episode, operation, dispatch_id) values
+          (${single}, 1, 'plain', ${plain.dispatch}),
+          (${shared}, 1, 'commonroom', ${commonroom.dispatch}),
+          (${shared}, 1, 'kept', ${kept.dispatch})`);
+      });
+      fixtures.push({ workspace, plain, commonroom, kept, single, shared });
+    }
     const repair = await readFile(
       new URL('../../db/migrations/0377_workflow_erasure_repair.sql', import.meta.url),
       'utf8',
     );
-    await t.superuser.query(repair);
-    expect(await history(plain.dispatch, plain.runId)).toEqual({
-      dispatch: false,
-      run: false,
-      step: false,
-    });
-    expect(await history(commonroom.dispatch, commonroom.runId)).toEqual({
-      dispatch: false,
-      run: false,
-      step: false,
-    });
-    expect(await history(kept.dispatch, kept.runId)).toEqual({
-      dispatch: true,
-      run: true,
-      step: true,
-    });
+    for (let pass = 0; pass < 2; pass++) {
+      await t.pool.query(repair);
+      for (const { workspace, plain, commonroom, kept, single, shared } of fixtures) {
+        for (const gone of [plain, commonroom]) {
+          expect(await history(gone.dispatch, gone.runId, workspace)).toEqual({
+            dispatch: false,
+            run: false,
+            step: false,
+          });
+        }
+        expect(await history(kept.dispatch, kept.runId, workspace)).toEqual({
+          dispatch: true,
+          run: true,
+          step: true,
+        });
+        const { rows } = await t.db.tenant(workspace, (tx) =>
+          tx.execute(sql`select i.id, i.impact, i.version, o.dispatch_id
+            from attention_items i left join issue_occurrences o on o.item_id = i.id
+            where i.id in (${single}, ${shared})`),
+        );
+        expect(rows).toEqual([{ id: shared, impact: 1, version: 2, dispatch_id: kept.dispatch }]);
+      }
+    }
   });
 });
