@@ -34,23 +34,27 @@ $install$;
 --> statement-breakpoint
 CREATE FUNCTION public.outcome_tag_change() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
-DECLARE at_time timestamptz:=clock_timestamp();
+DECLARE at_time timestamptz:=clock_timestamp(); erasing boolean; r record;
 BEGIN
  IF TG_OP='INSERT' THEN
    INSERT INTO outcome_tag_periods(workspace_id,member_id,tag_id,entered_at)
    SELECT workspace_id,member_id,tag_id,at_time FROM changed;
  ELSE
-   WITH closed AS (
-     UPDATE outcome_tag_periods p SET left_at=at_time
-     FROM changed d WHERE p.workspace_id=d.workspace_id AND p.member_id=d.member_id
-      AND p.tag_id=d.tag_id AND p.left_at IS NULL RETURNING p.member_id,p.tag_id
-   )
-   -- The first removal of an assignment predating this migration has no
-   -- opening row. Preserve its original stamp without a deployment-time scan.
-   INSERT INTO outcome_tag_periods(workspace_id,member_id,tag_id,entered_at,left_at)
-   SELECT workspace_id,member_id,tag_id,least(created_at,at_time),at_time FROM changed d
-   WHERE current_setting('ocmgr.outcome_erasing',true) IS DISTINCT FROM 'on'
-     AND NOT EXISTS(SELECT FROM closed c WHERE c.member_id=d.member_id AND c.tag_id=d.tag_id);
+   erasing:=current_setting('ocmgr.outcome_erasing',true) IS NOT DISTINCT FROM 'on';
+   -- One indexed lookup per removed assignment. A set-based join here has no
+   -- statistics for the transition table or a freshly filled journal, and the
+   -- planner can choose a quadratic nested loop for a large bulk removal.
+   FOR r IN SELECT workspace_id,member_id,tag_id,created_at FROM changed LOOP
+     UPDATE outcome_tag_periods SET left_at=at_time
+      WHERE workspace_id=r.workspace_id AND member_id=r.member_id
+        AND tag_id=r.tag_id AND left_at IS NULL;
+     -- The first removal of an assignment predating this migration has no
+     -- opening row. Preserve its original stamp without a deployment-time scan.
+     IF NOT FOUND AND NOT erasing THEN
+       INSERT INTO outcome_tag_periods(workspace_id,member_id,tag_id,entered_at,left_at)
+       VALUES(r.workspace_id,r.member_id,r.tag_id,least(r.created_at,at_time),at_time);
+     END IF;
+   END LOOP;
  END IF;
  RETURN NULL;
 END $$;

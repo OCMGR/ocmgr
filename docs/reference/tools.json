@@ -1469,8 +1469,8 @@
   },
   {
     "name": "create_signal_webhook",
-    "title": "Create a disabled Outpost subscription and return its signing secret once",
-    "description": "Create a disabled Outpost subscription and return its signing secret once",
+    "title": "Create a disabled webhook and return its signing secret once",
+    "description": "Create a disabled webhook and return its signing secret once",
     "group": "agent-operations",
     "write": true,
     "scope": "admin",

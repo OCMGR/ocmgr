@@ -84,7 +84,7 @@ export async function createSignalWebhook(
   client: EventsClient | null | undefined,
   q: z.infer<typeof webhookInput>,
 ) {
-  if (!client) return conflict('Configure Outpost to send webhooks.');
+  if (!client) return conflict('Webhook delivery is not configured on this instance.');
   const id = await run(async (tx) => {
     const id = q.request_key
       ? deterministicId('signal', tx.workspaceId, q.request_key)

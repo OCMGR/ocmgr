@@ -15509,8 +15509,8 @@
       },
       "post": {
         "operationId": "create_signal_webhook",
-        "summary": "Create a disabled Outpost subscription and return its signing secret once",
-        "description": "Create a disabled Outpost subscription and return its signing secret once\n\nNeeds the `admin` scope. The same capability is `create_signal_webhook` over MCP and `ocmgr webhooks create` at a terminal.",
+        "summary": "Create a disabled webhook and return its signing secret once",
+        "description": "Create a disabled webhook and return its signing secret once\n\nNeeds the `admin` scope. The same capability is `create_signal_webhook` over MCP and `ocmgr webhooks create` at a terminal.",
         "security": [
           {
             "ApiKey": []
@@ -15615,7 +15615,7 @@
         },
         "responses": {
           "200": {
-            "description": "Create a disabled Outpost subscription and return its signing secret once",
+            "description": "Create a disabled webhook and return its signing secret once",
             "headers": {
               "X-RateLimit-Limit": {
                 "description": "Requests allowed per rate-limit window.",

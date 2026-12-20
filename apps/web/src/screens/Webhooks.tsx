@@ -297,7 +297,7 @@ export function Webhooks() {
                 </>
               )}
               <p>
-                Outpost signs each delivery. The webhook stays off until a test succeeds and you
+                Datum signs each delivery. The webhook stays off until a test succeeds and you
                 enable it.
               </p>
               {create.error && <p role="alert">{create.error.message}</p>}

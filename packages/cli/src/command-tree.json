@@ -126,7 +126,7 @@
       },
       {
         "name": "create",
-        "description": "Create a disabled Outpost subscription and return its signing secret once",
+        "description": "Create a disabled webhook and return its signing secret once",
         "options": [
           {
             "flags": "--input <json>",

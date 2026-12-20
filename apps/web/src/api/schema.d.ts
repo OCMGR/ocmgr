@@ -1223,8 +1223,8 @@ export interface paths {
     get: operations['list_signal_webhooks'];
     put?: never;
     /**
-     * Create a disabled Outpost subscription and return its signing secret once
-     * @description Create a disabled Outpost subscription and return its signing secret once
+     * Create a disabled webhook and return its signing secret once
+     * @description Create a disabled webhook and return its signing secret once
      *
      *     Needs the `admin` scope. The same capability is `create_signal_webhook` over MCP and `ocmgr webhooks create` at a terminal.
      */
@@ -11112,7 +11112,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Create a disabled Outpost subscription and return its signing secret once */
+      /** @description Create a disabled webhook and return its signing secret once */
       200: {
         headers: {
           /** @description Requests allowed per rate-limit window. */

@@ -584,14 +584,11 @@ export const list_signal_webhooks = defineTool({
 });
 export const create_signal_webhook = defineTool({
   name: 'create_signal_webhook',
-  title: 'Create a disabled Outpost subscription and return its signing secret once',
-  description: 'Create a disabled Outpost subscription and return its signing secret once',
+  title: 'Create a disabled webhook and return its signing secret once',
+  description: 'Create a disabled webhook and return its signing secret once',
   input: tracking.webhookInput,
   output: tracking.webhookCreated,
-  annotations: WRITE(
-    'Create a disabled Outpost subscription and return its signing secret once',
-    false,
-  ),
+  annotations: WRITE('Create a disabled webhook and return its signing secret once', false),
   write: true,
   adminOnly: true,
   privacy: TOOL_PRIVACY.create_signal_webhook,
