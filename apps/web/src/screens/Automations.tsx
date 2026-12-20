@@ -115,13 +115,15 @@ export function Automations() {
       }
     />
   );
-  // First run: no run has ever been reported and no filter is set.
-  if (!actions && results.isSuccess && !rows.length && !Object.keys(params).length)
+  // First run: no run has ever been reported and no filter is set. Only an
+  // owner sees every run, so anyone else keeps the one line below.
+  const owner = activeWorkspace(session)?.role === 'owner';
+  if (owner && !actions && results.isSuccess && !rows.length && !Object.keys(params).length)
     return (
       <>
         {header}
         <div className="grow overflow-y-auto">
-          <AutomationsEmpty owner={activeWorkspace(session)?.role === 'owner'} />
+          <AutomationsEmpty />
         </div>
       </>
     );

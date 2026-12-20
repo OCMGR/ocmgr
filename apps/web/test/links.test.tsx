@@ -300,11 +300,22 @@ describe('the list', () => {
     expect(router.state.location.search).toMatchObject({ new: true });
   });
 
-  it('keeps one line when the archive is empty', async () => {
+  it('says every link is archived rather than showing the first-run page', async () => {
     linksOn();
     linkRoutes([]);
-    mountAt('/links?archived=true');
-    expect(await screen.findByTestId('links-none')).toHaveTextContent('No archived links.');
+    server.use(
+      http.get('/v1/tracked-links', ({ request }) =>
+        HttpResponse.json({
+          links:
+            new URL(request.url).searchParams.get('include_archived') === 'true'
+              ? [{ ...LINK, archivedAt: new Date().toISOString() }]
+              : [],
+          nextCursor: null,
+        }),
+      ),
+    );
+    mountAt('/links');
+    expect(await screen.findByTestId('links-none')).toHaveTextContent('Every link is archived.');
     expect(screen.queryByTestId('links-empty')).toBeNull();
   });
 

@@ -45,7 +45,7 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
       steps={[
         {
           title: 'Connect a destination',
-          body: 'Pick an app from the catalogue, such as HubSpot, ChatGPT or BigQuery.',
+          body: 'Pick an app from the catalogue, such as HubSpot, BigQuery or a webhook.',
           link: (
             <Link to="/destinations" search={{ add: 'all' }} className={stepLinkClass}>
               Browse destinations →
@@ -76,7 +76,7 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
   );
 }
 
-export function AutomationsEmpty({ owner }: { owner: boolean }) {
+export function AutomationsEmpty() {
   return (
     <EmptyState
       testId="automations-empty"
@@ -85,11 +85,9 @@ export function AutomationsEmpty({ owner }: { owner: boolean }) {
       body="When Datum starts a workflow in ChatGPT, Claude, n8n or Zapier, each run shows here: the step it reached, and where it needs a person."
       actions={
         <>
-          {owner && (
-            <Link to="/destinations" search={{ add: 'all' }} className={primaryLinkClass}>
-              Connect an agent
-            </Link>
-          )}
+          <Link to="/destinations" className={primaryLinkClass}>
+            Connect an agent
+          </Link>
           <DocsLink href={docsUrl('events/automations')} className={guideButtonClass}>
             Read the Automations guide
           </DocsLink>
@@ -99,12 +97,8 @@ export function AutomationsEmpty({ owner }: { owner: boolean }) {
       steps={[
         {
           title: 'Connect an agent or workflow',
-          body: 'Pick ChatGPT, a Claude routine, n8n or Zapier from the catalogue.',
-          link: (
-            <Link to="/destinations" search={{ add: 'all' }} className={stepLinkClass}>
-              Browse agents and workflows →
-            </Link>
-          ),
+          body: 'Subscribe ChatGPT or Claude to Datum’s events, or start an n8n workflow or a Zap.',
+          link: <DocsLink href={docsUrl('agents/mcp-events')}>Events for agents →</DocsLink>,
         },
         {
           title: 'Turn on reporting',
@@ -137,7 +131,7 @@ export function LinksEmpty({ onCreate }: { onCreate?: (() => void) | undefined }
       testId="links-empty"
       kicker="No links yet"
       title="Know who came from each link you share"
-      body="Make a short link for an event, a sign-up page or a newsletter. Datum counts the clicks and credits each registration to the member who made it."
+      body="Make a short link for an event, a sign-up page or a newsletter. Datum counts the clicks and credits each registration to the link that brought it."
       actions={
         <>
           {onCreate && (

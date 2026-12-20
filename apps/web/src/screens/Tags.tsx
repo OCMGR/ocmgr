@@ -72,8 +72,12 @@ export function Tags() {
         .filter((tag) => kind === 'people' || count(tag) > 0)
         .sort((a, b) => count(b) - count(a) || a.name.localeCompare(b.name))
     : allRows;
-  // First run: the workspace has no tags. Search and the archive keep their line.
-  const firstRun = tags.isSuccess && allRows.length === 0 && query.trim() === '' && !archived;
+  // First run: the workspace has never had a tag. An empty list whose tags are
+  // all archived, a search or the archive keep their one line.
+  const noneActive = tags.isSuccess && allRows.length === 0 && query.trim() === '' && !archived;
+  const everTagged = useAllTags('', true, noneActive);
+  const checking = noneActive && everTagged.isPending;
+  const firstRun = noneActive && everTagged.isSuccess && everTagged.data.length === 0;
   const openNew = () => void navigate({ to: '/tags', search: { new: true } });
   const closeNew = () => void navigate({ to: '/tags', search: {} });
 
@@ -194,7 +198,7 @@ export function Tags() {
                 </tr>
               </thead>
               <tbody>
-                {tags.isPending &&
+                {(tags.isPending || checking) &&
                   SKELETON_ROWS.map((row) => (
                     <tr key={row} className="h-row border-b border-rule">
                       <td className="pl-6" colSpan={6}>
@@ -202,13 +206,15 @@ export function Tags() {
                       </td>
                     </tr>
                   ))}
-                {!tags.isPending && rows.length === 0 && (
+                {!tags.isPending && !checking && rows.length === 0 && (
                   <tr>
                     <td colSpan={6} className="px-6 py-8 text-base text-muted">
                       {archived && query === ''
                         ? 'No archived tags.'
                         : query === ''
-                          ? 'No tags of this kind yet.'
+                          ? allRows.length === 0
+                            ? 'Every tag is archived. Open Archived to restore one.'
+                            : 'No tags of this kind yet.'
                           : `No tag matches “${query}”.`}
                     </td>
                   </tr>

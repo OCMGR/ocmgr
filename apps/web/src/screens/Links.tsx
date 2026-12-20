@@ -79,6 +79,14 @@ export function Links() {
   }, [typed]);
   const list = useTrackedLinks(query, archived, settings.enabled);
   const links = list.data?.pages.flatMap((page) => page.links) ?? [];
+  // First run: the workspace has never made a link. When every link is
+  // archived, or a search or the archive is on, the list keeps its one line.
+  const noneActive =
+    list.isSuccess && links.length === 0 && typed === '' && query === '' && !archived;
+  const everLinked = useTrackedLinks('', true, settings.enabled && noneActive);
+  const checking = noneActive && everLinked.isPending;
+  const firstRun =
+    noneActive && everLinked.isSuccess && everLinked.data.pages[0]?.links.length === 0;
   if (phone)
     links.sort(
       (a, b) => b.counts.conversions - a.counts.conversions || b.counts.clicks - a.counts.clicks,
@@ -102,10 +110,6 @@ export function Links() {
       </>
     );
   }
-
-  // First run: no link has ever been made. Search and the archive keep their line.
-  const firstRun =
-    list.isSuccess && links.length === 0 && typed === '' && query === '' && !archived;
 
   return (
     <>
@@ -156,16 +160,20 @@ export function Links() {
             </div>
 
             {list.isError && <p className="py-4 text-base text-ink">{list.error.message}</p>}
-            {(list.isPending || settings.pending) && (
+            {(list.isPending || settings.pending || checking) && (
               <div className="flex flex-col gap-2" aria-hidden="true">
                 {['a', 'b', 'c'].map((row) => (
                   <div key={row} className="h-[62px] animate-pulse rounded-panel bg-wash" />
                 ))}
               </div>
             )}
-            {list.isSuccess && links.length === 0 && (
+            {list.isSuccess && links.length === 0 && !checking && (
               <p className="py-8 text-base text-muted" data-testid="links-none">
-                {query !== '' ? `No link matches “${query}”.` : 'No archived links.'}
+                {query !== ''
+                  ? `No link matches “${query}”.`
+                  : archived
+                    ? 'No links yet.'
+                    : 'Every link is archived. Turn on Show archived to see them.'}
               </p>
             )}
             {links.length > 0 && (

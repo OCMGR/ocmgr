@@ -18,7 +18,7 @@ const Dot = ({ className }: { className: string }) => (
 
 const Avatar = ({ initials, size = 24 }: { initials: string; size?: number }) => (
   <span
-    className="flex shrink-0 items-center justify-center rounded-full bg-clay text-cap font-semibold text-ground"
+    className="flex shrink-0 items-center justify-center rounded-full bg-clay text-cap font-semibold text-solid-ink"
     style={{ width: size, height: size }}
   >
     {initials}

@@ -83,3 +83,11 @@ it('keeps the one-line view when a filter matches no run', async () => {
   expect(await screen.findByText(/No matching runs/)).toBeVisible();
   expect(screen.queryByTestId('automations-empty')).toBeNull();
 });
+
+it('keeps the one-line view for someone who sees only their own runs', async () => {
+  setAuth({ workflows: true, role: 'member' });
+  server.use(http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })));
+  mountAt('/automations');
+  expect(await screen.findByText(/No matching runs/)).toBeVisible();
+  expect(screen.queryByTestId('automations-empty')).toBeNull();
+});
