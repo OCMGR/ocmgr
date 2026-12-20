@@ -407,6 +407,7 @@ describe('route ↔ tool', () => {
     'POST /v1/gateway-servers/{id}/preview', // Nested tool arguments; admin-only availability read.
     'POST /v1/organisation-sets/preview',
     'POST /v1/segments/preview',
+    'POST /v1/outcomes/preview',
     'POST /v1/migrations/inspect',
     'POST /v1/analytics/query',
     'POST /v1/analytics/metric', // Structured period/grain inputs; aggregate read only.
@@ -459,6 +460,7 @@ describe('route ↔ tool', () => {
       expect(route?.scope ?? (route?.definition.write ? 'write' : 'read')).toBe(
         [
           'POST /v1/migrations/inspect',
+          'POST /v1/outcomes/preview',
           'POST /v1/gateway-servers/{id}/preview',
           'POST /v1/sso/provider/test',
         ].includes(named)

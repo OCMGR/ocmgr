@@ -12,6 +12,7 @@
  * the same verified flag*, so a later confirmation of a known address is still
  * appended. Everything else is history worth keeping.
  */
+
 import { randomUUID } from 'node:crypto';
 import {
   type ActivityAttribution,
@@ -56,6 +57,7 @@ import { type ApplyLabelsResult, applyLabelAssertions, type LabelAssertion } fro
 import { filterMigrationOverlap } from './migration/boundaries.js';
 import { type NonPersonEvidence, recordNonPersonEvidence } from './non-person-accounts.js';
 import { valueNorm } from './normalise.js';
+import { enrolActivities } from './outcomes.js';
 import { presenceIdentityIds, recordPresence } from './presence.js';
 import { recordQuizResults } from './quiz-results.js';
 import { retainedActivityContext } from './retained-activity-context.js';
@@ -1396,5 +1398,3 @@ export async function ingest(
     for (const [runId, result] of receipts) input.receiptRuns.report(runId, result);
   return result;
 }
-
-import { enrolActivities } from './outcomes.js';

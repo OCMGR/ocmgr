@@ -68,12 +68,14 @@ export function Webhooks() {
     enabled: owner && !ops,
     queryFn: async () => unwrap(await api.GET('/v1/outcomes', {})),
   });
+  const [requestKey, resetKey] = useState(() => crypto.randomUUID());
   const create = useMutation({
     mutationFn: async () =>
       unwrap(
         await api.POST('/v1/signal-webhooks', {
           body: {
             name,
+            request_key: requestKey,
             url,
             topics,
             filters: ops
@@ -86,7 +88,9 @@ export function Webhooks() {
           },
         }),
       ),
+    onError: () => resetKey(crypto.randomUUID()),
     onSuccess: () => {
+      resetKey(crypto.randomUUID());
       endpoint('');
       rename('');
       choose([]);
@@ -311,6 +315,7 @@ export function WebhookHistory() {
     [state, filter] = useState(''),
     [cursor, page] = useState<string>();
   const { query, owner, action } = useHooks(hook, cursor, state);
+  if (!owner) return <p className="p-6">Only workspace owners can review these deliveries.</p>;
   const data = query.data;
   return (
     <>
@@ -322,7 +327,6 @@ export function WebhookHistory() {
       />
       <div className="oc">
         <div className="oc-inner">
-          {!owner && <p>Only workspace owners can review these deliveries.</p>}
           <div className="oc-line">
             <select
               aria-label="Webhook"

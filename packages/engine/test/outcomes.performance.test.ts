@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { schema } from '@ocmgr/db';
+import type { EventsClient, PublishInput } from '@ocmgr/events';
 import { recordEvent } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -11,6 +12,7 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { openAttention, recoverAttention } from '../src/attention.js';
 import {
   enrolActivities,
   evaluateOutcomes,
@@ -19,6 +21,14 @@ import {
   saveOutcome,
   saveOutcomeInput,
 } from '../src/outcomes.js';
+import {
+  changeSignalWebhook,
+  createSignalWebhook,
+  drainSignals,
+  listSignalWebhooks,
+  signalSubject,
+  webhookInput,
+} from '../src/signal-webhooks.js';
 
 describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
   let t: TestDatabase;
@@ -73,7 +83,7 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
       expect((await previewOutcome(tx, p)).eligible).toBe(1);
     });
     await t.db.tenant(ws, async (tx) => {
-      expect(await evaluateOutcomes(tx)).toBe(1);
+      expect(await evaluateOutcomes(tx)).toBe(0);
       const r = await outcomeReport(tx, { id: p.id, limit: 10 }, true);
       expect(r.counts.pending).toBe(1);
       expect(r.entries[0]?.observed).toBeNull();
@@ -91,6 +101,60 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         outcomeReport(tx, { id: p.id, limit: 1 }, true),
       ),
     ).rejects.toThrow();
+  });
+  it('freezes tag eligibility at entry and preserves the cohort across a pause', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { member, tag, segment, p } = await t.db.tenant(ws, async (tx) => {
+      const member = await seedIdentity(tx, await seedConnection(tx));
+      const [tag] = await tx.insert(schema.tags).values({ name: 'Champions' }).returning();
+      const [segment] = await tx
+        .insert(schema.segments)
+        .values({ name: 'New arrivals' })
+        .returning();
+      if (!tag || !segment) throw new Error('Missing audience');
+      await tx.insert(schema.memberTags).values({ tagId: tag.id, memberId: member.memberId });
+      const p = await saveOutcome(
+        tx,
+        saveOutcomeInput.parse({
+          request_key: randomUUID(),
+          name: 'Champions',
+          state: 'active',
+          definition: {
+            start: 'segment',
+            startSegment: segment.id,
+            audience: [{ type: 'tag', id: tag.id }],
+            goal: 'contribution',
+            hours: 24,
+          },
+        }),
+      );
+      return { member, tag, segment, p };
+    });
+    await t.db.tenant(ws, async (tx) => {
+      await recordEvent(tx, {
+        topic: 'segment.member_entered',
+        data: {
+          member_id: member.memberId,
+          segment_id: segment.id,
+          kind: 'filter',
+          segment_name: segment.name,
+          segment_filter: null,
+        },
+      });
+      await tx.execute(sql`delete from member_tags where tag_id=${tag.id}`);
+      const paused = await saveOutcome(tx, {
+        id: p.id,
+        name: p.name,
+        state: 'paused',
+        revision: p.revision,
+        definition: p.definition,
+        request_key: randomUUID(),
+      });
+      expect(paused.revision).toEqual(p.revision);
+      const report = await outcomeReport(tx, { id: p.id, limit: 10 }, true);
+      expect(report.counts.pending).toBe(1);
+      expect(report.entries[0]?.member).toEqual(member.memberId);
+    });
   });
   it('bounds worker and page sizes across a large backlog', async () => {
     const ws = await seedWorkspace(t.system);
@@ -112,6 +176,11 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
       );
       const now = performance.now();
       expect(await evaluateOutcomes(tx)).toBe(200);
+      expect(await evaluateOutcomes(tx)).toBe(Math.min(200, n - 200));
+      const remaining = await tx.execute(
+        sql`select count(*)::int due from outcome_cases where next_check<=now()`,
+      );
+      expect(remaining.rows[0]?.due).toBe(Math.max(0, n - 400));
       const r = await outcomeReport(tx, { id: p.id, limit: 40 }, true);
       expect(r.entries.length).toBe(40);
       expect(r.counts.pending).toBe(n);
@@ -122,17 +191,6 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
     });
   });
 });
-
-import type { EventsClient, PublishInput } from '@ocmgr/events';
-import { openAttention, recoverAttention } from '../src/attention.js';
-import {
-  changeSignalWebhook,
-  createSignalWebhook,
-  drainSignals,
-  listSignalWebhooks,
-  signalSubject,
-  webhookInput,
-} from '../src/signal-webhooks.js';
 
 it('refuses mixed analytics and workspace alerts, non-HTTPS endpoints and embedded credentials', () => {
   for (const v of [

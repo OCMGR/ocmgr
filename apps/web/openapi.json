@@ -14888,6 +14888,12 @@
                     "revision": {
                       "type": "number"
                     },
+                    "revisions": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    },
                     "definition": {
                       "type": "object",
                       "properties": {
@@ -15180,6 +15186,7 @@
                   },
                   "required": [
                     "revision",
+                    "revisions",
                     "definition",
                     "counts",
                     "previous",
@@ -15521,6 +15528,10 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 160
+                  },
+                  "request_key": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,96}$"
                   },
                   "url": {
                     "type": "string",

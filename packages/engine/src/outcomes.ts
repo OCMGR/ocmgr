@@ -1,10 +1,11 @@
-import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
+import { schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { initiatedByMemberSql, QUESTION_EVENT_TYPES } from './activity-types.js';
 import { notErasedIdentitySql } from './erasedGuard.js';
 import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
 import { firstContributionSql } from './query.js';
+import { deterministicId } from './sinks/shared.js';
 import { getWorkspaceSettings, isOutsideCommunitySql, isTeamMemberSql } from './team-state.js';
 import { threadReplyContributionSql } from './thread-activity.js';
 import { threadScope } from './thread-scope.js';
@@ -148,7 +149,8 @@ export async function listOutcomePlans(tx: TenantTx, admin: boolean, days = 60, 
   };
 }
 export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInput>) {
-  await lockWorkspace(tx, 'exclusive');
+  // Serialize edits to this plan without fencing workspace ingestion.
+  if (q.id) await tx.select({ id: plans.id }).from(plans).where(eq(plans.id, q.id)).for('update');
   const [repeat] = await tx.select().from(plans).where(eq(plans.key, q.request_key));
   if (repeat) {
     if (
@@ -182,15 +184,26 @@ export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInp
   }
   const values = { definition: { ...d }, name: q.name, state: q.state, key: q.request_key };
   if (!q.id) {
-    const [p] = await tx.insert(plans).values(values).returning();
-    return p ? view(p) : unavailable();
+    const [p] = await tx
+      .insert(plans)
+      .values({ ...values, id: deterministicId('outcome', tx.workspaceId, q.request_key) })
+      .onConflictDoNothing()
+      .returning();
+    return p
+      ? view(p)
+      : conflict('This creation request was already processed. Refresh the outcome list.');
   }
   const [old] = await tx.select().from(plans).where(eq(plans.id, q.id));
   if (!old) return unavailable();
   if (old.revision !== q.revision) return conflict('Tracking changed. Refresh before saving.');
+  const changed = JSON.stringify(view(old).definition) !== JSON.stringify(d);
   const [p] = await tx
     .update(plans)
-    .set({ ...values, revision: old.revision + 1, since: new Date() })
+    .set({
+      ...values,
+      revision: old.revision + Number(changed),
+      since: changed || (old.state !== 'active' && q.state === 'active') ? new Date() : old.since,
+    })
     .where(eq(plans.id, q.id))
     .returning();
   return p ? view(p) : unavailable();
@@ -257,8 +270,8 @@ export async function previewOutcome(
   };
 }
 
-// One bounded pass per workspace. A positive observation can be shown early,
-// but joins the headline denominator only after the whole window has elapsed.
+// Evaluate once at the deadline. Recheck missing evidence after one and
+// seven days, so the cost does not scale with the observation window.
 export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
   const { rows } = await tx.execute<{ id: string }>(
     sql`select id from outcome_cases where workspace_id=${tx.workspaceId} and next_check<=now() order by next_check,id limit ${limit} for update skip locked`,
@@ -321,8 +334,10 @@ export async function evaluateOutcomes(tx: TenantTx, limit = 200) {
  update outcome_cases c set state=d.decision,observed_id=d.ref,observed_at=d.at_time,
  reason=case when d.decision='incomplete' then 'Coverage or segment history unavailable' end,
  action_at=coalesce(c.action_at,d.posted_at), action_state=case when d.posted_at is not null then 'sent' else c.action_state end,
- updated_at=clock_timestamp(),next_check=case when c.deadline>now() then least(c.deadline,now()+interval '15 minutes')
- when c.deadline>now()-interval '7 days' then now()+interval '6 hours' end
+ updated_at=clock_timestamp(),next_check=case when c.deadline>now() then c.deadline
+ when d.decision='met' then null
+ when c.deadline>now()-interval '1 day' then c.deadline+interval '1 day'
+ when c.deadline>now()-interval '7 days' then c.deadline+interval '7 days' end
  from decisions d where c.id=d.id`);
   return rows.length;
 }
@@ -338,6 +353,7 @@ export const outcomeReportInput = z.strictObject({
 
 export const outcomeReportOutput = z.object({
   revision: z.number(),
+  revisions: z.array(z.number()),
   definition: outcomeDefinition,
   counts,
   previous: counts,
@@ -371,7 +387,15 @@ export async function outcomeReport(
     revision === p.revision
       ? p.definition
       : (await tx.select().from(cases).where(scope).limit(1))[0]?.definition;
-  if (!d || (!admin && (d.follow || d.start === 'workflow'))) return unavailable();
+  if (
+    !d ||
+    (!admin &&
+      (p.definition.follow ||
+        p.definition.start === 'workflow' ||
+        d.follow ||
+        d.start === 'workflow'))
+  )
+    return unavailable();
   const stats = async (window: SQL) =>
     counts.parse(
       (
@@ -413,6 +437,14 @@ export async function outcomeReport(
       Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'segmentVersion')),
     ),
     revision,
+    revisions: [
+      p.revision,
+      ...(
+        await tx.execute<{ revision: number }>(
+          sql`select distinct revision from outcome_cases where plan_id=${p.id} and member_id is not null and revision<${p.revision} and (${admin} or (not (definition ? 'follow') and definition->>'start'<>'workflow')) order by revision desc limit 100`,
+        )
+      ).rows.map((r) => r.revision),
+    ],
     counts: await stats(recent),
     previous: await stats(
       sql`started_at>=now()-make_interval(days=>${(q.days ?? 60) * 2}::int) and not (${recent})`,

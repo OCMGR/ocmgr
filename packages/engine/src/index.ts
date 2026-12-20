@@ -224,6 +224,7 @@ export * from './tone.js';
 export * from './tone-eval.js';
 export * from './tone-state.js';
 export * from './tone-summary.js';
+export * from './tracking-job.js';
 export * from './unmerge.js';
 export { AUDIT_KIND_ACTIONS, AuditKind } from './unmerge.js';
 export * from './unmerge-bulk.js';

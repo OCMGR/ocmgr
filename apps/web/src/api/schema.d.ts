@@ -10852,6 +10852,7 @@ export interface operations {
         content: {
           'application/json': {
             revision: number;
+            revisions: number[];
             definition: {
               /** @enum {string} */
               start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
@@ -11047,6 +11048,7 @@ export interface operations {
       content: {
         'application/json': {
           name: string;
+          request_key?: string;
           /** Format: uri */
           url: string;
           topics: (

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useConnections, useDiscoveredTargets } from '../api/queries.js';
@@ -260,5 +261,3 @@ function Preferences({
     </>
   );
 }
-
-import { Link } from '@tanstack/react-router';

@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { TOPICS } from '../src/catalogue.js';
 import { MCP_TOPICS } from '../src/mcp-catalogue.js';
+import { SIGNAL_TOPICS } from '../src/outpost.js';
 
 export async function fakeDeliveryServer() {
   const tenants = new Map<string, Map<string, Record<string, unknown>>>();
@@ -86,7 +87,7 @@ export async function fakeDeliveryServer() {
         },
       ]);
     if (path === '/publish') {
-      if (![...TOPICS, ...MCP_TOPICS].includes(body.topic)) return send({}, 400);
+      if (![...TOPICS, ...MCP_TOPICS, ...SIGNAL_TOPICS].includes(body.topic)) return send({}, 400);
       const duplicate = events.has(body.id);
       if (!duplicate) {
         events.set(body.id, body);

@@ -1,3 +1,4 @@
+import * as tracking from '@ocmgr/engine';
 import {
   actionDetail,
   actionInput,
@@ -474,7 +475,6 @@ export const set_attention_preferences = defineTool({
   },
 });
 
-import * as tracking from '@ocmgr/engine';
 export const list_outcomes = defineTool({
   name: 'list_outcomes',
   title: 'List outcome plans and available tracking options',

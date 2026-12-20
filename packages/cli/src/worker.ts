@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { attentionJob } from '@ocmgr/engine';
+import { attentionJob, trackingJob } from '@ocmgr/engine';
 import { createTelemetrySampler, telemetrySamplerOps } from './telemetry-sampler.js';
 /**
  * The worker, and the queue handle the API process shares with it.
@@ -226,8 +226,8 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
         ),
       );
     });
+  const tracking = trackingJob(() => eventsClientFromEnv(env));
   const attention = attentionJob({
-    client: () => eventsClientFromEnv(env),
     descriptor: connectionHealthDescriptor,
     setup: {
       connectorFor: options.connectorFor ?? connectorForConnection,
@@ -576,6 +576,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     events.sweep,
     outbox,
     attention,
+    tracking,
     ledgerRetentionJob,
     events.publicationsBackfill,
     events.mcpPublish,
@@ -657,6 +658,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
        * backlog moves, and the handler's first line returns on an instance with
        * no `OUTPOST_URL` after checking publication-copy progress.
        */
+      { job: tracking as unknown as JobDefinition<never>, cron: '* * * * *' },
       { job: attention as unknown as JobDefinition<never>, cron: '* * * * *' },
       { job: outbox as unknown as JobDefinition<never>, cron: '* * * * *' },
       { job: ledgerRetentionJob as unknown as JobDefinition<never>, cron: EVENTS_RETENTION_CRON },

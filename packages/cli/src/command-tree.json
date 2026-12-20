@@ -1,5 +1,178 @@
 [
   {
+    "name": "outcomes",
+    "description": "Measure community outcomes",
+    "commands": [
+      {
+        "name": "list",
+        "description": "List outcome plans and available tracking options",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "preview",
+        "description": "Estimate matches without enrolling members or sending messages",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "save",
+        "description": "Save an outcome plan for future matches",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "report",
+        "description": "Review outcome evidence, pending cases and prior results",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      }
+    ]
+  },
+  {
+    "name": "webhooks",
+    "description": "Manage scoped analytics and issue webhooks",
+    "commands": [
+      {
+        "name": "list",
+        "description": "Discover webhook topics, subscriptions and delivery status",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "create",
+        "description": "Create a disabled Outpost subscription and return its signing secret once",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      },
+      {
+        "name": "manage",
+        "description": "Test, enable or disable a webhook, or retry a failed delivery by its delivery ID",
+        "options": [
+          {
+            "flags": "--input <json>",
+            "description": "JSON object matching the REST or MCP input"
+          },
+          {
+            "flags": "--id <uuid>",
+            "description": "Record identifier"
+          },
+          {
+            "flags": "--limit <n>",
+            "description": "Page size"
+          },
+          {
+            "flags": "--cursor <cursor>",
+            "description": "Next page"
+          }
+        ],
+        "registration": "registerOperations"
+      }
+    ]
+  },
+  {
     "name": "automations",
     "description": "Inspect automation runs",
     "commands": [

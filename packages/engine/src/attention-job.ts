@@ -242,8 +242,7 @@ export async function pruneOperations(db: TenantDb) {
 }
 
 export function attentionJob(
-  runtime: Pick<RoutingRuntime, 'posterFor' | 'publicUrl'> &
-    SourceReader & { client?: () => EventsClient | null },
+  runtime: Pick<RoutingRuntime, 'posterFor' | 'publicUrl'> & SourceReader,
 ) {
   return defineSystemJob({
     name: 'events.attention',
@@ -257,13 +256,6 @@ export function attentionJob(
       let failures = 0;
       for (const ws of await usageWorkspaces(ctx.db)) {
         if (ctx.signal?.aborted) break;
-        try {
-          await ctx.db.tenant(ws, (tx) => evaluateOutcomes(tx));
-          const client = runtime.client?.();
-          if (client) await drainSignals(ctx.db, ws, client);
-        } catch {
-          failures++;
-        }
         try {
           const claimed = await ctx.db.tenant(ws, claimSources);
           await ctx.db.tenant(ws, (tx) => projectSources(tx, runtime, claimed));
@@ -280,7 +272,3 @@ export function attentionJob(
     },
   });
 }
-
-import type { EventsClient } from '@ocmgr/events';
-import { evaluateOutcomes } from './outcomes.js';
-import { drainSignals } from './signal-webhooks.js';

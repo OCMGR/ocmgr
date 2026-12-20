@@ -3,7 +3,8 @@ import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
 import { type EventsClient, SIGNAL_TOPICS } from '@ocmgr/events';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { conflict, pageInput, unavailable } from './operations-access.js';
+import { conflict, operationKey, pageInput, unavailable } from './operations-access.js';
+import { deterministicId } from './sinks/shared.js';
 
 const hooks = schema.signalWebhooks,
   deliveries = schema.signalDeliveries;
@@ -19,6 +20,7 @@ const filters = z.strictObject({
 export const webhookInput = z
   .strictObject({
     name: text,
+    request_key: operationKey.optional(),
     url: z
       .url({ protocol: /^https$/ })
       .max(2048)
@@ -83,28 +85,52 @@ export async function createSignalWebhook(
   q: z.infer<typeof webhookInput>,
 ) {
   if (!client) return conflict('Configure Outpost to send webhooks.');
-  const id = randomUUID();
+  const id = await run(async (tx) => {
+    const id = q.request_key
+      ? deterministicId('signal', tx.workspaceId, q.request_key)
+      : randomUUID();
+    const [reserved] = await tx
+      .insert(hooks)
+      .values({
+        id,
+        name: q.name,
+        destination: '',
+        topics: [...new Set(q.topics)],
+        filters: q.filters,
+      })
+      .onConflictDoNothing()
+      .returning({ id: hooks.id });
+    if (!reserved)
+      return conflict(
+        'This setup was already requested. Check the webhook list before trying again.',
+      );
+    return id;
+  });
   const created = await client.createDestination(tenant(id), {
     type: 'webhook',
     topics: '*',
     config: { url: q.url },
   });
-  return run(async (tx) => {
-    const [row] = await tx
-      .insert(hooks)
-      .values({
-        id,
-        name: q.name,
-        destination: created.destination.id,
-        topics: [...new Set(q.topics)],
-        filters: q.filters,
-      })
-      .returning();
-    return { hook: hook.parse(row), signingSecret: created.signingSecret ?? null };
-  });
+  try {
+    return await run(async (tx) => {
+      const [row] = await tx
+        .update(hooks)
+        .set({ destination: created.destination.id })
+        .where(eq(hooks.id, id))
+        .returning();
+      return { hook: hook.parse(row), signingSecret: created.signingSecret ?? null };
+    });
+  } catch (error) {
+    await client.deleteDestination(tenant(id), created.destination.id).catch(() => undefined);
+    throw error;
+  }
 }
 export async function listSignalWebhooks(tx: TenantTx, q: z.infer<typeof webhookQuery>) {
-  const items = await tx.select().from(hooks).orderBy(desc(hooks.createdAt));
+  const items = await tx
+    .select()
+    .from(hooks)
+    .where(sql`destination<>''`)
+    .orderBy(desc(hooks.createdAt));
   const rows = await tx
     .select()
     .from(deliveries)
@@ -151,7 +177,7 @@ export async function changeSignalWebhook(tx: TenantTx, q: z.infer<typeof webhoo
     return { id: d.id, state: d.state };
   }
   const [h] = await tx.select().from(hooks).where(eq(hooks.id, q.id)).for('update');
-  if (!h) return unavailable();
+  if (!h?.destination) return unavailable();
   if (q.action === 'test') {
     const topic = h.topics[0] ?? unavailable();
     const [d] = await tx
@@ -184,7 +210,7 @@ export async function changeSignalWebhook(tx: TenantTx, q: z.infer<typeof webhoo
     await tx
       .update(deliveries)
       .set({ nextTry: null, state: 'cancelled' })
-      .where(sql`hook_id=${h.id} and next_try is not null and not test`);
+      .where(sql`hook_id=${h.id} and next_try is not null and not test and state<>'waiting'`);
   return { id: h.id, state: enabled ? 'enabled' : 'disabled' };
 }
 
@@ -206,7 +232,7 @@ export async function drainSignals(db: TenantDb, ws: string, client: EventsClien
       )
       .returning(),
   );
-  for (const job of jobs) {
+  async function deliver(job: (typeof jobs)[number]) {
     const read = () =>
       run(async (tx) => {
         const [r] = await tx
@@ -214,7 +240,7 @@ export async function drainSignals(db: TenantDb, ws: string, client: EventsClien
           .from(deliveries)
           .innerJoin(hooks, eq(hooks.id, deliveries.hookId))
           .where(
-            sql`signal_deliveries.id=${job.id} and next_try is not null and attempts=${job.attempts} and (enabled or test) and topic=any(topics)`,
+            sql`signal_deliveries.id=${job.id} and next_try is not null and attempts=${job.attempts} and (enabled or test or signal_deliveries.state='waiting') and topic=any(topics)`,
           );
         if (!r) return null;
         const h = r.signal_webhooks,
@@ -240,7 +266,15 @@ export async function drainSignals(db: TenantDb, ws: string, client: EventsClien
     let state = job.state;
     try {
       const input = await read();
-      if (!input) continue;
+      if (!input) {
+        await run((tx) =>
+          tx
+            .update(deliveries)
+            .set({ state: 'cancelled', nextTry: null })
+            .where(sql`id=${job.id} and next_try is not null and attempts=${job.attempts}`),
+        );
+        return;
+      }
       if (state === 'waiting') {
         const page = await client.attempts(input.workspaceId, {
           destinationId: input.destinationId,
@@ -290,5 +324,6 @@ export async function drainSignals(db: TenantDb, ws: string, client: EventsClien
         await tx.update(hooks).set({ tested: true }).where(eq(hooks.id, done.hookId));
     });
   }
+  for (let i = 0; i < jobs.length; i += 6) await Promise.all(jobs.slice(i, i + 6).map(deliver));
   return jobs.length;
 }

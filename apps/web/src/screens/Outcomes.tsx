@@ -345,7 +345,7 @@ function Results({ p, days, options }: { p: Plan; days: number; options: Options
               setRevision(+e.target.value);
             }}
           >
-            {Array.from({ length: p.revision }, (_, i) => p.revision - i).map((v) => (
+            {(result?.revisions ?? [p.revision]).map((v) => (
               <option key={v}>{v}</option>
             ))}
           </select>

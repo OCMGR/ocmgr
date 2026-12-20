@@ -105,7 +105,7 @@ GRANT SELECT,INSERT,UPDATE ON signal_deliveries TO ocmgr_app;
 --> statement-breakpoint
 GRANT SELECT,UPDATE ON outcome_cases,signal_deliveries TO ocmgr_redactor;
 --> statement-breakpoint
-CREATE UNIQUE INDEX outcome_once ON outcome_cases(workspace_id, plan_id, member_id) WHERE definition->>'once'='true' AND definition->>'start'<>'question' and state<>'excluded';
+CREATE UNIQUE INDEX outcome_once ON outcome_cases(workspace_id, plan_id,revision, member_id) WHERE definition->>'once'='true' AND definition->>'start'<>'question' and state<>'excluded';
 --> statement-breakpoint
 -- Store only typed references. No late join to today's tags when this case is read.
 CREATE FUNCTION public.outcome_audience(who uuid, spec jsonb) RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $$
@@ -128,7 +128,7 @@ BEGIN
  VALUES (p.id,p.revision,p.definition,who,anchor,activity,conn,start_at,start_at,'excluded','Already in target segment') ON CONFLICT DO NOTHING;
  RETURN; END IF;
  INSERT INTO outcome_cases(plan_id,revision,definition,member_id,anchor_id,activity_id,connection_id,started_at,deadline,next_check)
- VALUES (p.id,p.revision,p.definition,who,anchor,activity,conn,start_at,start_at+make_interval(hours=>(p.definition->>'hours')::integer),now())
+ VALUES (p.id,p.revision,p.definition,who,anchor,activity,conn,start_at,start_at+make_interval(hours=>(p.definition->>'hours')::integer),start_at+make_interval(hours=>(p.definition->>'hours')::integer))
  ON CONFLICT DO NOTHING;
 END $$;
 --> statement-breakpoint
@@ -154,8 +154,8 @@ BEGIN
   -- The erasure reference is already destination-specific, so the transport
   -- queue does not reintroduce erased member identifiers.
   INSERT INTO signal_deliveries(hook_id,topic,data)
-  select h.id,'subject.erased',jsonb_build_object('subject_ref',encode(sha256(convert_to(h.id::text||':'||(e.payload->>'member_id'),'UTF8')),'hex'))
-  from batch e cross join signal_webhooks h where e.topic='member.redacted' and h.enabled and 'subject.erased'=any(h.topics);
+  select h.id,'subject.erased',jsonb_build_object('subject_ref',encode(sha256(convert_to(h.id::text||':'||(notice.payload->>'member_id'),'UTF8')),'hex'))
+  from batch notice cross join signal_webhooks h where notice.topic='member.redacted' and h.enabled and 'subject.erased'=any(h.topics);
   FOR e IN select * from batch where topic in ('segment.member_entered','segment.member_left','member.tagged','member.untagged','activity.created') and payload->>'member_id' is not null LOOP
    PERFORM queue_signal(e.topic,(e.payload->>'member_id')::uuid,jsonb_build_object('event_ref',e.id,'occurred_at',e.occurred_at,'segment_id',e.payload->'segment_id','membership',(select jsonb_build_object('id',m.id,'version',m.entered_reason->'definitionVersion','origin',m.entered_reason->'by') from segment_memberships m where m.member_id=(e.payload->>'member_id')::uuid and m.segment_id=(e.payload->>'segment_id')::uuid order by m.entered_at desc limit 1),'tag_id',e.payload->'tag_id','source',e.payload->'source','activity_type',e.payload->'type','kind',e.payload->'kind'));
   END LOOP;

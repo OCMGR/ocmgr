@@ -98,11 +98,12 @@ describe('phone shell', () => {
         .map((link) => link.textContent)
         .filter((label) => label !== 'Fix'),
     ).toEqual([
-      'Segments',
-      'Tags',
       'Reports',
+      'Outcomes',
       'Outbox',
       'Network',
+      'Segments',
+      'Tags',
       'Routing',
       'Sources',
       'Destinations',

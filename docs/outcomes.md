@@ -2,7 +2,7 @@
 
 An outcome starts on new evidence. Choose a first contribution, a specific activity, a segment entry, an unanswered question alert or a reported workflow start. Choose an optional audience of tags and segments. The worker measures a later contribution, specific activity, new segment membership, reply to someone else’s question or team reply on the original thread. Changing membership does not remove an existing case.
 
-The percentage is met / (met + missed) among cases started in the selected period. A positive observation remains provisional until the deadline. Cases with incomplete coverage, exclusions and pending windows stay out of the percentage. A reported action is separate evidence. It does not establish causality. An alert and a human reply are different facts.
+Pausing stops enrolment. A change to the definition starts a new cohort, and a previous version remains available when it has entries. The percentage is met / (met + missed) among cases started in the selected period. A positive observation remains provisional until the deadline. Cases with incomplete coverage, exclusions and pending windows stay out of the percentage. A reported action is separate evidence. It does not establish causality. An alert and a human reply are different facts.
 
 ## Interfaces
 
@@ -33,9 +33,9 @@ For a preview send only the definition wrapper. Edits require the plan ID, curre
 
 Tracking works without Outpost. For webhooks, configure Outpost with the TOPICS in deploy/docker-compose.yml. Update existing installations before enabling a subscription. No new environment credentials are required. Each hook gets a dedicated Outpost tenant. Native wildcard subscriptions and the workspace portal cannot subscribe to the additional private topics.
 
-An administrator creates an HTTPS endpoint with a name, explicit topics and optional filters. Keep workspace issue topics separate from analytics. Save the signing secret once, verify signatures at your endpoint, send a test and wait for a receipt before enabling delivery. Ignore test payloads for business decisions. Deduplicate by event_id. Correlate issues by workspace_id and item_id, check episode and revision, and ignore stale updates. Member references are scoped to a single destination. Subscribe to subject.erased to remove local state.
+An administrator creates an HTTPS endpoint with a name, explicit topics and optional filters. Keep workspace issue topics separate from analytics. Supply a unique request_key to prevent duplicate setup on replay. Save the signing secret once, verify signatures at your endpoint, send a test and wait for a receipt before enabling delivery. Ignore test payloads for business decisions. Deduplicate by event_id. Correlate issues by workspace_id and item_id, check episode and revision, and ignore stale updates. Member references are scoped to a single destination. Subscribe to subject.erased to remove local state.
 
-The minutely worker evaluates up to 200 due cases and processes up to 25 webhook jobs per workspace. It revisits closed windows for seven days. Plan definitions and case evidence are durable. Erasure de-identifies cases and clears queued personal payloads. The Outbox sweeper expires scoped delivery records after 14 days. Requests, comments, original provider payloads and message content stay out of shared issue notifications.
+The separate events.outcomes job runs every minute. It rotates workspaces and processes up to ten rounds of 200 due cases and 100 webhook jobs per workspace, with six concurrent deliveries and a 45-second budget for starting batches. It evaluates at the deadline and revisits missing results after one and seven days. Plan definitions and case evidence are durable. Erasure de-identifies cases and clears queued personal payloads. The Outbox sweeper expires scoped delivery records after 14 days. Requests, comments, original provider payloads and message content stay out of shared issue notifications.
 
 ## Boundaries
 

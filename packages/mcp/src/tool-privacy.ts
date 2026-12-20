@@ -41,7 +41,7 @@ export const TOOL_PRIVACY = {
     members: [{ path: 'entries[]', id: 'member' }],
   },
   list_signal_webhooks: { freeText: ['hooks[].name'] },
-  create_signal_webhook: { none: 'Endpoint configuration and signing secret.', refuse: [EGRESS] },
+  create_signal_webhook: { freeText: ['hook.name'], refuse: [EGRESS] },
   manage_signal_webhook: { none: 'Aggregate counts or operational status only.' },
   list_automations: { freeText: ['runs[].name', 'runs[].executor'] },
   list_community_actions: { members: [{ path: 'actions[]', id: 'member_id' }] },
