@@ -3,14 +3,14 @@
  * (Paper page "App — Empty states", December 2026). Each says what the
  * section does, shows one real row, and gives three steps and the guides.
  *
- * A screen shows its page only while the section has never had a row and no
+ * A screen shows its page only while the section has no visible rows and no
  * search or filter is set; an empty filtered view keeps its one muted line.
  * The primary button is left out for anyone who may not take that action.
  */
 import { Link } from '@tanstack/react-router';
 import { docsUrl } from '../lib/docs.js';
 import { DocsLink, EmptyState, guideButtonClass, stepLinkClass } from '../ui/EmptyState.js';
-import { Control } from '../ui/primitives.js';
+import { Control, controlClass } from '../ui/primitives.js';
 import {
   AutomationsPicture,
   LinksPicture,
@@ -19,16 +19,15 @@ import {
   TagsPicture,
 } from './empty-pictures.js';
 
-const primaryLinkClass =
-  'pressable inline-flex items-center whitespace-nowrap rounded-control bg-accent px-2.5 py-[7px] text-base font-semibold text-on-accent hover:opacity-90';
+const primaryLinkClass = controlClass('accent');
 
 export function OutboxEmpty({ owner }: { owner: boolean }) {
   return (
     <EmptyState
       testId="outbox-empty"
-      kicker="No deliveries yet"
+      kicker="No recent deliveries"
       title="A receipt for everything Datum sends"
-      body="When a member joins or a contact changes, Datum tells your other apps. Outbox shows whether each app got the update, and what to do if one did not."
+      body="See which apps received each update and what to do if a delivery failed."
       actions={
         <>
           {owner && (
@@ -47,8 +46,8 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
           title: 'Connect a destination',
           body: 'Pick an app from the catalogue, such as HubSpot, ChatGPT or BigQuery.',
           link: (
-            <Link to="/destinations" search={{ add: 'all' }} className={stepLinkClass}>
-              Browse destinations →
+            <Link to="/destinations" search={owner ? { add: 'all' } : {}} className={stepLinkClass}>
+              {owner ? 'Browse destinations →' : 'View destinations →'}
             </Link>
           ),
         },
@@ -80,9 +79,9 @@ export function AutomationsEmpty({ owner }: { owner: boolean }) {
   return (
     <EmptyState
       testId="automations-empty"
-      kicker="No runs yet"
+      kicker="No recent runs"
       title="See what happens after the trigger"
-      body="When Datum starts a workflow in ChatGPT, Claude, n8n or Zapier, each run shows here: the step it reached, and where it needs a person."
+      body="Follow each step your workflow reports and see when it needs your input."
       actions={
         <>
           {owner && (
@@ -101,8 +100,8 @@ export function AutomationsEmpty({ owner }: { owner: boolean }) {
           title: 'Connect an agent or workflow',
           body: 'Pick ChatGPT, a Claude routine, n8n or Zapier from the catalogue.',
           link: (
-            <Link to="/destinations" search={{ add: 'all' }} className={stepLinkClass}>
-              Browse agents and workflows →
+            <Link to="/destinations" search={owner ? { add: 'all' } : {}} className={stepLinkClass}>
+              {owner ? 'Browse agents and workflows →' : 'View destinations →'}
             </Link>
           ),
         },
@@ -137,7 +136,7 @@ export function LinksEmpty({ onCreate }: { onCreate?: (() => void) | undefined }
       testId="links-empty"
       kicker="No links yet"
       title="Know who came from each link you share"
-      body="Make a short link for an event, a sign-up page or a newsletter. Datum counts the clicks and credits each registration to the member who made it."
+      body="Share a short link to count clicks and see which registrations Datum can trace back to it."
       actions={
         <>
           {onCreate && (
@@ -174,7 +173,7 @@ export function LinksEmpty({ onCreate }: { onCreate?: (() => void) | undefined }
         },
         {
           title: 'See who signed up',
-          body: 'Registrations from Luma or Typeform are credited to the link.',
+          body: 'Check which Luma registrations or Typeform responses came from the link.',
           link: <DocsLink href={docsUrl('links', 'attribution')}>How attribution works →</DocsLink>,
         },
       ]}
@@ -194,7 +193,7 @@ export function TagsEmpty({ onCreate }: { onCreate?: (() => void) | undefined })
       testId="tags-empty"
       kicker="No tags yet"
       title="Label people in your team’s own words"
-      body="Tags are your own labels, such as champion, speaker or at risk. Put them on people, organizations and conversations, then filter and route by them. Tags never change matching."
+      body="Tag people, organizations and activity to filter and route updates without changing how Datum matches people."
       actions={
         <>
           {onCreate && (
@@ -208,17 +207,19 @@ export function TagsEmpty({ onCreate }: { onCreate?: (() => void) | undefined })
         </>
       }
       more={
-        <p className="text-base text-muted" data-testid="tags-segment-hint">
-          Want this applied automatically?{' '}
-          <Link
-            to="/segments"
-            search={{ open: 'new', tab: 'filter' }}
-            className="text-accent-text hover:underline"
-          >
-            Make it a segment
-          </Link>
-          .
-        </p>
+        onCreate && (
+          <p className="text-base text-muted" data-testid="tags-segment-hint">
+            Want this applied automatically?{' '}
+            <Link
+              to="/segments"
+              search={{ open: 'new', tab: 'filter' }}
+              className="text-accent-text hover:underline"
+            >
+              Make it a segment
+            </Link>
+            .
+          </p>
+        )
       }
       picture={<TagsPicture />}
       steps={[
@@ -230,7 +231,9 @@ export function TagsEmpty({ onCreate }: { onCreate?: (() => void) | undefined })
               Create a tag →
             </button>
           ) : (
-            <DocsLink href={docsUrl('segments/tags', 'create-a-tag')}>Create a tag →</DocsLink>
+            <DocsLink href={docsUrl('segments/tags', 'create-a-tag')}>
+              How to create a tag →
+            </DocsLink>
           ),
         },
         {
@@ -271,7 +274,7 @@ export function SegmentsEmpty({
       testId="segments-empty"
       kicker="No segments yet"
       title="Groups that keep themselves up to date"
-      body="A segment is a filter you keep, such as people who joined this month. People enter and leave on their own, and Datum records who moved."
+      body="A segment is a filter you keep, and Datum records who enters or leaves as the results change."
       actions={
         <>
           {canWrite && (

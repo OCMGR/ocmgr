@@ -104,30 +104,28 @@ export function Automations() {
       replace: true,
     });
   if (!session?.workflows) return <p className="p-6">Workflow reporting is unavailable.</p>;
-  const header = (
-    <PageHeader
-      title="Automations"
-      summary="Follow runs and actions across your connected tools"
-      actions={
-        <Link className="text-accent" to="/outbox">
-          View deliveries →
-        </Link>
-      }
-    />
-  );
-  // First run: no run has ever been reported and no filter is set.
-  if (!actions && results.isSuccess && !rows.length && !Object.keys(params).length)
-    return (
-      <>
-        {header}
-        <div className="grow overflow-y-auto">
-          <AutomationsEmpty owner={activeWorkspace(session)?.role === 'owner'} />
-        </div>
-      </>
-    );
+  // Actions and deep-linked details are independent of the runs list.
+  const firstRun =
+    !actions &&
+    !run &&
+    !item &&
+    !Object.keys(params).length &&
+    results.isSuccess &&
+    // A background poll must not unmount the focused link every minute.
+    (results.fetchStatus === 'idle' || results.isFetchedAfterMount) &&
+    !results.hasNextPage &&
+    !rows.length;
   return (
     <>
-      {header}
+      <PageHeader
+        title="Automations"
+        summary="Follow runs and actions across your connected tools"
+        actions={
+          <Link className="text-accent-text" to="/outbox">
+            View deliveries →
+          </Link>
+        }
+      />
       <div className="ob">
         <div className="ob-tools">
           <div className="ob-tabs">
@@ -147,7 +145,7 @@ export function Automations() {
               Agent actions
             </Link>
           </div>
-          {!actions && (
+          {!actions && !firstRun && (
             <>
               <select
                 aria-label="Origin"
@@ -208,6 +206,10 @@ export function Automations() {
         {actions ? (
           <div className="overflow-auto p-5">
             <Actions initial={item} />
+          </div>
+        ) : firstRun ? (
+          <div className="grow overflow-y-auto">
+            <AutomationsEmpty owner={activeWorkspace(session)?.role === 'owner'} />
           </div>
         ) : (
           <>

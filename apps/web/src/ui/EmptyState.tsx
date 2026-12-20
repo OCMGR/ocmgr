@@ -3,14 +3,14 @@
  * row, three steps to get started and the guides (Paper page "App — Empty
  * states", December 2026).
  *
- * It is shown only while a section has never had anything in it. A view that
+ * It is shown only after the section's default list is confirmed empty. A view that
  * is empty because of a search or a filter keeps its one muted line, because
  * the reader already knows what the section is for.
  *
  * Every colour is a theme token, so the dark scheme needs nothing here.
  */
 import { type CSSProperties, type ReactNode, useId } from 'react';
-import { cx } from './primitives.js';
+import { controlClass, cx } from './primitives.js';
 
 export type EmptyStep = { title: string; body: string; link: ReactNode };
 export type EmptyGuide = { label: string; href: string };
@@ -19,8 +19,7 @@ export type EmptyGuide = { label: string; href: string };
 export const stepLinkClass = 'self-start text-base font-medium text-accent-text hover:underline';
 
 /** The secondary hero action: an outline control that opens a guide. */
-export const guideButtonClass =
-  'pressable inline-flex items-center whitespace-nowrap rounded-control border border-rule px-2.5 py-[7px] text-base text-ink hover:bg-wash';
+export const guideButtonClass = controlClass();
 
 /** A link to the docs site, opened beside the app. */
 export function DocsLink({
@@ -53,7 +52,7 @@ export function EmptyState({
   /** One short line above the headline: "No links yet". */
   kicker: string;
   title: string;
-  /** One or two sentences: what the section does. */
+  /** One sentence: what the section does. */
   body: string;
   /** The primary action (only for those who may take it) and the guide. */
   actions: ReactNode;
@@ -70,37 +69,40 @@ export function EmptyState({
     <section
       aria-labelledby={id}
       data-testid={testId}
-      className="flex w-full max-w-[1192px] flex-col gap-10 px-4 py-8 md:gap-12 md:px-12 md:pt-14 md:pb-12 xl:px-24"
+      className="flex w-full max-w-[1048px] flex-col gap-7 px-4 py-6 md:px-6"
     >
-      <div className="flex flex-wrap items-center gap-x-16 gap-y-10">
+      <div className="flex flex-wrap items-center gap-x-16 gap-y-6">
         <div className="flex w-full max-w-[376px] flex-col gap-4">
           <p className="text-fine text-muted">{kicker}</p>
-          <h2 id={id} className="text-figure font-semibold text-ink">
+          <h2 id={id} className="text-section font-semibold text-ink">
             {title}
           </h2>
-          <p className="text-row leading-[21px] text-muted">{body}</p>
+          <p className="text-base text-muted">{body}</p>
           <div className="flex flex-wrap items-center gap-2 pt-2">{actions}</div>
           {more}
         </div>
         <div
           aria-hidden="true"
-          className="relative h-[300px] w-[560px] shrink-0 overflow-hidden rounded-[12px] bg-chrome max-md:hidden"
+          className="relative h-[300px] w-[560px] max-w-full shrink-0 overflow-hidden rounded-sheet bg-chrome max-md:hidden"
         >
           {picture}
         </div>
       </div>
 
-      <div className="flex flex-col gap-4 border-t border-rule pt-7">
+      <div className="flex flex-col gap-4">
         <h3 className="text-section font-semibold text-ink">Get started</h3>
-        <ol className="grid gap-6 md:grid-cols-3 md:gap-10">
+        <ol className="grid gap-6 md:grid-cols-3 md:gap-7">
           {steps.map((step, index) => (
             <li key={step.title} className="flex gap-3">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-faint text-fine font-semibold text-ink">
+              <span
+                aria-hidden="true"
+                className="flex size-6 shrink-0 items-center justify-center rounded-full border border-faint text-fine font-semibold text-ink"
+              >
                 {index + 1}
               </span>
               <div className="flex min-w-0 flex-col gap-1">
-                <span className="text-row font-semibold text-ink">{step.title}</span>
-                <p className="text-base leading-[19px] text-muted">{step.body}</p>
+                <span className="text-base font-semibold text-ink">{step.title}</span>
+                <p className="text-base text-muted">{step.body}</p>
                 {step.link}
               </div>
             </li>
@@ -143,7 +145,7 @@ export function PictureCard({
   return (
     <div
       className={cx(
-        'absolute rounded-[10px] bg-raised [box-shadow:var(--shadow-raised)]',
+        'absolute rounded-sheet bg-raised [box-shadow:var(--shadow-raised)]',
         className,
       )}
       style={style}

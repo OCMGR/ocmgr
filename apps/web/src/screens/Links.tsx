@@ -79,6 +79,25 @@ export function Links() {
   }, [typed]);
   const list = useTrackedLinks(query, archived, settings.enabled);
   const links = list.data?.pages.flatMap((page) => page.links) ?? [];
+  // The normal list omits archived links. Reuse Show archived's query only
+  // when there are no active links, so we never hide the way back to them.
+  const checkArchive =
+    settings.enabled &&
+    !archived &&
+    typed === '' &&
+    query === '' &&
+    list.isSuccess &&
+    !list.hasNextPage &&
+    links.length === 0;
+  const inclusive = useTrackedLinks('', true, checkArchive);
+  const firstRun =
+    checkArchive &&
+    settings.ready &&
+    list.fetchStatus === 'idle' &&
+    inclusive.isSuccess &&
+    inclusive.fetchStatus === 'idle' &&
+    !inclusive.hasNextPage &&
+    inclusive.data.pages.every((page) => page.links.length === 0);
   if (phone)
     links.sort(
       (a, b) => b.counts.conversions - a.counts.conversions || b.counts.clicks - a.counts.clicks,
@@ -103,17 +122,13 @@ export function Links() {
     );
   }
 
-  // First run: no link has ever been made. Search and the archive keep their line.
-  const firstRun =
-    list.isSuccess && links.length === 0 && typed === '' && query === '' && !archived;
-
   return (
     <>
       <PageHeader
         title="Links"
         inlinePhoneActions
         summary={
-          phone && list.isSuccess
+          phone && !firstRun && list.isSuccess
             ? `${grouped(links.reduce((sum, link) => sum + link.counts.conversions, 0))} conversions · ${links.length} loaded links · all time`
             : undefined
         }
@@ -124,7 +139,7 @@ export function Links() {
               className="rounded-full px-3.5 md:rounded-control md:px-2.5"
               onClick={openNew}
             >
-              {phone ? '+ New' : 'Create link'}
+              {phone && !firstRun ? '+ New' : 'Create link'}
             </Control>
           )
         }
@@ -156,18 +171,30 @@ export function Links() {
             </div>
 
             {list.isError && <p className="py-4 text-base text-ink">{list.error.message}</p>}
-            {(list.isPending || settings.pending) && (
+            {checkArchive && inclusive.isError && (
+              <p role="alert" className="py-4 text-base text-ink">
+                {inclusive.error.message}
+              </p>
+            )}
+            {(list.isPending || settings.pending || (checkArchive && inclusive.isPending)) && (
               <div className="flex flex-col gap-2" aria-hidden="true">
                 {['a', 'b', 'c'].map((row) => (
                   <div key={row} className="h-[62px] animate-pulse rounded-panel bg-wash" />
                 ))}
               </div>
             )}
-            {list.isSuccess && links.length === 0 && (
-              <p className="py-8 text-base text-muted" data-testid="links-none">
-                {query !== '' ? `No link matches “${query}”.` : 'No archived links.'}
-              </p>
-            )}
+            {list.isSuccess &&
+              links.length === 0 &&
+              typed.trim() === query &&
+              (!checkArchive || (inclusive.isSuccess && inclusive.fetchStatus === 'idle')) && (
+                <p className="py-8 text-base text-muted" data-testid="links-none">
+                  {query !== ''
+                    ? `No link matches “${query}”.`
+                    : archived
+                      ? 'No archived links.'
+                      : 'No active links.'}
+                </p>
+              )}
             {links.length > 0 && (
               <>
                 <div className="-mx-4 flex h-9 items-center justify-between border-y border-rule bg-panel px-4 text-base text-muted md:hidden">

@@ -502,17 +502,45 @@ function Deliveries({
       </select>
     </>
   );
-  // First run: nothing connected and nothing ever sent. A filtered view that
-  // comes back empty keeps its one line below.
-  const untouched = !Object.keys(query).length && !find && days === 7 && !pages.cursor;
-  const nothingConnected =
+  // A removed destination can still have receipts in the time picker's
+  // second week. Check for one only if the default view looks unused.
+  const checkHistory =
+    !lagging &&
+    !Object.keys(query).length &&
+    !find &&
+    days === 7 &&
+    !pages.cursor &&
+    list.isSuccess &&
+    !rows.length &&
+    !list.data.nextCursor &&
     destinations.isSuccess &&
-    sinks.isSuccess &&
-    subscriptions.isSuccess &&
     !destinations.data.destinations.length &&
+    sinks.isSuccess &&
     !sinks.data.sinks.length &&
+    subscriptions.isSuccess &&
     !subscriptions.data.subscriptions.length;
-  if (list.isSuccess && !rows.length && untouched && nothingConnected)
+  const olderParams = {
+    since: new Date(now - 14 * 86400000).toISOString(),
+    until: since,
+    limit: 1,
+  };
+  const older = useQuery({
+    queryKey: ['outbox', olderParams],
+    enabled: checkHistory,
+    retry: false,
+    queryFn: async ({ signal }) =>
+      unwrap(await api.GET('/v1/events/outbox', { signal, params: { query: olderParams } })),
+  });
+  if (
+    checkHistory &&
+    !(phone ? filters : more) &&
+    older.isSuccess &&
+    !older.data.deliveries.length &&
+    !older.data.nextCursor &&
+    // Keep focus in a confirmed empty view during the minute poll.
+    (list.fetchStatus === 'idle' || list.isFetchedAfterMount) &&
+    [destinations, sinks, subscriptions, older].every((q) => q.fetchStatus === 'idle')
+  )
     return (
       <div className="grow overflow-y-auto">
         <OutboxEmpty owner={owner} />

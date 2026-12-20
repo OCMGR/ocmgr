@@ -7,22 +7,12 @@
 import type { ReactNode } from 'react';
 import openaiLogo from '../assets/agents/openai.svg';
 import { PictureCard } from '../ui/EmptyState.js';
-import { cx } from '../ui/primitives.js';
-import { QrCode } from '../ui/QrCode.js';
+import { Avatar, cx, QrIcon, Tag } from '../ui/primitives.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import './attention.css';
 
 const Dot = ({ className }: { className: string }) => (
   <span className={cx('inline-block size-1.5 shrink-0 rounded-full', className)} />
-);
-
-const Avatar = ({ initials, size = 24 }: { initials: string; size?: number }) => (
-  <span
-    className="flex shrink-0 items-center justify-center rounded-full bg-clay text-cap font-semibold text-ground"
-    style={{ width: size, height: size }}
-  >
-    {initials}
-  </span>
 );
 
 function Receipt({
@@ -40,7 +30,7 @@ function Receipt({
 }) {
   return (
     <PictureCard
-      className="flex h-14 w-[198px] items-center gap-2.5 px-3.5"
+      className="flex h-row w-[198px] items-center gap-2.5 px-3.5"
       style={{ left: 330, top }}
     >
       {icon}
@@ -156,14 +146,13 @@ export function AutomationsPicture() {
           ChatGPT
         </span>
       </div>
-      <ol className="relative flex flex-col gap-[18px]">
-        <span className="absolute top-2 bottom-2 left-[9.5px] w-px bg-rule" />
+      <ol className="relative flex flex-col gap-[18px] before:absolute before:inset-y-2 before:left-[9.5px] before:w-px before:bg-rule">
         <Step
           state="done"
           title="Triggered by New member"
           note={
             <span className="flex items-center gap-1.5 text-fine text-muted">
-              <Avatar initials="AC" size={18} />
+              <Avatar name="Ada Chen" size={18} />
               Ada Chen
             </span>
           }
@@ -197,7 +186,7 @@ export function LinksPicture() {
     <PictureCard className="flex w-[480px] flex-col gap-4 p-5" style={{ left: 40, top: 46 }}>
       <div className="flex items-center gap-4">
         <span className="shrink-0 overflow-hidden rounded-chip [box-shadow:0_0_0_1px_var(--color-rule)]">
-          <QrCode text="https://goto.community/london-meetup" size={56} />
+          <QrIcon size={56} />
         </span>
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-row font-semibold whitespace-nowrap text-ink">
@@ -218,9 +207,9 @@ export function LinksPicture() {
           <span className="text-fine text-muted">registered</span>
         </span>
         <span className="ml-auto flex items-center gap-0.5">
-          <Avatar initials="PN" />
-          <Avatar initials="AC" />
-          <Avatar initials="LM" />
+          <Avatar name="Priya Nair" size={24} />
+          <Avatar name="Ada Chen" size={24} />
+          <Avatar name="Leo Martins" size={24} />
           <span className="pl-1.5 text-fine text-muted">+33</span>
         </span>
       </div>
@@ -231,24 +220,20 @@ export function LinksPicture() {
   );
 }
 
-const Chip = ({ children }: { children: string }) => (
-  <span className="rounded-chip bg-wash px-2 py-0.5 text-fine text-ink">{children}</span>
-);
-
 export function TagsPicture() {
   return (
     <>
       <PictureCard className="flex w-[256px] flex-col gap-3 p-4" style={{ left: 32, top: 70 }}>
         <div className="flex items-center gap-3">
-          <Avatar initials="PN" size={36} />
+          <Avatar name="Priya Nair" size={36} />
           <span className="flex flex-col">
             <span className="text-row font-semibold text-ink">Priya Nair</span>
             <span className="text-fine text-muted">Northstar Labs · 3 sources</span>
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Chip>champion</Chip>
-          <Chip>speaker</Chip>
+          <Tag>champion</Tag>
+          <Tag>speaker</Tag>
           <span className="px-1 text-fine text-accent-text">+ Add tag</span>
         </div>
       </PictureCard>
@@ -289,7 +274,7 @@ export function SegmentsPicture() {
       </span>
       <ul className="flex flex-col border-t border-rule">
         <li className="flex items-center gap-2.5 border-b border-rule py-2.5">
-          <Avatar initials="AC" />
+          <Avatar name="Ada Chen" size={24} />
           <span className="grow text-base text-ink">
             Ada Chen <span className="text-muted">entered</span>
           </span>
@@ -297,7 +282,7 @@ export function SegmentsPicture() {
           <span className="text-fine text-muted">2 hours ago</span>
         </li>
         <li className="flex items-center gap-2.5 py-2.5">
-          <Avatar initials="LM" />
+          <Avatar name="Leo Martins" size={24} />
           <span className="grow text-base text-ink">
             Leo Martins <span className="text-muted">left</span>
           </span>

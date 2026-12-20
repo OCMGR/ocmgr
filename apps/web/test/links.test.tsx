@@ -300,6 +300,50 @@ describe('the list', () => {
     expect(router.state.location.search).toMatchObject({ new: true });
   });
 
+  it('waits for the archive and keeps it reachable with no active links', async () => {
+    linksOn();
+    const started = deferredResponse();
+    const reply = deferredResponse();
+    server.use(
+      http.get('/v1/tracked-links', async ({ request }) => {
+        if (!new URL(request.url).searchParams.has('include_archived'))
+          return HttpResponse.json({ links: [], nextCursor: null });
+        started.resolve();
+        await reply.promise;
+        return HttpResponse.json({
+          links: [{ ...LINK, archivedAt: LINK.updatedAt }],
+          nextCursor: null,
+        });
+      }),
+    );
+    const { user } = mountAt('/links');
+    await started.promise;
+    expect(screen.queryByTestId('links-empty')).toBeNull();
+    reply.resolve();
+    expect(await screen.findByTestId('links-none')).toHaveTextContent('No active links.');
+    await user.click(screen.getByRole('button', { name: 'Show archived' }));
+    expect(await screen.findByTestId('link-card')).toHaveTextContent('october-issue');
+  });
+
+  it('keeps the search field and no-match line for an empty link search', async () => {
+    linksOn();
+    server.use(
+      http.get('/v1/tracked-links', ({ request }) =>
+        HttpResponse.json({
+          links: new URL(request.url).searchParams.has('query') ? [] : [LINK],
+          nextCursor: null,
+        }),
+      ),
+    );
+    const { user } = mountAt('/links');
+    await screen.findByTestId('link-card');
+    const box = screen.getByRole('searchbox', { name: 'Search links' });
+    await user.type(box, 'missing');
+    expect(await screen.findByTestId('links-none')).toHaveTextContent('No link matches “missing”.');
+    expect(box).toHaveFocus();
+    expect(screen.queryByTestId('links-empty')).toBeNull();
+  });
+
   it('keeps one line when the archive is empty', async () => {
     linksOn();
     linkRoutes([]);

@@ -64,7 +64,7 @@ import {
 } from '../lib/segment-filter.js';
 import { shortAgo } from '../lib/since.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Avatar, Control, cx, Menu, More, Tag } from '../ui/primitives.js';
+import { Avatar, Control, controlClass, cx, Menu, More, Tag } from '../ui/primitives.js';
 import { Scope, scopeFromSearch, scopeSearch } from '../ui/Scope.js';
 import {
   DETAIL_TABS,
@@ -206,7 +206,12 @@ function SegmentList() {
       ),
   );
   // First run: no segment saved yet. The page explains segments and offers templates.
-  const firstRun = query.isSuccess && segments.length === 0;
+  const firstRun =
+    query.isSuccess &&
+    query.fetchStatus === 'idle' &&
+    !query.hasNextPage &&
+    total === 0 &&
+    segments.length === 0;
   const canWrite = useCanWrite();
   return (
     <>
@@ -227,14 +232,9 @@ function SegmentList() {
             <Link
               to="/segments"
               search={{ open: 'new', tab: 'filter' }}
-              className={cx(
-                'pressable rounded-full md:rounded-control px-3 py-1.5 text-base',
-                firstRun
-                  ? 'border border-rule text-ink hover:bg-wash'
-                  : 'bg-accent font-semibold text-on-accent',
-              )}
+              className={controlClass(firstRun ? 'outline' : 'accent')}
             >
-              {phone ? '+ New' : 'New segment'}
+              {phone && !firstRun ? '+ New' : 'New segment'}
             </Link>
           </WriteAccess>
         }

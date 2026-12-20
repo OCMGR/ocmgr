@@ -51,7 +51,8 @@ export function Tags() {
   const toast = useToast();
   const [query, setQuery] = useState('');
   const archived = search.tab === 'archived';
-  const tags = useAllTags(query.trim(), archived);
+  // Both tabs share the full list. An empty active tab must still offer Archived.
+  const tags = useAllTags(query.trim(), true);
   const remove = useDeleteTag();
   const [archiving, setArchiving] = useState<TagRow | null>(null);
   const allRows = (tags.data ?? [])
@@ -73,7 +74,13 @@ export function Tags() {
         .sort((a, b) => count(b) - count(a) || a.name.localeCompare(b.name))
     : allRows;
   // First run: the workspace has no tags. Search and the archive keep their line.
-  const firstRun = tags.isSuccess && allRows.length === 0 && query.trim() === '' && !archived;
+  const firstRun =
+    tags.isSuccess &&
+    tags.fetchStatus === 'idle' &&
+    tags.data.length === 0 &&
+    query === '' &&
+    !archived &&
+    (!phone || kind === 'people');
   const openNew = () => void navigate({ to: '/tags', search: { new: true } });
   const closeNew = () => void navigate({ to: '/tags', search: {} });
 
@@ -87,7 +94,7 @@ export function Tags() {
             ? undefined
             : phone
               ? 'Your own labels. They never change matching.'
-              : tags.isPending
+              : !tags.isSuccess
                 ? undefined
                 : `${grouped(rows.length)} ${rows.length === 1 ? 'label' : 'labels'}`
         }
@@ -197,18 +204,20 @@ export function Tags() {
                 {tags.isPending &&
                   SKELETON_ROWS.map((row) => (
                     <tr key={row} className="h-row border-b border-rule">
-                      <td className="pl-6" colSpan={6}>
+                      <td className="pl-6" colSpan={7}>
                         <span className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
                       </td>
                     </tr>
                   ))}
-                {!tags.isPending && rows.length === 0 && (
+                {tags.isSuccess && rows.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-6 py-8 text-base text-muted">
+                    <td colSpan={7} className="px-6 py-8 text-base text-muted">
                       {archived && query === ''
                         ? 'No archived tags.'
                         : query === ''
-                          ? 'No tags of this kind yet.'
+                          ? phone && kind !== 'people'
+                            ? 'No tags of this kind yet.'
+                            : 'No active tags.'
                           : `No tag matches “${query}”.`}
                     </td>
                   </tr>
