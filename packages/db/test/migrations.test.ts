@@ -57,6 +57,8 @@ const WIDE_POLICIES = new Map<string, string>([
   ['workflow_runs.workflow_runs_expired', '{ocmgr_sweeper}'],
   ['workflow_dispatches.workflow_dispatches_old', '{ocmgr_sweeper}'],
   ['workflow_dispatches.workflow_dispatches_expired', '{ocmgr_sweeper}'],
+  // Migration 0373: workspace_id and event_key only, so a hand send stays while a dispatch names it.
+  ['workflow_dispatches.workflow_dispatches_send_hold', '{ocmgr_sweeper}'],
   ['gateway_policy_requests.gateway_policy_requests_old', '{ocmgr_sweeper}'],
   ['gateway_policy_requests.gateway_policy_requests_expired', '{ocmgr_sweeper}'],
   ['attention_notifications.attention_notifications_old', '{ocmgr_sweeper}'],
@@ -256,6 +258,7 @@ it('widens the tenant boundary only in the explicitly named places', () => {
       ['workflow_runs.workflow_runs_expired', '{ocmgr_sweeper}'],
       ['workflow_dispatches.workflow_dispatches_old', '{ocmgr_sweeper}'],
       ['workflow_dispatches.workflow_dispatches_expired', '{ocmgr_sweeper}'],
+      ['workflow_dispatches.workflow_dispatches_send_hold', '{ocmgr_sweeper}'],
       ['gateway_policy_requests.gateway_policy_requests_old', '{ocmgr_sweeper}'],
       ['gateway_policy_requests.gateway_policy_requests_expired', '{ocmgr_sweeper}'],
       ['attention_notifications.attention_notifications_old', '{ocmgr_sweeper}'],

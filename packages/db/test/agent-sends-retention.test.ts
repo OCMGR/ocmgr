@@ -138,6 +138,52 @@ describe.skipIf(databaseUrl() === null)('hand-send retention bounds', () => {
     expect(removed).toHaveLength(1);
   });
 
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])(
+    'agent_member_sends: a send a workflow dispatch names stays, %s a tenant GUC',
+    async (_, guc) => {
+      // Erasure reaches workflow history only through the send (migration 0363's
+      // trigger), so the send must outlive the seven days while a dispatch names it.
+      const client = await t.pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('set local role ocmgr_app');
+        await client.query("select set_config('app.workspace_id', $1, true)", [ws]);
+        const [member] = (await client.query('insert into members default values returning id'))
+          .rows as { id: string }[];
+        const sends = (
+          await client.query(
+            `insert into agent_member_sends(id, subscription_id, principal, member_id, note, created_at)
+           select gen_random_uuid(), 'sub_x', 'api:x', $1, 'n', now() - interval '8 days'
+           from generate_series(1, 2) returning id`,
+            [member?.id],
+          )
+        ).rows as { id: string }[];
+        const [held, free] = sends;
+        await client.query(
+          `insert into workflow_dispatches(definition_id, tenant, destination_id, event_key, transport_id)
+         values (gen_random_uuid(), 'workspace', 'sub_x', $1, 'tr_x')`,
+          [held?.id],
+        );
+        if (!guc) await client.query("select set_config('app.workspace_id', '', true)");
+        await client.query('set local role ocmgr_sweeper');
+        const removed = await client.query('delete from agent_member_sends returning id');
+        expect(removed.rows).toEqual([{ id: free?.id }]);
+        // The batch the job runs skips the held row instead of choosing it again.
+        const candidates = await client.query(
+          `select s.id from agent_member_sends s where s.created_at < now() - interval '7 days'
+           and not exists (select 1 from workflow_dispatches w where w.workspace_id = s.workspace_id and w.event_key = s.id::text)`,
+        );
+        expect(candidates.rows).toEqual([]);
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    },
+  );
+
   it('both bounds are RESTRICTIVE', async () => {
     const policies = await t.pool.query(
       `select tablename, policyname, permissive, cmd from pg_policies

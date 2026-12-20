@@ -2612,6 +2612,13 @@
       "when": 1797779178770,
       "tag": "0372_source_attention_skip_pending",
       "breakpoints": true
+    },
+    {
+      "idx": 373,
+      "version": "7",
+      "when": 1797780011375,
+      "tag": "0373_agent_send_workflow_hold",
+      "breakpoints": true
     }
   ]
 }

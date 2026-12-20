@@ -69,8 +69,9 @@ export interface SendMemberToAgentInput {
   activityId?: string;
   /**
    * A line of the sender's own. To a routine it is sent once and not kept; to
-   * a subscription it is kept in `agent_member_sends` for seven days, for the
-   * subscription's owner and admins, and deleted on erasure.
+   * a subscription it is kept in `agent_member_sends` for seven days (longer
+   * while a workflow run it started is kept), for the subscription's owner and
+   * admins, and deleted on erasure.
    */
   note?: string;
 }
@@ -762,8 +763,8 @@ async function organisationToSubscription(
  * that subscription's destination, which delivers and retries it. The event
  * carries pointers only (ADR 0041). The note stays here, in
  * `agent_member_sends`, for the owner's `get_event_context` to read: pruned
- * after seven days (and, for a member, erased with them), never in the
- * delivery service's log.
+ * after seven days, or once the workflow history that names it expires (and,
+ * for a member, erased with them), never in the delivery service's log.
  *
  * Two audit rows per send, both append-only. The **claim** (`sending`) is
  * written in the same locked transaction as the cooldown check, so two
