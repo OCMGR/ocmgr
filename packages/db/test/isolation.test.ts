@@ -843,6 +843,14 @@ describe.skipIf(databaseUrl() === null)('two-workspace isolation', () => {
         await tx.execute(
           sql`insert into gateway_policy_requests(principal,server_id,generation,revision,digest,reason,expires_at) values('user:test',gen_random_uuid(),1,1,'test','setup',now()+interval '1 day')`,
         );
+        await tx.execute(sql`with plan as (
+          insert into outcome_plans(name,definition,state,request_key) values('test','{}','draft','test') returning id
+        )
+        insert into outcome_cases(plan_id,revision,definition,member_id,anchor_id,started_at,deadline) select plan.id,1,'{}',members.id,gen_random_uuid(),now(),now() from plan cross join members limit 1`);
+        await tx.execute(sql`with hook as (
+          insert into signal_webhooks(name,destination,topics,filters) values('test','test',array['member.tagged'],'{}') returning id
+        )
+        insert into signal_deliveries(hook_id,topic,data) select id,'member.tagged','{}' from hook`);
       });
     }
     tables = await tenantTables(t);
