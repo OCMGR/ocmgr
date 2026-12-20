@@ -31,9 +31,6 @@
 .oc p {
   margin: 6px 0;
 }
-.oc [role="alert"] {
-  color: var(--color-danger);
-}
 .oc button,
 .oc input:not([type="checkbox"]),
 .oc select,

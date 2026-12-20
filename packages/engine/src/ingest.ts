@@ -12,7 +12,6 @@
  * the same verified flag*, so a later confirmation of a known address is still
  * appended. Everything else is history worth keeping.
  */
-
 import { randomUUID } from 'node:crypto';
 import {
   type ActivityAttribution,
@@ -1359,14 +1358,13 @@ export async function ingest(
       });
     }
   }
-  if (!input.historical) {
-    await recordEvents(tx, createdEvents);
-    if (activityEventInputs.length)
-      await enrolActivities(
-        tx,
-        activityEventInputs.map((a) => a.activityId),
-      );
-  }
+  if (!input.historical) await recordEvents(tx, createdEvents);
+  // Historical imports stay silent, so they start no outcome tracking either.
+  if (!input.historical && activityEventInputs.length)
+    await enrolActivities(
+      tx,
+      activityEventInputs.map((a) => a.activityId),
+    );
 
   /*
    * Segment membership, last, in the same transaction.
