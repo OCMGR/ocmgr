@@ -76,10 +76,11 @@ import type { ToneEvent } from './tone-state.js';
 const stoppedConnection = (status: string) =>
   ['paused', 'disconnected', 'needs_reauth'].includes(status);
 /**
- * How often a connection whose last run failed (`error`) is tried again. Still
- * polled, because the next good run is what puts it back to `active`; but not
- * every fifteen minutes, which on Fly Test was ~770 failed runs a day per
- * broken connection, each retried into the dead-letter queue.
+ * A successful poll returns a connection in `error` to `active`. Each six-hourly
+ * try gets one attempt. If the connection was already in `error`, the runner
+ * dead-letters the scheduled head on its first failure. Previously pg-boss
+ * retried it eight times, giving nine attempts per try and 36 failed runs a day
+ * per broken connection on Fly Test.
  */
 export const ERROR_POLL_INTERVAL_MS = 6 * 60 * 60000;
 export interface PieceJobRuntime extends PieceRuntime {

@@ -1126,6 +1126,11 @@ it('counts pending segments on primaries only, retains denied reads and clears s
   }
 });
 
+it('limits the longest transaction to the application database', async () => {
+  const { STATISTICS_SQL } = await import('@ocmgr/telemetry');
+  expect(STATISTICS_SQL.transaction).toContain('datname = current_database()');
+});
+
 it('keeps WAL SQL bounded, byte-normalized and free of filenames or archive configuration', async () => {
   const { STATISTICS_SQL } = await import('@ocmgr/telemetry');
   expect(STATISTICS_SQL.wal).toContain('sum(size)');
