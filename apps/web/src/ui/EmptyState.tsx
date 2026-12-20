@@ -9,7 +9,14 @@
  *
  * Every colour is a theme token, so the dark scheme needs nothing here.
  */
-import { type CSSProperties, type ReactNode, useId } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { controlClass, cx } from './primitives.js';
 
 export type EmptyStep = { title: string; body: string; link: ReactNode };
@@ -58,7 +65,7 @@ export function EmptyState({
   actions: ReactNode;
   /** Anything that belongs under the actions, such as template chips. */
   more?: ReactNode;
-  /** A 560 × 300 picture of a real row. Decorative, and hidden on phones. */
+  /** A 560 × 300 picture of a real row. Decorative; scaled to fit, hidden below `lg`. */
   picture: ReactNode;
   steps: readonly [EmptyStep, EmptyStep, EmptyStep];
   guides: readonly EmptyGuide[];
@@ -71,8 +78,8 @@ export function EmptyState({
       data-testid={testId}
       className="flex w-full max-w-[1048px] flex-col gap-7 px-4 py-6 md:px-6"
     >
-      <div className="flex flex-wrap items-center gap-x-16 gap-y-6">
-        <div className="flex w-full max-w-[376px] flex-col gap-4">
+      <div className="flex items-center gap-7">
+        <div className="flex w-full max-w-[376px] flex-col gap-4 lg:shrink-0">
           <p className="text-fine text-muted">{kicker}</p>
           <h2 id={id} className="text-section font-semibold text-ink">
             {title}
@@ -81,12 +88,7 @@ export function EmptyState({
           <div className="flex flex-wrap items-center gap-2 pt-2">{actions}</div>
           {more}
         </div>
-        <div
-          aria-hidden="true"
-          className="relative h-[300px] w-[560px] max-w-full shrink-0 overflow-hidden rounded-sheet bg-chrome max-md:hidden"
-        >
-          {picture}
-        </div>
+        <Picture>{picture}</Picture>
       </div>
 
       <div className="flex flex-col gap-4">
@@ -129,6 +131,40 @@ export function EmptyState({
         ))}
       </nav>
     </section>
+  );
+}
+
+/**
+ * The picture is drawn at 560 × 300 and scaled down to the room beside the
+ * copy, so a laptop keeps it in the row rather than pushing the steps below
+ * it. Below the `lg` breakpoint there is no room, and it is left out.
+ */
+function Picture({ children }: { children: ReactNode }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const node = frame.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0;
+      if (width > 0) setScale(Math.min(1, width / 560));
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div
+      ref={frame}
+      aria-hidden="true"
+      className="relative hidden aspect-[560/300] min-w-0 max-w-[560px] flex-1 overflow-hidden rounded-sheet bg-chrome lg:block"
+    >
+      <div
+        className="absolute left-0 top-0 h-[300px] w-[560px] origin-top-left"
+        style={{ transform: `scale(${scale})` }}
+      >
+        {children}
+      </div>
+    </div>
   );
 }
 

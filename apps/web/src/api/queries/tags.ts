@@ -52,9 +52,10 @@ export function useTagOptions(query: string) {
  * just the first page would hide later archived tags and undercount the
  * header.
  */
-export function useAllTags(query = '', includeArchived = false) {
+export function useAllTags(query = '', includeArchived = false, enabled = true) {
   return useQuery<TagPage['tags'], Error>({
     queryKey: ['tags', 'every', query, includeArchived],
+    enabled,
     staleTime: 30_000,
     queryFn: async ({ signal }) => {
       const rows: TagPage['tags'] = [];

@@ -104,8 +104,9 @@ export function Automations() {
       replace: true,
     });
   if (!session?.workflows) return <p className="p-6">Workflow reporting is unavailable.</p>;
-  // Actions and deep-linked details are independent of the runs list.
+  // Only owners see workspace-wide runs. Actions and deep links are independent.
   const firstRun =
+    activeWorkspace(session)?.role === 'owner' &&
     !actions &&
     !run &&
     !item &&
@@ -209,7 +210,7 @@ export function Automations() {
           </div>
         ) : firstRun ? (
           <div className="grow overflow-y-auto">
-            <AutomationsEmpty owner={activeWorkspace(session)?.role === 'owner'} />
+            <AutomationsEmpty />
           </div>
         ) : (
           <>

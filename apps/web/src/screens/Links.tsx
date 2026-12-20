@@ -87,15 +87,18 @@ export function Links() {
     typed === '' &&
     query === '' &&
     list.isSuccess &&
+    list.fetchStatus === 'idle' &&
     !list.hasNextPage &&
     links.length === 0;
   const inclusive = useTrackedLinks('', true, checkArchive);
+  const archiveReady = checkArchive && inclusive.isSuccess && inclusive.fetchStatus === 'idle';
+  const archivedOnly =
+    archiveReady &&
+    inclusive.data.pages.some((page) => page.links.length > 0) &&
+    inclusive.data.pages.every((page) => page.links.every((link) => link.archivedAt));
   const firstRun =
-    checkArchive &&
+    archiveReady &&
     settings.ready &&
-    list.fetchStatus === 'idle' &&
-    inclusive.isSuccess &&
-    inclusive.fetchStatus === 'idle' &&
     !inclusive.hasNextPage &&
     inclusive.data.pages.every((page) => page.links.length === 0);
   if (phone)
@@ -176,23 +179,30 @@ export function Links() {
                 {inclusive.error.message}
               </p>
             )}
-            {(list.isPending || settings.pending || (checkArchive && inclusive.isPending)) && (
+            {(list.isPending ||
+              settings.pending ||
+              (list.isFetching && !links.length) ||
+              (checkArchive && (inclusive.isPending || inclusive.isFetching))) && (
               <div className="flex flex-col gap-2" aria-hidden="true">
                 {['a', 'b', 'c'].map((row) => (
-                  <div key={row} className="h-[62px] animate-pulse rounded-panel bg-wash" />
+                  <div key={row} className="h-row animate-pulse rounded-panel bg-wash" />
                 ))}
               </div>
             )}
             {list.isSuccess &&
+              list.fetchStatus === 'idle' &&
+              !list.hasNextPage &&
               links.length === 0 &&
               typed.trim() === query &&
-              (!checkArchive || (inclusive.isSuccess && inclusive.fetchStatus === 'idle')) && (
+              (!checkArchive || archiveReady) && (
                 <p className="py-8 text-base text-muted" data-testid="links-none">
                   {query !== ''
                     ? `No link matches “${query}”.`
                     : archived
-                      ? 'No archived links.'
-                      : 'No active links.'}
+                      ? 'No links yet.'
+                      : archivedOnly
+                        ? 'Every link is archived. Turn on Show archived to see them.'
+                        : 'No active links.'}
                 </p>
               )}
             {links.length > 0 && (

@@ -320,7 +320,9 @@ describe('the list', () => {
     await started.promise;
     expect(screen.queryByTestId('links-empty')).toBeNull();
     reply.resolve();
-    expect(await screen.findByTestId('links-none')).toHaveTextContent('No active links.');
+    expect(await screen.findByTestId('links-none')).toHaveTextContent(
+      'Every link is archived. Turn on Show archived to see them.',
+    );
     await user.click(screen.getByRole('button', { name: 'Show archived' }));
     expect(await screen.findByTestId('link-card')).toHaveTextContent('october-issue');
   });
@@ -344,11 +346,28 @@ describe('the list', () => {
     expect(screen.queryByTestId('links-empty')).toBeNull();
   });
 
+  it('keeps paging available when an empty links page has a continuation', async () => {
+    linksOn();
+    server.use(
+      http.get('/v1/tracked-links', ({ request }) =>
+        HttpResponse.json(
+          new URL(request.url).searchParams.has('cursor')
+            ? { links: [LINK], nextCursor: null }
+            : { links: [], nextCursor: 'next' },
+        ),
+      ),
+    );
+    const { user } = mountAt('/links');
+    await user.click(await screen.findByRole('button', { name: 'Show more' }));
+    expect(await screen.findByTestId('link-card')).toHaveTextContent('october-issue');
+    expect(screen.queryByTestId('links-empty')).toBeNull();
+  });
+
   it('keeps one line when the archive is empty', async () => {
     linksOn();
     linkRoutes([]);
     mountAt('/links?archived=true');
-    expect(await screen.findByTestId('links-none')).toHaveTextContent('No archived links.');
+    expect(await screen.findByTestId('links-none')).toHaveTextContent('No links yet.');
     expect(screen.queryByTestId('links-empty')).toBeNull();
   });
 

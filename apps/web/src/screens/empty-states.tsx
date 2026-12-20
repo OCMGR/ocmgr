@@ -44,7 +44,7 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
       steps={[
         {
           title: 'Connect a destination',
-          body: 'Pick an app from the catalogue, such as HubSpot, ChatGPT or BigQuery.',
+          body: 'Pick an app from the catalogue, such as HubSpot, BigQuery or a webhook.',
           link: (
             <Link to="/destinations" search={owner ? { add: 'all' } : {}} className={stepLinkClass}>
               {owner ? 'Browse destinations →' : 'View destinations →'}
@@ -75,7 +75,7 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
   );
 }
 
-export function AutomationsEmpty({ owner }: { owner: boolean }) {
+export function AutomationsEmpty() {
   return (
     <EmptyState
       testId="automations-empty"
@@ -84,11 +84,9 @@ export function AutomationsEmpty({ owner }: { owner: boolean }) {
       body="Follow each step your workflow reports and see when it needs your input."
       actions={
         <>
-          {owner && (
-            <Link to="/destinations" search={{ add: 'all' }} className={primaryLinkClass}>
-              Connect an agent
-            </Link>
-          )}
+          <Link to="/destinations" hash="agent-subscriptions" className={primaryLinkClass}>
+            View agent subscriptions
+          </Link>
           <DocsLink href={docsUrl('events/automations')} className={guideButtonClass}>
             Read the Automations guide
           </DocsLink>
@@ -98,12 +96,8 @@ export function AutomationsEmpty({ owner }: { owner: boolean }) {
       steps={[
         {
           title: 'Connect an agent or workflow',
-          body: 'Pick ChatGPT, a Claude routine, n8n or Zapier from the catalogue.',
-          link: (
-            <Link to="/destinations" search={owner ? { add: 'all' } : {}} className={stepLinkClass}>
-              {owner ? 'Browse agents and workflows →' : 'View destinations →'}
-            </Link>
-          ),
+          body: 'Subscribe ChatGPT or Claude to Datum’s events, or start an n8n workflow or a Zap.',
+          link: <DocsLink href={docsUrl('agents/mcp-events')}>Events for agents →</DocsLink>,
         },
         {
           title: 'Turn on reporting',

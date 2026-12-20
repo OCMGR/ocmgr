@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { deferredResponse, mountAt } from './render.js';
 import { reset, STATS, server, setAuth, TAGS } from './server.js';
 
@@ -41,6 +41,38 @@ it('explains Outbox, with steps and guides, before anything is connected', async
   ).toHaveLength(4);
 });
 
+it('scales the decorative picture with its frame and stops observing on unmount', async () => {
+  const disconnect = vi.fn();
+  let resize: ((width: number) => void) | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe(node: Element) {
+        if (node.getAttribute('aria-hidden') === 'true')
+          resize = (width) => this.callback([{ contentRect: { width } }]);
+      }
+      disconnect = disconnect;
+    },
+  );
+  try {
+    nothingSent();
+    const { unmount } = mountAt('/outbox');
+    const empty = await screen.findByTestId('outbox-empty');
+    const frame = within(empty).getByText('Priya Nair').closest('[aria-hidden="true"]');
+    expect(frame).toHaveClass('hidden', 'lg:block');
+    expect(frame?.querySelector('a, button, input, [tabindex]')).toBeNull();
+    act(() => resize?.(280));
+    expect(frame?.firstElementChild).toHaveStyle({ transform: 'scale(0.5)' });
+    act(() => resize?.(700));
+    expect(frame?.firstElementChild).toHaveStyle({ transform: 'scale(1)' });
+    unmount();
+    expect(disconnect).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps the one-line empty view once a destination exists', async () => {
   nothingSent();
   server.use(
@@ -63,6 +95,10 @@ it('leaves the connect button out for someone who cannot add a destination', asy
   const empty = await screen.findByTestId('outbox-empty');
   expect(within(empty).queryByRole('link', { name: 'Connect a destination' })).toBeNull();
   expect(within(empty).getByRole('link', { name: 'Read the Outbox guide' })).toBeVisible();
+  expect(within(empty).getByRole('link', { name: 'View destinations →' })).toHaveAttribute(
+    'href',
+    '/destinations',
+  );
 });
 
 it('explains Automations before any run is reported', async () => {
@@ -73,6 +109,14 @@ it('explains Automations before any run is reported', async () => {
   expect(
     within(empty).getByRole('heading', { name: 'See what happens after the trigger' }),
   ).toBeVisible();
+  expect(within(empty).getByRole('link', { name: 'View agent subscriptions' })).toHaveAttribute(
+    'href',
+    '/destinations#agent-subscriptions',
+  );
+  expect(within(empty).getByRole('link', { name: 'Events for agents →' })).toHaveAttribute(
+    'href',
+    'https://ocmgr.com/docs/agents/mcp-events',
+  );
   expect(within(empty).getByRole('link', { name: 'Set up workflow reporting →' })).toHaveAttribute(
     'href',
     'https://ocmgr.com/docs/agents/workflow-reporting',
@@ -117,7 +161,7 @@ it.each([
   reply.resolve();
   expect(await screen.findByText(error)).toBeVisible();
   expect(screen.queryByTestId(`${page}-empty`)).toBeNull();
-  expect(screen.queryByText(/No active tags/)).toBeNull();
+  expect(screen.queryByText(/Every tag is archived/)).toBeNull();
 });
 
 it('does not redisplay cached empty segments during a refetch that fails', async () => {
@@ -154,7 +198,7 @@ it('keeps segment pagination available when the list reports more rows', async (
 it('keeps the archive reachable when every tag is archived', async () => {
   TAGS.splice(0, TAGS.length, ...TAGS.filter((t) => t.deletedAt));
   const { user } = mountAt('/tags');
-  expect(await screen.findByText('No active tags.')).toBeVisible();
+  expect(await screen.findByText(/Every tag is archived/)).toBeVisible();
   expect(screen.queryByTestId('tags-empty')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Archived' }));
   expect(await screen.findByText('early adopter')).toBeVisible();
@@ -333,3 +377,45 @@ it('waits for older receipts and preserves the picker if that check fails', asyn
   expect(screen.getByLabelText('Time range')).toBeVisible();
   expect(screen.queryByTestId('outbox-empty')).toBeNull();
 });
+
+it.each(['member', 'viewer'] as const)('keeps the normal Runs list for a %s', async (role) => {
+  setAuth({ workflows: true, role });
+  server.use(http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })));
+  mountAt('/automations');
+  expect(await screen.findByText(/No matching runs/)).toBeVisible();
+  expect(screen.getByRole('combobox', { name: 'Run status' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Agent actions' })).toBeVisible();
+  expect(screen.queryByTestId('automations-empty')).toBeNull();
+});
+
+it.each([
+  ['tags', '/v1/tags', { tags: [], total: 0, limit: 200 }, 'Archived'],
+  ['links', '/v1/tracked-links', { links: [], nextCursor: null }, 'Show archived'],
+] as const)(
+  'does not infer an empty or archived-only %s list from a failed archive check',
+  async (page, path, empty, toggle) => {
+    const started = deferredResponse();
+    const reply = deferredResponse();
+    server.use(
+      http.get('/v1/stats', () =>
+        HttpResponse.json({ ...STATS, trackedLinks: { enabled: true, hosts: [] } }),
+      ),
+      http.get(path, async ({ request }) => {
+        if (!new URL(request.url).searchParams.has('include_archived'))
+          return HttpResponse.json(empty);
+        started.resolve();
+        await reply.promise;
+        return failure();
+      }),
+    );
+    mountAt(`/${page}`);
+    await started.promise;
+    expect(screen.queryByTestId(`${page}-empty`)).toBeNull();
+    expect(screen.queryByText(/Every (tag|link) is archived/)).toBeNull();
+    reply.resolve();
+    expect(await screen.findByText('List unavailable')).toBeVisible();
+    expect(screen.getByRole('button', { name: toggle })).toBeVisible();
+    expect(screen.queryByTestId(`${page}-empty`)).toBeNull();
+    expect(screen.queryByText(/Every (tag|link) is archived/)).toBeNull();
+  },
+);
