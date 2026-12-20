@@ -28,7 +28,9 @@ const ReportTag = z
   .min(1)
   .max(60)
   .regex(/^[^\p{Cc}]+$/u);
-const ReportTags = z.array(ReportTag).max(20);
+const ReportTags = z
+  .array(ReportTag)
+  .max(20, 'A report can have up to 20 tags. Choose fewer tags and try again.');
 function uniqueTags(tags: string[]) {
   const seen = new Set<string>();
   return tags.filter((tag) => {
