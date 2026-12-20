@@ -69,7 +69,7 @@ describe.skipIf(databaseUrl() === null)('connection list output', () => {
     });
     expect(listed.connections.find((r) => r.id === ids[1]?.id)).toMatchObject({ internal: true });
     expect(listed.connections.find((r) => r.id === ids[2]?.id)).toMatchObject({
-      health: { state: 'attention', reason: 'setup_incomplete', fix: { action: 'open_setup' } },
+      health: { state: 'never', reason: 'setup_incomplete', fix: { action: 'open_setup' } },
     });
     expect(await h.json(`/v1/connections/${ids[1]?.id}`, { token: h.adminToken })).toMatchObject({
       name: 'enrichment:pdl',

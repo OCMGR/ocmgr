@@ -88,9 +88,13 @@ it.each([
   ],
   [{ runStatus: 'running' }, { state: 'ingesting' }],
   [{ hasRun: false, lastSuccessAt: null }, { state: 'never' }],
-  // Unfinished rather than broken: Needs attention opens no issue for these.
+  // Unfinished sources keep a repair even before the first run.
   [
     { hasRun: false, lastSuccessAt: null, missing: true },
+    { state: 'never', reason: 'setup_incomplete', fix: { action: 'open_setup' } },
+  ],
+  [
+    { hasRun: false, lastSuccessAt: null, missing: true, verifyFailed: true },
     { state: 'never', reason: 'setup_incomplete', fix: { action: 'open_setup' } },
   ],
   [
@@ -100,6 +104,18 @@ it.each([
   [
     { hasRun: false, lastSuccessAt: null, lastEventAt: now, missing: true },
     { state: 'attention', reason: 'setup_incomplete', fix: { action: 'open_setup' } },
+  ],
+  [
+    { hasRun: false, status: 'disconnected' },
+    { state: 'attention', reason: 'disconnected', fix: { action: 'reconnect' } },
+  ],
+  [
+    { lastSuccessAt: null, runStatus: 'failed', missing: true },
+    { state: 'attention', reason: 'setup_incomplete', fix: { action: 'open_setup' } },
+  ],
+  [
+    { direction: 'sink', hasRun: false, lastSuccessAt: null, status: 'disconnected' },
+    { state: 'attention', reason: 'disconnected', fix: { action: 'reconnect' } },
   ],
   [{ direction: 'sink', missing: true, verifyFailed: true }, { state: 'sink' }],
   [
@@ -115,6 +131,20 @@ it.each([
   [{ kind: 'csv', importComplete: true, newerImportStaged: true }, { state: 'healthy' }],
 ] as const)('derives health from committed state: %j', (input, expected) => {
   expect(sourceHealth({ ...base, ...input })).toEqual(expected);
+});
+
+it.each([
+  { status: 'error', missing: true },
+  { status: 'needs_reauth', missing: true },
+  { status: 'disconnected', emailScopeMissing: true },
+  { status: 'disconnected', verifyFailed: true },
+  { missing: true, verifyFailed: true, authenticationRejected: true },
+  { missing: true, unresolvedDeliveryFailed: true },
+  { missing: true, presenceFailingSince: now },
+] as const)('keeps failures visible before the first run: %j', (input) => {
+  expect(sourceHealth({ ...base, hasRun: false, lastSuccessAt: null, ...input }).state).toBe(
+    'attention',
+  );
 });
 
 it('directs unresolved delivery failures to the intake log', () => {

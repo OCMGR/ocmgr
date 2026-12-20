@@ -1,8 +1,9 @@
 import { act, screen, waitFor } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { activityRoutingDraft, routingDraftSearch } from '../src/lib/routing-draft.js';
-import { mountAt, pickSlackTarget } from './render.js';
-import { recorded, reset } from './server.js';
+import { deferredResponse, mountAt, pickSlackTarget } from './render.js';
+import { recorded, reset, server } from './server.js';
 
 beforeEach(reset);
 const member = '11111111-1111-4111-8111-111111111111';
@@ -173,6 +174,53 @@ it('does not offer Create for an all-sources rule with neither a member nor a se
     recorded.filter((r) => r.path === '/v1/routing-rules' && r.method === 'POST'),
   ).toHaveLength(0);
 });
+it('only offers current matches after late results, empty searches and failed refetches', async () => {
+  const { user, queryClient } = mountAt('/settings?section=routing&rule=new');
+  await user.click(await screen.findByRole('button', { name: '+ Add condition' }));
+  // Start recording after the shell's command palette has mounted.
+  const first = deferredResponse();
+  const searches: (string | null)[] = [];
+  let fail = false;
+  server.use(
+    http.get('/v1/members', async ({ request }) => {
+      const query = new URL(request.url).searchParams.get('query');
+      searches.push(query);
+      if (query === 'Pat') await first.promise;
+      if (fail) return new HttpResponse(null, { status: 503 });
+      return HttpResponse.json({
+        members: query === 'Patsy' ? [{ memberId: member, name: 'Patsy' }] : [],
+      });
+    }),
+  );
+  await user.click(screen.getByRole('menuitem', { name: 'Member' }));
+  const box = screen.getByRole('combobox', { name: 'Member' });
+  expect(box).toHaveAttribute('aria-expanded', 'false');
+  await user.type(box, 'Pat');
+  await waitFor(() => expect(searches).toEqual(['Pat']));
+  expect(screen.getByText('Searching…')).toBeVisible();
+  await user.keyboard('sy');
+  const option = await screen.findByRole('option', { name: 'Patsy' });
+  first.resolve();
+  await waitFor(() => expect(queryClient.isFetching({ queryKey: ['members'] })).toBe(0));
+  expect(option).toBeVisible();
+  expect(box).toHaveAttribute('aria-activedescendant', option.id);
+  fail = true;
+  await act(() => queryClient.invalidateQueries({ queryKey: ['members', 'Patsy'] }));
+  expect(await screen.findByText('Search unavailable')).toBeVisible();
+  expect(box).not.toHaveAttribute('aria-activedescendant');
+  await user.keyboard('{Enter}');
+  expect(box).toHaveAttribute('aria-expanded', 'true');
+  await user.keyboard('{Escape}');
+  expect(box).toHaveValue('');
+  expect(box).toHaveFocus();
+  fail = false;
+  await user.keyboard('Nobody');
+  expect(await screen.findByText('No members match')).toBeVisible();
+  await user.tab();
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(box).not.toHaveFocus();
+});
+
 it('drops a member that is not a UUID from the activity URL, and never asks the API with it', async () => {
   const { router } = mountAt('/activity?member=not-a-member&source=github');
   await waitFor(() => expect(recorded.some((r) => r.path === '/v1/activity')).toBe(true));

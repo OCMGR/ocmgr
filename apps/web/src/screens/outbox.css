@@ -41,6 +41,7 @@
   padding-top: 0;
 }
 .ob-tabs {
+  flex-wrap: wrap;
   padding: 2px;
   background: var(--color-wash);
   border-radius: var(--radius-panel);
