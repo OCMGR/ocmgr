@@ -157,17 +157,11 @@ On Linux, install the system libraries Playwright needs for Chromium.
 Use the repository's Node for CI. Only OpenClaw needs Node 24. The script
 installs Node 24.24.0 privately alongside OpenClaw and IRC 2026.12.16.
 
-Install curl, tar, git, shasum or sha256sum and Python with venv. Prefer
-Python 3.14 for the pinned Hermes revision. Set `DATUM_LIVE_PYTHON` to choose
-an interpreter. The script otherwise tries 3.14 through 3.11 in descending order.
-Hermes only supports 3.14 for running the gateway at this revision.
-
-Supply a local directory of wheels for that OS and Python in
-`~/.ocmgr/live-hosts/wheels`, or set `OCMGR_LIVE_WHEELS` to its absolute path.
-Include the build requirements (setuptools 84.2.1 and wheel 0.48.0), core
-dependencies, the `mcp` extra and their dependencies from the
-[Hermes manifest](https://github.com/NousResearch/hermes-agent/blob/6030806d3896835294d4af8f54e28b274cc29bf6/pyproject.toml).
-The installer uses pip offline. Hermes requires an editable install from source.
+Install curl, tar, git and shasum or sha256sum. The script needs no root access.
+Hermes installs from its own `uv.lock`, with the `mcp` extra, into a private
+environment. It uses Python 3.14, which this Hermes revision needs for its
+gateway, and uv downloads a managed build when the machine has none.
+Set `DATUM_LIVE_PYTHON` to an interpreter path to use another one.
 
 ```sh
 scripts/live-host-prereqs.sh

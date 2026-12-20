@@ -114,7 +114,7 @@ Docker, pg_dump 17+, age 1.3+ (post-quantum recipients; Ubuntu's package is
 older, so use the upstream release), jq, zip, GNU time (`/usr/bin/time`) and a `gh` that
 may post statuses, never read access to GitHub. Each remote also needs OpenSSL,
 Chromium's system libraries and its own live hosts. Run the setup script there
-with curl, tar, shasum or sha256sum, Python with venv and the local Hermes wheels.
+with curl, tar, git and shasum or sha256sum; it needs no root access.
 `--on auto` prefers this Mac
 for both detached and foreground PR runs: it uses `$OCMGR_CI_REMOTE` only
 when this Mac is busy and the remote is idle. When both machines are busy, PR runs stay here.
