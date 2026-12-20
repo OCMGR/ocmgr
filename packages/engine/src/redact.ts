@@ -626,6 +626,12 @@ export async function redactMember(
           sql`${schema.mcpSubscriptionMembers.createdAt}`,
         ),
       );
+    await tx.execute(
+      sql`update outcome_cases set member_id=null,anchor_id=gen_random_uuid(),activity_id=null,observed_id=null,observed_at=null,action_id=null,action_at=null,action_state=null,next_check=null,state='erased' where ${scopeWhere(scope, sql`member_id`, sql`created_at`)}`,
+    );
+    await tx.execute(
+      sql`update signal_deliveries set member_id=null,data='{}',next_try=null,state='erased' where ${scopeWhere(scope, sql`member_id`, sql`created_at`)}`,
+    );
     const subjects = schema.communityActionSubjects;
     await tx
       .update(subjects)

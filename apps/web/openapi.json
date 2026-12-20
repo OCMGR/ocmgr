@@ -13666,6 +13666,2227 @@
         }
       }
     },
+    "/v1/outcomes": {
+      "get": {
+        "operationId": "list_outcomes",
+        "summary": "List outcome plans and available tracking options",
+        "description": "List outcome plans and available tracking options\n\nNeeds the `read` scope. The same capability is `list_outcomes` over MCP and `ocmgr outcomes list` at a terminal.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "required": false,
+            "name": "days",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List outcome plans and available tracking options",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests allowed per rate-limit window.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "plans": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "revision": {
+                            "type": "integer"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "draft",
+                              "active",
+                              "paused",
+                              "archived"
+                            ]
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "definition": {
+                            "type": "object",
+                            "properties": {
+                              "start": {
+                                "type": "string",
+                                "enum": [
+                                  "first",
+                                  "activity",
+                                  "segment",
+                                  "question",
+                                  "workflow"
+                                ]
+                              },
+                              "startSegment": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "startActivity": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "startSource": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "rule": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "workflow": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "goal": {
+                                "type": "string",
+                                "enum": [
+                                  "contribution",
+                                  "activity",
+                                  "segment",
+                                  "reply",
+                                  "team_reply"
+                                ]
+                              },
+                              "goalActivity": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "goalSegment": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "source": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "manual": {
+                                "type": "boolean",
+                                "default": false
+                              },
+                              "hours": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 8760
+                              },
+                              "audience": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": [
+                                        "segment",
+                                        "tag"
+                                      ]
+                                    },
+                                    "id": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    },
+                                    "exclude": {
+                                      "type": "boolean",
+                                      "default": false
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "id"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "maxItems": 20,
+                                "default": []
+                              },
+                              "match": {
+                                "type": "string",
+                                "enum": [
+                                  "all",
+                                  "any"
+                                ],
+                                "default": "all"
+                              },
+                              "follow": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "welcome",
+                                  "invitation",
+                                  "thanks",
+                                  "resource",
+                                  "contact"
+                                ],
+                                "default": "welcome"
+                              },
+                              "once": {
+                                "type": "boolean",
+                                "default": true
+                              }
+                            },
+                            "required": [
+                              "start",
+                              "goal",
+                              "hours"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "since": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "revision",
+                          "state",
+                          "name",
+                          "definition",
+                          "since"
+                        ]
+                      }
+                    },
+                    "summary": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "met": {
+                            "type": "number"
+                          },
+                          "missed": {
+                            "type": "number"
+                          },
+                          "pending": {
+                            "type": "number"
+                          },
+                          "incomplete": {
+                            "type": "number"
+                          },
+                          "excluded": {
+                            "type": "number"
+                          },
+                          "acted": {
+                            "type": "number"
+                          },
+                          "before": {
+                            "type": "number"
+                          },
+                          "plan": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "current": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "met",
+                          "missed",
+                          "pending",
+                          "incomplete",
+                          "excluded",
+                          "acted",
+                          "before",
+                          "plan",
+                          "current"
+                        ]
+                      }
+                    },
+                    "segments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    },
+                    "rules": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    },
+                    "workflows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    },
+                    "activities": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "plans",
+                    "summary",
+                    "segments",
+                    "tags",
+                    "rules",
+                    "workflows",
+                    "activities",
+                    "sources"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "save_outcome",
+        "summary": "Save an outcome plan for future matches",
+        "description": "Save an outcome plan for future matches\n\nNeeds the `admin` scope. The same capability is `save_outcome` over MCP and `ocmgr outcomes save` at a terminal.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  },
+                  "request_key": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,96}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "draft",
+                      "active",
+                      "paused",
+                      "archived"
+                    ]
+                  },
+                  "definition": {
+                    "type": "object",
+                    "properties": {
+                      "start": {
+                        "type": "string",
+                        "enum": [
+                          "first",
+                          "activity",
+                          "segment",
+                          "question",
+                          "workflow"
+                        ]
+                      },
+                      "startSegment": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "startActivity": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "startSource": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "rule": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "workflow": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "goal": {
+                        "type": "string",
+                        "enum": [
+                          "contribution",
+                          "activity",
+                          "segment",
+                          "reply",
+                          "team_reply"
+                        ]
+                      },
+                      "goalActivity": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "goalSegment": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "source": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "manual": {
+                        "type": "boolean",
+                        "default": false
+                      },
+                      "hours": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8760
+                      },
+                      "audience": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "segment",
+                                "tag"
+                              ]
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "exclude": {
+                              "type": "boolean",
+                              "default": false
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 20,
+                        "default": []
+                      },
+                      "match": {
+                        "type": "string",
+                        "enum": [
+                          "all",
+                          "any"
+                        ],
+                        "default": "all"
+                      },
+                      "follow": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "welcome",
+                          "invitation",
+                          "thanks",
+                          "resource",
+                          "contact"
+                        ],
+                        "default": "welcome"
+                      },
+                      "once": {
+                        "type": "boolean",
+                        "default": true
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "goal",
+                      "hours"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "request_key",
+                  "name",
+                  "state",
+                  "definition"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Save an outcome plan for future matches",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests allowed per rate-limit window.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "draft",
+                        "active",
+                        "paused",
+                        "archived"
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    "definition": {
+                      "type": "object",
+                      "properties": {
+                        "start": {
+                          "type": "string",
+                          "enum": [
+                            "first",
+                            "activity",
+                            "segment",
+                            "question",
+                            "workflow"
+                          ]
+                        },
+                        "startSegment": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "startActivity": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "startSource": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "rule": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "workflow": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "goal": {
+                          "type": "string",
+                          "enum": [
+                            "contribution",
+                            "activity",
+                            "segment",
+                            "reply",
+                            "team_reply"
+                          ]
+                        },
+                        "goalActivity": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "goalSegment": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "manual": {
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "hours": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 8760
+                        },
+                        "audience": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "segment",
+                                  "tag"
+                                ]
+                              },
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "exclude": {
+                                "type": "boolean",
+                                "default": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "id"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 20,
+                          "default": []
+                        },
+                        "match": {
+                          "type": "string",
+                          "enum": [
+                            "all",
+                            "any"
+                          ],
+                          "default": "all"
+                        },
+                        "follow": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "welcome",
+                            "invitation",
+                            "thanks",
+                            "resource",
+                            "contact"
+                          ],
+                          "default": "welcome"
+                        },
+                        "once": {
+                          "type": "boolean",
+                          "default": true
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "goal",
+                        "hours"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "since": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "revision",
+                    "state",
+                    "name",
+                    "definition",
+                    "since"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "402": {
+            "$ref": "#/components/responses/Error402"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/v1/outcomes/preview": {
+      "post": {
+        "operationId": "preview_outcome",
+        "summary": "Estimate matches without enrolling members or sending messages",
+        "description": "Estimate matches without enrolling members or sending messages\n\nNeeds the `admin` scope. The same capability is `preview_outcome` over MCP and `ocmgr outcomes preview` at a terminal.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "definition": {
+                    "type": "object",
+                    "properties": {
+                      "start": {
+                        "type": "string",
+                        "enum": [
+                          "first",
+                          "activity",
+                          "segment",
+                          "question",
+                          "workflow"
+                        ]
+                      },
+                      "startSegment": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "startActivity": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "startSource": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "rule": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "workflow": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "goal": {
+                        "type": "string",
+                        "enum": [
+                          "contribution",
+                          "activity",
+                          "segment",
+                          "reply",
+                          "team_reply"
+                        ]
+                      },
+                      "goalActivity": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "goalSegment": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "source": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "manual": {
+                        "type": "boolean",
+                        "default": false
+                      },
+                      "hours": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8760
+                      },
+                      "audience": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "segment",
+                                "tag"
+                              ]
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "exclude": {
+                              "type": "boolean",
+                              "default": false
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "id"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 20,
+                        "default": []
+                      },
+                      "match": {
+                        "type": "string",
+                        "enum": [
+                          "all",
+                          "any"
+                        ],
+                        "default": "all"
+                      },
+                      "follow": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "welcome",
+                          "invitation",
+                          "thanks",
+                          "resource",
+                          "contact"
+                        ],
+                        "default": "welcome"
+                      },
+                      "once": {
+                        "type": "boolean",
+                        "default": true
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "goal",
+                      "hours"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "definition"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Estimate matches without enrolling members or sending messages",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests allowed per rate-limit window.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "candidates": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "eligible": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "candidates",
+                    "eligible",
+                    "note"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "402": {
+            "$ref": "#/components/responses/Error402"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/v1/outcomes/{id}": {
+      "get": {
+        "operationId": "get_outcome_report",
+        "summary": "Review outcome evidence, pending cases and prior results",
+        "description": "Review outcome evidence, pending cases and prior results\n\nNeeds the `read` scope. The same capability is `get_outcome_report` over MCP and `ocmgr outcomes report` at a terminal.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "required": false,
+            "name": "days",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "required": false,
+            "name": "revision",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "member",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "met",
+                "missed",
+                "incomplete",
+                "pending",
+                "excluded"
+              ]
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Review outcome evidence, pending cases and prior results",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests allowed per rate-limit window.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revision": {
+                      "type": "number"
+                    },
+                    "definition": {
+                      "type": "object",
+                      "properties": {
+                        "start": {
+                          "type": "string",
+                          "enum": [
+                            "first",
+                            "activity",
+                            "segment",
+                            "question",
+                            "workflow"
+                          ]
+                        },
+                        "startSegment": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "startActivity": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "startSource": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "rule": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "workflow": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "goal": {
+                          "type": "string",
+                          "enum": [
+                            "contribution",
+                            "activity",
+                            "segment",
+                            "reply",
+                            "team_reply"
+                          ]
+                        },
+                        "goalActivity": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "goalSegment": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "manual": {
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "hours": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 8760
+                        },
+                        "audience": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "segment",
+                                  "tag"
+                                ]
+                              },
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "exclude": {
+                                "type": "boolean",
+                                "default": false
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "id"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 20,
+                          "default": []
+                        },
+                        "match": {
+                          "type": "string",
+                          "enum": [
+                            "all",
+                            "any"
+                          ],
+                          "default": "all"
+                        },
+                        "follow": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "welcome",
+                            "invitation",
+                            "thanks",
+                            "resource",
+                            "contact"
+                          ],
+                          "default": "welcome"
+                        },
+                        "once": {
+                          "type": "boolean",
+                          "default": true
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "goal",
+                        "hours"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "counts": {
+                      "type": "object",
+                      "properties": {
+                        "met": {
+                          "type": "number"
+                        },
+                        "missed": {
+                          "type": "number"
+                        },
+                        "pending": {
+                          "type": "number"
+                        },
+                        "incomplete": {
+                          "type": "number"
+                        },
+                        "excluded": {
+                          "type": "number"
+                        },
+                        "acted": {
+                          "type": "number"
+                        },
+                        "before": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "met",
+                        "missed",
+                        "pending",
+                        "incomplete",
+                        "excluded",
+                        "acted",
+                        "before"
+                      ]
+                    },
+                    "previous": {
+                      "type": "object",
+                      "properties": {
+                        "met": {
+                          "type": "number"
+                        },
+                        "missed": {
+                          "type": "number"
+                        },
+                        "pending": {
+                          "type": "number"
+                        },
+                        "incomplete": {
+                          "type": "number"
+                        },
+                        "excluded": {
+                          "type": "number"
+                        },
+                        "acted": {
+                          "type": "number"
+                        },
+                        "before": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "met",
+                        "missed",
+                        "pending",
+                        "incomplete",
+                        "excluded",
+                        "acted",
+                        "before"
+                      ]
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "member": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "start": {
+                            "type": "string"
+                          },
+                          "deadline": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "observed": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "action": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "actionAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "memberRef": {
+                            "type": "string",
+                            "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
+                          },
+                          "memberLabel": {
+                            "type": "string"
+                          },
+                          "memberResolvable": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "member",
+                          "name",
+                          "start",
+                          "deadline",
+                          "state",
+                          "reason",
+                          "observed",
+                          "action",
+                          "actionAt"
+                        ]
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "definition",
+                    "counts",
+                    "previous",
+                    "entries",
+                    "next"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/v1/signal-webhooks": {
+      "get": {
+        "operationId": "list_signal_webhooks",
+        "summary": "Discover webhook topics, subscriptions and delivery status",
+        "description": "Discover webhook topics, subscriptions and delivery status\n\nNeeds the `admin` scope. The same capability is `list_signal_webhooks` over MCP and `ocmgr webhooks list` at a terminal.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "hook",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Discover webhook topics, subscriptions and delivery status",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests allowed per rate-limit window.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "topics": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "hooks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "topics": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "segment.member_entered",
+                                "segment.member_left",
+                                "member.tagged",
+                                "member.untagged",
+                                "activity.created",
+                                "workflow.dispatched",
+                                "workflow.started",
+                                "workflow.finished",
+                                "workflow.subject_linked",
+                                "community_action.recorded",
+                                "community_action.updated",
+                                "outcome.enrolled",
+                                "outcome.evaluated",
+                                "outcome.revised",
+                                "attention.opened",
+                                "attention.assigned",
+                                "attention.resolved",
+                                "attention.reopened",
+                                "attention.updated",
+                                "subject.erased"
+                              ]
+                            },
+                            "minItems": 1,
+                            "maxItems": 20
+                          },
+                          "filters": {
+                            "type": "object",
+                            "properties": {
+                              "service": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "source": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "workflow": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              },
+                              "segment": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "activity": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 160
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "tested": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "topics",
+                          "filters",
+                          "enabled",
+                          "tested"
+                        ]
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "deliveries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "hook": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "topic": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "created": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "attempts": {
+                            "type": "number"
+                          },
+                          "test": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "hook",
+                          "topic",
+                          "created",
+                          "state",
+                          "attempts",
+                          "test"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "topics",
+                    "hooks",
+                    "next",
+                    "deliveries"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "402": {
+            "$ref": "#/components/responses/Error402"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_signal_webhook",
+        "summary": "Create a disabled Outpost subscription and return its signing secret once",
+        "description": "Create a disabled Outpost subscription and return its signing secret once\n\nNeeds the `admin` scope. The same capability is `create_signal_webhook` over MCP and `ocmgr webhooks create` at a terminal.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "url": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "format": "uri"
+                  },
+                  "topics": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "segment.member_entered",
+                        "segment.member_left",
+                        "member.tagged",
+                        "member.untagged",
+                        "activity.created",
+                        "workflow.dispatched",
+                        "workflow.started",
+                        "workflow.finished",
+                        "workflow.subject_linked",
+                        "community_action.recorded",
+                        "community_action.updated",
+                        "outcome.enrolled",
+                        "outcome.evaluated",
+                        "outcome.revised",
+                        "attention.opened",
+                        "attention.assigned",
+                        "attention.resolved",
+                        "attention.reopened",
+                        "attention.updated",
+                        "subject.erased"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 20
+                  },
+                  "filters": {
+                    "type": "object",
+                    "properties": {
+                      "service": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "source": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "workflow": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "segment": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "activity": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "default": {},
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "name",
+                  "url",
+                  "topics"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Create a disabled Outpost subscription and return its signing secret once",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests allowed per rate-limit window.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "hook": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "topics": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "segment.member_entered",
+                              "segment.member_left",
+                              "member.tagged",
+                              "member.untagged",
+                              "activity.created",
+                              "workflow.dispatched",
+                              "workflow.started",
+                              "workflow.finished",
+                              "workflow.subject_linked",
+                              "community_action.recorded",
+                              "community_action.updated",
+                              "outcome.enrolled",
+                              "outcome.evaluated",
+                              "outcome.revised",
+                              "attention.opened",
+                              "attention.assigned",
+                              "attention.resolved",
+                              "attention.reopened",
+                              "attention.updated",
+                              "subject.erased"
+                            ]
+                          },
+                          "minItems": 1,
+                          "maxItems": 20
+                        },
+                        "filters": {
+                          "type": "object",
+                          "properties": {
+                            "service": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160
+                            },
+                            "source": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160
+                            },
+                            "workflow": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160
+                            },
+                            "segment": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "activity": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "tested": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "topics",
+                        "filters",
+                        "enabled",
+                        "tested"
+                      ]
+                    },
+                    "signingSecret": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "hook",
+                    "signingSecret"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "402": {
+            "$ref": "#/components/responses/Error402"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/v1/signal-webhooks/manage": {
+      "post": {
+        "operationId": "manage_signal_webhook",
+        "summary": "Test, enable or disable a webhook, or retry a failed delivery by its delivery ID",
+        "description": "Test, enable or disable a webhook, or retry a failed delivery by its delivery ID\n\nNeeds the `admin` scope. The same capability is `manage_signal_webhook` over MCP and `ocmgr webhooks manage` at a terminal.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "test",
+                      "enable",
+                      "disable",
+                      "retry"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "action"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Test, enable or disable a webhook, or retry a failed delivery by its delivery ID",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests allowed per rate-limit window.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "402": {
+            "$ref": "#/components/responses/Error402"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/v1/gateway-servers/{id}/actions": {
       "get": {
         "operationId": "list_gateway_actions",

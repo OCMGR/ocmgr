@@ -324,6 +324,31 @@ const outboxRoute = createRoute({
     }
   },
 });
+
+import { Outcomes } from './screens/Outcomes.js';
+import { WebhookHistory, Webhooks } from './screens/Webhooks.js';
+
+const outcomesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/outcomes',
+  component: Outcomes,
+  validateSearch: (s: Record<string, unknown>) => ({
+    ...uuidParam(s, 'plan'),
+    ...uuidParam(s, 'member'),
+  }),
+});
+const hooksRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/destinations/webhooks',
+  component: Webhooks,
+  validateSearch: (s: Record<string, unknown>) => (s.issues === true ? { issues: true } : {}),
+});
+const hookHistoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/outbox/webhooks',
+  component: WebhookHistory,
+  validateSearch: (s: Record<string, unknown>) => ({ ...uuidParam(s, 'hook') }),
+});
 const reportsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/reports',
@@ -1033,6 +1058,9 @@ export const routeTree = rootRoute.addChildren([
   factorSetupRoute,
   homeRoute,
   reportsRoute,
+  outcomesRoute,
+  hooksRoute,
+  hookHistoryRoute,
   attentionRoute,
   automationsRoute,
   outboxRoute,

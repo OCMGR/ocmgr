@@ -1,6 +1,63 @@
 import { TOOL_DEFINITIONS } from '@ocmgr/mcp';
 import { bindTool, int, object, only, str } from './shared.js';
 export const operationBindings = [
+  bindTool(TOOL_DEFINITIONS.list_outcomes, {
+    method: 'GET',
+    path: '/outcomes',
+    input: (c) => only({ days: int(c, 'days') }),
+  }),
+  bindTool(TOOL_DEFINITIONS.preview_outcome, {
+    method: 'POST',
+    path: '/outcomes/preview',
+    scope: 'admin',
+    input: (_c, body) => only({ ...object(body, 'request') }),
+  }),
+  bindTool(TOOL_DEFINITIONS.save_outcome, {
+    method: 'POST',
+    path: '/outcomes',
+    scope: 'admin',
+    input: (_c, body) => only({ ...object(body, 'request') }),
+  }),
+  bindTool(TOOL_DEFINITIONS.get_outcome_report, {
+    method: 'GET',
+    path: '/outcomes/:id',
+    provides: ['id'],
+    input: (c) =>
+      only({
+        id: c.req.param('id'),
+        days: int(c, 'days'),
+        revision: int(c, 'revision'),
+        state: str(c, 'state'),
+        member: str(c, 'member'),
+        cursor: str(c, 'cursor'),
+        limit: int(c, 'limit'),
+      }),
+  }),
+  bindTool(TOOL_DEFINITIONS.list_signal_webhooks, {
+    method: 'GET',
+    path: '/signal-webhooks',
+    scope: 'admin',
+    input: (c) =>
+      only({
+        hook: str(c, 'hook'),
+        state: str(c, 'state'),
+        cursor: str(c, 'cursor'),
+        limit: int(c, 'limit'),
+      }),
+  }),
+  bindTool(TOOL_DEFINITIONS.create_signal_webhook, {
+    method: 'POST',
+    path: '/signal-webhooks',
+    scope: 'admin',
+    input: (_c, body) => only({ ...object(body, 'request') }),
+  }),
+  bindTool(TOOL_DEFINITIONS.manage_signal_webhook, {
+    method: 'POST',
+    path: '/signal-webhooks/manage',
+    scope: 'admin',
+    input: (_c, body) => only({ ...object(body, 'request') }),
+  }),
+
   bindTool(TOOL_DEFINITIONS.list_gateway_actions, {
     method: 'GET',
     path: '/gateway-servers/:id/actions',

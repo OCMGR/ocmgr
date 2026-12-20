@@ -60,6 +60,34 @@ export async function journal(
   // A manual reopen keeps its command name in the activity history. Both
   // manual and automatic reopens use the same notification preference.
   const event = action === 'reopen' ? 'reopened' : action;
+  const topic = (
+    {
+      opened: 'opened',
+      reopened: 'reopened',
+      claim: 'assigned',
+      assign: 'assigned',
+      resolve: 'resolved',
+      resolved: 'resolved',
+      review: item.closedAt ? null : 'updated',
+    } as Record<string, string | null>
+  )[event];
+  if (topic && item.principal === 'workspace' && item.kind === 'issue') {
+    const detail = {
+      item_id: item.id,
+      episode: item.episode,
+      revision: item.version,
+      kind: item.kind,
+      source: item.source,
+      service: item.service,
+      reason_code: item.reason,
+      state: item.state,
+      affected_count: item.impact,
+      path: '/attention?item=' + item.id,
+    };
+    await tx.execute(
+      sql`select queue_signal(${'attention.' + topic},null,${JSON.stringify(detail)}::jsonb) where not exists(select from attention_followers where item_id=${item.id} and recipient='workspace' and muted_until>now())`,
+    );
+  }
   // Only explicitly subscribed recipients can generate a delivery intent.
   await tx.execute(sql`insert into attention_notifications(item_id,recipient,key,kind)
  select ${item.id},recipient,${`${item.id}:${item.episode}:${key}`},${event}

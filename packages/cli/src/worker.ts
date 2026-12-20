@@ -227,6 +227,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
       );
     });
   const attention = attentionJob({
+    client: () => eventsClientFromEnv(env),
     descriptor: connectionHealthDescriptor,
     setup: {
       connectorFor: options.connectorFor ?? connectorForConnection,

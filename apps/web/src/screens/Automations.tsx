@@ -109,9 +109,14 @@ export function Automations() {
         title="Automations"
         summary="Follow runs and actions across your connected tools"
         actions={
-          <Link className="text-accent" to="/outbox">
-            View deliveries →
-          </Link>
+          <>
+            <Link className="mr-4 text-accent" to="/outcomes">
+              Outcomes
+            </Link>
+            <Link className="text-accent" to="/outbox">
+              View deliveries →
+            </Link>
+          </>
         }
       />
       <div className="ob">

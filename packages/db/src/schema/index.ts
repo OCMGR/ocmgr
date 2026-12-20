@@ -32,6 +32,7 @@ export * from './organisation-exclusions.js';
 export * from './organisation-sets.js';
 export * from './outbound-publications.js';
 export * from './outbox.js';
+export * from './outcomes.js';
 export * from './pieces.js';
 export * from './presence.js';
 export * from './quiz-results.js';

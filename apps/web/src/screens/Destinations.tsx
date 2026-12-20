@@ -189,6 +189,11 @@ export function Destinations() {
         }
       />
       <SettingsLeaveGuard dirty={false} secret={secret !== null} />
+      {isOwner && !detail && !picking && (
+        <Link className="mx-6 my-2 text-cell text-accent" to="/destinations/webhooks">
+          Analytics and issue webhooks →
+        </Link>
+      )}
       {picking ? (
         <DestinationCatalogue
           items={options}

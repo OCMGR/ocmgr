@@ -1,0 +1,120 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { workspaces } from './tables.js';
+import {
+  tenantPolicy,
+  timestamptz,
+  uuidPrimaryKey,
+  workspaceIdColumn,
+  writeStamp,
+} from './tenant.js';
+
+const base = () => ({
+  id: uuidPrimaryKey(),
+  workspaceId: workspaceIdColumn().references(() => workspaces.id),
+  createdAt: writeStamp('created_at'),
+});
+const body = (name: string) => jsonb(name).$type<Record<string, unknown>>().notNull();
+export const outcomePlans = pgTable(
+  'outcome_plans',
+  {
+    ...base(),
+    name: text('name').notNull(),
+    definition: body('definition'),
+    revision: integer('revision').notNull().default(1),
+    state: text('state').notNull(),
+    since: writeStamp('since'),
+    key: text('request_key').notNull(),
+  },
+  (t) => [
+    tenantPolicy(),
+    uniqueIndex('outcome_plan_key').on(t.workspaceId, t.key),
+    uniqueIndex('outcome_plan_ws').on(t.workspaceId, t.id),
+    index('outcome_active').on(t.workspaceId, t.state),
+  ],
+);
+export const outcomeCases = pgTable(
+  'outcome_cases',
+  {
+    ...base(),
+    planId: uuid('plan_id').notNull(),
+    revision: integer('revision').notNull(),
+    definition: body('definition'),
+    memberId: uuid('member_id'),
+    anchorId: uuid('anchor_id').notNull(),
+    activityId: uuid('activity_id'),
+    connectionId: uuid('connection_id'),
+    startedAt: timestamptz('started_at').notNull(),
+    deadline: timestamptz('deadline').notNull(),
+    nextCheck: timestamptz('next_check'),
+    state: text('state').notNull().default('pending'),
+    reason: text('reason'),
+    observedId: uuid('observed_id'),
+    observedAt: timestamptz('observed_at'),
+    actionId: uuid('action_id'),
+    actionAt: timestamptz('action_at'),
+    actionState: text('action_state'),
+    updatedAt: writeStamp('updated_at'),
+  },
+  (t) => [
+    tenantPolicy(),
+    foreignKey({
+      columns: [t.workspaceId, t.planId],
+      foreignColumns: [outcomePlans.workspaceId, outcomePlans.id],
+    }),
+    uniqueIndex('outcome_anchor').on(t.workspaceId, t.planId, t.anchorId),
+    index('outcome_page').on(t.workspaceId, t.planId, t.revision, t.startedAt, t.id),
+    index('outcome_member').on(t.workspaceId, t.memberId, t.planId, t.startedAt),
+    index('outcome_due').on(t.workspaceId, t.nextCheck, t.id).where(sql`next_check is not null`),
+    index('outcome_activity').on(t.workspaceId, t.activityId),
+    index('outcome_observation').on(t.workspaceId, t.observedId),
+  ],
+);
+// Isolated Outpost tenants have no portal. URLs and signing secrets live in Outpost only.
+export const signalWebhooks = pgTable(
+  'signal_webhooks',
+  {
+    ...base(),
+    name: text('name').notNull(),
+    destination: text('destination').notNull(),
+    topics: text('topics').array().notNull(),
+    filters: body('filters'),
+    enabled: boolean('enabled').notNull().default(false),
+    tested: boolean('tested').notNull().default(false),
+  },
+  (t) => [tenantPolicy(), uniqueIndex('signal_hook_ws').on(t.workspaceId, t.id)],
+);
+export const signalDeliveries = pgTable(
+  'signal_deliveries',
+  {
+    ...base(),
+    hookId: uuid('hook_id').notNull(),
+    topic: text('topic').notNull(),
+    memberId: uuid('member_id'),
+    data: body('data'),
+    attempts: integer('attempts').notNull().default(0),
+    state: text('state').notNull().default('queued'),
+    nextTry: timestamptz('next_try').defaultNow(),
+    test: boolean('test').notNull().default(false),
+  },
+  (t) => [
+    tenantPolicy(),
+    foreignKey({
+      columns: [t.workspaceId, t.hookId],
+      foreignColumns: [signalWebhooks.workspaceId, signalWebhooks.id],
+    }),
+    index('signal_claim').on(t.workspaceId, t.nextTry, t.id).where(sql`next_try is not null`),
+    index('signal_page').on(t.workspaceId, t.createdAt, t.id),
+    index('signal_member').on(t.workspaceId, t.memberId),
+  ],
+);

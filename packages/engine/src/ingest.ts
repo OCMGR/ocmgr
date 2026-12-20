@@ -1357,7 +1357,14 @@ export async function ingest(
       });
     }
   }
-  if (!input.historical) await recordEvents(tx, createdEvents);
+  if (!input.historical) {
+    await recordEvents(tx, createdEvents);
+    if (activityEventInputs.length)
+      await enrolActivities(
+        tx,
+        activityEventInputs.map((a) => a.activityId),
+      );
+  }
 
   /*
    * Segment membership, last, in the same transaction.
@@ -1389,3 +1396,5 @@ export async function ingest(
     for (const [runId, result] of receipts) input.receiptRuns.report(runId, result);
   return result;
 }
+
+import { enrolActivities } from './outcomes.js';
