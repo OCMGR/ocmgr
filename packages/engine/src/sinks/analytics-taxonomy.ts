@@ -1,6 +1,10 @@
 /** Names for chart pickers. Never interpolate a free-form activity type, a
  * connection name or a payload value into a vendor's event/property catalogue. */
-import { PASSIVE_EVENT_TYPES, VOCABULARY_ACTIVITY_TYPES } from '../activity-types.js';
+import {
+  PASSIVE_EVENT_TYPES,
+  QUESTION_EVENT_TYPES,
+  VOCABULARY_ACTIVITY_TYPES,
+} from '../activity-types.js';
 import { NON_CONTRIBUTION_TYPES } from '../analytics-contribution.js';
 
 const lifecycle = new Set<string>(NON_CONTRIBUTION_TYPES);
@@ -206,22 +210,24 @@ export function descriptiveActivity(input: {
           /^[\p{L}\p{N}_-]{1,100}$/u.test(payload.channel_name)
         ? `#${payload.channel_name}`
         : undefined;
-  const reply =
-    type === 'message' && (slack || discord)
-      ? typeof (slack ? payload.thread_ts : payload.reply_to_message_id) === 'string'
-      : undefined;
-  const forumCategory =
-    source === 'discourse' &&
-    typeof payload.category === 'string' &&
-    /^[\p{L}\p{N}][\p{L}\p{N} &_.-]{0,99}$/u.test(payload.category)
-      ? payload.category
-      : undefined;
+  // A Discourse category slug does not prove that the category is public.
+  // Use the structure of the conversation without forwarding its category.
+  let reply: boolean | undefined;
+  if (type === 'message') {
+    if (slack) reply = typeof payload.thread_ts === 'string';
+    if (discord) reply = typeof payload.reply_to_message_id === 'string';
+  } else if (
+    ['Reply Posted', 'Thread Reply Posted', 'Comment Posted', 'Answer Posted'].includes(action)
+  ) {
+    reply = true;
+  } else if (QUESTION_EVENT_TYPES.has(type) || action === 'Post Created') {
+    reply = false;
+  }
   return descriptiveEvent(input.adapter, action, {
     Source: label,
     'Activity Category': category(type, action),
     'Is Contribution': !lifecycle.has(type),
     'Activity Tags': input.tags,
-    'Forum Category': forumCategory,
     Repository: source === 'github' ? container : undefined,
     Channel: channel,
     'Channel ID':

@@ -364,19 +364,33 @@ describe('descriptive analytics events', () => {
     expect(event.insertId).toBe(
       analyticsActivityEvent({ ...issue, config: AnalyticsSinkConfig.parse({}) }).insertId,
     );
-    expect(
-      analyticsActivityEvent({
-        ...input,
-        source: 'discourse',
-        type: 'topic_created',
-        payload: { category: 'Getting Started' },
-      }).properties?.['Community Forum Category'],
-    ).toBe('Getting Started');
     expect(analyticsActivityEvent({ ...input, adapter: 'posthog' })).toMatchObject({
       name: 'community_message_sent',
       properties: { community_source: 'Slack', community_channel: '#help' },
     });
   });
+  it.each([
+    ['discourse', 'topic_created', false],
+    ['discourse', 'post_created', true],
+    ['flarum', 'post_created', true],
+    ['circle', 'post_created', false],
+    ['gradual', 'gradual.forum_comment_created', true],
+  ] as const)(
+    'distinguishes %s %s without exporting restricted categories',
+    (source, type, reply) => {
+      const event = analyticsActivityEvent({
+        ...input,
+        source,
+        type,
+        ref: null,
+        personal: true,
+        payload: { category: 'staff-only', category_id: 634 },
+      });
+      expect(event.properties?.['Community Is Reply']).toBe(reply);
+      expect(JSON.stringify(event)).not.toContain('staff-only');
+      expect(event.properties).not.toHaveProperty('Community Forum Category');
+    },
+  );
   it('sends chart dimensions and vendor identifiers through Mixpanel strict import', async () => {
     const event = analyticsActivityEvent({ ...input, adapter: 'mixpanel' });
     let sent: unknown;
