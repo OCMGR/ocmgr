@@ -16,6 +16,8 @@ export interface Selection {
   because?: Record<string, string>;
   projects: string[];
   zapier: boolean;
+  live: boolean;
+  liveBecause: string | null;
 }
 export const FULL_FILES: Set<string>;
 export const FULL_PREFIXES: string[];

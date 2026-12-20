@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import type { TestDatabase } from '../../../packages/db/test/harness.js';
+import { linuxGateway, publishedPostgres } from './host-reporting/network.js';
 
 export const OLD_OUTPOST =
   'hookdeck/outpost:v1.2.0@sha256:cd4e86c83f2fd507d394a59a86f1cce0cd50a4762976b2af782c480ff759aa6d';
@@ -20,6 +21,7 @@ export const waitFor = async (check: () => Promise<boolean>, ms = 45_000) => {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 };
+
 export function liveStack() {
   const prefix = `ocmgr-outpost-upgrade-${process.pid}-${randomBytes(4).toString('hex')}`;
   const dir = mkdtempSync(join(tmpdir(), 'ocmgr-outpost-upgrade-'));
@@ -124,6 +126,8 @@ export function liveStack() {
     ]);
   };
   let url = '';
+  let postgres: string | undefined;
+  let callbackHost = 'host-gateway';
   return {
     apiKey,
     get url() {
@@ -131,13 +135,49 @@ export function liveStack() {
     },
     env,
     docker,
+    // Point the container and listener at the same private bridge, even if
+    // the daemon has a custom host-gateway. Desktop forwards to loopback.
+    callbackAddress() {
+      if (process.platform !== 'linux') return '127.0.0.1';
+      callbackHost = linuxGateway(prefix, (name) =>
+        docker([
+          'network',
+          'inspect',
+          name,
+          '--format',
+          '{{range .IPAM.Config}}{{println .Gateway}}{{end}}',
+        ]),
+      );
+      return callbackHost;
+    },
     async prepare(t: TestDatabase) {
       docker(['network', 'create', prefix]);
       const password = randomBytes(24).toString('hex');
       // A disposable database only. The role is exactly migration 0039's role.
       await t.superuser.query(`ALTER ROLE ocmgr_outpost LOGIN PASSWORD '${password}'`);
       const pg = new URL(t.url);
-      pg.hostname = 'host.docker.internal';
+      // On Linux host-gateway cannot reach the harness's 127.0.0.1::5432.
+      // Join only the matching disposable cluster to this private network.
+      // Keep the host port loopback-only and leave caller-supplied DBs alone.
+      if (
+        process.platform === 'linux' &&
+        pg.hostname === '127.0.0.1' &&
+        !process.env.DATABASE_URL &&
+        !process.env.OCMGR_TEST_DATABASE_URL
+      ) {
+        const containers = docker([
+          'ps',
+          '--filter',
+          'name=ocmgr-test-',
+          '--format',
+          '{{.Names}} {{.Ports}}',
+        ]);
+        const name = publishedPostgres(containers, pg.port);
+        docker(['network', 'connect', '--alias', 'fixture-postgres', prefix, name]);
+        postgres = name;
+        pg.hostname = 'fixture-postgres';
+        pg.port = '5432';
+      } else pg.hostname = 'host.docker.internal';
       pg.username = 'ocmgr_outpost';
       pg.password = password;
       pg.searchParams.set('search_path', 'outpost');
@@ -177,7 +217,7 @@ export function liveStack() {
         image,
         [
           '--add-host',
-          'host.docker.internal:host-gateway',
+          `host.docker.internal:${callbackHost}`,
           '--env-file',
           envFile,
           '-p',
@@ -238,6 +278,11 @@ export function liveStack() {
       for (const name of names.reverse()) {
         try {
           docker(['rm', '-f', '-v', name]);
+        } catch {}
+      }
+      if (postgres) {
+        try {
+          docker(['network', 'disconnect', prefix, postgres]);
         } catch {}
       }
       try {

@@ -150,8 +150,33 @@ These tests use simulated hosts and local SQLite. Verify a test subscription bef
 
 ## Run the live Outbox regression suite
 
-Run from a checkout with workspace dependencies installed. Use Docker Desktop on macOS,
-OpenSSL, Node 24.24 and pnpm. Leave loopback ports 19893–19898 free and run one copy at a time.
+Run `scripts/live-host-prereqs.sh` once per machine, then `pnpm ci:local live`
+from a clean checkout. Use Docker Desktop on macOS or Docker Engine on Linux,
+OpenSSL and pnpm. Leave ports 19893–19898 free and run one copy at a time.
+On Linux, install Chromium's system packages once, as root:
+`sudo env "PATH=$PATH" pnpm --filter @ocmgr/web exec playwright install-deps chromium-headless-shell`.
+Use the repository's Node for CI. Only OpenClaw needs Node 24. The script
+installs Node 24.24.0 privately alongside OpenClaw and IRC 2026.12.16.
+
+Install curl, tar, git and shasum or sha256sum. The script needs no root access.
+Hermes installs from its own `uv.lock`, with the `mcp` extra, into a private
+environment. It uses Python 3.14, which this Hermes revision needs for its
+gateway, and uv downloads a managed build when the machine has none.
+Set `DATUM_LIVE_PYTHON` to an interpreter path to use another one.
+
+```sh
+scripts/live-host-prereqs.sh
+scripts/live-host-prereqs.sh --check
+pnpm ci:local live
+```
+
+CI reads `~/.ocmgr/live-hosts/env` automatically. If you set
+`OCMGR_LIVE_HOSTS_DIR` for setup, point `OCMGR_LIVE_HOSTS_ENV` at its `env` file
+for CI. Exported host paths take precedence. A missing prerequisite fails the run.
+The release train requires `live` alongside `all`. Pull requests run it when
+`node scripts/ci-changed.mjs` lists the live suites.
+
+To run by hand, install workspace dependencies first with `pnpm install`.
 Use absolute paths to an installed OpenClaw CLI (tested with 2026.12.16), its matching
 unpacked IRC plugin, and Python (tested with 3.14) with the Hermes revision above and MCP support installed.
 For the IRC plugin, unpack `npm pack --ignore-scripts @openclaw/irc@2026.12.16` into a separate directory
@@ -159,14 +184,14 @@ and point the variable at the extracted `package` folder.
 
 ```sh
 export DATUM_HERMES_PYTHON=/absolute/path/to/hermes/venv/bin/python
-export DATUM_OPENCLAW=/absolute/path/to/node_modules/.bin/openclaw
+export DATUM_OPENCLAW=/absolute/path/to/live-hosts/bin/openclaw
 export DATUM_IRC_PLUGIN=/absolute/path/to/irc/package
 docker build -t ocmgr-outpost:cf-flypabvs -f deploy/events/Dockerfile.outpost .
 pnpm --filter @ocmgr/web exec playwright install chromium --only-shell
 pnpm --filter @ocmgr/web build
 OCMGR_HOST_REPORTING_LIVE=1 OCMGR_REQUIRE_DOCKER=1 \
   pnpm exec vitest run apps/api/test/host-reporting-live.test.ts \
-    apps/api/test/attention-live.test.ts --no-file-parallelism --reporter=verbose
+    apps/api/test/attention-live.test.ts --no-file-parallelism --maxWorkers 1 --reporter=verbose
 ```
 
 Rebuild the web app after UI changes. The suite starts temporary host profiles, installs
