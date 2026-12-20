@@ -331,6 +331,10 @@ export async function deliverRoutine(
     }
     const provider = destination.provider;
     if (!isAutomation(provider) && provider !== 'claude_routine') return skip('invalid_url');
+    // n8n and Zapier must claim each delivery through the callback, which is refused
+    // while workflows are off. Sending anyway would only start runs that fail and retry.
+    if ((provider === 'n8n' || provider === 'zapier') && process.env.OCMGR_WORKFLOWS === 'off')
+      return skip('workflows_off');
     if (!row.test && provider === 'claude_routine')
       text += await routineReportContext(tx, destination.id, row.eventId, id);
     // Vault fence shared (or held exclusive): only excludes erasure and rotation (ADR 0053).

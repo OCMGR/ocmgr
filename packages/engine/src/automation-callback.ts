@@ -166,6 +166,19 @@ export async function automationCallback(
     if (delivery.consumedAt) return { ok: true, proceed: false };
     const secrets = zap ? undefined : await automationSecrets(tx, route);
     const read = !!secrets?.read_key;
+    // n8n numbers executions per instance and restarts at 1 after a database reset.
+    // The newest claim owns the number; an older, finished delivery stops being checked.
+    if (!zap)
+      await tx
+        .update(deliveries)
+        .set({ providerRun: null, checkAfter: null })
+        .where(
+          and(
+            eq(deliveries.destinationId, route.id),
+            eq(deliveries.providerRun, q.execution_id ?? unavailable()),
+            sql`${deliveries.id}<>${id}`,
+          ),
+        );
     await tx
       .update(deliveries)
       .set({

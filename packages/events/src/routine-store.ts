@@ -164,6 +164,11 @@ async function saveAutomation(
   actor: Actor,
   row?: typeof destinations.$inferSelect,
 ) {
+  if (provider !== 'chatgpt_workspace_agent' && process.env.OCMGR_WORKFLOWS === 'off')
+    throw new DestinationConfigError(
+      'Workflow reporting is off on this instance.',
+      'n8n and Zapier destinations confirm each delivery through workflow reporting. Set OCMGR_WORKFLOWS=on.',
+    );
   const id = row?.id ?? `cr_${randomUUID()}`;
   const old = row ? await automationSecrets(tx, row) : {};
   const fields = { ...row?.providerConfig, ...input.config };

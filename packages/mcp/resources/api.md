@@ -2702,7 +2702,7 @@ for populated-default conversion, sweep bounds and operator checks.
 
 ## Tool index
 
-The catalogue has 272 MCP tools. Each one is also a CLI command and a REST route.
+The catalogue has 273 MCP tools. Each one is also a CLI command and a REST route.
 
 | Tool | CLI | Route | Scope and notes |
 |---|---|---|---|
@@ -2712,6 +2712,7 @@ The catalogue has 272 MCP tools. Each one is also a CLI command and a REST route
 | `decide_gateway_request` | `ocmgr gateway decision` | `POST /v1/gateway-requests/{id}/decision` | admin |
 | `configure_workflow_reporting` | `ocmgr events reporting` | `PUT /v1/events/subscriptions/{id}/reporting` | write |
 | `start_workflow_run` | `ocmgr events run start` | `POST /v1/workflow-runs` | write |
+| `automation_callback` | `ocmgr automations callback` | `POST /v1/automations/callback` | write |
 | `report_workflow_progress` | `ocmgr events run report` | `POST /v1/workflow-runs/{run_id}/updates` | write |
 | `get_workflow_run` | `ocmgr events run show` | `GET /v1/workflow-runs/{id}` | read |
 | `list_member_timeline` | `ocmgr actions timeline` | `GET /v1/members/{id}/timeline` | read |

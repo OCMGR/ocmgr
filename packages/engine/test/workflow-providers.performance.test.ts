@@ -76,6 +76,21 @@ it('uses one OpenAI idempotency key, requests tracking only on opt-in and keeps 
     ),
   ).toBe('unavailable');
 });
+it('reads n8n execution IDs whether the API returns them as strings or numbers', async () => {
+  for (const ids of [
+    { id: '11', workflowId: '77' },
+    { id: 11, workflowId: 77 },
+  ])
+    expect(
+      await checkProvider(
+        'n8n',
+        { workflow_id: '77' },
+        { endpoint: url, read_key: token },
+        '11',
+        async () => Response.json({ ...ids, status: 'success' }),
+      ),
+    ).toBe('completed');
+});
 it('rejects conflicting Claude IDs without repeating a fire', async () => {
   const result = await fireRoutine(
     { url: 'https://api.anthropic.com/v1/claude_code/routines/trig_A/fire', token, text: 'test' },
@@ -263,6 +278,88 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     const report = await call(failure);
     expect(await call(failure)).toEqual(report);
     expect((await run((tx) => summariseAttention(tx, owner))).issues).toBe(1);
+  });
+  it('lets a reset n8n instance reuse an execution number for a new delivery', async () => {
+    const { run, id, call, subscription } = await setup('n8n');
+    const ref = { workflow_id: '71', execution_id: '1' };
+    await deliverRoutine(run, id, {
+      fetch: async () => {
+        await call({ ...ref, action: 'claim', delivery: id });
+        return Response.json({ ok: true });
+      },
+    });
+    await run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: randomUUID(), sources: ['github'], profile: { name: 'Later' } },
+      }),
+    );
+    const [next] = await run((tx) => sweepRoutines(tx));
+    const second = next?.id ?? '';
+    expect(second).not.toBe(id);
+    let claim: Awaited<ReturnType<typeof call>> | undefined;
+    await deliverRoutine(run, second, {
+      fetch: async () => {
+        claim = await call({ ...ref, action: 'claim', delivery: second });
+        return Response.json({ ok: true });
+      },
+    });
+    expect(claim).toMatchObject({ ok: true, proceed: true });
+    const rows = await run((tx) =>
+      tx.execute<{ id: string; provider_run: string | null }>(
+        sql`select id,provider_run from routine_deliveries where destination_id=${subscription} order by created_at`,
+      ),
+    );
+    expect(rows.rows).toEqual([
+      { id, provider_run: null },
+      { id: second, provider_run: '1' },
+    ]);
+    // A failure for execution 1 now reaches the delivery that owns it.
+    const failed = await call({
+      ...ref,
+      action: 'checkpoint',
+      state: 'failed',
+      reason: 'unknown',
+      checkpoint_id: 'execution_failed',
+      final: true,
+    });
+    expect(failed.run_id).toBe(claim?.run_id);
+  });
+  it('neither creates nor sends n8n deliveries while workflows are off', async () => {
+    const { run, id, ws } = await setup('n8n');
+    vi.stubEnv('OCMGR_WORKFLOWS', 'off');
+    try {
+      let sent = 0;
+      await deliverRoutine(run, id, {
+        fetch: async () => {
+          sent++;
+          return Response.json({ ok: true });
+        },
+      });
+      expect(sent).toBe(0);
+      const row = await run((tx) =>
+        tx.execute<{ status: string; error_code: string | null }>(
+          sql`select status,error_code from routine_deliveries where id=${id}`,
+        ),
+      );
+      expect(row.rows[0]).toEqual({ status: 'skipped', error_code: 'workflows_off' });
+      await expect(
+        t.db.tenant(ws, (tx) =>
+          createRoutine(
+            tx,
+            {
+              type: 'n8n',
+              topics: ['member.created'],
+              config: { workflow: 'Off', workflow_id: '9', reporter_key: randomUUID() },
+              credentials: { token, endpoint: url },
+            },
+            actor,
+          ),
+        ),
+      ).rejects.toThrow(/Workflow reporting is off/);
+    } finally {
+      vi.stubEnv('OCMGR_WORKFLOWS', undefined);
+    }
   });
   it('finds only due reads in a backlog and bounds indexed paging', async () => {
     const { subscription, run } = await setup('chatgpt_workspace_agent');

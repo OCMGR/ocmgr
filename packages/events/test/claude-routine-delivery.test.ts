@@ -725,6 +725,38 @@ describe.skipIf(databaseUrl() === null)('direct routine sender', () => {
       { singletonKey: row.id },
     );
   });
+  it('queues provider status checks behind sends, at a lower priority', async () => {
+    const row = await testDelivery();
+    await t.superuser.query(
+      "update routine_deliveries set check_after=now()-interval '1 second' where id=$1",
+      [row.id],
+    );
+    const jobs = routineJobs('off', async () => undefined);
+    const enqueue = vi.fn(async () => randomUUID());
+    try {
+      await jobs.sweep.run(
+        {},
+        {
+          db: t.db,
+          jobId: randomUUID(),
+          jobName: jobs.sweep.name,
+          now: () => new Date(),
+          log: vi.fn(),
+          enqueue,
+        },
+      );
+    } finally {
+      await t.superuser.query('update routine_deliveries set check_after=null where id=$1', [
+        row.id,
+      ]);
+    }
+    const calls = enqueue.mock.calls as unknown as [unknown, { poll?: boolean }, object][];
+    const send = calls.findIndex((c) => c[1].poll === undefined);
+    const check = calls.findIndex((c) => c[1].poll === true);
+    expect(send).toBeGreaterThanOrEqual(0);
+    expect(check).toBeGreaterThan(send);
+    expect(calls[check]?.[2]).toEqual({ singletonKey: `poll:${row.id}`, priority: -1 });
+  });
   it('holds hosted event sends at the cap, lets erasure and tests through, and resumes once', async () => {
     const workspaceId = await seedDeliveryWorkspace(t);
     const tenant: TenantRunner = (fn) => t.db.tenant(workspaceId, fn);
