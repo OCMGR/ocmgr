@@ -513,6 +513,7 @@ async function main() {
             OCMGR_REQUIRE_DOCKER: '1',
             OCMGR_HOST_REPORTING_LIVE: '0',
             OCMGR_REQUIRE_BACKUP_TOOLS: '1',
+            // undefined drops an inherited value: spawn omits undefined variables.
             OCMGR_CI_PROGRESS: progress,
             ...env,
           },

@@ -10,6 +10,9 @@ export const LIVE_TESTS = [
 ];
 
 // A trailing slash selects a directory. Everything else is an exact path.
+// Hub files most pull requests touch (the tool index, tool privacy, the v1
+// router, the MCP endpoint, events jobs/publish/outpost, Home) are left out
+// on purpose: the release train's live run covers them.
 export const LIVE_TRIGGERS = [
   'plugins/',
   ...LIVE_TESTS,
@@ -22,16 +25,7 @@ export const LIVE_TRIGGERS = [
   'packages/engine/src/attention.ts',
   'packages/engine/src/attention-job.ts',
   'packages/mcp/src/tools/agent-operations.ts',
-  'packages/mcp/src/tools/events.ts',
-  'packages/mcp/src/tools/index.ts',
-  'packages/mcp/src/tool-privacy.ts',
-  'apps/api/src/mcp.ts',
   'apps/api/src/v1/bindings/agent-operations.ts',
-  'apps/api/src/v1/bindings/events.ts',
-  'apps/api/src/v1/router.ts',
-  // jobs.ts owns events.mcp_publish, events.mcp_sweep and events.mcp_reconcile.
-  'packages/events/src/jobs.ts',
-  'packages/events/src/publish.ts',
   'packages/events/src/mcp-callback.ts',
   'packages/events/src/mcp-catalogue.ts',
   'packages/events/src/mcp-delivery.ts',
@@ -44,7 +38,6 @@ export const LIVE_TRIGGERS = [
   'packages/events/src/outbox.ts',
   'packages/events/src/outbox-publish.ts',
   'packages/events/src/outbox-sync.ts',
-  'packages/events/src/outpost.ts',
   'packages/events/src/workflow-dispatch.ts',
   // Screens driven by the two Chromium fixtures.
   'apps/web/src/screens/Outbox.tsx',
@@ -52,7 +45,6 @@ export const LIVE_TRIGGERS = [
   'apps/web/src/screens/outbox.css',
   'apps/web/src/screens/Automations.tsx',
   'apps/web/src/screens/automations.css',
-  'apps/web/src/screens/Home.tsx',
   'apps/web/src/screens/Attention.tsx',
   'apps/web/src/screens/attention.css',
   'apps/web/src/screens/NotificationSettings.tsx',

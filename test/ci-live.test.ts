@@ -39,7 +39,7 @@ it('keeps the live paths current and reports the first match in change order', (
     'apps/api/test/host-reporting/bridge.ts',
     'apps/api/test/host-reporting-live.test.ts',
     'apps/api/test/attention-live.test.ts',
-    'packages/events/src/jobs.ts',
+    'packages/events/src/mcp-callback.ts',
   ])
     expect(touchesLive(['docs/README.md', path, 'plugins/README.md'])).toBe(path);
   expect(
@@ -50,6 +50,13 @@ it('keeps the live paths current and reports the first match in change order', (
       'packages/events/src/audit.ts',
       'packages/engine/src/workflow.ts.bak',
       'plugins-old/foo',
+      // Hub files nearly every tool or UI change touches: the train covers them.
+      'packages/mcp/src/tools/index.ts',
+      'packages/mcp/src/tool-privacy.ts',
+      'apps/api/src/v1/router.ts',
+      'apps/api/src/mcp.ts',
+      'apps/web/src/screens/Home.tsx',
+      'packages/events/src/jobs.ts',
     ]),
   ).toBeNull();
 });
