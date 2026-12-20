@@ -137,8 +137,10 @@ function mockLinks(empty = false) {
 it.each([false, true])('blocks direct link creation, including empty list %s', async (empty) => {
   mockLinks(empty);
   const { user } = mountAt('/links?new=true');
-  if (empty) await screen.findByText('No links yet.');
-  else {
+  if (empty) {
+    const page = await screen.findByTestId('links-empty');
+    expect(within(page).queryByRole('button', { name: 'Create your first link' })).toBeNull();
+  } else {
     const card = await screen.findByTestId('link-card');
     await user.click(within(card).getByRole('button', { name: /Actions/ }));
     expect(screen.getByRole('menuitem', { name: 'QR code' })).toBeVisible();
