@@ -62,6 +62,25 @@ type ControlProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   static?: boolean;
 };
 
+/** Share button treatments with links that navigate like a page action. */
+export function controlClass(variant: ControlProps['variant'] = 'outline', isStatic = false) {
+  return cx(
+    'inline-flex items-center gap-1.5 whitespace-nowrap rounded-control px-2.5 py-[7px] text-base',
+    'disabled:cursor-not-allowed disabled:opacity-45',
+    !isStatic && 'pressable',
+    variant === 'outline' && 'border border-rule text-ink hover:bg-wash',
+    /*
+     * Both primary variants use the accent (theme.css's colour rule).
+     * Disabled primaries use the plain disabled treatment because a faded
+     * fill can look broken in dark mode.
+     */
+    (variant === 'solid' || variant === 'accent') &&
+      'bg-accent font-semibold text-on-accent hover:opacity-90 disabled:bg-wash disabled:text-muted disabled:opacity-100 [&_kbd]:text-inherit',
+    variant === 'ghost' && 'text-muted hover:text-ink',
+    // `bare` deliberately adds nothing: see the note on `variant`.
+  );
+}
+
 /** Shared button treatments for filters and actions. */
 export function Control({
   variant = 'outline',
@@ -71,26 +90,7 @@ export function Control({
   ...rest
 }: ControlProps) {
   return (
-    <button
-      type="button"
-      className={cx(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-control px-2.5 py-[7px] text-base',
-        'disabled:cursor-not-allowed disabled:opacity-45',
-        !isStatic && 'pressable',
-        variant === 'outline' && 'border border-rule text-ink hover:bg-wash',
-        /*
-         * Both primary variants use the accent (theme.css's colour rule).
-         * Disabled primaries use the plain disabled treatment because a faded
-         * fill can look broken in dark mode.
-         */
-        (variant === 'solid' || variant === 'accent') &&
-          'bg-accent font-semibold text-on-accent hover:opacity-90 disabled:bg-wash disabled:text-muted disabled:opacity-100 [&_kbd]:text-inherit',
-        variant === 'ghost' && 'text-muted hover:text-ink',
-        // `bare` deliberately adds nothing: see the note on `variant`.
-        className,
-      )}
-      {...rest}
-    >
+    <button type="button" className={cx(controlClass(variant, isStatic), className)} {...rest}>
       {children}
     </button>
   );

@@ -52,13 +52,19 @@ export const channelLabel = (channel: string): string =>
  * is false until the stats answer arrives, so nothing flashes a Links item an
  * instance with the switch off would then take away.
  */
-export function useLinkSettings(): { enabled: boolean; hosts: LinkHost[]; pending: boolean } {
+export function useLinkSettings(): {
+  enabled: boolean;
+  hosts: LinkHost[];
+  pending: boolean;
+  ready: boolean;
+} {
   const stats = useStats();
   const tracked = stats.data?.trackedLinks;
   return {
     enabled: tracked?.enabled === true,
     hosts: tracked?.hosts ?? [],
     pending: stats.isPending,
+    ready: stats.isSuccess && stats.fetchStatus === 'idle',
   };
 }
 
