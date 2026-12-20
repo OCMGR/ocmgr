@@ -88,6 +88,19 @@ it.each([
   ],
   [{ runStatus: 'running' }, { state: 'ingesting' }],
   [{ hasRun: false, lastSuccessAt: null }, { state: 'never' }],
+  // Unfinished rather than broken: Needs attention opens no issue for these.
+  [
+    { hasRun: false, lastSuccessAt: null, missing: true },
+    { state: 'never', reason: 'setup_incomplete', fix: { action: 'open_setup' } },
+  ],
+  [
+    { hasRun: false, lastSuccessAt: null, status: 'disconnected', oauthConfigured: false },
+    { state: 'never', reason: 'disconnected', fix: { action: 'replace_token' } },
+  ],
+  [
+    { hasRun: false, lastSuccessAt: null, lastEventAt: now, missing: true },
+    { state: 'attention', reason: 'setup_incomplete', fix: { action: 'open_setup' } },
+  ],
   [{ direction: 'sink', missing: true, verifyFailed: true }, { state: 'sink' }],
   [
     { direction: 'sink', status: 'needs_reauth' },

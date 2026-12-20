@@ -57,8 +57,17 @@ export function sourceHealth(input: {
     };
   if (input.status === 'paused') return { state: 'paused' };
   if (input.status === 'needs_reauth') return attention('reconnect_required', 'reconnect');
-  if (input.status === 'disconnected') return attention('disconnected', 'reconnect');
-  if (input.missing) return attention('setup_incomplete', 'open_setup');
+  // A source that has never read anything is unfinished, not broken. Needs attention opens
+  // no issue for it (source-attention.ts), so health does not count it there either.
+  const neverRan = !input.hasRun && !input.lastSuccessAt && !input.lastEventAt;
+  if (input.status === 'disconnected')
+    return neverRan
+      ? { ...attention('disconnected', 'reconnect'), state: 'never' }
+      : attention('disconnected', 'reconnect');
+  if (input.missing)
+    return neverRan
+      ? { ...attention('setup_incomplete', 'open_setup'), state: 'never' }
+      : attention('setup_incomplete', 'open_setup');
   if (input.emailScopeMissing) return attention('email_scope_missing', 'grant_scope');
   if (input.verifyFailed && input.authenticationRejected)
     return attention('reconnect_required', 'reconnect');

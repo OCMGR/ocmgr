@@ -13,19 +13,13 @@
   white-space: nowrap;
 }
 .automation-head,
-.automation-row:hover,
-.ob-tabs a[aria-current] {
+.automation-row:hover {
   background: var(--color-wash);
 }
 .automation-head,
 .automation-row time {
   font-size: 13px;
   color: var(--color-muted);
-}
-.ob-tabs a[aria-current] {
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--color-rule);
-  border-radius: 6px;
 }
 @media (max-width: 1060px) {
   .automation-row {

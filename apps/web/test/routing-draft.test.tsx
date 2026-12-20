@@ -71,7 +71,7 @@ it('prefills the form and saves supported activity filters in the rule shape', a
   expect(screen.getByLabelText('Tone')).toHaveValue('negative');
   expect(screen.getByLabelText('Activity tag')).toHaveValue('bug');
   expect(screen.getByLabelText('Person tag')).toHaveValue('champion');
-  expect(screen.getByLabelText('Member')).toHaveValue(member);
+  expect(await screen.findByDisplayValue('Priya Raghunathan')).toHaveAccessibleName('Member');
   expect(screen.getByLabelText('Leave out my team')).not.toBeChecked();
   expect(screen.getByLabelText('Who')).toHaveValue('everyone');
   expect(screen.getByText(/Not carried into this rule:/)).toHaveTextContent(
@@ -157,8 +157,11 @@ it('does not offer Create for an all-sources rule with neither a member nor a se
   expect(create).toHaveAccessibleDescription(/needs a member or a segment/);
   await user.click(screen.getByRole('button', { name: '+ Add condition' }));
   await user.click(screen.getByRole('menuitem', { name: 'Member' }));
-  await screen.findByRole('option', { name: /Priya/ });
-  await user.selectOptions(screen.getByLabelText('Member'), 'mem-1');
+  // A search box, not a list of every member: nothing is offered until a name is typed.
+  expect(screen.queryByRole('listbox')).toBeNull();
+  await user.type(screen.getByRole('combobox', { name: 'Member' }), 'Pri');
+  await user.click(await screen.findByRole('option', { name: /Priya/ }));
+  expect(screen.getByRole('combobox', { name: 'Member' })).toHaveDisplayValue(/Priya/);
   expect(screen.getByRole('button', { name: 'Create rule' })).toBeEnabled();
   expect(screen.queryByText(/needs a member or a segment/)).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Remove condition: Member' }));

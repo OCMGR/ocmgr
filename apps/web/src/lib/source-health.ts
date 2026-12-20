@@ -67,5 +67,9 @@ export function sourceHealth(connection: Connection): { state: SourceState; sent
     never: 'Never run',
     sink: 'Sink',
   };
+  if (state === 'never' && connection.health.reason === 'setup_incomplete')
+    return { state, sentence: 'Setup not finished' };
+  if (state === 'never' && connection.health.reason === 'disconnected')
+    return { state, sentence: 'Not connected' };
   return { state, sentence: words[state] };
 }
