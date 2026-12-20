@@ -30,12 +30,13 @@ BEGIN
  IF target IS NULL THEN RETURN NEW; END IF;
  -- An upsert whose update is skipped still locks the existing row until commit.
  -- When the signal is already pending with this reason, the update would be
- -- skipped, so read it first and return. Concurrent deliveries on one source
- -- then never wait on each other. A claim that races this read is caught by the
- -- next change or the hourly rescan.
+ -- skipped. Deliveries can share the lock without waiting on each other, while
+ -- claimSources skips the locked row until commit. If the claim locks it first,
+ -- this read waits and rechecks the row. With pending=false it falls through
+ -- to the upsert, which restores pending.
  IF EXISTS (SELECT 1 FROM attention_signals s WHERE s.workspace_id=NEW.workspace_id
      AND s.source=category AND s.delivery=target AND s.pending AND s.reason=observed
-     AND NOT (observed='failed' AND s.revision<2))
+     AND NOT (observed='failed' AND s.revision<2) FOR SHARE)
  THEN RETURN NEW; END IF;
  INSERT INTO attention_signals AS s(workspace_id,source,delivery,service,reason,state)
  VALUES(NEW.workspace_id,category,target,target,observed,'dirty')
