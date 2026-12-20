@@ -1711,7 +1711,10 @@ export function SinkForm({
   const settings = useWorkspaceSettings();
   const personal = settings.data?.eventsIncludePersonalData === true;
   const [analytics, setAnalytics] = useState(() =>
-    AnalyticsSinkConfig.parse(sink?.subject === 'activity' ? (sink.config ?? {}) : {}),
+    AnalyticsSinkConfig.parse({
+      event_format: sink ? 'classic' : 'descriptive',
+      ...(sink?.subject === 'activity' ? sink.config : {}),
+    }),
   );
   const [markMerges, setMarkMerges] = useState(sink?.config?.mark_merges === true);
   const [connectionDraft, setConnectionDraft] = useState<{
@@ -2228,6 +2231,51 @@ export function SinkForm({
                   ? 'Verification checks the personal key and project access; it does not test capture. Group Analytics is a paid add-on. Custom hosts must be HTTPS origins; hosted egress refuses private destinations.'
                   : 'Groups require the paid Accounts add-on.'}
           </p>
+          <label>
+            Event format{' '}
+            <select
+              className={field}
+              value={analytics.event_format}
+              disabled={busy}
+              onChange={(e) =>
+                setAnalytics((a) => ({
+                  ...a,
+                  event_format: e.target.value as 'classic' | 'descriptive',
+                }))
+              }
+            >
+              <option value="descriptive">Descriptive</option>
+              <option value="classic">Classic</option>
+            </select>
+          </label>
+          <p className="text-muted">
+            {analytics.event_format === 'descriptive' ? (
+              <>
+                Choose{' '}
+                <code>
+                  {mapping === 'posthog' ? 'community_message_sent' : 'Community: Message Sent'}
+                </code>{' '}
+                and break it down by{' '}
+                <code>
+                  {mapping === 'posthog' || mapping === 'segment'
+                    ? 'community_source'
+                    : 'Community Source'}
+                </code>{' '}
+                to compare Slack and Discord. Unrecognized activity types share one event.
+              </>
+            ) : (
+              <>
+                Keep original event and property names such as <code>Community: Message</code> and{' '}
+                <code>source</code>.
+              </>
+            )}
+          </p>
+          {sink && analytics.event_format !== (sink.config?.event_format ?? 'classic') && (
+            <p role="alert">
+              Changing the format affects future deliveries only. Update saved charts to include
+              both sets of names.
+            </p>
+          )}
           <label>
             Missing user ID{' '}
             <select

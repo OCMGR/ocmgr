@@ -113,7 +113,7 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
         id: identityId,
         connectionId,
         memberId,
-        sourceKind: 'slack',
+        sourceKind: 'github',
         externalId: identityId,
       });
       return { memberId, identityId };
@@ -127,10 +127,10 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
         connectionId: f.connection.id,
         identityId: f.identityId,
         externalId: id,
-        type: 'github.issue_opened',
+        type: 'issue',
         occurredAt: new Date(date),
         ref: 'acme/project#1',
-        payload: { title: 'not sent', text: 'never sent' },
+        payload: { repo: 'acme/project', title: 'not sent', text: 'never sent' },
       }),
     );
     return id;
@@ -468,6 +468,40 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
     );
   });
 
+  it('keeps a pre-format sink on classic events through a settings replacement until opted in', async () => {
+    const f = await fixture();
+    expect(f.sink.config.event_format).toBe('descriptive');
+    const config = { user_key: 'member_id' };
+    await t.db.tenant(f.ws, async (tx) => {
+      await tx.update(schema.sinks).set({ config }).where(eq(schema.sinks.id, f.sink.id));
+      const edited = await updateSink(tx, f.sink.id, { config });
+      expect(edited.config.event_format).toBe('classic');
+    });
+    async function sendActivity() {
+      const id = await activity(f);
+      for (const row of await enqueue(f, 'activity.created', { activity_id: id }))
+        await deliverSink(t.db, f.ws, row.deliveryId, f.runtime);
+      return f.calls.at(-1)?.body.events;
+    }
+    expect(await sendActivity()).toMatchObject([
+      {
+        event_type: 'Community: Issue',
+        event_properties: {
+          source: 'github',
+          tags: [],
+          ref: 'acme/project#1',
+          container: 'acme/project',
+        },
+      },
+    ]);
+    await t.db.tenant(f.ws, (tx) =>
+      updateSink(tx, f.sink.id, {
+        config: { ...config, event_format: 'descriptive' },
+      }),
+    );
+    expect(await sendActivity()).toMatchObject([{ event_type: 'Community: Issue Opened' }]);
+  });
+
   it('sweeps activity.created into identify then one idempotent event, and fences reversed delivery order', async () => {
     const f = await fixture();
     const id = await activity(f);
@@ -506,12 +540,21 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       {
         user_id: f.memberId,
         time: Date.parse('2020-01-01T00:00:00Z'),
-        event_type: 'Community: GitHub issue opened',
+        event_type: 'Community: Issue Opened',
       },
     ]);
     expect(JSON.stringify(f.calls)).not.toContain('never sent');
     expect(await enqueue(f, 'activity.created', { activity_id: id })).toEqual([]);
-    expect(f.calls[1]?.body.events).toMatchObject([{ event_properties: { tags: ['keep'] } }]);
+    expect(f.calls[1]?.body.events).toMatchObject([
+      {
+        event_properties: {
+          'Community Source': 'GitHub',
+          'Community Repository': 'acme/project',
+          'Community Activity Tags': ['keep'],
+          'Community Activity Category': 'Development',
+        },
+      },
+    ]);
     const nextActivity = await activity(f);
     const next = await enqueue(f, 'activity.created', { activity_id: nextActivity });
     expect(next).toHaveLength(1);
@@ -1158,7 +1201,11 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       { user_properties: { $set: { ocmgr_segments: [] } } },
     ]);
     expect(f.calls[2]?.body.events).toMatchObject([
-      { event_type: 'Community: Segment left', time: Date.parse('2000-01-01T00:00:00Z') },
+      {
+        event_type: 'Community: Segment Left',
+        event_properties: { 'Community Segment': 'Champions', segment_id: segmentId },
+        time: Date.parse('2000-01-01T00:00:00Z'),
+      },
     ]);
   });
 
@@ -1224,7 +1271,10 @@ describe.skipIf(databaseUrl() === null)('Amplitude analytics sinks', () => {
       },
     ]);
     expect(f.calls[2]?.body.events).toMatchObject([
-      { event_type: 'Community: Segment left', event_properties: { segment_id: audience } },
+      {
+        event_type: 'Community: Segment Left',
+        event_properties: { segment_id: audience, 'Community Segment': 'Audience' },
+      },
     ]);
   });
 

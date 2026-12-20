@@ -70695,6 +70695,14 @@
                             "maxLength": 128,
                             "default": "ocmgr_organisation"
                           },
+                          "event_format": {
+                            "type": "string",
+                            "enum": [
+                              "descriptive",
+                              "classic"
+                            ],
+                            "description": "New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history."
+                          },
                           "segment_events": {
                             "type": "boolean",
                             "default": false
@@ -71335,6 +71343,14 @@
                             "minLength": 1,
                             "maxLength": 128,
                             "default": "ocmgr_organisation"
+                          },
+                          "event_format": {
+                            "type": "string",
+                            "enum": [
+                              "descriptive",
+                              "classic"
+                            ],
+                            "description": "New sinks use descriptive event names and chart properties. Classic keeps the original names. Omit on update to retain the current format. Changing format splits reporting history."
                           },
                           "segment_events": {
                             "type": "boolean",

@@ -164,6 +164,173 @@ describe('analytics renderer', () => {
   );
 });
 
+describe('descriptive analytics events', () => {
+  const input = {
+    sinkId: 'sink',
+    activityId: 'activity',
+    memberId: member.member_id,
+    userId: member.member_id,
+    connectionId: 'source',
+    occurredAt: '2026-11-01T00:00:00Z',
+    type: 'message',
+    source: 'slack',
+    ref: '#help',
+    payload: { channel: 'C321', thread_ts: '123', text: 'never', title: 'private' },
+    tags: ['Question'],
+    config: AnalyticsSinkConfig.parse({ event_format: 'descriptive', include_titles: true }),
+    personal: false,
+  };
+  it.each([
+    ['github', 'pr', 'Pull Request Opened', 'GitHub', 'Development'],
+    ['github', 'issue', 'Issue Opened', 'GitHub', 'Development'],
+    ['github', 'star', 'Repository Starred', 'GitHub', 'Reaction'],
+    ['discourse', 'post_created', 'Reply Posted', 'Discourse', 'Conversation'],
+    ['circle', 'post_created', 'Post Created', 'Circle', 'Conversation'],
+    [
+      'gainsight-cc',
+      'gainsight-cc.productUpdate.created',
+      'Product Update Created',
+      'Gainsight Customer Communities',
+      'Content',
+    ],
+    ['generic', 'event_attended', 'Event Attended', 'Zoom', 'Event'],
+    ['gradual', 'gradual.event_attended', 'Event Attended', 'Gradual', 'Event'],
+    ['stackoverflow', 'answer', 'Answer Posted', 'Stack Overflow', 'Conversation'],
+  ])('labels %s %s', (source, type, action, label, category) => {
+    const event = analyticsActivityEvent({
+      ...input,
+      type,
+      source,
+      connector: source === 'generic' ? 'piece:zoom' : source,
+      ref: null,
+      payload: {},
+    });
+    expect(event.name).toBe(`Community: ${action}`);
+    expect(event.properties).toMatchObject({
+      'Community Source': label,
+      'Community Activity Category': category,
+      'Community Is Contribution': true,
+    });
+  });
+  it('keeps data out of event names and honours the title gate', () => {
+    const event = analyticsActivityEvent({
+      ...input,
+      type: 'custom.ada@example.com',
+      source: 'generic',
+      connector: 'private',
+      ref: 'https://example.test/u/ada',
+      payload: {
+        title: 'private',
+        channel_name: 'never',
+        url: 'https://example.test/u/ada',
+        body: 'never',
+      },
+    });
+    expect(event.name).toBe('Community: Other Activity Recorded');
+    expect(JSON.stringify(event)).not.toMatch(/ada|private|never/);
+    expect(
+      analyticsActivityEvent({ ...input, personal: true }).properties?.['Community Title'],
+    ).toBe('private');
+    expect(
+      analyticsActivityEvent({
+        ...input,
+        personal: true,
+        config: { ...input.config, include_titles: false },
+      }).properties,
+    ).not.toHaveProperty('Community Title');
+  });
+  it('uses channel labels across sources without disclosing Discord thread titles', () => {
+    const discord = {
+      ...input,
+      source: 'discord',
+      ref: null,
+      payload: { channel_id: '123', channel_name: 'support' },
+    };
+    const event = analyticsActivityEvent(discord);
+    expect(event.name).toBe(analyticsActivityEvent(input).name);
+    expect(event.properties).toMatchObject({
+      'Community Channel': '#support',
+      'Community Is Reply': false,
+    });
+    expect(
+      analyticsActivityEvent({ ...discord, payload: { ...discord.payload, thread_id: '123' } })
+        .properties,
+    ).not.toHaveProperty('Community Channel');
+    expect(analyticsActivityEvent({ ...input, type: 'membership' }).properties).toMatchObject({
+      'Community Activity Category': 'Membership and Account',
+      'Community Is Contribution': false,
+    });
+  });
+  it('separates useful locations from opaque IDs and preserves stable inserts across formats', () => {
+    const issue = {
+      ...input,
+      type: 'issue',
+      source: 'github',
+      ref: 'acme/widgets#12',
+      payload: { repo: 'acme/widgets' },
+    };
+    const event = analyticsActivityEvent(issue);
+    expect(event.properties).toMatchObject({
+      'Community Repository': 'acme/widgets',
+      'Community Reference': 'acme/widgets#12',
+    });
+    expect(event.insertId).toBe(
+      analyticsActivityEvent({ ...issue, config: AnalyticsSinkConfig.parse({}) }).insertId,
+    );
+    expect(
+      analyticsActivityEvent({
+        ...input,
+        source: 'discourse',
+        type: 'topic_created',
+        payload: { category: 'Getting Started' },
+      }).properties?.['Community Forum Category'],
+    ).toBe('Getting Started');
+    expect(analyticsActivityEvent({ ...input, adapter: 'posthog' })).toMatchObject({
+      name: 'community_message_sent',
+      properties: { community_source: 'Slack', community_channel: '#help' },
+    });
+  });
+  it('sends chart dimensions and vendor identifiers through Mixpanel strict import', async () => {
+    const event = analyticsActivityEvent({ ...input, adapter: 'mixpanel' });
+    let sent: unknown;
+    const [outcome] = await analyticsAdapter('mixpanel').track(
+      {
+        credentials: { projectToken: 'test' },
+        config: {},
+        now: () => new Date('2026-11-02T00:00:00Z'),
+        fetch: async (_url, init) => {
+          sent = JSON.parse(String(init?.body));
+          return Response.json({ code: 200, status: 'OK', num_records_imported: 1 });
+        },
+      },
+      [event],
+      { batch: false },
+    );
+    expect(outcome?.status).toBe('ok');
+    expect(sent).toEqual([
+      {
+        event: 'Community: Message Sent',
+        properties: {
+          'Community Source': 'Slack',
+          'Community Channel': '#help',
+          'Community Channel ID': 'C321',
+          'Community Activity Category': 'Conversation',
+          'Community Is Reply': true,
+          'Community Is Contribution': true,
+          'Community Activity Tags': ['Question'],
+          connection_id: 'source',
+          ocmgr_member_id: member.member_id,
+          ocmgr_activity_id: 'activity',
+          ip: 0,
+          time: Date.parse(input.occurredAt),
+          distinct_id: member.member_id,
+          $insert_id: event.insertId,
+        },
+      },
+    ]);
+  });
+});
+
 // Warehouses share the locator rules but have an explicit nullable schema.
 import { warehouseActivityRow } from '../src/sinks/warehouse-activity.js';
 

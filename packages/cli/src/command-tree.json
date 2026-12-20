@@ -6009,7 +6009,7 @@
         "options": [
           {
             "flags": "--config <json>",
-            "description": "Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events)"
+            "description": "Warehouse settings (mark_merges for members, include_titles for activities) or analytics settings (user_key, missing_key, lowercase_email, include_titles, groups, group_type, segment_events, event_format [descriptive or classic])"
           },
           {
             "flags": "--mapping <id>",
@@ -6052,7 +6052,7 @@
         "options": [
           {
             "flags": "--config <json>",
-            "description": "Replace analytics or warehouse settings (changing mark_merges requires verification)"
+            "description": "Replace analytics or warehouse settings (omit event_format to keep current names, changing mark_merges requires verification)"
           },
           {
             "flags": "--name <name>",
