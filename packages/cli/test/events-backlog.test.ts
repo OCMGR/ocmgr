@@ -70,7 +70,12 @@ it.skipIf(databaseUrl() === null)(
         exec(process.execPath, [CLI_BIN, 'events', ...args, '--json'], { env });
       expect(JSON.parse((await run(['destination', 'types'])).stdout)).toMatchObject({
         configured: false,
-        types: [{ type: 'claude_routine' }],
+        types: [
+          { type: 'claude_routine' },
+          { type: 'chatgpt_workspace_agent' },
+          { type: 'n8n' },
+          { type: 'zapier' },
+        ],
       });
       const preview = JSON.parse((await run(['publish', '--dry-run'])).stdout);
       expect(preview).toMatchObject({ matched: 0, pendingRemaining: 1, dryRun: true });

@@ -26,7 +26,7 @@ const title = z
   .max(80)
   .regex(/^[\p{L}\p{N} _-]+$/u);
 const plan = z.strictObject({
-  agent: z.enum(['Hermes', 'OpenClaw', 'Claude', 'Other']).optional(),
+  agent: z.enum(['Hermes', 'OpenClaw', 'Claude', 'Other', 'ChatGPT', 'Zapier', 'n8n']).optional(),
   webhook_key: z.uuid().optional(),
   allow_trace_links: z.boolean().optional(),
   executor: z
@@ -164,6 +164,15 @@ export async function configureReporting(
   q: z.infer<typeof reportingInput>,
 ) {
   checkOperations();
+  if (
+    q.id.startsWith('cr_') &&
+    (
+      await tx.execute(
+        sql`select 1 from routine_destinations where id=${q.id} and provider<>'claude_routine'`,
+      )
+    ).rows.length
+  )
+    return forbidden('Update reporting in this automation destination.');
   if (q.plan.allow_trace_links && !a.owner)
     return forbidden('Only owners can approve trace links.');
   if (q.plan.link && !a.owner)
@@ -255,7 +264,7 @@ async function binding(tx: TenantTx, a: OperationsAccess, id: string, write: boo
         d.tenant === 'routine' &&
         !(
           await tx.execute(
-            sql`select 1 from routine_destinations c join routine_deliveries r on r.destination_id=c.id where c.id=${d.destinationId} and c.disabled_at is null and r.id=${d.transportId} and not r.test and r.status<>'skipped'`,
+            sql`select 1 from routine_destinations c join routine_deliveries r on r.destination_id=c.id where c.id=${d.destinationId} and c.disabled_at is null and r.id=${d.transportId} and (c.provider='claude_routine' or (c.route_version=r.route_version and (c.provider='chatgpt_workspace_agent' or r.consumed_at is not null))) and not r.test and r.status<>'skipped'`,
           )
         ).rows.length
       )
@@ -310,7 +319,7 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
   const receipt = (
     await tx.execute<{ id: string; url: string | null }>(
       d.tenant === 'routine'
-        ? sql`select id,case when ${a.owner || a.operator} and session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then session_url end url from routine_deliveries where id=${d.transportId} and destination_id=${d.destinationId}`
+        ? sql`select id,case when ${a.owner || a.operator} and (session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' or session_url ~ '^https://chatgpt[.]com/c/[a-zA-Z0-9_-]{1,128}$') then session_url end url from routine_deliveries where id=${d.transportId} and destination_id=${d.destinationId}`
         : sql`select id,null::text as url from outbox_deliveries where tenant=${d.tenant} and destination_id=${d.destinationId} and event_key=${d.eventKey}`,
     )
   ).rows[0];
@@ -343,7 +352,7 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     .select()
     .from(steps)
     .where(eq(steps.runId, r.id))
-    .orderBy(steps.sequence, steps.createdAt)
+    .orderBy(steps.createdAt, steps.sequence)
     .limit(500);
   return runOutput.parse({
     id,
@@ -365,7 +374,12 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
       at: e.at.toISOString(),
       latest: e.id === d.latestRun,
     })),
-    link: r.externalId && definition.link ? definition.link.replace('{id}', r.externalId) : null,
+    link:
+      r.externalId && definition.link
+        ? definition.link.replace('{id}', r.externalId)
+        : definition.agent === 'Zapier'
+          ? 'https://zapier.com/app/history'
+          : null,
     updates: updates.map((s) => ({
       ...s.detail,
       source: s.source,

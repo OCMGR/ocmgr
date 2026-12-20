@@ -140,6 +140,7 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/db/src/workspace-lock.ts',
       'packages/db/src/workspace-lock.ts',
       'packages/db/src/workspace-lock.ts',
+      'packages/engine/src/automation-callback.ts',
       'packages/engine/src/credentials.ts',
       'packages/engine/src/credentials.ts',
       'packages/engine/src/email-reveal-audit.ts',
@@ -160,6 +161,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/events/src/held.ts',
       'packages/events/src/mcp-subscriptions.ts',
       'packages/events/src/mcp-subscriptions.ts',
+      'packages/events/src/routine-store.ts',
+      'packages/events/src/routine-store.ts',
       'packages/jobs/src/backfill-fair-share.ts',
       'packages/vault/src/vault.ts',
       'packages/vault/src/vault.ts',
@@ -229,6 +232,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       '20261130',
       // Try and blocking matcher acquisition are the same mutex.
       '20261130',
+      // One delivery per automation execution number, so a delayed n8n error stays with its run.
+      '20261221',
       // One OAuth refresh per connection: the try, and the wait after a failed save.
       '20261106',
       '20261106',
@@ -260,6 +265,11 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       '20261016',
       // Principal retirement must serialize with subscription creation.
       '20261017',
+      // One automation destination claims a reporting key at a time.
+      '20261220',
+      // Saving an automation destination revises its workflow under the same
+      // per-subscription lock as workflow.ts, not a new one.
+      '20261219',
       // Backfill slot selection and claim, per queue.
       '20261214',
       // Shared and exclusive modes intentionally name the same vault fence.

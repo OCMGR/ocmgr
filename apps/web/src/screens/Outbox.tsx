@@ -348,7 +348,15 @@ function Deliveries({
       d.id,
       d.type === 'claude_routine'
         ? { name: 'Claude', purpose: d.target, icon: logo(claudeLogo) }
-        : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
+        : d.type === 'chatgpt_workspace_agent'
+          ? { name: 'ChatGPT', purpose: d.config.workflow, icon: logo(openaiLogo) }
+          : d.type === 'n8n' || d.type === 'zapier'
+            ? {
+                name: d.type === 'n8n' ? 'n8n' : 'Zapier',
+                purpose: d.config.workflow,
+                icon: <DestinationsIcon />,
+              }
+            : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
     );
   for (const s of subscriptions.data?.subscriptions ?? []) {
     const name =
@@ -629,7 +637,7 @@ function Deliveries({
           >
             <option value="">All channels</option>
             <option value="agent">Agents</option>
-            <option value="routine">Claude routines</option>
+            <option value="routine">Automation destinations</option>
             <option value="destination">Webhooks and queues</option>
             <option value="sink">Record syncs</option>
             <option value="hold">Paused destinations</option>
@@ -913,7 +921,9 @@ function Receipt({
       ) : null}
       {row.sessionUrl && (
         <a className="text-accent" target="_blank" rel="noreferrer" href={row.sessionUrl}>
-          Session created · Open in Claude ↗
+          {row.sessionUrl.startsWith('https://chatgpt.com/')
+            ? 'Open conversation in ChatGPT ↗'
+            : 'Session created · Open in Claude ↗'}
         </a>
       )}
       <Result status={row.status} />

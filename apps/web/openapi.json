@@ -16671,7 +16671,10 @@
                           "Hermes",
                           "OpenClaw",
                           "Claude",
-                          "Other"
+                          "Other",
+                          "ChatGPT",
+                          "Zapier",
+                          "n8n"
                         ]
                       },
                       "webhook_key": {
@@ -17217,6 +17220,198 @@
                     "plan",
                     "updates"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "402": {
+            "$ref": "#/components/responses/Error402"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error501"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/v1/automations/callback": {
+      "post": {
+        "operationId": "automation_callback",
+        "summary": "Pair and report a Datum-triggered automation",
+        "description": "Verify a paired reporter, register or remove a Zap hook, claim a delivery, report a checkpoint or request a status refresh. Only the dedicated route key can submit reports. Keep webhook credentials in provider settings.\n\nNeeds the `write` scope. The same capability is `automation_callback` over MCP and `ocmgr automations callback` at a terminal.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "verify",
+                      "subscribe",
+                      "unsubscribe",
+                      "claim",
+                      "checkpoint",
+                      "refresh"
+                    ]
+                  },
+                  "subscription": {
+                    "type": "string",
+                    "pattern": "^cr_[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "hook_url": {
+                    "type": "string",
+                    "maxLength": 1000,
+                    "pattern": "^https:\\/\\/hooks\\.zapier\\.com\\/hooks\\/(?:standard|catch)\\/[A-Za-z0-9_-]+\\/[A-Za-z0-9_-]+\\/?$(?![\\s\\S])"
+                  },
+                  "hook_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "delivery": {
+                    "type": "string",
+                    "pattern": "^rd_[A-Za-z0-9_-]{1,100}$"
+                  },
+                  "workflow_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,96}$"
+                  },
+                  "execution_id": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,30}$"
+                  },
+                  "checkpoint_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,96}$"
+                  },
+                  "step": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,96}$"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "running",
+                      "waiting",
+                      "completed",
+                      "skipped",
+                      "failed"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "approval_required",
+                      "input_required",
+                      "connection",
+                      "rejected",
+                      "timeout",
+                      "blocked",
+                      "unknown"
+                    ]
+                  },
+                  "final": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "action",
+                  "subscription"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pair and report a Datum-triggered automation",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Requests allowed per rate-limit window.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Requests remaining in the current window.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "proceed": {
+                      "type": "boolean"
+                    },
+                    "hook_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,96}$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -68230,6 +68425,9 @@
                             "type": "string",
                             "enum": [
                               "claude_routine",
+                              "chatgpt_workspace_agent",
+                              "n8n",
+                              "zapier",
                               "webhook",
                               "aws_sqs",
                               "rabbitmq",
@@ -69176,6 +69374,9 @@
                     "type": "string",
                     "enum": [
                       "claude_routine",
+                      "chatgpt_workspace_agent",
+                      "n8n",
+                      "zapier",
                       "webhook",
                       "aws_sqs",
                       "rabbitmq",

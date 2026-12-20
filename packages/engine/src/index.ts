@@ -68,6 +68,7 @@ export {
   attributionJobs,
   workspacesWithLinks,
 } from './attribution-jobs.js';
+export * from './automation-callback.js';
 export * from './automation-read.js';
 export * from './avatars.js';
 export * from './backfill.js';
@@ -188,6 +189,7 @@ export { previewTransaction } from './preview.js';
 export * from './profile-derived.js';
 export * from './profiles.js';
 export * from './provenance.js';
+export * from './provider-poll.js';
 export * from './pulse.js';
 export * from './query.js';
 // The offset cursor's one encoding, for `--offset` at a terminal.

@@ -8,6 +8,7 @@ import {
 import { act } from './act.js';
 import { tag_activity, untag_activity } from './activity-tags.js';
 import {
+  automation_callback,
   configure_workflow_reporting,
   create_signal_webhook,
   decide_gateway_request,
@@ -335,6 +336,7 @@ export const TOOL_DEFINITIONS = {
   decide_gateway_request,
   configure_workflow_reporting,
   start_workflow_run,
+  automation_callback,
   report_workflow_progress,
   get_workflow_run,
   list_member_timeline,
@@ -618,6 +620,7 @@ export const TOOLS: AnyToolDefinition[] = [
   decide_gateway_request,
   configure_workflow_reporting,
   start_workflow_run,
+  automation_callback,
   report_workflow_progress,
   get_workflow_run,
   list_member_timeline,

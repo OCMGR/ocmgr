@@ -81,6 +81,19 @@ describe('permanent ingest validation', () => {
     });
     expect(JSON.stringify(failureSummary(failure))).not.toContain('private-payload');
   });
+  it('can mark a backfill failure permanent while preserving sanitized diagnostics', () => {
+    const error = new ConnectorError('generic', 'backfill', new Error('secret-sentinel'));
+    const ordinary = new BackfillJobError(error);
+    const permanent = new BackfillJobError(error, { permanent: true });
+    expect(isPermanentJobError(ordinary)).toBe(false);
+    expect(isPermanentJobError(permanent)).toBe(true);
+    expect(permanent.message).toBe(ordinary.message);
+    expect(permanent.summary).toEqual(ordinary.summary);
+    expect(JSON.stringify(permanent)).not.toContain('secret-sentinel');
+    expect(
+      new BackfillJobError(new IngestValidationError('invalid'), { permanent: false }).permanent,
+    ).toBe(true);
+  });
   it('treats mapping resource limits as permanent, but not unexpected or provider errors', () => {
     expect(() => new MappingBudget(1, 1).charge(2)).toThrow(IngestValidationError);
     for (const cause of [

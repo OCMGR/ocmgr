@@ -94,6 +94,11 @@ export const operationBindings = [
     path: '/workflow-runs',
     input: (_c, body) => only({ ...object(body, 'request') }),
   }),
+  bindTool(TOOL_DEFINITIONS.automation_callback, {
+    method: 'POST',
+    path: '/automations/callback',
+    input: (_c, body) => only({ ...object(body, 'request') }),
+  }),
   bindTool(TOOL_DEFINITIONS.report_workflow_progress, {
     method: 'POST',
     path: '/workflow-runs/:run_id/updates',

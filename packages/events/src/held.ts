@@ -121,7 +121,7 @@ export async function destinationWithHeld<T extends DestinationView>(
   d: T,
   now = new Date(),
 ): Promise<T> {
-  if (!d.disabledAt || d.type === 'claude_routine') return { ...d, held: null };
+  if (!d.disabledAt || d.id.startsWith('cr_')) return { ...d, held: null };
   const held = await run(async (tx) => {
     const window = await windowFor(tx, d, now);
     const workspace = tx.workspaceId;

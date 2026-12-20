@@ -8,8 +8,11 @@ import {
   attentionPage,
   attentionQuery,
   attentionSummary,
+  automationCallback,
   automationPage,
   automationQuery,
+  callbackInput,
+  callbackOutput,
   catalogue,
   catalogueView,
   configureReporting,
@@ -183,6 +186,27 @@ export const start_workflow_run = defineTool({
 
     return ctx.run((tx) => startRun(tx, a, q));
   },
+});
+export const automation_callback = defineTool({
+  name: 'automation_callback',
+  title: 'Pair and report a Datum-triggered automation',
+  description:
+    'Verify a paired reporter, register or remove a Zap hook, claim a delivery, report a checkpoint or request a status refresh. Only the dedicated route key can submit reports. Keep webhook credentials in provider settings.',
+  input: callbackInput,
+  output: callbackOutput,
+  write: true,
+  annotations: WRITE('Update an automation', true),
+  privacy: TOOL_PRIVACY.automation_callback,
+  cli: 'ocmgr automations callback',
+  route: 'POST /v1/automations/callback',
+  handler: async (ctx, q) =>
+    ctx.run((tx) =>
+      automationCallback(
+        tx,
+        operationsAccess(ctx.actor, ctx.adminEnabled, ctx.surface === 'web' && !ctx.agentChannel),
+        q,
+      ),
+    ),
 });
 export const report_workflow_progress = defineTool({
   name: 'report_workflow_progress',

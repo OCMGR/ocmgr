@@ -67,9 +67,10 @@ export const STATISTICS_SQL = {
   connections: `select coalesce(nullif(application_name, ''), usename::text, '?') as app,
     coalesce(state, '?') as state, count(*)::int as n
     from pg_stat_activity where backend_type = 'client backend' group by 1, 2 order by 3 desc`,
+  // Exclude sessions in other databases, such as a base backup's session in `postgres`.
   transaction: `select extract(epoch from max(now() - xact_start))::int as longest
     from pg_stat_activity where xact_start is not null and pid <> pg_backend_pid()
-    and backend_type = 'client backend'`,
+    and backend_type = 'client backend' and datname = current_database()`,
 } as const;
 export async function statisticsPermission(
   db: StatisticsDb,

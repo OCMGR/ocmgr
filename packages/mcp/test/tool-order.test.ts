@@ -9,6 +9,7 @@ test('tool listing order stays stable', () => {
     'decide_gateway_request',
     'configure_workflow_reporting',
     'start_workflow_run',
+    'automation_callback',
     'report_workflow_progress',
     'get_workflow_run',
     'list_member_timeline',

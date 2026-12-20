@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { attentionJob, trackingJob } from '@ocmgr/engine';
+import { attentionJob, pollAutomation, trackingJob } from '@ocmgr/engine';
 import { createTelemetrySampler, telemetrySamplerOps } from './telemetry-sampler.js';
 /**
  * The worker, and the queue handle the API process shares with it.
@@ -429,7 +429,7 @@ export function buildWorker(options: BuildWorkerOptions): JobHandles {
     dispatch: inboundRuntime.dispatch,
   });
   const events = eventsJobsFromEnv(env, options.db);
-  const routines = routineJobs(billingMode);
+  const routines = routineJobs(billingMode, pollAutomation);
   /*
    * The two backups (ADR 0014). Always in the catalogue, like events and unlike
    * billing: an instance with nowhere to write records a `skipped` row and

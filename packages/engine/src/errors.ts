@@ -1922,12 +1922,12 @@ export interface FailureSummary {
 export class BackfillJobError extends Error {
   readonly summary: FailureSummary;
   readonly permanent: boolean;
-  constructor(error: unknown) {
+  constructor(error: unknown, options?: { permanent?: boolean }) {
     const summary = failureSummary(error);
     super(safeFailureReason(error));
     this.name = 'BackfillJobError';
     this.summary = summary;
-    this.permanent = isPermanentJobError(error);
+    this.permanent = options?.permanent === true || isPermanentJobError(error);
   }
 }
 

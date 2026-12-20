@@ -13,7 +13,7 @@ import {
   connectorPollIntervalMs,
   connectorPollingEnabled,
 } from '@ocmgr/core';
-import { schema, type TenantDb } from '@ocmgr/db';
+import { currentJobAttempt, schema, type TenantDb } from '@ocmgr/db';
 import {
   BackfillMaxShare,
   capDeferralsField,
@@ -363,6 +363,12 @@ export function backfillPageJob(runtime: BackfillRuntime) {
           await closeStoppedAttempt(ctx.db, payload);
           return;
         }
+        // The sweep owns retries for an already broken connection, one attempt every six hours.
+        // A later attempt may see `error` because this job's first attempt put it there.
+        const abandonOnFailure =
+          scheduledHead &&
+          row.status === 'error' &&
+          (currentJobAttempt()?.token.retryCount ?? 0) === 0;
         let pollSnapshot: { clock: string; config: Record<string, unknown> } | undefined;
         try {
           await runBackfill(
@@ -524,7 +530,7 @@ export function backfillPageJob(runtime: BackfillRuntime) {
             return;
           }
           // Provider exceptions can contain request credentials.
-          throw new BackfillJobError(error);
+          throw new BackfillJobError(error, { permanent: abandonOnFailure });
         }
         dispatched = true;
         [committed] = await receipts(ctx.db, payload, pageId);
