@@ -212,6 +212,93 @@ describe('descriptive analytics events', () => {
       'Community Is Contribution': true,
     });
   });
+  const equivalents: [action: string, types: [source: string, type: string][]][] = [
+    [
+      'Post Created',
+      [
+        ['circle', 'post_created'],
+        ['bettermode', 'bettermode.post.published'],
+        ['generic', 'post'],
+        ['gradual', 'gradual.forum_post_created'],
+      ],
+    ],
+    [
+      'Comment Posted',
+      [
+        ['vanilla', 'vanilla.comment.created'],
+        ['circle', 'comment_created'],
+        ['gradual', 'gradual.forum_comment_created'],
+      ],
+    ],
+    [
+      'Article Published',
+      [
+        ['dev', 'article'],
+        ['gainsight-cc', 'gainsight-cc.article.created'],
+      ],
+    ],
+    [
+      'Member Joined',
+      [
+        ['bevy', 'community_joined'],
+        ['bettermode', 'bettermode.member.created'],
+        ['flarum', 'member_joined'],
+      ],
+    ],
+    [
+      'Account Created',
+      [
+        ['generic', 'created_account'],
+        ['generic', 'user_created'],
+      ],
+    ],
+    ['Account Deleted', [['bevy', 'community_account_deleted']]],
+    [
+      'Account Activated',
+      [
+        ['generic', 'activated'],
+        ['gradual', 'gradual.user_activated'],
+      ],
+    ],
+    [
+      'Onboarding Completed',
+      [
+        ['generic', 'completed_onboarding'],
+        ['gradual', 'gradual.user_onboarded'],
+      ],
+    ],
+    [
+      'Member Signed In',
+      [
+        ['generic', 'signed_in'],
+        ['generic', 'logged_in'],
+      ],
+    ],
+  ];
+  it.each(equivalents)('gives equivalent connector types one %s event', (action, types) => {
+    for (const [source, type] of types)
+      expect(
+        analyticsActivityEvent({ ...input, source, type, ref: null, payload: {} }).name,
+        `${source} ${type}`,
+      ).toBe(`Community: ${action}`);
+  });
+  it('names the channel of a live Slack webhook row like a backfilled one', () => {
+    const live = analyticsActivityEvent({
+      ...input,
+      ref: 'C321',
+      payload: { channel: 'C321', channel_name: 'help' },
+    });
+    expect(live.properties).toMatchObject({
+      'Community Channel': '#help',
+      'Community Channel ID': 'C321',
+      'Community Is Reply': false,
+    });
+    expect(live.properties).not.toHaveProperty('Community Reference');
+    expect(analyticsActivityEvent(input).properties).toMatchObject({
+      'Community Channel': live.properties?.['Community Channel'],
+      'Community Channel ID': live.properties?.['Community Channel ID'],
+    });
+  });
   it('keeps data out of event names and honours the title gate', () => {
     const event = analyticsActivityEvent({
       ...input,
