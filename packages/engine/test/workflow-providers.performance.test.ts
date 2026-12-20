@@ -264,6 +264,35 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
     expect(await call(failure)).toEqual(report);
     expect((await run((tx) => summariseAttention(tx, owner))).issues).toBe(1);
   });
+  it('rejects n8n execution reuse so delayed failures still refer to the original run', async () => {
+    const { run, id, call } = await setup('n8n');
+    const ref = { workflow_id: '71', execution_id: '180' };
+    await deliverRoutine(run, id, { fetch: async () => Response.json({ ok: true }) });
+    const first = await call({ ...ref, action: 'claim', delivery: id });
+    await run((tx) =>
+      recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: randomUUID(), sources: ['github'], profile: { name: 'Another' } },
+      }),
+    );
+    const [other] = await run((tx) => sweepRoutines(tx));
+    if (!other) throw new Error('Expected another send');
+    await deliverRoutine(run, other.id, { fetch: async () => Response.json({ ok: true }) });
+    await expect(call({ ...ref, action: 'claim', delivery: other.id })).rejects.toThrow(
+      /already bound/,
+    );
+    const error = await call({
+      ...ref,
+      action: 'checkpoint',
+      state: 'failed',
+      checkpoint_id: 'execution_failed',
+      final: true,
+    });
+    expect(error.run_id).toEqual(first.run_id);
+    const second = await call({ ...ref, execution_id: '181', action: 'claim', delivery: other.id });
+    expect(second.proceed).toBe(true);
+    expect(second.run_id).not.toEqual(first.run_id);
+  });
   it('finds only due reads in a backlog and bounds indexed paging', async () => {
     const { subscription, run } = await setup('chatgpt_workspace_agent');
     const n = process.env.OCMGR_WORKFLOW_SCALE === '1' ? 1000000 : 10000;
