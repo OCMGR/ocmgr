@@ -20,6 +20,10 @@ export const routineDestinations = pgTable(
   {
     id: text('id').primaryKey(),
     workspaceId: workspaceIdColumn().references(() => workspaces.id),
+    provider: text('provider').notNull().default('claude_routine'),
+    providerConfig: jsonb('provider_config').$type<Record<string, string>>().notNull().default({}),
+    hookId: uuid('hook_id'),
+    routeVersion: integer('route_version').notNull().default(1),
     url: text('url').notNull(),
     instructions: text('instructions').notNull().default(''),
     topics: text('topics').array().notNull(),
@@ -90,6 +94,14 @@ export const routineDeliveries = pgTable(
     nextAttemptAt: timestamptz('next_attempt_at').notNull().defaultNow(),
     finishedAt: timestamptz('finished_at'),
     sessionUrl: text('session_url'),
+    sessionId: text('session_id'),
+    providerRun: text('provider_run'),
+    providerState: text('provider_state'),
+    providerCheckedAt: timestamptz('provider_checked_at'),
+    checkAfter: timestamptz('check_after'),
+    checkCount: integer('check_count').notNull().default(0),
+    routeVersion: integer('route_version'),
+    consumedAt: timestamptz('consumed_at'),
     errorCode: text('error_code'),
   },
   (t) => [
@@ -99,6 +111,12 @@ export const routineDeliveries = pgTable(
       columns: [t.workspaceId, t.destinationId],
       foreignColumns: [routineDestinations.workspaceId, routineDestinations.id],
     }),
+    index('routine_check_due')
+      .on(t.workspaceId, t.checkAfter, t.id)
+      .where(sql`check_after is not null`),
+    uniqueIndex('routine_provider_run')
+      .on(t.workspaceId, t.destinationId, t.providerRun)
+      .where(sql`provider_run is not null`),
     index('routine_deliveries_outbox_idx').on(t.workspaceId, t.createdAt, t.id),
     index('routine_deliveries_outbox_failed_idx')
       .on(t.workspaceId, t.createdAt, t.id)

@@ -49,7 +49,9 @@ if [[ ${1:-} == --check && $# == 1 ]]; then
   if ! "$CLAW" --version || ! package_ok "$DIR/openclaw/node_modules/openclaw" "$OPENCLAW_VERSION"; then
     problem "$CLAW $OPENCLAW_VERSION"
   fi
-  package_ok "$IRC" "$IRC_VERSION" && [[ -f "$IRC/openclaw.plugin.json" ]] || problem "$IRC $IRC_VERSION"
+  if ! package_ok "$IRC" "$IRC_VERSION" || [[ ! -f "$IRC/openclaw.plugin.json" ]]; then
+    problem "$IRC $IRC_VERSION"
+  fi
   [[ $(git -C "$SRC" rev-parse HEAD 2>/dev/null) == "$HERMES_REV" ]] || problem "$SRC $HERMES_REV"
   hermes_ok || problem "$PY with Hermes, MCP and aiohttp"
   [[ -r "$DIR/env" ]] || problem "$DIR/env"

@@ -46,7 +46,9 @@ function Row({ row }: { row: Run }) {
                 : row.state
         }
       >
-        {status(row.state)}
+        {row.evidence === 'provider' && row.origin === 'datum' && row.state === 'completed'
+          ? 'Run completed'
+          : status(row.state)}
       </span>
     </>
   );

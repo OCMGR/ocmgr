@@ -566,6 +566,7 @@ async function fireAndRecord(
             status: fired.outcome === 'success' ? 'success' : 'failed',
             errorCode: fired.code,
             sessionUrl: fired.sessionUrl ?? null,
+            sessionId: fired.sessionId ?? null,
             finishedAt,
           })
           .where(and(eq(d.id, attemptId), eq(d.status, 'sending')));

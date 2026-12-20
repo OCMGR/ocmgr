@@ -8,6 +8,56 @@ import {
 import { apiHarness, databaseUrl, post } from './harness.js';
 
 describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
+  it('permits only the paired reporting key to verify a native automation without Outpost', async () => {
+    vi.stubEnv('OCMGR_MASTER_KEYS', `test:${Buffer.alloc(32, 7).toString('base64')}`);
+    const h = await apiHarness({ auth: true, eventsClient: () => null });
+    try {
+      const cookies = await h.signIn?.('owner@automation.example', {
+        workspaceId: h.workspaceId,
+        role: 'owner',
+      });
+      if (!cookies) throw Error('Missing session');
+      const admin = { cookies, token: null };
+      const mint = await h.request('/v1/api-keys', {
+        ...admin,
+        ...post({ name: 'Workflow', scopes: ['report'] }),
+      });
+      const key = (await mint.json()) as { id: string; token: string };
+      const create = await h.request('/v1/destinations', {
+        ...admin,
+        ...post({
+          type: 'n8n',
+          topics: ['member.created'],
+          config: {
+            reporter_key: key.id,
+            workflow: 'Member onboarding',
+            steps: 'Welcome',
+            workflow_id: 'test',
+          },
+          credentials: {
+            endpoint: 'https://example.org/webhook/hidden-path',
+            token: 'private-token',
+          },
+        }),
+      });
+      expect(create.status, await create.clone().text()).toBe(200);
+      const reply = (await create.json()) as { destination: { id: string } };
+      expect(JSON.stringify(reply)).not.toMatch(/hidden-path|private-token/);
+      const verify = (token: string) =>
+        h.request('/v1/automations/callback', {
+          token,
+          ...post({ action: 'verify', subscription: reply.destination.id }),
+        });
+      const res = await verify(key.token);
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, steps: ['step_1'] });
+      expect((await verify(h.adminToken)).status).not.toBe(200);
+      expect((await h.request('/v1/automations', { token: key.token })).status).toBe(403);
+    } finally {
+      await h.close();
+      vi.unstubAllEnvs();
+    }
+  });
   it('limits a paired webhook and its temporary executor to the matched delivery and approved steps', async () => {
     vi.stubEnv('OCMGR_WORKFLOWS', 'on');
     const h = await apiHarness({ auth: true });

@@ -302,6 +302,11 @@ export function routineSessionUrl(response: unknown): string | undefined {
   try {
     const body = typeof response === 'string' ? JSON.parse(response) : response;
     const url = body?.claude_code_session_url;
+    if (
+      body?.claude_code_session_id !== undefined &&
+      url !== `https://claude.ai/code/${body.claude_code_session_id}`
+    )
+      return undefined;
     return typeof url === 'string' &&
       /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9_-]{1,200}$(?![\s\S])/.test(url)
       ? url

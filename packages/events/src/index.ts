@@ -22,6 +22,7 @@
 export { EventActor, withEventActor } from './actor.js';
 export { agentGraph } from './agent-privacy.js';
 export { auditedEventsClient } from './audit.js';
+export * from './automation-providers.js';
 export {
   assertEventRetryable,
   ErasedEventRetryError,

@@ -174,8 +174,15 @@ export function attentionCommands(root: Command) {
   );
 }
 export function registerOperations(program: Command) {
+  const automations = program.command('automations').description('Inspect automation runs');
   register(
-    program.command('automations').description('Inspect automation runs'),
+    automations,
+    'callback',
+    'Pair and report a Datum-triggered automation',
+    TOOL_DEFINITIONS.automation_callback,
+  );
+  register(
+    automations,
     'list',
     'List automation runs and pending reports',
     TOOL_DEFINITIONS.list_automations,
