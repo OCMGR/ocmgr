@@ -36,6 +36,7 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { grouped } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
+import { AutomationLinks, automationNames, ClaudeReporting } from './AutomationSetup.js';
 import { DestinationForm, RoutineHelp } from './DestinationForm.js';
 import {
   ActionMenu,
@@ -135,10 +136,16 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
       onSelect: () => setAdding({ kind: 'event', type: 'webhook' }),
     },
     {
+      heading: 'Automations',
       label: 'Claude routine',
       disabled: secret !== null || adding !== null,
       onSelect: () => setAdding({ kind: 'event', type: 'claude_routine' }),
     },
+    ...Object.entries(automationNames).map(([type, label]) => ({
+      label,
+      disabled: secret !== null || adding !== null,
+      onSelect: () => setAdding({ kind: 'event', type }),
+    })),
     // Under deny the service lists only the transports the egress boundary
     // covers; of those, Hookdeck stays off the menu (CLI and API only).
     ...(configured && types.data
@@ -147,6 +154,7 @@ export function Destinations({ isOwner }: { isOwner: boolean }) {
             (t) =>
               t.type !== 'webhook' &&
               t.type !== 'claude_routine' &&
+              !Object.hasOwn(automationNames, t.type) &&
               (types.data.webhooksOnly === false || t.type !== 'hookdeck'),
           )
           .map((t) => ({
@@ -455,7 +463,7 @@ function useDestinationActions(
             label: d.disabledAt ? 'Enable' : 'Disable',
             disabled: busy,
             onSelect: () =>
-              d.disabledAt && d.type !== 'claude_routine'
+              d.disabledAt && !d.id.startsWith('cr_')
                 ? setConfirm('enable')
                 : void act(d.disabledAt ? 'enable' : 'disable'),
           },
@@ -539,7 +547,7 @@ function EventDestinationRow({
       status={destinationStatus(d)}
       last={destinationLast(d)}
       destination={d.id}
-      kind={d.type === 'claude_routine' ? 'Claude routine' : d.type}
+      kind={TYPE_LABEL[d.type] ?? d.type}
       topics={d.topics}
       stats={d.deliveryStats}
       enabled={d.disabledAt === null}
@@ -706,6 +714,10 @@ function DestinationPage({
           </div>
         )}
       </div>
+      {d && isOwner && d.type === 'claude_routine' && <ClaudeReporting key={d.id} id={d.id} />}
+      {d && isOwner && Object.hasOwn(automationNames, d.type) && (
+        <AutomationLinks id={d.id} type={d.type} name={d.config.workflow ?? d.target ?? d.type} />
+      )}
       {d && (
         <dl
           aria-label="Key facts"
@@ -787,6 +799,7 @@ function DestinationPage({
 
 const TYPE_LABEL: Record<string, string> = {
   webhook: 'Webhook',
+  ...automationNames,
   claude_routine: 'Claude routine',
 };
 

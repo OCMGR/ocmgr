@@ -1,0 +1,224 @@
+{
+  "name": "Datum • Track a community workflow",
+  "active": false,
+  "nodes": [
+    {
+      "id": "datum-1",
+      "name": "Datum webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "datum-community-event",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "datum-2",
+      "name": "Check or claim delivery",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "url": "https://datum.example.org/v1/automations/callback",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({...($json.body.test ? {action: 'verify',subscription: $json.body.subscription} : {action: 'claim', subscription: $('Datum webhook').first().json.body.subscription, delivery: $('Datum webhook').first().json.body.id, workflow_id: String($workflow.id), execution_id: String($execution.id)})}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "datum-3",
+      "name": "Acknowledge delivery",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\":true}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "datum-4",
+      "name": "First delivery only",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": 4,
+              "leftValue": "={{ $('Check or claim delivery').first().json.proceed === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "datum-5",
+      "name": "Replace with your community action",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        920,
+        -90
+      ],
+      "parameters": {
+        "errorMessage": "Replace this stop with your community action before activating."
+      }
+    },
+    {
+      "id": "datum-6",
+      "name": "Report completed step",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        -90
+      ],
+      "parameters": {
+        "url": "https://datum.example.org/v1/automations/callback",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({action:'checkpoint', subscription: $('Datum webhook').first().json.body.subscription, delivery: $('Datum webhook').first().json.body.id, workflow_id: String($workflow.id), execution_id: String($execution.id), step:'step_1', state:'completed', checkpoint_id:'step_1_done',final:true}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "datum-7",
+      "name": "Duplicate or connection test",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        920,
+        130
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "datum-8",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -310
+      ],
+      "parameters": {
+        "content": "## Before activating\nUse X-Datum-Secret header auth for the webhook and separate Authorization: Bearer … credentials for Datum requests. Set each HTTP URL to your Datum instance. Replace the stop with your action and return one item. Use a one-step plan or add a checkpoint per step and mark only the last as final. Attach the Datum error workflow.",
+        "width": 650,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "Datum webhook": {
+      "main": [
+        [
+          {
+            "node": "Check or claim delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check or claim delivery": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge delivery": {
+      "main": [
+        [
+          {
+            "node": "First delivery only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "First delivery only": {
+      "main": [
+        [
+          {
+            "node": "Replace with your community action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Duplicate or connection test",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replace with your community action": {
+      "main": [
+        [
+          {
+            "node": "Report completed step",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none"
+  }
+}

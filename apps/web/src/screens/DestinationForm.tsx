@@ -18,6 +18,7 @@ import { Confirm } from '../ui/Confirm.js';
 import { Control, Panel, Pill } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { Tooltip } from '../ui/Tooltip.js';
+import { AutomationHelp, automationNames, Reporter } from './AutomationSetup.js';
 
 const message = (err: unknown): string =>
   err instanceof ApiError && err.hint
@@ -153,12 +154,14 @@ export function DestinationForm({
   const topics = useEventTopics();
   const kind = existing?.type ?? type ?? 'webhook';
   const routine = kind === 'claude_routine';
+  const automation = Object.hasOwn(automationNames, kind);
+  const native = automation || routine;
   const [filters, setFilters] = useState<Record<string, Record<string, string>>>(
     existing?.filters ?? {},
   );
   const triggers = useQuery({
     queryKey: ['event-triggers'],
-    enabled: routine,
+    enabled: native,
     queryFn: async () => unwrap(await api.GET('/v1/events/subscriptions/triggers', {})),
   });
   const [config, setConfig] = useState<Record<string, string>>(existing?.config ?? {});
@@ -167,7 +170,7 @@ export function DestinationForm({
   // would spend the owner's plan on every new member without an explicit
   // choice. A webhook keeps the two common topics.
   const [selected, setSelected] = useState<string[]>(
-    existing?.topics ?? (routine ? [] : ['member.created', 'activity.created']),
+    existing?.topics ?? (native ? [] : ['member.created', 'activity.created']),
   );
   const selection = {
     topics: (selected.includes('*')
@@ -177,7 +180,7 @@ export function DestinationForm({
   };
   const volume = useQuery({
     queryKey: ['destination-volume', selection],
-    enabled: routine && selected.length > 0,
+    enabled: native && selected.length > 0,
     queryFn: async () => unwrap(await api.POST('/v1/destinations/volume', { body: selection })),
   });
   const [busy, setBusy] = useState(false);
@@ -195,6 +198,15 @@ export function DestinationForm({
         setDirty(true);
         set((v) => ({ ...v, [field.key]: value }));
       };
+      if (automation && field.key === 'reporter_key')
+        return (
+          <Reporter
+            key={field.key}
+            optional={!field.required}
+            value={values[field.key] ?? ''}
+            change={change}
+          />
+        );
       return (
         <label
           htmlFor={fieldId}
@@ -307,14 +319,18 @@ export function DestinationForm({
           );
           const input: DestinationRequest = {
             type: schema.type,
-            ...(routine ? { filters } : {}),
+            ...(native ? { filters } : {}),
             topics: selected.includes('*')
               ? '*'
               : (selected as Exclude<DestinationRequest['topics'], '*'>),
             config: Object.fromEntries(
               Object.entries(config).filter(
                 ([k, v]) =>
-                  (v !== '' || (routine && k === 'instructions')) &&
+                  (v !== '' ||
+                    (routine && k === 'instructions') ||
+                    (automation &&
+                      !!existing &&
+                      ['steps', 'reporter_key', 'instructions'].includes(k))) &&
                   (!existing || v !== existing.config[k]),
               ),
             ),
@@ -355,6 +371,7 @@ export function DestinationForm({
         <h3 className="text-cell font-semibold">
           {existing ? 'Edit destination' : `New ${schema?.label.toLowerCase() ?? kind}`}
         </h3>
+        {automation && <AutomationHelp kind={kind} />}
         {types.error && <p role="alert">{message(types.error)}</p>}
         {schema && (
           <div className="grid gap-3">
@@ -397,7 +414,7 @@ export function DestinationForm({
           </label>
           <div className="max-h-72 overflow-y-auto rounded-control border border-rule">
             {topics.data?.topics
-              .filter((t) => !routine || !t.topic.startsWith('commonroom.'))
+              .filter((t) => !native || !t.topic.startsWith('commonroom.'))
               .map((t) => (
                 <div key={t.topic} className="border-b border-rule p-3 last:border-0">
                   <label className="flex items-start gap-2 text-fine">
@@ -422,13 +439,13 @@ export function DestinationForm({
                       )}
                     </span>
                   </label>
-                  <details className="ml-5 mt-1 text-fine text-muted" hidden={routine}>
+                  <details className="ml-5 mt-1 text-fine text-muted" hidden={native}>
                     <summary className="cursor-pointer">Sample payload</summary>
                     <pre className="mt-2 overflow-auto rounded-control bg-wash p-2">
                       {JSON.stringify(t.sample, null, 2)}
                     </pre>
                   </details>
-                  {routine &&
+                  {native &&
                     (selected.includes('*') || selected.includes(t.topic)) &&
                     Object.keys(
                       (triggers.data?.events.find((e) => e.name === t.topic)?.inputSchema
@@ -469,7 +486,7 @@ export function DestinationForm({
               ))}
           </div>
         </fieldset>
-        {routine && (
+        {native && (
           <div className="flex items-center gap-2 text-fine" role="status">
             {volume.isFetching
               ? 'Counting…'
@@ -477,12 +494,16 @@ export function DestinationForm({
                 ? 'Could not estimate volume.'
                 : `${volume.data?.eventsLast7Days ?? 0} matching events in the last 7 days`}
             {volume.data?.highVolume && <Pill dim>High volume</Pill>}
-            <RoutineHelp label="About routine volume">
-              Each matching event starts a cloud run and uses your Claude plan. High volume means
-              more than 1,000 events in seven days. Filters reduce runs; Datum does not rate-limit.
-              No email addresses or message text are sent. Names require personal data to be
-              enabled.
-            </RoutineHelp>
+            {routine ? (
+              <RoutineHelp label="About routine volume">
+                Each matching event starts a cloud run and uses your Claude plan. High volume means
+                more than 1,000 events in seven days. Filters reduce runs; Datum does not
+                rate-limit. No email addresses or message text are sent. Names require personal data
+                to be enabled.
+              </RoutineHelp>
+            ) : (
+              <span>Each matching event can start a paid run.</span>
+            )}
           </div>
         )}
         {error && (

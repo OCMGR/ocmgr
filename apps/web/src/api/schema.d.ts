@@ -1267,6 +1267,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/automations/callback': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pair and report a Datum-triggered automation
+     * @description Verify a paired reporter, register or remove a Zap hook, claim a delivery, report a checkpoint or request a status refresh. Only the dedicated route key can submit reports. Keep webhook credentials in provider settings.
+     *
+     *     Needs the `write` scope. The same capability is `automation_callback` over MCP and `ocmgr automations callback` at a terminal.
+     */
+    post: operations['automation_callback'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/workflow-runs/{run_id}/updates': {
     parameters: {
       query?: never;
@@ -10602,7 +10624,7 @@ export interface operations {
           enabled: boolean;
           plan: {
             /** @enum {string} */
-            agent?: 'Hermes' | 'OpenClaw' | 'Claude' | 'Other';
+            agent?: 'Hermes' | 'OpenClaw' | 'Claude' | 'Other' | 'ChatGPT' | 'Zapier' | 'n8n';
             /** Format: uuid */
             webhook_key?: string;
             allow_trace_links?: boolean;
@@ -10768,6 +10790,79 @@ export interface operations {
                   | 'unknown';
               }[];
             }[];
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      402: components['responses']['Error402'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  automation_callback: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @enum {string} */
+          action: 'verify' | 'subscribe' | 'unsubscribe' | 'claim' | 'checkpoint' | 'refresh';
+          subscription: string;
+          hook_url?: string;
+          /** Format: uuid */
+          hook_id?: string;
+          delivery?: string;
+          workflow_id?: string;
+          execution_id?: string;
+          checkpoint_id?: string;
+          step?: string;
+          /** @enum {string} */
+          state?: 'running' | 'waiting' | 'completed' | 'skipped' | 'failed';
+          /** @enum {string} */
+          reason?:
+            | 'approval_required'
+            | 'input_required'
+            | 'connection'
+            | 'rejected'
+            | 'timeout'
+            | 'blocked'
+            | 'unknown';
+          final?: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Pair and report a Datum-triggered automation */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            ok: boolean;
+            proceed?: boolean;
+            /** Format: uuid */
+            hook_id?: string;
+            /** Format: uuid */
+            run_id?: string;
+            steps?: string[];
           };
         };
       };
@@ -29298,6 +29393,9 @@ export interface operations {
                */
               type:
                 | 'claude_routine'
+                | 'chatgpt_workspace_agent'
+                | 'n8n'
+                | 'zapier'
                 | 'webhook'
                 | 'aws_sqs'
                 | 'rabbitmq'
@@ -29826,6 +29924,9 @@ export interface operations {
            */
           type:
             | 'claude_routine'
+            | 'chatgpt_workspace_agent'
+            | 'n8n'
+            | 'zapier'
             | 'webhook'
             | 'aws_sqs'
             | 'rabbitmq'

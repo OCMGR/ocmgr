@@ -2,6 +2,7 @@ import { defineSystemJob } from '@ocmgr/jobs';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { pruneAgentMemberSends } from './mcp-sent.js';
+import type { TenantRunner } from './publish.js';
 import {
   deliverRoutine,
   pruneRoutineDeliveries,
@@ -13,14 +14,23 @@ export const ROUTINE_SWEEP_CRON = '* * * * *';
 /** Extra scan pages per workspace per sweep, each its own transaction, within the time budget. */
 export const ROUTINE_SCAN_PAGES = 40;
 const ROUTINE_SCAN_BUDGET_MS = 20_000;
-export function routineJobs(billing: 'off' | 'polar' = 'off') {
+export function routineJobs(
+  billing: 'off' | 'polar' = 'off',
+  poll?: (run: TenantRunner, id: string) => Promise<void>,
+) {
   const deliver = defineSystemJob({
     name: 'routine.deliver',
-    schema: z.object({ workspaceId: z.uuid(), deliveryId: z.string() }),
+    schema: z.object({
+      workspaceId: z.uuid(),
+      deliveryId: z.string(),
+      poll: z.boolean().optional(),
+    }),
     queue: { policy: 'short', retryLimit: 0, expireInSeconds: 120 },
     work: { localConcurrency: 2 },
     run: async (p, ctx) =>
-      deliverRoutine((fn) => ctx.db.tenant(p.workspaceId, fn), p.deliveryId, { billing }),
+      p.poll
+        ? poll?.((fn) => ctx.db.tenant(p.workspaceId, fn), p.deliveryId)
+        : deliverRoutine((fn) => ctx.db.tenant(p.workspaceId, fn), p.deliveryId, { billing }),
   });
   const sweep = defineSystemJob({
     name: 'routine.sweep',
@@ -48,6 +58,19 @@ export function routineJobs(billing: 'off' | 'polar' = 'off') {
           const pending = await ctx.db.tenant(row.workspace_id, (tx) =>
             sweepRoutines(tx, ctx.now(), billing),
           );
+          if (poll && process.env.OCMGR_WORKFLOWS !== 'off') {
+            const due = await ctx.db.tenant(row.workspace_id, (tx) =>
+              tx.execute<{ id: string }>(
+                sql`select id from routine_deliveries where workspace_id=${row.workspace_id} and check_after<=now() order by check_after,id limit 100`,
+              ),
+            );
+            for (const item of due.rows)
+              await ctx.enqueue(
+                deliver,
+                { workspaceId: row.workspace_id, deliveryId: item.id, poll: true },
+                { singletonKey: `poll:${item.id}` },
+              );
+          }
           for (const item of pending)
             await ctx.enqueue(
               deliver,

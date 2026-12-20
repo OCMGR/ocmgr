@@ -1,0 +1,100 @@
+{
+  "name": "Datum • Report a failed execution",
+  "active": false,
+  "nodes": [
+    {
+      "id": "datum-1",
+      "name": "Original execution",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "datum-2",
+      "name": "Has saved execution",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": 2,
+              "leftValue": "={{ !!$json.execution?.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "datum-3",
+      "name": "Report failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "url": "https://datum.example.org/v1/automations/callback",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({action:'checkpoint',subscription:'REPLACE_DESTINATION_ID',workflow_id:String($json.workflow.id),execution_id:String($json.execution.id),checkpoint_id:'execution_failed',state:'failed',reason:'unknown',final:true}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Original execution": {
+      "main": [
+        [
+          {
+            "node": "Has saved execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has saved execution": {
+      "main": [
+        [
+          {
+            "node": "Report failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none"
+  }
+}

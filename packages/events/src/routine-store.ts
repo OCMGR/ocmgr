@@ -4,6 +4,7 @@ import { schema, type TenantTx } from '@ocmgr/db';
 import { createVault, lockWorkspace } from '@ocmgr/vault';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
+import { type AutomationProvider, isAutomation, providerSettings } from './automation-providers.js';
 import {
   ROUTINE_TOPICS,
   RoutineConfig,
@@ -77,19 +78,25 @@ export async function routineDestination(tx: TenantTx, id: string): Promise<Dest
     .limit(1);
   return destinationPresentation({
     id,
-    type: 'claude_routine',
+    type: row.provider,
     topics: row.topics,
     filters: row.filters,
     disabledAt: row.disabledAt?.toISOString() ?? null,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     target: row.url,
-    config: { url: row.url, instructions: row.instructions },
+    config: isAutomation(row.provider)
+      ? row.providerConfig
+      : { url: row.url, instructions: row.instructions },
     recentFailures: firstSuccess === -1 ? recent.length : firstSuccess,
     lastAttemptStatus: last ? (last.status === 'success' ? 'success' : 'failed') : null,
     lastDeliveredAt: success?.time?.toISOString() ?? null,
     failureReason:
-      last?.status !== 'success' ? routineFailureReason(last?.errorCode ?? null) : null,
+      last?.status !== 'success' && last?.errorCode && isAutomation(row.provider)
+        ? 'Delivery failed. Check the automation connection and its permissions.'
+        : last?.status !== 'success'
+          ? routineFailureReason(last?.errorCode ?? null)
+          : null,
   });
 }
 export async function listRoutineDestinations(tx: TenantTx) {
@@ -134,11 +141,159 @@ function settings(raw: unknown) {
     );
   return { ...selection.data, ...config.data, token: credentials.data.token };
 }
+export async function automationSecrets(tx: TenantTx, row: typeof destinations.$inferSelect) {
+  if (!isAutomation(row.provider)) throw new DestinationError(404, true);
+  const vault = await routineVault().forWorkspace(tx);
+  return JSON.parse(
+    vault.decrypt('routine_destinations', 'token_enc', row.id, row.tokenEnc).toString(),
+  ) as Record<string, string>;
+}
+export async function sealAutomation(tx: TenantTx, id: string, secrets: Record<string, string>) {
+  const vault = await routineVault().forWorkspace(tx);
+  return vault.encrypt(
+    'routine_destinations',
+    'token_enc',
+    id,
+    Buffer.from(JSON.stringify(secrets)),
+  );
+}
+async function saveAutomation(
+  tx: TenantTx,
+  provider: AutomationProvider,
+  input: z.infer<typeof DestinationPatch>,
+  actor: Actor,
+  row?: typeof destinations.$inferSelect,
+) {
+  const id = row?.id ?? `cr_${randomUUID()}`;
+  const old = row ? await automationSecrets(tx, row) : {};
+  const fields = { ...row?.providerConfig, ...input.config };
+  if (provider === 'chatgpt_workspace_agent' && fields.reporter_key === '')
+    delete fields.reporter_key;
+  const merged = { ...old, ...input.credentials };
+  if (provider === 'n8n' && row && merged.endpoint !== old.endpoint) {
+    if (!input.credentials?.token)
+      throw new DestinationConfigError(
+        'Enter the webhook secret again.',
+        'Changing the URL requires a new secret. Supply a new execution key to continue checking runs.',
+      );
+    delete merged.read_key;
+    if (input.credentials.read_key) merged.read_key = input.credentials.read_key;
+  }
+  if (merged.read_key === '') delete merged.read_key;
+  const { config, secrets, steps } = providerSettings(
+    provider,
+    fields,
+    provider === 'zapier' ? input.credentials : merged,
+  );
+  const selection = RoutineSelection.safeParse({
+    topics: input.topics ?? row?.topics,
+    filters: input.filters ?? row?.filters,
+  });
+  if (!selection.success || !selection.data.topics.length)
+    throw new DestinationConfigError(
+      'Invalid automation events.',
+      'Select at least one native topic.',
+    );
+  const topics = selection.data.topics === '*' ? ['*'] : selection.data.topics;
+  const key = config.reporter_key;
+  if (key) {
+    await tx.execute(sql`select pg_advisory_xact_lock(20261220,hashtext(${key}))`);
+    if (
+      !(
+        await tx.execute(sql`select 1 from api_keys where id=${key} and cardinality(scopes)=0 and revoked_at is null
+   and not exists(select 1 from routine_destinations where id<>${id} and provider_config->>'reporter_key'=${key})`)
+      ).rows.length
+    )
+      throw new DestinationConfigError(
+        'Choose a dedicated reporter.',
+        'Create an API key with no general scopes and enter its ID.',
+      );
+  }
+  if (provider === 'zapier' && row?.hookId && row.providerConfig.reporter_key !== key)
+    throw new DestinationConfigError(
+      'Disconnect the Zap first.',
+      'Turn off the Zap before changing its reporting key.',
+    );
+  const tokenEnc = await sealAutomation(tx, id, provider === 'zapier' ? old : secrets);
+  const values = {
+    provider,
+    providerConfig: config,
+    topics,
+    filters: selection.data.filters ?? {},
+    tokenEnc,
+    instructions: config.instructions ?? '',
+    url:
+      provider === 'chatgpt_workspace_agent'
+        ? 'ChatGPT workspace agent'
+        : provider === 'zapier'
+          ? 'Zapier'
+          : new URL(secrets.endpoint ?? '').hostname,
+  };
+  if (row) {
+    const added = topics.filter((topic) => !row.topics.includes(topic));
+    await tx
+      .update(destinations)
+      .set({
+        ...values,
+        routeVersion: row.routeVersion + 1,
+        ...(added.length
+          ? {
+              topicEnabledAt: sql`${destinations.topicEnabledAt} || (select jsonb_object_agg(topic,clock_timestamp()) from unnest(${sql.param(added)}::text[]) topic)`,
+            }
+          : {}),
+      })
+      .where(eq(destinations.id, id));
+  } else
+    await tx
+      .insert(destinations)
+      .values({ ...values, id, ...(provider === 'zapier' ? { disabledAt: new Date() } : {}) });
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(20261219,hashtext(${`${tx.workspaceId}:workflow:${id}`}))`,
+  );
+  const prior = (
+    await tx.execute<{ revision: number }>(
+      sql`select revision from workflow_definitions where subscription_id=${id} order by revision desc limit 1`,
+    )
+  ).rows[0];
+  const principal = key ? `api:${key}` : `provider:${id}`;
+  await tx.insert(schema.workflowDefinitions).values({
+    subscriptionId: id,
+    revision: (prior?.revision ?? 0) + 1,
+    principal,
+    clientId: principal,
+    enabled: provider !== 'chatgpt_workspace_agent' || config.track === 'true',
+    plan: {
+      name: config.workflow,
+      ...(provider === 'n8n' &&
+      /^[a-z0-9.-]+$/.test(values.url) &&
+      !new URL(secrets.endpoint ?? '').port
+        ? {
+            link: `https://${values.url}/workflow/${config.workflow_id}/executions/{id}`,
+          }
+        : {}),
+      agent:
+        provider === 'chatgpt_workspace_agent'
+          ? 'ChatGPT'
+          : provider === 'zapier'
+            ? 'Zapier'
+            : 'n8n',
+      steps,
+      ...(key ? { webhook_key: key } : {}),
+    },
+  });
+  await audit(tx, actor, row ? 'destination.updated' : 'destination.created', {
+    destinationId: id,
+  });
+  return routineDestination(tx, id);
+}
+
 export async function createRoutine(
   tx: TenantTx,
   input: z.infer<typeof DestinationCreateInput>,
   actor: Actor,
 ) {
+  if (isAutomation(input.type))
+    return { destination: await saveAutomation(tx, input.type, input, actor) };
   const value = settings(input);
   const id = `cr_${randomUUID()}`;
   // Vault fence shared (or held exclusive): only excludes erasure and rotation (ADR 0053).
@@ -163,6 +318,7 @@ export async function updateRoutine(
   // Vault fence shared: only excludes erasure and rotation; the row serializes edits (ADR 0053).
   await lockWorkspace(tx, 'shared');
   const row = await routineRow(tx, id, { lockForUpdate: true });
+  if (isAutomation(row.provider)) return saveAutomation(tx, row.provider, patch, actor, row);
   const value = settings({
     type: 'claude_routine',
     topics: patch.topics ?? (row.topics.includes('*') ? '*' : row.topics),
@@ -218,6 +374,8 @@ export async function enableRoutine(
   archive = false,
 ) {
   const current = await routineRow(tx, id, { lockForUpdate: true });
+  if (enabled && current.provider === 'zapier' && !current.hookId)
+    throw new DestinationConfigError('No Zap is paired.', 'Enable the Zap in Zapier first.');
   if (!enabled && current.archivedAt) return routineDestination(tx, id);
   // Switching on (or restoring) a destination that was off starts it from now:
   // a backlog of the events it missed would be one Claude run each.
@@ -356,9 +514,11 @@ export async function testRoutine(tx: TenantTx, id: string, actor: Actor) {
   const destination = await routineRow(tx, id);
   if (destination.disabledAt)
     throw new DestinationConfigError(
-      'Select an enabled Claude routine destination.',
+      'Select an enabled automation destination.',
       'Enable the destination, then send a test.',
     );
+  if (destination.provider === 'zapier')
+    throw new DestinationConfigError('Test in Zapier.', 'Use the sample in the Zap editor.');
   const eventId = `test_${randomUUID()}`;
   await tx.insert(schema.routineEventReceipts).values({ destinationId: id, eventId });
   // Due at this process's clock, which `deliverRoutine` and the sweep compare
