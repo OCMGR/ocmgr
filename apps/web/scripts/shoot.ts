@@ -128,11 +128,11 @@ const SHOTS: [name: string, path: string, settle?: number][] = [
   ['tags-archived', '/tags?tab=archived'],
   ...(destinationId
     ? ([
-        ['event-destinations-list', '/settings?section=destinations'],
-        ['event-destinations-create', '/settings?section=destinations'],
+        ['event-destinations-list', '/destinations'],
+        ['event-destinations-create', '/destinations'],
         [
           'event-destinations-detail',
-          `/settings?section=destinations&destination=${encodeURIComponent(destinationId)}`,
+          `/destinations?destination=${encodeURIComponent(destinationId)}`,
         ],
       ] as [string, string][])
     : []),
@@ -210,7 +210,7 @@ for (const scheme of ['light', 'dark'] as const) {
     if (name.startsWith('event-destinations-')) {
       if (name === 'event-destinations-create') {
         await page.getByRole('button', { name: 'Add destination', exact: true }).click();
-        await page.getByRole('menuitem', { name: 'Webhook', exact: true }).click();
+        await page.getByRole('button', { name: 'Webhook', exact: true }).click();
         await page.getByRole('button', { name: 'Create destination', exact: true }).waitFor();
       } else if (name === 'event-destinations-list') {
         await page.locator('a[href*="destination="]').first().waitFor();

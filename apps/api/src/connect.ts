@@ -288,7 +288,7 @@ export function connectRouter(deps: ServerDeps): Hono<ApiEnv> {
     )
       throw new ApiError(
         'CONNECTOR',
-        'Google Sheets needs offline access and the drive.file permission. Reconnect from Settings → Destinations and approve the requested access.',
+        'Google Sheets needs offline access and the drive.file permission. Reconnect from Destinations and approve the requested access.',
       );
     const posthogProject = cimd
       ? await posthogGrantedProject(

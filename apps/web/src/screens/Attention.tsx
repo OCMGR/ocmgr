@@ -573,7 +573,7 @@ function Issue({
                 {item.state !== 'resolved' && (
                   <div className="flex flex-wrap gap-2">
                     <Control onClick={() => save.mutate({ action: 'claim' })}>Assign to me</Control>
-                    {owner && (
+                    {owner && item.shared && (
                       <select
                         aria-label="Assign to"
                         value={item.assignee ?? ''}

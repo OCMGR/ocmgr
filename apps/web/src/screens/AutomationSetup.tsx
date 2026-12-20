@@ -28,7 +28,7 @@ export function Reporter({
         value={value}
         required={!optional}
         onChange={(e) => change(e.target.value)}
-        className="rounded-control border border-rule bg-surface p-2 text-ink"
+        className="rounded-control border border-rule bg-ground p-2 text-ink"
       >
         <option value="">
           {optional ? 'No individual step reports' : 'Choose a report-only key'}
@@ -171,7 +171,7 @@ export function ClaudeReporting({ id }: { id: string }) {
         <label>
           Workflow name
           <input
-            className="mt-1 block w-full rounded-control border border-rule bg-surface p-2"
+            className="mt-1 block w-full rounded-control border border-rule bg-ground p-2"
             value={name}
             maxLength={80}
             onChange={(e) => setName(e.target.value)}
@@ -180,7 +180,7 @@ export function ClaudeReporting({ id }: { id: string }) {
         <label>
           Steps in order, separated by commas
           <input
-            className="mt-1 block w-full rounded-control border border-rule bg-surface p-2"
+            className="mt-1 block w-full rounded-control border border-rule bg-ground p-2"
             placeholder="Collect highlights, Prepare digest, Post to the team"
             value={labels}
             onChange={(e) => setLabels(e.target.value)}

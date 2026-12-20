@@ -10693,6 +10693,11 @@ export interface operations {
           execution_key?: string;
           /** Format: uuid */
           previous_run?: string;
+          /**
+           * @description For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.
+           * @enum {string}
+           */
+          reporting_host?: 'Hermes' | 'OpenClaw';
           update?: {
             update_id: string;
             sequence: number;
@@ -16176,10 +16181,17 @@ export interface operations {
                   scopes?: string[];
                 };
               };
-              /** @description Runs started in the last seven days, including enrichment provenance siblings. */
+              /** @description Run groups and failed inbound deliveries over the last seven days, including enrichment provenance siblings. */
               runs7d: {
                 total: number;
                 failed: number;
+                /** @description Seven consecutive 24-hour intervals, oldest first, including empty intervals. Each startedAt is the UTC start of that interval. */
+                days?: {
+                  /** Format: date-time */
+                  startedAt: string;
+                  total: number;
+                  failed: number;
+                }[];
               };
               /** @description Distinct accounts with a non-redacted verified email; includes staff. Share is null for no accounts, sinks and enrichment. No addresses are returned. */
               matching: {

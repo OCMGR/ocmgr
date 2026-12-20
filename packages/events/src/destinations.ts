@@ -400,7 +400,7 @@ export class DestinationEgressError extends Error {
         ? 'Queue transports open their own network connections, which the delivery boundary cannot inspect. Use a webhook or RabbitMQ destination, or disable this one. See https://ocmgr.com/docs/events/destinations.'
         : reason === 'address'
           ? 'Use a publicly reachable endpoint or broker. Every delivery, and every redirect it follows, is checked again when it is sent. See https://ocmgr.com/docs/events/destinations.'
-          : 'The portal can create queue destinations the delivery boundary does not cover. Use the destination commands, the destination API or Settings → Destinations.';
+          : 'The portal can create queue destinations the delivery boundary does not cover. Use the destination commands, the destination API or Destinations.';
     this.name = 'DestinationEgressError';
   }
 }

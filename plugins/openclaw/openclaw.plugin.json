@@ -1,0 +1,29 @@
+{
+  "id": "datum-reporting",
+  "name": "Datum reporting",
+  "description": "Report outcomes of selected MCP Events jobs to Datum.",
+  "activation": { "onStartup": true },
+  "enabledByDefault": false,
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["server", "jobs"],
+    "properties": {
+      "server": { "type": "string", "minLength": 1 },
+      "jobs": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 100,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["jobId", "subscription"],
+          "properties": {
+            "jobId": { "type": "string", "minLength": 1 },
+            "subscription": { "type": "string", "pattern": "^sub_[a-f0-9]{64}$" }
+          }
+        }
+      }
+    }
+  }
+}

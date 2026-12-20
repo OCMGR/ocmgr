@@ -20,6 +20,20 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.3.3] - 2026-12-20
+
+### Added
+
+- Follow automation runs, trace Outbox deliveries and manage Needs attention from Home ([#87](https://github.com/OCMGR/ocmgr/pull/87))
+- Organize saved reports with shared tags and personal stars, and let agents tag reports when saving ([#88](https://github.com/OCMGR/ocmgr/pull/88))
+- Report Hermes and OpenClaw MCP event outcomes in Datum ([#91](https://github.com/OCMGR/ocmgr/pull/91))
+- Browse Sources and Destinations from the sidebar and see daily source runs ([#89](https://github.com/OCMGR/ocmgr/pull/89))
+
+### Fixed
+
+- Keep long Outbox destinations in their column and agent logos visible in dark mode ([#86](https://github.com/OCMGR/ocmgr/pull/86))
+- Explain which report reached the 20-tag limit and how to continue ([#92](https://github.com/OCMGR/ocmgr/pull/92))
+
 ## [0.3.2] - 2026-12-18
 
 ### Added
@@ -171,6 +185,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.3.3]: https://github.com/OCMGR/ocmgr/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/OCMGR/ocmgr/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/OCMGR/ocmgr/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/OCMGR/ocmgr/compare/v0.2.0...v0.3.0

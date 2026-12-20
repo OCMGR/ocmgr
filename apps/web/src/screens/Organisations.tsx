@@ -1062,7 +1062,7 @@ function OrganisationSelectionBar({
                         action: {
                           label: 'View deliveries',
                           run: () => {
-                            void navigate({ to: '/settings', search: { section: 'destinations' } });
+                            void navigate({ to: '/destinations' });
                           },
                         },
                       });

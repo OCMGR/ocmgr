@@ -51,7 +51,7 @@ it('keeps the cell callback in the own-app disclosure when the Google instance a
   ]);
   expect(result?.humanSteps[0]?.what_to_say).toContain('Press Connect and approve Datum in Google');
   expect(result?.humanSteps[0]?.human_url).toBe(
-    'https://cell.test/settings/destinations/connect/piece%3Agoogle-sheets',
+    'https://cell.test/destinations/connect/piece%3Agoogle-sheets',
   );
   expect(result?.ownApp?.instance?.values.some((row) => row.label === 'Permission')).toBe(true);
   expect(JSON.stringify(result)).not.toContain('login.ocmgr.com');

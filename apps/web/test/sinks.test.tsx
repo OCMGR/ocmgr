@@ -40,7 +40,7 @@ const PIECE = {
 
 const openSinks = async () => {
   const view = mountAt('/settings?section=destinations');
-  await screen.findByRole('heading', { name: 'Destinations', level: 2 });
+  await screen.findByRole('heading', { name: 'Destinations', level: 1 });
   return view;
 };
 
@@ -58,10 +58,13 @@ const addSink = async (
   family: 'CRM sync' | 'Warehouse sync' | 'Analytics' = 'CRM sync',
 ) => {
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('menuitem', { name: family }));
+  const name = { 'CRM sync': 'HubSpot', 'Warehouse sync': 'BigQuery', Analytics: 'Amplitude' }[
+    family
+  ];
+  await user.click(await screen.findByRole('button', { name }));
 };
 
-describe('Settings → Destinations → Sinks', () => {
+describe('Destinations → Sinks', () => {
   /*
    * A write-only connection has no row under Sources, so the sink is
    * where somebody learns which account it writes through and that it stopped.
@@ -84,7 +87,7 @@ describe('Settings → Destinations → Sinks', () => {
     );
     mountAt(`/settings?section=destinations&destination=sink:${SINKS[1]?.id}`);
     const through = await screen.findByRole('link', { name: 'Analytics warehouse' });
-    expect(through).toHaveAttribute('href', '/settings/destinations/connections/conn-snowflake');
+    expect(through).toHaveAttribute('href', '/destinations/connections/conn-snowflake');
     expect(screen.getByText(/needs reconnecting/)).toBeVisible();
     expect(screen.getByText(/Reconnect Analytics warehouse/)).toBeVisible();
   });
@@ -1015,7 +1018,7 @@ describe('Settings → Destinations → Sinks', () => {
     expect(screen.queryByLabelText('Through')).toBeNull();
     expect(screen.getByRole('link', { name: 'Connect Salesforce →' })).toHaveAttribute(
       'href',
-      '/settings/destinations/connect/piece%3Asalesforce',
+      '/destinations/connect/piece%3Asalesforce',
     );
   });
 

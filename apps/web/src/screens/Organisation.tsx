@@ -752,7 +752,7 @@ function OrganisationSync({ id, sink }: { id: string; sink: SinkList['sinks'][nu
         </Tooltip>
       }
     >
-      <Link to="/settings" search={{ section: 'destinations' }} className="text-accent-text">
+      <Link to="/destinations" className="text-accent-text">
         {sink.name}
       </Link>
       <div
