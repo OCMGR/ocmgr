@@ -46,3 +46,5 @@ export function parseArgs(argv: string[]): {
   commit?: string;
   version?: string;
 };
+/** Contexts of RELEASE_TARGETS whose latest status is not success. */
+export function missingReleaseStatuses(statuses: Map<string, string>): Promise<string[]>;

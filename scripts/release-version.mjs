@@ -32,8 +32,8 @@
  *    --retry instead retests the retained candidate. Green accepted candidates
  *    survive driver restarts even when newer notes have merged.
  *
- * `publish` refuses a commit without every `local / …` status green, one that
- * is not on main, and a version whose tag already points somewhere else.
+ * `publish` refuses a commit without every RELEASE_TARGETS status green (`all`
+ * and `live`), one that is not on main, and a version whose tag already points somewhere else.
  * Running it again after a partial failure finishes what is missing.
  */
 import { spawnSync } from 'node:child_process';
@@ -297,10 +297,14 @@ function requiredStatuses(sha, cwd) {
   return latest;
 }
 
+/** A release needs every target `all` runs and the live suites (RELEASE_TARGETS). */
+export async function missingReleaseStatuses(statuses) {
+  const { RELEASE_TARGETS, contextFor } = await import(join(ROOT, 'scripts/ci-local.mjs'));
+  return RELEASE_TARGETS.map(contextFor).filter((c) => statuses.get(c) !== 'success');
+}
+
 async function fullCiPassed(sha, cwd) {
-  const { TARGETS, contextFor } = await import(join(ROOT, 'scripts/ci-local.mjs'));
-  const statuses = requiredStatuses(sha, cwd);
-  return TARGETS.map(contextFor).filter((c) => statuses.get(c) !== 'success');
+  return missingReleaseStatuses(requiredStatuses(sha, cwd));
 }
 
 function pullRequest(number, cwd) {
@@ -410,7 +414,7 @@ async function publish(options) {
   const missing = await fullCiPassed(commit, cwd);
   if (missing.length)
     throw new Error(
-      `${commit.slice(0, 8)} has not passed full CI (${missing.join(', ')}); run pnpm ci:local all on it first`,
+      `${commit.slice(0, 8)} has not passed full CI (${missing.join(', ')}); run pnpm ci:local all live on it first`,
     );
   const changelog = must('git', ['show', `${commit}:${CHANGELOG}`], { cwd });
   const notes = sectionBody(changelog, version);

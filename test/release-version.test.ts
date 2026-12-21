@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { contextFor, RELEASE_TARGETS, TARGETS } from '../scripts/ci-local.mjs';
 import {
   breakingNotes,
   compareVersions,
@@ -10,6 +11,7 @@ import {
   imageTags,
   insertSection,
   latestVersion,
+  missingReleaseStatuses,
   nextVersion,
   parseArgs,
   renderSection,
@@ -194,5 +196,16 @@ describe('the command line', () => {
     const scripts = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts;
     expect(scripts['release:prepare']).toBe('node scripts/release-version.mjs prepare');
     expect(scripts['release:publish']).toBe('node scripts/release-version.mjs publish');
+  });
+});
+
+describe('publication gate', () => {
+  const green = (targets: readonly string[]) =>
+    new Map(targets.map((target) => [contextFor(target), 'success']));
+  it('requires the live suites as well as every target all runs', async () => {
+    expect(await missingReleaseStatuses(green(RELEASE_TARGETS))).toEqual([]);
+    expect(await missingReleaseStatuses(green(TARGETS))).toEqual([contextFor('live')]);
+    const red = green(RELEASE_TARGETS).set(contextFor('live'), 'failure');
+    expect(await missingReleaseStatuses(red)).toEqual([contextFor('live')]);
   });
 });
