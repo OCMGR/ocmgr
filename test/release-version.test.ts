@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +9,7 @@ import {
   compareVersions,
   type Entry,
   entryFor,
+  hasLiveSuites,
   imageTags,
   insertSection,
   latestVersion,
@@ -207,5 +209,43 @@ describe('publication gate', () => {
     expect(await missingReleaseStatuses(green(TARGETS))).toEqual([contextFor('live')]);
     const red = green(RELEASE_TARGETS).set(contextFor('live'), 'failure');
     expect(await missingReleaseStatuses(red)).toEqual([contextFor('live')]);
+  });
+  it('treats a pending or errored status as not passed', async () => {
+    const statuses = green(RELEASE_TARGETS)
+      .set(contextFor('check'), 'pending')
+      .set(contextFor('live'), 'error');
+    expect(await missingReleaseStatuses(statuses)).toEqual([
+      contextFor('check'),
+      contextFor('live'),
+    ]);
+  });
+  it('does not ask for live of a commit that predates the live suites', async () => {
+    // v0.3.3 (c0cb2f2) was tagged before #95: no scripts/ci-live.mjs, so it
+    // can never carry `local / live`, and finishing its publication must not stall.
+    expect(await missingReleaseStatuses(green(TARGETS), { liveSuites: false })).toEqual([]);
+    expect(await missingReleaseStatuses(new Map(), { liveSuites: false })).toEqual(
+      TARGETS.map(contextFor),
+    );
+  });
+  it('reads whether a commit carries the live suites from its own tree', () => {
+    expect(hasLiveSuites('HEAD', ROOT)).toBe(true);
+    // A commit of the empty tree stands in for one from before #95.
+    const empty = execFileSync('git', ['hash-object', '-t', 'tree', '/dev/null'], { cwd: ROOT })
+      .toString()
+      .trim();
+    const old = execFileSync('git', ['commit-tree', empty, '-m', 'before live'], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@example.com',
+        GIT_COMMITTER_NAME: 't',
+        GIT_COMMITTER_EMAIL: 't@example.com',
+      },
+    })
+      .toString()
+      .trim();
+    expect(hasLiveSuites(old, ROOT)).toBe(false);
+    expect(() => hasLiveSuites('0'.repeat(40), ROOT)).toThrow();
   });
 });

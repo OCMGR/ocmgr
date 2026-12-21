@@ -33,7 +33,7 @@
  *    survive driver restarts even when newer notes have merged.
  *
  * `publish` refuses a commit without every RELEASE_TARGETS status green (`all`
- * and `live`), one that is not on main, and a version whose tag already points somewhere else.
+ * and `live`; `all` alone for a commit from before the live suites), one that is not on main, and a version whose tag already points somewhere else.
  * Running it again after a partial failure finishes what is missing.
  */
 import { spawnSync } from 'node:child_process';
@@ -297,14 +297,28 @@ function requiredStatuses(sha, cwd) {
   return latest;
 }
 
-/** A release needs every target `all` runs and the live suites (RELEASE_TARGETS). */
-export async function missingReleaseStatuses(statuses) {
+/**
+ * A release needs every target `all` runs and the live suites (RELEASE_TARGETS),
+ * except that a commit from before the live suites existed (#95) cannot run
+ * them and so is held to `all` alone: v0.3.3 was tagged that way, and finishing
+ * or re-running its publication must not stall on a status it can never carry.
+ */
+export async function missingReleaseStatuses(statuses, { liveSuites = true } = {}) {
   const { RELEASE_TARGETS, contextFor } = await import(join(ROOT, 'scripts/ci-local.mjs'));
-  return RELEASE_TARGETS.map(contextFor).filter((c) => statuses.get(c) !== 'success');
+  return RELEASE_TARGETS.filter((target) => liveSuites || target !== 'live')
+    .map(contextFor)
+    .filter((c) => statuses.get(c) !== 'success');
+}
+
+/** Whether `sha`'s own tree has the live suites; throws when `sha` is unknown. */
+export function hasLiveSuites(sha, cwd) {
+  return must('git', ['ls-tree', '--name-only', sha, 'scripts/ci-live.mjs'], { cwd }) !== '';
 }
 
 async function fullCiPassed(sha, cwd) {
-  return missingReleaseStatuses(requiredStatuses(sha, cwd));
+  return missingReleaseStatuses(requiredStatuses(sha, cwd), {
+    liveSuites: hasLiveSuites(sha, cwd),
+  });
 }
 
 function pullRequest(number, cwd) {
