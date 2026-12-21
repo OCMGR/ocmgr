@@ -246,6 +246,25 @@ describe('gateways', () => {
   });
 });
 
+describe('gateway sheet tabs', () => {
+  it('keeps unsaved settings when you switch tabs, and asks before closing', async () => {
+    withPrivacy('pseudonymous');
+    withGateways([gateway()]);
+    const { user } = mountAt('/settings?section=agents');
+    await user.click(await screen.findByRole('button', { name: 'Open Swag store' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Settings' }));
+    const name = within(dialog).getByLabelText('Display name');
+    await user.clear(name);
+    await user.type(name, 'Swag shop');
+    await user.click(within(dialog).getByRole('button', { name: 'Data access' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Settings' }));
+    expect(within(dialog).getByLabelText('Display name')).toHaveValue('Swag shop');
+    await user.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
+    expect(await screen.findAllByText('Unsaved changes')).toHaveLength(1);
+  });
+});
+
 describe('disclosures', () => {
   it('names the gateway, the fields and the member count for each call', async () => {
     withPrivacy('pseudonymous');

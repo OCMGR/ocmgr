@@ -52,6 +52,21 @@ const AUTH_OPTIONS: { value: AuthMode; label: string }[] = [
 
 type Tab = 'access' | 'preview' | 'settings';
 
+/** What a tab's form tells the sheet's one leave guard. */
+interface GuardState {
+  dirty: boolean;
+  pending: boolean;
+}
+const CLEAN: GuardState = { dirty: false, pending: false };
+
+/** Report a form's guard state to the sheet whenever it changes. */
+function useReportGuard(onGuard: (state: GuardState) => void, dirty: boolean, pending: boolean) {
+  useEffect(() => {
+    onGuard({ dirty, pending });
+  }, [onGuard, dirty, pending]);
+  useEffect(() => () => onGuard(CLEAN), [onGuard]);
+}
+
 interface CustomField {
   key: string;
   name: string;
@@ -102,6 +117,13 @@ function Existing({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<Tab>(needsSignIn(gateway) ? 'settings' : 'access');
+  const [access, setAccess] = useState<GuardState>(CLEAN);
+  const [settings, setSettings] = useState<GuardState>(CLEAN);
+  // Closing waits for the guard to drop the unsaved edits of a deleted gateway.
+  const [deleted, setDeleted] = useState(false);
+  useEffect(() => {
+    if (deleted) onClose();
+  }, [deleted, onClose]);
   const status = gatewayStatus(gateway);
   return (
     <>
@@ -134,23 +156,42 @@ function Existing({
           </button>
         ))}
       </fieldset>
-      {tab === 'access' && <ProtectedActions gateway={gateway} />}
-      {tab === 'access' && gateway.policy.version !== 2 && (
-        <DataAccess
-          gateway={gateway}
-          sources={sources}
-          customFields={customFields}
-          onClose={onClose}
-        />
-      )}
-      {tab === 'preview' && (
+      {/*
+       * Every tab stays mounted and only the current one shows, so switching
+       * tabs keeps unsaved edits. One guard covers both forms: two guards
+       * would each open their own "Unsaved changes" dialog.
+       */}
+      <SettingsLeaveGuard
+        dirty={!deleted && (access.dirty || settings.dirty)}
+        pending={!deleted && (access.pending || settings.pending)}
+      />
+      <div hidden={tab !== 'access'} className="contents">
+        <ProtectedActions gateway={gateway} />
+        {gateway.policy.version !== 2 && (
+          <DataAccess
+            gateway={gateway}
+            sources={sources}
+            customFields={customFields}
+            onClose={onClose}
+            onGuard={setAccess}
+          />
+        )}
+      </div>
+      <div hidden={tab !== 'preview'} className="contents">
         <Preview
           gateway={gateway}
           customFields={customFields}
           onOpenAccess={() => setTab('access')}
         />
-      )}
-      {tab === 'settings' && <Settings gateway={gateway} onClose={onClose} />}
+      </div>
+      <div hidden={tab !== 'settings'} className="contents">
+        <Settings
+          gateway={gateway}
+          onClose={onClose}
+          onGuard={setSettings}
+          onDeleted={() => setDeleted(true)}
+        />
+      </div>
     </>
   );
 }
@@ -245,11 +286,13 @@ function DataAccess({
   sources,
   customFields,
   onClose,
+  onGuard,
 }: {
   gateway: Gateway;
   sources: readonly string[];
   customFields: readonly CustomField[];
   onClose: () => void;
+  onGuard: (state: GuardState) => void;
 }) {
   const policy = gateway.policy;
   const save = useSetGatewayPolicy(gateway.id);
@@ -295,6 +338,8 @@ function DataAccess({
     planOverN !== (policy.require_plan_over ?? 10) ||
     actOnly !== (policy.act_only ?? false);
 
+  useReportGuard(onGuard, dirty, save.isPending);
+
   const toggle = (field: string, on: boolean) =>
     setFields((prev) => (on ? [...new Set([...prev, field])] : prev.filter((f) => f !== field)));
   const summary = [
@@ -315,7 +360,6 @@ function DataAccess({
         });
       }}
     >
-      <SettingsLeaveGuard dirty={dirty} pending={save.isPending} />
       <Section
         title="Fields it may receive"
         description="Nothing is sent until you tick it."
@@ -720,7 +764,17 @@ function PreviewResult({
 // Settings
 // ---------------------------------------------------------------------------
 
-function Settings({ gateway, onClose }: { gateway: Gateway; onClose: () => void }) {
+function Settings({
+  gateway,
+  onClose,
+  onGuard,
+  onDeleted,
+}: {
+  gateway: Gateway;
+  onClose: () => void;
+  onGuard: (state: GuardState) => void;
+  onDeleted: () => void;
+}) {
   const update = useUpdateGateway(gateway.id);
   const remove = useDeleteGateway();
   const signIn = useStartSignIn();
@@ -732,11 +786,6 @@ function Settings({ gateway, onClose }: { gateway: Gateway; onClose: () => void 
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [deleting, setDeleting] = useState(false);
-  // Closing waits for the guard to drop the unsaved edits of a deleted gateway.
-  const [deleted, setDeleted] = useState(false);
-  useEffect(() => {
-    if (deleted) onClose();
-  }, [deleted, onClose]);
   const isMcp = gateway.kind === 'mcp';
   const body: GatewayUpdate = {
     ...(name.trim() !== gateway.display_name ? { display_name: name.trim() } : {}),
@@ -753,6 +802,7 @@ function Settings({ gateway, onClose }: { gateway: Gateway; onClose: () => void 
       : {}),
   };
   const dirty = Object.keys(body).length > 0;
+  useReportGuard(onGuard, dirty, update.isPending);
   const resetsGrant = 'url' in body || 'auth_mode' in body || 'credentials' in body;
   const waiting = needsSignIn(gateway);
   return (
@@ -773,7 +823,6 @@ function Settings({ gateway, onClose }: { gateway: Gateway; onClose: () => void 
         });
       }}
     >
-      <SettingsLeaveGuard dirty={dirty && !deleted} pending={update.isPending} />
       {waiting && (
         <div className="flex items-center justify-between gap-4 rounded-panel bg-wash px-4 py-3">
           <div className="flex min-w-0 flex-col gap-0.5">
@@ -894,7 +943,7 @@ function Settings({ gateway, onClose }: { gateway: Gateway; onClose: () => void 
             remove.mutate(gateway.id, {
               onSuccess: () => {
                 toast({ message: `${gateway.display_name} deleted.` });
-                setDeleted(true);
+                onDeleted();
               },
               onError: (err) => {
                 setDeleting(false);
