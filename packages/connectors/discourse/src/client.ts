@@ -340,8 +340,6 @@ export async function rateLimitWaitMs(
     extras?: { wait_seconds?: unknown };
   } | null;
   const seconds = body?.extras?.wait_seconds;
-  if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0) {
-    return Math.ceil(seconds * 1000);
-  }
-  return RATE_LIMIT_FALLBACK_MS;
+  const wait = typeof seconds === 'number' ? connectorRetryAfterMs(seconds, now) : null;
+  return wait ?? RATE_LIMIT_FALLBACK_MS;
 }

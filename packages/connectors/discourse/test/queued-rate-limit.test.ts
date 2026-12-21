@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { DiscourseClient } from '../src/client.js';
+import { DiscourseClient, rateLimitWaitMs } from '../src/client.js';
 
 it('yields a queued Discourse rate limit without an in-process wait', async () => {
   const sleep = vi.fn();
@@ -72,4 +72,14 @@ it('honours a Retry-After HTTP date on queued requests', async () => {
       ),
   });
   await expect(client.get('/users')).rejects.toMatchObject({ retryAfterSeconds: 180 });
+});
+
+it('uses the body on a malformed date and caps waits from either source', async () => {
+  const response = (wait: number) =>
+    Response.json(
+      { extras: { wait_seconds: wait } },
+      { status: 429, headers: { 'retry-after': 'Mon, 1' } },
+    );
+  expect(await rateLimitWaitMs(response(17))).toBe(17_000);
+  expect(await rateLimitWaitMs(response(3_000_000))).toBe(86_400_000);
 });
