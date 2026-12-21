@@ -209,7 +209,6 @@ export interface RoutingRuleView {
 }
 
 export interface RuleRow {
-  member_name: string | null;
   [column: string]: unknown;
   id: string;
   name: string;
@@ -341,14 +340,7 @@ export function ruleView(row: RuleRow): RoutingRuleView {
   const filter = configuration.filter;
   return {
     ...configuration,
-    ...(filter.member === undefined
-      ? {}
-      : {
-          member: {
-            id: filter.member,
-            ...(row.member_name === null ? {} : { name: row.member_name }),
-          },
-        }),
+    ...(filter.member === undefined ? {} : { member: { id: filter.member } }),
     deliveries: {
       sent: row.sent,
       pending: row.pending,
@@ -382,26 +374,6 @@ export const RULE_CONFIGURATION_SELECT = sql`
 export const RULE_SELECT = sql`
   select r.id, r.name, r.source_kind, r.segment_id, seg.name as segment_name,
          r.event_types, r.filter,
-         -- The cast is on the rule's side so the profile's primary key is
-         -- used: this select runs for every candidate rule on every event.
-         -- The name is the *surviving* member's: the rule keeps
-         -- the id it was made about, and after a merge that id is a tombstone
-         -- whose profile is gone or stale, so the chain is followed first —
-         -- the walk the evaluator already makes. A rule with no member stops
-         -- at the non-recursive term's empty result.
-         (with recursive chain(id, next, hops) as (
-            select m.id, m.merged_into, 0 from ${schema.members} m
-             where m.workspace_id = r.workspace_id and m.id = (r.filter->>'member')::uuid
-            union all
-            select m.id, m.merged_into, chain.hops + 1 from ${schema.members} m
-              join chain on m.id = chain.next
-             where m.workspace_id = r.workspace_id and chain.hops < 32
-          )
-          select mp.attrs->>'name' from chain
-            join ${schema.memberProfiles} mp
-              on mp.workspace_id = r.workspace_id and mp.member_id = chain.id
-           where chain.next is null
-           limit 1) as member_name,
          r.destination_connection_id, c.name as connection_name, c.status as connection_status,
          r.destination_kind, r.destination_channel_id, r.destination_channel_name,
          r.destination_user_id, r.destination_user_name,
