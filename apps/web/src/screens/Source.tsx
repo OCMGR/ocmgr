@@ -714,6 +714,7 @@ function ConnectionScreen({
           {tabs.map((t) => (
             <Link
               key={t}
+              activeOptions={{ exact: true, includeSearch: true }}
               aria-current={tab === t ? 'page' : undefined}
               to={path}
               params={{ id }}

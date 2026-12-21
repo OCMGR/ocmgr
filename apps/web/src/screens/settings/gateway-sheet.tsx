@@ -110,7 +110,7 @@ function Existing({
         <span aria-hidden="true" className={cx('size-1.5 rounded-full', status.dot)} />
         {status.word} · {gatewayType(gateway)}
       </p>
-      <fieldset className="m-0 -mx-6 flex h-[40px] shrink-0 items-stretch gap-6 border-0 border-b border-rule px-6 py-0">
+      <fieldset className="m-0 -mx-6 flex h-[42px] shrink-0 items-stretch gap-5 border-0 border-b border-rule px-6 py-0">
         <legend className="sr-only">Gateway view</legend>
         {(
           [

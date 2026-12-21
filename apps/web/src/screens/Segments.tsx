@@ -1455,6 +1455,7 @@ function Detail({
           )}
           <nav
             id="segment-members"
+            aria-label="Segment sections"
             className={cx(DETAIL_TABS, 'max-md:overflow-x-auto max-md:px-4')}
           >
             <TabLink
@@ -2262,6 +2263,7 @@ function TabLink({
     <Link
       to="/segments"
       search={{ open: id, ...teamParam(team), ...(tab === 'members' ? {} : { tab }) }}
+      activeOptions={{ exact: true, includeSearch: true }}
       className={tabClass(current === tab)}
       aria-label={countLabel === undefined ? label : `${label} ${countLabel}`}
       aria-current={current === tab ? 'page' : undefined}
