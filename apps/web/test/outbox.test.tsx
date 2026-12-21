@@ -428,3 +428,19 @@ it('filters automation runs and agent actions by the local dates shown in the li
   fireEvent.change(await screen.findByLabelText('From'), { target: { value: '2024-03-10' } });
   await waitFor(() => expect(actions).toHaveBeenCalledWith(from));
 });
+
+it('does not assume every held sync needs a reconnect', async () => {
+  server.use(
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [{ ...failed, status: 'held', nextAttemptAt: null }],
+        remoteThrough: at,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  expect(screen.getByText(/Review the destination to see why this sync is on hold/)).toBeVisible();
+  expect(screen.queryByText('Next attempt')).toBeNull();
+  expect(screen.queryByText('Retry delivery')).toBeNull();
+});

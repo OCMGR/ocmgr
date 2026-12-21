@@ -71,6 +71,41 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
       { channel: 'sink', status: 'saved' },
     ]);
   });
+  it('distinguishes sink holds from scheduled retries in receipts and attention filters', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const scope = { workspace, agents: [], names: false };
+    const sink = randomUUID();
+    const member = randomUUID();
+    const connection = await t.db.tenant(workspace, (tx) => seedConnection(tx));
+    await t.superuser.query(
+      `insert into sinks(id,workspace_id,name,kind,mapping,connection_id) values ($1,$2,'Contacts','crm','hubspot',$3)`,
+      [sink, workspace, connection],
+    );
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [
+      member,
+      workspace,
+    ]);
+    const retry = new Date(Date.now() + 60000).toISOString();
+    await t.superuser.query(
+      `insert into sink_deliveries(workspace_id,sink_id,event_id,member_id,status,next_attempt_at,last_error) values
+       ($1,$2,$3,$4,'pending','9999-12-31T00:00:00Z','The sink connection changed; run sink verify again.'),
+       ($1,$2,$5,$4,'pending',$6,'Vendor busy')`,
+      [workspace, sink, randomUUID(), member, randomUUID(), retry],
+    );
+    for (const filter of [
+      { status: 'held' },
+      { attention: 'delivery' },
+      { attention: 'any' },
+      { status: 'attention' },
+    ] as const) {
+      const page = await t.db.tenant(workspace, (tx) => listOutbox(tx, filter, scope));
+      expect(page.deliveries).toMatchObject([{ status: 'held', nextAttemptAt: null }]);
+    }
+    const waiting = await t.db.tenant(workspace, (tx) =>
+      listOutbox(tx, { status: 'waiting' }, scope),
+    );
+    expect(waiting.deliveries).toMatchObject([{ status: 'waiting', nextAttemptAt: retry }]);
+  });
   it('groups successes across pages, isolates subscriptions and never exposes a callback body', async () => {
     const workspace = await seedWorkspace(t.system);
     const tenant = mcpTenantId(workspace, 'user:one');

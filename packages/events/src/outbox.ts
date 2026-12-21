@@ -1,3 +1,4 @@
+import { HELD_UNTIL_ACTIVE_ISO } from '@ocmgr/core';
 import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -108,6 +109,9 @@ const none = sql.raw('null::timestamptz');
 const uuid = z.uuid();
 const baseEvent = sql`case when split_part(d.event_id,'.',1) ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then split_part(d.event_id,'.',1)::uuid end`;
 const routineTopic = sql`(select e.topic from outbound_events e where e.id=${baseEvent})`;
+// Verification, reconnects and manual holds all park pending deliveries at
+// the same deadline. A hold has no scheduled retry to show on the receipt.
+const sinkHeld = sql`d.next_attempt_at >= ${HELD_UNTIL_ACTIVE_ISO}::timestamptz`;
 const branches = {
   remote: {
     table: 'outbox_deliveries',
@@ -133,10 +137,10 @@ const branches = {
     topic: sql`('sink.'||d.subject_kind||'.'||d.action)`,
     event: sql`d.event_id`,
     state: sql`case when d.status='sent' then 'saved' when d.status='pending' then case
- when d.last_error like 'The sink connection needs reconnecting%' then 'held' else 'waiting' end else d.status end`,
+ when ${sinkHeld} then 'held' else 'waiting' end else d.status end`,
     updated: sql`d.updated_at`,
     attempts: sql`d.attempts`,
-    next: sql`case when d.status='pending' then d.next_attempt_at end`,
+    next: sql`case when d.status='pending' and not (${sinkHeld}) then d.next_attempt_at end`,
   },
   routine: {
     table: 'routine_deliveries',
@@ -271,9 +275,11 @@ export function outboxStatement(query: Query, scope: Scope) {
       checks.push(
         remote
           ? sql`d.state in ('failed','rejected')`
-          : named
-            ? sql`d.status='failed'`
-            : sql`d.state='uncertain'`,
+          : sink
+            ? sql`(d.status='failed' or (d.status='pending' and ${sinkHeld}))`
+            : named
+              ? sql`d.status='failed'`
+              : sql`d.state='uncertain'`,
       );
     else if (query.status === 'failed' && sink) checks.push(sql`d.status='failed'`);
     else if (query.status) checks.push(sql`${b.state}=${query.status}`);

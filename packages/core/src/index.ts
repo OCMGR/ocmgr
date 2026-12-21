@@ -36,6 +36,7 @@ export {
   DeliveryStats,
   DeliveryWindowDays,
   emptyDeliveryStats,
+  HELD_UNTIL_ACTIVE_ISO,
   sortDeliveryReasons,
 } from './delivery-stats.js';
 export * from './email-masking.js';
