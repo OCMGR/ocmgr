@@ -3,8 +3,9 @@ import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
+import { subjectHeldBy, swappedReferences, swappedSubjects } from './community-action-holders.js';
 import { erasedGuard } from './erasedGuard.js';
-import { memberAliasIds, resolveMemberId, resolveMemberIds } from './member-resolution.js';
+import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
   checkOperations,
   conflict,
@@ -143,14 +144,30 @@ function select(tx: TenantTx) {
  * that id resolves to now: a tombstone follows the account it named (through
  * its anchor, so a split sends it to the side holding that account); an id
  * that was active when the action was recorded names no account and stays
- * with that id. A reference resolution cannot place keeps its stored id.
+ * with that id, unless an old unmerge demonstrably handed that id to the
+ * other person (`swappedReferences`), when the row follows the account the
+ * id held when it was recorded. A reference resolution cannot place keeps
+ * its stored id.
  */
 async function currentHolders(tx: TenantTx, rows: ReturnType<typeof project>[]) {
   const stored = [...new Set(rows.flatMap((r) => (r.member_id ? [r.member_id] : [])))];
   if (!stored.length) return rows;
   const holders = await resolveMemberIds(tx, stored, 'omit');
+  const swapped = await swappedSubjects(
+    tx,
+    rows.map((r) => r.id),
+    (await swappedReferences(tx)).filter((w) => stored.includes(w.member)),
+  );
   return rows.map((row) =>
-    row.member_id ? { ...row, member_id: holders.get(row.member_id) ?? row.member_id } : row,
+    row.member_id
+      ? {
+          ...row,
+          member_id:
+            swapped.get(`${row.id}:${row.member_id}`) ??
+            holders.get(row.member_id) ??
+            row.member_id,
+        }
+      : row,
   );
 }
 // Resolve names only after visibility and pagination. Keep machine projections pseudonymous.
@@ -185,8 +202,10 @@ export async function listActions(
   checkOperations();
   const checks = [visible(a)];
   if (q.member_id) {
-    const aliases = await memberAliasIds(tx, q.member_id);
-    checks.push(sql`${subjects.memberId} = any(${sql.param(aliases)}::uuid[])`);
+    const member = await resolveMemberId(tx, q.member_id);
+    checks.push(
+      await subjectHeldBy(tx, member, sql`community_action_subjects`, await swappedReferences(tx)),
+    );
   }
   if (q.provider)
     checks.push(
@@ -236,6 +255,13 @@ async function heldBy(
   const holders = await resolveMemberIds(tx, [member, ...ids], 'omit');
   const holder = holders.get(member);
   return holder !== undefined && ids.some((id) => holders.get(id) === holder);
+}
+/** The member a fetched subject row is about, after any handed-over id. */
+async function recordedFor(tx: TenantTx, row: { action: { id: string }; member: string | null }) {
+  if (!row.member) return row.member;
+  const swaps = (await swappedReferences(tx)).filter((w) => w.member === row.member);
+  const swapped = await swappedSubjects(tx, [row.action.id], swaps);
+  return swapped.get(`${row.action.id}:${row.member}`) ?? row.member;
 }
 export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
   checkOperations();
@@ -334,11 +360,13 @@ export async function reportAction(
   if (!row) return unavailable();
   const r = row.action;
   // A retry after a merge names the survivor; the action keeps the member it had.
+  // An exact replay may still name the id it was recorded with after that id
+  // was handed to somebody else by an old unmerge.
   if (
     r.kind !== q.kind ||
     r.runId !== (q.run_id?.toLowerCase() ?? null) ||
     r.parentId !== (q.parent_id?.toLowerCase() ?? null) ||
-    !(await heldBy(tx, [row.member], member))
+    !(await heldBy(tx, [row.member, await recordedFor(tx, row)], member))
   )
     return conflict('Operation already belongs to another action.');
   const [prior] = await tx
@@ -414,7 +442,12 @@ export async function memberTimeline(
   checkOperations();
   const member = await resolveMemberId(tx, q.id);
   await erasedGuard(tx, [member]);
-  const aliases = await memberAliasIds(tx, member);
+  const held = await subjectHeldBy(
+    tx,
+    member,
+    sql`community_action_subjects`,
+    await swappedReferences(tx),
+  );
   const where = await activityWhere(tx, { memberId: member }, await getWorkspaceSettings(tx));
   let after: z.infer<typeof timelineCursor> | undefined;
   if (q.cursor) {
@@ -436,7 +469,7 @@ export async function memberTimeline(
  ), outreach as (
  select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence
  from community_action_subjects join community_actions on community_actions.id=community_action_subjects.action_id
- where ${visible(a)} and community_action_subjects.member_id = any(${sql.param(aliases)}::uuid[])
+ where ${visible(a)} and ${held}
  )
  select *,to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
  (select * from contributions where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})
@@ -480,7 +513,7 @@ export async function bindContactDelivery(
     )
     .for('update');
   // Reported against the member as it was then; the send names who holds it now.
-  if (!row || !(await heldBy(tx, [row.member], member))) return unavailable();
+  if (!row || !(await heldBy(tx, [await recordedFor(tx, row)], member))) return unavailable();
   if (!['approved', 'attempted'].includes(row.action.state))
     return conflict('Link an approved or attempted action before sending.');
   const [prior] = await tx
@@ -564,7 +597,7 @@ export async function checkTeamCard(
       ),
     )
     .for('update');
-  if (!row || !(await heldBy(tx, [row.member], member))) return unavailable();
+  if (!row || !(await heldBy(tx, [await recordedFor(tx, row)], member))) return unavailable();
   if (row.action.evidence === 'confirmed' || !['attempted', 'approved'].includes(row.action.state))
     return conflict('Choose an approved or attempted team card that has not already been posted.');
 }
@@ -590,7 +623,7 @@ export async function confirmTeamCard(
   if (
     !row ||
     !['approved', 'attempted', 'unknown', 'succeeded'].includes(row.action.state) ||
-    !(await heldBy(tx, [row.member], member))
+    !(await heldBy(tx, [await recordedFor(tx, row)], member))
   )
     return false;
   await tx

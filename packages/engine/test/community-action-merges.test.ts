@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createDb, schema } from '@ocmgr/db';
+import { createDb, schema, unlink } from '@ocmgr/db';
 import { mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -141,6 +141,9 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       absorbed,
       stranger: stranger.memberId,
       parent: parents.get(absorbed.memberId) as string,
+      survivorParent: parents.get(survivor) as string,
+      survivorPending: pending.get(survivor) as { contact: string; card: string },
+      kept: survivor === first.memberId ? first : second,
       pending: pending.get(absorbed.memberId) as { contact: string; card: string },
       actor,
       connection,
@@ -389,5 +392,90 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     });
     expect(await timeline(split)).toContain(parent);
     expect(await timeline(survivor)).not.toContain(parent);
+  });
+
+  it('shows an action under its person after an old activity-based unmerge kept the other side', async () => {
+    const {
+      ws,
+      actor,
+      report,
+      survivor,
+      absorbed,
+      kept,
+      parent,
+      survivorParent,
+      survivorPending,
+      connection,
+    } = await merged();
+    const during = (await report(survivor, 'during_merge')).id;
+    // Before anchors were recorded, the side with more activity kept the
+    // survivor id on an unmerge, whichever accounts the id had named.
+    const swapped = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`update members set anchor_identity_id=null where id=${survivor}`);
+      await tx.insert(schema.activityEvents).values(
+        [1, 2, 3].map((n) => ({
+          connectionId: connection,
+          externalId: `swap_${n}_${randomUUID()}`,
+          identityId: absorbed.id,
+          type: 'message',
+          occurredAt: new Date(),
+        })),
+      );
+      const [link] = (
+        await tx.execute<{ id: string }>(
+          sql`select id from links where removed_at is null and ${absorbed.id}::uuid in (a_identity_id,b_identity_id)`,
+        )
+      ).rows;
+      await unlink(tx, link?.id as string, { by: { type: 'user', id: 'reviewer' } });
+      const owners = (
+        await tx.execute<{ id: string; member_id: string }>(
+          sql`select id,member_id from identities where id in (${absorbed.id},${kept.id})`,
+        )
+      ).rows;
+      return new Map(owners.map((row) => [row.id, row.member_id]));
+    });
+    // The survivor id now holds only the absorbed person's account.
+    expect(swapped.get(absorbed.id)).toBe(survivor);
+    const moved = swapped.get(kept.id) as string;
+    expect(moved).not.toBe(survivor);
+    const afterSwap = (await report(survivor, 'after_swap')).id;
+
+    const listed = (member_id?: string) =>
+      t.db.tenant(ws, async (tx) => {
+        const page = await listActions(tx, actor, {
+          ...(member_id ? { member_id } : {}),
+          limit: 50,
+        });
+        return new Map(page.actions.map((row) => [row.id, row.member_id]));
+      });
+    const timeline = (id: string) =>
+      t.db.tenant(ws, async (tx) =>
+        (await memberTimeline(tx, actor, { id, limit: 50 })).items.map((item) => item.id),
+      );
+    // Recorded against the survivor before the merge: about the moved account.
+    expect((await listed()).get(survivorParent)).toBe(moved);
+    expect((await listed(moved)).get(survivorParent)).toBe(moved);
+    expect((await listed(survivor)).has(survivorParent)).toBe(false);
+    expect(await t.db.tenant(ws, (tx) => getAction(tx, actor, survivorParent))).toMatchObject({
+      member_id: moved,
+    });
+    expect(await timeline(moved)).toContain(survivorParent);
+    expect(await timeline(survivor)).not.toContain(survivorParent);
+    // The absorbed id follows its account, which the survivor id now holds.
+    expect((await listed(survivor)).get(parent)).toBe(survivor);
+    // Recorded while merged or after the swap: the id names no single person
+    // from the record, or the person it holds now, so it stays.
+    expect((await listed(survivor)).get(during)).toBe(survivor);
+    expect((await listed(survivor)).get(afterSwap)).toBe(survivor);
+    expect(await timeline(survivor)).toEqual(expect.arrayContaining([parent, during, afterSwap]));
+    // Cards and replays check the same person the history shows.
+    await t.db.tenant(ws, async (tx) => {
+      await expect(checkTeamCard(tx, actor, survivorPending.card, survivor)).rejects.toThrow(
+        'unavailable',
+      );
+      await checkTeamCard(tx, actor, survivorPending.card, moved);
+    });
+    for (const member_id of [survivor, moved])
+      expect((await report(member_id, `parent_${survivor}`)).id).toBe(survivorParent);
   });
 });
