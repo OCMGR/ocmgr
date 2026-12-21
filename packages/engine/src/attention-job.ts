@@ -1,6 +1,6 @@
 import { schema, type TenantDb, type TenantTx, usageWorkspaces } from '@ocmgr/db';
 import { defineSystemJob } from '@ocmgr/jobs';
-import { and, eq, notInArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { openAttention, recoverAttention } from './attention.js';
 import { confirmContact } from './community-actions.js';
@@ -35,12 +35,24 @@ export async function projectAttention(tx: TenantTx) {
     .orderBy(signals.updatedAt, signals.id)
     .limit(100)
     .for('update', { skipLocked: true });
+  const receipts = changes.filter((s) => s.source === 'crm_receipt' || s.source === 'sync_receipt');
+  if (receipts.length) {
+    await confirmContact(
+      tx,
+      receipts.map((s) => s.delivery),
+    );
+    await tx
+      .update(signals)
+      .set({ pending: false })
+      .where(
+        inArray(
+          signals.id,
+          receipts.map((s) => s.id),
+        ),
+      );
+  }
   for (const s of changes) {
-    if (s.source === 'crm_receipt' || s.source === 'sync_receipt') {
-      await confirmContact(tx, s.delivery);
-      await tx.update(signals).set({ pending: false }).where(eq(signals.id, s.id));
-      continue;
-    }
+    if (s.source === 'crm_receipt' || s.source === 'sync_receipt') continue;
     if (s.source === 'routine' && s.state === 'open' && s.reason === 'failed') {
       const unknown = await tx.execute(
         sql`select 1 from routine_deliveries where id=${s.delivery} and error_code='outcome_unknown'`,

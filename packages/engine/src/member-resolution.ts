@@ -28,17 +28,19 @@ export async function resolveMemberId(tx: TenantTx, memberId: string): Promise<s
  *
  * Returns requested id → surviving id. Throws `MemberNotFoundError` naming the
  * first id in the batch that does not exist, which is what the single-id
- * wrapper promises.
+ * wrapper promises. Stored references can instead omit missing or ambiguous ids.
  */
 export async function resolveMemberIds(
   tx: TenantTx,
   memberIds: readonly string[],
+  unavailable: 'throw' | 'omit' = 'throw',
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   type MemberRow = { id: string; status: string; mergedInto: string | null };
   // Discover each row once, a hop at a time. Shared tails and references that
   // begin partway down another chain must not be mistaken for cycles.
   const rows = new Map<string, MemberRow | undefined>();
+  let divided: boolean | undefined;
   let pending = new Set(memberIds.map((id) => id.toLowerCase()));
   while (pending.size > 0) {
     const probes = [...pending];
@@ -48,8 +50,21 @@ export async function resolveMemberIds(
         .select({ id: members.id, status: members.status, mergedInto: members.mergedInto })
         .from(members)
         .where(inArray(members.id, slice));
+      // Until the first split or rebuild, redirects alone identify the holder.
+      // Avoid recovering an anchor per alias in a batch of stored receipts.
+      if (
+        unavailable === 'omit' &&
+        divided === undefined &&
+        found.some((r) => r.status === 'tombstone')
+      ) {
+        divided =
+          (
+            await tx.execute(sql`select 1 from audit_events
+          where action in ('member.split','identity.split','cache.rebuilt') limit 1`)
+          ).rows.length > 0;
+      }
       for (const row of found) {
-        if (row.status === 'tombstone') {
+        if (row.status === 'tombstone' && divided !== false) {
           // A redirect remembers the merge, but its anchor remembers the person.
           // Recover legacy anchors from immutable merge history without writing on reads.
           try {
@@ -75,7 +90,10 @@ export async function resolveMemberIds(
                   a.subjects->>'from' in (select id::text from chain))) as changed
             `)
             ).rows;
-            if (history?.changed) throw error;
+            if (history?.changed) {
+              if (unavailable === 'omit') continue;
+              throw error;
+            }
           }
         }
         rows.set(row.id, row);
@@ -93,14 +111,17 @@ export async function resolveMemberIds(
   // Resolve the discovered graph locally, compressing successful paths. The
   // cycle set belongs to this path only; a previously resolved tail is safe.
   const resolved = new Map<string, string>();
-  for (const original of memberIds) {
+  originals: for (const original of memberIds) {
     let id = original.toLowerCase();
     const path = new Set<string>();
     while (!resolved.has(id)) {
       if (path.has(id)) throw new Error(`merged_into chain from ${original} did not terminate`);
       path.add(id);
       const row = rows.get(id);
-      if (row === undefined) throw new MemberNotFoundError(original);
+      if (row === undefined) {
+        if (unavailable === 'omit') continue originals;
+        throw new MemberNotFoundError(original);
+      }
       if (row.status === 'active' || row.mergedInto === null) {
         resolved.set(id, row.id);
         break;

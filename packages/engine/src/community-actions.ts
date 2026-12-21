@@ -4,8 +4,6 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
 import { erasedGuard } from './erasedGuard.js';
-import { MemberNotFoundError } from './errors.js';
-import { UnrecoverableMemberReferenceError } from './member-anchor.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
   checkOperations,
@@ -203,15 +201,8 @@ export async function listActions(
     nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
   };
 }
-const lost = (error: unknown) =>
-  error instanceof MemberNotFoundError || error instanceof UnrecoverableMemberReferenceError;
-/**
- * Whether any stored member reference belongs to `member` (already resolved)
- * now. Actions, runs and sends keep the member they were recorded against; a
- * merge since then moved that person onto a survivor. A reference that no
- * longer resolves, or one a split made ambiguous, belongs to nobody. Callers
- * that must not race a merge hold the graph fence.
- */
+/** A merge can retire even the id the caller just resolved. Compare both
+ * sides by current holder, ignoring missing or ambiguous references. */
 async function heldBy(
   tx: TenantTx,
   stored: readonly (string | null | undefined)[],
@@ -224,21 +215,9 @@ async function heldBy(
   ];
   if (ids.includes(member)) return true;
   if (!ids.length) return false;
-  try {
-    return [...(await resolveMemberIds(tx, ids)).values()].includes(member);
-  } catch (error) {
-    if (!lost(error)) throw error;
-  }
-  // One reference cannot be followed; the others still may be.
-  if (ids.length > 1)
-    for (const id of ids) {
-      try {
-        if ((await resolveMemberId(tx, id)) === member) return true;
-      } catch (error) {
-        if (!lost(error)) throw error;
-      }
-    }
-  return false;
+  const holders = await resolveMemberIds(tx, [member, ...ids], 'omit');
+  const holder = holders.get(member);
+  return holder !== undefined && ids.some((id) => holders.get(id) === holder);
 }
 export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
   checkOperations();
@@ -339,8 +318,8 @@ export async function reportAction(
   // A retry after a merge names the survivor; the action keeps the member it had.
   if (
     r.kind !== q.kind ||
-    r.runId !== (q.run_id ?? null) ||
-    r.parentId !== (q.parent_id ?? null) ||
+    r.runId !== (q.run_id?.toLowerCase() ?? null) ||
+    r.parentId !== (q.parent_id?.toLowerCase() ?? null) ||
     !(await heldBy(tx, [row.member], member))
   )
     return conflict('Operation already belongs to another action.');
@@ -502,40 +481,43 @@ export async function bindContactDelivery(
 }
 // Process only the exact provider receipt that was bound before execution.
 // Retried worker projections, even across processes, share one evidence key.
-export async function confirmContact(tx: TenantTx, delivery: string) {
-  // The action keeps the member it was reported against and the delivery the
-  // one it was sent to; a merge between the two leaves both with one holder.
-  const bound = await tx.execute<{ action_id: string; stored: string | null; sent: string }>(
-    sql`select b.action_id,s.member_id::text as stored,d.member_id::text as sent
- from community_action_evidence b
+export async function confirmContact(tx: TenantTx, delivery: string | readonly string[]) {
+  const ids = typeof delivery === 'string' ? [delivery] : [...delivery];
+  const bound = await tx.execute<{
+    binding: string;
+    delivery: string;
+    stored: string;
+    sent: string;
+  }>(sql`
+ select b.id as binding,d.id as delivery,s.member_id as stored,d.member_id as sent
+ from unnest(${sql.param(ids)}::uuid[]) receipt(id)
+ join sink_deliveries d on d.id=receipt.id and d.subject_kind='member' and d.action='upsert'
+ join community_action_evidence b on b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=receipt.id::text
  join community_action_subjects s on s.action_id=b.action_id
- join sink_deliveries d on d.id=${delivery}::uuid and d.member_id is not null
- where b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=${delivery} and b.source in ('crm_queue','sync_queue')`,
-  );
-  const held: string[] = [];
-  for (const r of bound.rows) {
-    if (r.stored !== r.sent) {
-      let holder: string;
-      try {
-        holder = await resolveMemberId(tx, r.sent);
-      } catch (error) {
-        if (lost(error)) continue;
-        throw error;
-      }
-      if (!(await heldBy(tx, [r.stored], holder))) continue;
-    }
-    held.push(r.action_id);
-  }
+ where (b.source='crm_queue' or b.source='sync_queue') and d.member_id is not null and s.member_id is not null`);
+  const refs = [...new Set(bound.rows.flatMap((r) => [r.stored, r.sent]))];
+  if (!refs.length) return;
+  let holders = await resolveMemberIds(tx, refs, 'omit');
+  // Retry once if a merge landed between the two lookups.
+  if (bound.rows.some((r) => holders.get(r.sent) !== holders.get(r.stored)))
+    holders = await resolveMemberIds(tx, refs, 'omit');
+  const erased = await erasedGuard(tx, holders.values(), 'drop');
+  const held = bound.rows.filter((r) => {
+    const sent = holders.get(r.sent);
+    return sent && !erased.has(sent) && sent === holders.get(r.stored);
+  });
   if (!held.length) return;
+  // Without a graph fence, recheck the binding and both member ids in the write.
   await tx.execute(sql`with confirmed as (
  insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state)
  select 'system','',b.action_id,case when b.source='crm_queue' then 'crm_receipt' else d.provider_receipt||'_receipt' end,b.evidence_key,'succeeded'
- from community_action_evidence b
+ from jsonb_to_recordset(${JSON.stringify(held)}::jsonb) h(binding uuid,delivery uuid,stored uuid,sent uuid)
+ join community_action_evidence b on b.id=h.binding and b.evidence_key=h.delivery::text
+ join community_action_subjects s on s.action_id=b.action_id and s.member_id=h.stored
  join community_actions a on a.id=b.action_id and a.state in ('approved','attempted','succeeded','unknown')
- join sink_deliveries d on d.id=${delivery}::uuid and d.subject_kind='member' and d.action='upsert'
+ join sink_deliveries d on d.id=h.delivery and d.member_id=h.sent and d.subject_kind='member' and d.action='upsert'
  join sinks t on t.id=d.sink_id
- where b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=${delivery} and d.status='sent'
- and b.action_id in (select value::uuid from jsonb_array_elements_text(${JSON.stringify(held)}::jsonb)) and d.sent_at is not null
+ where d.status='sent' and d.sent_at is not null
  and ((b.source='crm_queue' and a.kind='contact' and t.kind='crm' and d.far_id is not null)
   or (b.source='sync_queue' and a.kind='profile_sync' and t.kind='warehouse'
     and d.provider_receipt in ('google-sheets','bigquery','s3','snowflake','postgres') and t.mapping=d.provider_receipt))
