@@ -354,12 +354,14 @@ describe.skipIf(databaseUrl() === null)('hosted webhook provisioning', () => {
   it.each(['typeform', 'calendly'])(
     'prepares the signed %s piece URL with its URL secret, not its HMAC key',
     async (kind) => {
+      // The clock is one new Date() rather than a wall read beside pinned days (test/calendar-clock.test.ts).
+      const start = new Date();
       const id = await create(`piece:${kind}`);
       await t.db.tenant(ws, (tx) =>
         tx.insert(schema.pieceStates).values({
           connectionId: id,
           lastError: 'Use Prepare webhook',
-          nextPollAt: new Date(Date.now() + 6 * 3600_000),
+          nextPollAt: new Date(start.getTime() + 6 * 3600_000),
         }),
       );
       const urlSecret = 'url-secret-'.repeat(8);
@@ -397,7 +399,8 @@ describe.skipIf(databaseUrl() === null)('hosted webhook provisioning', () => {
       const [state] = await t.db.tenant(ws, (tx) =>
         tx.select().from(schema.pieceStates).where(eq(schema.pieceStates.connectionId, id)),
       );
-      expect(state?.nextPollAt.getTime()).toBeLessThanOrEqual(Date.now());
+      const prepared = new Date();
+      expect(state?.nextPollAt.getTime()).toBeLessThanOrEqual(prepared.getTime());
       expect(preparedPieceWebhookUrl(`piece:${kind}`, id, await stored(id))).toBe(result.url);
     },
   );
