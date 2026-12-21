@@ -328,12 +328,13 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
   const one = unhappy.length === 1 ? unhappy[0] : undefined;
   const workflows = useSession().data?.workflows;
   const tiles = [
-    { label: 'Segments', to: '/segments', icon: <SegmentsIcon /> },
-    { label: 'Tags', to: '/tags', icon: <TagIcon /> },
     { label: 'Reports', to: '/reports', icon: <ReportsIcon /> },
+    { label: 'Outcomes', to: '/outcomes', icon: <ReportsIcon /> },
     ...(workflows ? [{ label: 'Automations', to: '/automations', icon: <RoutingIcon /> }] : []),
     { label: 'Outbox', to: '/outbox', icon: <DestinationsIcon /> },
     { label: 'Network', to: '/network', icon: <NetworkIcon /> },
+    { label: 'Segments', to: '/segments', icon: <SegmentsIcon /> },
+    { label: 'Tags', to: '/tags', icon: <TagIcon /> },
     ...(links.enabled ? [{ label: 'Links', to: '/links', icon: <LinksIcon /> }] : []),
     {
       label: 'Routing',
@@ -374,7 +375,12 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
         </div>
       )}
       <div className="grid grid-cols-3 gap-2">
-        {tiles.map((tile) => (
+        {tiles.flatMap((tile) => [
+          tile.label === 'Segments' ? (
+            <h2 key="admin" className="col-span-3 mt-2 text-cell text-muted">
+              Admin
+            </h2>
+          ) : null,
           <Link
             key={tile.label}
             to={tile.to}
@@ -393,8 +399,8 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
               )}
             </span>
             {tile.label}
-          </Link>
-        ))}
+          </Link>,
+        ])}
       </div>
       <div className="flex flex-col">
         {[
@@ -506,17 +512,20 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
             tooltip: `Unanswered questions from the last ${questions.window_days} days that are past your reply window. Handled questions are excluded.`,
           })}
         />
-        <NavItem to="/segments" icon={<SegmentsIcon />} label="Segments" />
-        <NavItem to="/tags" icon={<TagIcon />} label="Tags" />
-        {links.enabled && <NavItem to="/links" icon={<LinksIcon />} label="Links" />}
+
         <NavItem
           to="/reports"
           icon={<ReportsIcon />}
           label="Reports"
           count={reports.data?.reports.length}
         />
+        <NavItem to="/outcomes" label="Outcomes" sub />
         {workflows && <NavItem to="/automations" label="Automations" icon={<RoutingIcon />} />}
         <NavItem to="/outbox" icon={<DestinationsIcon />} label="Outbox" />
+        <h2 className="mx-3 mt-4 mb-1 text-fine font-medium text-muted">Admin</h2>
+        <NavItem to="/segments" icon={<SegmentsIcon />} label="Segments" />
+        <NavItem to="/tags" icon={<TagIcon />} label="Tags" />
+        {links.enabled && <NavItem to="/links" icon={<LinksIcon />} label="Links" />}
       </nav>
 
       <div className="grow" />

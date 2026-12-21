@@ -128,7 +128,10 @@ export async function expireOutbox(db: TenantDb) {
  (select id from outbox_deliveries where first_at<now()-interval '14 days' order by first_at limit 1000)`);
       const scans = await tx.execute(sql`delete from outbox_scans where (workspace_id,tenant) in
  (select workspace_id,tenant from outbox_scans where checked_at<now()-interval '14 days' order by checked_at limit 1000)`);
-      return Math.max(receipts.rowCount ?? 0, scans.rowCount ?? 0);
+      const signals = await tx.execute(
+        sql`delete from signal_deliveries where id in (select id from signal_deliveries where created_at<now()-interval '14 days' order by created_at limit 1000)`,
+      );
+      return Math.max(receipts.rowCount ?? 0, scans.rowCount ?? 0, signals.rowCount ?? 0);
     });
     if (n < 1000) break;
   }

@@ -266,6 +266,11 @@ export function Outbox() {
           )
         }
       />
+      {owner && !history && !skipped && (
+        <Link className="mx-6 my-2 text-cell text-accent" to="/outbox/webhooks">
+          Webhook deliveries →
+        </Link>
+      )}
       {history ? (
         <History />
       ) : skipped && search.destination ? (

@@ -2647,6 +2647,20 @@
       "when": 1797784848684,
       "tag": "0377_workflow_erasure_repair",
       "breakpoints": true
+    },
+    {
+      "idx": 378,
+      "version": "7",
+      "when": 1797798497392,
+      "tag": "0378_flexible_outcomes",
+      "breakpoints": true
+    },
+    {
+      "idx": 379,
+      "version": "7",
+      "when": 1797798504392,
+      "tag": "0379_audience_and_identity_history",
+      "breakpoints": true
     }
   ]
 }

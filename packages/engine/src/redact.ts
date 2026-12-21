@@ -60,6 +60,7 @@ import {
   rebaseAttributedLabels,
   schema,
   scopeCovers,
+  scopeOverlapsWhere,
   scopeWhere,
   type TenantDb,
   type TenantTx,
@@ -626,6 +627,19 @@ export async function redactMember(
           sql`${schema.mcpSubscriptionMembers.createdAt}`,
         ),
       );
+    await tx.execute(
+      sql`update outcome_cases set member_id=null,anchor_id=gen_random_uuid(),activity_id=null,observed_id=null,observed_at=null,action_id=null,action_at=null,action_state=null,next_check=null,state='erased' where ${scopeWhere(scope, sql`outcome_cases.member_id`, sql`outcome_cases.created_at`)}`,
+    );
+    await tx.execute(
+      sql`update outcome_tag_periods set member_id=null where ${scopeOverlapsWhere(scope, sql`outcome_tag_periods.member_id`, sql`outcome_tag_periods.entered_at`, sql`coalesce(outcome_tag_periods.left_at,clock_timestamp())`)}`,
+    );
+    await tx.execute(
+      sql`update signal_deliveries set member_id=null,related_members=null,data='{}',next_try=null,state='erased'
+        where ${scopeWhere(scope, sql`signal_deliveries.member_id`, sql`signal_deliveries.created_at`)}
+        or (related_members is not null and related_members && ${sql.param(scope.memberIds)}::uuid[]
+          and exists(select from unnest(related_members) r(id)
+          where ${scopeWhere(scope, sql`r.id`, sql`created_at`)}))`,
+    );
     const subjects = schema.communityActionSubjects;
     await tx
       .update(subjects)
@@ -1237,6 +1251,9 @@ export async function redactMember(
     const decided = await rebaseAttributedLabels(tx, result.labels, erasedIds, result.knownMoves);
     const scope = closeScopeAt(result.scope, result.decidedAt);
     // Before the counts: what goes back to somebody else is not removed.
+    // The redactor has already cleared the journal. Do not reconstruct a
+    // legacy tag interval while deleting the corresponding live label.
+    await tx.execute(sql`select set_config('ocmgr.outcome_erasing','on',true)`);
     await restoreLabels(tx, memberId, result.restorations, restoredAt);
     // The audit/response counts describe what the destructive phase observed.
     // Another erasure or label/review mutation can commit before this phase,
@@ -1273,6 +1290,7 @@ export async function redactMember(
         throw new Error('redaction left blocking keys on an erased identity');
     }
     const labels = await clearMemberLabels(tx, erasedIds, { scope, labels: decided });
+    await tx.execute(sql`select set_config('ocmgr.outcome_erasing','off',true)`);
     /*
      * The golden records of the other active ids that held this person's
      * accounts, rebuilt from the accounts they hold now — which no longer

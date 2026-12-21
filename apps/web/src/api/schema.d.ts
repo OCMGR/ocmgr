@@ -1135,6 +1135,128 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/outcomes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List outcome plans and available tracking options
+     * @description List outcome plans and available tracking options
+     *
+     *     Needs the `read` scope. The same capability is `list_outcomes` over MCP and `ocmgr outcomes list` at a terminal.
+     */
+    get: operations['list_outcomes'];
+    put?: never;
+    /**
+     * Save an outcome plan for future matches
+     * @description Save an outcome plan for future matches
+     *
+     *     Needs the `admin` scope. The same capability is `save_outcome` over MCP and `ocmgr outcomes save` at a terminal.
+     */
+    post: operations['save_outcome'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/outcomes/preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Estimate matches without enrolling members or sending messages
+     * @description Estimate matches without enrolling members or sending messages
+     *
+     *     Needs the `admin` scope. The same capability is `preview_outcome` over MCP and `ocmgr outcomes preview` at a terminal.
+     */
+    post: operations['preview_outcome'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/outcomes/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Review outcome evidence, pending cases and prior results
+     * @description Review outcome evidence, pending cases and prior results
+     *
+     *     Needs the `read` scope. The same capability is `get_outcome_report` over MCP and `ocmgr outcomes report` at a terminal.
+     */
+    get: operations['get_outcome_report'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/signal-webhooks': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Discover webhook topics, subscriptions and delivery status
+     * @description Discover webhook topics, subscriptions and delivery status
+     *
+     *     Needs the `admin` scope. The same capability is `list_signal_webhooks` over MCP and `ocmgr webhooks list` at a terminal.
+     */
+    get: operations['list_signal_webhooks'];
+    put?: never;
+    /**
+     * Create a disabled webhook and return its signing secret once
+     * @description Create a disabled webhook and return its signing secret once
+     *
+     *     Needs the `admin` scope. The same capability is `create_signal_webhook` over MCP and `ocmgr webhooks create` at a terminal.
+     */
+    post: operations['create_signal_webhook'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/signal-webhooks/manage': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Test, enable or disable a webhook, or retry a failed delivery by its delivery ID
+     * @description Test, enable or disable a webhook, or retry a failed delivery by its delivery ID
+     *
+     *     Needs the `admin` scope. The same capability is `manage_signal_webhook` over MCP and `ocmgr webhooks manage` at a terminal.
+     */
+    post: operations['manage_signal_webhook'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/v1/gateway-servers/{id}/actions': {
     parameters: {
       query?: never;
@@ -10350,6 +10472,747 @@ export interface operations {
             };
             entered: number;
             left: number;
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      402: components['responses']['Error402'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  list_outcomes: {
+    parameters: {
+      query?: {
+        days?: number | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List outcome plans and available tracking options */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            plans: {
+              /** Format: uuid */
+              id: string;
+              revision: number;
+              /** @enum {string} */
+              state: 'draft' | 'active' | 'paused' | 'archived';
+              name: string;
+              definition: {
+                /** @enum {string} */
+                start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+                /** Format: uuid */
+                startSegment?: string;
+                startActivity?: string;
+                startSource?: string;
+                /** Format: uuid */
+                rule?: string;
+                workflow?: string;
+                /** @enum {string} */
+                goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+                goalActivity?: string;
+                /** Format: uuid */
+                goalSegment?: string;
+                source?: string;
+                /** @default false */
+                manual: boolean;
+                hours: number;
+                /** @default [] */
+                audience: {
+                  /** @enum {string} */
+                  type: 'segment' | 'tag';
+                  /** Format: uuid */
+                  id: string;
+                  /** @default false */
+                  exclude: boolean;
+                }[];
+                /**
+                 * @default all
+                 * @enum {string}
+                 */
+                match: 'all' | 'any';
+                follow?: string;
+                /**
+                 * @default welcome
+                 * @enum {string}
+                 */
+                action: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
+                /** @default true */
+                once: boolean;
+              };
+              since: string;
+            }[];
+            summary: {
+              met: number;
+              missed: number;
+              pending: number;
+              incomplete: number;
+              excluded: number;
+              acted: number;
+              before: number;
+              /** Format: uuid */
+              plan: string;
+              current: boolean;
+            }[];
+            segments: {
+              id: string;
+              name: string;
+            }[];
+            tags: {
+              id: string;
+              name: string;
+            }[];
+            rules: {
+              id: string;
+              name: string;
+            }[];
+            workflows: {
+              id: string;
+              name: string;
+            }[];
+            activities: {
+              id: string;
+              name: string;
+            }[];
+            sources: {
+              id: string;
+              name: string;
+            }[];
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  save_outcome: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** Format: uuid */
+          id?: string;
+          revision?: number;
+          request_key: string;
+          name: string;
+          /** @enum {string} */
+          state: 'draft' | 'active' | 'paused' | 'archived';
+          definition: {
+            /** @enum {string} */
+            start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+            /** Format: uuid */
+            startSegment?: string;
+            startActivity?: string;
+            startSource?: string;
+            /** Format: uuid */
+            rule?: string;
+            workflow?: string;
+            /** @enum {string} */
+            goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+            goalActivity?: string;
+            /** Format: uuid */
+            goalSegment?: string;
+            source?: string;
+            /** @default false */
+            manual?: boolean;
+            hours: number;
+            /** @default [] */
+            audience?: {
+              /** @enum {string} */
+              type: 'segment' | 'tag';
+              /** Format: uuid */
+              id: string;
+              /** @default false */
+              exclude?: boolean;
+            }[];
+            /**
+             * @default all
+             * @enum {string}
+             */
+            match?: 'all' | 'any';
+            follow?: string;
+            /**
+             * @default welcome
+             * @enum {string}
+             */
+            action?: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
+            /** @default true */
+            once?: boolean;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Save an outcome plan for future matches */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** Format: uuid */
+            id: string;
+            revision: number;
+            /** @enum {string} */
+            state: 'draft' | 'active' | 'paused' | 'archived';
+            name: string;
+            definition: {
+              /** @enum {string} */
+              start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+              /** Format: uuid */
+              startSegment?: string;
+              startActivity?: string;
+              startSource?: string;
+              /** Format: uuid */
+              rule?: string;
+              workflow?: string;
+              /** @enum {string} */
+              goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+              goalActivity?: string;
+              /** Format: uuid */
+              goalSegment?: string;
+              source?: string;
+              /** @default false */
+              manual: boolean;
+              hours: number;
+              /** @default [] */
+              audience: {
+                /** @enum {string} */
+                type: 'segment' | 'tag';
+                /** Format: uuid */
+                id: string;
+                /** @default false */
+                exclude: boolean;
+              }[];
+              /**
+               * @default all
+               * @enum {string}
+               */
+              match: 'all' | 'any';
+              follow?: string;
+              /**
+               * @default welcome
+               * @enum {string}
+               */
+              action: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
+              /** @default true */
+              once: boolean;
+            };
+            since: string;
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      402: components['responses']['Error402'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  preview_outcome: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          definition: {
+            /** @enum {string} */
+            start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+            /** Format: uuid */
+            startSegment?: string;
+            startActivity?: string;
+            startSource?: string;
+            /** Format: uuid */
+            rule?: string;
+            workflow?: string;
+            /** @enum {string} */
+            goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+            goalActivity?: string;
+            /** Format: uuid */
+            goalSegment?: string;
+            source?: string;
+            /** @default false */
+            manual?: boolean;
+            hours: number;
+            /** @default [] */
+            audience?: {
+              /** @enum {string} */
+              type: 'segment' | 'tag';
+              /** Format: uuid */
+              id: string;
+              /** @default false */
+              exclude?: boolean;
+            }[];
+            /**
+             * @default all
+             * @enum {string}
+             */
+            match?: 'all' | 'any';
+            follow?: string;
+            /**
+             * @default welcome
+             * @enum {string}
+             */
+            action?: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
+            /** @default true */
+            once?: boolean;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Estimate matches without enrolling members or sending messages */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            candidates: number | null;
+            eligible: number | null;
+            note: string;
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      402: components['responses']['Error402'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  get_outcome_report: {
+    parameters: {
+      query?: {
+        days?: number | null;
+        revision?: number | null;
+        member?: string;
+        state?: 'met' | 'missed' | 'incomplete' | 'pending' | 'excluded';
+        cursor?: string;
+        limit?: number | null;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Review outcome evidence, pending cases and prior results */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            revision: number;
+            revisions: number[];
+            definition: {
+              /** @enum {string} */
+              start: 'first' | 'activity' | 'segment' | 'question' | 'workflow';
+              /** Format: uuid */
+              startSegment?: string;
+              startActivity?: string;
+              startSource?: string;
+              /** Format: uuid */
+              rule?: string;
+              workflow?: string;
+              /** @enum {string} */
+              goal: 'contribution' | 'activity' | 'segment' | 'reply' | 'team_reply';
+              goalActivity?: string;
+              /** Format: uuid */
+              goalSegment?: string;
+              source?: string;
+              /** @default false */
+              manual: boolean;
+              hours: number;
+              /** @default [] */
+              audience: {
+                /** @enum {string} */
+                type: 'segment' | 'tag';
+                /** Format: uuid */
+                id: string;
+                /** @default false */
+                exclude: boolean;
+              }[];
+              /**
+               * @default all
+               * @enum {string}
+               */
+              match: 'all' | 'any';
+              follow?: string;
+              /**
+               * @default welcome
+               * @enum {string}
+               */
+              action: 'welcome' | 'invitation' | 'thanks' | 'resource' | 'contact';
+              /** @default true */
+              once: boolean;
+            };
+            counts: {
+              met: number;
+              missed: number;
+              pending: number;
+              incomplete: number;
+              excluded: number;
+              acted: number;
+              before: number;
+            };
+            previous: {
+              met: number;
+              missed: number;
+              pending: number;
+              incomplete: number;
+              excluded: number;
+              acted: number;
+              before: number;
+            };
+            entries: {
+              id: string;
+              member: string;
+              name: string | null;
+              start: string;
+              deadline: string;
+              state: string;
+              reason: string | null;
+              observed: string | null;
+              action: string | null;
+              actionAt: string | null;
+              memberRef?: string;
+              memberLabel?: string;
+              memberResolvable?: string[];
+            }[];
+            next: string | null;
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  list_signal_webhooks: {
+    parameters: {
+      query?: {
+        cursor?: string;
+        limit?: number | null;
+        hook?: string;
+        state?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Discover webhook topics, subscriptions and delivery status */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            topics: string[];
+            hooks: {
+              /** Format: uuid */
+              id: string;
+              name: string;
+              topics: (
+                | 'segment.member_entered'
+                | 'segment.member_left'
+                | 'member.tagged'
+                | 'member.untagged'
+                | 'member.merged'
+                | 'member.split'
+                | 'activity.created'
+                | 'workflow.dispatched'
+                | 'workflow.started'
+                | 'workflow.finished'
+                | 'workflow.subject_linked'
+                | 'community_action.recorded'
+                | 'community_action.updated'
+                | 'outcome.enrolled'
+                | 'outcome.evaluated'
+                | 'outcome.revised'
+                | 'attention.opened'
+                | 'attention.assigned'
+                | 'attention.resolved'
+                | 'attention.reopened'
+                | 'attention.updated'
+                | 'subject.erased'
+              )[];
+              filters: {
+                service?: string;
+                source?: string;
+                workflow?: string;
+                /** Format: uuid */
+                segment?: string;
+                activity?: string;
+              };
+              enabled: boolean;
+              tested: boolean;
+            }[];
+            next: string | null;
+            deliveries: {
+              /** Format: uuid */
+              id: string;
+              /** Format: uuid */
+              hook: string;
+              topic: string;
+              created: string;
+              state: string;
+              attempts: number;
+              test: boolean;
+            }[];
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      402: components['responses']['Error402'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  create_signal_webhook: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          name: string;
+          request_key?: string;
+          /** Format: uri */
+          url: string;
+          topics: (
+            | 'segment.member_entered'
+            | 'segment.member_left'
+            | 'member.tagged'
+            | 'member.untagged'
+            | 'member.merged'
+            | 'member.split'
+            | 'activity.created'
+            | 'workflow.dispatched'
+            | 'workflow.started'
+            | 'workflow.finished'
+            | 'workflow.subject_linked'
+            | 'community_action.recorded'
+            | 'community_action.updated'
+            | 'outcome.enrolled'
+            | 'outcome.evaluated'
+            | 'outcome.revised'
+            | 'attention.opened'
+            | 'attention.assigned'
+            | 'attention.resolved'
+            | 'attention.reopened'
+            | 'attention.updated'
+            | 'subject.erased'
+          )[];
+          /** @default {} */
+          filters?: {
+            service?: string;
+            source?: string;
+            workflow?: string;
+            /** Format: uuid */
+            segment?: string;
+            activity?: string;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Create a disabled webhook and return its signing secret once */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            hook: {
+              /** Format: uuid */
+              id: string;
+              name: string;
+              topics: (
+                | 'segment.member_entered'
+                | 'segment.member_left'
+                | 'member.tagged'
+                | 'member.untagged'
+                | 'member.merged'
+                | 'member.split'
+                | 'activity.created'
+                | 'workflow.dispatched'
+                | 'workflow.started'
+                | 'workflow.finished'
+                | 'workflow.subject_linked'
+                | 'community_action.recorded'
+                | 'community_action.updated'
+                | 'outcome.enrolled'
+                | 'outcome.evaluated'
+                | 'outcome.revised'
+                | 'attention.opened'
+                | 'attention.assigned'
+                | 'attention.resolved'
+                | 'attention.reopened'
+                | 'attention.updated'
+                | 'subject.erased'
+              )[];
+              filters: {
+                service?: string;
+                source?: string;
+                workflow?: string;
+                /** Format: uuid */
+                segment?: string;
+                activity?: string;
+              };
+              enabled: boolean;
+              tested: boolean;
+            };
+            signingSecret: string | null;
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      402: components['responses']['Error402'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  manage_signal_webhook: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** Format: uuid */
+          id: string;
+          /** @enum {string} */
+          action: 'test' | 'enable' | 'disable' | 'retry';
+        };
+      };
+    };
+    responses: {
+      /** @description Test, enable or disable a webhook, or retry a failed delivery by its delivery ID */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** Format: uuid */
+            id: string;
+            state: string;
           };
         };
       };

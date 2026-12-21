@@ -5,6 +5,7 @@
  * Saved views are search parameters, so a link with a shape the screen cannot
  * read should fail at the router rather than three components deep.
  */
+
 import type { ShownTone } from '@ocmgr/core/tone-confidence';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -43,6 +44,7 @@ import { Network } from './screens/Network.js';
 import { Organisation } from './screens/Organisation.js';
 import { Organisations } from './screens/Organisations.js';
 import { Outbox } from './screens/Outbox.js';
+import { Outcomes } from './screens/Outcomes.js';
 import { Reports } from './screens/Reports.js';
 import { Segments } from './screens/Segments.js';
 import { Settings } from './screens/Settings.js';
@@ -52,6 +54,7 @@ import { DestinationConnect, SourceConnect, SourceSetup } from './screens/Source
 import { Sources } from './screens/Sources.js';
 import { Tags } from './screens/Tags.js';
 import { RequiredTwoFactor, TwoFactorChallenge } from './screens/TwoFactor.js';
+import { WebhookHistory, Webhooks } from './screens/Webhooks.js';
 import { WorkspacePicker } from './screens/WorkspacePicker.js';
 import { Boundary, ScreenFailure } from './ui/Boundary.js';
 import { useThemeSwitchGuard } from './ui/motion.js';
@@ -323,6 +326,28 @@ const outboxRoute = createRoute({
       throw redirect({ to: '/outbox', search: q, replace: true });
     }
   },
+});
+
+const outcomesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/outcomes',
+  component: Outcomes,
+  validateSearch: (s: Record<string, unknown>) => ({
+    ...uuidParam(s, 'plan'),
+    ...uuidParam(s, 'member'),
+  }),
+});
+const hooksRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/destinations/webhooks',
+  component: Webhooks,
+  validateSearch: (s: Record<string, unknown>) => (s.issues === true ? { issues: true } : {}),
+});
+const hookHistoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/outbox/webhooks',
+  component: WebhookHistory,
+  validateSearch: (s: Record<string, unknown>) => ({ ...uuidParam(s, 'hook') }),
 });
 const reportsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -1033,6 +1058,9 @@ export const routeTree = rootRoute.addChildren([
   factorSetupRoute,
   homeRoute,
   reportsRoute,
+  outcomesRoute,
+  hooksRoute,
+  hookHistoryRoute,
   attentionRoute,
   automationsRoute,
   outboxRoute,

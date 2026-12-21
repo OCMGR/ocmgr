@@ -85,6 +85,13 @@ describe('route ↔ tool', () => {
       'report_workflow_progress | ocmgr events run report | POST /v1/workflow-runs/{run_id}/updates | write',
       'get_workflow_run | ocmgr events run show | GET /v1/workflow-runs/{id} | read',
       'list_member_timeline | ocmgr actions timeline | GET /v1/members/{id}/timeline | read',
+      'list_outcomes | ocmgr outcomes list | GET /v1/outcomes | read',
+      'preview_outcome | ocmgr outcomes preview | POST /v1/outcomes/preview | read',
+      'save_outcome | ocmgr outcomes save | POST /v1/outcomes | write',
+      'get_outcome_report | ocmgr outcomes report | GET /v1/outcomes/{id} | read',
+      'list_signal_webhooks | ocmgr webhooks list | GET /v1/signal-webhooks | read',
+      'create_signal_webhook | ocmgr webhooks create | POST /v1/signal-webhooks | write',
+      'manage_signal_webhook | ocmgr webhooks manage | POST /v1/signal-webhooks/manage | write',
       'list_automations | ocmgr automations list | GET /v1/automations | read',
       'list_community_actions | ocmgr actions list | GET /v1/community-actions | read',
       'get_community_action | ocmgr actions show | GET /v1/community-actions/{id} | read',
@@ -401,6 +408,7 @@ describe('route ↔ tool', () => {
     'POST /v1/gateway-servers/{id}/preview', // Nested tool arguments; admin-only availability read.
     'POST /v1/organisation-sets/preview',
     'POST /v1/segments/preview',
+    'POST /v1/outcomes/preview',
     'POST /v1/migrations/inspect',
     'POST /v1/analytics/query',
     'POST /v1/analytics/metric', // Structured period/grain inputs; aggregate read only.
@@ -453,6 +461,7 @@ describe('route ↔ tool', () => {
       expect(route?.scope ?? (route?.definition.write ? 'write' : 'read')).toBe(
         [
           'POST /v1/migrations/inspect',
+          'POST /v1/outcomes/preview',
           'POST /v1/gateway-servers/{id}/preview',
           'POST /v1/sso/provider/test',
         ].includes(named)

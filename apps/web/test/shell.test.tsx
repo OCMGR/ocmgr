@@ -66,10 +66,11 @@ describe('the sidebar', () => {
       '/network',
       '/organisations',
       '/activity',
+      '/reports',
+      '/outcomes',
+      '/outbox',
       '/segments',
       '/tags',
-      '/reports',
-      '/outbox',
     ]);
     expect(within(nav).queryByText('Import CSV')).toBeNull();
     expect(within(nav).getByText('Review & merge')).toHaveClass('text-nav');
