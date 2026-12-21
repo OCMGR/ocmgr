@@ -212,6 +212,9 @@ export const attentionItems = pgTable(
     kind: str('kind'),
     source: str('source'),
     sourceKey: str('source_key'),
+    // The MCP subscription a workflow or gateway_call item reports on. Private
+    // visibility follows its live grant, so it must outlive the 14-day dispatch.
+    subscriptionId: text('subscription_id'),
     service: str('service'),
     reason: str('reason'),
     assignee: text('assignee'),
