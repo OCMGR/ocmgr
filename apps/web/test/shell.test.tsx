@@ -39,6 +39,7 @@ describe('the sidebar', () => {
     ['/review', 'Review & merge'],
     ['/merges', 'Review & merge'],
     ['/network', 'Network'],
+    ['/outcomes', 'Outcomes'],
     ['/import', 'Members'],
     ['/activity?view=presence', 'Activity'],
   ])('highlights the owning section on %s', async (path, label) => {
@@ -67,7 +68,6 @@ describe('the sidebar', () => {
       '/organisations',
       '/activity',
       '/reports',
-      '/outcomes',
       '/outbox',
       '/segments',
       '/tags',
@@ -103,6 +103,26 @@ describe('the sidebar', () => {
       );
     },
   );
+
+  it.each(['/', '/members', '/activity', '/outbox', '/segments'])(
+    'hides the Reports sub-link on %s',
+    async (path) => {
+      mountAt(path);
+      const nav = await screen.findByRole('navigation', { name: 'Sections' });
+      await within(nav).findByText('Reports');
+      expect(within(nav).queryByText('Outcomes')).toBeNull();
+    },
+  );
+
+  it.each(['/reports', '/outcomes'])('shows the Reports sub-link on %s', async (path) => {
+    mountAt(path);
+    const nav = await screen.findByRole('navigation', { name: 'Sections' });
+    expect(await within(nav).findByRole('link', { name: 'Outcomes' })).toHaveAttribute(
+      'href',
+      '/outcomes',
+    );
+    expect(within(nav).getByTestId('reports-subnav')).toBeVisible();
+  });
 
   it('does not claim failed source reads need attention', async () => {
     const { server, http, HttpResponse } = await import('./failing.js');

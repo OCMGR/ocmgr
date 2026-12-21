@@ -57,6 +57,7 @@ import { usePopover } from './usePopover.js';
 
 /** Every path that opens Members' sub-links in the sidebar. */
 const MEMBERS_SECTION = ['/members', '/import', '/review', '/merges', '/network'];
+const REPORTS_SECTION = ['/reports', '/outcomes'];
 
 /** `18,402`. The sidebar's counts are read at a glance, never parsed. */
 export const grouped = (n: number): string => n.toLocaleString('en-GB');
@@ -440,13 +441,14 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
   const links = useLinkSettings();
   // Review & merge and Network are views of Members, so they sit under it and
   // only while you are somewhere in Members: the top level stays one row per
-  // thing you look at.
+  // thing you look at. Outcomes sits under Reports the same way.
   const path = useRouterState({ select: (s) => s.location.pathname });
   const home = path === '/' || path === '/attention';
   const work = useAttention(home).data;
   const open = work ? work.issues + work.requests : 0;
   const workflows = useSession().data?.workflows;
   const inMembers = sectionActive(path, '/members', MEMBERS_SECTION);
+  const inReports = sectionActive(path, '/reports', REPORTS_SECTION);
 
   return (
     <div className="flex w-full shrink-0 flex-col md:w-sidebar gap-1.5 bg-chrome px-3 py-3.5">
@@ -519,7 +521,11 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
           label="Reports"
           count={reports.data?.reports.length}
         />
-        <NavItem to="/outcomes" label="Outcomes" sub />
+        {inReports && (
+          <div className="flex flex-col gap-0.5" data-testid="reports-subnav">
+            <NavItem to="/outcomes" label="Outcomes" sub />
+          </div>
+        )}
         {workflows && <NavItem to="/automations" label="Automations" icon={<RoutingIcon />} />}
         <NavItem to="/outbox" icon={<DestinationsIcon />} label="Outbox" />
         <h2 className="mx-3 mt-4 mb-1 text-fine font-medium text-muted">Admin</h2>
