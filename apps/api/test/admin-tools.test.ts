@@ -19,6 +19,39 @@ describe.skipIf(databaseUrl() === null)('admin tools', () => {
   afterAll(async () => {
     await h?.close();
   });
+  it('shares the outcome plan and counts with read credentials but reserves setup for admins', async () => {
+    const payload = {
+      name: 'Returning contributors',
+      request_key: randomUUID(),
+      state: 'active',
+      definition: { start: 'first', goal: 'contribution', hours: 48 },
+    };
+    const write = { method: 'POST', body: JSON.stringify(payload) };
+    expect((await h.request('/v1/outcomes', write)).status).toBe(403);
+    expect((await h.request('/v1/signal-webhooks', { token: h.readToken })).status).toBe(403);
+    const created = await h.request('/v1/outcomes', { ...write, token: h.adminToken });
+    expect(created.status).toBe(200);
+    const { id } = (await created.json()) as { id: string };
+    const list = await h.request('/v1/outcomes?days=30', { token: h.readToken });
+    expect(list.status).toBe(200);
+    expect(await list.json()).toMatchObject({
+      plans: expect.arrayContaining([expect.objectContaining({ id })]),
+    });
+    const report = await h.request(`/v1/outcomes/${id}?days=30&limit=5`, { token: h.readToken });
+    expect(report.status).toBe(200);
+    expect(await report.json()).toMatchObject({ counts: { pending: 0, met: 0 }, entries: [] });
+    const preview = await h.request('/v1/outcomes/preview', {
+      method: 'POST',
+      body: JSON.stringify({ definition: payload.definition }),
+      token: h.adminToken,
+    });
+    expect(preview.status).toBe(200);
+    const hooks = await h.request('/v1/signal-webhooks', { token: h.adminToken });
+    expect(await hooks.json()).toMatchObject({
+      topics: expect.arrayContaining(['attention.opened', 'outcome.enrolled']),
+      hooks: [],
+    });
+  });
   it('setup is readable without write scope and omits credential values', async () => {
     const response = await h.request('/v1/setup', { token: h.readToken });
     expect(response.status).toBe(200);

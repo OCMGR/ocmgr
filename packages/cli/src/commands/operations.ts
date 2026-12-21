@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import { terminalActor } from '../actor.js';
 import { openHandles, requireWorkspace } from '../context.js';
 import { CliError } from '../errors.js';
+import { eventsClientFromEnv } from '../events.js';
 import { type GlobalOptions, withOutput } from './shared.js';
 
 function register<I extends z.ZodType, O extends z.ZodType>(
@@ -50,6 +51,7 @@ function register<I extends z.ZodType, O extends z.ZodType>(
               workspaceId: requireWorkspace(opts.workspace),
               actor: terminalActor(),
               adminEnabled: true,
+              eventsClient: () => eventsClientFromEnv(),
               writeEnabled: true,
               surface: 'cli',
             });
@@ -174,6 +176,53 @@ export function attentionCommands(root: Command) {
   );
 }
 export function registerOperations(program: Command) {
+  const outcomes = program.command('outcomes').description('Measure community outcomes');
+  const webhooks = program
+    .command('webhooks')
+    .description('Manage scoped analytics and issue webhooks');
+  register(
+    outcomes,
+    'list',
+    'List outcome plans and available tracking options',
+    TOOL_DEFINITIONS.list_outcomes,
+  );
+  register(
+    outcomes,
+    'preview',
+    'Estimate matches without enrolling members or sending messages',
+    TOOL_DEFINITIONS.preview_outcome,
+  );
+  register(
+    outcomes,
+    'save',
+    'Save an outcome plan for future matches',
+    TOOL_DEFINITIONS.save_outcome,
+  );
+  register(
+    outcomes,
+    'report',
+    'Review outcome evidence, pending cases and prior results',
+    TOOL_DEFINITIONS.get_outcome_report,
+  );
+  register(
+    webhooks,
+    'list',
+    'Discover webhook topics, subscriptions and delivery status',
+    TOOL_DEFINITIONS.list_signal_webhooks,
+  );
+  register(
+    webhooks,
+    'create',
+    'Create a disabled webhook and return its signing secret once',
+    TOOL_DEFINITIONS.create_signal_webhook,
+  );
+  register(
+    webhooks,
+    'manage',
+    'Test, enable or disable a webhook, or retry a failed delivery by its delivery ID',
+    TOOL_DEFINITIONS.manage_signal_webhook,
+  );
+
   const automations = program.command('automations').description('Inspect automation runs');
   register(
     automations,

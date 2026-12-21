@@ -56,6 +56,7 @@ import { type ApplyLabelsResult, applyLabelAssertions, type LabelAssertion } fro
 import { filterMigrationOverlap } from './migration/boundaries.js';
 import { type NonPersonEvidence, recordNonPersonEvidence } from './non-person-accounts.js';
 import { valueNorm } from './normalise.js';
+import { enrolActivities } from './outcomes.js';
 import { presenceIdentityIds, recordPresence } from './presence.js';
 import { recordQuizResults } from './quiz-results.js';
 import { retainedActivityContext } from './retained-activity-context.js';
@@ -1358,6 +1359,12 @@ export async function ingest(
     }
   }
   if (!input.historical) await recordEvents(tx, createdEvents);
+  // Historical imports stay silent, so they start no outcome tracking either.
+  if (!input.historical && activityEventInputs.length)
+    await enrolActivities(
+      tx,
+      activityEventInputs.map((a) => a.activityId),
+    );
 
   /*
    * Segment membership, last, in the same transaction.

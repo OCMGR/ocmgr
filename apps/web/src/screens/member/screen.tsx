@@ -221,6 +221,13 @@ function MemberScreen() {
             <Control onClick={() => void copyId(data.memberId)}>Copy id</Control>
           ) : (
             <>
+              <Link
+                className="text-accent text-cell"
+                to="/outcomes"
+                search={{ member: data.memberId }}
+              >
+                Outcomes
+              </Link>
               <NotifyMember memberId={data.memberId} memberName={name} />
               {isOwner && (
                 <Tooltip
@@ -389,6 +396,13 @@ function MemberScreen() {
                       Tag
                     </Control>
                   </WriteAccess>
+                  <Link
+                    className="text-accent text-cell"
+                    to="/outcomes"
+                    search={{ member: data.memberId }}
+                  >
+                    Outcomes
+                  </Link>
                   <NotifyMember memberId={data.memberId} memberName={name} />
                 </div>
               )}

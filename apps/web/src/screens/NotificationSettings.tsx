@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useConnections, useDiscoveredTargets } from '../api/queries.js';
@@ -46,10 +47,15 @@ export function NotificationSettings({ owner, close }: { owner: boolean; close: 
             </button>
           </div>
         )}
+        {owner && target === 'workspace' && (
+          <Link to="/destinations/webhooks" search={{ issues: true }} className="text-accent">
+            Send shared issues to a webhook →
+          </Link>
+        )}
         {!enabled ? (
           <p>
-            External notifications are disabled on this instance. You can still review issues and
-            requests in Needs attention.
+            Slack and Teams notifications are disabled on this instance. You can still review issues
+            and requests in Needs attention.
           </p>
         ) : prefs.data ? (
           <Preferences

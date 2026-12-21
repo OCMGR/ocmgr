@@ -1,0 +1,61 @@
+# Outcomes and scoped webhooks
+
+An outcome starts on new evidence. Choose a first contribution, a specific activity, a segment entry, an unanswered question alert or a reported workflow start. Choose an optional audience of tags and segments. The worker measures a later contribution, specific activity, new segment membership, reply to someone else’s question or team reply on the original thread. Changing membership does not remove an existing case.
+
+Pausing stops enrolment. A change to the definition starts a new cohort, and a previous version remains available when it has entries. The percentage is met / (met + missed) among cases started in the selected period. A positive observation remains provisional until the deadline. Cases with incomplete coverage, exclusions and pending windows stay out of the percentage. A reported action is separate evidence. It does not establish causality. An alert and a human reply are different facts.
+
+## Interfaces
+
+Use `ocmgr outcomes list` to discover available IDs and types. Preview and save accept `--input` with JSON. To track a return after a first contribution, save a definition like this.
+
+```json
+{
+  "request_key": "return-v1",
+  "name": "First-time contributors returning",
+  "state": "active",
+  "definition": {"start": "first", "goal": "contribution", "hours": 336}
+}
+```
+
+For a preview send only the definition wrapper. Edits require the plan ID, current revision and a fresh request key. Use `ocmgr outcomes report --id <uuid>` for the first page and `--cursor` for subsequent pages. The default reporting period is 60 days.
+
+| CLI after ocmgr | MCP | REST |
+| --- | --- | --- |
+| outcomes list | list_outcomes | GET /v1/outcomes |
+| outcomes preview | preview_outcome | POST /v1/outcomes/preview |
+| outcomes save | save_outcome | POST /v1/outcomes |
+| outcomes report | get_outcome_report | GET /v1/outcomes/{id} |
+| webhooks list | list_signal_webhooks | GET /v1/signal-webhooks |
+| webhooks create | create_signal_webhook | POST /v1/signal-webhooks |
+| webhooks manage | manage_signal_webhook | POST /v1/signal-webhooks/manage |
+
+## Delivery and operations
+
+Tracking works without Outpost. For webhooks, configure Outpost with the TOPICS in deploy/docker-compose.yml. Update existing installations before enabling a subscription. No new environment credentials are required. Each hook gets a dedicated Outpost tenant. Native wildcard subscriptions and the workspace portal cannot subscribe to the additional private topics.
+
+An administrator creates an HTTPS endpoint with a name, explicit topics and optional filters. Keep workspace issue topics separate from analytics. Supply a unique request_key to prevent duplicate setup on replay. Save the signing secret once, verify signatures at your endpoint, send a test and wait for a receipt before enabling delivery. Ignore test payloads for business decisions. Deduplicate by event_id. Correlate issues by workspace_id and item_id, check episode and revision, and ignore stale updates. Member references are scoped to a single destination. Subscribe to subject.erased to remove local state.
+
+The separate events.outcomes job runs every minute. It rotates workspaces and processes up to ten rounds of 200 due cases and 100 webhook jobs per workspace, with six concurrent deliveries and a 45-second budget for starting batches. It evaluates at the deadline and revisits missing results after one and seven days. Plan definitions and case evidence are durable. Erasure de-identifies cases and clears queued personal payloads. The Outbox sweeper expires scoped delivery records after 14 days. Requests, comments, original provider payloads and message content stay out of shared issue notifications.
+
+## Checking the audience
+
+Datum checks each tag and segment at the time of the starting event, including when that event arrives late. For example, someone who was a Champion when they posted still qualifies after their tag is removed. Adding the tag afterwards does not qualify an earlier post. The same rule applies when excluding members or checking whether they were already in a target segment.
+
+Preview checks the last 60 days, up to 5,000 matches. It uses recorded segment membership periods and tag assignments. For older dates it can also use retained tag changes from the previous 90 days, up to 10,000 changes per workspace. When the evidence cannot settle a condition, the preview tells you how many matches it left out. A missing record before tag history began cannot prove that a member lacked a tag. For activity starts, Datum uses recorded account moves to check the profile that held the account when the activity occurred. A legacy merge without recorded account moves cannot be reconstructed this way. Current community settings and linked accounts still determine whose activities are visible.
+
+Tracking starts when you activate a plan. Previewing a definition and importing old activities do not enrol past matches. A workflow start needs a direct link to a member. Missing run reports do not imply a failure.
+
+## Keeping external member history in sync
+
+On the same analytics webhook as your activity or outcome events, choose `member.merged`, `member.split` and `subject.erased`. References differ between destinations. Keep each original event and its references so that later corrections can change your reporting without rewriting the source.
+
+1. Deduplicate by `event_id`. Store graph changes by `graph_revision` per webhook. Apply them in ascending order and recalculate affected mappings if a delayed change arrives. A revision can be missing after erasure, cancellation or delivery expiry. Check gaps in Outbox and keep processing newer changes. Retries keep the same revision.
+2. On `member.merged`, treat every entry in `merged_subject_refs` as an alias of the surviving `subject_ref`.
+3. On `member.split`, `subject_ref` is the original profile. Use `moves` to assign each `identity_ref` to its new `subject_ref`. Apply these moves to past and delayed events with that account reference. Activity events, activity-backed cases and directly activity-linked workflow events can carry it. Keep member-only facts such as tags on the original subject. Never distribute them across `new_subject_refs` by guesswork.
+4. On `subject.erased`, remove the subject’s data and mappings from your own store.
+
+Changes are sent from activation onwards. Enabling a webhook does not export earlier events. A disabled webhook misses changes while disabled. Operational webhooks remain limited to shared issues.
+
+## Live regression check
+
+Build `@ocmgr/web` and the repository Outpost image first. With Docker and Playwright Chromium installed, run `OCMGR_REQUIRE_DOCKER=1 OCMGR_OUTCOMES_LIVE=1 pnpm exec vitest run apps/api/test/outcomes-live.test.ts`. This uses a disposable database, a private HTTPS receiver and synthetic members. It verifies signatures, receipt status, audience changes, identity corrections and the desktop and mobile views.

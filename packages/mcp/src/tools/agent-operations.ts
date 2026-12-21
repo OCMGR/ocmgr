@@ -1,3 +1,4 @@
+import * as tracking from '@ocmgr/engine';
 import {
   actionDetail,
   actionInput,
@@ -495,5 +496,126 @@ export const set_attention_preferences = defineTool({
     );
 
     return ctx.run((tx) => savePreferences(tx, a, q, ctx.notificationEmail));
+  },
+});
+
+export const list_outcomes = defineTool({
+  name: 'list_outcomes',
+  title: 'List outcome plans and available tracking options',
+  description: 'List outcome plans and available tracking options',
+  input: tracking.outcomeListInput,
+  output: tracking.outcomeOptions,
+  annotations: READ('List outcome plans and available tracking options'),
+  write: false,
+  privacy: TOOL_PRIVACY.list_outcomes,
+  cli: 'ocmgr outcomes list',
+  route: 'GET /v1/outcomes',
+  handler: async (ctx, q) => {
+    return ctx.run((tx) => tracking.listOutcomePlans(tx, ctx.adminEnabled, q.days));
+  },
+});
+export const preview_outcome = defineTool({
+  name: 'preview_outcome',
+  title: 'Estimate matches without enrolling members or sending messages',
+  description: 'Estimate matches without enrolling members or sending messages',
+  input: tracking.previewOutcomeInput,
+  output: tracking.outcomePreview,
+  annotations: READ('Estimate matches without enrolling members or sending messages'),
+  write: false,
+  adminOnly: true,
+  privacy: TOOL_PRIVACY.preview_outcome,
+  cli: 'ocmgr outcomes preview',
+  route: 'POST /v1/outcomes/preview',
+  handler: async (ctx, q) => {
+    if (!ctx.adminEnabled) throw new ToolAccessError('FORBIDDEN', 'Administrator access required.');
+    return ctx.run((tx) => tracking.previewOutcome(tx, q));
+  },
+});
+export const save_outcome = defineTool({
+  name: 'save_outcome',
+  title: 'Save an outcome plan for future matches',
+  description: 'Save an outcome plan for future matches',
+  input: tracking.saveOutcomeInput,
+  output: tracking.outcomePlan,
+  annotations: WRITE('Save an outcome plan for future matches', false),
+  write: true,
+  adminOnly: true,
+  privacy: TOOL_PRIVACY.save_outcome,
+  cli: 'ocmgr outcomes save',
+  route: 'POST /v1/outcomes',
+  handler: async (ctx, q) => {
+    if (!ctx.adminEnabled) throw new ToolAccessError('FORBIDDEN', 'Administrator access required.');
+    return ctx.run((tx) => tracking.saveOutcome(tx, q));
+  },
+});
+export const get_outcome_report = defineTool({
+  name: 'get_outcome_report',
+  title: 'Review outcome evidence, pending cases and prior results',
+  description: 'Review outcome evidence, pending cases and prior results',
+  input: tracking.outcomeReportInput,
+  output: tracking.outcomeReportOutput,
+  annotations: READ('Review outcome evidence, pending cases and prior results'),
+  write: false,
+  privacy: TOOL_PRIVACY.get_outcome_report,
+  cli: 'ocmgr outcomes report',
+  route: 'GET /v1/outcomes/{id}',
+  handler: async (ctx, q) => {
+    return ctx.run((tx) =>
+      tracking.outcomeReport(tx, q, ctx.adminEnabled, ctx.surface === 'web' && !ctx.agentChannel),
+    );
+  },
+});
+export const list_signal_webhooks = defineTool({
+  name: 'list_signal_webhooks',
+  title: 'Discover webhook topics, subscriptions and delivery status',
+  description: 'Discover webhook topics, subscriptions and delivery status',
+  input: tracking.webhookQuery,
+  output: tracking.webhookOutput,
+  annotations: READ('Discover webhook topics, subscriptions and delivery status'),
+  write: false,
+  adminOnly: true,
+  privacy: TOOL_PRIVACY.list_signal_webhooks,
+  cli: 'ocmgr webhooks list',
+  route: 'GET /v1/signal-webhooks',
+  handler: async (ctx, q) => {
+    if (!ctx.adminEnabled) throw new ToolAccessError('FORBIDDEN', 'Administrator access required.');
+    return ctx.run((tx) => tracking.listSignalWebhooks(tx, q));
+  },
+});
+export const create_signal_webhook = defineTool({
+  name: 'create_signal_webhook',
+  title: 'Create a disabled webhook and return its signing secret once',
+  description: 'Create a disabled webhook and return its signing secret once',
+  input: tracking.webhookInput,
+  output: tracking.webhookCreated,
+  annotations: WRITE('Create a disabled webhook and return its signing secret once', false),
+  write: true,
+  adminOnly: true,
+  privacy: TOOL_PRIVACY.create_signal_webhook,
+  cli: 'ocmgr webhooks create',
+  route: 'POST /v1/signal-webhooks',
+  handler: async (ctx, q) => {
+    if (!ctx.adminEnabled) throw new ToolAccessError('FORBIDDEN', 'Administrator access required.');
+    return tracking.createSignalWebhook(ctx.run, ctx.eventsClient?.(), q);
+  },
+});
+export const manage_signal_webhook = defineTool({
+  name: 'manage_signal_webhook',
+  title: 'Test, enable or disable a webhook, or retry a failed delivery by its delivery ID',
+  description: 'Test, enable or disable a webhook, or retry a failed delivery by its delivery ID',
+  input: tracking.webhookActionInput,
+  output: tracking.webhookActionOutput,
+  annotations: WRITE(
+    'Test, enable or disable a webhook, or retry a failed delivery by its delivery ID',
+    false,
+  ),
+  write: true,
+  adminOnly: true,
+  privacy: TOOL_PRIVACY.manage_signal_webhook,
+  cli: 'ocmgr webhooks manage',
+  route: 'POST /v1/signal-webhooks/manage',
+  handler: async (ctx, q) => {
+    if (!ctx.adminEnabled) throw new ToolAccessError('FORBIDDEN', 'Administrator access required.');
+    return ctx.run((tx) => tracking.changeSignalWebhook(tx, q));
   },
 });

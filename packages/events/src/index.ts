@@ -161,6 +161,7 @@ export {
   outpostConfig,
   type PublishInput,
   queueDestinationsAllowed,
+  SIGNAL_TOPICS,
 } from './outpost.js';
 export * from './publications-backfill.js';
 export {

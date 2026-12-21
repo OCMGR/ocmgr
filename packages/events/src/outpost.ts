@@ -48,6 +48,33 @@ export type { DestinationView } from './destinations.js';
 /** Destination metadata key holding when it was archived; absent while it is live. */
 const ARCHIVED_KEY = 'ocmgr_archived_at';
 const NATIVE_WILDCARD_KEY = 'ocmgr_native_topics';
+const scopedTopics = [
+  'workflow.dispatched',
+  'workflow.started',
+  'workflow.finished',
+  'workflow.subject_linked',
+  'community_action.recorded',
+  'community_action.updated',
+  'outcome.enrolled',
+  'outcome.evaluated',
+  'outcome.revised',
+  'attention.opened',
+  'attention.assigned',
+  'attention.resolved',
+  'attention.reopened',
+  'attention.updated',
+  'subject.erased',
+] as const;
+export const SIGNAL_TOPICS = [
+  'segment.member_entered',
+  'segment.member_left',
+  'member.tagged',
+  'member.untagged',
+  'member.merged',
+  'member.split',
+  'activity.created',
+  ...scopedTopics,
+] as const;
 const nativeTopics = TOPICS.filter((topic) => !topic.startsWith('commonroom.'));
 
 export interface PublishInput {
@@ -1100,7 +1127,7 @@ function createOutpostClientImpl(
         await enforceBoundary(workspaceId);
         // Outpost's * includes compatibility topics. Store the native catalogue and
         // refresh it before publishing so future native topics remain subscribed.
-        if (!workspaceId.startsWith('mcp_')) {
+        if (!workspaceId.startsWith('mcp_') && !workspaceId.startsWith('signal_')) {
           for (const destination of await publishDestinations(
             workspaceId,
             options?.freshDestinations,
@@ -1132,6 +1159,9 @@ function createOutpostClientImpl(
       if (!input) return null;
       if (
         tenantId(input.workspaceId) !== workspaceId ||
+        (workspaceId.startsWith('signal_')
+          ? !input.destinationId || !SIGNAL_TOPICS.some((t) => t === input.topic)
+          : scopedTopics.some((t) => t === input.topic)) ||
         (input.topic.startsWith('mcp.') && !workspaceId.startsWith('mcp_'))
       )
         throw new OutpostPublishError('Event does not belong to this delivery tenant', false);
@@ -1265,9 +1295,11 @@ function createOutpostClientImpl(
         await validateFields(input.type, input.config, input.credentials, false);
         const request = DestinationCreate$inboundSchema.parse({
           ...input,
-          ...(input.topics === '*'
-            ? { topics: nativeTopics, metadata: { [NATIVE_WILDCARD_KEY]: 'true' } }
-            : {}),
+          ...(workspaceId.startsWith('signal_')
+            ? { topics: [...SIGNAL_TOPICS] }
+            : input.topics === '*'
+              ? { topics: nativeTopics, metadata: { [NATIVE_WILDCARD_KEY]: 'true' } }
+              : {}),
         });
         beforeDestinationWrite();
         await ensureTenant(workspaceId);
@@ -1520,4 +1552,4 @@ function createOutpostClientImpl(
  * list typed out twice is a list that disagrees with itself. `events.test.ts`
  * asserts the compose file's value is this string.
  */
-export const OUTPOST_TOPICS = [...TOPICS, ...MCP_TOPICS].join(',');
+export const OUTPOST_TOPICS = [...TOPICS, ...MCP_TOPICS, ...scopedTopics].join(',');

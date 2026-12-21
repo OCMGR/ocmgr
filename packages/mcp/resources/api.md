@@ -2744,7 +2744,7 @@ for populated-default conversion, sweep bounds and operator checks.
 
 ## Tool index
 
-The catalogue has 273 MCP tools. Each one is also a CLI command and a REST route.
+The catalogue has 280 MCP tools. Each one is also a CLI command and a REST route.
 
 | Tool | CLI | Route | Scope and notes |
 |---|---|---|---|
@@ -2758,6 +2758,13 @@ The catalogue has 273 MCP tools. Each one is also a CLI command and a REST route
 | `report_workflow_progress` | `ocmgr events run report` | `POST /v1/workflow-runs/{run_id}/updates` | write |
 | `get_workflow_run` | `ocmgr events run show` | `GET /v1/workflow-runs/{id}` | read |
 | `list_member_timeline` | `ocmgr actions timeline` | `GET /v1/members/{id}/timeline` | read |
+| `list_outcomes` | `ocmgr outcomes list` | `GET /v1/outcomes` | read |
+| `preview_outcome` | `ocmgr outcomes preview` | `POST /v1/outcomes/preview` | read |
+| `save_outcome` | `ocmgr outcomes save` | `POST /v1/outcomes` | write |
+| `get_outcome_report` | `ocmgr outcomes report` | `GET /v1/outcomes/{id}` | read |
+| `list_signal_webhooks` | `ocmgr webhooks list` | `GET /v1/signal-webhooks` | read |
+| `create_signal_webhook` | `ocmgr webhooks create` | `POST /v1/signal-webhooks` | write |
+| `manage_signal_webhook` | `ocmgr webhooks manage` | `POST /v1/signal-webhooks/manage` | write |
 | `list_automations` | `ocmgr automations list` | `GET /v1/automations` | read |
 | `list_community_actions` | `ocmgr actions list` | `GET /v1/community-actions` | read |
 | `get_community_action` | `ocmgr actions show` | `GET /v1/community-actions/{id}` | read |
