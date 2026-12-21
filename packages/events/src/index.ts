@@ -21,6 +21,7 @@
 
 export { EventActor, withEventActor } from './actor.js';
 export { agentGraph } from './agent-privacy.js';
+export * from './attention-visibility.js';
 export { auditedEventsClient } from './audit.js';
 export * from './automation-providers.js';
 export {

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { Actor } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
 import {
   type AttemptQuery,
@@ -7,11 +9,13 @@ import {
   mcpTenantId,
   recordEvent,
 } from '@ocmgr/events';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   databaseUrl,
   freshDatabase,
   seedWorkspace,
+  seedWorkspaceWithOrganisation,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { directContext } from '../src/context.js';
@@ -260,6 +264,70 @@ describe.skipIf(databaseUrl() === null)('combined delivery history', () => {
           destinationId: calendar.destinationId,
         }),
       ).toEqual(calendar);
+    }
+  });
+  it('scopes Outbox issues by OAuth client even for admins and hides them from unidentified readers', async () => {
+    const ws = await seedWorkspaceWithOrganisation(t.system, 'Outbox');
+    const user = randomUUID(),
+      client = randomUUID(),
+      grant = randomUUID();
+    const principal = `user:${user}`,
+      clientId = `oauth:${client}`;
+    const sub = `sub_${randomUUID()}`,
+      tenant = mcpTenantId(ws, principal);
+    const resource = `https://datum.example/mcp/${ws}`;
+    await t.superuser.query(
+      "insert into auth_user(id,name,email) values($1,'User',$1||'@example.test')",
+      [user],
+    );
+    await t.superuser.query(
+      "insert into auth_member(id,user_id,organization_id,role) values($1,$1,$2,'owner')",
+      [user, ws],
+    );
+    await t.superuser.query('insert into auth_oauth_client(id,client_id,name) values($1,$1,$1)', [
+      client,
+    ]);
+    await t.superuser.query(
+      `insert into auth_oauth_consent(id,client_id,user_id,resources,scopes)
+      values($1,$2,$3,jsonb_build_array($4::text),'["read","write"]')`,
+      [grant, client, user, resource],
+    );
+    const issue = randomUUID(),
+      definition = randomUUID(),
+      dispatch = randomUUID();
+    await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into mcp_subscriptions(id,principal,client_id,grant_id,resource,event_name,arguments,callback_hash,expires_at)
+        values(${sub},${principal},${clientId},${grant},${resource},'member.created','{}','test',now()+interval '1 day')`);
+      await tx.execute(sql`insert into workflow_definitions(id,principal,client_id,subscription_id,revision,enabled)
+        values(${definition},${principal},${clientId},${sub},1,true)`);
+      await tx.execute(sql`insert into workflow_dispatches(id,definition_id,tenant,destination_id,event_key,transport_id)
+        values(${dispatch},${definition},${tenant},${sub},'event','event')`);
+      await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)
+        values(${tenant},${sub},'event','event',now(),now(),'received')`);
+      await tx.execute(sql`insert into attention_items(id,principal,client_id,kind,source,source_key,service,reason)
+        values(${issue},${principal},${clientId},'issue','gateway_call','hash','Protected action','blocked')`);
+      await tx.execute(sql`insert into issue_occurrences(item_id,episode,operation,dispatch_id)
+        values(${issue},1,'blocked',${dispatch})`);
+    });
+    // Every admin can read the receipt. Only the reporting client can read its issue.
+    const read = async (actor: Actor) =>
+      (
+        await list_outbox_deliveries.handler(
+          directContext({ db: t.db, workspaceId: ws, actor, adminEnabled: true }),
+          { destinationId: sub },
+        )
+      ).deliveries;
+    expect(await read({ type: 'user', id: user, clientId })).toMatchObject([
+      { issueId: issue, result: 'blocked' },
+    ]);
+    for (const viewer of [
+      { type: 'user', id: user, clientId: 'oauth:other' },
+      { type: 'api', id: randomUUID() },
+      { type: 'system' },
+    ] as const) {
+      expect(await read(viewer)).toMatchObject([
+        { issueId: null, result: 'no_update', attention_reasons: [] },
+      ]);
     }
   });
   it('rejects malformed combined cursors without passing them to a provider', async () => {
