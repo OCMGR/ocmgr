@@ -132,21 +132,20 @@ export function Automations() {
       <div className="ob">
         <div className="ob-tools">
           <div className="ob-tabs">
-            <Link
-              className="px-3 py-2"
-              aria-current={!actions ? 'page' : undefined}
-              to="/automations"
+            <button
+              type="button"
+              aria-pressed={!actions}
+              onClick={() => void navigate({ to: '/automations' })}
             >
               Runs
-            </Link>
-            <Link
-              className="px-3 py-2"
-              aria-current={actions ? 'page' : undefined}
-              to="/automations"
-              search={{ view: 'actions' }}
+            </button>
+            <button
+              type="button"
+              aria-pressed={actions}
+              onClick={() => void navigate({ to: '/automations', search: { view: 'actions' } })}
             >
               Agent actions
-            </Link>
+            </button>
           </div>
           {!actions && !firstRun && (
             <>

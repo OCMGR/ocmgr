@@ -383,6 +383,22 @@ it.each([
   expect(sourceHealth(connection).sentence).not.toContain('private diagnostic');
 });
 
+it('shows unfinished sources but counts only the source needing repair', async () => {
+  const connections = [
+    { id: 'new', health: { state: 'never', reason: 'setup_incomplete' } },
+    { id: 'offline', status: 'disconnected', health: { state: 'never', reason: 'disconnected' } },
+    { id: 'broken', health: { state: 'attention', reason: 'run_failed' } },
+  ].map((row) => ({ ...SOURCE_FIXTURES.find((c) => c.id === 'c-generic'), ...row }));
+  server.use(http.get('/v1/connections', () => HttpResponse.json({ connections })));
+  const { user } = mountAt('/sources');
+  expect(await screen.findByTestId('source-new')).toHaveTextContent('Setup not finished');
+  expect(screen.getByTestId('source-offline')).toHaveTextContent('Not connected');
+  await user.click(screen.getByRole('button', { name: 'Needs attention 1' }));
+  expect(screen.queryByTestId('source-new')).toBeNull();
+  expect(screen.queryByTestId('source-offline')).toBeNull();
+  expect(screen.getByTestId('source-broken')).toBeVisible();
+});
+
 it('uses server attention in the Sources row and sidebar', async () => {
   server.use(
     http.get('/v1/connections', () =>

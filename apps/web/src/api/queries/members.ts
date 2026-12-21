@@ -31,7 +31,7 @@ export interface MemberFilter {
   company?: string | undefined;
 }
 
-export function useMembers(query: string, filters: MemberFilter) {
+export function useMembers(query: string, filters: MemberFilter, { enabled = true } = {}) {
   return useInfiniteQuery<
     MemberSearch,
     Error,
@@ -40,6 +40,7 @@ export function useMembers(query: string, filters: MemberFilter) {
     string | undefined
   >({
     queryKey: ['members', query, filters.source ?? null, filters.company ?? null],
+    enabled,
     initialPageParam: undefined,
     queryFn: async ({ pageParam }) =>
       unwrap(

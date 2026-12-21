@@ -57,8 +57,25 @@ export function sourceHealth(input: {
     };
   if (input.status === 'paused') return { state: 'paused' };
   if (input.status === 'needs_reauth') return attention('reconnect_required', 'reconnect');
-  if (input.status === 'disconnected') return attention('disconnected', 'reconnect');
-  if (input.missing) return attention('setup_incomplete', 'open_setup');
+  const neverRan = !input.hasRun && !input.lastSuccessAt && !input.lastEventAt;
+  if (input.status === 'disconnected' || input.missing) {
+    const repair =
+      input.status === 'disconnected'
+        ? attention('disconnected', 'reconnect')
+        : attention('setup_incomplete', 'open_setup');
+    // Sinks never ingest. An unused source can still have an independent
+    // failure, but verification itself fails when required inputs are missing.
+    const failedCheck = input.verifyFailed && (!input.missing || input.authenticationRejected);
+    const unfinished =
+      input.direction === 'source' &&
+      neverRan &&
+      input.status !== 'error' &&
+      !input.emailScopeMissing &&
+      !failedCheck &&
+      !input.unresolvedDeliveryFailed &&
+      !input.presenceFailingSince;
+    return unfinished ? { ...repair, state: 'never' } : repair;
+  }
   if (input.emailScopeMissing) return attention('email_scope_missing', 'grant_scope');
   if (input.verifyFailed && input.authenticationRejected)
     return attention('reconnect_required', 'reconnect');
@@ -73,7 +90,7 @@ export function sourceHealth(input: {
   if (input.status === 'error') return attention('verify_failed', 'verify');
   if (input.runStatus === 'running' || input.runStatus === 'deferred')
     return { state: 'ingesting' };
-  if (!input.hasRun && !input.lastSuccessAt && !input.lastEventAt) return { state: 'never' };
+  if (neverRan) return { state: 'never' };
   if (input.kind === 'csv' || input.kind === 'slack-export')
     return {
       state: input.importComplete && !input.newerImportStaged ? 'no_recent_data' : 'healthy',

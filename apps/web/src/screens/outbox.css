@@ -41,24 +41,30 @@
   padding-top: 0;
 }
 .ob-tabs {
+  flex-wrap: wrap;
   padding: 2px;
   background: var(--color-wash);
-  border-radius: 8px;
-  gap: 0;
-  margin-right: auto;
+  border-radius: var(--radius-panel);
+  gap: 2px;
+  /* A fixed gap: an auto margin moved the next filter whenever the row's filters changed. */
+  margin-right: 6px;
 }
+/* The same look as the shared Segmented control (ui/LogTable.tsx). */
 .ob-tabs button {
-  padding: 5px 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-base);
+  white-space: nowrap;
   color: var(--color-muted);
-  border: 1px solid transparent;
+}
+.ob-tabs button:hover {
+  color: var(--color-ink);
 }
 .ob-tabs button[aria-pressed="true"] {
-  border-color: var(--color-rule);
   color: var(--color-ink);
-  background: var(--color-ground);
-  border-radius: 6px;
-  font-weight: 550;
-  box-shadow: 0 1px 2px #0001;
+  background: var(--color-raised);
+  box-shadow: var(--shadow-raised);
+  font-weight: 600;
 }
 .ob-tools select,
 .ob-find,

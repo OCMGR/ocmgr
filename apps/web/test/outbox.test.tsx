@@ -51,8 +51,10 @@ it('starts compact, distinguishes a receipt from a chat update and pages by curs
   expect(screen.queryByText('Retry delivery')).toBeNull();
   await user.click(screen.getByText(/Older deliveries/));
   expect(await screen.findByRole('button', { name: /Pat.*ChatGPT/ })).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Delivery problems' }));
+  await user.click(screen.getByRole('button', { name: 'Delivery problems', pressed: false }));
   expect(await screen.findByRole('button', { name: /Contact updated/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Delivery problems', pressed: true })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'All deliveries', pressed: false })).toBeVisible();
   expect(screen.queryByRole('button', { name: /New member/ })).toBeNull();
 });
 it('opens the destination behind a delivery receipt on its dedicated page', async () => {
@@ -190,6 +192,60 @@ it('surfaces a workflow failure while preserving the successful receipt and with
   expect(await screen.findByText('Received')).toBeVisible();
   expect(screen.getByText(/View workflow issue/)).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
+});
+
+it('switches automation views and filters actions by the member chosen with the keyboard', async () => {
+  setAuth({ workflows: true });
+  const filters: (string | null)[] = [];
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 0, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [] })),
+    http.get('/v1/community-actions', ({ request }) => {
+      filters.push(new URL(request.url).searchParams.get('member_id'));
+      return HttpResponse.json({ actions: [] });
+    }),
+    http.get('/v1/members', () =>
+      HttpResponse.json({
+        members: [
+          { memberId: 'one', name: 'Alex' },
+          { memberId: 'two', handle: 'alex2' },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  const runs = await screen.findByRole('button', { name: 'Runs', pressed: true });
+  const actions = screen.getByRole('button', { name: 'Agent actions', pressed: false });
+  actions.focus();
+  await user.keyboard(' ');
+  const box = await screen.findByRole('combobox', { name: 'Member' });
+  expect(actions).toHaveAttribute('aria-pressed', 'true');
+  expect(runs).toHaveAttribute('aria-pressed', 'false');
+  await user.type(box, 'Alex');
+  const second = await screen.findByRole('option', { name: 'alex2' });
+  expect(box).toHaveAttribute('aria-controls', screen.getByRole('listbox').id);
+  await user.keyboard('{ArrowUp}');
+  expect(box).toHaveAttribute('aria-activedescendant', second.id);
+  expect(second).toHaveAttribute('aria-selected', 'true');
+  await user.keyboard('{ArrowDown}');
+  expect(screen.getByRole('option', { name: 'Alex', selected: true })).toBeVisible();
+  await user.keyboard('{ArrowDown}{Enter}');
+  await waitFor(() => expect(filters.at(-1)).toBe('two'));
+  expect(box).toHaveValue('alex2');
+  expect(box).toHaveAttribute('aria-expanded', 'false');
+  await user.keyboard('new');
+  expect(box).toHaveValue('new');
+  await user.keyboard('{Escape}');
+  expect(box).toHaveValue('alex2');
+  await user.click(screen.getByRole('button', { name: 'Clear member' }));
+  await waitFor(() => expect(filters.at(-1)).toBeNull());
+  expect(box).toHaveValue('');
+  runs.focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(runs).toHaveAttribute('aria-pressed', 'true'));
+  expect(actions).toHaveAttribute('aria-pressed', 'false');
 });
 
 it('filters automation runs and opens a failed Slack execution without a member link', async () => {
