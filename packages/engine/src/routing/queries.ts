@@ -60,10 +60,10 @@ export async function listDeliveries(
     parts.push(sql`d.rule_id = ${ruleId}::uuid`);
   }
   if (options.memberId !== undefined) {
-    // A card stored before a merge names the member it was about then; the
-    // account behind an activity is already read where it sits now.
+    // A card stored before a merge names the member it was about then.
     const member = await resolveMemberId(tx, options.memberId);
     const aliases = await memberAliasIds(tx, member);
+    // An activity card has no stored member: its account is read where it sits now.
     parts.push(
       sql`(d.member_id = any(${sql.param(aliases)}::uuid[]) or (d.member_id is null and i.member_id = ${member}::uuid))`,
     );

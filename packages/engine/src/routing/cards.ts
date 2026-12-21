@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Actor, SourceKind } from '@ocmgr/core';
 import { MessageDeliveryError, TEAMS_USER_ID } from '@ocmgr/core';
 import { lockWorkspace, type TenantTx } from '@ocmgr/db';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { checkTeamCard, confirmTeamCard } from '../community-actions.js';
 import { ROUTING_TEST_COOLDOWN_SECONDS } from '../constants.js';
 import { erasedGuard, notErasedIdentitySql } from '../erasedGuard.js';
@@ -142,7 +142,6 @@ export async function claimMemberCard(
       .where(
         and(
           inArray(cardSends.memberId, aliases),
-          ne(cardSends.memberId, resolved),
           sql`${cardSends.lastSentAt} > ${since.toISOString()}::timestamptz`,
         ),
       );
