@@ -572,7 +572,8 @@ export async function bindContactDelivery(
     )
     .for('update');
   // Reported against the member as it was then; the send names who holds it now.
-  if (!row || !(await heldBy(tx, [await recordedFor(tx, row)], member))) return unavailable();
+  const holder = row && (await evidenceHolder(tx, row));
+  if (!row || !holder || !(await heldBy(tx, [holder], member))) return unavailable();
   if (!['approved', 'attempted'].includes(row.action.state))
     return conflict('Link an approved or attempted action before sending.');
   const [prior] = await tx
@@ -588,7 +589,7 @@ export async function bindContactDelivery(
     source: queue,
     evidenceKey: delivery,
     state: 'attempted',
-    memberId: await evidenceHolder(tx, row),
+    memberId: holder,
   });
 }
 // Process only the exact provider receipt that was bound before execution.
@@ -610,19 +611,15 @@ export async function confirmContact(tx: TenantTx, delivery: string | readonly s
  where (b.source='crm_queue' or b.source='sync_queue') and d.member_id is not null and s.member_id is not null`);
   const refs = [...new Set(bound.rows.flatMap((r) => [r.stored, r.sent]))];
   if (!refs.length) return;
-  let holders = await resolveMemberIds(tx, refs, 'omit');
-  const different = bound.rows.filter((r) => holders.get(r.sent) !== holders.get(r.stored));
-  let swapped = new Map<string, string>();
-  if (different.length) {
-    const swaps = await swappedReferences(tx, { members: different.map((r) => r.stored) });
-    swapped = await swappedSubjects(
-      tx,
-      different.map((r) => r.action_id),
-      swaps,
-    );
-    // Resolve both sides together again in case a merge landed during the lookup.
-    holders = await resolveMemberIds(tx, [...refs, ...swapped.values()], 'omit');
-  }
+  // A delivery and a subject can still store the same id after an old
+  // split handed it over. Check every subject, once for the whole batch.
+  const swaps = await swappedReferences(tx, { members: bound.rows.map((r) => r.stored) });
+  const swapped = await swappedSubjects(
+    tx,
+    bound.rows.map((r) => r.action_id),
+    swaps,
+  );
+  const holders = await resolveMemberIds(tx, [...refs, ...swapped.values()], 'omit');
   const erased = await erasedGuard(tx, holders.values(), 'drop');
   const held = bound.rows.flatMap((r) => {
     const sent = holders.get(r.sent);
@@ -633,7 +630,7 @@ export async function confirmContact(tx: TenantTx, delivery: string | readonly s
       : [];
   });
   if (!held.length) return;
-  // Without a graph fence, recheck the binding and both member ids in the write.
+  // Recheck the binding and both member ids in the write.
   await tx.execute(sql`with confirmed as (
  insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state,member_id)
  select 'system','',b.action_id,case when b.source='crm_queue' then 'crm_receipt' else d.provider_receipt||'_receipt' end,b.evidence_key,'succeeded',h.holder
@@ -683,6 +680,7 @@ export async function confirmTeamCard(
   source: 'teams_receipt' | 'slack_receipt',
   receipt: string,
 ) {
+  await lockWorkspace(tx, 'shared');
   const [row] = await select(tx)
     .where(
       and(
@@ -694,10 +692,12 @@ export async function confirmTeamCard(
       ),
     )
     .for('update');
+  const holder = row && (await evidenceHolder(tx, row));
   if (
     !row ||
+    !holder ||
     !['approved', 'attempted', 'unknown', 'succeeded'].includes(row.action.state) ||
-    !(await heldBy(tx, [await recordedFor(tx, row)], member))
+    !(await heldBy(tx, [holder], member))
   )
     return false;
   await tx
@@ -709,7 +709,7 @@ export async function confirmTeamCard(
       source,
       evidenceKey: receipt,
       state: 'succeeded',
-      memberId: await evidenceHolder(tx, row),
+      memberId: holder,
     })
     .onConflictDoNothing();
   await tx

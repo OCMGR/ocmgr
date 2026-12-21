@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createDb, lockWorkspace, schema, unlink } from '@ocmgr/db';
+import { createDb, lockWorkspace, schema, tryLockWorkspace, unlink } from '@ocmgr/db';
 import { mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import {
 } from '../../db/test/harness.js';
 import { reportingReference } from '../../events/src/workflow-dispatch.js';
 import { projectAttention } from '../src/attention-job.js';
+import { subjectHolders } from '../src/community-action-holders.js';
 import {
   bindContactDelivery,
   checkTeamCard,
@@ -421,10 +422,13 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     expect(await timeline(survivor)).not.toContain(parent);
   });
 
-  async function handedOver() {
+  async function handedOver(
+    beforeSplit?: (setup: Awaited<ReturnType<typeof merged>>) => Promise<void>,
+  ) {
     const setup = await merged();
     const { ws, report, survivor, absorbed, kept, connection } = setup;
     const during = (await report(survivor, 'during_merge')).id;
+    await beforeSplit?.(setup);
     // Before anchors were recorded, the side with more activity kept the
     // survivor id on an unmerge, whichever accounts the id had named.
     const swapped = await t.db.tenant(ws, async (tx) => {
@@ -708,6 +712,133 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       ).rows.map((row) => row.member_id);
   }
 
+  it('does not confirm a receipt when the same stored and sent id changed hands', async () => {
+    const { ws, actor, survivorPending } = await handedOver(
+      ({ ws, key, survivor, survivorPending }) =>
+        sendContacts(ws, key, survivor, [survivorPending.contact]),
+    );
+    const sent = await listening(ws);
+    await t.db.tenant(ws, projectAttention);
+    expect(await sent(survivorPending.contact)).toEqual([]);
+    const action = await t.db.tenant(ws, (tx) => getAction(tx, actor, survivorPending.contact));
+    expect(action.evidence).toBe('reported');
+  });
+
+  it.each([true, false])('serialises evidence with erasure (legacy writer %s)', async (legacy) => {
+    const { ws, report, stranger } = await merged();
+    const actionId = (await report(stranger, 'race')).id;
+    const sent = await listening(ws);
+    const evidence = {
+      principal: 'system',
+      clientId: '',
+      actionId,
+      source: 'receipt',
+      evidenceKey: 'before',
+      state: 'succeeded',
+      memberId: legacy ? null : stranger,
+    };
+    await t.db.tenant(ws, async (tx) => {
+      await tx.insert(schema.communityActionEvidence).values(evidence);
+      // The redactor cannot sweep past an uncommitted signal.
+      expect(await t.db.redactor(ws, (other) => tryLockWorkspace(other))).toBe(false);
+    });
+    expect(await sent(actionId)).toEqual([stranger]);
+    await redactMember(t.db, ws, { memberId: stranger.toUpperCase(), reason: 'erasure request' });
+    expect(
+      (
+        await t.superuser.query(
+          'select member_id,state,data,next_try from signal_deliveries where workspace_id=$1',
+          [ws],
+        )
+      ).rows,
+    ).toEqual([{ member_id: null, state: 'erased', data: {}, next_try: null }]);
+    // The other ordering: a stale holder or a legacy subject survives the sweep.
+    await t.superuser.query(
+      'update community_action_subjects set member_id=$2 where action_id=$1',
+      [actionId, stranger],
+    );
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.communityActionEvidence).values({ ...evidence, evidenceKey: 'after' }),
+    );
+    expect(await sent(actionId)).toEqual([]);
+    expect(
+      (
+        await t.superuser.query(
+          'select member_id from community_action_evidence where action_id=$1',
+          [actionId],
+        )
+      ).rows,
+    ).toEqual(Array(3).fill({ member_id: null }));
+  });
+
+  it('leaves signals and cases from before the erased person held the id to its earlier holder', async () => {
+    const { ws, survivor } = await handedOver(async ({ ws, survivor }) => {
+      await listening(ws);
+      await t.db.tenant(ws, (tx) =>
+        tx.execute(sql`
+        insert into signal_deliveries(hook_id,topic,member_id,data,created_at)
+        select id,'community_action.recorded',${survivor},'{}',now()-interval '1 day' from signal_webhooks`),
+      );
+      await t.db.tenant(ws, (tx) =>
+        tx.execute(sql`
+        with plan as (insert into outcome_plans(name,definition,state,request_key)
+          values('Test','{}','active','old') returning id)
+        insert into outcome_cases(plan_id,revision,definition,member_id,anchor_id,started_at,deadline,created_at)
+        select id,1,'{}',${survivor},gen_random_uuid(),now(),now()+interval '1 day',now()-interval '1 day' from plan`),
+      );
+    });
+    await redactMember(t.db, ws, { memberId: survivor, reason: 'erasure request' });
+    // Dated before the handover, so about whoever the id named then: the
+    // windowed sweep, not the erasure marker, decides what goes.
+    expect(
+      (await t.superuser.query('select 1 from signal_deliveries where member_id=$1', [survivor]))
+        .rows,
+    ).toHaveLength(1);
+    expect(
+      (
+        await t.superuser.query('select member_id,state from outcome_cases where workspace_id=$1', [
+          ws,
+        ])
+      ).rows,
+    ).toEqual([expect.objectContaining({ member_id: survivor })]);
+    expect(
+      (
+        await t.superuser.query(
+          'select 1 from community_action_evidence where workspace_id=$1 and member_id=$2',
+          [ws, survivor],
+        )
+      ).rows,
+    ).toHaveLength(0);
+  });
+
+  it('uses the caller’s UUID spelling for a handed-over subject lookup', async () => {
+    const { ws, survivor, survivorPending, moved } = await handedOver();
+    const action = survivorPending.card.toUpperCase();
+    const stored = survivor.toUpperCase();
+    const holders = await t.db.tenant(ws, (tx) => subjectHolders(tx, [{ action, stored }]));
+    expect(holders.get(`${action}:${stored}`)).toBe(moved);
+  });
+
+  it('withholds a legacy signal after a cache rebuild could have moved the subject', async () => {
+    const { ws, report, stranger } = await merged();
+    const actionId = (await report(stranger, 'old')).id;
+    const sent = await listening(ws);
+    await t.db.tenant(ws, async (tx) => {
+      await tx
+        .insert(schema.auditEvents)
+        .values({ actorType: 'system', action: 'cache.rebuilt', subjects: {} });
+      await tx.insert(schema.communityActionEvidence).values({
+        principal: 'system',
+        clientId: '',
+        actionId,
+        source: 'legacy',
+        evidenceKey: 'old',
+        state: 'succeeded',
+      });
+    });
+    expect(await sent(actionId)).toEqual([]);
+  });
+
   it('signals new evidence for the member holding a merged-away id', async () => {
     const { ws, actor, report, survivor, absorbed, parent, pending } = await merged();
     const sent = await listening(ws);
@@ -792,6 +923,56 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       expect(history.map((e) => e.source)).toContain('tightknit_mirror');
     });
     expect(await sent(survivorPending.card)).toEqual([moved, moved]);
+  });
+
+  it('keeps one anonymous mirror and suppresses legacy signals for ambiguous subjects', async () => {
+    const { ws, actor, connection, survivorPending, survivor, stranger } = await merged();
+    const ts = '171000000.00002';
+    const actionId = survivorPending.card;
+    await t.db.tenant(ws, async (tx) => {
+      await confirmTeamCard(
+        tx,
+        actor,
+        actionId,
+        survivor,
+        'slack_receipt',
+        messageReceiptKey(connection, 'CGENERAL', ts),
+      );
+      await tx
+        .insert(schema.communityActionSubjects)
+        .values({ actionId, memberId: stranger, role: 'subject', occurredAt: new Date() });
+    });
+    const sent = await listening(ws);
+    await t.db.tenant(ws, async (tx) => {
+      const fact = {
+        source: 'tightknit',
+        origin: 'slack',
+        threadRef: `slack:CGENERAL:${ts}`,
+        title: null,
+        url: null,
+        rootExternalId: null,
+        answerCount: 0,
+        postedAt: new Date().toISOString(),
+        answeredAt: null,
+      } as const;
+      await writeThreadFacts(tx, connection, [fact]);
+      await writeThreadFacts(tx, connection, [fact]);
+      expect(
+        (
+          await tx.execute(sql`select member_id from community_action_evidence
+        where action_id=${actionId} and source='tightknit_mirror'`)
+        ).rows,
+      ).toEqual([{ member_id: null }]);
+      await tx.insert(schema.communityActionEvidence).values({
+        principal: 'system',
+        clientId: '',
+        actionId,
+        source: 'legacy',
+        evidenceKey: 'old',
+        state: 'succeeded',
+      });
+    });
+    expect(await sent(actionId)).toEqual([]);
   });
 
   it('never names an erased member in a new signal after a handover', async () => {

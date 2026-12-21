@@ -301,7 +301,7 @@ export async function subjectHolders(
   return new Map(
     rows.flatMap((r, i) => {
       const holder = holders.get(recorded[i] as string);
-      return holder && !erased.has(holder) ? [[key(r), holder] as const] : [];
+      return holder && !erased.has(holder) ? [[`${r.action}:${r.stored}`, holder] as const] : [];
     }),
   );
 }
