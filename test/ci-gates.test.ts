@@ -364,6 +364,13 @@ describe('the evidence proofs (scripts/evidence)', () => {
         expect(line, name).toContain('$RUN_ID');
   });
 
+  it('keeps raw service logs out of the CI log, in files only the maintainer reads', () => {
+    for (const { name, source } of scripts)
+      for (const line of source.split('\n').filter((l) => /\blogs\b/.test(l) && !/^\s*#/.test(l)))
+        expect(line.trim(), name).toMatch(/^keep_output /);
+    expect(read('scripts/evidence/lib.sh')).toContain('umask 077');
+  });
+
   it('reports failed self-host checks without printing diagnostic values', () => {
     const report = (input: string) =>
       spawnSync(process.execPath, [join(ROOT, 'scripts/evidence/doctor-report.mjs')], {

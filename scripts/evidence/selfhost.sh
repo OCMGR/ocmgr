@@ -32,8 +32,10 @@ cleanup() {
   status=$?
   [ -n "${STARTED_AT:-}" ] && log "clean start to verified instance: $(($(date +%s) - STARTED_AT))s"
   if [ "$status" -ne 0 ] && [ -f "$SRC/deploy/.env" ]; then
-    # Keep service state in the CI log without copying raw app or database logs.
+    # Service state goes in the CI log; raw app and database logs stay beside
+    # the evidence, readable by the maintainer only.
     compose ps >&2 || true
+    keep_output selfhost-service.log compose logs --no-color --tail 200
   fi
   if [ -f "$SRC/deploy/.env" ]; then compose down -v > /dev/null 2>&1 || true; fi
   rm -rf "$SRC"
@@ -101,8 +103,13 @@ compose exec -T app node -e '
 '
 
 section "doctor --json"
-# pipefail preserves the CLI exit status while still summarising failed checks.
-compose exec -T app ocmgr doctor --json | node "$SRC/scripts/evidence/doctor-report.mjs"
+# The CI log gets check names and statuses; the full report, with each
+# failure's detail and hint, stays in a 0600 file beside the evidence.
+doctor_status=0
+(umask 077 && compose exec -T app ocmgr doctor --json > "$OUT/selfhost-doctor.json") || doctor_status=$?
+node "$SRC/scripts/evidence/doctor-report.mjs" < "$OUT/selfhost-doctor.json" ||
+  fail "doctor checks did not pass; the full report is in $OUT/selfhost-doctor.json"
+[ "$doctor_status" -eq 0 ] || fail "doctor exited $doctor_status; the full report is in $OUT/selfhost-doctor.json"
 
 section "a workspace and an API key, through the CLI in the container"
 compose exec -T app ocmgr workspace create --name "Self-host acceptance" --json > "$WORK/ws.json"

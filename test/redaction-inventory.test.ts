@@ -149,6 +149,9 @@ describe('redaction inventory against the existing logger boundary', () => {
       'Proxy-Authorization': marker,
       Cookie: marker,
       'Set-Cookie': [marker],
+      // Unregistered vendor spellings the name pattern still catches.
+      'X-Goog-Api-Key': marker,
+      github_app_private_key: marker,
     };
     const masked = Object.fromEntries(Object.keys(fields).map((key) => [key, '[REDACTED]']));
     const input = { ...fields, nested: [fields], job: 'sync.deliver', status: 200 };

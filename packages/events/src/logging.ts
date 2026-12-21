@@ -46,6 +46,10 @@ export function registerSensitiveFields(fields: readonly string[]): void {
   for (const field of fields) sensitive.add(fieldName(field));
 }
 
+// The safety net for names nobody registered, compared after fieldName(): it
+// catches a vendor's own spelling (`x-goog-api-key`, `github_app_private_key`).
+const SENSITIVE_PART = /secret|token|password|credential|apikey|privatekey/;
+
 export function redactDeliveryFields(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactDeliveryFields);
   if (value === null || typeof value !== 'object') return value;
@@ -54,9 +58,7 @@ export function redactDeliveryFields(value: unknown): unknown {
       const name = fieldName(key);
       return [
         key,
-        sensitive.has(name) || /secret|token|password|credential/.test(name)
-          ? '[REDACTED]'
-          : redactDeliveryFields(v),
+        sensitive.has(name) || SENSITIVE_PART.test(name) ? '[REDACTED]' : redactDeliveryFields(v),
       ];
     }),
   );
