@@ -1,7 +1,7 @@
 /**
  * Delivery logs use a structured-field redactor rather than a pino path list:
  * arbitrary connector/vault/sink keys are protected inside credentials/config;
- * destination metadata registers flat snake_case and camelCase fields before use.
+ * destination metadata registers flat fields before use, ignoring case, underscores and hyphens.
  * This makes no claim about raw prose or arbitrary flattened connector secrets.
  */
 import { createServer } from 'node:http';
@@ -92,18 +92,11 @@ const flatUnprotected = [...declaredCredentialFields()]
  * ADR 0033 defers the universal redacted logger that would empty it.
  */
 const ENVELOPE_ONLY = [
-  'accessKeyId', // AWS/S3 key id, nested under credentials by every caller
-  'apiUsername', // Discourse `Api-Username`, a username rather than a secret
   'app_id', // piece auth property, identifier half of a pair
-  'ciphertext', // vault column, already opaque
   'clientId', // OAuth client id, public half of a pair
   'client_id', // the snake_case spelling of the same
   'key', // piece auth property, too generic to match on safely
-  'pem', // GitHub App private key: nested under credentials, never logged flat
   'user', // piece auth property, a username
-  'verifier_enc', // vault column, already encrypted
-  'webhookUsername', // basic-auth username on a webhook receiver
-  'wrapped_dek', // vault column, the wrapped key itself
 ];
 
 describe('redaction inventory against the existing logger boundary', () => {
@@ -141,6 +134,37 @@ describe('redaction inventory against the existing logger boundary', () => {
     for (const field of ENVELOPE_ONLY) expect(declared, field).toContain(field);
   });
 
+  it('masks credential and header variants without changing the original fields', () => {
+    const fields = {
+      PEM: marker,
+      'Private-Key': marker,
+      access_key_id: marker,
+      'Api-Username': marker,
+      webhook_username: marker,
+      wrappedDek: marker,
+      verifierEnc: marker,
+      ciphertext: marker,
+      'X-Api-Key': marker,
+      AUTHORIZATION: marker,
+      'Proxy-Authorization': marker,
+      Cookie: marker,
+      'Set-Cookie': [marker],
+      // Unregistered vendor spellings the name pattern still catches.
+      'X-Goog-Api-Key': marker,
+      github_app_private_key: marker,
+    };
+    const masked = Object.fromEntries(Object.keys(fields).map((key) => [key, '[REDACTED]']));
+    const input = { ...fields, nested: [fields], job: 'sync.deliver', status: 200 };
+    expect(redactDeliveryFields(input)).toEqual({
+      ...masked,
+      nested: [masked],
+      job: 'sync.deliver',
+      status: 200,
+    });
+    expect(input.PEM).toBe(marker);
+    expect(input.nested[0]?.['Set-Cookie']).toEqual([marker]);
+  });
+
   it('registers every destination credential and schema-sensitive config field through the real client', async () => {
     // Names come from all supported SDK credential schemas. A non-secret-sounding
     // config name proves registration, rather than the regex safety net, protects it.
@@ -174,7 +198,7 @@ describe('redaction inventory against the existing logger boundary', () => {
           ...type.configFields.filter((f) => f.sensitive),
         ]) {
           const camel = field.key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-          for (const name of [field.key, camel]) {
+          for (const name of [field.key, camel, field.key.toUpperCase().replaceAll('_', '-')]) {
             const safe = redactDeliveryFields({ [name]: marker, nested: [{ [name]: marker }] });
             expect(JSON.stringify(safe), `${type.type}.${name}`).not.toContain(marker);
           }
@@ -202,11 +226,22 @@ describe('redaction inventory against the existing logger boundary', () => {
         stderr += text;
       },
     });
-    output.note(
-      `delivery ${JSON.stringify(redactDeliveryFields({ credentials: { pem: marker } }))}`,
-    );
-    expect(stderr).toContain('[REDACTED]');
+    const fields = {
+      job: 'sync.deliver',
+      credentials: { pem: marker },
+      pem: marker,
+      headers: [{ 'X-Api-Key': marker, 'Set-Cookie': [marker] }],
+    };
+    output.note(`delivery ${JSON.stringify(redactDeliveryFields(fields))}`);
     expect(stderr).not.toContain(marker);
+    expect(stderr).toBe(
+      `delivery ${JSON.stringify({
+        job: 'sync.deliver',
+        credentials: '[REDACTED]',
+        pem: '[REDACTED]',
+        headers: [{ 'X-Api-Key': '[REDACTED]', 'Set-Cookie': '[REDACTED]' }],
+      })}\n`,
+    );
   });
 });
 
