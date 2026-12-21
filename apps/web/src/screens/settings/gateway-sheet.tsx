@@ -24,6 +24,7 @@ import { Segmented } from '../../ui/LogTable.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { ChevronDown, Control, cx, SWITCH_KNOB, SWITCH_TRACK } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
+import { Tab as TabButton } from '../../ui/Tabs.js';
 import { useToast } from '../../ui/Toast.js';
 import { ProtectedActions } from '../ProtectedActions.js';
 import { gatewayStatus, gatewayType, needsSignIn, useStartSignIn } from './gateway-helpers.js';
@@ -118,20 +119,9 @@ function Existing({
             ['settings', 'Settings'],
           ] as const
         ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={tab === value}
-            onClick={() => setTab(value)}
-            className={cx(
-              'h-full border-b-2 text-base whitespace-nowrap',
-              tab === value
-                ? 'border-ink font-semibold text-ink'
-                : 'border-transparent text-muted hover:text-ink',
-            )}
-          >
+          <TabButton key={value} selected={tab === value} onClick={() => setTab(value)}>
             {label}
-          </button>
+          </TabButton>
         ))}
       </fieldset>
       {tab === 'access' && <ProtectedActions gateway={gateway} />}

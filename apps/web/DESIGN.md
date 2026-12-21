@@ -337,18 +337,51 @@ The behaviour rules don't change with the look: the copy never says whether an
 address has an account, only configured providers get a button, and there are
 no passwords.
 
+## Everything from the library
+
+A screen is built from the components in `src/ui`, and draws its own markup
+only for what is unique to its job (a chart, a graph, a review card). Each
+pattern below has one component. The Paper design kit holds the same set:
+Kit 02 and Kit 04 for the originals, and Kit 07 ("Datum · Library additions",
+Dec 2026) for tabs, fields, tables, cards, states and page structure.
+
+| Pattern | Component | Never |
+| --- | --- | --- |
+| Switch what a page shows | `TabBar`, `Tab`, `tabClass` (`ui/Tabs.tsx`) | A pink underline, filled chips |
+| Filter one list | `Segmented` (`ui/LogTable.tsx`) | A row of buttons with one filled |
+| Text, search, select, long text | `Field`, `SearchInput`, `Select`, `Textarea` (`ui/Field.tsx`) | A restyled raw `<select>` |
+| Yes or no | `Checkbox` (`ui/Checkbox.tsx`) or the switch | A native checkbox with its own classes |
+| Two to four choices with a sentence each | `RadioCard` (`ui/RadioCard.tsx`) | |
+| A section's heading | `SectionHeading` (`ui/SectionHeading.tsx`) | A one-off `<h2>` size |
+| Facts that belong together | `Card`, `PropertyRow` (`ui/Card.tsx`) | Rules between rows |
+| Rows of things | `Table` and its parts (`ui/Table.tsx`) | A raw `<table>` |
+| Something to act on now | `Callout` (`ui/Callout.tsx`) | A paragraph in a box |
+| A part that didn't load | `LoadError` (`ui/LoadError.tsx`) | A new sentence or style |
+| Optional detail | `Disclosure` (`ui/Disclosure.tsx`) | The browser's own triangle |
+| One icon as a button | `IconButton` (`ui/primitives.tsx`) | An icon with no `aria-label` |
+| The row under a list header | `Toolbar` (`ui/Toolbar.tsx`) | |
+| A settings section | `SettingsSection` (`ui/SettingsSection.tsx`) | Horizontal rules |
+| The top of a detail page | `DetailHero` (`ui/DetailHero.tsx`) | A hero of the screen's own |
+
+`test/library-ratchet.test.ts` counts the hand-built copies that are left in
+screens and fails when one is added. Moving a screen onto a component lowers
+its ceiling in the same commit.
+
 ## Patterns
 
 **Page header** (`PageHeader`). A list page shows title, summary and up to three
 actions; its views go in a row under the header. A detail page shows a
 breadcrumb and actions only, and its name goes in the hero below.
 
-**Detail hero.** 56px avatar, `text-hero` name, one line of role and company,
-one line of status. Tags are pills top right. The key facts strip goes under
-the hero.
+**Detail hero** (`DetailHero`). 56px avatar or icon tile, `text-hero` name with
+its status beside it, one muted line of meta. At most three actions on the
+right (primary last), or the tags. Admin actions go in the ⋯ menu. The key
+facts strip goes under the hero.
 
-**Property card.** Heading row with the title, a muted count, and an action
-right-aligned in `text-accent-text`. Then label/value rows of 30–34px.
+**Property card** (`Card`, `PropertyRow`). `SectionHeading level="card"`: the
+title, a muted count, and an action right-aligned in `text-accent-text`. Then
+label/value rows of 32px with the label in the 88px lane. Detail such as ids
+and provenance goes in the card's `bg-panel` footer.
 
 **Table.** Sticky header row, `h-thead`, with 12px muted labels on one line
 (shorten the label rather than wrap it); the sorted column's header is ink
@@ -359,7 +392,7 @@ footer follows rule 6. A table never scrolls sideways at 1280px: give one
 column no width so it takes the slack, and keep the fixed lanes under the
 rest.
 
-**Toolbar.** `min-h-toolbar`, under the page header. Views or a segmented
+**Toolbar** (`Toolbar`). `min-h-toolbar`, under the page header. Views or a segmented
 control on the left, then filters; search, sort and columns on the right.
 Everything in it is 32px tall.
 
@@ -392,13 +425,13 @@ working".
 the log stays readable beside it: a neutral callout when it failed, what was
 sent or what arrived, then the delivery facts in a label lane.
 
-**Settings tab** (`.settings-sections`). Each section is two lanes, its heading
+**Settings tab** (`SettingsSection`, `.settings-sections`). Each section is two lanes, its heading
 on the left and its controls on the right, with space between sections and no
 rules. A connection leads with what a person recognises (its name, when it was
 connected and its health); identifiers such as the connection id and kind go
 in a footer at the end.
 
-**Group head.** `bg-panel`, 36px tall, 13px semibold label, `· N` muted.
+**Group head** (`GroupHead`). `bg-panel`, 36px tall, 13px semibold label, `· N` muted.
 
 **Segmented control** (`Segmented` in `ui/LogTable.tsx`). A grey track
 (`bg-wash`, 2px padding, 8px radius), 32px tall overall. The selected segment
@@ -418,8 +451,37 @@ and not "Esc".
 
 **Empty value.** "Add…" in faint, clickable where the field is editable.
 
-**Callout.** `bg-accent-wash`, 7px radius, 10px padding, a 13px medium title,
-a muted detail line and one pink link on the right.
+**Callout** (`Callout`). 7px radius, 10px padding, a dot, a 13px medium title,
+a muted detail line and one pink link on the right. `accent` (pink wash) for
+something pink owns, `neutral` (panel) for information, `attention` (panel,
+danger dot) for a source or destination that needs fixing. One per screen.
+
+**Tabs** (`TabBar`, `Tab`, `tabClass`). 42px row, 20px apart, 13px labels; the
+current one ink and semibold on a 2px ink underline, the rest muted; a count
+follows in muted 12px. A tab that changes the path is a router link with
+`tabClass`; one that changes state or a search parameter is a `Tab` button.
+
+**Section heading** (`SectionHeading`). `section` is 16/22 for a page or a
+settings section, `card` 13/16 inside a card. At most one muted sentence and
+one action. In settings that action is an outline "Add noun" button.
+
+**Select and text area** (`Select`, `Textarea`). The field's box: 32px, the
+input rule, the accent on focus. A select keeps the native element and shows a
+muted chevron.
+
+**Checkbox and radio card** (`Checkbox`, `RadioCard`). A 14px box in the
+accent with a 13px label and one muted line. Two to four choices that each
+need a sentence are radio cards: the chosen one has an accent border and wash.
+
+**Load error** (`LoadError`). "Couldn’t load <things>." in muted 13px and an
+outline "Try again". Inline in a card, rail or toolbar; `block` in an empty
+table or panel. No red: a failed load is not a danger.
+
+**Disclosure** (`Disclosure`). A chevron, a 13px semibold title and muted meta
+on the right; the content indents 20px under it.
+
+**Icon button** (`IconButton`). 32px square, outline or ghost, one icon and a
+required `label`.
 
 ## Checklist for a new or changed screen
 
@@ -438,7 +500,9 @@ a muted detail line and one pink link on the right.
 10. Nothing wraps to a second line that rule 9 says is one line. Try it with a
     long name, twenty tags and a seven-digit count.
 11. Chip lists are capped with `More`. Searches are `SearchInput`. Form fields
-    are `Field`.
+    are `Field`, `Select`, `Textarea` and `Checkbox`. Tabs, tables, headings,
+    cards, load errors and disclosures come from the library ("Everything from
+    the library").
 12. There are no mono capitals, no keyboard letters on buttons, and no
     paragraph where a label, a fact strip or a table would do (rule 10).
 13. It reads correctly in dark mode: the layers get lighter as they come

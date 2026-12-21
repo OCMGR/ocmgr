@@ -1,5 +1,11 @@
-import type { InputHTMLAttributes, ReactNode, Ref } from 'react';
-import { cx, SearchIcon } from './primitives.js';
+import type {
+  InputHTMLAttributes,
+  ReactNode,
+  Ref,
+  SelectHTMLAttributes,
+  TextareaHTMLAttributes,
+} from 'react';
+import { ChevronDown, cx, SearchIcon } from './primitives.js';
 
 /**
  * The one text box (DESIGN.md, "Field"): 32px tall, the same
@@ -74,5 +80,71 @@ export function SearchInput({
         className="min-w-0 grow bg-transparent text-base text-ink outline-none placeholder:text-muted"
       />
     </label>
+  );
+}
+
+/**
+ * The one select (DESIGN.md, "Select"): the field's box with a muted chevron
+ * at the right. It stays a native `<select>`, so the phone's own picker and
+ * every keyboard behaviour come for free. A screen adds a width and nothing
+ * else; `label` is what a screen reader hears when no `Field` names it.
+ */
+export function Select({
+  label,
+  className,
+  children,
+  ref,
+  ...props
+}: Omit<SelectHTMLAttributes<HTMLSelectElement>, 'className'> & {
+  label?: string;
+  /** Width and layout only: `w-[180px]`, `grow`. */
+  className?: string;
+  ref?: Ref<HTMLSelectElement>;
+}) {
+  return (
+    <span className={cx('relative inline-flex min-w-0', className)}>
+      <select
+        {...props}
+        ref={ref}
+        aria-label={label ?? props['aria-label']}
+        className={cx(inputClass, 'w-full min-w-0 cursor-pointer appearance-none truncate pr-7')}
+      >
+        {children}
+      </select>
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-muted"
+      >
+        <ChevronDown />
+      </span>
+    </span>
+  );
+}
+
+/**
+ * The one multi-line box: the field's border, radius and type, 8px of
+ * vertical padding, and `rows` lines tall (three by default). It grows only
+ * when the person drags it.
+ */
+export function Textarea({
+  className,
+  rows = 3,
+  ref,
+  ...props
+}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'className'> & {
+  /** Width and layout only. */
+  className?: string;
+  ref?: Ref<HTMLTextAreaElement>;
+}) {
+  return (
+    <textarea
+      {...props}
+      ref={ref}
+      rows={rows}
+      className={cx(
+        'min-w-0 resize-y rounded-control border border-input-rule bg-ground px-2.5 py-2 text-base text-ink outline-none placeholder:text-muted focus:border-accent disabled:text-muted',
+        className,
+      )}
+    />
   );
 }
