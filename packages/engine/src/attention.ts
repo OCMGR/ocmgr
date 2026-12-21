@@ -14,6 +14,8 @@ import {
 
 // Private workflow items follow the live subscription grant even on direct
 // detail URLs. Reuse this predicate before pagination, counting and mutation.
+// A workflow or gateway_call item names its subscription itself: its dispatch
+// expires after 14 days (migration 0375), but an open item does not.
 function visibility(a: OperationsAccess) {
   if (process.env.OCMGR_WORKFLOWS === 'off')
     return sql`source='source_connection' and principal='workspace'`;
@@ -22,9 +24,8 @@ function visibility(a: OperationsAccess) {
  select 1 from mcp_subscriptions s where s.id=split_part(attention_items.source_key,':',1)
  and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client})
  and s.expires_at>now() and mcp_subscription_authorized(s.id))) and (source not in ('workflow','gateway_call') or exists(
- select 1 from issue_occurrences o join workflow_dispatches d on d.id=o.dispatch_id
- join mcp_subscriptions s on s.id=d.destination_id
- where o.item_id=attention_items.id and o.episode=attention_items.episode and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client}) and s.expires_at>now() and mcp_subscription_authorized(s.id)))`;
+ select 1 from mcp_subscriptions s where s.id=attention_items.subscription_id
+ and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client}) and s.expires_at>now() and mcp_subscription_authorized(s.id)))`;
 }
 const items = schema.attentionItems,
   links = schema.issueOccurrences,
@@ -75,10 +76,16 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
     principal: c.principal,
     clientId: c.client,
   };
+  // The dispatch's destination is the subscription this item reports on.
+  // Record it now, while the dispatch exists, for visibility after it expires.
+  const subscription = o.dispatchId
+    ? sql`(select destination_id from workflow_dispatches where id=${o.dispatchId})`
+    : null;
   const created = await tx
     .insert(items)
     .values({
       ...identity,
+      subscriptionId: subscription,
       kind: c.request ? 'request' : 'issue',
       reason: c.reason,
       service: c.service,
@@ -118,6 +125,9 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
     .update(items)
     .set({
       episode,
+      ...(subscription
+        ? { subscriptionId: sql`coalesce(${items.subscriptionId},${subscription})` }
+        : {}),
       closedAt: null,
       state: reopened ? 'open' : item.state,
       impact: reopened ? 1 : item.impact + 1,

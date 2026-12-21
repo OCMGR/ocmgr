@@ -2647,6 +2647,13 @@
       "when": 1797784848684,
       "tag": "0377_workflow_erasure_repair",
       "breakpoints": true
+    },
+    {
+      "idx": 378,
+      "version": "7",
+      "when": 1797816154753,
+      "tag": "0378_attention_item_subscription",
+      "breakpoints": true
     }
   ]
 }

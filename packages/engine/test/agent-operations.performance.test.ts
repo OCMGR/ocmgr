@@ -9,6 +9,7 @@ import {
   freshDatabase,
   seedConnection,
   seedWorkspace,
+  seedWorkspaceWithOrganisation,
   type TestDatabase,
 } from '../../db/test/harness.js';
 import {
@@ -996,6 +997,173 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     await expect(
       t.db.tenant(ws, (tx) => reportProgress(tx, actor, { ...report, state: 'completed' })),
     ).rejects.toThrow();
+  });
+  it('keeps workflow and gateway_call items visible to their principal after the dispatch expires', async () => {
+    const { ws, actor, tenant, sub, id } = await testSubscription();
+    const event = randomUUID();
+    const delivery = mcpLiveEventId(ws, event, tenant, sub);
+    const r = await t.db.tenant(ws, async (tx) => {
+      await configureReporting(tx, actor, {
+        id: sub,
+        enabled: true,
+        plan: {
+          agent: 'Hermes',
+          name: 'Welcome',
+          steps: [
+            { key: 'invite', label: 'Invitation', optional: false },
+            { key: 'announce', label: 'Announcement', optional: false },
+          ],
+        },
+      });
+      await reportingReference(tx, tenant, sub, event, delivery);
+      const run = await startRun(tx, actor, { delivery, subscription: sub, execution_key: 'one' });
+      // A run-keyed request and a definition-keyed failure, as the reporter sends them.
+      await reportProgress(tx, actor, {
+        run_id: run.id,
+        sequence: 1,
+        update_id: 'one',
+        state: 'waiting',
+        steps: [
+          { key: 'invite', attempt: 1, state: 'waiting', reason: 'approval_required' },
+          { key: 'announce', attempt: 1, state: 'failed' },
+        ],
+      });
+      const [d] = (await tx.execute<{ id: string }>(sql`select id from workflow_dispatches`)).rows;
+      await openAttention(
+        tx,
+        {
+          source: 'gateway_call',
+          key: 'blocked',
+          service: 'Protected action',
+          reason: 'blocked',
+          principal: actor.principal,
+          client: actor.client,
+        },
+        { dispatchId: d?.id as string, operation: 'call', runId: run.id },
+      );
+      return run;
+    });
+    const visible = (a: typeof owner) =>
+      t.db.tenant(ws, async (tx) =>
+        (await listAttention(tx, a, { area: 'automations', limit: 20 })).items
+          .map((i) => `${i.kind}:${i.sourceKey.startsWith(r.id) ? 'run' : i.reason}`)
+          .sort(),
+      );
+    const all = ['issue:blocked', 'issue:workflow_failed', 'request:run'];
+    expect(await visible(actor)).toEqual(all);
+    expect(await visible(owner)).toEqual(all);
+    expect(await visible(other)).toEqual([]);
+    const ids = await t.db.tenant(ws, async (tx) =>
+      (await listAttention(tx, owner, { area: 'automations', limit: 20 })).items.map((i) => i.id),
+    );
+
+    // Retention removes the dispatch, its run and steps; the open items stay.
+    await t.superuser.query(
+      "update workflow_dispatches set created_at=now()-interval '15 days' where workspace_id=$1",
+      [ws],
+    );
+    await pruneOperations(t.db);
+    expect(
+      (await t.superuser.query('select 1 from workflow_dispatches where workspace_id=$1', [ws]))
+        .rows,
+    ).toHaveLength(0);
+    expect(await visible(actor)).toEqual(all);
+    expect(await visible(owner)).toEqual(all);
+    expect(await visible(other)).toEqual([]);
+    await t.db.tenant(ws, async (tx) => {
+      for (const item of ids) expect((await getAttention(tx, actor, item)).item.id).toBe(item);
+      expect(await summariseAttention(tx, actor)).toMatchObject({ issues: 2, requests: 1 });
+    });
+
+    // Revoking the grant hides them from the principal, never from owners.
+    await t.superuser.query('update api_keys set revoked_at=now() where id=$1', [id]);
+    expect(await visible(actor)).toEqual([]);
+    expect(await visible(owner)).toEqual(all);
+    await t.db.tenant(ws, async (tx) => {
+      for (const item of ids) await expect(getAttention(tx, actor, item)).rejects.toThrow();
+      expect(await summariseAttention(tx, actor)).toMatchObject({ issues: 0, requests: 0 });
+    });
+  });
+  it('summarises a person’s workflow request after its dispatch expires, while their grant lasts', async () => {
+    const ws = await seedWorkspaceWithOrganisation(t.system, 'Summaries');
+    const user = `person-${randomUUID()}`,
+      client = `app-${randomUUID()}`,
+      consent = `consent-${randomUUID()}`,
+      sub = `sub_${randomUUID()}`,
+      resource = `https://datum.example/mcp/${ws}`,
+      recipient = `user:${user}`;
+    await t.superuser.query(
+      "insert into auth_user(id,name,email)values($1,'Zoe',$1||'@example.test')",
+      [user],
+    );
+    await t.superuser.query(
+      "insert into auth_member(id,user_id,organization_id,role)values($1,$1,$2,'member')",
+      [user, ws],
+    );
+    await t.superuser.query('insert into auth_oauth_client(id,client_id,name)values($1,$1,$1)', [
+      client,
+    ]);
+    await t.superuser.query(
+      `insert into auth_oauth_consent(id,client_id,user_id,resources,scopes)values($1,$2,$3,jsonb_build_array($4::text),'["read","write"]')`,
+      [consent, client, user, resource],
+    );
+    await t.superuser.query(
+      "insert into mcp_subscriptions(workspace_id,id,principal,client_id,grant_id,resource,event_name,arguments,callback_hash,expires_at) values($1,$2,$3,$4,$5,$6,'member.created','{}','test',now()+interval '1 day')",
+      [ws, sub, recipient, client, consent, resource],
+    );
+    const agent = operationsAccess({ type: 'user', id: user, clientId: client }, false, false);
+    await t.db.tenant(ws, async (tx) => {
+      const [d] = (
+        await tx.execute<{ id: string }>(sql`with f as (
+          insert into workflow_definitions(principal,client_id,subscription_id,revision,enabled,plan)
+          values(${recipient},${client},${sub},1,true,'{}') returning id)
+          insert into workflow_dispatches(definition_id,tenant,destination_id,event_key,transport_id)
+          select id,'tenant',${sub},'event','transport' from f returning id`)
+      ).rows;
+      const run = randomUUID();
+      await openAttention(
+        tx,
+        {
+          source: 'workflow',
+          key: `${run}:invite:1:request`,
+          principal: recipient,
+          client,
+          service: 'Welcome',
+          reason: 'approval_required',
+          request: true,
+          assignee: recipient,
+        },
+        { operation: `${run}:invite:1:request`, runId: run, dispatchId: d?.id as string },
+      );
+      await tx.execute(
+        sql`insert into attention_preferences(recipient,settings) values(${recipient},'{"enabled":true,"summary":true,"time":"09:00","timezone":"UTC","daily":[],"events":[]}')`,
+      );
+      expect((await summariseAttention(tx, agent)).requests).toBe(1);
+    });
+    await t.superuser.query(
+      "update workflow_dispatches set created_at=now()-interval '15 days' where workspace_id=$1",
+      [ws],
+    );
+    await pruneOperations(t.db);
+    const summaries = (at: string) =>
+      t.db.tenant(ws, async (tx) => {
+        await scheduleSummaries(tx, new Date(at));
+        return (
+          await tx.execute(
+            sql`select key from attention_notifications where kind='summary' and recipient=${recipient}`,
+          )
+        ).rows.length;
+      });
+    await t.db.tenant(ws, async (tx) =>
+      expect((await summariseAttention(tx, agent)).requests).toBe(1),
+    );
+    // 2026-12-21 and 2026-12-22 are weekdays.
+    expect(await summaries('2026-12-21T09:05:00Z')).toBe(1);
+    await t.superuser.query('delete from auth_oauth_consent where id=$1', [consent]);
+    expect(await summaries('2026-12-22T09:05:00Z')).toBe(1);
+    await t.db.tenant(ws, async (tx) =>
+      expect((await summariseAttention(tx, agent)).requests).toBe(0),
+    );
   });
   it('removes a hand send and linked run together under the redactor role', async () => {
     const ws = await seedWorkspace(t.system),
