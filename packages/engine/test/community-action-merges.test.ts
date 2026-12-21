@@ -11,8 +11,13 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { reportingReference } from '../../events/src/workflow-dispatch.js';
+import { projectAttention } from '../src/attention-job.js';
 import {
+  bindContactDelivery,
+  checkTeamCard,
   configureReporting,
+  confirmTeamCard,
+  getAction,
   mergeMembers,
   operationsAccess,
   reportAction,
@@ -58,7 +63,12 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     const report = (
       member_id: string,
       operation_key: string,
-      links: { run_id?: string; parent_id?: string } = {},
+      links: {
+        run_id?: string;
+        parent_id?: string;
+        kind?: 'welcome' | 'contact' | 'team_card';
+        state?: 'succeeded' | 'attempted';
+      } = {},
     ) =>
       t.db.tenant(ws, (tx) =>
         reportAction(tx, actor, {
@@ -70,10 +80,19 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
           ...links,
         }),
       );
-    // One earlier action on each, before anyone knew they were one person.
+    // Earlier actions on each, before anyone knew they were one person.
     const parents = new Map<string, string>();
-    for (const { memberId } of [first, second])
+    const pending = new Map<string, { contact: string; card: string }>();
+    for (const { memberId } of [first, second]) {
       parents.set(memberId, (await report(memberId, `parent_${memberId}`)).id);
+      const contact = (
+        await report(memberId, `contact_${memberId}`, { kind: 'contact', state: 'attempted' })
+      ).id;
+      const card = (
+        await report(memberId, `card_${memberId}`, { kind: 'team_card', state: 'attempted' })
+      ).id;
+      pending.set(memberId, { contact, card });
+    }
     const { memberId: survivor } = await t.db.tenant(ws, (tx) =>
       mergeMembers(tx, {
         memberId: first.memberId,
@@ -107,6 +126,9 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       absorbed,
       stranger: stranger.memberId,
       parent: parents.get(absorbed.memberId) as string,
+      pending: pending.get(absorbed.memberId) as { contact: string; card: string },
+      actor,
+      connection,
       run: run.id,
     };
   }
@@ -130,9 +152,48 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     // A retry with the same operation key is the same action, not a conflict.
     for (const member_id of [absorbed.memberId, survivor])
       expect((await report(member_id, `parent_${absorbed.memberId}`)).id).toBe(parent);
-    await expect(report(stranger, `parent_${absorbed.memberId}`)).rejects.toThrow(
-      'another action',
+    await expect(report(stranger, `parent_${absorbed.memberId}`)).rejects.toThrow('another action');
+  });
+
+  it('binds and confirms a contact sync and a team card reported before the merge', async () => {
+    const { ws, actor, connection, survivor, stranger, pending } = await merged();
+    const sink = randomUUID(),
+      delivery = randomUUID();
+    await t.superuser.query(
+      "insert into sinks(id,workspace_id,name,kind,mapping,connection_id) values($1,$2,'Contacts','crm','hubspot',$3)",
+      [sink, ws, connection],
     );
+    // The send resolves to the member who holds the person now.
+    await t.superuser.query(
+      "insert into sink_deliveries(workspace_id,id,event_id,sink_id,member_id,status,attempts) values($1,$2,gen_random_uuid(),$3,$4,'pending',1)",
+      [ws, delivery, sink, survivor],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      await expect(bindContactDelivery(tx, actor, pending.contact, stranger)).rejects.toThrow(
+        'unavailable',
+      );
+      await expect(checkTeamCard(tx, actor, pending.card, stranger)).rejects.toThrow('unavailable');
+      expect(
+        await confirmTeamCard(tx, actor, pending.card, stranger, 'slack_receipt', 'ts_0'),
+      ).toBe(false);
+      await bindContactDelivery(tx, actor, pending.contact, survivor, delivery);
+      await checkTeamCard(tx, actor, pending.card, survivor);
+      expect(
+        await confirmTeamCard(tx, actor, pending.card, survivor, 'slack_receipt', 'ts_1'),
+      ).toBe(true);
+      await tx.execute(
+        sql`update sink_deliveries set status='sent',sent_at=now(),far_id='contact_42' where id=${delivery}`,
+      );
+      await projectAttention(tx);
+      expect(await getAction(tx, actor, pending.contact)).toMatchObject({
+        state: 'succeeded',
+        evidence: 'confirmed',
+      });
+      expect(await getAction(tx, actor, pending.card)).toMatchObject({
+        state: 'succeeded',
+        evidence: 'confirmed',
+      });
+    });
   });
 
   it('follows a split after the merge rather than the survivor', async () => {

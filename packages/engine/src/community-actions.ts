@@ -203,6 +203,8 @@ export async function listActions(
     nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
   };
 }
+const lost = (error: unknown) =>
+  error instanceof MemberNotFoundError || error instanceof UnrecoverableMemberReferenceError;
 /**
  * Whether any stored member reference belongs to `member` (already resolved)
  * now. Actions, runs and sends keep the member they were recorded against; a
@@ -222,8 +224,6 @@ async function heldBy(
   ];
   if (ids.includes(member)) return true;
   if (!ids.length) return false;
-  const lost = (error: unknown) =>
-    error instanceof MemberNotFoundError || error instanceof UnrecoverableMemberReferenceError;
   try {
     return [...(await resolveMemberIds(tx, ids)).values()].includes(member);
   } catch (error) {
@@ -477,12 +477,12 @@ export async function bindContactDelivery(
         eq(actions.kind, kind),
         eq(actions.principal, access.principal),
         eq(actions.clientId, access.client),
-        eq(subjects.memberId, member),
         visible(access),
       ),
     )
     .for('update');
-  if (!row) return unavailable();
+  // Reported against the member as it was then; the send names who holds it now.
+  if (!row || !(await heldBy(tx, [row.member], member))) return unavailable();
   if (!['approved', 'attempted'].includes(row.action.state))
     return conflict('Link an approved or attempted action before sending.');
   const [prior] = await tx
@@ -503,15 +503,39 @@ export async function bindContactDelivery(
 // Process only the exact provider receipt that was bound before execution.
 // Retried worker projections, even across processes, share one evidence key.
 export async function confirmContact(tx: TenantTx, delivery: string) {
+  // The action keeps the member it was reported against and the delivery the
+  // one it was sent to; a merge between the two leaves both with one holder.
+  const bound = await tx.execute<{ action_id: string; stored: string | null; sent: string }>(
+    sql`select b.action_id,s.member_id::text as stored,d.member_id::text as sent
+ from community_action_evidence b
+ join community_action_subjects s on s.action_id=b.action_id
+ join sink_deliveries d on d.id=${delivery}::uuid and d.member_id is not null
+ where b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=${delivery} and b.source in ('crm_queue','sync_queue')`,
+  );
+  const held: string[] = [];
+  for (const r of bound.rows) {
+    if (r.stored !== r.sent) {
+      let holder: string;
+      try {
+        holder = await resolveMemberId(tx, r.sent);
+      } catch (error) {
+        if (lost(error)) continue;
+        throw error;
+      }
+      if (!(await heldBy(tx, [r.stored], holder))) continue;
+    }
+    held.push(r.action_id);
+  }
+  if (!held.length) return;
   await tx.execute(sql`with confirmed as (
  insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state)
  select 'system','',b.action_id,case when b.source='crm_queue' then 'crm_receipt' else d.provider_receipt||'_receipt' end,b.evidence_key,'succeeded'
  from community_action_evidence b
  join community_actions a on a.id=b.action_id and a.state in ('approved','attempted','succeeded','unknown')
- join community_action_subjects s on s.action_id=b.action_id
- join sink_deliveries d on d.id=${delivery}::uuid and d.member_id=s.member_id and d.subject_kind='member' and d.action='upsert'
+ join sink_deliveries d on d.id=${delivery}::uuid and d.subject_kind='member' and d.action='upsert'
  join sinks t on t.id=d.sink_id
- where b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=${delivery} and d.status='sent' and d.sent_at is not null
+ where b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=${delivery} and d.status='sent'
+ and b.action_id in (select value::uuid from jsonb_array_elements_text(${JSON.stringify(held)}::jsonb)) and d.sent_at is not null
  and ((b.source='crm_queue' and a.kind='contact' and t.kind='crm' and d.far_id is not null)
   or (b.source='sync_queue' and a.kind='profile_sync' and t.kind='warehouse'
     and d.provider_receipt in ('google-sheets','bigquery','s3','snowflake','postgres') and t.mapping=d.provider_receipt))
@@ -535,12 +559,11 @@ export async function checkTeamCard(
         eq(actions.kind, 'team_card'),
         eq(actions.principal, access.principal),
         eq(actions.clientId, access.client),
-        eq(subjects.memberId, member),
         visible(access),
       ),
     )
     .for('update');
-  if (!row) return unavailable();
+  if (!row || !(await heldBy(tx, [row.member], member))) return unavailable();
   if (row.action.evidence === 'confirmed' || !['attempted', 'approved'].includes(row.action.state))
     return conflict('Choose an approved or attempted team card that has not already been posted.');
 }
@@ -559,12 +582,15 @@ export async function confirmTeamCard(
         eq(actions.kind, 'team_card'),
         eq(actions.principal, access.principal),
         eq(actions.clientId, access.client),
-        eq(subjects.memberId, member),
         visible(access),
       ),
     )
     .for('update');
-  if (!row || !['approved', 'attempted', 'unknown', 'succeeded'].includes(row.action.state))
+  if (
+    !row ||
+    !['approved', 'attempted', 'unknown', 'succeeded'].includes(row.action.state) ||
+    !(await heldBy(tx, [row.member], member))
+  )
     return false;
   await tx
     .insert(evidence)
