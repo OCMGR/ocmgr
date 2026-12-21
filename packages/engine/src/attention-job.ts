@@ -2,7 +2,7 @@ import { schema, type TenantDb, type TenantTx, usageWorkspaces } from '@ocmgr/db
 import { defineSystemJob } from '@ocmgr/jobs';
 import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { openAttention, recoverAttention } from './attention.js';
+import { openAttention, recoverAttention, visibleWorkflowItem } from './attention.js';
 import { confirmContact } from './community-actions.js';
 import { failureIdentity } from './errors.js';
 import { preferencesInput } from './notifications.js';
@@ -95,10 +95,9 @@ export async function projectAttention(tx: TenantTx) {
 // including the final permission check immediately before a private message.
 // Workflow and gateway_call items name their subscription (see attention.ts).
 const stillVisible =
-  () => sql`(${process.env.OCMGR_WORKFLOWS !== 'off'} or i.source='source_connection') and (i.source<>'source_connection' or exists(select 1 from connections c where c.id::text=split_part(i.source_key,':',1) and (c.status<>'paused' or i.source_key like '%:rotation'))) and (i.principal='workspace' or (i.source not in ('workflow','gateway_call','remote') or exists(
- select 1 from mcp_subscriptions s where s.principal=i.principal and coalesce(s.client_id,'')=i.client_id
- and s.expires_at>now() and mcp_subscription_authorized(s.id)
- and ((i.source='remote' and s.id=split_part(i.source_key,':',1)) or (i.source<>'remote' and s.id=i.subscription_id)))))`;
+  () => sql`(${process.env.OCMGR_WORKFLOWS !== 'off'} or i.source='source_connection') and (i.source<>'source_connection' or exists(select 1 from connections c where c.id::text=split_part(i.source_key,':',1) and (c.status<>'paused' or i.source_key like '%:rotation'))) and (i.principal='workspace' or ((i.source not in ('workflow','gateway_call') or ${visibleWorkflowItem(sql`i`)}) and (i.source<>'remote' or exists(
+ select 1 from mcp_subscriptions s where s.id=split_part(i.source_key,':',1) and s.principal=i.principal and coalesce(s.client_id,'')=i.client_id
+ and s.expires_at>now() and mcp_subscription_authorized(s.id)))))`;
 export async function scheduleSummaries(tx: TenantTx, at?: Date) {
   await tx.execute(sql`insert into attention_notifications(recipient,key,kind)
  select p.recipient,'summary:'||local_time::date::text,'summary' from attention_preferences p

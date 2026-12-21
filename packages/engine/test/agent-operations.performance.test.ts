@@ -1112,6 +1112,13 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       [ws, sub, recipient, client, consent, resource],
     );
     const agent = operationsAccess({ type: 'user', id: user, clientId: client }, false, false);
+    const human = operationsAccess({ type: 'user', id: user }, false, true);
+    const wrongClient = operationsAccess(
+      { type: 'user', id: user, clientId: 'other' },
+      false,
+      false,
+    );
+    const issue = randomUUID();
     await t.db.tenant(ws, async (tx) => {
       const [d] = (
         await tx.execute<{ id: string }>(sql`with f as (
@@ -1121,6 +1128,12 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           select id,'tenant',${sub},'event','transport' from f returning id`)
       ).rows;
       const run = randomUUID();
+      // An old worker opens an issue during rollout, omitting subscription_id.
+      await tx.execute(sql`insert into attention_items(id,principal,client_id,kind,source,source_key,service,reason)
+        values(${issue},${recipient},${client},'issue','gateway_call','hash','Protected action','blocked')`);
+      await tx.execute(sql`insert into issue_occurrences(item_id,episode,operation,dispatch_id,run_id)
+        values(${issue},1,'blocked',${d?.id},${run})`);
+      expect((await getAttention(tx, agent, issue)).item.id).toBe(issue);
       await openAttention(
         tx,
         {
@@ -1154,16 +1167,96 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           )
         ).rows.length;
       });
-    await t.db.tenant(ws, async (tx) =>
-      expect((await summariseAttention(tx, agent)).requests).toBe(1),
-    );
+    await t.db.tenant(ws, async (tx) => {
+      expect(await summariseAttention(tx, agent)).toMatchObject({ requests: 1, issues: 1 });
+      expect(await summariseAttention(tx, wrongClient)).toMatchObject({ requests: 0, issues: 0 });
+      const first = await listAttention(tx, human, { limit: 1 });
+      expect(first.nextCursor).toBeTruthy();
+      const cursor = first.nextCursor as string;
+      expect((await listAttention(tx, human, { cursor, limit: 1 })).items).toHaveLength(1);
+      expect((await listAttention(tx, wrongClient, { cursor, limit: 1 })).items).toEqual([]);
+      const closed = await triage(tx, human, {
+        id: issue,
+        version: 1,
+        action: 'resolve',
+        key: 'close',
+        comment: 'Checked',
+      });
+      expect((await listAttention(tx, agent, { state: 'closed', limit: 1 })).items).toMatchObject([
+        { id: issue },
+      ]);
+      await triage(tx, human, {
+        id: issue,
+        version: closed.item.version,
+        action: 'reopen',
+        key: 'again',
+      });
+      await tx.execute(sql`update mcp_subscriptions set expires_at=now() where id=${sub}`);
+      expect(await summariseAttention(tx, human)).toMatchObject({ requests: 0, issues: 0 });
+      await tx.execute(
+        sql`update mcp_subscriptions set expires_at=now()+interval '1 day' where id=${sub}`,
+      );
+    });
     // 2026-12-21 and 2026-12-22 are weekdays.
     expect(await summaries('2026-12-21T09:05:00Z')).toBe(1);
     await t.superuser.query('delete from auth_oauth_consent where id=$1', [consent]);
     expect(await summaries('2026-12-22T09:05:00Z')).toBe(1);
-    await t.db.tenant(ws, async (tx) =>
-      expect((await summariseAttention(tx, agent)).requests).toBe(0),
+    await t.db.tenant(ws, async (tx) => {
+      expect(await summariseAttention(tx, agent)).toMatchObject({ requests: 0, issues: 0 });
+      await expect(
+        triage(tx, human, { id: issue, version: 3, action: 'claim', key: 'claim' }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    });
+  });
+  it('does not expose an erased episode through a retained subscription or an earlier episode', async () => {
+    const { ws, actor, tenant, sub } = await testSubscription();
+    const definition = randomUUID(),
+      send = randomUUID(),
+      member = randomUUID();
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [member, ws]);
+    const item = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into workflow_definitions(id,principal,client_id,subscription_id,revision,enabled)
+        values(${definition},${actor.principal},${actor.client},${sub},1,true)`);
+      await tx.execute(sql`insert into agent_member_sends(id,subscription_id,principal,member_id)
+        values(${send},${sub},${actor.principal},${member})`);
+      const report = async (event: string) => {
+        const dispatchId = randomUUID();
+        await tx.execute(sql`insert into workflow_dispatches(id,definition_id,tenant,destination_id,event_key,transport_id)
+          values(${dispatchId},${definition},${tenant},${sub},${event},${event})`);
+        return openAttention(
+          tx,
+          {
+            source: 'workflow',
+            key: `${definition}:failed`,
+            service: 'Welcome',
+            reason: 'workflow_failed',
+            principal: actor.principal,
+            client: actor.client,
+          },
+          { operation: event, dispatchId },
+        );
+      };
+      const first = await report(randomUUID());
+      await triage(tx, owner, {
+        id: first.id,
+        version: first.version,
+        action: 'resolve',
+        key: 'resolve',
+        comment: 'Checked',
+      });
+      const next = await report(send);
+      expect(next.episode).toBe(2);
+      expect((await getAttention(tx, actor, next.id)).occurrences).toHaveLength(1);
+      return next.id;
+    });
+    await t.db.redactor(ws, (tx) =>
+      tx.execute(sql`delete from agent_member_sends where id=${send}`),
     );
+    await t.db.tenant(ws, async (tx) => {
+      expect((await getAttention(tx, owner, item)).occurrences).toEqual([]);
+      await expect(getAttention(tx, actor, item)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      expect((await listAttention(tx, actor, { state: 'closed', limit: 10 })).items).toEqual([]);
+    });
   });
   it('removes a hand send and linked run together under the redactor role', async () => {
     const ws = await seedWorkspace(t.system),

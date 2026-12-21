@@ -12,10 +12,19 @@ import {
   unavailable,
 } from './operations-access.js';
 
+// Dispatch expiry leaves occurrences intact. Erasure can remove an entire
+// episode and close the item while retaining earlier episodes (0375). Don't
+// authorise a read or notification for that empty episode from the binding.
+export function visibleWorkflowItem(i: SQL) {
+  return sql`((${i}.closed_at is null or exists(
+ select 1 from issue_occurrences o where o.item_id=${i}.id and o.episode=${i}.episode))
+ and exists(select 1 from mcp_subscriptions s where s.id=${i}.subscription_id
+ and s.principal=${i}.principal and coalesce(s.client_id,'')=${i}.client_id
+ and s.expires_at>now() and mcp_subscription_authorized(s.id)))`;
+}
+
 // Private workflow items follow the live subscription grant even on direct
 // detail URLs. Reuse this predicate before pagination, counting and mutation.
-// A workflow or gateway_call item names its subscription itself: its dispatch
-// expires after 14 days (migration 0375), but an open item does not.
 function visibility(a: OperationsAccess) {
   if (process.env.OCMGR_WORKFLOWS === 'off')
     return sql`source='source_connection' and principal='workspace'`;
@@ -23,9 +32,7 @@ function visibility(a: OperationsAccess) {
   return sql`${principalVisibility(a)} and (source<>'remote' or principal='workspace' or exists(
  select 1 from mcp_subscriptions s where s.id=split_part(attention_items.source_key,':',1)
  and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client})
- and s.expires_at>now() and mcp_subscription_authorized(s.id))) and (source not in ('workflow','gateway_call') or exists(
- select 1 from mcp_subscriptions s where s.id=attention_items.subscription_id
- and s.principal=${a.principal} and (${a.human} or coalesce(s.client_id,'')=${a.client}) and s.expires_at>now() and mcp_subscription_authorized(s.id)))`;
+ and s.expires_at>now() and mcp_subscription_authorized(s.id))) and (source not in ('workflow','gateway_call') or ${visibleWorkflowItem(sql`attention_items`)})`;
 }
 const items = schema.attentionItems,
   links = schema.issueOccurrences,
@@ -104,16 +111,10 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
     principal: c.principal,
     clientId: c.client,
   };
-  // The dispatch's destination is the subscription this item reports on.
-  // Record it now, while the dispatch exists, for visibility after it expires.
-  const subscription = o.dispatchId
-    ? sql`(select destination_id from workflow_dispatches where id=${o.dispatchId})`
-    : null;
   const created = await tx
     .insert(items)
     .values({
       ...identity,
-      subscriptionId: subscription,
       kind: c.request ? 'request' : 'issue',
       reason: c.reason,
       service: c.service,
@@ -142,6 +143,7 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
     )[0];
   if (!item) return unavailable();
   const episode = item.episode + Number(!!item.closedAt);
+  // The occurrence trigger binds the item to its subscription for all writer versions.
   const [added] = await tx
     .insert(links)
     .values({ ...o, itemId: item.id, episode })
@@ -153,9 +155,6 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
     .update(items)
     .set({
       episode,
-      ...(subscription
-        ? { subscriptionId: sql`coalesce(${items.subscriptionId},${subscription})` }
-        : {}),
       closedAt: null,
       state: reopened ? 'open' : item.state,
       impact: reopened ? 1 : item.impact + 1,
