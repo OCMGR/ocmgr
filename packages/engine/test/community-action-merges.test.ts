@@ -478,4 +478,63 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     for (const member_id of [survivor, moved])
       expect((await report(member_id, `parent_${survivor}`)).id).toBe(survivorParent);
   });
+
+  it('reads a page from one view of the graph while a split commits', async () => {
+    const { ws, actor, report, survivor, absorbed, parent } = await merged();
+    const after = (await report(survivor, 'after_merge')).id;
+    const reviewer = { type: 'user', id: 'reviewer' } as const;
+    let split: Promise<unknown> | undefined;
+    // A second connection splits the member just before the page's own read.
+    const hooked = new Proxy(t.pool, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver);
+        if (prop !== 'connect' || typeof value !== 'function')
+          return typeof value === 'function' ? value.bind(target) : value;
+        return async () => {
+          const client = await value.call(target);
+          const query = client.query.bind(client);
+          client.query = (async (...args: Parameters<typeof query>) => {
+            const config = args[0] as string | { text?: string };
+            const text = typeof config === 'string' ? config : (config.text ?? '');
+            if (split === undefined && /from "community_actions"/.test(text)) {
+              split = t.db.tenant(ws, (tx) =>
+                splitMemberIdentity(tx, absorbed.id, {
+                  by: reviewer,
+                  allowPinned: true,
+                  reason: 'Different people after all',
+                }),
+              );
+              // Until it commits, or waits for the reader's fence.
+              for (let i = 0; i < 100; i++) {
+                const settled = await Promise.race([
+                  split.then(
+                    () => true,
+                    () => true,
+                  ),
+                  Promise.resolve(false),
+                ]);
+                const waiting = await t.superuser.query(
+                  "select 1 from pg_stat_activity where wait_event_type='Lock' and wait_event='advisory' and datname=current_database()",
+                );
+                if (settled || waiting.rowCount) break;
+                await new Promise((resolve) => setTimeout(resolve, 20));
+              }
+            }
+            return query(...args);
+          }) as typeof query;
+          return client;
+        };
+      },
+    });
+    const page = await createDb(hooked).tenant(ws, (tx) =>
+      listActions(tx, actor, { member_id: survivor, limit: 50 }),
+    );
+    await split;
+    const shown = new Map(page.actions.map((row) => [row.id, row.member_id]));
+    // Either before the split (both, under the survivor) or after it (only
+    // the survivor's own), never the absorbed action under its new member.
+    expect(shown.get(after)).toBe(survivor);
+    if (shown.has(parent)) expect(shown.get(parent)).toBe(survivor);
+    expect(new Set(shown.values())).toEqual(new Set([survivor]));
+  });
 });

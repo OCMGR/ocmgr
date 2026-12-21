@@ -170,6 +170,16 @@ async function currentHolders(tx: TenantTx, rows: ReturnType<typeof project>[]) 
       : row,
   );
 }
+/**
+ * A page resolves member ids, filters by them and resolves them again for
+ * display, in several statements. Splits, unmerges and cache rebuilds hold
+ * the graph fence exclusively, so holding it shared keeps every statement on
+ * one side of them, as `reportAction` does. Ingest and matcher merges hold it
+ * shared and are not delayed; an exclusive writer waits for the page only,
+ * and the page waits behind one already queued. A matcher merge can still
+ * land mid-page, but it only redirects one member into another, never apart.
+ */
+const readFence = (tx: TenantTx) => lockWorkspace(tx, 'shared');
 // Resolve names only after visibility and pagination. Keep machine projections pseudonymous.
 async function namesFor(
   tx: TenantTx,
@@ -200,6 +210,7 @@ export async function listActions(
   q: z.infer<typeof actionQuery>,
 ) {
   checkOperations();
+  await readFence(tx);
   const checks = [visible(a)];
   if (q.member_id) {
     const member = await resolveMemberId(tx, q.member_id);
@@ -265,6 +276,7 @@ async function recordedFor(tx: TenantTx, row: { action: { id: string }; member: 
 }
 export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
   checkOperations();
+  await readFence(tx);
   const [row] = await select(tx).where(and(eq(actions.id, id), visible(a)));
   if (!row) return unavailable();
   const facts = await tx
@@ -440,6 +452,7 @@ export async function memberTimeline(
   q: z.infer<typeof timelineInput>,
 ) {
   checkOperations();
+  await readFence(tx);
   const member = await resolveMemberId(tx, q.id);
   await erasedGuard(tx, [member]);
   const held = await subjectHeldBy(
