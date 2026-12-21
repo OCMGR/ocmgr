@@ -4,7 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import { auditDecision } from '../decision-audit.js';
 import { deliveryStats } from '../delivery-stats.js';
 import { RequestRefusedError, RoutingRuleNotFoundError, RoutingTriggerError } from '../errors.js';
-import { resolveMemberId } from '../member-resolution.js';
+import { memberAliasIds, resolveMemberId, resolveMemberIds } from '../member-resolution.js';
 import { clampLimit, decodeCursor, encodeCursor } from '../query-helpers.js';
 import { RoutingFilter } from '../routing-match.js';
 import { filterReferences, filterReferenceView } from '../segment-filter-references.js';
@@ -88,6 +88,23 @@ function readinessSummary(
   };
 }
 
+/** Keep the saved watch id but label it with the account's current holder. */
+async function labelWatchedMembers(tx: TenantTx, rules: RoutingRuleView[]) {
+  const ids = rules.flatMap((rule) => (rule.member ? [rule.member.id] : []));
+  if (!ids.length) return;
+  const holders = await resolveMemberIds(tx, ids, 'omit');
+  const profiles = await tx.execute<{ id: string; name: string | null }>(sql`
+    select member_id as id, attrs->>'name' as name from member_profiles
+    where member_id = any(${sql.param([...new Set(holders.values())])}::uuid[])`);
+  const names = new Map(profiles.rows.map((row) => [row.id, row.name]));
+  for (const { member } of rules) {
+    if (!member) continue;
+    const holder = holders.get(member.id);
+    const name = holder && names.get(holder);
+    if (name != null) member.name = name;
+  }
+}
+
 export async function listRoutingRules(
   tx: TenantTx,
   options: ListRoutingRulesOptions = {},
@@ -104,14 +121,9 @@ export async function listRoutingRules(
     parts.push(routingSegmentReference({ id: sql`${segment.id}`, name: sql`${segment.name}` }));
   }
   if (options.memberId !== undefined) {
-    const member = await resolveMemberId(tx, options.memberId);
-    parts.push(sql`(r.filter->>'member')::uuid in (
-      with recursive family(id, hops) as (
-        select ${member}::uuid, 0
-        union all select m.id, family.hops + 1 from members m
-          join family on m.merged_into = family.id where family.hops < 32
-      ) select id from family
-    )`);
+    // A rule saved before a merge names the member it watched then.
+    const aliases = await memberAliasIds(tx, options.memberId);
+    parts.push(sql`(r.filter->>'member')::uuid = any(${sql.param(aliases)}::uuid[])`);
   }
   const where = sql.join(parts, sql` and `);
   const [count] = (
@@ -161,6 +173,7 @@ export async function listRoutingRules(
       ...(state === 'paused' && reason ? { stateReason: reason } : {}),
     });
   }
+  await labelWatchedMembers(tx, views);
   const total = count?.n ?? 0;
   const result: ListRoutingRulesResult = {
     rules: views,
@@ -209,6 +222,7 @@ export async function getRoutingRule(tx: TenantTx, rule: string): Promise<Routin
   const row = await findRuleRow(tx, rule);
   if (row === undefined) throw new RoutingRuleNotFoundError(rule);
   const view = await filterReferenceView(tx, ruleView(row));
+  await labelWatchedMembers(tx, [view]);
   const warnings: string[] = [];
   if (row.event_types.length && row.segment_id === null) {
     const catalogue = await segmentFieldCatalogue(tx);

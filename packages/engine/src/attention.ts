@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { schema, type TenantTx } from '@ocmgr/db';
+import { visibleWorkflowItem } from '@ocmgr/events';
 import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -11,17 +12,6 @@ import {
   visibility as principalVisibility,
   unavailable,
 } from './operations-access.js';
-
-// Dispatch expiry leaves occurrences intact. Erasure can remove an entire
-// episode and close the item while retaining earlier episodes (0375). Don't
-// authorise a read or notification for that empty episode from the binding.
-export function visibleWorkflowItem(i: SQL) {
-  return sql`((${i}.closed_at is null or exists(
- select 1 from issue_occurrences o where o.item_id=${i}.id and o.episode=${i}.episode))
- and exists(select 1 from mcp_subscriptions s where s.id=${i}.subscription_id
- and s.principal=${i}.principal and coalesce(s.client_id,'')=${i}.client_id
- and s.expires_at>now() and mcp_subscription_authorized(s.id)))`;
-}
 
 // Private workflow items follow the live subscription grant even on direct
 // detail URLs. Reuse this predicate before pagination, counting and mutation.

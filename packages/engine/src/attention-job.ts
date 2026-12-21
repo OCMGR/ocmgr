@@ -1,8 +1,9 @@
 import { schema, type TenantDb, type TenantTx, usageWorkspaces } from '@ocmgr/db';
+import { visibleWorkflowItem } from '@ocmgr/events';
 import { defineSystemJob } from '@ocmgr/jobs';
 import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { openDeliveryIssues, recoverAttention, visibleWorkflowItem } from './attention.js';
+import { openDeliveryIssues, recoverAttention } from './attention.js';
 import { confirmContact } from './community-actions.js';
 import { failureIdentity } from './errors.js';
 import { preferencesInput } from './notifications.js';

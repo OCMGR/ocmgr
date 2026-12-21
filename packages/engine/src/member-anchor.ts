@@ -31,6 +31,7 @@ export async function memberAnchor(
   tx: TenantTx,
   memberId: string,
   persist = true,
+  unavailable: 'throw' | 'omit' = 'throw',
 ): Promise<string> {
   const [member] = await tx.select().from(members).where(eq(members.id, memberId));
   if (member === undefined) throw new MergeMembersInputError(`unknown member ${memberId}`);
@@ -39,8 +40,11 @@ export async function memberAnchor(
       .select({ memberId: identities.memberId, live: notErasedIdentitySql(sql`${identities.id}`) })
       .from(identities)
       .where(eq(identities.id, member.anchorIdentityId));
-    if (account === undefined) throw new MergeMembersInputError('a member anchor has no account');
-    if (member.status === 'active' && account.memberId === member.id && account.live)
+    if (account === undefined) {
+      if (persist || unavailable === 'throw')
+        throw new MergeMembersInputError('a member anchor has no account');
+      member.anchorIdentityId = null;
+    } else if (member.status === 'active' && account.memberId === member.id && account.live)
       return member.anchorIdentityId;
   }
 

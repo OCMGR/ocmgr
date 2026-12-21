@@ -11,7 +11,6 @@ import {
   RequestRefusedError,
   retrySinkDelivery,
   sendToSink,
-  sinkRecordsForMember,
   updateSink,
 } from '@ocmgr/engine';
 import {
@@ -256,28 +255,19 @@ export const list_sink_deliveries = defineTool({
   route: 'GET /v1/sink-deliveries',
   handler: async (ctx, input) => {
     const result = await ctx.run(async (tx) => {
-      const page = await listSinkDeliveries(tx, {
+      return listSinkDeliveries(tx, {
         ...(input.since !== undefined ? { since: input.since } : {}),
         ...(input.offset !== undefined ? { offset: input.offset } : {}),
         ...(input.sink_id !== undefined ? { sinkId: input.sink_id } : {}),
-        ...(input.member_id !== undefined ? { memberId: input.member_id } : {}),
+        ...(input.member_id !== undefined
+          ? { memberId: input.member_id, includeRecords: true }
+          : {}),
         ...(input.organisation_id !== undefined ? { organisationId: input.organisation_id } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
         ...(input.held_erasures === true ? { heldErasures: true } : {}),
         ...(input.requested_erasures === true ? { requestedErasures: true } : {}),
         ...(input.limit !== undefined ? { limit: input.limit } : {}),
       });
-      /*
-       * Asked about one person, answer the question they were really asking.
-       *
-       * "Where did a copy of Ada go?" is not the same question as "what did
-       * each attempt do", and the delivery rows answer only the second: forty
-       * updates are forty rows and one record in HubSpot. `records` is the
-       * first question, with the sink's *name* on it — one more indexed read,
-       * and only when a member was named.
-       */
-      if (input.member_id === undefined) return page;
-      return { ...page, records: await sinkRecordsForMember(tx, input.member_id) };
     });
     if (ctx.adminEnabled) return result;
     /*

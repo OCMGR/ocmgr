@@ -39,6 +39,7 @@ import { setAgentPrivacyMode } from '../src/agent-privacy.js';
 import { AGENT_SEND_COOLDOWN_SECONDS, sendMemberToAgent } from '../src/agent-send.js';
 import { pruneOperations } from '../src/attention-job.js';
 import { AgentSendCooldownError, classifyError, MemberErasedError } from '../src/errors.js';
+import { mergeMembers } from '../src/merge-members.js';
 import { redactMember } from '../src/redact.js';
 import { unmergeLink } from '../src/unmerge.js';
 import { legacySplitAnchor } from './legacy-split.js';
@@ -178,6 +179,38 @@ describe.skipIf(databaseUrl() === null)('sending one member to a Claude routine'
         { run, now: clock(new Date(start.getTime() + 61_000)), fetch: transport },
       ),
     ).resolves.toMatchObject({ sent: true });
+  });
+
+  it('keeps the minute across a merge: a send for one id holds the member it merged into', async () => {
+    const destinationId = await routine();
+    const absorbed = await member('agent-cooldown-merge-a');
+    // More activity, so this member survives and the absorbed id's send is the one held.
+    const holder = (
+      await t.db.tenant(ws, (tx) =>
+        seedIdentity(tx, source, { externalId: 'agent-cooldown-merge-b', activity: 2 }),
+      )
+    ).memberId;
+    const start = new Date();
+    await expect(
+      sendMemberToAgent(
+        { memberId: absorbed, destinationId },
+        { run, now: clock(start), fetch: transport },
+      ),
+    ).resolves.toMatchObject({ sent: true });
+    const merged = await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, { memberId: holder, otherMemberId: absorbed, reason: 'same person' }),
+    );
+    expect(merged.memberId).toBe(holder);
+    for (const memberId of [merged.memberId, absorbed]) {
+      const refusal = await sendMemberToAgent(
+        { memberId, destinationId },
+        { run, now: clock(new Date(start.getTime() + 15_000)), fetch: transport },
+      ).catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(AgentSendCooldownError);
+      expect((refusal as AgentSendCooldownError).retryAfterSeconds).toBe(
+        AGENT_SEND_COOLDOWN_SECONDS - 15,
+      );
+    }
   });
 
   it('gives the minute back when Claude refuses for a reason somebody can fix', async () => {
@@ -739,6 +772,32 @@ describe.skipIf(databaseUrl() === null)('sending one member to an agent subscrip
 
     const refusal = await sendMemberToAgent(
       { memberId, destinationId: 'sub_mine' },
+      { run, actor: as(mine), eventsClient },
+    ).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(AgentSendCooldownError);
+  });
+
+  it('keeps the minute across a merge for a subscription send', async () => {
+    await subscribe('sub_merge', `api:${mine}`);
+    const absorbed = await member('sub-merge-a');
+    // More activity, so this member survives and the absorbed id's send is the one held.
+    const holder = (
+      await t.db.tenant(ws, (tx) =>
+        seedIdentity(tx, source, { externalId: 'sub-merge-b', activity: 2 }),
+      )
+    ).memberId;
+    await expect(
+      sendMemberToAgent(
+        { memberId: absorbed, destinationId: 'sub_merge' },
+        { run, actor: as(mine), eventsClient },
+      ),
+    ).resolves.toMatchObject({ sent: true });
+    const merged = await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, { memberId: holder, otherMemberId: absorbed, reason: 'same person' }),
+    );
+    expect(merged.memberId).toBe(holder);
+    const refusal = await sendMemberToAgent(
+      { memberId: merged.memberId, destinationId: 'sub_merge' },
       { run, actor: as(mine), eventsClient },
     ).catch((error: unknown) => error);
     expect(refusal).toBeInstanceOf(AgentSendCooldownError);

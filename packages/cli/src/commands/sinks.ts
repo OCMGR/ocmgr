@@ -45,7 +45,6 @@ import {
   type SinkFilter,
   sendSinkTest,
   sendToSink,
-  sinkRecordsForMember,
   updateSink,
   verifySink,
 } from '@ocmgr/engine';
@@ -548,26 +547,19 @@ export function registerSinks(program: Command): void {
           }
           out.result(
             await read(ws, async (tx) => {
-              const page = await listSinkDeliveries(tx, {
+              return listSinkDeliveries(tx, {
                 ...(since !== undefined ? { since } : {}),
                 ...(offset !== undefined ? { offset } : {}),
                 ...(opts.sink !== undefined ? { sinkId: opts.sink } : {}),
-                ...(opts.member !== undefined ? { memberId: opts.member } : {}),
+                ...(opts.member !== undefined
+                  ? { memberId: opts.member, includeRecords: true }
+                  : {}),
                 ...(opts.organisation !== undefined ? { organisationId: opts.organisation } : {}),
                 ...(status !== undefined ? { status: status as (typeof STATUSES)[number] } : {}),
                 ...(opts.heldErasures === true ? { heldErasures: true } : {}),
                 ...(opts.requestedErasures === true ? { requestedErasures: true } : {}),
                 ...(limit !== undefined ? { limit } : {}),
               });
-              /*
-               * Asked about one person, answer where a copy of them went — the
-               * same extra read `list_sink_deliveries` makes, because the two
-               * surfaces are one capability and a terminal must not be the one
-               * that cannot say "in HubSpot as 4207". Forty updates are forty
-               * rows here and one record over there.
-               */
-              if (opts.member === undefined) return page;
-              return { ...page, records: await sinkRecordsForMember(tx, opts.member) };
             }),
           );
         },

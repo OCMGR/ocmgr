@@ -80,6 +80,8 @@ import {
   IdempotencyEventId,
   IdempotencyKey,
   IdempotencyResult,
+  operationsAccess,
+  resolveMemberIds,
   sendMemberToAgent,
   sendOrganisationToAgent,
 } from '@ocmgr/engine';
@@ -604,12 +606,16 @@ export const list_outbox_deliveries = defineTool({
       tenant: mcpTenantId(ctx.workspaceId, row.principal),
       destination: row.id,
     }));
+    // Needs attention's own reader: a caller with no identity sees no issues.
+    const humanWeb = ctx.surface === 'web' && !ctx.agentChannel;
+    const reader = ctx.actor.id ? operationsAccess(ctx.actor, ctx.adminEnabled, humanWeb) : null;
     return ctx.run((tx) =>
       listOutbox(tx, input, {
         workspace: ctx.workspaceId,
         agents,
-        names: ctx.surface === 'web',
+        memberNames: humanWeb ? (ids) => resolveMemberIds(tx, ids, 'omit') : undefined,
         webhookReports: ctx.adminEnabled,
+        reader,
       }),
     );
   },

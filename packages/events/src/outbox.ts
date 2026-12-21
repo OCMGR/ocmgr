@@ -1,6 +1,7 @@
 import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { visibleWorkflowItem } from './attention-visibility.js';
 
 const workflowState = z.enum(['no_update', 'running', 'waiting', 'failed', 'completed', 'skipped']);
 const channel = z.enum(['agent', 'destination', 'sink', 'routine', 'hold']);
@@ -96,12 +97,28 @@ export const OutboxPage = z.object({
 });
 type Query = z.infer<typeof OutboxQuery>;
 type Source = z.infer<typeof cursorFields>['source'];
+// Who is reading, as @ocmgr/engine's OperationsAccess describes them. Owners
+// and operators see every Needs attention issue; anyone else sees an issue only
+// while Needs attention itself would show it to them, and null sees none.
+export type OutboxReader = {
+  principal: string;
+  client: string;
+  owner: boolean;
+  human: boolean;
+  operator: boolean;
+};
 type Scope = {
   workspace: string;
   agents: { tenant: string; destination: string }[];
-  names: boolean;
+  memberNames?: ((ids: string[]) => Promise<Map<string, string>>) | undefined;
   webhookReports?: boolean;
+  reader: OutboxReader | null;
 };
+function issueVisibility(reader: OutboxReader | null) {
+  if (!reader) return sql`false`;
+  if (reader.owner || reader.operator) return sql`true`;
+  return sql`i.principal=${reader.principal} and (${reader.human} or i.client_id=${reader.client}) and ${visibleWorkflowItem(sql`i`)}`;
+}
 const empty = sql.raw('null::text');
 const none = sql.raw('null::timestamptz');
 const uuid = z.uuid();
@@ -278,7 +295,7 @@ export function outboxStatement(query: Query, scope: Scope) {
     else if (query.status) checks.push(sql`${b.state}=${query.status}`);
     streams.push(sql`(select d.id::text as id,${source}::text as source,${b.at} as created,
  ${b.channel} as channel,
- ${source === 'routine' && scope.names && scope.webhookReports ? sql`case when d.session_url ~ '^https://chatgpt[.]com/c/[a-zA-Z0-9_-]{1,128}$' then d.session_url when d.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then d.session_url end` : empty} as "sessionUrl",
+ ${source === 'routine' && scope.memberNames && scope.webhookReports ? sql`case when d.session_url ~ '^https://chatgpt[.]com/c/[a-zA-Z0-9_-]{1,128}$' then d.session_url when d.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then d.session_url end` : empty} as "sessionUrl",
  ${tracked ? sql`w.state` : empty} as workflow,
  ${tracked ? sql`w.latest_run` : sql`null::uuid`} as "runId",
  ${tracked ? sql`work.id` : sql`null::uuid`} as "issueId",
@@ -296,7 +313,7 @@ export function outboxStatement(query: Query, scope: Scope) {
    tracked
      ? sql`
  left join workflow_dispatches w on w.workspace_id=d.workspace_id and w.destination_id=d.destination_id and ${remote ? sql`w.tenant=d.tenant and w.event_key=d.event_key and (d.tenant<>d.workspace_id::text or ${scope.webhookReports === true})` : sql`w.tenant='routine' and w.transport_id=d.id`}
- left join lateral (select i.id,i.kind,i.reason,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null order by i.kind,i.updated_at desc limit 1) work on true`
+ left join lateral (select i.id,i.kind,i.reason,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null and ${issueVisibility(scope.reader)} order by i.kind,i.updated_at desc limit 1) work on true`
      : sql.empty()
 } where ${sql.join(checks, sql` and `)}
  order by ${b.at} desc,d.id desc limit ${limit})`);
@@ -305,14 +322,18 @@ export function outboxStatement(query: Query, scope: Scope) {
   return sql`with page as materialized (select * from (${sql.join(streams, sql` union all `)}) as combined
  order by created desc,source desc,id desc limit ${limit})
  select p.*,to_char(p.created at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as stamp,
- ${scope.names ? sql`coalesce(m.attrs->>'name',m.attrs->>'handle',o.name)` : empty} as subject
+ ${
+   scope.memberNames
+     ? sql`coalesce(p.member,a.member_id,
+ case when e.payload->>'member_id' ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then (e.payload->>'member_id')::uuid end)`
+     : sql`null::uuid`
+} as "storedMember",
+ ${scope.memberNames ? sql`o.name` : empty} as subject
  from page p ${
-   scope.names
+   scope.memberNames
      ? sql`
  left join outbound_events e on e.id=p.original
  left join agent_member_sends a on a.id=p.original and a.subscription_id=p."destinationId"
- left join member_profiles m on m.workspace_id=${scope.workspace}::uuid and m.member_id=coalesce(p.member,a.member_id,
- case when e.payload->>'member_id' ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then (e.payload->>'member_id')::uuid end)
  left join organisations o on o.id=coalesce(p.org,a.organisation_id,
  case when e.payload->>'organisation_id' ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then (e.payload->>'organisation_id')::uuid end)`
      : sql.empty()
@@ -348,33 +369,61 @@ function deliveryResult(row: {
   else if (row.workflow === 'failed') result = 'workflow_failed';
   return { result, attention_reasons };
 }
+type SubjectRow = { storedMember: string | null; subject: string | null };
+
+async function fillMemberNames(
+  tx: Tx,
+  workspace: string,
+  page: SubjectRow[],
+  resolve: NonNullable<Scope['memberNames']>,
+) {
+  const ids = new Set(page.map((row) => row.storedMember).filter((id) => id !== null));
+  if (!ids.size) return;
+  const current = await resolve([...ids]);
+  if (!current.size) return;
+  const members = [...new Set(current.values())];
+  const profiles = await tx.execute<{ id: string; name: string | null }>(sql`
+    select member_id as id, coalesce(attrs->>'name', attrs->>'handle') as name
+    from member_profiles where workspace_id=${workspace}::uuid
+    and member_id=any(${sql.param(members)}::uuid[])`);
+  const names = new Map(profiles.rows.map((row) => [row.id, row.name]));
+  for (const row of page) {
+    const id = row.storedMember && current.get(row.storedMember);
+    if (id) row.subject = names.get(id) ?? row.subject;
+  }
+}
+
 export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
   const statement = outboxStatement(query, scope);
   const rows = statement
     ? (
-        await tx.execute<{
-          id: string;
-          source: Source;
-          status: string;
-          workflow: string | null;
-          reason: string | null;
-          has_input: boolean;
-          has_issue: boolean;
-          stamp: string;
-          updated: Date;
-          retry: Date | null;
-        }>(statement)
+        await tx.execute<
+          SubjectRow & {
+            id: string;
+            source: Source;
+            status: string;
+            workflow: string | null;
+            reason: string | null;
+            has_input: boolean;
+            has_issue: boolean;
+            stamp: string;
+            updated: Date;
+            retry: Date | null;
+          }
+        >(statement)
       ).rows
     : [];
   const limit = query.limit ?? 50;
-  const last = rows[limit - 1];
+  const page = rows.slice(0, limit);
+  const last = page[limit - 1];
+  if (scope.memberNames) await fillMemberNames(tx, scope.workspace, page, scope.memberNames);
   const [sync] = (
     await tx.execute<{ complete: Date | null }>(
       sql`select case when count(through)=${new Set(scope.agents.map((a) => a.tenant)).size + 1} then min(through) end as complete from outbox_scans where tenant in (select jsonb_array_elements_text(${JSON.stringify([scope.workspace, ...scope.agents.map((a) => a.tenant)])}::jsonb))`,
     )
   ).rows;
   return OutboxPage.parse({
-    deliveries: rows.slice(0, limit).map((row) => ({
+    deliveries: page.map((row) => ({
       ...row,
       ...(process.env.OCMGR_WORKFLOWS !== 'off' ? deliveryResult(row) : {}),
       createdAt: row.stamp,
