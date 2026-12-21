@@ -398,7 +398,9 @@ it('filters automation runs and agent actions by the local dates shown in the li
   onTestFinished,
 }) => {
   vi.stubEnv('TZ', 'America/New_York');
-  onTestFinished(() => vi.unstubAllEnvs());
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
   setAuth({ workflows: true });
   const runs = vi.fn();
   const actions = vi.fn();
