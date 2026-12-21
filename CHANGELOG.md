@@ -20,6 +20,23 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.3.4] - 2026-12-21
+
+### Added
+
+- Give analytics sinks descriptive event names and chart filters ([#93](https://github.com/OCMGR/ocmgr/pull/93))
+- Follow Datum-triggered workflows in ChatGPT, n8n, Zapier and Claude ([#94](https://github.com/OCMGR/ocmgr/pull/94))
+- First-run pages for Outbox, Automations, Links, Tags and Segments ([#101](https://github.com/OCMGR/ocmgr/pull/101))
+- Track community outcomes and send analytics and Needs attention webhooks ([#99](https://github.com/OCMGR/ocmgr/pull/99))
+
+### Fixed
+
+- Try a broken source once every six hours instead of nine times, and leave base backups out of the longest-transaction gauge ([#97](https://github.com/OCMGR/ocmgr/pull/97))
+- Keep erasure able to reach workflow history after a hand send's seven days ([#100](https://github.com/OCMGR/ocmgr/pull/100))
+- Erase late workflow runs, routine hand sends and Common Room deliveries with their member ([#102](https://github.com/OCMGR/ocmgr/pull/102))
+- Date routine sends after the graph lock, retry lost Outbox reservations and erase history earlier erasures missed ([#104](https://github.com/OCMGR/ocmgr/pull/104))
+- Fix the Automations toggle, Home's attention line, member search and the Sources attention count ([#98](https://github.com/OCMGR/ocmgr/pull/98))
+
 ## [0.3.3] - 2026-12-20
 
 ### Added
@@ -185,6 +202,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.3.4]: https://github.com/OCMGR/ocmgr/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/OCMGR/ocmgr/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/OCMGR/ocmgr/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/OCMGR/ocmgr/compare/v0.3.0...v0.3.1
