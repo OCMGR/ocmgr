@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
 import { erasedGuard } from './erasedGuard.js';
 import { parseInstantBound } from './instant.js';
-import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
+import { memberAliasIds, resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
   checkOperations,
   conflict,
@@ -139,8 +139,28 @@ function select(tx: TenantTx) {
     .from(actions)
     .innerJoin(subjects, eq(actions.id, subjects.actionId));
 }
+/**
+ * A subject row keeps the member id it was recorded against. Show the member
+ * that id resolves to now: a tombstone follows the account it named (through
+ * its anchor, so a split sends it to the side holding that account); an id
+ * that was active when the action was recorded names no account and stays
+ * with that id. A reference resolution cannot place keeps its stored id.
+ */
+async function currentHolders(tx: TenantTx, rows: ReturnType<typeof project>[]) {
+  const stored = [...new Set(rows.flatMap((r) => (r.member_id ? [r.member_id] : [])))];
+  if (!stored.length) return rows;
+  const holders = await resolveMemberIds(tx, stored, 'omit');
+  return rows.map((row) =>
+    row.member_id ? { ...row, member_id: holders.get(row.member_id) ?? row.member_id } : row,
+  );
+}
 // Resolve names only after visibility and pagination. Keep machine projections pseudonymous.
-async function namesFor(tx: TenantTx, a: OperationsAccess, rows: ReturnType<typeof project>[]) {
+async function namesFor(
+  tx: TenantTx,
+  a: OperationsAccess,
+  projected: ReturnType<typeof project>[],
+) {
+  const rows = await currentHolders(tx, projected);
   if (!a.human || !rows.length) return rows;
   const labels = rows.some((r) => r.provider)
     ? await tx.execute<{ id: string; name: string }>(
@@ -166,10 +186,8 @@ export async function listActions(
   checkOperations();
   const checks = [visible(a)];
   if (q.member_id) {
-    const member = await resolveMemberId(tx, q.member_id);
-    checks.push(
-      sql`${subjects.memberId} in (with recursive family(id) as (select ${member}::uuid union select m.id from members m join family f on m.merged_into=f.id) select id from family)`,
-    );
+    const aliases = await memberAliasIds(tx, q.member_id);
+    checks.push(sql`${subjects.memberId} = any(${sql.param(aliases)}::uuid[])`);
   }
   if (q.provider)
     checks.push(
@@ -401,6 +419,7 @@ export async function memberTimeline(
   checkOperations();
   const member = await resolveMemberId(tx, q.id);
   await erasedGuard(tx, [member]);
+  const aliases = await memberAliasIds(tx, member);
   const where = await activityWhere(tx, { memberId: member }, await getWorkspaceSettings(tx));
   let after: z.infer<typeof timelineCursor> | undefined;
   if (q.cursor) {
@@ -422,7 +441,7 @@ export async function memberTimeline(
  ), outreach as (
  select community_action_subjects.occurred_at at_time,'action'::text as type,community_actions.id,${classification} as record_type,kind,null::text as source,null::text as title,state,evidence
  from community_action_subjects join community_actions on community_actions.id=community_action_subjects.action_id
- where ${visible(a)} and community_action_subjects.member_id in (with recursive family(id) as (select ${member}::uuid union select m.id from members m join family f on m.merged_into=f.id) select id from family)
+ where ${visible(a)} and community_action_subjects.member_id = any(${sql.param(aliases)}::uuid[])
  )
  select *,to_char(at_time at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at from (
  (select * from contributions where ${filter} ${q.record_type ? sql`and record_type=${q.record_type}` : sql.empty()} order by at_time desc,id desc limit ${take})

@@ -19,6 +19,8 @@ import {
   configureReporting,
   confirmTeamCard,
   getAction,
+  listActions,
+  memberTimeline,
   mergeMembers,
   operationsAccess,
   reportAction,
@@ -335,5 +337,57 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     );
     expect((await report(split, 'split_run', { run_id: run })).member_id).toBe(split);
     expect((await report(split, 'split_child', { parent_id: parent })).parent_id).toBe(parent);
+  });
+
+  it('shows an action under the member whose account it named after a split', async () => {
+    const { ws, actor, report, survivor, absorbed, parent } = await merged();
+    const after = (await report(survivor, 'after_merge')).id;
+    const listed = (member_id: string) =>
+      t.db.tenant(ws, async (tx) => {
+        const page = await listActions(tx, actor, { member_id, limit: 50 });
+        return new Map(page.actions.map((row) => [row.id, row.member_id]));
+      });
+    const timeline = (id: string) =>
+      t.db.tenant(ws, async (tx) =>
+        (await memberTimeline(tx, actor, { id, limit: 50 })).items.map((item) => item.id),
+      );
+    // Merged: both ids list both actions, shown against the member holding them.
+    for (const id of [survivor, absorbed.memberId]) {
+      const rows = await listed(id);
+      expect(rows.get(parent)).toBe(survivor);
+      expect(rows.get(after)).toBe(survivor);
+    }
+    expect(await t.db.tenant(ws, (tx) => getAction(tx, actor, parent))).toMatchObject({
+      member_id: survivor,
+    });
+
+    await t.db.tenant(ws, (tx) =>
+      splitMemberIdentity(tx, absorbed.id, {
+        by: { type: 'user', id: 'reviewer' },
+        allowPinned: true,
+        reason: 'Different people after all',
+      }),
+    );
+    const [row] = (
+      await t.superuser.query<{ member_id: string }>(
+        'select member_id from identities where id=$1',
+        [absorbed.id],
+      )
+    ).rows;
+    const split = row?.member_id as string;
+    expect(split).not.toBe(survivor);
+    // The action stored under the absorbed id follows its account. One stored
+    // under the survivor after the merge names no account, so it stays.
+    const kept = await listed(survivor);
+    expect(kept.has(parent)).toBe(false);
+    expect(kept.get(after)).toBe(survivor);
+    const moved = await listed(split);
+    expect(moved.get(parent)).toBe(split);
+    expect(moved.has(after)).toBe(false);
+    expect(await t.db.tenant(ws, (tx) => getAction(tx, actor, parent))).toMatchObject({
+      member_id: split,
+    });
+    expect(await timeline(split)).toContain(parent);
+    expect(await timeline(survivor)).not.toContain(parent);
   });
 });

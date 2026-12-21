@@ -10,9 +10,14 @@ import {
 } from '../../db/test/harness.js';
 import { mcpLiveEventId, mcpTenantId } from '../src/mcp-tenant.js';
 import { listOutbox, OutboxQuery, outboxStatement, triggerCounts } from '../src/outbox.js';
+
 import { publishTracked } from '../src/outbox-publish.js';
 import { expireOutbox, syncOutboxPage } from '../src/outbox-sync.js';
 import type { EventsClient } from '../src/outpost.js';
+
+const owner = { principal: 'user:owner', client: '', owner: true, human: true, operator: false };
+
+const memberNames = async (ids: string[]) => new Map(ids.map((id) => [id, id]));
 
 const perf = process.env.DATABASE_PERFORMANCE_BENCHMARK === '1';
 describe.skipIf(databaseUrl() === null)('Outbox', () => {
@@ -25,7 +30,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
   });
   it('shows native sink writes during outages and never treats a matched publication as an acknowledgement', async () => {
     const workspace = await seedWorkspace(t.system);
-    const scope = { workspace, agents: [], names: true };
+    const scope = { workspace, agents: [], memberNames, reader: owner };
     const sink = randomUUID(),
       event = randomUUID(),
       member = randomUUID();
@@ -142,7 +147,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
               nextCursor: 'more',
             },
     } as unknown as EventsClient;
-    const scope = { workspace, agents: [{ tenant, destination }], names: true };
+    const scope = { workspace, agents: [{ tenant, destination }], memberNames, reader: owner };
     const read = () => t.db.tenant(workspace, (tx) => listOutbox(tx, {}, scope));
     expect(await syncOutboxPage(t.db, client, workspace, tenant, now)).toBe(true);
     expect((await read()).remoteThrough).toBeNull();
@@ -214,7 +219,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
     expect(OutboxQuery.safeParse({ since: old(40), until: old(10) }).success).toBe(true);
     expect(OutboxQuery.safeParse({ since: old(30) }).success).toBe(true);
     const workspace = await seedWorkspace(t.system);
-    const scope = { workspace, agents: [], names: false, webhookReports: true };
+    const scope = { workspace, agents: [], webhookReports: true, reader: owner };
     await t.superuser.query(
       `insert into outbox_deliveries(workspace_id,tenant,destination_id,event_key,transport_id,first_at,last_at,state)
  values ($1::uuid,$1::uuid::text,'des_old','old','old',now()-interval '10 days',now()-interval '10 days','received')`,
@@ -229,7 +234,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
     'filters sparse failed runs without reading half a million transitions',
     async () => {
       const workspace = await seedWorkspace(t.system);
-      const scope = { workspace, agents: [], names: false, webhookReports: true };
+      const scope = { workspace, agents: [], webhookReports: true, reader: owner };
       vi.stubEnv('OCMGR_WORKFLOWS', 'on');
       try {
         await t.superuser.query(
@@ -281,7 +286,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
   );
   it('uses bounded index walks for a deep cursor, destination, topic and sparse failures', async () => {
     const workspace = await seedWorkspace(t.system);
-    const scope = { workspace, agents: [], names: true };
+    const scope = { workspace, agents: [], memberNames, reader: owner };
     const count = perf ? 100000 : 2000;
     await t.superuser.query(
       `insert into outbox_deliveries(workspace_id,tenant,destination_id,event_key,transport_id,first_at,last_at,state,topic)
