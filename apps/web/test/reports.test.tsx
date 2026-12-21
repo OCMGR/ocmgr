@@ -60,6 +60,12 @@ it('runs bound parameters, pins, edits metadata and confirms deletion', async ()
   await user.clear(input);
   expect(input).toHaveValue(null);
   expect(screen.getByRole('button', { name: 'Run report' })).toBeDisabled();
+  await user.type(input, '2.5');
+  expect(input).toHaveValue(2.5);
+  expect(input).toBeValid();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ params: { 1: 2.5 } }));
+  await user.clear(input);
   await user.type(input, '-3');
   expect(input).toHaveValue(-3);
   await user.click(screen.getByRole('button', { name: 'Run report' }));
@@ -655,4 +661,37 @@ it('selects only the reports on screen and never tags rows past the page', async
   await screen.findByText('Tags added to 40 reports.');
   expect(calls).toHaveLength(40);
   expect(calls).not.toContain('r44');
+});
+
+it('preserves empty report text while allowing a date to return to its default', async () => {
+  const report = pinnedReport({
+    id: 'a1000000-0000-4000-8000-000000000011',
+    chart: null,
+    sql: 'select coalesce($1::timestamptz, now()), $2::text',
+    params: { 1: null, 2: 'active' },
+  });
+  const calls: unknown[] = [];
+  server.use(
+    http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
+    http.post('/v1/reports/:id/run', async ({ request }) => {
+      calls.push(await request.json());
+      return HttpResponse.json({
+        report,
+        format: 'json',
+        rows: [{ n: 1 }],
+        columns: [{ name: 'n', type: 'integer' }],
+        truncated: false,
+        duration_ms: 4,
+      });
+    }),
+  );
+  const { user } = mountAt(`/reports?open=${report.id}`);
+  await screen.findByText('ran in 4 ms · 1 row');
+  const date = screen.getByRole('textbox', { name: 'Start date' });
+  await user.type(date, '2026-11-01');
+  await user.clear(date);
+  await user.clear(screen.getByRole('textbox', { name: 'Parameter 2' }));
+  await user.click(screen.getByRole('button', { name: 'Run report' }));
+  await waitFor(() => expect(calls.length).toBeGreaterThan(1));
+  expect(calls.at(-1)).toMatchObject({ params: { 1: null, 2: '' } });
 });

@@ -756,6 +756,7 @@ function ReportDetail({
                 id={`report-param-${key}`}
                 aria-label={parameterLabel(report, key)}
                 type="number"
+                step="any"
                 value={unfinished[key] ?? value}
                 onChange={(e) => {
                   const text = e.target.value;
@@ -778,9 +779,16 @@ function ReportDetail({
                 placeholder={
                   new RegExp(`\\$${key}::timestamptz`).test(report.sql)
                     ? 'YYYY-MM-DD'
-                    : 'Query default if empty'
+                    : report.params[key] === null
+                      ? 'Query default if empty'
+                      : undefined
                 }
-                onChange={(e) => setDraft({ ...draft, [key]: e.target.value || null })}
+                onChange={(e) => {
+                  // Restore nullable defaults on clear. Empty text is a value,
+                  // and the engine handles blank date casts for all clients.
+                  const cleared = report.params[key] === null ? null : '';
+                  setDraft({ ...draft, [key]: e.target.value || cleared });
+                }}
               />
             )}
           </label>
@@ -814,9 +822,9 @@ function ReportDetail({
               : ''}
         </span>
       </form>
-      {Object.keys(draft).length > 0 && (
+      {Object.keys(draft).some((key) => report.sql.includes(`$${key}::timestamptz`)) && (
         <p className="text-fine text-muted">
-          Leave a value empty to use the report’s default range. The end date is excluded.
+          Leave a date empty to use the report’s default range. The end date is excluded.
         </p>
       )}
       <SavedReportChart
