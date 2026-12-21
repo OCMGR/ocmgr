@@ -43,10 +43,15 @@ type Change = Merge | Split | Other;
  * one split at the instant leaves the window out: the record cannot say, and
  * the stored id keeps today's reading.
  *
- * Splits are rare and read whole, as `memberAliasIds` reads them; merges are
- * read only for the members a split could have handed over.
+ * Splits are rare and read whole, as `memberAliasIds` reads them. Merges are
+ * read only when a stored id in `scope.members`, or one whose split sent an
+ * account now on `scope.holder`, has a split that kept accounts; most pages
+ * stop before that query.
  */
-export async function swappedReferences(tx: TenantTx): Promise<SwappedReference[]> {
+export async function swappedReferences(
+  tx: TenantTx,
+  scope: { members: readonly string[]; holder?: string },
+): Promise<SwappedReference[]> {
   const rows = (
     await tx.execute<{ action: string; subjects: unknown; at: string }>(sql`
       select action, subjects,
@@ -55,13 +60,32 @@ export async function swappedReferences(tx: TenantTx): Promise<SwappedReference[
       where action in ('member.split', 'identity.split', 'cache.rebuilt')
       order by created_at, id`)
   ).rows;
-  // Only a recorded split that kept accounts can have handed its id over.
-  const sources = new Set<string>();
+  // Only a recorded split that kept accounts can have handed its id over, and
+  // only the stored ids in scope, or one that sent an account to the holder.
+  const named = new Set(scope.members.map((id) => id.toLowerCase()));
+  const sent = new Map<string, Set<string>>();
   for (const row of rows) {
     const s = (row.subjects ?? {}) as { from?: unknown; kept?: unknown; moves?: unknown };
-    if (row.action !== 'cache.rebuilt' && typeof s.from === 'string')
-      if (Array.isArray(s.kept) && s.kept.length && Array.isArray(s.moves))
-        sources.add(s.from.toLowerCase());
+    if (row.action === 'cache.rebuilt' || typeof s.from !== 'string') continue;
+    if (!Array.isArray(s.kept) || !s.kept.length || !Array.isArray(s.moves)) continue;
+    const from = s.from.toLowerCase();
+    const accounts = sent.get(from) ?? new Set<string>();
+    for (const move of membershipRecord(row.action, row.subjects).moves)
+      accounts.add(move.identity.toLowerCase());
+    sent.set(from, accounts);
+  }
+  const sources = new Set([...sent.keys()].filter((id) => named.has(id)));
+  const others = [...sent].filter(([id]) => !sources.has(id));
+  if (scope.holder !== undefined && others.length) {
+    const accounts = [...new Set(others.flatMap(([, ids]) => [...ids]))];
+    const held = new Set(
+      (
+        await tx.execute<{ id: string }>(sql`
+          select id from identities
+          where member_id = ${scope.holder}::uuid and id = any(${sql.param(accounts)}::uuid[])`)
+      ).rows.map((row) => row.id),
+    );
+    for (const [id, ids] of others) if ([...ids].some((a) => held.has(a))) sources.add(id);
   }
   if (!sources.size) return [];
 
@@ -217,13 +241,9 @@ function swapHolder(swaps: readonly SwappedReference[], subject: SQL): SQL {
  * somebody else, plus rows a window hands to it. `subject` names the
  * `community_action_subjects` row in the caller's query.
  */
-export async function subjectHeldBy(
-  tx: TenantTx,
-  member: string,
-  subject: SQL,
-  swaps: readonly SwappedReference[],
-): Promise<SQL> {
+export async function subjectHeldBy(tx: TenantTx, member: string, subject: SQL): Promise<SQL> {
   const aliases = await memberAliasIds(tx, member);
+  const swaps = await swappedReferences(tx, { members: aliases, holder: member });
   const relevant = swaps.filter((w) => w.holder === member || aliases.includes(w.member));
   if (!relevant.length) return sql`${subject}.member_id = any(${sql.param(aliases)}::uuid[])`;
   const stored = [...new Set([...aliases, ...relevant.map((w) => w.member)])];

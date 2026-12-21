@@ -156,7 +156,7 @@ async function currentHolders(tx: TenantTx, rows: ReturnType<typeof project>[]) 
   const swapped = await swappedSubjects(
     tx,
     rows.map((r) => r.id),
-    (await swappedReferences(tx)).filter((w) => stored.includes(w.member)),
+    await swappedReferences(tx, { members: stored }),
   );
   return rows.map((row) =>
     row.member_id
@@ -214,9 +214,7 @@ export async function listActions(
   const checks = [visible(a)];
   if (q.member_id) {
     const member = await resolveMemberId(tx, q.member_id);
-    checks.push(
-      await subjectHeldBy(tx, member, sql`community_action_subjects`, await swappedReferences(tx)),
-    );
+    checks.push(await subjectHeldBy(tx, member, sql`community_action_subjects`));
   }
   if (q.provider)
     checks.push(
@@ -270,7 +268,7 @@ async function heldBy(
 /** The member a fetched subject row is about, after any handed-over id. */
 async function recordedFor(tx: TenantTx, row: { action: { id: string }; member: string | null }) {
   if (!row.member) return row.member;
-  const swaps = (await swappedReferences(tx)).filter((w) => w.member === row.member);
+  const swaps = await swappedReferences(tx, { members: [row.member] });
   const swapped = await swappedSubjects(tx, [row.action.id], swaps);
   return swapped.get(`${row.action.id}:${row.member}`) ?? row.member;
 }
@@ -455,12 +453,7 @@ export async function memberTimeline(
   await readFence(tx);
   const member = await resolveMemberId(tx, q.id);
   await erasedGuard(tx, [member]);
-  const held = await subjectHeldBy(
-    tx,
-    member,
-    sql`community_action_subjects`,
-    await swappedReferences(tx),
-  );
+  const held = await subjectHeldBy(tx, member, sql`community_action_subjects`);
   const where = await activityWhere(tx, { memberId: member }, await getWorkspaceSettings(tx));
   let after: z.infer<typeof timelineCursor> | undefined;
   if (q.cursor) {
