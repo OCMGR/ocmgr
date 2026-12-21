@@ -533,15 +533,6 @@ function hasColorScale(chart: unknown): boolean {
     (key) => Array.isArray(node[key]) && node[key].some(hasColorScale),
   );
 }
-function parameterLabel(report: Report, key: string): string {
-  return report.sql.includes(`$${key}::timestamptz`)
-    ? key === '1'
-      ? 'Start date'
-      : key === '2'
-        ? 'End date (exclusive)'
-        : `Date ${key}`
-    : `Parameter ${key}`;
-}
 function ReportDetail({
   report,
   onEditTags,
@@ -553,6 +544,20 @@ function ReportDetail({
 }) {
   const canWrite = useCanWrite();
   const currentSession = useSessionScope();
+  // Match the date casts handled by savedParams in analytics-reports.
+  // Only the built-in reports promise an exclusive end date.
+  const dateKeys = new Set(
+    Array.from(
+      report.sql.matchAll(/\$(\d+)\s*::\s*(?:timestamptz|timestamp|date)\b/gi),
+      (match) => match[1],
+    ),
+  );
+  function parameterLabel(key: string) {
+    if (!dateKeys.has(key)) return `Parameter ${key}`;
+    if (report.default_key && key === '1') return 'Start date';
+    if (report.default_key && key === '2') return 'End date (exclusive)';
+    return `Date ${key}`;
+  }
   const [draft, setDraft] = useState<ReportParams>(report.params);
   const [params, setParams] = useState<ReportParams>(report.params);
   /*
@@ -738,12 +743,12 @@ function ReportDetail({
       >
         {Object.entries(draft).map(([key, value]) => (
           <label className="report-param" key={key} htmlFor={`report-param-${key}`}>
-            <span>{parameterLabel(report, key)}</span>
+            <span>{parameterLabel(key)}</span>
             {typeof value === 'boolean' ? (
               <select
                 disabled={save.isPending}
                 id={`report-param-${key}`}
-                aria-label={parameterLabel(report, key)}
+                aria-label={parameterLabel(key)}
                 value={String(value)}
                 onChange={(e) => setDraft({ ...draft, [key]: e.target.value === 'true' })}
               >
@@ -754,7 +759,7 @@ function ReportDetail({
               <input
                 disabled={save.isPending}
                 id={`report-param-${key}`}
-                aria-label={parameterLabel(report, key)}
+                aria-label={parameterLabel(key)}
                 type="number"
                 step="any"
                 value={unfinished[key] ?? value}
@@ -773,11 +778,11 @@ function ReportDetail({
               <input
                 disabled={save.isPending}
                 id={`report-param-${key}`}
-                aria-label={parameterLabel(report, key)}
+                aria-label={parameterLabel(key)}
                 type="text"
                 value={value ?? ''}
                 placeholder={
-                  new RegExp(`\\$${key}::timestamptz`).test(report.sql)
+                  dateKeys.has(key)
                     ? 'YYYY-MM-DD'
                     : report.params[key] === null
                       ? 'Query default if empty'
@@ -822,7 +827,7 @@ function ReportDetail({
               : ''}
         </span>
       </form>
-      {Object.keys(draft).some((key) => report.sql.includes(`$${key}::timestamptz`)) && (
+      {report.default_key && dateKeys.has('1') && dateKeys.has('2') && (
         <p className="text-fine text-muted">
           Leave a date empty to use the report’s default range. The end date is excluded.
         </p>

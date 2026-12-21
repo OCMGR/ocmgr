@@ -663,35 +663,43 @@ it('selects only the reports on screen and never tags rows past the page', async
   expect(calls).not.toContain('r44');
 });
 
-it('preserves empty report text while allowing a date to return to its default', async () => {
-  const report = pinnedReport({
-    id: 'a1000000-0000-4000-8000-000000000011',
-    chart: null,
-    sql: 'select coalesce($1::timestamptz, now()), $2::text',
-    params: { 1: null, 2: 'active' },
-  });
-  const calls: unknown[] = [];
-  server.use(
-    http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
-    http.post('/v1/reports/:id/run', async ({ request }) => {
-      calls.push(await request.json());
-      return HttpResponse.json({
-        report,
-        format: 'json',
-        rows: [{ n: 1 }],
-        columns: [{ name: 'n', type: 'integer' }],
-        truncated: false,
-        duration_ms: 4,
-      });
-    }),
-  );
-  const { user } = mountAt(`/reports?open=${report.id}`);
-  await screen.findByText('ran in 4 ms · 1 row');
-  const date = screen.getByRole('textbox', { name: 'Start date' });
-  await user.type(date, '2026-11-01');
-  await user.clear(date);
-  await user.clear(screen.getByRole('textbox', { name: 'Parameter 2' }));
-  await user.click(screen.getByRole('button', { name: 'Run report' }));
-  await waitFor(() => expect(calls.length).toBeGreaterThan(1));
-  expect(calls.at(-1)).toMatchObject({ params: { 1: null, 2: '' } });
-});
+it.each([
+  { cast: '::timestamptz', defaultKey: 'active-weekly', label: 'Start date' },
+  { cast: ' :: DATE', defaultKey: null, label: 'Date 1' },
+])(
+  'preserves empty text and restores a $cast parameter to its default',
+  async ({ cast, defaultKey, label }) => {
+    const report = pinnedReport({
+      id: 'a1000000-0000-4000-8000-000000000011',
+      chart: null,
+      default_key: defaultKey,
+      sql: `select coalesce($1${cast}, current_date), $2::text`,
+      params: { 1: null, 2: 'active' },
+    });
+    const calls: unknown[] = [];
+    server.use(
+      http.get('/v1/reports', () => HttpResponse.json({ reports: [report] })),
+      http.post('/v1/reports/:id/run', async ({ request }) => {
+        calls.push(await request.json());
+        return HttpResponse.json({
+          report,
+          format: 'json',
+          rows: [{ n: 1 }],
+          columns: [{ name: 'n', type: 'integer' }],
+          truncated: false,
+          duration_ms: 4,
+        });
+      }),
+    );
+    const { user } = mountAt(`/reports?open=${report.id}`);
+    await screen.findByText('ran in 4 ms · 1 row');
+    const date = screen.getByRole('textbox', { name: label });
+    expect(date).toHaveAttribute('placeholder', 'YYYY-MM-DD');
+    await user.type(date, '2026-11-01');
+    await user.clear(date);
+    await user.clear(screen.getByRole('textbox', { name: 'Parameter 2' }));
+    await user.click(screen.getByRole('button', { name: 'Run report' }));
+    await waitFor(() => expect(calls.length).toBeGreaterThan(1));
+    expect(calls.at(-1)).toMatchObject({ params: { 1: null, 2: '' } });
+  },
+);
