@@ -272,7 +272,10 @@ it('verifies every filtered source even if an earlier check fails', async () => 
   );
   const { user } = mountAt('/sources');
   await screen.findByTestId('source-c1');
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Source kind' }), 'slack');
+  const filter = screen.getByRole('combobox', { name: 'Filter' });
+  await user.click(screen.getByText('Filter'));
+  expect(filter).toHaveFocus();
+  await user.selectOptions(filter, 'slack');
   await user.click(screen.getByRole('button', { name: 'Verify all' }));
   await waitFor(() => expect(ids).toEqual(['c2', 'c1']));
   const alert = await screen.findByRole('alert');

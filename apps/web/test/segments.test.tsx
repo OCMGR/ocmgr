@@ -1290,6 +1290,15 @@ describe('one segment, as it opens', () => {
     });
   });
 
+  it('focuses the matching status select when its Tone label is clicked', async () => {
+    const { user } = mountAt('/segments?open=seg-1&tab=filter');
+    await user.click(await screen.findByRole('button', { name: /Workflow statuses/ }));
+    const statuses = within(await screen.findByRole('region', { name: 'Statuses' }));
+    const labels = await statuses.findAllByText('Tone');
+    await user.click(labels[1] as HTMLElement);
+    expect(statuses.getByRole('combobox', { name: 'Tone for Blocked' })).toHaveFocus();
+  });
+
   it('adds a status to the vocabulary from the Members tab, keeping the ones there', async () => {
     const { user } = mountAt('/segments?open=seg-1');
     await user.click(await screen.findByRole('button', { name: 'Add a status' }));

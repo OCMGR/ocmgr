@@ -38,6 +38,7 @@ import { uniformSource } from '../lib/routing-sources.js';
 import { ago, dayKey } from '../lib/since.js';
 import { uiErrorText } from '../lib/ui-error-text.js';
 import { Checkbox } from '../ui/Checkbox.js';
+import { Disclosure } from '../ui/Disclosure.js';
 import { SearchInput, Select } from '../ui/Field.js';
 import { ViaTag } from '../ui/LinkVia.js';
 import { LoadError } from '../ui/LoadError.js';
@@ -1090,7 +1091,12 @@ function ContributionsFeed({
       )}
       <div className="grow overflow-y-auto" aria-busy={query.isPending}>
         {query.isError && (
-          <LoadError what="activity" layout="block" onRetry={() => void query.refetch()} />
+          <div className="flex flex-col items-center gap-3 px-6 py-10">
+            <LoadError what="activity" onRetry={() => void query.refetch()} />
+            <Disclosure title="Details" className="max-w-full break-words text-fine text-muted">
+              {query.error.message}
+            </Disclosure>
+          </div>
         )}
         {query.isPending &&
           SKELETON_ROWS.slice(0, 6).map((row) => (

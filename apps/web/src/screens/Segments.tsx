@@ -1855,10 +1855,13 @@ function StatusesEditor({
             }
           />
           <span className="font-mono text-cap text-muted">{s.key}</span>
-          <span className="inline-flex items-center gap-1 text-fine text-muted">
-            Tone
+          <label
+            htmlFor={`status-tone-${s.key}`}
+            className="inline-flex items-center gap-1 text-fine text-muted"
+          >
+            Tone <span className="sr-only">for {s.label}</span>
             <Select
-              label={`Tone for ${s.label}`}
+              id={`status-tone-${s.key}`}
               value={s.tone}
               onChange={(e) =>
                 onChange(
@@ -1874,7 +1877,7 @@ function StatusesEditor({
                 </option>
               ))}
             </Select>
-          </span>
+          </label>
           <Control
             variant="ghost"
             aria-label={`Remove status ${s.label}`}
