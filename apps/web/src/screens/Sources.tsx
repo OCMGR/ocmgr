@@ -10,10 +10,12 @@ import { sourceName as kindName } from '../lib/language.js';
 import { shortAgo } from '../lib/since.js';
 import { isCompletedCsv, isShownSource, sourceHealth, sourceName } from '../lib/source-health.js';
 import { uiErrorMessage } from '../lib/ui-error-text.js';
+import { Select } from '../ui/Field.js';
 import { Explore } from '../ui/IntegrationCatalogue.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Control, cx } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
+import { Table } from '../ui/Table.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { ActionsMenu, reconnectHref } from './Source.js';
@@ -373,37 +375,28 @@ export function Sources() {
           <h2 className="mr-auto text-section font-semibold">
             Connected <span className="text-base font-normal text-muted">{all.length}</span>
           </h2>
-          <label className="text-muted">
-            Filter{' '}
-            <select
-              aria-label="Source kind"
-              value={kind}
-              onChange={(e) => setKind(e.target.value)}
-              className="ml-2 w-40 rounded-control border border-input-rule bg-ground px-2.5 py-1.5 text-base text-ink"
-            >
-              <option value="">All kinds</option>
-              {[...new Set(all.map((c) => c.connector ?? c.kind))].map((k) => (
-                <option key={k}>{k}</option>
-              ))}
-            </select>
-          </label>
+          <Select
+            label="Source kind"
+            value={kind}
+            onChange={(e) => setKind(e.target.value)}
+            className="w-40"
+          >
+            <option value="">All kinds</option>
+            {[...new Set(all.map((c) => c.connector ?? c.kind))].map((k) => (
+              <option key={k}>{k}</option>
+            ))}
+          </Select>
           <Control aria-pressed={attention} onClick={() => setAttention(!attention)}>
             Needs attention <span className="ml-1 font-mono text-cap text-danger">{unhealthy}</span>
           </Control>
-          <select
-            aria-label="Sort sources"
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            className="rounded-control border border-input-rule bg-ground px-2.5 py-1.5 text-base text-ink"
-          >
+          <Select label="Sort sources" value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="name">Sort · Name</option>
             <option value="last">Sort · Last event</option>
-          </select>
+          </Select>
         </div>
         {!connections.error && (
           <div className="overflow-x-auto md:rounded-panel md:border md:border-rule">
-            <table className="w-full md:min-w-[700px] table-fixed border-collapse text-left">
-              <caption className="sr-only">Connected sources and their health</caption>
+            <Table label="Connected sources and their health" className="md:min-w-[700px]">
               <colgroup className="md:hidden">
                 <col />
                 <col className="w-20" />
@@ -827,7 +820,7 @@ export function Sources() {
                       </Fragment>
                     ))}
               </tbody>
-            </table>
+            </Table>
           </div>
         )}
         {phone && rows.some((c) => c.matching?.share != null && c.identityCount) && (

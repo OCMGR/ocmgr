@@ -81,9 +81,9 @@ for (const [path, name, destination] of [
 
     // Text selected somewhere else on the page says nothing about this row.
     selection.removeAllRanges();
-    const caption = row.closest('table')?.querySelector('caption') as HTMLElement;
+    const head = row.closest('table')?.tHead as HTMLElement;
     const elsewhere = document.createRange();
-    elsewhere.selectNodeContents(caption);
+    elsewhere.selectNodeContents(head);
     selection.addRange(elsewhere);
     expect(selection.toString()).not.toBe('');
     fireEvent.click(row.cells[row.cells.length - 1] as HTMLTableCellElement);

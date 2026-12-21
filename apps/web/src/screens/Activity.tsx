@@ -37,8 +37,10 @@ import { activityRoutingDraft } from '../lib/routing-draft.js';
 import { uniformSource } from '../lib/routing-sources.js';
 import { ago, dayKey } from '../lib/since.js';
 import { uiErrorText } from '../lib/ui-error-text.js';
-import { SearchInput } from '../ui/Field.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { SearchInput, Select } from '../ui/Field.js';
 import { ViaTag } from '../ui/LinkVia.js';
+import { LoadError } from '../ui/LoadError.js';
 import { Overlay } from '../ui/Overlay.js';
 import {
   Avatar,
@@ -499,11 +501,11 @@ function ActivityList({
           inlinePhoneActions
           phoneActions={
             view !== 'presence' && (
-              <select
-                aria-label="Activity source"
+              <Select
+                label="Activity source"
                 value={search.source ?? ''}
                 onChange={(e) => set({ source: e.target.value || undefined })}
-                className="h-9 w-28 rounded-control border border-input-rule bg-ground px-2 text-base"
+                className="w-28"
               >
                 <option value="">All sources</option>
                 {Object.keys(stats.data?.identities.bySource ?? {})
@@ -513,7 +515,7 @@ function ActivityList({
                       {sourceName(kind)}
                     </option>
                   ))}
-              </select>
+              </Select>
             )
           }
           summary={
@@ -1088,14 +1090,7 @@ function ContributionsFeed({
       )}
       <div className="grow overflow-y-auto" aria-busy={query.isPending}>
         {query.isError && (
-          <div role="alert" className="p-6 text-base text-ink">
-            Activity could not be read right now.{' '}
-            <Control onClick={() => void query.refetch()}>Retry</Control>
-            <details className="text-fine">
-              <summary>Details</summary>
-              {query.error.message}
-            </details>
-          </div>
+          <LoadError what="activity" layout="block" onRetry={() => void query.refetch()} />
         )}
         {query.isPending &&
           SKELETON_ROWS.slice(0, 6).map((row) => (
@@ -1348,8 +1343,7 @@ function Row({
         is always shown, so the row leaves room for it.
       */}
       <article className="group relative grid min-h-row grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-rule px-4 py-3.5 hover:bg-wash focus-within:bg-wash max-md:[@media(hover:none)]:pl-11 md:grid-cols-[minmax(6rem,22%)_minmax(0,1fr)_auto] md:gap-x-4 md:gap-y-1 md:px-6 md:py-2">
-        <input
-          type="checkbox"
+        <Checkbox
           aria-label={
             run.length > 1
               ? `Select ${run.length} activities starting ${event.id}`

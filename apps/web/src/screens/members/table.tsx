@@ -12,11 +12,13 @@ import type { MemberSort } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { accountSource, accountSourceTitle } from '../../lib/language.js';
 import { shortAgo } from '../../lib/since.js';
+import { Checkbox } from '../../ui/Checkbox.js';
 import type { Columns, MemberTableProps } from '../../ui/MemberTable.js';
 import { Avatar, Control, cx } from '../../ui/primitives.js';
 import { grouped } from '../../ui/Shell.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
 import { Sparkline } from '../../ui/Sparkline.js';
+import { Table } from '../../ui/Table.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { useRowLinks } from '../../ui/useRowLinks.js';
@@ -137,9 +139,10 @@ export function MembersTable({
       : memberReadFailure(code);
   return (
     <div className="min-h-0 grow overflow-auto" aria-busy={pending}>
-      <table
+      <Table
+        label={caption}
         className={cx(
-          'daily-member-table w-full md:min-w-[var(--members-width)] table-fixed border-collapse text-left',
+          'daily-member-table md:min-w-[var(--members-width)]',
           phoneSelecting && 'daily-member-selecting',
         )}
         // The person column takes whatever the fixed lanes leave, so the table
@@ -150,7 +153,6 @@ export function MembersTable({
           } as CSSProperties
         }
       >
-        <caption className="sr-only">{caption}</caption>
         <colgroup className="hidden md:table-column-group">
           <col style={{ width: 52 }} />
           <col />
@@ -164,14 +166,12 @@ export function MembersTable({
         <thead className="hidden md:table-header-group">
           <tr className="sticky top-0 z-[1] border-b border-rule bg-panel">
             <th scope="col" className="pl-6">
-              <input
+              <Checkbox
                 ref={checkbox}
-                type="checkbox"
                 aria-label="Select everyone on this page"
                 checked={all}
                 disabled={pending || !!error}
                 onChange={(e) => selection?.setPage(ids, e.target.checked)}
-                className="size-3.5 rounded-kbd accent-accent"
               />
             </th>
             {header('person', 'Person')}
@@ -262,13 +262,11 @@ export function MembersTable({
               )}
             >
               <td className="pl-6">
-                <input
-                  type="checkbox"
+                <Checkbox
                   data-row-select
                   aria-label={`Select ${member.name ?? member.handle ?? 'Unnamed'}`}
                   checked={selection?.ids.has(member.memberId) ?? false}
                   onChange={() => selection?.toggle(member.memberId)}
-                  className="size-3.5 rounded-kbd accent-accent"
                 />
               </td>
               <td className="pr-4">
@@ -364,7 +362,7 @@ export function MembersTable({
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }
