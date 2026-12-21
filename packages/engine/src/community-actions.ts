@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
 import { erasedGuard } from './erasedGuard.js';
 import { MemberNotFoundError } from './errors.js';
-import { resolveMemberId } from './member-resolution.js';
+import { UnrecoverableMemberReferenceError } from './member-anchor.js';
+import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
   checkOperations,
   conflict,
@@ -202,6 +203,43 @@ export async function listActions(
     nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
   };
 }
+/**
+ * Whether any stored member reference belongs to `member` (already resolved)
+ * now. Actions, runs and sends keep the member they were recorded against; a
+ * merge since then moved that person onto a survivor. A reference that no
+ * longer resolves, or one a split made ambiguous, belongs to nobody. Callers
+ * that must not race a merge hold the graph fence.
+ */
+async function heldBy(
+  tx: TenantTx,
+  stored: readonly (string | null | undefined)[],
+  member: string,
+): Promise<boolean> {
+  const ids = [
+    ...new Set(
+      stored.flatMap((id) => (id && z.uuid().safeParse(id).success ? [id.toLowerCase()] : [])),
+    ),
+  ];
+  if (ids.includes(member)) return true;
+  if (!ids.length) return false;
+  const lost = (error: unknown) =>
+    error instanceof MemberNotFoundError || error instanceof UnrecoverableMemberReferenceError;
+  try {
+    return [...(await resolveMemberIds(tx, ids)).values()].includes(member);
+  } catch (error) {
+    if (!lost(error)) throw error;
+  }
+  // One reference cannot be followed; the others still may be.
+  if (ids.length > 1)
+    for (const id of ids) {
+      try {
+        if ((await resolveMemberId(tx, id)) === member) return true;
+      } catch (error) {
+        if (!lost(error)) throw error;
+      }
+    }
+  return false;
+}
 export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
   checkOperations();
   const [row] = await select(tx).where(and(eq(actions.id, id), visible(a)));
@@ -249,24 +287,19 @@ export async function reportAction(
     }>(sql`select payload->>'member_id' as member from outbound_events where id::text=${d.eventKey} and redacted_at is null
  union all select member_id::text from routine_deliveries where ${d.tenant === 'routine'} and id=${d.transportId} and destination_id=${d.destinationId}
  union all select member_id::text from agent_member_sends where id::text=${d.eventKey} and subscription_id=${d.destinationId}`);
-    // The run names the member as it was when the event left. A merge since
-    // then moved that person onto the survivor the reporter resolves to.
-    let holds = false;
-    for (const { member: id } of named.rows) {
-      if (holds || !id || !z.uuid().safeParse(id).success) continue;
-      try {
-        holds = (await resolveMemberId(tx, id)) === member;
-      } catch (error) {
-        if (!(error instanceof MemberNotFoundError)) throw error;
-      }
-    }
-    if (!holds) return unavailable();
+    // The run names the member as it was when the event left.
+    if (
+      !(await heldBy(
+        tx,
+        named.rows.map((r) => r.member),
+        member,
+      ))
+    )
+      return unavailable();
   }
   if (q.parent_id) {
     const parent = await getAction(tx, a, q.parent_id);
-    // Recorded against the member as it was then; compare who holds it now.
-    if (!parent.member_id || (await resolveMemberId(tx, parent.member_id)) !== member)
-      return unavailable();
+    if (!(await heldBy(tx, [parent.member_id], member))) return unavailable();
   }
   const operation = { principal: a.principal, clientId: a.client, operationKey: q.operation_key };
   const occurredAt = new Date();

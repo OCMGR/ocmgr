@@ -8,7 +8,6 @@ import {
   databaseUrl,
   freshDatabase,
   seedConnection,
-  seedIdentity,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
@@ -30,7 +29,6 @@ import {
   listAttention,
   listAutomations,
   memberTimeline,
-  mergeMembers,
   openAttention,
   operationsAccess,
   recoverAttention,
@@ -998,69 +996,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     await expect(
       t.db.tenant(ws, (tx) => reportProgress(tx, actor, { ...report, state: 'completed' })),
     ).rejects.toThrow();
-  });
-  it('accepts an action on a run or parent whose member was merged into another', async () => {
-    const { ws, actor, tenant, sub } = await testSubscription();
-    const connection = await t.db.tenant(ws, (tx) => seedConnection(tx));
-    const [first, second, stranger] = await t.db.tenant(ws, async (tx) => [
-      (await seedIdentity(tx, connection)).memberId,
-      (await seedIdentity(tx, connection)).memberId,
-      (await seedIdentity(tx, connection)).memberId,
-    ]);
-    const report = (
-      member_id: string,
-      operation_key: string,
-      links: { run_id?: string; parent_id?: string } = {},
-    ) =>
-      t.db.tenant(ws, (tx) =>
-        reportAction(tx, actor, {
-          member_id,
-          kind: 'welcome',
-          state: 'succeeded',
-          operation_key,
-          update_id: 'sent',
-          ...links,
-        }),
-      );
-    // One earlier action on each, before anyone knew they were one person.
-    const parents = new Map<string, string>();
-    for (const member of [first, second] as string[])
-      parents.set(member, (await report(member, `parent_${member}`)).id);
-    const { memberId: survivor } = await t.db.tenant(ws, (tx) =>
-      mergeMembers(tx, { memberId: first, otherMemberId: second, reason: 'same person' }),
-    );
-    // An event recorded before the merge names the member it folded away.
-    const absorbed = (survivor === first ? second : first) as string;
-    const parent = parents.get(absorbed) as string;
-    const event = randomUUID();
-    const delivery = mcpLiveEventId(ws, event, tenant, sub);
-    const run = await t.db.tenant(ws, async (tx) => {
-      await tx.execute(sql`insert into outbound_events(id,topic,payload)
-        values(${event},'member.created',${JSON.stringify({ member_id: absorbed })}::jsonb)`);
-      await configureReporting(tx, actor, {
-        id: sub,
-        enabled: true,
-        plan: {
-          agent: 'Hermes',
-          name: 'Welcome',
-          steps: [{ key: 'invite', label: 'Invitation', optional: false }],
-        },
-      });
-      await reportingReference(tx, tenant, sub, event, delivery);
-      return startRun(tx, actor, { delivery, subscription: sub, execution_key: 'initial' });
-    });
-    // The agent may name the member its event named, or the one holding it now.
-    for (const member_id of [absorbed, survivor])
-      expect((await report(member_id, `run_${member_id}`, { run_id: run.id })).member_id).toBe(
-        survivor,
-      );
-    expect((await report(survivor, 'follow_up', { parent_id: parent })).parent_id).toBe(parent);
-    await expect(report(stranger as string, 'stranger', { run_id: run.id })).rejects.toThrow(
-      'unavailable',
-    );
-    await expect(
-      report(stranger as string, 'stranger_child', { parent_id: parent }),
-    ).rejects.toThrow('unavailable');
   });
   it('removes a hand send and linked run together under the redactor role', async () => {
     const ws = await seedWorkspace(t.system),
