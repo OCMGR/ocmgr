@@ -453,7 +453,7 @@ by side per day read as two series. A zero day is a 2px rule stub.
 and not "Esc".
 
 **Empty value.** Show "—" when only a source can fill the value. When a
-person can fill it, show a clickable "Add…" in faint.
+person can fill it, show a clickable "Add…" in muted, so it meets 4.5:1 contrast.
 
 **Callout** (`Callout`). 7px radius, 12px left padding and 10px on the other
 three sides. A dot, a 13px medium title, a muted detail line and one pink

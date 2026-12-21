@@ -71,7 +71,7 @@ export function PropertyRow({
             type="button"
             onClick={onAdd}
             aria-label={addLabel}
-            className="text-faint hover:text-accent-text"
+            className="text-muted hover:text-accent-text"
           >
             Add…
           </button>
