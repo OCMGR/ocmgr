@@ -58,12 +58,17 @@ export function Tags() {
     query === '' &&
     (!phone || kind === 'people') &&
     list.isSuccess &&
-    list.fetchStatus === 'idle' &&
+    // A background refetch must not unmount the first-run view and its focused button.
+    (list.fetchStatus === 'idle' || list.isFetchedAfterMount) &&
     list.data.length === 0;
   const inclusive = useAllTags('', true, checkArchive);
   const tags = checkArchive ? inclusive : list;
   const settled = tags.isSuccess && tags.fetchStatus === 'idle';
-  const firstRun = checkArchive && settled && tags.data.length === 0;
+  const firstRun =
+    checkArchive &&
+    tags.isSuccess &&
+    (tags.fetchStatus === 'idle' || tags.isFetchedAfterMount) &&
+    tags.data.length === 0;
   const remove = useDeleteTag();
   const [archiving, setArchiving] = useState<TagRow | null>(null);
   const allRows = (tags.data ?? [])

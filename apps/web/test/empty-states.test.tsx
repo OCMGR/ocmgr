@@ -419,3 +419,49 @@ it.each([
     expect(screen.queryByText(/Every (tag|link) is archived/)).toBeNull();
   },
 );
+
+it.each([
+  ['tags', '/v1/tags', { tags: [], total: 0, limit: 200 }],
+  ['links', '/v1/tracked-links', { links: [], nextCursor: null }],
+] as const)(
+  'keeps the %s first-run view and its focus through a background refetch',
+  async (page, path, body) => {
+    TAGS.length = 0;
+    server.use(
+      http.get('/v1/stats', () =>
+        HttpResponse.json({ ...STATS, trackedLinks: { enabled: true, hosts: [] } }),
+      ),
+      http.get(path, () => HttpResponse.json(body)),
+    );
+    const { queryClient } = mountAt(`/${page}`);
+    const empty = await screen.findByTestId(`${page}-empty`);
+    const button = within(empty).getAllByRole('button')[0];
+    if (!button) throw new Error('no button in the first-run view');
+    act(() => button.focus());
+    // What returning to the tab after the stale time does: every list refetches.
+    const started = deferredResponse();
+    const reply = deferredResponse();
+    server.use(
+      http.get(path, async () => {
+        started.resolve();
+        await reply.promise;
+        return HttpResponse.json(body);
+      }),
+    );
+    act(() => {
+      void queryClient.invalidateQueries();
+    });
+    await started.promise;
+    // Let the fetching state render before looking.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(queryClient.isFetching()).toBeGreaterThan(0);
+    expect(screen.getByTestId(`${page}-empty`)).toBe(empty);
+    expect(button).toHaveFocus();
+    reply.resolve();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.getByTestId(`${page}-empty`)).toBe(empty);
+    expect(button).toHaveFocus();
+  },
+);

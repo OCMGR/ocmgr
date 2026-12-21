@@ -87,11 +87,15 @@ export function Links() {
     typed === '' &&
     query === '' &&
     list.isSuccess &&
-    list.fetchStatus === 'idle' &&
+    // A background refetch must not unmount the first-run view and its focused button.
+    (list.fetchStatus === 'idle' || list.isFetchedAfterMount) &&
     !list.hasNextPage &&
     links.length === 0;
   const inclusive = useTrackedLinks('', true, checkArchive);
-  const archiveReady = checkArchive && inclusive.isSuccess && inclusive.fetchStatus === 'idle';
+  const archiveReady =
+    checkArchive &&
+    inclusive.isSuccess &&
+    (inclusive.fetchStatus === 'idle' || inclusive.isFetchedAfterMount);
   const archivedOnly =
     archiveReady &&
     inclusive.data.pages.some((page) => page.links.length > 0) &&
