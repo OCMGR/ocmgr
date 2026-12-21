@@ -53,6 +53,7 @@ import {
   sourceHealth,
   sourceName,
 } from '../lib/source-health.js';
+import type { SourceTab } from '../lib/source-tabs.js';
 import { uiErrorMessage, uiErrorText } from '../lib/ui-error-text.js';
 import { Confirm } from '../ui/Confirm.js';
 import { FactStrip, Fact as KeyFact } from '../ui/Facts.js';
@@ -90,9 +91,6 @@ import { StackoverflowSettings } from './StackoverflowSettings.js';
 import { TypeformSettings } from './TypeformSettings.js';
 import { ZoomAppCredentials } from './ZoomAppCredentials.js';
 import { ZoomAttendanceSettings } from './ZoomAttendanceSettings.js';
-
-export const SOURCE_TABS = ['overview', 'runs', 'intake', 'settings'] as const;
-export type SourceTab = (typeof SOURCE_TABS)[number];
 
 /**
  * The two places one connection's page can live. A write-only connection holds
