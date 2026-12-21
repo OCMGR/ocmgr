@@ -3,7 +3,12 @@ import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
-import { subjectHeldBy, swappedReferences, swappedSubjects } from './community-action-holders.js';
+import {
+  type SwappedReference,
+  subjectHeldBy,
+  swappedReferences,
+  swappedSubjects,
+} from './community-action-holders.js';
 import { erasedGuard } from './erasedGuard.js';
 import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
@@ -149,14 +154,18 @@ function select(tx: TenantTx) {
  * id held when it was recorded. A reference resolution cannot place keeps
  * its stored id.
  */
-async function currentHolders(tx: TenantTx, rows: ReturnType<typeof project>[]) {
+async function currentHolders(
+  tx: TenantTx,
+  rows: ReturnType<typeof project>[],
+  swaps?: readonly SwappedReference[],
+) {
   const stored = [...new Set(rows.flatMap((r) => (r.member_id ? [r.member_id] : [])))];
   if (!stored.length) return rows;
   const holders = await resolveMemberIds(tx, stored, 'omit');
   const swapped = await swappedSubjects(
     tx,
     rows.map((r) => r.id),
-    await swappedReferences(tx, { members: stored }),
+    swaps ?? (await swappedReferences(tx, { members: stored })),
   );
   return rows.map((row) =>
     row.member_id
@@ -170,23 +179,40 @@ async function currentHolders(tx: TenantTx, rows: ReturnType<typeof project>[]) 
       : row,
   );
 }
+async function divisionMark(tx: TenantTx) {
+  const { rows } = await tx.execute<{ mark: string }>(sql`
+    select count(*) as mark from audit_events
+    where action in ('member.split','identity.split','cache.rebuilt')`);
+  return rows[0]?.mark;
+}
+
 /**
- * A page resolves member ids, filters by them and resolves them again for
- * display, in several statements. Splits, unmerges and cache rebuilds hold
- * the graph fence exclusively, so holding it shared keeps every statement on
- * one side of them, as `reportAction` does. Ingest and matcher merges hold it
- * shared and are not delayed; an exclusive writer waits for the page only,
- * and the page waits behind one already queued. A matcher merge can still
- * land mid-page, but it only redirects one member into another, never apart.
+ * Filtering and display must agree about which side of a split owns an action.
+ * READ COMMITTED gives each statement a fresh snapshot, so the second count
+ * sees a split or rebuild committed during the page. Only take the shared
+ * fence if both attempts saw a change. A matcher merge can still land mid-page
+ * as before, but it only brings members together.
  */
-const readFence = (tx: TenantTx) => lockWorkspace(tx, 'shared');
+async function readPage<T>(tx: TenantTx, read: () => Promise<T>): Promise<T> {
+  let mark = await divisionMark(tx);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const page = await read();
+    const after = await divisionMark(tx);
+    if (after === mark) return page;
+    mark = after;
+  }
+  await lockWorkspace(tx, 'shared');
+  return read();
+}
+
 // Resolve names only after visibility and pagination. Keep machine projections pseudonymous.
 async function namesFor(
   tx: TenantTx,
   a: OperationsAccess,
   projected: ReturnType<typeof project>[],
+  swaps?: readonly SwappedReference[],
 ) {
-  const rows = await currentHolders(tx, projected);
+  const rows = await currentHolders(tx, projected, swaps);
   if (!a.human || !rows.length) return rows;
   const labels = rows.some((r) => r.provider)
     ? await tx.execute<{ id: string; name: string }>(
@@ -210,12 +236,18 @@ export async function listActions(
   q: z.infer<typeof actionQuery>,
 ) {
   checkOperations();
-  await readFence(tx);
-  const checks = [visible(a)];
-  if (q.member_id) {
-    const member = await resolveMemberId(tx, q.member_id);
-    checks.push(await subjectHeldBy(tx, member, sql`community_action_subjects`));
-  }
+  return readPage(tx, () => actionList(tx, a, q));
+}
+
+async function actionList(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof actionQuery>) {
+  const filter = q.member_id
+    ? await subjectHeldBy(
+        tx,
+        await resolveMemberId(tx, q.member_id),
+        sql`community_action_subjects`,
+      )
+    : undefined;
+  const checks = [visible(a), filter?.where];
   if (q.provider)
     checks.push(
       and(
@@ -243,7 +275,7 @@ export async function listActions(
     .orderBy(desc(actions.occurredAt), desc(actions.id))
     .limit(q.limit + 1);
   return {
-    actions: await namesFor(tx, a, rows.slice(0, q.limit).map(project)),
+    actions: await namesFor(tx, a, rows.slice(0, q.limit).map(project), filter?.swaps),
     nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
   };
 }
@@ -274,7 +306,10 @@ async function recordedFor(tx: TenantTx, row: { action: { id: string }; member: 
 }
 export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
   checkOperations();
-  await readFence(tx);
+  return readPage(tx, () => readAction(tx, a, id));
+}
+
+async function readAction(tx: TenantTx, a: OperationsAccess, id: string) {
   const [row] = await select(tx).where(and(eq(actions.id, id), visible(a)));
   if (!row) return unavailable();
   const facts = await tx
@@ -330,26 +365,28 @@ export async function reportAction(
     )
       return unavailable();
   }
-  if (q.parent_id) {
-    const parent = await getAction(tx, a, q.parent_id);
-    if (!(await heldBy(tx, [parent.member_id], member))) return unavailable();
-  }
+  // A handed-over parent can still be named by an exact retry of its child.
+  // In that case we may look up the operation but must never create one.
+  const parentMatches =
+    !q.parent_id || (await heldBy(tx, [(await readAction(tx, a, q.parent_id)).member_id], member));
   const operation = { principal: a.principal, clientId: a.client, operationKey: q.operation_key };
   const occurredAt = new Date();
-  const [fresh] = await tx
-    .insert(actions)
-    .values({
-      ...operation,
-      sourceSubscriptionId,
-      kind: q.kind,
-      state: q.state,
-      evidence: 'reported',
-      occurredAt,
-      parentId: q.parent_id ?? null,
-      runId: q.run_id ?? null,
-    })
-    .onConflictDoNothing()
-    .returning();
+  const [fresh] = parentMatches
+    ? await tx
+        .insert(actions)
+        .values({
+          ...operation,
+          sourceSubscriptionId,
+          kind: q.kind,
+          state: q.state,
+          evidence: 'reported',
+          occurredAt,
+          parentId: q.parent_id ?? null,
+          runId: q.run_id ?? null,
+        })
+        .onConflictDoNothing()
+        .returning()
+    : [];
   if (fresh)
     await tx.insert(subjects).values({
       memberId: member,
@@ -369,16 +406,10 @@ export async function reportAction(
     .for('update');
   if (!row) return unavailable();
   const r = row.action;
-  // A retry after a merge names the survivor; the action keeps the member it had.
-  // An exact replay may still name the id it was recorded with after that id
-  // was handed to somebody else by an old unmerge.
-  if (
-    r.kind !== q.kind ||
-    r.runId !== (q.run_id?.toLowerCase() ?? null) ||
-    r.parentId !== (q.parent_id?.toLowerCase() ?? null) ||
-    !(await heldBy(tx, [row.member, await recordedFor(tx, row)], member))
-  )
-    return conflict('Operation already belongs to another action.');
+  const sameAction =
+    r.kind === q.kind &&
+    r.runId === (q.run_id?.toLowerCase() ?? null) &&
+    r.parentId === (q.parent_id?.toLowerCase() ?? null);
   const [prior] = await tx
     .select()
     .from(evidence)
@@ -389,6 +420,13 @@ export async function reportAction(
         eq(evidence.evidenceKey, q.update_id),
       ),
     );
+  // The original caller can repeat an update after an unmerge handed the
+  // recorded id to somebody else. Only today's holder can add evidence.
+  if (sameAction && row.member === q.member_id.toLowerCase() && prior?.state === q.state)
+    return readAction(tx, a, r.id);
+  if (!parentMatches) return unavailable();
+  if (!sameAction || !(await heldBy(tx, [await recordedFor(tx, row)], member)))
+    return conflict('Operation already belongs to another action.');
   if (prior && prior.state !== q.state)
     return conflict('Update already recorded with another outcome.');
   if (!prior) {
@@ -403,7 +441,7 @@ export async function reportAction(
     if (!fresh && r.evidence === 'reported')
       await tx.update(actions).set({ state: q.state }).where(eq(actions.id, r.id));
   }
-  return getAction(tx, a, r.id);
+  return readAction(tx, a, r.id);
 }
 
 // Seek both streams at the same microsecond boundary. The discriminator breaks
@@ -450,10 +488,13 @@ export async function memberTimeline(
   q: z.infer<typeof timelineInput>,
 ) {
   checkOperations();
-  await readFence(tx);
+  return readPage(tx, () => timelinePage(tx, a, q));
+}
+
+async function timelinePage(tx: TenantTx, a: OperationsAccess, q: z.infer<typeof timelineInput>) {
   const member = await resolveMemberId(tx, q.id);
   await erasedGuard(tx, [member]);
-  const held = await subjectHeldBy(tx, member, sql`community_action_subjects`);
+  const { where: held } = await subjectHeldBy(tx, member, sql`community_action_subjects`);
   const where = await activityWhere(tx, { memberId: member }, await getWorkspaceSettings(tx));
   let after: z.infer<typeof timelineCursor> | undefined;
   if (q.cursor) {
@@ -542,12 +583,13 @@ export async function bindContactDelivery(
 export async function confirmContact(tx: TenantTx, delivery: string | readonly string[]) {
   const ids = typeof delivery === 'string' ? [delivery] : [...delivery];
   const bound = await tx.execute<{
+    action_id: string;
     binding: string;
     delivery: string;
     stored: string;
     sent: string;
   }>(sql`
- select b.id as binding,d.id as delivery,s.member_id as stored,d.member_id as sent
+ select b.action_id,b.id as binding,d.id as delivery,s.member_id as stored,d.member_id as sent
  from unnest(${sql.param(ids)}::uuid[]) receipt(id)
  join sink_deliveries d on d.id=receipt.id and d.subject_kind='member' and d.action='upsert'
  join community_action_evidence b on b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=receipt.id::text
@@ -556,13 +598,23 @@ export async function confirmContact(tx: TenantTx, delivery: string | readonly s
   const refs = [...new Set(bound.rows.flatMap((r) => [r.stored, r.sent]))];
   if (!refs.length) return;
   let holders = await resolveMemberIds(tx, refs, 'omit');
-  // Retry once if a merge landed between the two lookups.
-  if (bound.rows.some((r) => holders.get(r.sent) !== holders.get(r.stored)))
-    holders = await resolveMemberIds(tx, refs, 'omit');
+  const different = bound.rows.filter((r) => holders.get(r.sent) !== holders.get(r.stored));
+  let swapped = new Map<string, string>();
+  if (different.length) {
+    const swaps = await swappedReferences(tx, { members: different.map((r) => r.stored) });
+    swapped = await swappedSubjects(
+      tx,
+      different.map((r) => r.action_id),
+      swaps,
+    );
+    // Resolve both sides together again in case a merge landed during the lookup.
+    holders = await resolveMemberIds(tx, [...refs, ...swapped.values()], 'omit');
+  }
   const erased = await erasedGuard(tx, holders.values(), 'drop');
   const held = bound.rows.filter((r) => {
     const sent = holders.get(r.sent);
-    return sent && !erased.has(sent) && sent === holders.get(r.stored);
+    const subject = swapped.get(`${r.action_id}:${r.stored}`) ?? r.stored;
+    return sent && !erased.has(sent) && sent === holders.get(subject);
   });
   if (!held.length) return;
   // Without a graph fence, recheck the binding and both member ids in the write.
