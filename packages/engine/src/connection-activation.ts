@@ -172,7 +172,10 @@ export async function connectionActivated(
   // makes the source ready even when there was no configuration edit.
   await tx
     .update(schema.pieceStates)
-    .set({ nextPollAt: new Date() })
+    .set({
+      nextPollAt: new Date(),
+      ...(String(connection.config.connector).startsWith('piece:') ? { lastError: null } : {}),
+    })
     .where(eq(schema.pieceStates.connectionId, connectionId));
   // Likewise a presence source backing off after repeated failures.
   await wakeFailingPresence(tx, connectionId);

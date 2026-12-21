@@ -1,9 +1,27 @@
 import { isDeepStrictEqual } from 'node:util';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { PIECE_BUSY_MESSAGE } from '@ocmgr/pieces-host';
+import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import { assertPieceGrant } from './piece-checkpoint.js';
 import { withoutErasedSlackActors } from './slack-actor-cache.js';
+
+export const PIECE_RATE_LIMIT_MESSAGE =
+  'Provider rate limit reached. Polling will resume automatically.';
+
+/** A successful repair can wake a failed poll. Respect a provider's cooldown. */
+export async function wakeFailedPiece(tx: TenantTx, connectionId: string) {
+  const states = schema.pieceStates;
+  await tx
+    .update(states)
+    .set({ nextPollAt: new Date() })
+    .where(
+      and(
+        eq(states.connectionId, connectionId),
+        notInArray(states.lastError, [PIECE_BUSY_MESSAGE, PIECE_RATE_LIMIT_MESSAGE]),
+      ),
+    );
+}
 
 /** Record vendor lifecycle results even if a concurrent config edit needs a
  * later reconcile/disable to undo them. Only this invocation's changed keys

@@ -20,7 +20,12 @@ import { runBackfill } from '../src/backfill.js';
 import { createConnection, setCredentials, updateConnection } from '../src/connections.js';
 import { runDiscover } from '../src/discover.js';
 import { getInbound, processInbound, recordInbound } from '../src/inbound.js';
-import { acknowledgePieceEffects, type PieceJobRuntime, pollPiece } from '../src/piece-jobs.js';
+import {
+  acknowledgePieceEffects,
+  type PieceJobRuntime,
+  pieceJobs,
+  pollPiece,
+} from '../src/piece-jobs.js';
 import { readPieceStore, writePieceStore } from '../src/piece-store.js';
 import { setupStatus } from '../src/setup.js';
 
@@ -528,10 +533,37 @@ describe.skipIf(databaseUrl() === null)('piece polling for the breadth pieces', 
       );
       return status.connections.find((row) => row.id === connection.id)?.warnings ?? [];
     };
-    return { ws, connector, connection, urls, answers, poll, read, warnings };
+    return { ws, connector, connection, urls, answers, poll, read, warnings, runtime };
   }
   const THREE_SCOPES =
     'webinar:read:list_webinars webinar:read:list_registrants webinar:read:list_past_participants';
+
+  it('does not count an optional walk warning as a failed poll', async () => {
+    const f = await occurrencesFixture({ access_token: 'k', scope: THREE_SCOPES });
+    await f.poll();
+    expect((await f.read()).state?.lastError).toMatch(/Reconnect Zoom/);
+    await t.db.tenant(f.ws, (tx) =>
+      tx
+        .update(schema.pieceStates)
+        .set({ nextPollAt: new Date(0) })
+        .where(eq(schema.pieceStates.connectionId, f.connection.id)),
+    );
+    const { poll } = pieceJobs({
+      ...f.runtime,
+      invoke: async () => {
+        throw new Error('required walk failed');
+      },
+    });
+    const now = new Date();
+    await expect(
+      poll.run({ workspaceId: f.ws, connectionId: f.connection.id }, {
+        db: t.db,
+        now: () => now,
+        log: () => {},
+      } as never),
+    ).rejects.toThrow('Piece polling failed');
+    expect((await f.read()).state?.nextPollAt.getTime()).toBe(now.getTime() + 300_000);
+  });
 
   it('still commits registrants with a three-scope token, and walks once reconnected', async () => {
     const f = await occurrencesFixture({ access_token: 'k', scope: THREE_SCOPES });

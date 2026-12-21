@@ -1,3 +1,4 @@
+import { notifyManager } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -425,5 +426,71 @@ it.each([
     expect(screen.getByRole('button', { name: toggle })).toBeVisible();
     expect(screen.queryByTestId(`${page}-empty`)).toBeNull();
     expect(screen.queryByText(/Every (tag|link) is archived/)).toBeNull();
+  },
+);
+
+it.each([
+  ['tags', '/v1/tags', { tags: [], total: 0, limit: 200 }, false],
+  ['links', '/v1/tracked-links', { links: [], nextCursor: null }, false],
+  ['tags', '/v1/tags', { tags: [], total: 0, limit: 200 }, true],
+  ['links', '/v1/tracked-links', { links: [], nextCursor: null }, true],
+] as const)(
+  'keeps the %s first-run view and focus through a background refetch (cached $3)',
+  async (page, path, body, cached) => {
+    TAGS.length = 0;
+    const stats = { ...STATS, trackedLinks: { enabled: true, hosts: [] } };
+    server.use(
+      http.get('/v1/stats', () => HttpResponse.json(stats)),
+      http.get(path, () => HttpResponse.json(body)),
+    );
+    const { queryClient, router } = mountAt(cached ? '/tags?tab=archived' : `/${page}`);
+    if (cached) {
+      await screen.findByText('No archived tags.');
+
+      for (const archived of [false, true]) {
+        const key =
+          page === 'tags' ? ['tags', 'every', '', archived] : ['tracked-links', '', archived];
+        queryClient.setQueryDefaults(key, { staleTime: 30_000, gcTime: Infinity });
+        queryClient.setQueryData(
+          key,
+          page === 'tags' ? [] : { pages: [body], pageParams: [undefined] },
+        );
+      }
+      await act(async () => {
+        await router.navigate({ to: page === 'tags' ? '/tags' : '/links', search: {} });
+      });
+    }
+    const empty = await screen.findByTestId(`${page}-empty`);
+    const button = within(empty).getAllByRole('button')[0];
+    if (!button) throw new Error('no button in the first-run view');
+    act(() => button.focus());
+    const reply = deferredResponse();
+    server.use(
+      http.get(path, async () => {
+        await reply.promise;
+        return HttpResponse.json(body);
+      }),
+      http.get('/v1/stats', async () => {
+        await reply.promise;
+        return HttpResponse.json(stats);
+      }),
+    );
+    try {
+      await act(async () => {
+        void queryClient.invalidateQueries();
+        // Flush the observers' fetching updates while the requests are held.
+        await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+      });
+      expect(
+        queryClient.isFetching({ queryKey: [page === 'tags' ? 'tags' : 'tracked-links'] }),
+      ).toBeGreaterThanOrEqual(2);
+      expect(screen.getByTestId(`${page}-empty`)).toBe(empty);
+      expect(button).toHaveFocus();
+    } finally {
+      reply.resolve();
+    }
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.getByTestId(`${page}-empty`)).toBe(empty);
+    expect(button).toHaveFocus();
   },
 );

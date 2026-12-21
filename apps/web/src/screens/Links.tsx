@@ -65,9 +65,11 @@ export function useShareLink() {
 }
 
 export function Links() {
+  // A fresh cache hit can show this view before the first fetch after mount.
+  const [wasFirstRun, setWasFirstRun] = useState(false);
   const phone = usePhone();
   const canWrite = useCanWrite();
-  const settings = useLinkSettings();
+  const settings = useLinkSettings(wasFirstRun);
   const search = useSearch({ from: '/links' });
   const navigate = useNavigate();
   const [typed, setTyped] = useState('');
@@ -87,11 +89,12 @@ export function Links() {
     typed === '' &&
     query === '' &&
     list.isSuccess &&
-    list.fetchStatus === 'idle' &&
+    (list.fetchStatus === 'idle' || wasFirstRun) &&
     !list.hasNextPage &&
     links.length === 0;
   const inclusive = useTrackedLinks('', true, checkArchive);
-  const archiveReady = checkArchive && inclusive.isSuccess && inclusive.fetchStatus === 'idle';
+  const archiveReady =
+    checkArchive && inclusive.isSuccess && (inclusive.fetchStatus === 'idle' || wasFirstRun);
   const archivedOnly =
     archiveReady &&
     inclusive.data.pages.some((page) => page.links.length > 0) &&
@@ -101,6 +104,7 @@ export function Links() {
     settings.ready &&
     !inclusive.hasNextPage &&
     inclusive.data.pages.every((page) => page.links.length === 0);
+  useEffect(() => setWasFirstRun(firstRun), [firstRun]);
   if (phone)
     links.sort(
       (a, b) => b.counts.conversions - a.counts.conversions || b.counts.clicks - a.counts.clicks,

@@ -46,3 +46,15 @@ export function parseArgs(argv: string[]): {
   commit?: string;
   version?: string;
 };
+/** Contexts of RELEASE_TARGETS whose latest status is not success. */
+export function missingReleaseStatuses(
+  statuses: Map<string, string>,
+  options?: { liveSuites?: boolean },
+): Promise<string[]>;
+export function requiredStatuses(
+  sha: string,
+  cwd: string,
+  run?: (cmd: string, args: string[], options: { cwd: string }) => string,
+): Map<string, string>;
+/** Whether the candidate or its ancestors carry the live suites. */
+export function hasLiveSuites(sha: string, cwd: string): boolean;

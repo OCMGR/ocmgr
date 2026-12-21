@@ -16,14 +16,17 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
+import { connectionActivated } from '../src/connection-activation.js';
 import { createConnection, updateConnection } from '../src/connections.js';
+import { isPermanentJobError } from '../src/errors.js';
 import {
   acknowledgePieceEffects,
+  ERROR_POLL_INTERVAL_MS,
   type PieceJobRuntime,
   pieceJobs,
   pollPiece,
 } from '../src/piece-jobs.js';
-import { readPieceStore } from '../src/piece-store.js';
+import { readPieceStore, writePieceStore } from '../src/piece-store.js';
 import { verifyConnection } from '../src/setup.js';
 import { listConnections } from '../src/unmerge.js';
 
@@ -199,6 +202,7 @@ describe.skipIf(databaseUrl() === null)('piece polling health timestamps', () =>
       limited = false;
       await run();
       expect((await state())?.enabled).toBe(true);
+      expect((await state())?.lastError).toBeNull();
       expect(calls.splice(0)).toEqual(['PUT First1', 'PUT First1']);
 
       limited = true;
@@ -227,6 +231,170 @@ describe.skipIf(databaseUrl() === null)('piece polling health timestamps', () =>
       expect((await state())?.enabled).toBe(false);
     },
   );
+
+  it('tries a piece source that was already failing once every six hours, and a healthy one again soon', async () => {
+    const ws = await seedWorkspace(t.system);
+    const mapping = pieceMapping('youtube');
+    const connector = createPieceConnector(mapping) as unknown as Connector;
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(
+        tx,
+        {
+          kind: 'piece:youtube',
+          config: { uploads_playlist: `UU${'b'.repeat(22)}` },
+          credentials: { access_token: 'test-token' },
+        },
+        connector,
+      ),
+    );
+    let calls = 0;
+    let rateLimit: number | undefined;
+    const { poll } = pieceJobs({
+      connectorFor: () => connector,
+      mappingFor: () => mapping,
+      dispatch: async () => {},
+      invoke: async () => {
+        calls++;
+        if (rateLimit !== undefined)
+          return { ok: false, error: 'rate_limit', retryAfterSeconds: rateLimit };
+        throw new Error('provider down');
+      },
+    } as PieceJobRuntime);
+    const now = new Date();
+    const run = (retryCount = 0) =>
+      poll.run(
+        { workspaceId: ws, connectionId: connection.id } as never,
+        {
+          db: t.db,
+          retryCount,
+          now: () => now,
+          log: () => {},
+        } as never,
+      );
+    const state = async () =>
+      (await t.db.tenant(ws, (tx) => readPieceStore(tx, connection.id))).state;
+    const makeDue = (patch: Partial<typeof schema.pieceStates.$inferInsert> = {}) =>
+      t.db.tenant(ws, (tx) =>
+        tx
+          .update(schema.pieceStates)
+          .set({ nextPollAt: new Date(Date.now() - 1000), ...patch })
+          .where(eq(schema.pieceStates.connectionId, connection.id)),
+      );
+    const failure = async (retryCount = 0) => {
+      const error = await run(retryCount).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(Error);
+      return error;
+    };
+
+    // A first failure on a healthy source: retried by pg-boss, polled again in five minutes.
+    expect(isPermanentJobError(await failure())).toBe(false);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + 300_000);
+
+    // An early redelivery does no I/O. Even a late last retry belongs to the same job.
+    expect(poll.work?.includeMetadata).toBe(true);
+    await run(1);
+    expect(calls).toBe(1);
+    for (const retry of [1, 5]) {
+      await makeDue();
+      expect(isPermanentJobError(await failure(retry))).toBe(false);
+      expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + 300_000);
+    }
+
+    // The next scheduled poll finds it still failing: one attempt, then six hours.
+    await makeDue();
+    expect(isPermanentJobError(await failure())).toBe(true);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + ERROR_POLL_INTERVAL_MS);
+    expect((await state())?.lastError).toBe(
+      'Piece invocation failed; verify credentials and installed pin.',
+    );
+
+    await run(1);
+    expect(calls).toBe(4);
+
+    // A real provider deadline wins even for a broken source.
+    rateLimit = 3600;
+    await makeDue();
+    expect(isPermanentJobError(await failure())).toBe(false);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + 3600_000);
+    rateLimit = undefined;
+    await makeDue();
+    expect(isPermanentJobError(await failure())).toBe(false);
+    rateLimit = Number.NaN;
+    await makeDue();
+    expect(isPermanentJobError(await failure())).toBe(true);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + ERROR_POLL_INTERVAL_MS);
+    rateLimit = undefined;
+
+    // Busy is local pressure, not a broken source.
+    await makeDue({ lastError: PIECE_BUSY_MESSAGE });
+    expect(isPermanentJobError(await failure())).toBe(false);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + 300_000);
+
+    // A connection in `error` (a failed backfill put it there) counts as already broken.
+    await makeDue({ lastError: null });
+    await t.db.tenant(ws, (tx) =>
+      tx
+        .update(schema.connections)
+        .set({ status: 'error' })
+        .where(eq(schema.connections.id, connection.id)),
+    );
+    expect(isPermanentJobError(await failure())).toBe(true);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + ERROR_POLL_INTERVAL_MS);
+    expect(calls).toBe(9);
+  });
+
+  it('wakes a repaired piece after verification, a new token or reconnect', async () => {
+    const ws = await seedWorkspace(t.system);
+    const connector = createPieceConnector(pieceMapping('youtube')) as unknown as Connector;
+    const { id } = await t.db.tenant(ws, (tx) =>
+      createConnection(
+        tx,
+        {
+          kind: 'piece:youtube',
+          config: { uploads_playlist: `UU${'c'.repeat(22)}` },
+          credentials: { access_token: 'old-token' },
+        },
+        connector,
+      ),
+    );
+    const state = () => t.db.tenant(ws, async (tx) => (await readPieceStore(tx, id)).state);
+    const fail = () =>
+      t.db.tenant(ws, (tx) =>
+        tx
+          .update(schema.pieceStates)
+          .set({ nextPollAt: new Date(Date.now() + ERROR_POLL_INTERVAL_MS), lastError: 'failed' })
+          .where(eq(schema.pieceStates.connectionId, id)),
+      );
+    await fail();
+    const verified = await verifyConnection((fn) => t.db.tenant(ws, fn), id, {
+      connectorFor: () => ({
+        ...connector,
+        verify: async () => ({ ok: true, message: 'Verified.', details: {} }),
+      }),
+      credentialsFor: (_connector, stored) => stored,
+      publicUrl: 'https://ocmgr.test',
+    });
+    expect(verified.ok).toBe(true);
+    expect((await state())?.nextPollAt.getTime()).toBeLessThanOrEqual(Date.now());
+    await fail();
+    await t.db.tenant(ws, (tx) =>
+      updateConnection(tx, {
+        connectionId: id,
+        config: {},
+        credentials: { access_token: 'new-token' },
+        connectorFor: () => connector,
+      }),
+    );
+    expect((await state())?.lastError).toBeNull();
+    expect((await state())?.nextPollAt.getTime()).toBeLessThanOrEqual(Date.now());
+    await fail();
+    await t.db.tenant(ws, (tx) => connectionActivated(tx, id));
+    expect((await state())?.lastError).toBeNull();
+    expect((await state())?.nextPollAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
 
   it('keeps the last verify answer when the worker was too busy to try', async () => {
     const ws = await seedWorkspace(t.system);
@@ -399,9 +567,48 @@ describe.skipIf(databaseUrl() === null)('piece polling health timestamps', () =>
     expect(await pollPiece(t.db, ws, connection.id, runtime)).toEqual(effects);
     expect((await read())?.lastSuccessAt).toBe(emptyResult?.lastSuccessAt);
     if (!effects) throw new Error('missing empty poll effects');
+    const dispatch = vi.fn().mockRejectedValue(new Error('dispatch failed'));
+    const { poll } = pieceJobs({ ...runtime, dispatch });
+    const now = new Date();
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        poll.run({ workspaceId: ws, connectionId: connection.id }, {
+          db: t.db,
+          now: () => now,
+          log: () => {},
+        } as never),
+      ).rejects.toThrow('Piece polling failed');
+    }
+    const pending = await t.db.tenant(ws, (tx) => readPieceStore(tx, connection.id));
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(pending.state?.nextPollAt.getTime()).toBe(now.getTime() + 300_000);
+    expect(pending.state?.lastError).toBeNull();
     await acknowledgePieceEffects(t.db, ws, connection.id, effects.id);
     expect(await pollPiece(t.db, ws, connection.id, runtime)).toBeNull();
     expect((await read())?.lastSuccessAt).toBe(emptyResult?.lastSuccessAt);
+
+    // A webhook can commit between reading the cursor and saving the page.
+    await due();
+    const racing = pieceJobs({
+      ...runtime,
+      invoke: async (_mapping, input) => {
+        await t.db.tenant(ws, async (tx) => {
+          const current = await readPieceStore(tx, connection.id);
+          await writePieceStore(tx, connection.id, current.revision, current.store);
+        });
+        return { ok: true, result: { status: 200, body: { items: [] } }, store: input.store };
+      },
+    });
+    await expect(
+      racing.poll.run({ workspaceId: ws, connectionId: connection.id }, {
+        db: t.db,
+        now: () => now,
+        log: () => {},
+      } as never),
+    ).rejects.toThrow('Piece polling failed');
+    const raced = await t.db.tenant(ws, (tx) => readPieceStore(tx, connection.id));
+    expect(raced.state?.lastError).toBeNull();
+    expect(raced.state?.nextPollAt.getTime()).toBe(now.getTime() + 300_000);
 
     fail = true;
     await due();

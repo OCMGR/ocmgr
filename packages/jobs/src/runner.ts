@@ -607,6 +607,9 @@ export function createWorker(options: WorkerOptions): Worker {
     }
     const ctx = {
       ...contextFor(job, row.id, cancelled.signal),
+      ...('retryCount' in row && typeof row.retryCount === 'number'
+        ? { retryCount: row.retryCount }
+        : {}),
       ...(row.groupId ? { groupId: row.groupId } : {}),
       span,
     };
@@ -751,6 +754,7 @@ export function createWorker(options: WorkerOptions): Worker {
           job.name,
           {
             batchSize: w.batchSize ?? 1,
+            ...(w.includeMetadata ? { includeMetadata: true } : {}),
             ...(isBackfillQueue(job.name)
               ? { includeMetadata: true, runWithJob: runBackfillAttempt(schema, job.name, log) }
               : {}),

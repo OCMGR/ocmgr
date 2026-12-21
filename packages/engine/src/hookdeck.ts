@@ -25,6 +25,7 @@ import {
 import { auditDecision } from './decision-audit.js';
 import { ConnectionNotFoundError, WebhookSetupBusyError } from './errors.js';
 import { recordConnectionUnhealthy } from './events-hooks.js';
+import { wakeFailedPiece } from './piece-store.js';
 import { initialSetupCredentials } from './setup-credentials.js';
 
 export const HOOKDECK_API = 'https://api.hookdeck.com/2026-09-01/';
@@ -928,6 +929,7 @@ export async function prepareConnectionWebhook(
         ...Object.fromEntries(Object.entries(generated).filter(([key]) => missing.includes(key))),
       };
       await setCredentials(tx, id, stored, GATEWAY_BOOKKEEPING);
+      if (connector.name.startsWith('piece:')) await wakeFailedPiece(tx, id);
     }
     return {
       row,
@@ -1496,6 +1498,7 @@ export async function prepareConnectionWebhook(
         },
         GATEWAY_BOOKKEEPING,
       );
+      if (isPiece) await wakeFailedPiece(tx, id);
       if (finishingRotation) await auditRotation(tx, 'completed');
     });
     return {

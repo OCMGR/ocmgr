@@ -1,18 +1,24 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { contextFor, RELEASE_TARGETS, TARGETS } from '../scripts/ci-local.mjs';
 import {
   breakingNotes,
   compareVersions,
   type Entry,
   entryFor,
+  hasLiveSuites,
   imageTags,
   insertSection,
   latestVersion,
+  missingReleaseStatuses,
   nextVersion,
   parseArgs,
   renderSection,
+  requiredStatuses,
   sectionBody,
 } from '../scripts/release-version.mjs';
 
@@ -194,5 +200,83 @@ describe('the command line', () => {
     const scripts = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts;
     expect(scripts['release:prepare']).toBe('node scripts/release-version.mjs prepare');
     expect(scripts['release:publish']).toBe('node scripts/release-version.mjs publish');
+  });
+});
+
+describe('publication gate', () => {
+  const green = (targets: readonly string[]) =>
+    new Map(targets.map((target) => [contextFor(target), 'success']));
+  it('requires the live suites as well as every target all runs', async () => {
+    expect(await missingReleaseStatuses(green(RELEASE_TARGETS))).toEqual([]);
+    expect(await missingReleaseStatuses(green(TARGETS))).toEqual([contextFor('live')]);
+    const red = green(RELEASE_TARGETS).set(contextFor('live'), 'failure');
+    expect(await missingReleaseStatuses(red)).toEqual([contextFor('live')]);
+  });
+  it('treats a pending or errored status as not passed', async () => {
+    const statuses = green(RELEASE_TARGETS)
+      .set(contextFor('check'), 'pending')
+      .set(contextFor('live'), 'error');
+    expect(await missingReleaseStatuses(statuses)).toEqual([
+      contextFor('check'),
+      contextFor('live'),
+    ]);
+  });
+  it('does not ask for live of a commit that predates the live suites', async () => {
+    // v0.3.3 (c0cb2f2) was tagged before #95: no scripts/ci-live.mjs, so it
+    // can never carry `local / live`, and finishing its publication must not stall.
+    expect(await missingReleaseStatuses(green(TARGETS), { liveSuites: false })).toEqual([]);
+    expect(await missingReleaseStatuses(new Map(), { liveSuites: false })).toEqual(
+      TARGETS.map(contextFor),
+    );
+  });
+  it('checks every status page and keeps the newest live result', () => {
+    const live = contextFor('live');
+    const statuses = requiredStatuses('HEAD', ROOT, (cmd, args) => {
+      expect(cmd).toBe('gh');
+      expect(args).toEqual(expect.arrayContaining(['--paginate', '--slurp']));
+      return JSON.stringify([
+        { statuses: [{ context: contextFor('check'), state: 'success' }] },
+        { statuses: [{ context: live, state: 'failure' }] },
+        { statuses: [{ context: live, state: 'success' }] },
+      ]);
+    });
+    expect(statuses.get(live)).toBe('failure');
+  });
+  it('only waives live before the suites existed, even after a rename', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'release-history-'));
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'user.name=t',
+          '-c',
+          'user.email=t@example.com',
+          ...args,
+        ],
+        { cwd, encoding: 'utf8' },
+      ).trim();
+    const commit = () => git('commit', '--no-gpg-sign', '--allow-empty', '-m', 'fixture');
+    try {
+      git('init', '-q');
+      commit();
+      const old = git('rev-parse', 'HEAD');
+      mkdirSync(join(cwd, 'scripts'));
+      writeFileSync(join(cwd, 'scripts/ci-live.mjs'), '');
+      git('add', 'scripts');
+      commit();
+      expect(hasLiveSuites('HEAD', cwd)).toBe(true);
+      expect(hasLiveSuites(old, cwd)).toBe(false);
+      git('mv', 'scripts/ci-live.mjs', 'scripts/renamed.mjs');
+      commit();
+      expect(hasLiveSuites('HEAD', cwd)).toBe(true);
+      expect(() => hasLiveSuites('0'.repeat(40), cwd)).toThrow();
+      writeFileSync(join(cwd, '.git/shallow'), `${git('rev-parse', 'HEAD')}\n`);
+      expect(() => hasLiveSuites('HEAD', cwd)).toThrow(/shallow/);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });

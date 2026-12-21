@@ -32,8 +32,8 @@
  *    --retry instead retests the retained candidate. Green accepted candidates
  *    survive driver restarts even when newer notes have merged.
  *
- * `publish` refuses a commit without every `local / …` status green, one that
- * is not on main, and a version whose tag already points somewhere else.
+ * `publish` refuses a commit without every RELEASE_TARGETS status green (`all`
+ * and `live`; `all` alone for a commit from before the live suites), one that is not on main, and a version whose tag already points somewhere else.
  * Running it again after a partial failure finishes what is missing.
  */
 import { spawnSync } from 'node:child_process';
@@ -284,23 +284,44 @@ export function pendingRelease({ cwd = ROOT, ref = 'origin/main' } = {}) {
   throw new Error(`cannot find the commit that wrote ${version} in ${CHANGELOG}`);
 }
 
-function requiredStatuses(sha, cwd) {
-  const list = JSON.parse(
-    must(
+export function requiredStatuses(sha, cwd, run = must) {
+  const pages = JSON.parse(
+    run(
       'gh',
-      ['api', `repos/${REPO}/commits/${sha}/status`, '--jq', '[.statuses[]|{context,state}]'],
+      ['api', '--paginate', '--slurp', `repos/${REPO}/commits/${sha}/status?per_page=100`],
       { cwd },
-    ) || '[]',
+    ),
   );
   const latest = new Map();
-  for (const s of list) if (!latest.has(s.context)) latest.set(s.context, s.state); // newest first
+  for (const { statuses } of pages)
+    for (const { context, state } of statuses) if (!latest.has(context)) latest.set(context, state); // newest first
   return latest;
 }
 
-async function fullCiPassed(sha, cwd) {
-  const { TARGETS, contextFor } = await import(join(ROOT, 'scripts/ci-local.mjs'));
-  const statuses = requiredStatuses(sha, cwd);
-  return TARGETS.map(contextFor).filter((c) => statuses.get(c) !== 'success');
+/**
+ * A release needs every target `all` runs and the live suites (RELEASE_TARGETS),
+ * except that a commit from before the live suites existed (#95) cannot run
+ * them and so is held to `all` alone: v0.3.3 was tagged that way, and finishing
+ * or re-running its publication must not stall on a status it can never carry.
+ */
+export async function missingReleaseStatuses(statuses, { liveSuites = true } = {}) {
+  const { RELEASE_TARGETS, contextFor } = await import(join(ROOT, 'scripts/ci-local.mjs'));
+  return RELEASE_TARGETS.filter((target) => liveSuites || target !== 'live')
+    .map(contextFor)
+    .filter((c) => statuses.get(c) !== 'success');
+}
+
+/** Removing or renaming the suites cannot restore the pre-#95 exemption. */
+export function hasLiveSuites(sha, cwd) {
+  const path = 'scripts/ci-live.mjs';
+  if (must('git', ['ls-tree', '--name-only', sha, path], { cwd })) return true;
+  if (must('git', ['log', '-1', '--full-history', '--format=%H', sha, '--', path], { cwd }))
+    return true;
+  if (must('git', ['rev-parse', '--is-shallow-repository'], { cwd }) === 'true')
+    throw new Error(
+      `Cannot verify whether ${sha} predates live CI in a shallow checkout. Fetch the full history and retry.`,
+    );
+  return false;
 }
 
 function pullRequest(number, cwd) {
@@ -407,10 +428,11 @@ async function publish(options) {
   if (tagged && tagged !== commit) throw new Error(`${tag} already points to another commit`);
   if (sh('git', ['merge-base', '--is-ancestor', commit, 'origin/main'], { cwd }).status !== 0)
     throw new Error(`${commit} is not on main`);
-  const missing = await fullCiPassed(commit, cwd);
+  const liveSuites = hasLiveSuites(commit, cwd);
+  const missing = await missingReleaseStatuses(requiredStatuses(commit, cwd), { liveSuites });
   if (missing.length)
     throw new Error(
-      `${commit.slice(0, 8)} has not passed full CI (${missing.join(', ')}); run pnpm ci:local all on it first`,
+      `${commit.slice(0, 8)} has not passed full CI (${missing.join(', ')}); run pnpm ci:local all${liveSuites ? ' live' : ''} on it first`,
     );
   const changelog = must('git', ['show', `${commit}:${CHANGELOG}`], { cwd });
   const notes = sectionBody(changelog, version);
