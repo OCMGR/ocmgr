@@ -3,6 +3,7 @@
  * against that policy, and its connection settings. Also the "Add gateway"
  * form, which starts with no fields allowed.
  */
+import { useIsMutating } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type Gateway,
@@ -17,6 +18,7 @@ import {
   useUpdateGateway,
 } from '../../api/gateways.js';
 import { useConnections } from '../../api/queries.js';
+import { useSession } from '../../api/session.js';
 import { type FieldGroup, fieldGroups, fieldLabel } from '../../lib/gateway-fields.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { inputClass } from '../../ui/Field.js';
@@ -26,7 +28,7 @@ import { ChevronDown, Control, cx, SWITCH_KNOB, SWITCH_TRACK } from '../../ui/pr
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
 import { Tab as TabButton } from '../../ui/Tabs.js';
 import { useToast } from '../../ui/Toast.js';
-import { ProtectedActions } from '../ProtectedActions.js';
+import { ProtectedActions, proposalKey } from '../ProtectedActions.js';
 import { gatewayStatus, gatewayType, needsSignIn, useStartSignIn } from './gateway-helpers.js';
 import { message } from './shared.js';
 
@@ -120,6 +122,11 @@ function Existing({
   const [tab, setTab] = useState<Tab>(needsSignIn(gateway) ? 'settings' : 'access');
   const [access, setAccess] = useState<GuardState>(CLEAN);
   const [settings, setSettings] = useState<GuardState>(CLEAN);
+  const enabled = !!useSession().data?.workflows;
+  const saved = gateway.policy.rules ?? NO_RULES;
+  const [rules, setRules, clearSubmitted] = useRebasedDraft(saved, rebaseRules);
+  const rulesDirty = enabled && !sameRules(rules, saved);
+  const sending = useIsMutating({ mutationKey: proposalKey(gateway.id) }) > 0;
   // Closing waits for the guard to drop the unsaved edits of a deleted gateway.
   const [deleted, setDeleted] = useState(false);
   useEffect(() => {
@@ -149,13 +156,23 @@ function Existing({
       {/*
        * Data access and Settings stay mounted to keep their drafts across tabs.
        * They share one guard so closing opens at most one dialog. Preview and
-       * Protected actions remount for fresh verdicts, rules and tool lists.
+       * Protected actions remount for fresh verdicts, reviews and tool lists.
        */}
       <SettingsLeaveGuard
-        dirty={!deleted && (access.dirty || settings.dirty)}
-        pending={!deleted && (access.pending || settings.pending)}
+        dirty={!deleted && (access.dirty || settings.dirty || rulesDirty)}
+        pending={!deleted && (access.pending || settings.pending || (enabled && sending))}
       />
-      {tab === 'access' && <ProtectedActions gateway={gateway} />}
+      {tab === 'access' && (
+        <ProtectedActions
+          gateway={gateway}
+          enabled={enabled}
+          rules={rules}
+          setRules={setRules}
+          dirty={rulesDirty}
+          sending={sending}
+          onSubmitted={clearSubmitted}
+        />
+      )}
       <div hidden={tab !== 'access'} className="contents">
         {gateway.policy.version !== 2 && (
           <DataAccess
@@ -272,25 +289,86 @@ function sameList(a: readonly string[], b: readonly string[]) {
 }
 
 // Rebase during render so React never commits a submit handler with stale grants.
-function useDraft<T extends string | boolean | string[]>(
+function useRebasedDraft<T extends string | boolean | unknown[]>(
+  saved: T,
+  rebase: (saved: T, baseline: T, draft: T) => T,
+) {
+  const [state, setState] = useState({ saved, draft: saved, edit: 0 });
+  if (saved !== state.saved) {
+    setState({ ...state, saved, draft: rebase(saved, state.saved, state.draft) });
+  }
+  function update(next: T | ((draft: T) => T)) {
+    setState((prev) => ({
+      saved: prev.saved,
+      draft: typeof next === 'function' ? next(prev.draft) : next,
+      edit: prev.edit + 1,
+    }));
+  }
+  // A refetch can change the baseline during a send. Only a later edit needs protecting.
+  function clearSubmitted() {
+    setState((prev) => (prev.edit === state.edit ? { ...prev, draft: prev.saved } : prev));
+  }
+  return [state.draft, update, clearSubmitted] as const;
+}
+
+function useDraft<T extends string | boolean>(
   saved: T,
   normalize: (value: T) => unknown = (v) => v,
 ) {
-  const [baseline, setBaseline] = useState(saved);
-  const [draft, setDraft] = useState(saved);
-  if (Array.isArray(saved) && Array.isArray(baseline) && Array.isArray(draft)) {
-    if (saved !== baseline && !sameList(saved, baseline)) {
-      // Replay only local removals and additions. A remote revocation must stick.
-      const kept = saved.filter((item) => !baseline.includes(item) || draft.includes(item));
-      const added = draft.filter((item) => !baseline.includes(item) && !saved.includes(item));
-      setDraft([...kept, ...added] as T);
-      setBaseline(saved);
+  return useRebasedDraft(saved, (next, baseline, draft) =>
+    normalize(draft) === normalize(baseline) ? next : draft,
+  );
+}
+
+const EMPTY_LIST: string[] = [];
+function rebaseList(saved: string[], baseline: string[], draft: string[]) {
+  const kept = saved.filter((item) => !baseline.includes(item) || draft.includes(item));
+  const added = draft.filter((item) => !baseline.includes(item) && !saved.includes(item));
+  return [...kept, ...added];
+}
+
+type Rules = NonNullable<GatewayPolicy['rules']>;
+const NO_RULES: Rules = [];
+
+function sameRules(a: Rules, b: Rules) {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  const byTool = new Map(b.map((r) => [r.tool, r]));
+  return a.every((rule) => {
+    const other = byTool.get(rule.tool);
+    return (
+      other?.fingerprint === rule.fingerprint &&
+      Object.keys(rule.inputs).length === Object.keys(other.inputs).length &&
+      Object.entries(rule.inputs).every(([path, fields]) =>
+        sameList(fields, other.inputs[path] ?? []),
+      )
+    );
+  });
+}
+
+function rebaseRules(saved: Rules, baseline: Rules, draft: Rules): Rules {
+  if (sameRules(baseline, draft)) return saved;
+  const before = new Map(baseline.map((r) => [r.tool, r]));
+  const local = new Map(draft.map((r) => [r.tool, r]));
+  // Start with today's tools and fingerprints. Editing an input never restores a revoked tool.
+  const result = saved.flatMap((rule) => {
+    const original = before.get(rule.tool);
+    const edited = local.get(rule.tool);
+    if (edited === original) return [rule];
+    if (!edited) return [];
+    const inputs = { ...rule.inputs };
+    const prior = original?.inputs ?? {};
+    for (const path of new Set([...Object.keys(prior), ...Object.keys(edited.inputs)])) {
+      const fields = edited.inputs[path];
+      if (sameList(prior[path] ?? [], fields ?? [])) continue;
+      if (fields) inputs[path] = fields;
+      else delete inputs[path];
     }
-  } else if (saved !== baseline) {
-    if (normalize(draft) === normalize(baseline)) setDraft(saved);
-    setBaseline(saved);
-  }
-  return [draft, setDraft] as const;
+    return [{ ...rule, inputs }];
+  });
+  return result.concat(
+    draft.filter((r) => !before.has(r.tool) && !saved.some((s) => s.tool === r.tool)),
+  );
 }
 
 function DataAccess({
@@ -309,9 +387,9 @@ function DataAccess({
   const policy = gateway.policy;
   const save = useSetGatewayPolicy(gateway.id);
   const toast = useToast();
-  const [fields, setFields] = useDraft<string[]>(policy.fields ?? []);
+  const [fields, setFields] = useRebasedDraft(policy.fields ?? EMPTY_LIST, rebaseList);
   const [onlyTools, setOnlyTools] = useDraft(policy.tools !== undefined);
-  const [tools, setTools] = useDraft<string[]>(policy.tools ?? []);
+  const [tools, setTools] = useRebasedDraft(policy.tools ?? EMPTY_LIST, rebaseList);
   const [embed, setEmbed] = useDraft(policy.embed ?? false);
   const [perCall, setPerCall] = useDraft(String(policy.max_members_per_call ?? 50), Number);
   const [planOver, setPlanOver] = useDraft(String(policy.require_plan_over ?? 10), Number);
