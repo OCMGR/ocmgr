@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Actor, SourceKind } from '@ocmgr/core';
 import { MessageDeliveryError, TEAMS_USER_ID } from '@ocmgr/core';
 import { lockWorkspace, type TenantTx } from '@ocmgr/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { checkTeamCard, confirmTeamCard } from '../community-actions.js';
 import { ROUTING_TEST_COOLDOWN_SECONDS } from '../constants.js';
 import { erasedGuard, notErasedIdentitySql } from '../erasedGuard.js';
@@ -15,7 +15,7 @@ import {
   safeFailureReason,
 } from '../errors.js';
 import { idempotentPost } from '../idempotency.js';
-import { resolveMemberId } from '../member-resolution.js';
+import { memberAliasIds, resolveMemberId } from '../member-resolution.js';
 import { messageReceiptKey } from '../message-receipt.js';
 import { operationsAccess } from '../operations-access.js';
 import { previewTransaction } from '../preview.js';
@@ -132,6 +132,29 @@ export async function claimMemberCard(
   // row behind. Refused here, before any row, like every other member write.
   await erasedGuard(tx, [resolved]);
   const since = new Date(now.getTime() - cooldownSeconds * 1000);
+  // The row is keyed by member id, and a merge leaves the absorbed id's row
+  // behind. A card sent under any id that resolves here holds the minute too.
+  const aliases = (await memberAliasIds(tx, resolved)).filter((id) => id !== resolved);
+  if (aliases.length > 0) {
+    const [recent] = await tx
+      .select({ at: sql<Date | string | null>`max(${cardSends.lastSentAt})` })
+      .from(cardSends)
+      .where(
+        and(
+          inArray(cardSends.memberId, aliases),
+          ne(cardSends.memberId, resolved),
+          sql`${cardSends.lastSentAt} > ${since.toISOString()}::timestamptz`,
+        ),
+      );
+    if (recent?.at) {
+      const elapsed = Math.floor((now.getTime() - new Date(recent.at).getTime()) / 1000);
+      throw new RoutingTestCooldownError(
+        resolved,
+        Math.max(1, cooldownSeconds - elapsed),
+        'member',
+      );
+    }
+  }
   await tx
     .insert(cardSends)
     .values({ memberId: resolved, lastSentAt: null, createdAt: now, updatedAt: now })

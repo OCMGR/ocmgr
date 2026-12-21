@@ -35,11 +35,11 @@ import {
   safeAgentNote,
 } from '@ocmgr/events';
 import { lockWorkspace as lockVault } from '@ocmgr/vault';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { erasedGuard } from './erasedGuard.js';
 import { AgentSendCooldownError, RequestRefusedError } from './errors.js';
 import { idempotentPost } from './idempotency.js';
-import { resolveMemberId } from './member-resolution.js';
+import { memberAliasIds, resolveMemberId } from './member-resolution.js';
 import {
   communityAtMost,
   type SendableOrganisation,
@@ -321,7 +321,10 @@ async function routineCooldown(
     .where(
       and(
         eq(d.destinationId, destinationId),
-        subject.kind === 'member' ? eq(d.memberId, subject.id) : eq(d.organisationId, subject.id),
+        // A send recorded under an id merged into this member holds the minute too.
+        subject.kind === 'member'
+          ? inArray(d.memberId, await memberAliasIds(tx, subject.id))
+          : eq(d.organisationId, subject.id),
         sql`${d.createdAt} > ${since.toISOString()}::timestamptz`,
         // A refusal that names something to fix sent nothing and costs nothing.
         sql`not (${d.status} = 'failed' and ${d.errorCode} ~ '^http_4' and ${d.errorCode} <> 'http_429')`,
@@ -637,12 +640,14 @@ async function subscriptionCooldown(
   const action = SENT_ACTION[kind];
   const key = kind === 'member' ? 'memberId' : 'organisationId';
   const since = new Date(now.getTime() - AGENT_SEND_COOLDOWN_SECONDS * 1000);
+  // A claim recorded under an id merged into this member holds the minute too.
+  const subjects = kind === 'member' ? await memberAliasIds(tx, subjectId) : [subjectId];
   const recent = await tx.execute<{ at: Date | string }>(sql`
     select c.created_at as at from audit_events c
     where c.action = ${action}
       and c.after->>'status' = 'sending'
       and c.subjects->>'destinationId' = ${subscriptionId}
-      and c.subjects->>${key} = ${subjectId}
+      and c.subjects->>${key} = any(${sql.param(subjects)}::text[])
       and c.created_at > ${since.toISOString()}::timestamptz
       and not exists (
         select 1 from audit_events o
