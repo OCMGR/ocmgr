@@ -22,16 +22,25 @@ import {
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
-import { mergeMembers, sendMemberCard } from '../src/index.js';
+import {
+  destinationsForMember,
+  membersWithRecentCards,
+  mergeMembers,
+  refreshDeliveriesForMember,
+  sendMemberCard,
+} from '../src/index.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
 
 class RecordedSlack implements MessagePoster {
   readonly posts: MessagePost[] = [];
+  readonly updates: { ref: MessageRef; post: MessagePost }[] = [];
   async post(post: MessagePost): Promise<MessagePostResult> {
     this.posts.push(post);
     return { channelId: post.channelId, ts: `171000000.0000${this.posts.length}` };
   }
-  async update(_ref: MessageRef, _post: MessagePost): Promise<void> {}
+  async update(ref: MessageRef, post: MessagePost): Promise<void> {
+    this.updates.push({ ref, post });
+  }
 }
 
 async function splitAccount(tx: TenantTx, identityId: string): Promise<string> {
@@ -176,5 +185,108 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
         .where(eq(schema.cardSends.memberId, split));
       expect(ada?.at?.getTime()).toBe(now.getTime() - 10_000);
     });
+  });
+
+  /** One posted segment card about `memberId`, on its own rule and segment. */
+  async function segmentCard(tx: TenantTx, connection: string, memberId: string, ts: string) {
+    const [segment] = await tx
+      .insert(schema.segments)
+      .values({ name: `Champions ${ts}` })
+      .returning();
+    if (!segment) throw new Error('Missing segment');
+    const [rule] = await tx
+      .insert(schema.routingRules)
+      .values({
+        name: `Segment ${ts}`,
+        segmentId: segment.id,
+        eventTypes: ['segment.entered'],
+        destinationConnectionId: connection,
+        destinationChannelId: 'C0SEG',
+        enabled: true,
+      })
+      .returning();
+    if (!rule) throw new Error('Missing rule');
+    const [delivery] = await tx
+      .insert(schema.deliveries)
+      .values({
+        ruleId: rule.id,
+        destinationConnectionId: connection,
+        postedConnectionId: connection,
+        channelId: 'C0SEG',
+        eventId: crypto.randomUUID(),
+        memberId,
+        segmentId: segment.id,
+        transition: 'entered',
+        status: 'sent',
+        slackTs: ts,
+        postedAt: new Date(),
+      })
+      .returning();
+    return delivery?.id as string;
+  }
+
+  async function relabel(ws: string, memberIds: string[], connection: string) {
+    const slack = new RecordedSlack();
+    const targets = await t.db.tenant(ws, (tx) => membersWithRecentCards(tx, memberIds));
+    for (const target of targets) {
+      expect(await t.db.tenant(ws, (tx) => destinationsForMember(tx, target))).toEqual([
+        connection,
+      ]);
+      await refreshDeliveriesForMember(t.db, ws, target, {
+        connectionId: connection,
+        poster: slack,
+      });
+    }
+    return { targets, slack };
+  }
+
+  it('relabels a segment card after a second merge', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { b, c, connection } = await t.db.tenant(ws, async (tx) => {
+      const source = await seedConnection(tx);
+      const connection = await seedConnection(tx, 'slack');
+      const a = await seedIdentity(tx, source);
+      const b = await seedIdentity(tx, source, { activity: 2 });
+      const c = await seedIdentity(tx, source, { activity: 4 });
+      await segmentCard(tx, connection, a.memberId, '1.0001');
+      // A into B, then B into C: the card names A, two hops from its holder.
+      await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
+      const merged = await mergeMembers(tx, { memberId: b.memberId, otherMemberId: c.memberId });
+      expect(merged.memberId).toBe(c.memberId);
+      await name(tx, c.memberId, 'Cleo');
+      return { b, c, connection };
+    });
+    // What the second merge reports: its survivor and its loser.
+    const { targets, slack } = await relabel(ws, [c.memberId, b.memberId], connection);
+    expect(targets).toEqual([c.memberId]);
+    expect(slack.updates).toHaveLength(1);
+    expect(slack.updates[0]?.ref).toEqual({ channelId: 'C0SEG', ts: '1.0001' });
+    expect(JSON.stringify(slack.updates[0]?.post)).toContain('Cleo');
+  });
+
+  it('relabels a segment card to whoever holds the account after a split', async () => {
+    const ws = await seedWorkspace(t.system);
+    const { split, b, connection } = await t.db.tenant(ws, async (tx) => {
+      const source = await seedConnection(tx);
+      const connection = await seedConnection(tx, 'slack');
+      const a = await seedIdentity(tx, source);
+      const b = await seedIdentity(tx, source, { activity: 2 });
+      await segmentCard(tx, connection, a.memberId, '1.0002');
+      await segmentCard(tx, connection, b.memberId, '1.0003');
+      await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
+      const split = await splitAccount(tx, a.id);
+      expect(split).not.toBe(b.memberId);
+      await name(tx, split, 'Ada');
+      await name(tx, b.memberId, 'Bea');
+      return { split, b, connection };
+    });
+    // What a split reports: the members it changed.
+    const { targets, slack } = await relabel(ws, [b.memberId, split], connection);
+    expect(targets.sort()).toEqual([b.memberId, split].sort());
+    const byTs = new Map(slack.updates.map((u) => [u.ref.ts, JSON.stringify(u.post)]));
+    expect(byTs.size).toBe(2);
+    expect(byTs.get('1.0002')).toContain('Ada');
+    expect(byTs.get('1.0002')).not.toContain('Bea');
+    expect(byTs.get('1.0003')).toContain('Bea');
   });
 });

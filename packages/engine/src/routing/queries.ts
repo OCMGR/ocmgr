@@ -1,8 +1,8 @@
-import { anyEstimateDisproved, type TenantTx } from '@ocmgr/db';
+import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { RoutingRuleNotFoundError } from '../errors.js';
 import { parseInstantBound } from '../instant.js';
-import { memberAliasIds, resolveMemberId } from '../member-resolution.js';
+import { memberAliasIds, resolveMemberId, resolveMemberIds } from '../member-resolution.js';
 import { DeliveryFilterValidation } from '../query-enums.js';
 
 import { clampLimit, decodeCursor, encodeCursor } from '../query-helpers.js';
@@ -133,6 +133,23 @@ async function relabelFrom(tx: TenantTx) {
 }
 
 /**
+ * The stored member ids whose cards are this member's to relabel.
+ *
+ * A segment card stores the member it was made for, and neither a merge nor a
+ * split rewrites it: after A into B into C it still names A, and after a split
+ * it names an id that now resolves to whoever holds its account. For a member
+ * that is current this is every id resolving to it (`memberAliasIds`). Any
+ * other id — a tombstone, one in another workspace, a typo — is matched only
+ * as stored, as it was before: the preflight hands the job the holder.
+ */
+export async function relabelMemberIds(tx: TenantTx, memberId: string): Promise<string[]> {
+  if (!UUID.test(memberId)) return [memberId];
+  const id = memberId.toLowerCase();
+  const holder = (await resolveMemberIds(tx, [id], 'omit')).get(id);
+  return holder === id ? memberAliasIds(tx, id) : [id];
+}
+
+/**
  * Destination connections that have already posted a card about this member.
  *
  * The relabel job's first question. A member's cards are almost always one or
@@ -145,13 +162,14 @@ export async function destinationsForMember(
   memberId: string,
   since: Date = new Date(Date.now() - RELABEL_WINDOW_DAYS * 86_400_000),
 ): Promise<string[]> {
+  const ids = await relabelMemberIds(tx, memberId);
   const source = await relabelFrom(tx);
   const rows = (
     await tx.execute<{ connection_id: string }>(sql`
       select distinct d.posted_connection_id as connection_id
       ${source}
       where d.status = 'sent' and d.posted_connection_id is not null and d.slack_ts is not null
-        and coalesce(d.member_id, i.member_id) = ${memberId}::uuid
+        and coalesce(d.member_id, i.member_id) = any(${sql.param(ids)}::uuid[])
         and d.posted_at >= ${since.toISOString()}::timestamptz
     `)
   ).rows;
@@ -173,22 +191,39 @@ export async function membersWithRecentCards(
   memberIds: readonly string[],
   since: Date = new Date(Date.now() - RELABEL_WINDOW_DAYS * 86_400_000),
 ): Promise<string[]> {
-  const ids = [...new Set(memberIds.filter((id) => UUID.test(id)))];
+  const ids = [...new Set(memberIds.filter((id) => UUID.test(id)).map((id) => id.toLowerCase()))];
   if (ids.length === 0) return [];
   const source = await relabelFrom(tx);
+  const wanted = sql.join(
+    ids.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
+  // A segment card stored under an id merged away since (A into B, then B
+  // into C) or moved by a split names none of the people a change reports.
+  // Read those too, and keep the ones whose id now resolves to one of them.
   const rows = (
     await tx.execute<{ member_id: string }>(sql`
       select distinct coalesce(d.member_id, i.member_id) as member_id
       ${source}
       where d.status = 'sent' and d.posted_connection_id is not null and d.slack_ts is not null
         and d.posted_at >= ${since.toISOString()}::timestamptz
-        and coalesce(d.member_id, i.member_id) in (${sql.join(
-          ids.map((id) => sql`${id}::uuid`),
-          sql`, `,
-        )})
+        and (coalesce(d.member_id, i.member_id) in (${wanted})
+          or exists (select 1 from ${schema.members} m
+            where m.workspace_id = d.workspace_id and m.id = d.member_id and m.status <> 'active'))
     `)
   ).rows;
-  return rows.map((r) => r.member_id);
+  const asked = new Set(ids);
+  const found = new Set<string>();
+  const stale: string[] = [];
+  for (const { member_id: id } of rows) {
+    if (asked.has(id)) found.add(id);
+    else stale.push(id);
+  }
+  if (stale.length > 0) {
+    for (const holder of (await resolveMemberIds(tx, stale, 'omit')).values())
+      if (asked.has(holder)) found.add(holder);
+  }
+  return [...found];
 }
 
 /**

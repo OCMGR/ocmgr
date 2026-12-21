@@ -23,6 +23,7 @@ import {
 } from './delivery-state.js';
 import { assertDmDestinationIsTeam, namesAPerson } from './destinations.js';
 import { memberCardOf, placeOf, titleOf } from './member-card.js';
+import { relabelMemberIds } from './queries.js';
 import { recordRoutingScopeLoss, routingScopeGeneration } from './readiness.js';
 import { holdForReconnect, ROUTING_RECONNECT_ERROR } from './reconnect-hold.js';
 import {
@@ -741,28 +742,29 @@ export async function refreshDeliveriesForMember(
   const since =
     options.since ??
     new Date((options.now ?? (() => new Date()))().getTime() - RELABEL_WINDOW_DAYS * 86_400_000);
-  const rows = await db.tenant(
-    workspaceId,
-    async (tx) =>
-      (
-        await tx.execute<{
-          id: string;
-          slack_ts: string;
-          channel_id: string;
-          destination_user_id: string | null;
-          destination_connection_id: string;
-        }>(sql`
+  const rows = await db.tenant(workspaceId, async (tx) => {
+    // Segment cards keep the id they were made for: find them by every id
+    // that resolves to this member now, after repeat merges and splits.
+    const ids = await relabelMemberIds(tx, memberId);
+    return (
+      await tx.execute<{
+        id: string;
+        slack_ts: string;
+        channel_id: string;
+        destination_user_id: string | null;
+        destination_connection_id: string;
+      }>(sql`
         select d.id, d.slack_ts, d.channel_id, d.destination_user_id, d.posted_connection_id as destination_connection_id
         ${DELIVERY_FROM}
         where d.status = 'sent' and d.posted_connection_id is not null and d.slack_ts is not null and d.channel_id is not null
-          and coalesce(d.member_id, i.member_id) = ${memberId}::uuid
+          and coalesce(d.member_id, i.member_id) = any(${sql.param(ids)}::uuid[])
           and d.posted_at >= ${since.toISOString()}::timestamptz
         and d.posted_connection_id = ${options.connectionId}::uuid
         order by d.posted_at desc
         limit ${options.limit ?? 50}
       `)
-      ).rows,
-  );
+    ).rows;
+  });
   let edited = 0;
   let failed = 0;
   for (const row of rows) {
