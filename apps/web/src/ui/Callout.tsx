@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cx } from './primitives.js';
+import { cx, textTitle } from './primitives.js';
 
 /**
  * A callout (DESIGN.md, "Callout"): a dot, one title, one muted line, one
@@ -25,7 +25,6 @@ export function Callout({
 }) {
   return (
     <div
-      role={tone === 'attention' ? 'alert' : 'status'}
       className={cx(
         'flex items-center gap-3 rounded-[7px] py-2.5 pr-2.5 pl-3',
         tone === 'accent' ? 'bg-accent-wash' : 'bg-panel',
@@ -39,11 +38,18 @@ export function Callout({
           tone === 'accent' ? 'bg-accent' : tone === 'attention' ? 'bg-danger' : 'bg-muted',
         )}
       />
-      <span className="flex min-w-0 grow flex-col gap-0.5">
+      <span
+        role={tone === 'attention' ? 'alert' : 'status'}
+        className="flex min-w-0 grow flex-col gap-0.5"
+      >
         <span className="text-base font-medium text-ink">{title}</span>
-        {detail !== undefined && <span className="truncate text-fine text-muted">{detail}</span>}
+        {detail != null && (
+          <span className="truncate text-fine text-muted" title={textTitle(detail)}>
+            {detail}
+          </span>
+        )}
       </span>
-      {action !== undefined && <span className="shrink-0">{action}</span>}
+      {action != null && <span className="shrink-0">{action}</span>}
     </div>
   );
 }

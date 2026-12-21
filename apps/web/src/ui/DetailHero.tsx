@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cx } from './primitives.js';
+import { cx, textTitle } from './primitives.js';
 
 /**
  * The top of every detail page (DESIGN.md, "Detail hero"): member,
@@ -9,6 +9,7 @@ import { cx } from './primitives.js';
  * it; admin actions go in the ⋯ menu, never as buttons of their own.
  */
 export function DetailHero({
+  as: Heading = 'h2',
   lead,
   name,
   status,
@@ -16,6 +17,8 @@ export function DetailHero({
   end,
   className,
 }: {
+  /** Use h1 only when there is no PageHeader heading. */
+  as?: 'h1' | 'h2';
   lead?: ReactNode;
   name: ReactNode;
   status?: ReactNode;
@@ -35,10 +38,16 @@ export function DetailHero({
       {lead !== undefined && <div className="shrink-0">{lead}</div>}
       <div className="flex min-w-0 grow flex-col gap-1">
         <div className="flex min-w-0 items-center gap-2.5">
-          <h1 className="truncate text-hero font-semibold text-ink">{name}</h1>
+          <Heading className="truncate text-hero font-semibold text-ink" title={textTitle(name)}>
+            {name}
+          </Heading>
           {status}
         </div>
-        {meta !== undefined && <p className="truncate text-base text-muted">{meta}</p>}
+        {meta !== undefined && (
+          <p className="truncate text-base text-muted" title={textTitle(meta)}>
+            {meta}
+          </p>
+        )}
       </div>
       {end !== undefined && <div className="flex shrink-0 items-center gap-2">{end}</div>}
     </div>

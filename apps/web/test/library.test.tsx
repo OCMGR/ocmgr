@@ -1,12 +1,13 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createRef } from 'react';
 import { expect, it, vi } from 'vitest';
 import { Callout } from '../src/ui/Callout.js';
 import { Card, PropertyRow } from '../src/ui/Card.js';
 import { Checkbox } from '../src/ui/Checkbox.js';
 import { DetailHero } from '../src/ui/DetailHero.js';
 import { Disclosure } from '../src/ui/Disclosure.js';
-import { Select, Textarea } from '../src/ui/Field.js';
+import { Field, Select, Textarea } from '../src/ui/Field.js';
 import { LoadError } from '../src/ui/LoadError.js';
 import { IconButton, MoreIcon } from '../src/ui/primitives.js';
 import { RadioCard } from '../src/ui/RadioCard.js';
@@ -26,7 +27,7 @@ import {
 import { Tab, TabBar } from '../src/ui/Tabs.js';
 import { Toolbar } from '../src/ui/Toolbar.js';
 
-it('marks the current tab and keeps its count out of the label text', async () => {
+it('marks the current tab and includes the count in the button name', async () => {
   const pick = vi.fn();
   render(
     <TabBar label="Source sections">
@@ -61,20 +62,74 @@ it('names a select and a textarea and keeps them native', async () => {
   expect(screen.getByRole('textbox', { name: 'What it is for' })).toHaveAttribute('rows', '3');
 });
 
-it('labels a checkbox with its words and a radio card with its title', async () => {
+it('keeps hints and descriptions out of names and preserves existing descriptions', async () => {
   render(
     <>
-      <Checkbox label="Include team" description="Staff count in totals." />
-      <fieldset>
-        <legend>Agent privacy</legend>
-        <RadioCard name="privacy" value="masked" title="Masked" readOnly checked />
-      </fieldset>
+      <p id="scope">This workspace only.</p>
+      <Field label="Name" hint="Shown in Settings.">
+        <input aria-describedby="scope" />
+      </Field>
+      <Field label="No reply after" hint="1 to 168.">
+        <input type="number" aria-label="No reply after hours" />
+      </Field>
+      <Field label="Window" hint="In days.">
+        <div>
+          <input />
+        </div>
+      </Field>
+      <Checkbox
+        label="Include team"
+        description="Staff count in totals."
+        aria-describedby="scope"
+      />
+      <Checkbox aria-label="Select all" description="On this page." />
     </>,
   );
-  const box = screen.getByRole('checkbox', { name: /Include team/ });
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAccessibleDescription(
+    'This workspace only. Shown in Settings.',
+  );
+  expect(
+    screen.getByRole('spinbutton', { name: 'No reply after hours' }),
+  ).toHaveAccessibleDescription('1 to 168.');
+  expect(screen.getByText('In days.')).not.toHaveAttribute('aria-hidden');
+  const box = screen.getByRole('checkbox', { name: 'Include team' });
+  expect(box).toHaveAccessibleDescription('This workspace only. Staff count in totals.');
   await userEvent.click(box);
   expect(box).toBeChecked();
-  expect(screen.getByRole('radio', { name: /Masked/ })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Select all' })).toHaveAccessibleDescription(
+    'On this page.',
+  );
+});
+
+it('selects one radio card at a time by click and arrow keys', async () => {
+  const user = userEvent.setup();
+  render(
+    <fieldset>
+      <legend>Agent privacy</legend>
+      <p id="scope">Email addresses.</p>
+      <RadioCard
+        name="privacy"
+        value="masked"
+        title="Masked"
+        defaultChecked
+        aria-describedby="scope"
+        description="Show initials."
+        example="p•••@lattice.dev"
+      />
+      <RadioCard name="privacy" value="hidden" title="Hidden" />
+    </fieldset>,
+  );
+  const masked = screen.getByRole('radio', { name: 'Masked' });
+  const hidden = screen.getByRole('radio', { name: 'Hidden' });
+  expect(masked).toHaveAccessibleDescription('Email addresses. Show initials. p•••@lattice.dev');
+  expect(masked).toBeChecked();
+  await user.click(hidden);
+  expect(hidden).toBeChecked();
+  expect(masked).not.toBeChecked();
+  await user.keyboard('{ArrowLeft}');
+  expect(masked).toHaveFocus();
+  expect(masked).toBeChecked();
+  expect(hidden).not.toBeChecked();
 });
 
 it('shows an empty fact as Add… only when a person can fill it', async () => {
@@ -87,12 +142,36 @@ it('shows an empty fact as Add… only when a person can fill it', async () => {
     </Card>,
   );
   expect(screen.getByRole('heading', { level: 3, name: 'Profile' })).toBeVisible();
+  expect(screen.getByText('Staff engineer')).toHaveAttribute('title', 'Staff engineer');
   await userEvent.click(screen.getByRole('button', { name: 'Add location' }));
   expect(add).toHaveBeenCalled();
   expect(screen.getByText('—')).toBeVisible();
 });
 
-it('draws a table with a sorted column, a group, a selected row and a footer', () => {
+it('forwards the body and checkbox refs for an inert list and partial selection', () => {
+  const body = createRef<HTMLTableSectionElement>();
+  const box = createRef<HTMLInputElement>();
+  render(
+    <Table label="Members" framed className="members" frameClassName="frame">
+      <TableHead sticky>
+        <Th>
+          <Checkbox ref={box} aria-label="Select page" />
+        </Th>
+      </TableHead>
+      <TableBody ref={body} inert className="opacity-50" />
+    </Table>,
+  );
+  const table = screen.getByRole('table');
+  expect(table).toHaveClass('members');
+  expect(table.parentElement).toHaveClass('frame', 'overflow-clip');
+  expect(body.current).toHaveAttribute('inert');
+  expect(body.current).toHaveClass('opacity-50');
+  if (!box.current) throw new Error('Missing checkbox ref');
+  box.current.indeterminate = true;
+  expect(screen.getByRole('checkbox', { name: 'Select page' })).toBePartiallyChecked();
+});
+
+it('draws a table with a sorted column, two row groups, a selected row and a footer', () => {
   render(
     <Table label="Members">
       <TableHead>
@@ -112,6 +191,12 @@ it('draws a table with a sorted column, a group, a selected row and a footer', (
           </Td>
         </TableRow>
       </TableBody>
+      <TableBody>
+        <GroupHead label="New members" colSpan={2} />
+        <TableRow>
+          <Td colSpan={2}>Alex</Td>
+        </TableRow>
+      </TableBody>
       <TableFooter colSpan={2}>50 of 4,718 loaded</TableFooter>
     </Table>,
   );
@@ -120,14 +205,22 @@ it('draws a table with a sorted column, a group, a selected row and a footer', (
     'aria-sort',
     'descending',
   );
-  expect(within(table).getByRole('row', { selected: true })).toHaveTextContent('256');
+  const groups = within(table).getAllByRole('rowheader');
+  expect(groups).toHaveLength(2);
+  for (const head of groups) expect(head).toHaveAttribute('scope', 'rowgroup');
+  expect(groups[0]?.closest('tbody')).not.toBe(groups[1]?.closest('tbody'));
+  const row = within(table).getByRole('row', { name: /Priya/ });
+  expect(row).toHaveAttribute('data-selected', 'true');
+  expect(row).not.toHaveAttribute('aria-selected');
+  expect(row).toHaveTextContent('256');
+  expect(within(row).getByText('Staff engineer')).toHaveAttribute('title', 'Staff engineer');
   expect(within(table).getByText('50 of 4,718 loaded')).toBeVisible();
 });
 
 it('says what failed in the same words everywhere, with Try again', async () => {
   const retry = vi.fn();
   render(<LoadError what="deliveries" onRetry={retry} />);
-  expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load deliveries.');
+  expect(screen.getByRole('alert').textContent).toBe('Couldn’t load deliveries.');
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(retry).toHaveBeenCalled();
 });
@@ -146,6 +239,7 @@ it('folds optional settings away until asked', async () => {
 it('lays out page structure: toolbar, hero, settings section, callout, icon button', () => {
   render(
     <>
+      <h1>Members</h1>
       <Toolbar end={<IconButton label="More actions" icon={<MoreIcon />} />}>
         <span>Community</span>
       </Toolbar>
@@ -153,12 +247,27 @@ it('lays out page structure: toolbar, hero, settings section, callout, icon butt
       <SettingsSection title="Your team" description="Keep your staff out of counts." id="team">
         <span>lattice.dev</span>
       </SettingsSection>
-      <Callout tone="attention" title="Slack token expired" detail="Routing paused." />
+      <Callout
+        tone="attention"
+        title="Slack token expired"
+        detail="Routing paused."
+        action={<button type="button">Reconnect</button>}
+      />
     </>,
   );
-  expect(screen.getByRole('toolbar', { name: 'Filters' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'More actions' })).toBeVisible();
-  expect(screen.getByRole('heading', { level: 1, name: 'Priya Raghunathan' })).toBeVisible();
+  expect(screen.getByRole('group', { name: 'Filters' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'More actions' })).toHaveAttribute('type', 'button');
+  expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Members');
+  expect(screen.getByRole('heading', { level: 2, name: 'Priya Raghunathan' })).toBeVisible();
   expect(screen.getByRole('region', { name: 'Your team' })).toHaveTextContent('lattice.dev');
-  expect(screen.getByRole('alert')).toHaveTextContent('Slack token expired');
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent('Slack token expired');
+  expect(alert).toHaveTextContent('Routing paused.');
+  expect(alert).not.toHaveTextContent('Reconnect');
+  expect(screen.getByRole('button', { name: 'Reconnect' })).toBeVisible();
+});
+
+it('lets a standalone hero own the page heading', () => {
+  render(<DetailHero as="h1" name="Slack" />);
+  expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Slack');
 });

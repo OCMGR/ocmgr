@@ -1,5 +1,5 @@
-import type { InputHTMLAttributes, ReactNode } from 'react';
-import { cx } from './primitives.js';
+import { type ComponentPropsWithRef, type ReactNode, useId } from 'react';
+import { cx, describedBy } from './primitives.js';
 
 /**
  * One of two to four choices that each need a sentence (DESIGN.md,
@@ -14,28 +14,46 @@ export function RadioCard({
   example,
   className,
   ...props
-}: Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'title'> & {
+}: Omit<ComponentPropsWithRef<'input'>, 'type' | 'title'> & {
+  name: string;
   title: ReactNode;
   description?: ReactNode;
   /** A short sample of what this choice produces, in mono: `p•••@lattice.dev`. */
   example?: ReactNode;
 }) {
+  const descriptionId = useId();
+  const exampleId = useId();
   return (
     <label
       className={cx(
         'flex items-center gap-3 rounded-panel border px-3.5 py-3',
-        props.checked ? 'border-accent bg-accent-wash' : 'border-rule hover:bg-wash',
+        'border-rule has-[:checked]:border-accent has-[:checked]:bg-accent-wash has-[input:not(:checked)]:hover:bg-wash',
         props.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
         className,
       )}
     >
-      <input {...props} type="radio" className="size-3.5 shrink-0 accent-accent" />
+      <input
+        {...props}
+        type="radio"
+        aria-describedby={describedBy(
+          props['aria-describedby'],
+          description != null ? descriptionId : undefined,
+          example != null ? exampleId : undefined,
+        )}
+        className="size-3.5 shrink-0 accent-accent"
+      />
       <span className="flex min-w-0 grow flex-col gap-0.5">
         <span className="text-base font-semibold text-ink">{title}</span>
-        {description !== undefined && <span className="text-fine text-muted">{description}</span>}
+        {description != null && (
+          <span id={descriptionId} aria-hidden="true" className="text-fine text-muted">
+            {description}
+          </span>
+        )}
       </span>
-      {example !== undefined && (
-        <span className="shrink-0 font-mono text-fine text-muted">{example}</span>
+      {example != null && (
+        <span id={exampleId} aria-hidden="true" className="shrink-0 font-mono text-fine text-muted">
+          {example}
+        </span>
       )}
     </label>
   );

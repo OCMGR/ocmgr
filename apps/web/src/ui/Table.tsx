@@ -1,5 +1,5 @@
-import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from 'react';
-import { cx } from './primitives.js';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
+import { cx, textTitle } from './primitives.js';
 
 /**
  * The one table (DESIGN.md, "Table"): a 36px header of 12px muted labels,
@@ -17,32 +17,39 @@ import { cx } from './primitives.js';
 export function Table({
   label,
   framed = false,
-  children,
   className,
-}: {
+  frameClassName,
+  ...rest
+}: ComponentPropsWithRef<'table'> & {
   /** What a screen reader hears for the table: "Members". */
   label: string;
   framed?: boolean;
-  children: ReactNode;
-  className?: string;
+  /** Extra classes for the wrapper when framed. */
+  frameClassName?: string;
 }) {
   const table = (
     <table
+      {...rest}
       aria-label={label}
-      className={cx('w-full table-fixed border-collapse text-left', !framed && className)}
-    >
-      {children}
-    </table>
+      className={cx('w-full table-fixed border-collapse text-left', className)}
+    />
   );
   if (!framed) return table;
   return (
-    <div className={cx('overflow-hidden rounded-sheet border border-rule', className)}>{table}</div>
+    <div className={cx('overflow-clip rounded-sheet border border-rule', frameClassName)}>
+      {table}
+    </div>
   );
 }
 
-export function TableHead({ children, sticky = false }: { children: ReactNode; sticky?: boolean }) {
+export function TableHead({
+  children,
+  sticky = false,
+  className,
+  ...rest
+}: ComponentPropsWithRef<'thead'> & { sticky?: boolean }) {
   return (
-    <thead className={cx(sticky && 'sticky top-0 z-[1]')}>
+    <thead {...rest} className={cx(sticky && 'sticky top-0 z-[1]', className)}>
       <tr className="h-thead border-b border-rule bg-ground">{children}</tr>
     </thead>
   );
@@ -56,7 +63,7 @@ export function Th({
   className,
   children,
   ...rest
-}: ThHTMLAttributes<HTMLTableCellElement> & {
+}: Omit<ComponentPropsWithRef<'th'>, 'scope' | 'aria-sort'> & {
   align?: 'left' | 'right';
   sorted?: 'ascending' | 'descending';
   /** A fixed lane: `w-[180px]`. Leave one column without it to take the slack. */
@@ -64,6 +71,7 @@ export function Th({
 }) {
   return (
     <th
+      {...rest}
       scope="col"
       aria-sort={sorted}
       className={cx(
@@ -73,7 +81,6 @@ export function Th({
         width,
         className,
       )}
-      {...rest}
     >
       {children}
       {sorted && <span aria-hidden="true">{sorted === 'descending' ? ' ↓' : ' ↑'}</span>}
@@ -81,8 +88,8 @@ export function Th({
   );
 }
 
-export function TableBody({ children }: { children: ReactNode }) {
-  return <tbody>{children}</tbody>;
+export function TableBody(props: ComponentPropsWithRef<'tbody'>) {
+  return <tbody {...props} />;
 }
 
 /** A row. Row actions (one ghost button or a ⋯ menu) go in the last cell. */
@@ -92,20 +99,20 @@ export function TableRow({
   className,
   children,
   ...rest
-}: HTMLAttributes<HTMLTableRowElement> & {
+}: Omit<ComponentPropsWithRef<'tr'>, 'aria-selected'> & {
   density?: 'row' | 'compact';
   selected?: boolean;
 }) {
   return (
     <tr
-      aria-selected={selected || undefined}
+      {...rest}
+      data-selected={selected || undefined}
       className={cx(
         'group/row border-b border-rule',
         density === 'row' ? 'h-row' : 'h-row-compact',
         selected ? 'bg-accent-wash' : 'hover:bg-wash',
         className,
       )}
-      {...rest}
     >
       {children}
     </tr>
@@ -127,7 +134,7 @@ export function Td({
   className,
   children,
   ...rest
-}: TdHTMLAttributes<HTMLTableCellElement> & {
+}: ComponentPropsWithRef<'td'> & {
   kind?: keyof typeof KIND;
   align?: 'left' | 'right';
   /** Only for a table without a header; otherwise the `Th` sets the lane. */
@@ -163,17 +170,21 @@ export function CellAnchor({
   return (
     <span className="flex min-w-0 items-center gap-2.5">
       {lead}
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate">{children}</span>
+      <span className="flex min-w-0 flex-col gap-0.5 [&_:focus-visible]:-outline-offset-2">
+        <span className="truncate" title={textTitle(children)}>
+          {children}
+        </span>
         {secondary !== undefined && secondary !== null && secondary !== '' && (
-          <span className="truncate text-fine font-normal text-muted">{secondary}</span>
+          <span className="truncate text-fine font-normal text-muted" title={textTitle(secondary)}>
+            {secondary}
+          </span>
         )}
       </span>
     </span>
   );
 }
 
-/** A group's label and count across the whole table, on the panel tint. */
+/** Each group gets its own TableBody, starting with its label and count. */
 export function GroupHead({
   label,
   count,
@@ -185,7 +196,7 @@ export function GroupHead({
 }) {
   return (
     <tr className="h-thead border-b border-rule bg-panel">
-      <th scope="colgroup" colSpan={colSpan} className="px-6 text-left text-base font-semibold">
+      <th scope="rowgroup" colSpan={colSpan} className="px-6 text-left text-base font-semibold">
         {label}
         {count !== undefined && count !== null && (
           <span className="font-normal tabular-nums text-fine text-muted"> · {count}</span>

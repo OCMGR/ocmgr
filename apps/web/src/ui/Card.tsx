@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cx } from './primitives.js';
+import { cx, textTitle } from './primitives.js';
 
 /**
  * A card groups facts that belong together (DESIGN.md rule 4, "Property
@@ -63,7 +63,7 @@ export function PropertyRow({
   return (
     <div className="flex min-h-8 items-center gap-3">
       <span className="w-[88px] shrink-0 text-fine text-muted">{label}</span>
-      <span className="min-w-0 grow truncate text-base text-ink">
+      <span className="min-w-0 grow truncate text-base text-ink" title={textTitle(children)}>
         {!empty ? (
           children
         ) : onAdd ? (

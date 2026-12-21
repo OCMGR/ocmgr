@@ -1,5 +1,5 @@
-import type { InputHTMLAttributes, ReactNode } from 'react';
-import { cx } from './primitives.js';
+import { type ComponentPropsWithRef, type ReactNode, useId } from 'react';
+import { cx, describedBy } from './primitives.js';
 
 /** The box itself, for a table row or a header where the label is elsewhere. */
 export const checkboxClass =
@@ -15,25 +15,38 @@ export function Checkbox({
   description,
   className,
   ...props
-}: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & {
+}: Omit<ComponentPropsWithRef<'input'>, 'type'> & {
   label?: ReactNode;
   description?: ReactNode;
 }) {
-  if (label === undefined) {
+  const descriptionId = useId();
+  if (label == null && description == null) {
     return <input {...props} type="checkbox" className={cx(checkboxClass, className)} />;
   }
   return (
     <label
       className={cx(
-        'flex w-fit items-start gap-2 text-base text-ink',
-        props.disabled ? 'cursor-not-allowed text-muted' : 'cursor-pointer',
+        'flex w-fit items-start gap-2 text-base',
+        props.disabled ? 'cursor-not-allowed text-muted' : 'cursor-pointer text-ink',
         className,
       )}
     >
-      <input {...props} type="checkbox" className={cx(checkboxClass, 'mt-px')} />
+      <input
+        {...props}
+        type="checkbox"
+        aria-describedby={describedBy(
+          props['aria-describedby'],
+          description != null ? descriptionId : undefined,
+        )}
+        className={cx(checkboxClass, 'mt-px')}
+      />
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span>{label}</span>
-        {description !== undefined && <span className="text-fine text-muted">{description}</span>}
+        {label != null && <span>{label}</span>}
+        {description != null && (
+          <span id={descriptionId} aria-hidden="true" className="text-fine text-muted">
+            {description}
+          </span>
+        )}
       </span>
     </label>
   );

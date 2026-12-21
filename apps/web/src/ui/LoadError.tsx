@@ -25,14 +25,15 @@ export function LoadError({
   const block = layout === 'block';
   return (
     <div
-      role="alert"
       className={cx(
         'flex items-center',
         block ? 'flex-col justify-center gap-3 px-6 py-10' : 'gap-2.5',
         className,
       )}
     >
-      <p className="text-base text-muted">Couldn’t load {what}.</p>
+      <p role="alert" className="text-base text-muted">
+        Couldn’t load {what}.
+      </p>
       {onRetry && <Control onClick={onRetry}>Try again</Control>}
     </div>
   );

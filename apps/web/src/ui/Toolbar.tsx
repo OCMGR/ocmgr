@@ -11,20 +11,25 @@ export function Toolbar({
   children,
   end,
   label = 'Filters',
+  gutter = true,
   className,
 }: {
   children?: ReactNode;
   end?: ReactNode;
   label?: string;
-  /** Padding and layout only. */
+  /** Set to false inside a parent that already supplies the page gutter. */
+  gutter?: boolean;
+  /** Extra layout classes. For custom side padding, set gutter to false. */
   className?: string;
 }) {
   return (
+    // biome-ignore lint/a11y/useSemanticElements: The group can include navigation and actions outside a form.
     <div
-      role="toolbar"
+      role="group"
       aria-label={label}
       className={cx(
-        'flex min-h-toolbar flex-wrap items-center justify-between gap-2 border-b border-rule px-4 py-2.5 md:px-6',
+        'flex min-h-toolbar flex-wrap items-center justify-between gap-2 border-b border-rule py-2.5',
+        gutter && 'px-4 md:px-6',
         className,
       )}
     >

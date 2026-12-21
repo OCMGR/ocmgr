@@ -3,9 +3,9 @@ import { cx } from './primitives.js';
 
 /**
  * One section of a settings tab (DESIGN.md, "Settings section"): the heading
- * and its one sentence in a 260px lane on the left, the controls on the
- * right. On a phone the lanes stack. Sections sit 32px apart (`gap-8` on the
- * parent), with space, never a rule, between them (rule 4).
+ * and its one sentence share a 220px lane, 40px from the controls. The
+ * lanes stack below 900px. Use 28px between sections (`gap-7` on the parent).
+ * Both this component and the connector panels use the grid in theme.css.
  */
 export function SettingsSection({
   title,
@@ -21,11 +21,8 @@ export function SettingsSection({
   className?: string;
 }) {
   return (
-    <section
-      aria-labelledby={id}
-      className={cx('flex flex-col gap-3 md:flex-row md:items-start md:gap-10', className)}
-    >
-      <div className="flex flex-col gap-1 md:w-[260px] md:shrink-0">
+    <section aria-labelledby={id} className={cx('settings-section flex flex-col gap-3', className)}>
+      <div className="flex flex-col gap-1">
         <h3 id={id} className="text-base font-semibold text-ink">
           {title}
         </h3>

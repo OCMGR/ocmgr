@@ -27,7 +27,7 @@ export function Disclosure({
     <details
       open={defaultOpen || undefined}
       onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined}
-      className={cx('group/disclosure flex flex-col', className)}
+      className={cx('flex flex-col [&[open]>summary>.disclosure]:rotate-90', className)}
     >
       <summary className="flex h-control cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
         <svg
@@ -40,7 +40,7 @@ export function Disclosure({
           strokeLinecap="round"
           strokeLinejoin="round"
           aria-hidden="true"
-          className="shrink-0 text-muted transition-transform group-open/disclosure:rotate-90"
+          className="disclosure shrink-0 text-muted"
         >
           <path d="M9 6l6 6-6 6" />
         </svg>

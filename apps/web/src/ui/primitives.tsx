@@ -25,6 +25,14 @@ export function cx(...parts: (string | false | undefined | null)[]): string {
   return parts.filter((p) => typeof p === 'string' && p !== '').join(' ');
 }
 
+export function textTitle(value: ReactNode) {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+}
+
+export function describedBy(...ids: (string | undefined)[]) {
+  return ids.filter(Boolean).join(' ') || undefined;
+}
+
 /** A key cap: `M`, `⌘K`, `J K`. Mono, boxed only when it stands alone. */
 export function Kbd({ children, boxed = false }: { children: ReactNode; boxed?: boolean }) {
   return (
@@ -115,6 +123,7 @@ export function IconButton({
 }) {
   return (
     <button
+      {...rest}
       type="button"
       aria-label={label}
       title={label}
@@ -124,7 +133,6 @@ export function IconButton({
         variant === 'outline' ? 'border border-rule hover:bg-wash' : 'hover:bg-wash',
         className,
       )}
-      {...rest}
     >
       {icon}
     </button>

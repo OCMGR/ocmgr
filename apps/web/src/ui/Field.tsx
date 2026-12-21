@@ -1,11 +1,15 @@
-import type {
-  InputHTMLAttributes,
-  ReactNode,
-  Ref,
-  SelectHTMLAttributes,
-  TextareaHTMLAttributes,
+import {
+  type AriaAttributes,
+  cloneElement,
+  type InputHTMLAttributes,
+  isValidElement,
+  type ReactNode,
+  type Ref,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+  useId,
 } from 'react';
-import { ChevronDown, cx, SearchIcon } from './primitives.js';
+import { ChevronDown, cx, describedBy, SearchIcon } from './primitives.js';
 
 /**
  * The one text box (DESIGN.md, "Field"): 32px tall, the same
@@ -15,6 +19,8 @@ import { ChevronDown, cx, SearchIcon } from './primitives.js';
  */
 export const inputClass =
   'h-control rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink outline-none placeholder:text-muted focus:border-accent disabled:text-muted';
+
+const CONTROLS = new Set(['input', 'select', 'textarea']);
 
 /**
  * A label above its control: 12px muted, 6px above the box. Fields in one form
@@ -34,11 +40,28 @@ export function Field({
   /** `div` when the field holds more than one control, which a label cannot name. */
   as?: 'label' | 'div';
 }) {
+  const hintId = useId();
+  // The hint describes the control rather than joining its name. That needs the
+  // control itself as the child: around a wrapper element the hint stays part
+  // of the label, so it is never hidden without being announced.
+  const describe =
+    As === 'label' &&
+    hint != null &&
+    isValidElement<AriaAttributes>(children) &&
+    (typeof children.type !== 'string' || CONTROLS.has(children.type));
   return (
     <As className={cx('flex min-w-0 flex-col gap-1.5', className)}>
       <span className="text-fine font-medium text-muted">{label}</span>
-      {children}
-      {hint !== undefined && <span className="text-fine text-muted">{hint}</span>}
+      {describe
+        ? cloneElement(children, {
+            'aria-describedby': describedBy(children.props['aria-describedby'], hintId),
+          })
+        : children}
+      {hint != null && (
+        <span id={hintId} aria-hidden={describe || undefined} className="text-fine text-muted">
+          {hint}
+        </span>
+      )}
     </As>
   );
 }
