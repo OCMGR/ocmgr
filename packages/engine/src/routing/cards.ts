@@ -228,9 +228,11 @@ async function moveMemberCardClaim(
   tx: TenantTx,
   claim: MemberCardClaim,
   memberId: string,
-  now: Date = new Date(),
+  clock: () => Date,
 ): Promise<MemberCardClaim> {
   if (memberId === claim.memberId) return claim;
+  // The wait for credentials or a posting slot may have taken the whole minute.
+  const now = clock();
   await releaseMemberCard(tx, claim, now);
   return claimMemberCard(tx, memberId, now);
 }
@@ -456,7 +458,8 @@ async function sendMemberCardOnce(
       );
     }
   }
-  const now = (options.now ?? (() => new Date()))();
+  const clock = options.now ?? (() => new Date());
+  const now = clock();
   if (input.dryRun) {
     const preview = await previewTransaction(run, async (tx) => {
       const claimed = await claimMemberCard(tx, input.memberId, now);
@@ -542,10 +545,13 @@ async function sendMemberCardOnce(
    */
   const worthRetryingAtOnce = (err: unknown): boolean =>
     !(err instanceof MessageDeliveryError) || !err.retryable;
+  const possibleClaims = new Set([claim]);
   const giveBack = async (): Promise<void> => {
     if (posted) return;
     try {
-      await run((tx) => releaseMemberCard(tx, claim, now));
+      await run(async (tx) => {
+        for (const held of possibleClaims) await releaseMemberCard(tx, held, held.claimedAt);
+      });
     } catch {
       // A cooldown that outlives its send is a minute's wait, not a fault
       // worth replacing the caller's own error with.
@@ -594,10 +600,12 @@ async function sendMemberCardOnce(
         if (binding) await checkTeamCard(tx, binding.access, binding.id, subject.member.id);
         // A split since the claim may have moved the account: charge the
         // minute to the member this card is about, under this fence.
-        const moved = await moveMemberCardClaim(tx, claim, subject.member.id, now);
+        const moved = await moveMemberCardClaim(tx, claim, subject.member.id, clock);
+        // A commit can lose its acknowledgement. Remember the claim now so
+        // giveBack can release it even if run throws. A rollback leaves no match.
+        possibleClaims.add(moved);
         return { message: buildRoutingMessage(subject), claim: moved };
       });
-      // Only once that transaction has committed is the moved claim ours.
       claim = prepared.claim;
       return prepared.message;
     });

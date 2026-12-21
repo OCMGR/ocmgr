@@ -5,9 +5,8 @@
  *    network waits) prepares the card in a second transaction. A split that
  *    commits in between can move the requested account to somebody else; the
  *    cooldown and the record must follow the person the card is about.
- * 2. A segment card stores the member it was made for. Relabelling must still
- *    find it after a second merge and after a split, through every id that
- *    resolves to the member now.
+ * 2. A segment card keeps the id it was made for. Only that id's job should
+ *    edit it, even when the card now shows somebody else's name.
  */
 import type { MessagePost, MessagePoster, MessagePostResult, MessageRef } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
@@ -71,9 +70,9 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
     await t?.close();
   });
 
-  it('charges the cooldown to whoever holds the account when a split lands mid-send', async () => {
+  async function mergedPair() {
     const ws = await seedWorkspace(t.system);
-    const { a, b, destination } = await t.db.tenant(ws, async (tx) => {
+    return t.db.tenant(ws, async (tx) => {
       const source = await seedConnection(tx);
       const destination = await seedConnection(tx, 'slack');
       const a = await seedIdentity(tx, source);
@@ -82,12 +81,16 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
       await name(tx, b.memberId, 'Bea');
       const merged = await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
       expect(merged.memberId).toBe(b.memberId);
-      return { a, b, destination };
+      return { ws, a, b, destination };
     });
+  }
+
+  it('starts the split member’s minute at preparation even after a 65 second wait', async () => {
+    const { ws, a, b, destination } = await mergedPair();
     const run = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, fn);
     const slack = new RecordedSlack();
     let split = '';
-    const now = new Date();
+    let now = new Date();
     // The card is asked for by the absorbed id, from a page opened before the
     // merge. Its claim resolves to Bea; the split, on another connection,
     // commits while the send waits for its credential.
@@ -97,6 +100,7 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
         run,
         now: () => now,
         posterFor: async () => {
+          now = new Date(now.getTime() + 65_000);
           split = await t.db.tenant(ws, async (tx) => {
             const member = await splitAccount(tx, a.id);
             await name(tx, member, 'Ada');
@@ -122,31 +126,74 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
         .where(eq(schema.auditEvents.action, 'routing.card_sent'));
       expect(audit?.subjects).toMatchObject({ memberId: split });
     });
-    // Bea was not carded, so her card goes out at once; Ada's waits.
+    // Ada's next card must wait even though the original claim has expired.
+    now = new Date(now.getTime() + 1_000);
+    await expect(
+      sendMemberCard(
+        { memberId: split, connectionId: destination, channelId: 'C0WINS' },
+        { run, now: () => now, posterFor: async () => ({ poster: slack }) },
+      ),
+    ).rejects.toMatchObject({ retryAfterSeconds: 59 });
+    expect(slack.posts).toHaveLength(1);
     await expect(
       sendMemberCard(
         { memberId: b.memberId, connectionId: destination, channelId: 'C0WINS' },
         { run, now: () => now, posterFor: async () => ({ poster: slack }) },
       ),
     ).resolves.toMatchObject({ sent: true, memberId: b.memberId });
+  });
+
+  it('restores both previous send times when the prepare commit acknowledgement is lost', async () => {
+    const { ws, a, b, destination } = await mergedPair();
+    const run = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, fn);
+    const slack = new RecordedSlack();
+    const input = { memberId: a.memberId, connectionId: destination, channelId: 'C0WINS' };
+    const now = new Date();
+    const beforeBea = new Date(now.getTime() - 120_000);
+    const beforeAda = new Date(now.getTime() - 90_000);
+    await run((tx) =>
+      tx.insert(schema.cardSends).values({ memberId: b.memberId, lastSentAt: beforeBea }),
+    );
+    let split = '';
+    let lost = false;
+    const result = await sendMemberCard(input, {
+      now: () => now,
+      posterFor: async () => {
+        split = await run(async (tx) => {
+          const member = await splitAccount(tx, a.id);
+          await tx.insert(schema.cardSends).values({ memberId: member, lastSentAt: beforeAda });
+          return member;
+        });
+        return { poster: slack };
+      },
+      run: async (fn) => {
+        const value = await run(fn);
+        // The first transaction after the split prepares the card and moves the claim.
+        if (split && !lost) {
+          lost = true;
+          throw new Error('commit acknowledgement lost');
+        }
+        return value;
+      },
+    });
+    expect(lost).toBe(true);
+    expect(result.sent).toBe(false);
+    expect(slack.posts).toHaveLength(0);
+    const claims = await run((tx) =>
+      tx
+        .select({ id: schema.cardSends.memberId, at: schema.cardSends.lastSentAt })
+        .from(schema.cardSends),
+    );
+    expect(claims.find((c) => c.id === b.memberId)?.at).toEqual(beforeBea);
+    expect(claims.find((c) => c.id === split)?.at).toEqual(beforeAda);
     await expect(
-      sendMemberCard(
-        { memberId: split, connectionId: destination, channelId: 'C0WINS' },
-        { run, now: () => now, posterFor: async () => ({ poster: slack }) },
-      ),
-    ).rejects.toMatchObject({ retryAfterSeconds: 60 });
+      sendMemberCard(input, { run, now: () => now, posterFor: async () => ({ poster: slack }) }),
+    ).resolves.toMatchObject({ sent: true, memberId: split });
+    expect(slack.posts).toHaveLength(1);
   });
 
   it('refuses the card when the account moved to somebody still in their cooldown', async () => {
-    const ws = await seedWorkspace(t.system);
-    const { a, b, destination } = await t.db.tenant(ws, async (tx) => {
-      const source = await seedConnection(tx);
-      const destination = await seedConnection(tx, 'slack');
-      const a = await seedIdentity(tx, source);
-      const b = await seedIdentity(tx, source, { activity: 2 });
-      await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
-      return { a, b, destination };
-    });
+    const { ws, a, b, destination } = await mergedPair();
     const run = <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.tenant(ws, fn);
     const slack = new RecordedSlack();
     const now = new Date();
@@ -187,17 +234,22 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
     });
   });
 
-  /** One posted segment card about `memberId`, on its own rule and segment. */
-  async function segmentCard(tx: TenantTx, connection: string, memberId: string, ts: string) {
+  async function segmentCards(
+    tx: TenantTx,
+    connection: string,
+    memberId: string,
+    timestamps: string[],
+    postedAt = new Date(),
+  ) {
     const [segment] = await tx
       .insert(schema.segments)
-      .values({ name: `Champions ${ts}` })
+      .values({ name: `Champions ${memberId}` })
       .returning();
     if (!segment) throw new Error('Missing segment');
     const [rule] = await tx
       .insert(schema.routingRules)
       .values({
-        name: `Segment ${ts}`,
+        name: `Segment ${memberId}`,
         segmentId: segment.id,
         eventTypes: ['segment.entered'],
         destinationConnectionId: connection,
@@ -206,9 +258,8 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
       })
       .returning();
     if (!rule) throw new Error('Missing rule');
-    const [delivery] = await tx
-      .insert(schema.deliveries)
-      .values({
+    await tx.insert(schema.deliveries).values(
+      timestamps.map((slackTs) => ({
         ruleId: rule.id,
         destinationConnectionId: connection,
         postedConnectionId: connection,
@@ -217,12 +268,11 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
         memberId,
         segmentId: segment.id,
         transition: 'entered',
-        status: 'sent',
-        slackTs: ts,
-        postedAt: new Date(),
-      })
-      .returning();
-    return delivery?.id as string;
+        status: 'sent' as const,
+        slackTs,
+        postedAt,
+      })),
+    );
   }
 
   async function relabel(ws: string, memberIds: string[], connection: string) {
@@ -240,25 +290,66 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
     return { targets, slack };
   }
 
+  it.each([1, 50])(
+    'edits every message once when the absorbed member has %i newer cards',
+    async (count) => {
+      const ws = await seedWorkspace(t.system);
+      const newer = Array.from({ length: count }, (_, i) => `2.${i + 1}`);
+      const { a, b, connection } = await t.db.tenant(ws, async (tx) => {
+        const source = await seedConnection(tx);
+        const connection = await seedConnection(tx, 'slack');
+        const a = await seedIdentity(tx, source);
+        const b = await seedIdentity(tx, source, { activity: 2 });
+        // Bea's card would fall outside a single limit of fifty for both ids.
+        await segmentCards(tx, connection, b.memberId, ['1.0001'], new Date(Date.now() - 60_000));
+        await segmentCards(tx, connection, a.memberId, newer);
+        const merged = await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
+        expect(merged.memberId).toBe(b.memberId);
+        await name(tx, b.memberId, 'Bea');
+        return { a, b, connection };
+      });
+      const { targets, slack } = await relabel(ws, [b.memberId, a.memberId], connection);
+      expect(targets.sort()).toEqual([a.memberId, b.memberId].sort());
+      expect(slack.updates.map(({ ref }) => ref.ts).sort()).toEqual(['1.0001', ...newer].sort());
+      for (const { post } of slack.updates) expect(JSON.stringify(post)).toContain('Bea');
+    },
+  );
+
+  it('ignores a stale card owner when two other members merge', async () => {
+    const ws = await seedWorkspace(t.system);
+    await t.db.tenant(ws, async (tx) => {
+      const source = await seedConnection(tx);
+      const connection = await seedConnection(tx, 'slack');
+      const a = await seedIdentity(tx, source);
+      const b = await seedIdentity(tx, source, { activity: 2 });
+      const c = await seedIdentity(tx, source);
+      const d = await seedIdentity(tx, source, { activity: 2 });
+      await segmentCards(tx, connection, a.memberId, ['1.0001']);
+      await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
+      await mergeMembers(tx, { memberId: c.memberId, otherMemberId: d.memberId });
+      expect(await membersWithRecentCards(tx, [d.memberId, c.memberId])).toEqual([]);
+    });
+  });
+
   it('relabels a segment card after a second merge', async () => {
     const ws = await seedWorkspace(t.system);
-    const { b, c, connection } = await t.db.tenant(ws, async (tx) => {
+    const { a, b, c, connection } = await t.db.tenant(ws, async (tx) => {
       const source = await seedConnection(tx);
       const connection = await seedConnection(tx, 'slack');
       const a = await seedIdentity(tx, source);
       const b = await seedIdentity(tx, source, { activity: 2 });
       const c = await seedIdentity(tx, source, { activity: 4 });
-      await segmentCard(tx, connection, a.memberId, '1.0001');
+      await segmentCards(tx, connection, a.memberId, ['1.0001']);
       // A into B, then B into C: the card names A, two hops from its holder.
       await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
       const merged = await mergeMembers(tx, { memberId: b.memberId, otherMemberId: c.memberId });
       expect(merged.memberId).toBe(c.memberId);
       await name(tx, c.memberId, 'Cleo');
-      return { b, c, connection };
+      return { a, b, c, connection };
     });
     // What the second merge reports: its survivor and its loser.
     const { targets, slack } = await relabel(ws, [c.memberId, b.memberId], connection);
-    expect(targets).toEqual([c.memberId]);
+    expect(targets).toEqual([a.memberId]);
     expect(slack.updates).toHaveLength(1);
     expect(slack.updates[0]?.ref).toEqual({ channelId: 'C0SEG', ts: '1.0001' });
     expect(JSON.stringify(slack.updates[0]?.post)).toContain('Cleo');
@@ -266,27 +357,45 @@ describe.skipIf(databaseUrl() === null)('member and segment cards across splits'
 
   it('relabels a segment card to whoever holds the account after a split', async () => {
     const ws = await seedWorkspace(t.system);
-    const { split, b, connection } = await t.db.tenant(ws, async (tx) => {
+    const { split, a, b, connection } = await t.db.tenant(ws, async (tx) => {
       const source = await seedConnection(tx);
       const connection = await seedConnection(tx, 'slack');
       const a = await seedIdentity(tx, source);
       const b = await seedIdentity(tx, source, { activity: 2 });
-      await segmentCard(tx, connection, a.memberId, '1.0002');
-      await segmentCard(tx, connection, b.memberId, '1.0003');
+      await segmentCards(tx, connection, a.memberId, ['1.0002']);
+      await segmentCards(tx, connection, b.memberId, ['1.0003']);
       await mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId });
       const split = await splitAccount(tx, a.id);
       expect(split).not.toBe(b.memberId);
       await name(tx, split, 'Ada');
       await name(tx, b.memberId, 'Bea');
-      return { split, b, connection };
+      return { split, a, b, connection };
     });
     // What a split reports: the members it changed.
     const { targets, slack } = await relabel(ws, [b.memberId, split], connection);
-    expect(targets.sort()).toEqual([b.memberId, split].sort());
+    expect(targets.sort()).toEqual([b.memberId, a.memberId].sort());
+    expect(slack.updates).toHaveLength(2);
     const byTs = new Map(slack.updates.map((u) => [u.ref.ts, JSON.stringify(u.post)]));
     expect(byTs.size).toBe(2);
     expect(byTs.get('1.0002')).toContain('Ada');
     expect(byTs.get('1.0002')).not.toContain('Bea');
     expect(byTs.get('1.0003')).toContain('Bea');
+  });
+
+  it('finds the split account with or without an anchor even though the redirect still names Bea', async () => {
+    const { ws, a, b, destination } = await mergedPair();
+    await t.db.tenant(ws, async (tx) => {
+      await segmentCards(tx, destination, a.memberId, ['1.0001']);
+      const split = await splitAccount(tx, a.id);
+      expect(split).not.toBe(b.memberId);
+      expect(await membersWithRecentCards(tx, [b.memberId])).toEqual([]);
+      expect(await membersWithRecentCards(tx, [split])).toEqual([a.memberId]);
+      // Legacy tombstones need the merge history to recover the same account.
+      await tx
+        .update(schema.members)
+        .set({ anchorIdentityId: null })
+        .where(eq(schema.members.id, a.memberId));
+      expect(await membersWithRecentCards(tx, [split])).toEqual([a.memberId]);
+    });
   });
 });

@@ -133,23 +133,6 @@ async function relabelFrom(tx: TenantTx) {
 }
 
 /**
- * The stored member ids whose cards are this member's to relabel.
- *
- * A segment card stores the member it was made for, and neither a merge nor a
- * split rewrites it: after A into B into C it still names A, and after a split
- * it names an id that now resolves to whoever holds its account. For a member
- * that is current this is every id resolving to it (`memberAliasIds`). Any
- * other id — a tombstone, one in another workspace, a typo — is matched only
- * as stored, as it was before: the preflight hands the job the holder.
- */
-export async function relabelMemberIds(tx: TenantTx, memberId: string): Promise<string[]> {
-  if (!UUID.test(memberId)) return [memberId];
-  const id = memberId.toLowerCase();
-  const holder = (await resolveMemberIds(tx, [id], 'omit')).get(id);
-  return holder === id ? memberAliasIds(tx, id) : [id];
-}
-
-/**
  * Destination connections that have already posted a card about this member.
  *
  * The relabel job's first question. A member's cards are almost always one or
@@ -162,14 +145,13 @@ export async function destinationsForMember(
   memberId: string,
   since: Date = new Date(Date.now() - RELABEL_WINDOW_DAYS * 86_400_000),
 ): Promise<string[]> {
-  const ids = await relabelMemberIds(tx, memberId);
   const source = await relabelFrom(tx);
   const rows = (
     await tx.execute<{ connection_id: string }>(sql`
       select distinct d.posted_connection_id as connection_id
       ${source}
       where d.status = 'sent' and d.posted_connection_id is not null and d.slack_ts is not null
-        and coalesce(d.member_id, i.member_id) = any(${sql.param(ids)}::uuid[])
+        and coalesce(d.member_id, i.member_id) = ${memberId}::uuid
         and d.posted_at >= ${since.toISOString()}::timestamptz
     `)
   ).rows;
@@ -177,7 +159,10 @@ export async function destinationsForMember(
 }
 
 /**
- * Which of these people have a card in a channel worth editing?
+ * Return the stored owner ids to relabel. A segment card keeps its original
+ * id through merges and splits. Each job edits only that id's cards and
+ * renders the current holder, so each card gets one edit and each owner
+ * keeps the full allowance of fifty cards.
  *
  * Asked *before* a job is enqueued, not inside it. A `match --all` can merge
  * ten thousand people and a workspace routes a handful of them; one query
@@ -198,9 +183,8 @@ export async function membersWithRecentCards(
     ids.map((id) => sql`${id}::uuid`),
     sql`, `,
   );
-  // A segment card stored under an id merged away since (A into B, then B
-  // into C) or moved by a split names none of the people a change reports.
-  // Read those too, and keep the ones whose id now resolves to one of them.
+  // A tombstone resolves to whoever holds its anchor account. SQL cannot
+  // rule out a legacy tombstone without an anchor.
   const rows = (
     await tx.execute<{ member_id: string }>(sql`
       select distinct coalesce(d.member_id, i.member_id) as member_id
@@ -209,7 +193,11 @@ export async function membersWithRecentCards(
         and d.posted_at >= ${since.toISOString()}::timestamptz
         and (coalesce(d.member_id, i.member_id) in (${wanted})
           or exists (select 1 from ${schema.members} m
-            where m.workspace_id = d.workspace_id and m.id = d.member_id and m.status <> 'active'))
+            where m.workspace_id = d.workspace_id and m.id = d.member_id and m.status <> 'active'
+              and (m.anchor_identity_id is null or m.merged_into in (${wanted})
+                or exists (select 1 from ${identities} anchor
+                  where anchor.workspace_id = m.workspace_id and anchor.id = m.anchor_identity_id
+                    and anchor.member_id in (${wanted})))))
     `)
   ).rows;
   const asked = new Set(ids);
@@ -220,8 +208,8 @@ export async function membersWithRecentCards(
     else stale.push(id);
   }
   if (stale.length > 0) {
-    for (const holder of (await resolveMemberIds(tx, stale, 'omit')).values())
-      if (asked.has(holder)) found.add(holder);
+    for (const [id, holder] of await resolveMemberIds(tx, stale, 'omit'))
+      if (asked.has(holder)) found.add(id);
   }
   return [...found];
 }
