@@ -152,6 +152,25 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
       ).rows,
     ).toEqual([]);
   });
+  it('keeps the full precision of both ends of an implicit seven-day window', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const scope = { workspace, agents: [], names: false };
+    await t.db.tenant(workspace, async (tx) => {
+      await tx.execute(sql`
+        insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)
+        select ${workspace}, 'des_date', label, label, stamp, stamp, 'received'
+        from (values
+          ('before', '2024-01-01T00:00:00.123456Z'::timestamptz),
+          ('first', '2024-01-01T00:00:00.123457Z'::timestamptz),
+          ('last', '2024-01-08T00:00:00.123456Z'::timestamptz),
+          ('after', '2024-01-08T00:00:00.123457Z'::timestamptz)
+        ) rows(label, stamp)
+      `);
+      const until = '2024-01-08T01:00:00.1234561+01:00';
+      const page = await listOutbox(tx, { until }, scope);
+      expect(page.deliveries.map((d) => d.eventId)).toEqual(['last', 'first']);
+    });
+  });
   it('refuses unknown filters and unbounded windows, and reads older history with until alone', async () => {
     expect(OutboxQuery.safeParse({ destination: 'typo' }).success).toBe(false);
     const day = 86400000;

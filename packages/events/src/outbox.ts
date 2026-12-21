@@ -1,6 +1,7 @@
 import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { eventCutoff } from './event-cutoff.js';
 
 const workflowState = z.enum(['no_update', 'running', 'waiting', 'failed', 'completed', 'skipped']);
 const channel = z.enum(['agent', 'destination', 'sink', 'routine', 'hold']);
@@ -181,10 +182,13 @@ export function outboxStatement(query: Query, scope: Scope) {
   const limit = (query.limit ?? 50) + 1;
   const cursor = query.cursor ? decode(query.cursor) : null;
   const streams: SQL[] = [];
-  // Seven days before the end of the window, so `until` alone reads older history.
-  const since =
-    query.since ??
-    new Date((query.until ? Date.parse(query.until) : Date.now()) - 7 * 86400000).toISOString();
+  // Preserve the upper bound's microseconds when deriving a seven-day window.
+  const until = query.until ? eventCutoff(query.until, 'ceil') : undefined;
+  const since = query.since
+    ? sql`${eventCutoff(query.since, 'ceil')}::timestamptz`
+    : until
+      ? sql`(${until}::timestamptz - interval '168 hours')`
+      : sql`${new Date(Date.now() - 7 * 86400000).toISOString()}::timestamptz`;
   for (const source of Object.keys(branches) as Source[]) {
     const b: Branch = branches[source];
     const remote = source === 'remote';
@@ -199,10 +203,7 @@ export function outboxStatement(query: Query, scope: Scope) {
       (remote ? !['destination', 'agent'].includes(query.channel) : query.channel !== source)
     )
       continue;
-    const checks: SQL[] = [
-      sql`d.workspace_id=${scope.workspace}::uuid`,
-      sql`${b.at}>=${since}::timestamptz`,
-    ];
+    const checks: SQL[] = [sql`d.workspace_id=${scope.workspace}::uuid`, sql`${b.at}>=${since}`];
     const enabled = process.env.OCMGR_WORKFLOWS !== 'off';
     const tracked = (remote || (source === 'routine' && scope.webhookReports === true)) && enabled;
     if (
@@ -226,7 +227,7 @@ export function outboxStatement(query: Query, scope: Scope) {
               : sql`false`,
       );
     }
-    if (query.until) checks.push(sql`${b.at}<${query.until}::timestamptz`);
+    if (until) checks.push(sql`${b.at}<${until}::timestamptz`);
     const key = (value: string) => (uuidKey ? sql`${value}::uuid` : sql`${value}::text`);
     if (query.id) {
       if (uuidKey && !uuid.safeParse(query.id).success) continue;
