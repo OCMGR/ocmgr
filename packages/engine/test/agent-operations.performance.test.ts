@@ -938,7 +938,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           await listOutbox(
             tx,
             { attention: 'input' },
-            { workspace: ws, agents: [{ tenant, destination: sub }], names: false },
+            { workspace: ws, agents: [{ tenant, destination: sub }], names: false, reader: actor },
           )
         ).deliveries[0],
       ).toMatchObject({
@@ -972,7 +972,12 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
             await listOutbox(
               tx,
               { attention },
-              { workspace: ws, agents: [{ tenant, destination: sub }], names: false },
+              {
+                workspace: ws,
+                agents: [{ tenant, destination: sub }],
+                names: false,
+                reader: actor,
+              },
             )
           ).deliveries,
         ).toMatchObject([
@@ -1257,6 +1262,76 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       await expect(getAttention(tx, actor, item)).rejects.toMatchObject({ code: 'NOT_FOUND' });
       expect((await listAttention(tx, actor, { state: 'closed', limit: 10 })).items).toEqual([]);
     });
+  });
+  it('shows Outbox issue details to an agent only while its subscription and grant are live', async () => {
+    const { ws, actor, tenant, sub, id } = await testSubscription();
+    const definition = randomUUID(),
+      dispatch = randomUUID(),
+      event = randomUUID();
+    const item = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`insert into workflow_definitions(id,principal,client_id,subscription_id,revision,enabled)
+        values(${definition},${actor.principal},${actor.client},${sub},1,true)`);
+      await tx.execute(sql`insert into workflow_dispatches(id,definition_id,tenant,destination_id,event_key,transport_id)
+        values(${dispatch},${definition},${tenant},${sub},${event},${event})`);
+      await tx.execute(
+        sql`insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)values(${tenant},${sub},${event},${event},now(),now(),'received')`,
+      );
+      return openAttention(
+        tx,
+        {
+          source: 'workflow',
+          key: `${definition}:failed`,
+          service: 'Welcome',
+          reason: 'workflow_failed',
+          principal: actor.principal,
+          client: actor.client,
+        },
+        { operation: event, dispatchId: dispatch },
+      );
+    });
+    const read = (reader: typeof owner, query = {}) =>
+      t.db.tenant(ws, async (tx) => {
+        const page = await listOutbox(tx, query, {
+          workspace: ws,
+          agents: [{ tenant, destination: sub }],
+          names: false,
+          reader,
+        });
+        return page.deliveries.map((d) => ({
+          issueId: d.issueId,
+          issueKind: d.issueKind,
+          result: d.result,
+          attention_reasons: d.attention_reasons,
+        }));
+      });
+    const shown = [
+      {
+        issueId: item.id,
+        issueKind: 'issue',
+        result: 'workflow_failed',
+        attention_reasons: ['workflow'],
+      },
+    ];
+    const hidden = [{ issueId: null, issueKind: null, result: 'no_update', attention_reasons: [] }];
+    expect(await read(actor)).toEqual(shown);
+    expect(await read(owner)).toEqual(shown);
+    expect(await read(other)).toEqual(hidden);
+
+    // A revoked grant hides the issue, and the workflow filter no longer matches.
+    await t.superuser.query('update api_keys set revoked_at=now() where id=$1', [id]);
+    expect(await read(actor)).toEqual(hidden);
+    expect(await read(actor, { attention: 'workflow' })).toEqual([]);
+    expect(await read(owner)).toEqual(shown);
+    await t.superuser.query('update api_keys set revoked_at=null where id=$1', [id]);
+    expect(await read(actor)).toEqual(shown);
+
+    // So do an expired and a cancelled subscription.
+    await t.superuser.query('update mcp_subscriptions set expires_at=now() where id=$1', [sub]);
+    expect(await read(actor)).toEqual(hidden);
+    expect(await read(owner)).toEqual(shown);
+    await t.superuser.query('delete from mcp_subscriptions where id=$1', [sub]);
+    expect(await read(actor)).toEqual(hidden);
+    expect(await read(owner)).toEqual(shown);
   });
   it('removes a hand send and linked run together under the redactor role', async () => {
     const ws = await seedWorkspace(t.system),

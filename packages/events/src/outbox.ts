@@ -1,6 +1,7 @@
 import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { visibleWorkflowItem } from './attention-visibility.js';
 
 const workflowState = z.enum(['no_update', 'running', 'waiting', 'failed', 'completed', 'skipped']);
 const channel = z.enum(['agent', 'destination', 'sink', 'routine', 'hold']);
@@ -96,12 +97,28 @@ export const OutboxPage = z.object({
 });
 type Query = z.infer<typeof OutboxQuery>;
 type Source = z.infer<typeof cursorFields>['source'];
+// Who is reading, as @ocmgr/engine's OperationsAccess describes them. Owners
+// and operators see every Needs attention issue; anyone else sees an issue only
+// while Needs attention itself would show it to them, and null sees none.
+export type OutboxReader = {
+  principal: string;
+  client: string;
+  owner: boolean;
+  human: boolean;
+  operator: boolean;
+};
 type Scope = {
   workspace: string;
   agents: { tenant: string; destination: string }[];
   names: boolean;
   webhookReports?: boolean;
+  reader: OutboxReader | null;
 };
+function issueVisibility(reader: OutboxReader | null) {
+  if (!reader) return sql`false`;
+  if (reader.owner || reader.operator) return sql`true`;
+  return sql`i.principal=${reader.principal} and (${reader.human} or i.client_id=${reader.client}) and ${visibleWorkflowItem(sql`i`)}`;
+}
 const empty = sql.raw('null::text');
 const none = sql.raw('null::timestamptz');
 const uuid = z.uuid();
@@ -296,7 +313,7 @@ export function outboxStatement(query: Query, scope: Scope) {
    tracked
      ? sql`
  left join workflow_dispatches w on w.workspace_id=d.workspace_id and w.destination_id=d.destination_id and ${remote ? sql`w.tenant=d.tenant and w.event_key=d.event_key and (d.tenant<>d.workspace_id::text or ${scope.webhookReports === true})` : sql`w.tenant='routine' and w.transport_id=d.id`}
- left join lateral (select i.id,i.kind,i.reason,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null order by i.kind,i.updated_at desc limit 1) work on true`
+ left join lateral (select i.id,i.kind,i.reason,bool_or(i.kind='request') over() has_input,bool_or(i.kind='issue') over() has_issue from issue_occurrences o join attention_items i on i.workspace_id=o.workspace_id and i.id=o.item_id where o.workspace_id=d.workspace_id and o.dispatch_id=w.id and o.state='open' and i.closed_at is null and ${issueVisibility(scope.reader)} order by i.kind,i.updated_at desc limit 1) work on true`
      : sql.empty()
 } where ${sql.join(checks, sql` and `)}
  order by ${b.at} desc,d.id desc limit ${limit})`);
