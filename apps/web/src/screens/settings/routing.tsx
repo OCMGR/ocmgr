@@ -945,10 +945,7 @@ export function RuleRow({
             >
               <span className="block truncate font-medium">{name}</span>
               {phone && (
-                <span
-                  id={descriptionId}
-                  className="mt-1 block text-cell text-muted [overflow-wrap:anywhere]"
-                >
+                <span className="mt-1 block text-cell text-muted [overflow-wrap:anywhere]">
                   {ruleSentenceParts(rule).map((part, index) =>
                     part.emphasis ? (
                       <strong key={String(index)} className="font-medium text-ink">
@@ -965,11 +962,11 @@ export function RuleRow({
                 </span>
               )}
             </button>
-            {!phone && (
-              <span id={descriptionId} className="sr-only">
-                {ruleSentence(rule)}
-              </span>
-            )}
+            <span id={descriptionId} className="sr-only">
+              {ruleSentence(rule)}
+              {phone &&
+                `. Send to ${destinationLabel(rule)}${connection ? ` · ${connection}` : ''}`}
+            </span>
             {draft && (
               <span className="shrink-0 self-start rounded-chip bg-wash px-1.5 text-fine text-muted">
                 Draft
