@@ -1,4 +1,4 @@
-import { listSinkDeliveries, sinkRecordsForMember } from '@ocmgr/engine';
+import { listSinkDeliveries } from '@ocmgr/engine';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ToolContext } from '../src/context.js';
 import { list_sink_deliveries } from '../src/tools/sinks.js';
@@ -12,7 +12,7 @@ import { list_sink_deliveries } from '../src/tools/sinks.js';
  */
 vi.mock('@ocmgr/engine', async (original) => ({
   ...(await original<typeof import('@ocmgr/engine')>()),
-  listSinkDeliveries: vi.fn(async () => ({
+  listSinkDeliveries: vi.fn(async (_tx, options) => ({
     deliveries: [
       {
         id: 'delivery-1',
@@ -48,10 +48,14 @@ vi.mock('@ocmgr/engine', async (original) => ({
       },
     ],
     total: 2,
+    ...(options?.includeRecords
+      ? {
+          records: [
+            { sinkId: 'sink-1', sink: 'Amplitude for ada@example.com', farId: 'ada@example.com' },
+          ],
+        }
+      : {}),
   })),
-  sinkRecordsForMember: vi.fn(async () => [
-    { sinkId: 'sink-1', sink: 'Amplitude for ada@example.com', farId: 'ada@example.com' },
-  ]),
 }));
 
 const context = (overrides: Partial<ToolContext> = {}) =>
@@ -110,7 +114,6 @@ it('masks unfiltered pages without adding records or mutating the stored result'
   vi.mocked(listSinkDeliveries).mockResolvedValueOnce(original);
   const result = await list_sink_deliveries.handler(context(), {});
   expect(result).not.toHaveProperty('records');
-  expect(sinkRecordsForMember).not.toHaveBeenCalled();
   expect(result.deliveries[0]?.farId).toBe('a***@example.com');
   expect(result.deliveries[1]).not.toHaveProperty('deletion');
   expect(original).toEqual(snapshot);

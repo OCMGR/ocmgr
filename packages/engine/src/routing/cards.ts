@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Actor, SourceKind } from '@ocmgr/core';
 import { MessageDeliveryError, TEAMS_USER_ID } from '@ocmgr/core';
 import { lockWorkspace, type TenantTx } from '@ocmgr/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import { checkTeamCard, confirmTeamCard } from '../community-actions.js';
 import { ROUTING_TEST_COOLDOWN_SECONDS } from '../constants.js';
 import { erasedGuard, notErasedIdentitySql } from '../erasedGuard.js';
@@ -15,7 +15,7 @@ import {
   safeFailureReason,
 } from '../errors.js';
 import { idempotentPost } from '../idempotency.js';
-import { resolveMemberId } from '../member-resolution.js';
+import { latestMemberClaim, resolveMemberId } from '../member-resolution.js';
 import { messageReceiptKey } from '../message-receipt.js';
 import { operationsAccess } from '../operations-access.js';
 import { previewTransaction } from '../preview.js';
@@ -132,6 +132,18 @@ export async function claimMemberCard(
   // row behind. Refused here, before any row, like every other member write.
   await erasedGuard(tx, [resolved]);
   const since = new Date(now.getTime() - cooldownSeconds * 1000);
+  // The row is keyed by member id, and a merge leaves the absorbed id's row
+  // behind. A card sent under any id that resolves here holds the minute too.
+  const claims = await tx
+    .select({ memberId: cardSends.memberId, at: cardSends.lastSentAt })
+    .from(cardSends)
+    .where(gt(cardSends.lastSentAt, since))
+    .orderBy(desc(cardSends.lastSentAt));
+  const recent = await latestMemberClaim(tx, resolved, claims);
+  if (recent?.at) {
+    const elapsed = Math.floor((now.getTime() - recent.at.getTime()) / 1000);
+    throw new RoutingTestCooldownError(resolved, Math.max(1, cooldownSeconds - elapsed), 'member');
+  }
   await tx
     .insert(cardSends)
     .values({ memberId: resolved, lastSentAt: null, createdAt: now, updatedAt: now })
