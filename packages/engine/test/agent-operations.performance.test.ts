@@ -8,6 +8,7 @@ import {
   databaseUrl,
   freshDatabase,
   seedConnection,
+  seedIdentity,
   seedWorkspace,
   seedWorkspaceWithOrganisation,
   type TestDatabase,
@@ -30,6 +31,7 @@ import {
   listAttention,
   listAutomations,
   memberTimeline,
+  mergeMembers,
   openAttention,
   operationsAccess,
   recoverAttention,
@@ -1332,6 +1334,83 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     await t.superuser.query('delete from mcp_subscriptions where id=$1', [sub]);
     expect(await read(actor)).toEqual(hidden);
     expect(await read(owner)).toEqual(shown);
+  });
+  it('names the surviving member on Outbox deliveries sent before a merge', async () => {
+    const { ws, actor, tenant, sub } = await testSubscription();
+    const name = (member: string, value: string) =>
+      t.superuser.query(
+        `insert into member_profiles(workspace_id,member_id,attrs) values($1,$2,jsonb_build_object('name',$3::text))
+         on conflict (workspace_id,member_id) do update set attrs=excluded.attrs`,
+        [ws, member, value],
+      );
+    const [a, b, c] = await t.db.tenant(ws, async (tx) => {
+      const connection = await seedConnection(tx, 'generic');
+      const seeded = [];
+      for (let i = 0; i < 3; i++) seeded.push(await seedIdentity(tx, connection));
+      return seeded;
+    });
+    for (const [i, m] of [a, b, c].entries()) await name(m?.memberId as string, `Person ${i}`);
+    const send = async (member: string) => {
+      const id = randomUUID();
+      await t.db.tenant(ws, async (tx) => {
+        await tx.execute(sql`insert into agent_member_sends(id,subscription_id,principal,member_id)
+          values(${id},${sub},${actor.principal},${member})`);
+        await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,original_id,transport_id,first_at,last_at,state)
+          values(${tenant},${sub},${id},${id},${id},now(),now(),'received')`);
+      });
+      return id;
+    };
+    const subject = (id: string) =>
+      t.db.tenant(ws, async (tx) => {
+        const page = await listOutbox(
+          tx,
+          {
+            id: (
+              await tx.execute<{ id: string }>(
+                sql`select id from outbox_deliveries where event_key=${id}`,
+              )
+            ).rows[0]?.id,
+          },
+          { workspace: ws, agents: [{ tenant, destination: sub }], names: true, reader: actor },
+        );
+        return page.deliveries.map((d) => d.subject);
+      });
+    const merge = (one: string, two: string) =>
+      t.db.tenant(ws, async (tx) => {
+        const { memberId } = await mergeMembers(tx, {
+          memberId: one,
+          otherMemberId: two,
+          reason: 'test',
+        });
+        return { survivor: memberId, absorbed: memberId === one ? two : one };
+      });
+
+    const first = await merge(a?.memberId as string, b?.memberId as string);
+    const before = await send(first.absorbed);
+    await name(first.survivor, 'Bea Survivor');
+    expect(await subject(before)).toEqual(['Bea Survivor']);
+
+    // Two merges leave a chain; the name still follows it to the current member.
+    const second = await merge(first.survivor, c?.memberId as string);
+    await name(second.survivor, 'Cy Survivor');
+    expect(await subject(before)).toEqual(['Cy Survivor']);
+    const active = await send(second.survivor);
+    expect(await subject(active)).toEqual(['Cy Survivor']);
+
+    // A bare redirect without an anchor is trusted only until a split touches its chain.
+    const legacy = randomUUID();
+    await t.superuser.query(
+      "insert into members(id,workspace_id,status,merged_into) values($1,$2,'tombstone',$3)",
+      [legacy, ws, second.survivor],
+    );
+    const old = await send(legacy);
+    expect(await subject(old)).toEqual(['Cy Survivor']);
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`insert into audit_events(actor_type,action,subjects)
+        values('system','member.split',jsonb_build_object('from',${second.survivor}::text))`),
+    );
+    expect(await subject(old)).toEqual([null]);
+    expect(await subject(before)).toEqual(['Cy Survivor']);
   });
   it('removes a hand send and linked run together under the redactor role', async () => {
     const ws = await seedWorkspace(t.system),

@@ -2,6 +2,7 @@ import type { Tx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleWorkflowItem } from './attention-visibility.js';
+import { currentMemberSql } from './member-current.js';
 
 const workflowState = z.enum(['no_update', 'running', 'waiting', 'failed', 'completed', 'skipped']);
 const channel = z.enum(['agent', 'destination', 'sink', 'routine', 'hold']);
@@ -328,8 +329,9 @@ export function outboxStatement(query: Query, scope: Scope) {
      ? sql`
  left join outbound_events e on e.id=p.original
  left join agent_member_sends a on a.id=p.original and a.subscription_id=p."destinationId"
- left join member_profiles m on m.workspace_id=${scope.workspace}::uuid and m.member_id=coalesce(p.member,a.member_id,
- case when e.payload->>'member_id' ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then (e.payload->>'member_id')::uuid end)
+ left join lateral (select ${currentMemberSql(sql`coalesce(p.member,a.member_id,
+ case when e.payload->>'member_id' ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then (e.payload->>'member_id')::uuid end)`)} as id) cur on true
+ left join member_profiles m on m.workspace_id=${scope.workspace}::uuid and m.member_id=cur.id
  left join organisations o on o.id=coalesce(p.org,a.organisation_id,
  case when e.payload->>'organisation_id' ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then (e.payload->>'organisation_id')::uuid end)`
      : sql.empty()

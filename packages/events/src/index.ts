@@ -143,6 +143,7 @@ export * from './mcp-delivery.js';
 export * from './mcp-sent.js';
 export * from './mcp-subscriptions.js';
 export * from './mcp-tenant.js';
+export * from './member-current.js';
 export * from './outbox.js';
 export * from './outbox-sync.js';
 export {
