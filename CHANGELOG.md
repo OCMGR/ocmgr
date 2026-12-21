@@ -36,6 +36,9 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Erase late workflow runs, routine hand sends and Common Room deliveries with their member ([#102](https://github.com/OCMGR/ocmgr/pull/102))
 - Date routine sends after the graph lock, retry lost Outbox reservations and erase history earlier erasures missed ([#104](https://github.com/OCMGR/ocmgr/pull/104))
 - Fix the Automations toggle, Home's attention line, member search and the Sources attention count ([#98](https://github.com/OCMGR/ocmgr/pull/98))
+- Fix bugs found in recent Automations, Outbox, workflow and erasure changes ([#105](https://github.com/OCMGR/ocmgr/pull/105))
+- Fix bugs found in recent reports, analytics sinks, Sources and source health changes ([#106](https://github.com/OCMGR/ocmgr/pull/106))
+- Keep Needs attention items visible to their agent after the workflow dispatch expires ([#107](https://github.com/OCMGR/ocmgr/pull/107))
 
 ## [0.3.3] - 2026-12-20
 
