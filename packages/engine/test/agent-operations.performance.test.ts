@@ -965,7 +965,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         workflow: 'waiting',
         result: 'needs_input',
       });
-      const scope = { workspace: ws, agents: [{ tenant, destination: sub }], names: false };
+      const scope = { workspace: ws, agents: [{ tenant, destination: sub }], reader: actor };
       const [receipt] = (await listOutbox(tx, { attention: 'input' }, scope)).deliveries;
       if (!receipt) throw new Error('Missing receipt');
       const cutoff = receipt.createdAt.replace(/Z$/, '1Z');

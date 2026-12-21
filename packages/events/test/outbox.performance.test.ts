@@ -78,7 +78,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
   });
   it('distinguishes sink holds from scheduled retries in receipts and attention filters', async () => {
     const workspace = await seedWorkspace(t.system);
-    const scope = { workspace, agents: [], names: false };
+    const scope = { workspace, agents: [], reader: owner };
     const sink = randomUUID();
     const member = randomUUID();
     const connection = await t.db.tenant(workspace, (tx) => seedConnection(tx));
@@ -194,7 +194,7 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
   });
   it('keeps the full precision of both ends of an implicit seven-day window', async () => {
     const workspace = await seedWorkspace(t.system);
-    const scope = { workspace, agents: [], names: false };
+    const scope = { workspace, agents: [], reader: owner };
     await t.db.tenant(workspace, async (tx) => {
       await tx.execute(sql`
         insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)
