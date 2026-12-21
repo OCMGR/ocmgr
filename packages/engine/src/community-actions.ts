@@ -4,7 +4,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
 import { erasedGuard } from './erasedGuard.js';
-import { resolveMemberId } from './member-resolution.js';
+import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
   checkOperations,
   conflict,
@@ -201,6 +201,24 @@ export async function listActions(
     nextCursor: rows.length > q.limit ? (rows[q.limit - 1]?.action.id ?? null) : null,
   };
 }
+/** A merge can retire even the id the caller just resolved. Compare both
+ * sides by current holder, ignoring missing or ambiguous references. */
+async function heldBy(
+  tx: TenantTx,
+  stored: readonly (string | null | undefined)[],
+  member: string,
+): Promise<boolean> {
+  const ids = [
+    ...new Set(
+      stored.flatMap((id) => (id && z.uuid().safeParse(id).success ? [id.toLowerCase()] : [])),
+    ),
+  ];
+  if (ids.includes(member)) return true;
+  if (!ids.length) return false;
+  const holders = await resolveMemberIds(tx, [member, ...ids], 'omit');
+  const holder = holders.get(member);
+  return holder !== undefined && ids.some((id) => holders.get(id) === holder);
+}
 export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
   checkOperations();
   const [row] = await select(tx).where(and(eq(actions.id, id), visible(a)));
@@ -243,15 +261,24 @@ export async function reportAction(
   if (q.run_id) {
     const { d } = await workflowAccess(tx, a, q.run_id, true);
     sourceSubscriptionId = d.destinationId;
-    const result =
-      await tx.execute(sql`select 1 from outbound_events where id::text=${d.eventKey} and redacted_at is null and payload->>'member_id'=${member}
- union all select 1 from routine_deliveries where ${d.tenant === 'routine'} and id=${d.transportId} and destination_id=${d.destinationId} and member_id=${member}
- union all select 1 from agent_member_sends where id::text=${d.eventKey} and subscription_id=${d.destinationId} and member_id=${member}`);
-    if (!result.rows.length) return unavailable();
+    const named = await tx.execute<{
+      member: string | null;
+    }>(sql`select payload->>'member_id' as member from outbound_events where id::text=${d.eventKey} and redacted_at is null
+ union all select member_id::text from routine_deliveries where ${d.tenant === 'routine'} and id=${d.transportId} and destination_id=${d.destinationId}
+ union all select member_id::text from agent_member_sends where id::text=${d.eventKey} and subscription_id=${d.destinationId}`);
+    // The run names the member as it was when the event left.
+    if (
+      !(await heldBy(
+        tx,
+        named.rows.map((r) => r.member),
+        member,
+      ))
+    )
+      return unavailable();
   }
   if (q.parent_id) {
     const parent = await getAction(tx, a, q.parent_id);
-    if (parent.member_id !== member) return unavailable();
+    if (!(await heldBy(tx, [parent.member_id], member))) return unavailable();
   }
   const operation = { principal: a.principal, clientId: a.client, operationKey: q.operation_key };
   const occurredAt = new Date();
@@ -288,11 +315,12 @@ export async function reportAction(
     .for('update');
   if (!row) return unavailable();
   const r = row.action;
+  // A retry after a merge names the survivor; the action keeps the member it had.
   if (
-    row.member !== member ||
     r.kind !== q.kind ||
-    r.runId !== (q.run_id ?? null) ||
-    r.parentId !== (q.parent_id ?? null)
+    r.runId !== (q.run_id?.toLowerCase() ?? null) ||
+    r.parentId !== (q.parent_id?.toLowerCase() ?? null) ||
+    !(await heldBy(tx, [row.member], member))
   )
     return conflict('Operation already belongs to another action.');
   const [prior] = await tx
@@ -428,12 +456,12 @@ export async function bindContactDelivery(
         eq(actions.kind, kind),
         eq(actions.principal, access.principal),
         eq(actions.clientId, access.client),
-        eq(subjects.memberId, member),
         visible(access),
       ),
     )
     .for('update');
-  if (!row) return unavailable();
+  // Reported against the member as it was then; the send names who holds it now.
+  if (!row || !(await heldBy(tx, [row.member], member))) return unavailable();
   if (!['approved', 'attempted'].includes(row.action.state))
     return conflict('Link an approved or attempted action before sending.');
   const [prior] = await tx
@@ -453,16 +481,43 @@ export async function bindContactDelivery(
 }
 // Process only the exact provider receipt that was bound before execution.
 // Retried worker projections, even across processes, share one evidence key.
-export async function confirmContact(tx: TenantTx, delivery: string) {
+export async function confirmContact(tx: TenantTx, delivery: string | readonly string[]) {
+  const ids = typeof delivery === 'string' ? [delivery] : [...delivery];
+  const bound = await tx.execute<{
+    binding: string;
+    delivery: string;
+    stored: string;
+    sent: string;
+  }>(sql`
+ select b.id as binding,d.id as delivery,s.member_id as stored,d.member_id as sent
+ from unnest(${sql.param(ids)}::uuid[]) receipt(id)
+ join sink_deliveries d on d.id=receipt.id and d.subject_kind='member' and d.action='upsert'
+ join community_action_evidence b on b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=receipt.id::text
+ join community_action_subjects s on s.action_id=b.action_id
+ where (b.source='crm_queue' or b.source='sync_queue') and d.member_id is not null and s.member_id is not null`);
+  const refs = [...new Set(bound.rows.flatMap((r) => [r.stored, r.sent]))];
+  if (!refs.length) return;
+  let holders = await resolveMemberIds(tx, refs, 'omit');
+  // Retry once if a merge landed between the two lookups.
+  if (bound.rows.some((r) => holders.get(r.sent) !== holders.get(r.stored)))
+    holders = await resolveMemberIds(tx, refs, 'omit');
+  const erased = await erasedGuard(tx, holders.values(), 'drop');
+  const held = bound.rows.filter((r) => {
+    const sent = holders.get(r.sent);
+    return sent && !erased.has(sent) && sent === holders.get(r.stored);
+  });
+  if (!held.length) return;
+  // Without a graph fence, recheck the binding and both member ids in the write.
   await tx.execute(sql`with confirmed as (
  insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state)
  select 'system','',b.action_id,case when b.source='crm_queue' then 'crm_receipt' else d.provider_receipt||'_receipt' end,b.evidence_key,'succeeded'
- from community_action_evidence b
+ from jsonb_to_recordset(${JSON.stringify(held)}::jsonb) h(binding uuid,delivery uuid,stored uuid,sent uuid)
+ join community_action_evidence b on b.id=h.binding and b.evidence_key=h.delivery::text
+ join community_action_subjects s on s.action_id=b.action_id and s.member_id=h.stored
  join community_actions a on a.id=b.action_id and a.state in ('approved','attempted','succeeded','unknown')
- join community_action_subjects s on s.action_id=b.action_id
- join sink_deliveries d on d.id=${delivery}::uuid and d.member_id=s.member_id and d.subject_kind='member' and d.action='upsert'
+ join sink_deliveries d on d.id=h.delivery and d.member_id=h.sent and d.subject_kind='member' and d.action='upsert'
  join sinks t on t.id=d.sink_id
- where b.workspace_id=${tx.workspaceId}::uuid and b.evidence_key=${delivery} and d.status='sent' and d.sent_at is not null
+ where d.status='sent' and d.sent_at is not null
  and ((b.source='crm_queue' and a.kind='contact' and t.kind='crm' and d.far_id is not null)
   or (b.source='sync_queue' and a.kind='profile_sync' and t.kind='warehouse'
     and d.provider_receipt in ('google-sheets','bigquery','s3','snowflake','postgres') and t.mapping=d.provider_receipt))
@@ -486,12 +541,11 @@ export async function checkTeamCard(
         eq(actions.kind, 'team_card'),
         eq(actions.principal, access.principal),
         eq(actions.clientId, access.client),
-        eq(subjects.memberId, member),
         visible(access),
       ),
     )
     .for('update');
-  if (!row) return unavailable();
+  if (!row || !(await heldBy(tx, [row.member], member))) return unavailable();
   if (row.action.evidence === 'confirmed' || !['attempted', 'approved'].includes(row.action.state))
     return conflict('Choose an approved or attempted team card that has not already been posted.');
 }
@@ -510,12 +564,15 @@ export async function confirmTeamCard(
         eq(actions.kind, 'team_card'),
         eq(actions.principal, access.principal),
         eq(actions.clientId, access.client),
-        eq(subjects.memberId, member),
         visible(access),
       ),
     )
     .for('update');
-  if (!row || !['approved', 'attempted', 'unknown', 'succeeded'].includes(row.action.state))
+  if (
+    !row ||
+    !['approved', 'attempted', 'unknown', 'succeeded'].includes(row.action.state) ||
+    !(await heldBy(tx, [row.member], member))
+  )
     return false;
   await tx
     .insert(evidence)
