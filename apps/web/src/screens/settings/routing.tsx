@@ -45,6 +45,7 @@ import {
   SlackTargetPicker,
 } from '../../ui/SlackTargetPicker.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
+import { TabBar, TabCount, tabClass } from '../../ui/Tabs.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip, tooltipOwnsKey } from '../../ui/Tooltip.js';
 import { popoverOwnsKey, usePopover } from '../../ui/usePopover.js';
@@ -406,22 +407,16 @@ export function Routing({
       : undefined;
   const providers = messagingLabel(state.destinations);
   const tabs = (
-    <nav aria-label="Routing views" className="flex h-10 gap-7 border-b border-rule text-cell">
+    <TabBar label="Routing views">
       {isOwner && (
         <Link
           to="/settings"
           search={{ section: 'routing' }}
           activeOptions={{ exact: true, includeSearch: true }}
           aria-current={!agentsShown ? 'page' : undefined}
-          className={cx(
-            'flex items-center gap-2 border-b-2',
-            !agentsShown ? 'border-accent font-semibold' : 'border-transparent text-muted',
-          )}
+          className={tabClass(!agentsShown)}
         >
-          {providers} rules{' '}
-          <span className="text-fine font-normal text-muted">
-            {rules.data?.rules.length ?? '—'}
-          </span>
+          {providers} rules <TabCount>{rules.data?.rules.length ?? '—'}</TabCount>
         </Link>
       )}
       <Link
@@ -429,14 +424,11 @@ export function Routing({
         search={{ section: 'routing', routing_view: 'agents' }}
         activeOptions={{ exact: true, includeSearch: true }}
         aria-current={agentsShown ? 'page' : undefined}
-        className={cx(
-          'flex items-center gap-2 border-b-2',
-          agentsShown ? 'border-accent font-semibold' : 'border-transparent text-muted',
-        )}
+        className={tabClass(agentsShown)}
       >
-        Agent rules <span className="text-fine font-normal text-muted">{agentCount ?? '—'}</span>
+        Agent rules <TabCount>{agentCount ?? '—'}</TabCount>
       </Link>
-    </nav>
+    </TabBar>
   );
 
   const [confirmRule, setConfirmRule] = useState<RoutingRule | null>(null);
