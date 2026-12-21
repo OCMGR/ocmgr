@@ -28,6 +28,8 @@
 #
 #   worker:
 #     image: ${OCMGR_IMAGE:-ocmgr:local}
+#     cap_drop: [ALL]
+#     security_opt: ["no-new-privileges:true"]
 #     # ...the same env_file, environment and volumes as `app` below...
 #     command: ["worker"]
 #     depends_on: { app: { condition: service_healthy } }
@@ -110,6 +112,10 @@ services:
 
   app:
     image: ${OCMGR_IMAGE:-ocmgr:local}
+    # The image runs as node. Migrations, serve and the embedded worker
+    # use an unprivileged port and a node-owned /data volume.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     build:
       context: ..
       dockerfile: Dockerfile

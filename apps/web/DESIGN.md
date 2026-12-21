@@ -64,10 +64,10 @@ icon and ink label. It no longer uses a pink wash.
 | Labels, meta, counts beside headings, other figures | `text-fine` or `text-cell tabular-nums` | 12 / 16, 13 / 18 | 400 | muted |
 | Identifiers, log times, chart axes | `font-mono text-fine` / `text-cap` | 12 / 16, 11 / 16 | 400 | muted |
 
-A settings tab uses the same scale: its title is a section heading
-(`SettingsHeading`, 16px) and each row's heading is a card heading (13px
-semibold) with a 12px muted sentence under it. Nothing on a settings tab is
-larger than the page title.
+A settings tab has a 16px title (`SettingsHeading`). Each section inside
+it has a 13px semibold title (`SettingsSection`) with an optional 12px
+muted sentence under it. Nothing on a settings tab is larger than the page
+title.
 
 There are **no mono capitals** anywhere: not as headings, not as overlines
 above a block ("LIVE PREVIEW", "NEEDS JUDGEMENT"), not as column heads. A
@@ -82,8 +82,8 @@ and "412" in Segments are the same numerals. `.tabular-nums` never wraps.
 - A label sits in a **fixed lane** (`w-[88px]` in the profile card), muted,
   sentence case (`first-letter:uppercase` where the source is a field name).
 - A value is ink, one size up from its label.
-- An empty value says "Add…" in `--color-faint`. It does not disappear and it
-  is not a dash.
+- An empty value only a source can fill shows "—". A value a person can
+  fill says "Add…" in `--color-muted`.
 - No dotted underlines on ordinary values. A `Tooltip` around a value uses
   `mark="none"`. Keep the dotted mark for terms people need explained, such as
   a column header or a metric name.
@@ -132,8 +132,8 @@ right (14px semibold ink, `tabular-nums`). Everything between them steps down:
 Every long surface leads with a summary and ends with one, so it still gives
 an answer at 18,402 rows:
 
-- A detail page has a **key facts strip** under the name: four facts in one
-  bordered `rounded-sheet` row, label above value
+- A detail page has a **key facts strip** under the name with four facts, up to five,
+  in one bordered `rounded-sheet` row, label above value
   (`src/screens/member/key-facts.tsx`).
 - A list page has **view tabs with counts**, then a **footer** that says how
   much is loaded (`N of M loaded`) on a `bg-panel` band.
@@ -257,14 +257,15 @@ add a token here first.
 | `thead` | 36px | A table's header row and a group head |
 | `toolbar` | 52px | The filter row under a page header: 32px controls with 10px above and below (`min-h-toolbar px-6 py-2.5`) |
 | `footer` | 44px | The "N of M loaded" band at the foot of a list |
-| `control` | 32px | Every button, input, select, search box and segmented control |
+| `control` | 32px | Every button, single-line input, select, search box and segmented control |
 
 Spacing between things:
 
 - Page gutter 24px (`px-6`). Cells in a row have `pr-4`; the last cell `pr-6`.
 - Between controls in a toolbar 8px (`gap-2`).
 - Between a label and its control 6px; between fields in a form 16px
-  (`gap-4`); between groups of fields or sections 24–28px (`gap-6`, `gap-7`).
+  (`gap-4`). Use 24–28px between groups of fields (`gap-6`, `gap-7`) and
+  28px between settings sections (`gap-7`).
 - Inside a card 16px × 14px; between cards 12px.
 - An avatar and its name 10px (`gap-2.5`); a name and its second line 2px.
 
@@ -273,15 +274,15 @@ Spacing between things:
 | Token | Light | Dark | Use |
 |---|---|---|---|
 | `--color-chrome` | #F4F4F4 | #0A0A0A | Window ground, sidebar |
-| `--color-ground` | #FFFFFF | #141414 | The sheet, inputs, sticky headers |
+| `--color-ground` | #FFFFFF | #141414 | The sheet, inputs, table headers, sticky headers |
 | `--color-rail` | #FAFAFA | #111111 | Ground under a column of cards |
-| `--color-panel` | #FAFAFA | #191919 | Table header, group head, footer band, trend panel |
+| `--color-panel` | #FAFAFA | #191919 | Group head, footer band, trend panel |
 | `--color-raised` | #FFFFFF | #1C1C1C | Cards, the active nav row, sidebar search |
 | `--color-wash` | #F2F2F2 | #222222 | Hover, tag fill, selected chip |
 | `--color-rule` | #E5E5E5 | #2A2A2A | Hairlines |
 | `--color-ink` | #111111 | #EDEDED | Text that answers the question |
-| `--color-muted` | #6B6B6B | #9A9A9A | Labels, meta |
-| `--color-faint` | #CCCCCC | #565656 | Empty values, quiet history bars |
+| `--color-muted` | #6B6B6B | #9A9A9A | Labels, meta, “Add…” |
+| `--color-faint` | #CCCCCC | #565656 | Quiet history bars and other decoration |
 | `--color-accent` | #FF2D8A | #FF2D8A | Rule 7 |
 | `--color-accent-text` | #C91C68 | #FF2D8A | Pink type |
 | `--color-accent-tint` | #F6C6DA | #5A1F3A | Chart history (rule 8) |
@@ -337,20 +338,53 @@ The behaviour rules don't change with the look: the copy never says whether an
 address has an account, only configured providers get a button, and there are
 no passwords.
 
+## Everything from the library
+
+A screen is built from the components in `src/ui`, and draws its own markup
+only for what is unique to its job (a chart, a graph, a review card). Each
+pattern below has one component. The Paper design kit holds the same set:
+Kit 02 and Kit 04 for the originals, and Kit 07 ("Datum · Library additions",
+Dec 2026) for tabs, fields, tables, cards, states and page structure.
+
+| Pattern | Component | Never |
+| --- | --- | --- |
+| Switch what a page shows | `TabBar`, `Tab`, `tabClass` (`ui/Tabs.tsx`) | A pink underline, filled chips |
+| Filter one list | `Segmented` (`ui/LogTable.tsx`) | A row of buttons with one filled |
+| Text, search, select, long text | `Field`, `SearchInput`, `Select`, `Textarea` (`ui/Field.tsx`) | A restyled raw `<select>` |
+| Yes or no | `Checkbox` (`ui/Checkbox.tsx`) or the switch | A native checkbox with its own classes |
+| Two to four choices with a sentence each | `RadioCard` (`ui/RadioCard.tsx`) | |
+| A section's heading | `SectionHeading` (`ui/SectionHeading.tsx`) | A one-off `<h2>` size |
+| Facts that belong together | `Card`, `PropertyRow` (`ui/Card.tsx`) | Rules between rows |
+| Rows of things | `Table` and its parts (`ui/Table.tsx`) | A raw `<table>` |
+| Something to act on now | `Callout` (`ui/Callout.tsx`) | A paragraph in a box |
+| A part that didn't load | `LoadError` (`ui/LoadError.tsx`) | A new sentence or style |
+| Optional detail | `Disclosure` (`ui/Disclosure.tsx`) | The browser's own triangle |
+| One icon as a button | `IconButton` (`ui/primitives.tsx`) | An icon with no `aria-label` |
+| The row under a list header | `Toolbar` (`ui/Toolbar.tsx`) | |
+| A settings section | `SettingsSection` (`ui/SettingsSection.tsx`) | Horizontal rules |
+| The top of a detail page | `DetailHero` (`ui/DetailHero.tsx`) | A hero of the screen's own |
+
+`test/library-ratchet.test.ts` counts the hand-built copies that are left in
+screens and fails when one is added. Moving a screen onto a component lowers
+its ceiling in the same commit.
+
 ## Patterns
 
 **Page header** (`PageHeader`). A list page shows title, summary and up to three
 actions; its views go in a row under the header. A detail page shows a
 breadcrumb and actions only, and its name goes in the hero below.
 
-**Detail hero.** 56px avatar, `text-hero` name, one line of role and company,
-one line of status. Tags are pills top right. The key facts strip goes under
-the hero.
+**Detail hero** (`DetailHero`). 56px avatar or icon tile, `text-hero` name with
+its status beside it, one muted line of meta. At most three actions on the
+right (primary last), or the tags. Admin actions go in the ⋯ menu. The key
+facts strip goes under the hero.
 
-**Property card.** Heading row with the title, a muted count, and an action
-right-aligned in `text-accent-text`. Then label/value rows of 30–34px.
+**Property card** (`Card`, `PropertyRow`). `SectionHeading level="card"`: the
+title, a muted count, and an action right-aligned in `text-accent-text`. Then
+label/value rows of 32px with the label in the 88px lane. Detail such as ids
+and provenance goes in the card's `bg-panel` footer.
 
-**Table.** Sticky header row, `h-thead`, with 12px muted labels on one line
+**Table.** Sticky `bg-ground` header row, `h-thead`, with 12px muted labels on one line
 (shorten the label rather than wrap it); the sorted column's header is ink
 with an arrow. Rows are `h-row` with `border-rule` between them and
 `hover:bg-wash`. The name cell is an avatar or icon, then the name over one
@@ -359,7 +393,7 @@ footer follows rule 6. A table never scrolls sideways at 1280px: give one
 column no width so it takes the slack, and keep the fixed lanes under the
 rest.
 
-**Toolbar.** `min-h-toolbar`, under the page header. Views or a segmented
+**Toolbar** (`Toolbar`). `min-h-toolbar`, under the page header. Views or a segmented
 control on the left, then filters; search, sort and columns on the right.
 Everything in it is 32px tall.
 
@@ -369,13 +403,13 @@ search: 32px, the 13px glass, 10px side padding, a muted noun placeholder,
 a narrow column. Do not restyle an `<input>` to look like one.
 
 **Field** (`Field` and `inputClass` in `ui/Field.tsx`). A 12px muted label
-6px above a 32px control, an optional muted hint under it. Fields in a form
-are 16px apart. A side sheet's form groups them 28px apart under a 12px muted
-group label ("When", "Post to").
+sits 6px above a 32px single-line control or a text area. An optional muted
+hint goes below it. Fields in a form are 16px apart. A side sheet's form
+groups them 28px apart under a 12px muted group label ("When", "Post to").
 
-**Fact strip** (`FactStrip` and `Fact` in `ui/Facts.tsx`). Rule 6's summary:
-up to five facts in one bordered `rounded-sheet` row, a 12px muted label above
-a 20px semibold value, an optional muted note beside it. The member profile,
+**Fact strip** (`FactStrip` and `Fact` in `ui/Facts.tsx`). Show four facts, up to five,
+in one bordered `rounded-sheet` row (rule 6). Each has a 12px muted label above
+a 20px semibold value with an optional muted note beside it. The member profile,
 an organization, Settings → Usage and the destinations status all use it. Use
 it wherever a screen would otherwise list numbers in sentences.
 
@@ -392,13 +426,15 @@ working".
 the log stays readable beside it: a neutral callout when it failed, what was
 sent or what arrived, then the delivery facts in a label lane.
 
-**Settings tab** (`.settings-sections`). Each section is two lanes, its heading
-on the left and its controls on the right, with space between sections and no
-rules. A connection leads with what a person recognises (its name, when it was
+**Settings tab** (`SettingsSection`, `.settings-sections`). The tab title
+(`SettingsHeading`) is 16px. Each section has a 13px semibold heading in a
+220px lane on the left, with 40px before the controls. The lanes stack below
+900px. Leave 28px (`gap-7`) between sections, with no rules.
+A connection leads with what a person recognises (its name, when it was
 connected and its health); identifiers such as the connection id and kind go
 in a footer at the end.
 
-**Group head.** `bg-panel`, 36px tall, 13px semibold label, `· N` muted.
+**Group head** (`GroupHead`). `bg-panel`, 36px tall, 13px semibold label, `· N` muted.
 
 **Segmented control** (`Segmented` in `ui/LogTable.tsx`). A grey track
 (`bg-wash`, 2px padding, 8px radius), 32px tall overall. The selected segment
@@ -416,10 +452,42 @@ by side per day read as two series. A zero day is a 2px rule stub.
 (`CrossIcon`, `aria-label="Close dialog"`) top right. Not the word "Close",
 and not "Esc".
 
-**Empty value.** "Add…" in faint, clickable where the field is editable.
+**Empty value.** Show "—" when only a source can fill the value. When a
+person can fill it, show a clickable "Add…" in muted, so it meets 4.5:1 contrast.
 
-**Callout.** `bg-accent-wash`, 7px radius, 10px padding, a 13px medium title,
-a muted detail line and one pink link on the right.
+**Callout** (`Callout`). 7px radius, 12px left padding and 10px on the other
+three sides. A dot, a 13px medium title, a muted detail line and one pink
+link on the right. Use `accent` (pink wash) for something pink owns,
+`neutral` (panel) for information and `attention` (panel, danger dot) for
+a source or destination that needs fixing. One per screen.
+
+**Tabs** (`TabBar`, `Tab`, `tabClass`). 42px row, 20px apart, 13px labels; the
+current one ink and semibold on a 2px ink underline, the rest muted; a count
+follows in muted 12px. For a path or search change, use a router link with
+`tabClass(selected)`, `activeOptions={{ exact: true, includeSearch: true }}`
+and `aria-current="page"` on the current tab. For local state, use a `Tab` button.
+
+**Section heading** (`SectionHeading`). Use `section` (16/22) for a page
+section and `card` (13/16) inside a card. At most one muted sentence and
+one action. In settings that action is an outline "Add noun" button.
+
+**Select and text area** (`Select`, `Textarea`). Both use the input rule and
+the accent on focus. A native select is 32px tall with a muted chevron.
+A text area defaults to three rows with 8px of vertical padding.
+
+**Checkbox and radio card** (`Checkbox`, `RadioCard`). A 14px box in the
+accent with a 13px label and one muted line. Two to four choices that each
+need a sentence are radio cards: the chosen one has an accent border and wash.
+
+**Load error** (`LoadError`). "Couldn’t load <things>." in muted 13px and an
+outline "Try again". Inline in a card, rail or toolbar; `block` in an empty
+table or panel. No red: a failed load is not a danger.
+
+**Disclosure** (`Disclosure`). A chevron, a 13px semibold title and muted meta
+on the right; the content indents 20px under it.
+
+**Icon button** (`IconButton`). 32px square, outline or ghost, one icon and a
+required `label`.
 
 ## Checklist for a new or changed screen
 
@@ -438,7 +506,9 @@ a muted detail line and one pink link on the right.
 10. Nothing wraps to a second line that rule 9 says is one line. Try it with a
     long name, twenty tags and a seven-digit count.
 11. Chip lists are capped with `More`. Searches are `SearchInput`. Form fields
-    are `Field`.
+    are `Field`, `Select`, `Textarea` and `Checkbox`. Tabs, tables, headings,
+    cards, load errors and disclosures come from the library ("Everything from
+    the library").
 12. There are no mono capitals, no keyboard letters on buttons, and no
     paragraph where a label, a fact strip or a table would do (rule 10).
 13. It reads correctly in dark mode: the layers get lighter as they come

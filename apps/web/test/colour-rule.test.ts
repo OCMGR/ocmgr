@@ -32,6 +32,8 @@ const ALLOWED: Record<string, string> = {
   'screens/Segments.tsx':
     'broken filter status and filter/name validation (approved screens 12 and 15)',
   'screens/FilterBuilder.tsx': 'a filter control with a validation error',
+  'ui/Callout.tsx':
+    'the dot of an attention callout: a source or destination that needs fixing, as Sources marks a source',
   'ui/StatusChip.tsx':
     'a segment status its owner marked with the danger tone, as a chip or a table pill (ADR 0036)',
   'screens/settings/agent-rules.tsx':
