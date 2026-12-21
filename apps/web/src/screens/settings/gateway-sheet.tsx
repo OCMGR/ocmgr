@@ -3,7 +3,7 @@
  * against that policy, and its connection settings. Also the "Add gateway"
  * form, which starts with no fields allowed.
  */
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type Gateway,
   type GatewayCreate,
@@ -62,10 +62,10 @@ const CLEAN: GuardState = { dirty: false, pending: false };
 
 /** Report a form's guard state to the sheet whenever it changes. */
 function useReportGuard(onGuard: (state: GuardState) => void, dirty: boolean, pending: boolean) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     onGuard({ dirty, pending });
   }, [onGuard, dirty, pending]);
-  useEffect(() => () => onGuard(CLEAN), [onGuard]);
+  useLayoutEffect(() => () => onGuard(CLEAN), [onGuard]);
 }
 
 interface CustomField {
@@ -147,16 +147,16 @@ function Existing({
         ))}
       </fieldset>
       {/*
-       * Every tab stays mounted and only the current one shows, so switching
-       * tabs keeps unsaved edits. One guard covers both forms: two guards
-       * would each open their own "Unsaved changes" dialog.
+       * Data access and Settings stay mounted to keep their drafts across tabs.
+       * They share one guard so closing opens at most one dialog. Preview and
+       * Protected actions remount for fresh verdicts, rules and tool lists.
        */}
       <SettingsLeaveGuard
         dirty={!deleted && (access.dirty || settings.dirty)}
         pending={!deleted && (access.pending || settings.pending)}
       />
+      {tab === 'access' && <ProtectedActions gateway={gateway} />}
       <div hidden={tab !== 'access'} className="contents">
-        <ProtectedActions gateway={gateway} />
         {gateway.policy.version !== 2 && (
           <DataAccess
             gateway={gateway}
@@ -167,13 +167,13 @@ function Existing({
           />
         )}
       </div>
-      <div hidden={tab !== 'preview'} className="contents">
+      {tab === 'preview' && (
         <Preview
           gateway={gateway}
           customFields={customFields}
           onOpenAccess={() => setTab('access')}
         />
-      </div>
+      )}
       <div hidden={tab !== 'settings'} className="contents">
         <Settings
           gateway={gateway}
@@ -271,6 +271,28 @@ function sameList(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 }
 
+// Rebase during render so React never commits a submit handler with stale grants.
+function useDraft<T extends string | boolean | string[]>(
+  saved: T,
+  normalize: (value: T) => unknown = (v) => v,
+) {
+  const [baseline, setBaseline] = useState(saved);
+  const [draft, setDraft] = useState(saved);
+  if (Array.isArray(saved) && Array.isArray(baseline) && Array.isArray(draft)) {
+    if (saved !== baseline && !sameList(saved, baseline)) {
+      // Replay only local removals and additions. A remote revocation must stick.
+      const kept = saved.filter((item) => !baseline.includes(item) || draft.includes(item));
+      const added = draft.filter((item) => !baseline.includes(item) && !saved.includes(item));
+      setDraft([...kept, ...added] as T);
+      setBaseline(saved);
+    }
+  } else if (saved !== baseline) {
+    if (normalize(draft) === normalize(baseline)) setDraft(saved);
+    setBaseline(saved);
+  }
+  return [draft, setDraft] as const;
+}
+
 function DataAccess({
   gateway,
   sources,
@@ -287,13 +309,13 @@ function DataAccess({
   const policy = gateway.policy;
   const save = useSetGatewayPolicy(gateway.id);
   const toast = useToast();
-  const [fields, setFields] = useState<string[]>(policy.fields ?? []);
-  const [onlyTools, setOnlyTools] = useState(policy.tools !== undefined);
-  const [tools, setTools] = useState<string[]>(policy.tools ?? []);
-  const [embed, setEmbed] = useState(policy.embed ?? false);
-  const [perCall, setPerCall] = useState(String(policy.max_members_per_call ?? 50));
-  const [planOver, setPlanOver] = useState(String(policy.require_plan_over ?? 10));
-  const [actOnly, setActOnly] = useState(policy.act_only ?? false);
+  const [fields, setFields] = useDraft<string[]>(policy.fields ?? []);
+  const [onlyTools, setOnlyTools] = useDraft(policy.tools !== undefined);
+  const [tools, setTools] = useDraft<string[]>(policy.tools ?? []);
+  const [embed, setEmbed] = useDraft(policy.embed ?? false);
+  const [perCall, setPerCall] = useDraft(String(policy.max_members_per_call ?? 50), Number);
+  const [planOver, setPlanOver] = useDraft(String(policy.require_plan_over ?? 10), Number);
+  const [actOnly, setActOnly] = useDraft(policy.act_only ?? false);
 
   const groups = useMemo(
     () => fieldGroups(sources, customFields, fields),
@@ -769,10 +791,10 @@ function Settings({
   const remove = useDeleteGateway();
   const signIn = useStartSignIn();
   const toast = useToast();
-  const [name, setName] = useState(gateway.display_name);
-  const [slug, setSlug] = useState(gateway.slug);
-  const [url, setUrl] = useState(gateway.url ?? '');
-  const [auth, setAuth] = useState<AuthMode>(gateway.auth_mode);
+  const [name, setName] = useDraft<string>(gateway.display_name, (v) => v.trim());
+  const [slug, setSlug] = useDraft(gateway.slug);
+  const [url, setUrl] = useDraft<string>(gateway.url ?? '', (v) => v.trim());
+  const [auth, setAuth] = useDraft<AuthMode>(gateway.auth_mode);
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [deleting, setDeleting] = useState(false);

@@ -83,7 +83,7 @@ and "412" in Segments are the same numerals. `.tabular-nums` never wraps.
   sentence case (`first-letter:uppercase` where the source is a field name).
 - A value is ink, one size up from its label.
 - An empty value only a source can fill shows "—". A value a person can
-  fill says "Add…" in `--color-faint`.
+  fill says "Add…" in `--color-muted`.
 - No dotted underlines on ordinary values. A `Tooltip` around a value uses
   `mark="none"`. Keep the dotted mark for terms people need explained, such as
   a column header or a metric name.
@@ -281,8 +281,8 @@ Spacing between things:
 | `--color-wash` | #F2F2F2 | #222222 | Hover, tag fill, selected chip |
 | `--color-rule` | #E5E5E5 | #2A2A2A | Hairlines |
 | `--color-ink` | #111111 | #EDEDED | Text that answers the question |
-| `--color-muted` | #6B6B6B | #9A9A9A | Labels, meta |
-| `--color-faint` | #CCCCCC | #565656 | Empty values, quiet history bars |
+| `--color-muted` | #6B6B6B | #9A9A9A | Labels, meta, “Add…” |
+| `--color-faint` | #CCCCCC | #565656 | Quiet history bars and other decoration |
 | `--color-accent` | #FF2D8A | #FF2D8A | Rule 7 |
 | `--color-accent-text` | #C91C68 | #FF2D8A | Pink type |
 | `--color-accent-tint` | #F6C6DA | #5A1F3A | Chart history (rule 8) |

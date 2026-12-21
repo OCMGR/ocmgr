@@ -11,7 +11,7 @@ import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fieldGroups, fieldLabel } from '../src/lib/gateway-fields.js';
 import { ACTION_MAPPINGS, previewVerdict } from '../src/screens/settings/gateway-sheet.js';
-import { mountAt } from './render.js';
+import { deferredResponse, mountAt } from './render.js';
 import { bodyOf, recorded, reset, SETTINGS, server, setAuth } from './server.js';
 
 beforeEach(reset);
@@ -246,7 +246,138 @@ describe('gateways', () => {
   });
 });
 
+async function openGateway(
+  policy: typeof POLICY & { tools?: string[] } = POLICY,
+  delay?: Promise<void>,
+) {
+  withPrivacy('pseudonymous');
+  const saved = gateway({ policy });
+  withGateways([saved]);
+  const writes: unknown[] = [];
+  async function save({ request }: { request: Request }) {
+    const body = await request.json();
+    writes.push(body);
+    await delay;
+    Object.assign(saved, body);
+    return HttpResponse.json(saved);
+  }
+  server.use(
+    http.put('/v1/gateway-servers/:id/policy', save),
+    http.patch('/v1/gateway-servers/:id', save),
+  );
+  const { user, queryClient } = mountAt('/settings?section=agents');
+  await user.click(await screen.findByRole('button', { name: 'Open Swag store' }));
+  const dialog = await screen.findByRole('dialog');
+  const sheet = within(dialog);
+  const button = (name: string) => sheet.getByRole('button', { name });
+  const refetch = async (nextPolicy = policy) => {
+    Object.assign(saved, { display_name: 'Remote shop', policy: nextPolicy });
+    await queryClient.refetchQueries({ queryKey: ['gateway-servers'] });
+    await sheet.findByRole('heading', { name: 'Remote shop' });
+  };
+  return { user, sheet, button, refetch, writes };
+}
+
 describe('gateway sheet tabs', () => {
+  it('sends the reduced fields after a refetch while editing only members per call', async () => {
+    const { user, sheet, button, refetch, writes } = await openGateway();
+    const limit = sheet.getByLabelText('Members per call');
+    await user.clear(limit);
+    await user.type(limit, '20');
+    const reduced = { ...POLICY, fields: ['custom.plan'] };
+    await refetch(reduced);
+    await user.click(button('Save'));
+    await screen.findByText(/^Saved\./);
+    expect(writes).toEqual([{ policy: { ...reduced, max_members_per_call: 20 } }]);
+    expect(button('Save')).toBeDisabled();
+  });
+
+  it('merges local field and tool edits with remote revocations and additions', async () => {
+    const { user, sheet, button, refetch, writes } = await openGateway({
+      ...POLICY,
+      fields: ['email', 'name'],
+      tools: ['lookup', 'refund'],
+    });
+    await user.click(sheet.getByRole('checkbox', { name: 'Name' }));
+    await user.click(sheet.getByRole('checkbox', { name: 'Company' }));
+    await user.click(button('Remove refund'));
+    await user.type(sheet.getByLabelText('Add tool'), 'create_order{Enter}');
+    await refetch({ ...POLICY, fields: ['name', 'title'], tools: ['refund', 'ship'] });
+    await user.click(button('Save'));
+    await screen.findByText(/^Saved\./);
+    expect(writes).toEqual([
+      { policy: { ...POLICY, fields: ['title', 'company'], tools: ['ship', 'create_order'] } },
+    ]);
+    expect(button('Save')).toBeDisabled();
+  });
+
+  it('patches only the edited slug after a remote rename', async () => {
+    const { user, sheet, button, refetch, writes } = await openGateway();
+    await user.click(button('Settings'));
+    await user.type(sheet.getByLabelText('Slug'), '-shop');
+    await refetch();
+    await user.click(button('Save'));
+    await screen.findByText('Saved.');
+    expect(writes).toEqual([{ slug: 'swag-shop' }]);
+    expect(button('Save')).toBeDisabled();
+  });
+
+  it('keeps both forms clean when a refetch changes untouched values', async () => {
+    const { user, sheet, button, refetch } = await openGateway();
+    await refetch({ ...POLICY, fields: [], max_members_per_call: 15 });
+    expect(button('Save')).toBeDisabled();
+    expect(sheet.getByLabelText('Members per call')).toHaveValue(15);
+    expect(sheet.getByRole('checkbox', { name: 'Email' })).not.toBeChecked();
+    await user.click(button('Settings'));
+    expect(button('Save')).toBeDisabled();
+    expect(sheet.getByLabelText('Display name')).toHaveValue('Remote shop');
+    await user.click(button('Close dialog'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('opens Preview with the saved tool and no old verdict after saving Data access', async () => {
+    const { user, sheet, button } = await openGateway({ ...POLICY, tools: ['lookup'] });
+    server.use(
+      http.post('/v1/gateway-servers/:id/preview', () =>
+        HttpResponse.json({ references: [], would_call: true, distinct_members: 0, reason: null }),
+      ),
+    );
+    await user.click(button('Preview'));
+    await user.click(sheet.getByLabelText('Example arguments'));
+    await user.paste('{}');
+    await user.click(button('Run preview'));
+    const verdict = 'Would go through. No references to resolve.';
+    expect(await sheet.findByText(verdict)).toBeVisible();
+    await user.click(button('Data access'));
+    await user.click(button('Remove lookup'));
+    await user.type(sheet.getByLabelText('Add tool'), 'ship{Enter}');
+    await user.click(button('Save'));
+    await screen.findByText(/^Saved\./);
+    await user.click(button('Preview'));
+    expect(sheet.queryByText(verdict)).toBeNull();
+    expect(sheet.getByLabelText('Tool')).toHaveValue('ship');
+  });
+
+  it('closes immediately when a save finishes', async () => {
+    const response = deferredResponse();
+    const { user, sheet, button } = await openGateway(POLICY, response.promise);
+    await user.click(sheet.getByRole('checkbox', { name: 'Company' }));
+    await user.click(button('Save'));
+    const saving = await sheet.findByRole('button', { name: 'Saving…' });
+    const close = button('Close dialog');
+    // Click on the first DOM update back to Save, before another user-event tick.
+    const observer = new MutationObserver(() => {
+      if (saving.textContent === 'Save') {
+        observer.disconnect();
+        close.click();
+      }
+    });
+    observer.observe(saving, { characterData: true, childList: true, subtree: true });
+    response.resolve();
+    await screen.findByText(/^Saved\./);
+    await waitFor(() => expect(close).not.toBeInTheDocument());
+  });
+
   it('keeps unsaved settings when you switch tabs, and asks before closing', async () => {
     withPrivacy('pseudonymous');
     withGateways([gateway()]);
