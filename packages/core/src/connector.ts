@@ -862,6 +862,22 @@ export class ConnectorCheckpointError extends Error {
   }
 }
 
+/** Retry-After is a delay or an HTTP date. Bound it like the queued backfill scheduler. */
+export function connectorRetryAfterMs(
+  raw: string | number | null | undefined,
+  now = Date.now(),
+): number | null {
+  if (raw == null) return null;
+  const value = String(raw).trim();
+  // Date.parse also accepts bare numbers (including negative delays) as dates.
+  const ms = /^\d+(?:\.\d+)?$/.test(value)
+    ? Number(value) * 1000
+    : /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*[, ]/i.test(value)
+      ? Date.parse(value) - now
+      : Number.NaN;
+  return Number.isFinite(ms) ? Math.max(0, Math.min(86_400_000, Math.ceil(ms))) : null;
+}
+
 /** A worker should reschedule this page after the vendor's requested wait. */
 export class ConnectorRateLimitError extends Error {
   constructor(readonly retryAfterSeconds: number) {

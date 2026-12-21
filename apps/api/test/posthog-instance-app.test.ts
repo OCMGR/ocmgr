@@ -85,7 +85,12 @@ describe('PostHog CIMD and project boundary (no database)', () => {
   it.each([200, 401, 403, 404, 500])(
     'probes the configured EU project when scoped_teams is absent (%s)',
     async (status) => {
-      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status }));
+      const cancel = vi.fn(async () => {
+        throw new Error('stream closed');
+      });
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(new ReadableStream({ cancel }), { status }));
       const result = posthogGrantedProject(
         auth,
         { region: 'eu', projectId: '42' },
@@ -98,6 +103,7 @@ describe('PostHog CIMD and project boundary (no database)', () => {
         await expect(result).rejects.toMatchObject({
           code: status === 500 ? 'CONNECTOR' : 'CONFIG',
         });
+      expect(cancel).toHaveBeenCalledOnce();
       expect(String(fetcher.mock.calls[0]?.[0])).toBe('https://eu.posthog.com/api/projects/42/');
       expect(fetcher.mock.calls[0]?.[1]).toMatchObject({
         headers: { authorization: 'Bearer pha_access' },

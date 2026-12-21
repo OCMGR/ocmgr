@@ -255,3 +255,21 @@ it('renders organisation cards with links to Datum', () => {
   expect(body.content).toContain('https://datum.example/organisations/1');
   expect(body.content).toContain('Alex');
 });
+
+it('keeps the Teams retry delay when response cleanup fails', async () => {
+  const cancel = vi.fn(async () => {
+    throw new Error('stream closed');
+  });
+  request.mockReset().mockResolvedValueOnce(
+    new Response(new ReadableStream({ cancel }), {
+      status: 429,
+      headers: { 'Retry-After': '19' },
+    }),
+  );
+  const poster = createTeamsPoster(row.config, credentials, request);
+  await expect(poster.post({ ...message, channelId })).rejects.toMatchObject({
+    code: 'ratelimited',
+    retryAfterSeconds: 19,
+  });
+  expect(cancel).toHaveBeenCalledOnce();
+});

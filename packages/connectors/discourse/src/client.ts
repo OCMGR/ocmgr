@@ -29,7 +29,11 @@
  * aborts a sleep as well as a request.
  */
 import { setTimeout as sleepTimer } from 'node:timers/promises';
-import { ConnectorRateLimitError, stripTrailingCharacters } from '@ocmgr/core';
+import {
+  ConnectorRateLimitError,
+  connectorRetryAfterMs,
+  stripTrailingCharacters,
+} from '@ocmgr/core';
 import {
   egressPolicy,
   fetchForKind,
@@ -210,7 +214,7 @@ export class DiscourseClient {
       }
 
       if (res.status === 429) {
-        const wait = await rateLimitWaitMs(res, signal);
+        const wait = await rateLimitWaitMs(res, signal, this.now());
         this.stats.rateLimited += 1;
         if (this.options.deferRateLimits) throw new ConnectorRateLimitError(wait / 1000);
         if (attempt >= this.maxRetries) {
@@ -312,12 +316,8 @@ export class DiscourseClient {
 }
 
 /** `Retry-After` in milliseconds, or `null` when the header is missing or junk. */
-export function retryAfterMs(headers: Headers): number | null {
-  const raw = headers.get('retry-after');
-  if (raw === null) return null;
-  const seconds = Number.parseInt(raw, 10);
-  if (!Number.isFinite(seconds) || seconds < 0) return null;
-  return seconds * 1000;
+export function retryAfterMs(headers: Headers, now = Date.now()): number | null {
+  return connectorRetryAfterMs(headers.get('retry-after'), now);
 }
 
 /**
@@ -326,8 +326,12 @@ export function retryAfterMs(headers: Headers): number | null {
  * JSON body's `extras.wait_seconds` is the fallback for the controller-level
  * limiter, and a `text/plain` body (the middleware's shape) simply has none.
  */
-export async function rateLimitWaitMs(res: Response, signal?: AbortSignal): Promise<number> {
-  const header = retryAfterMs(res.headers);
+export async function rateLimitWaitMs(
+  res: Response,
+  signal?: AbortSignal,
+  now = Date.now(),
+): Promise<number> {
+  const header = retryAfterMs(res.headers, now);
   if (header !== null) {
     void res.body?.cancel().catch(() => undefined);
     return header;
