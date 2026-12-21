@@ -94,7 +94,7 @@ async function request(
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
       if (response.status === 429) {
-        const wait = connectorRetryAfterMs(response.headers.get('retry-after'));
+        const wait = connectorRetryAfterMs(response.headers.get('retry-after'), Date.now());
         throw new ConnectorRateLimitError(Math.max(1, Math.ceil((wait ?? 60_000) / 1000)));
       }
       throw bad();

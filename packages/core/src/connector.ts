@@ -865,7 +865,7 @@ export class ConnectorCheckpointError extends Error {
 /** Retry-After is a delay or an HTTP date. Bound it like the queued backfill scheduler. */
 export function connectorRetryAfterMs(
   raw: string | number | null | undefined,
-  now = Date.now(),
+  now: number,
 ): number | null {
   if (raw == null) return null;
   const value = String(raw).trim();

@@ -72,7 +72,7 @@ function graph(token: string, signal?: AbortSignal, request = fetchGraph) {
       if (!response.ok) {
         void response.body?.cancel().catch(() => undefined);
         if (status === 429) {
-          const wait = connectorRetryAfterMs(response.headers.get('retry-after'));
+          const wait = connectorRetryAfterMs(response.headers.get('retry-after'), Date.now());
           throw new MessageDeliveryError(
             'ratelimited',
             'Microsoft Graph rate limit.',
