@@ -1,4 +1,5 @@
 import { proposalFor } from '@ocmgr/connector-catalogue/browser';
+import { CSV_UPLOAD_MAX_BATCH_BYTES } from '@ocmgr/core';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { csvMappings, csvMappingsFrom, importCommands, shellQuote } from '../src/csv-import.js';
@@ -399,4 +400,18 @@ it('checks file names and column limits and allows a cell exactly at the limit',
   expect((await csvUploadBatches(file))[0]?.rows[0]?.[1]).toHaveLength(100_000);
   const wide = new File([`Email\na@b.test${','.repeat(512)}\n`], 'people.csv');
   await expect(csvUploadBatches(wide)).rejects.toThrow(/512 columns/);
+});
+
+it('accepts an exact-size CSV request and rejects one more byte before upload', async () => {
+  const fields = Array<string>(7).fill('x'.repeat(100_000));
+  const make = (last: string) =>
+    csvUploadBatches(new File(['a,b,c,d,e,f,g,h\n', fields.join(','), ',', last, '\n'], 'r.csv'));
+  const bytes = (batch: unknown) => new TextEncoder().encode(JSON.stringify(batch)).length;
+  const size = async (last: string) => {
+    const [batch] = await make(last);
+    return bytes({ id: '0'.repeat(36), ...batch, dry_run: false });
+  };
+  const padding = 'x'.repeat(CSV_UPLOAD_MAX_BATCH_BYTES - (await size('')));
+  expect(await size(padding)).toBe(CSV_UPLOAD_MAX_BATCH_BYTES);
+  await expect(make(`${padding}x`)).rejects.toThrow(/768 KiB/);
 });
