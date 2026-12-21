@@ -32,8 +32,8 @@ cleanup() {
   status=$?
   [ -n "${STARTED_AT:-}" ] && log "clean start to verified instance: $(($(date +%s) - STARTED_AT))s"
   if [ "$status" -ne 0 ] && [ -f "$SRC/deploy/.env" ]; then
+    # Keep service state in the CI log without copying raw app or database logs.
     compose ps >&2 || true
-    compose logs --tail 200 >&2 || true
   fi
   if [ -f "$SRC/deploy/.env" ]; then compose down -v > /dev/null 2>&1 || true; fi
   rm -rf "$SRC"
@@ -73,15 +73,36 @@ for _ in $(seq 1 150); do
 done
 [ -n "$ok" ] || fail "/healthz never answered"
 
-section "doctor --json"
-compose exec -T app ocmgr doctor --json > "$WORK/doctor.json"
-jsassert "$WORK/doctor.json" '
-  for (const c of r.checks) console.error(`${c.status.padEnd(8)} ${c.name.padEnd(16)} ${c.detail}`);
-  assert.deepEqual(r.checks.filter((c) => c.status === "failed").map((c) => c.name), []);
-  // An all-skip report would pass vacuously; the database checks cannot skip.
-  const ran = new Set(r.checks.filter((c) => c.status === "ok").map((c) => c.name));
-  for (const n of ["postgres", "db_password", "extensions", "migrations", "app_role", "rls"]) assert.ok(ran.has(n), `${n} did not run`);
+section "verify the running app and embedded worker privileges"
+# tini starts the entrypoint, which execs the Node server. Check the serving
+# process itself rather than the separate process started by compose exec.
+compose exec -T app node -e '
+  const fs = require("node:fs");
+  const assert = require("node:assert/strict");
+  let status;
+  for (const pid of fs.readdirSync("/proc").filter(name => /^\d+$/.test(name))) {
+    try {
+      const info = fs.readFileSync(`/proc/${pid}/status`, "utf8");
+      if (/^PPid:\s+1$/m.test(info) && /^Name:\s+node$/m.test(info)) {
+        status = info;
+        break;
+      }
+    } catch (error) {
+      // A concurrent health check can exit between listing and reading /proc.
+      if (error.code !== "ENOENT" && error.code !== "ESRCH") throw error;
+    }
+  }
+  assert.ok(status, "expected the Node server under tini");
+  assert.match(status, /^Uid:\s+[1-9]\d*\s+[1-9]\d*\s/m);
+  assert.match(status, /^NoNewPrivs:\s+1$/m);
+  for (const field of ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"]) {
+    assert.match(status, new RegExp("^" + field + ":\\s+0+$", "m"));
+  }
 '
+
+section "doctor --json"
+# pipefail preserves the CLI exit status while still summarising failed checks.
+compose exec -T app ocmgr doctor --json | node "$SRC/scripts/evidence/doctor-report.mjs"
 
 section "a workspace and an API key, through the CLI in the container"
 compose exec -T app ocmgr workspace create --name "Self-host acceptance" --json > "$WORK/ws.json"

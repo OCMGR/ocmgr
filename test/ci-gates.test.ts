@@ -6,7 +6,7 @@
  * packages a change touches and their dependents),
  * and maintainers run full CI on main before release.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -362,6 +362,34 @@ describe('the evidence proofs (scripts/evidence)', () => {
         .split('\n')
         .filter((l) => /^(NET|DB|S3|APP|AVATARS|BACKUPS)=/.test(l)))
         expect(line, name).toContain('$RUN_ID');
+  });
+
+  it('reports failed self-host checks without printing diagnostic values', () => {
+    const report = (input: string) =>
+      spawnSync(process.execPath, [join(ROOT, 'scripts/evidence/doctor-report.mjs')], {
+        input,
+        encoding: 'utf8',
+      });
+    const required = ['postgres', 'db_password', 'extensions', 'migrations', 'app_role', 'rls'].map(
+      (name) => ({ name, status: 'ok', detail: 'private-marker' }),
+    );
+    const healthy = report(JSON.stringify({ checks: required }));
+    expect(healthy.status).toBe(0);
+    expect(healthy.stderr).not.toContain('private-marker');
+    const failed = report(
+      JSON.stringify({
+        checks: [...required, { name: 'public_url', status: 'failed', detail: 'private-marker' }],
+      }),
+    );
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toMatch(/failed\s+public_url/);
+    expect(failed.stderr).not.toContain('private-marker');
+    const incomplete = report(JSON.stringify({ checks: required.slice(0, -1) }));
+    expect(incomplete.status).toBe(1);
+    expect(incomplete.stderr).toContain('rls');
+    const malformed = report('private-marker');
+    expect(malformed.status).toBe(1);
+    expect(malformed.stderr).not.toContain('private-marker');
   });
 
   it('keeps the restore record allowlisted, whether or not the restore ran', () => {
