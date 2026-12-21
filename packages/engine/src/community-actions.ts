@@ -6,6 +6,7 @@ import { visibleAction as visible } from './action-access.js';
 import {
   type SwappedReference,
   subjectHeldBy,
+  subjectHolders,
   swappedReferences,
   swappedSubjects,
 } from './community-action-holders.js';
@@ -304,6 +305,15 @@ async function recordedFor(tx: TenantTx, row: { action: { id: string }; member: 
   const swapped = await swappedSubjects(tx, [row.action.id], swaps);
   return swapped.get(`${row.action.id}:${row.member}`) ?? row.member;
 }
+/** Who new evidence on a fetched subject row is about, for its signal. */
+async function evidenceHolder(
+  tx: TenantTx,
+  row: { action: { id: string }; member: string | null },
+) {
+  if (!row.member) return null;
+  const holders = await subjectHolders(tx, [{ action: row.action.id, stored: row.member }]);
+  return holders.get(`${row.action.id}:${row.member}`) ?? null;
+}
 export async function getAction(tx: TenantTx, a: OperationsAccess, id: string) {
   checkOperations();
   return readPage(tx, () => readAction(tx, a, id));
@@ -437,6 +447,8 @@ export async function reportAction(
       source: 'reported',
       evidenceKey: q.update_id,
       state: q.state,
+      // Resolved, held and not erased: checked above.
+      memberId: member,
     });
     if (!fresh && r.evidence === 'reported')
       await tx.update(actions).set({ state: q.state }).where(eq(actions.id, r.id));
@@ -576,6 +588,7 @@ export async function bindContactDelivery(
     source: queue,
     evidenceKey: delivery,
     state: 'attempted',
+    memberId: await evidenceHolder(tx, row),
   });
 }
 // Process only the exact provider receipt that was bound before execution.
@@ -611,17 +624,20 @@ export async function confirmContact(tx: TenantTx, delivery: string | readonly s
     holders = await resolveMemberIds(tx, [...refs, ...swapped.values()], 'omit');
   }
   const erased = await erasedGuard(tx, holders.values(), 'drop');
-  const held = bound.rows.filter((r) => {
+  const held = bound.rows.flatMap((r) => {
     const sent = holders.get(r.sent);
     const subject = swapped.get(`${r.action_id}:${r.stored}`) ?? r.stored;
-    return sent && !erased.has(sent) && sent === holders.get(subject);
+    // The receipt's signal names the member both sides resolve to now.
+    return sent && !erased.has(sent) && sent === holders.get(subject)
+      ? [{ ...r, holder: sent }]
+      : [];
   });
   if (!held.length) return;
   // Without a graph fence, recheck the binding and both member ids in the write.
   await tx.execute(sql`with confirmed as (
- insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state)
- select 'system','',b.action_id,case when b.source='crm_queue' then 'crm_receipt' else d.provider_receipt||'_receipt' end,b.evidence_key,'succeeded'
- from jsonb_to_recordset(${JSON.stringify(held)}::jsonb) h(binding uuid,delivery uuid,stored uuid,sent uuid)
+ insert into community_action_evidence(principal,client_id,action_id,source,evidence_key,state,member_id)
+ select 'system','',b.action_id,case when b.source='crm_queue' then 'crm_receipt' else d.provider_receipt||'_receipt' end,b.evidence_key,'succeeded',h.holder
+ from jsonb_to_recordset(${JSON.stringify(held)}::jsonb) h(binding uuid,delivery uuid,stored uuid,sent uuid,holder uuid)
  join community_action_evidence b on b.id=h.binding and b.evidence_key=h.delivery::text
  join community_action_subjects s on s.action_id=b.action_id and s.member_id=h.stored
  join community_actions a on a.id=b.action_id and a.state in ('approved','attempted','succeeded','unknown')
@@ -693,6 +709,7 @@ export async function confirmTeamCard(
       source,
       evidenceKey: receipt,
       state: 'succeeded',
+      memberId: await evidenceHolder(tx, row),
     })
     .onConflictDoNothing();
   await tx

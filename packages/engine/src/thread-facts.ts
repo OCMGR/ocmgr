@@ -14,6 +14,7 @@ import { compareStrings, type ThreadFact, ThreadFact as ThreadFactSchema } from 
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { chunk } from './chunk.js';
+import { subjectHolders } from './community-action-holders.js';
 import {
   erasedGuard,
   erasedSourceIdentities,
@@ -144,15 +145,31 @@ export async function writeThreadFacts(
         ? [{ thread: fact.threadRef, receipt: messageReceiptKey(connectionId, match[1], match[2]) }]
         : [];
     });
-    if (refs.length)
-      await tx.execute(sql`
-      insert into community_action_evidence(action_id,principal,client_id,source,evidence_key,state)
-      select distinct e.action_id,'system','','tightknit_mirror',e.evidence_key,'succeeded'
+    if (!refs.length) continue;
+    const mirrored = (
+      await tx.execute<{ action: string; receipt: string; stored: string }>(sql`
+      select distinct on (e.action_id,e.evidence_key) e.action_id as action,e.evidence_key as receipt,s.member_id as stored
       from jsonb_to_recordset(${JSON.stringify(refs)}::jsonb) as ref(thread text,receipt text)
       join thread_facts f on f.workspace_id=${tx.workspaceId}::uuid and f.connection_id=${connectionId}
         and f.thread_ref=ref.thread and f.redacted_at is null and f.source='tightknit' and f.origin='slack'
       join community_action_evidence e on e.workspace_id=f.workspace_id and e.source='slack_receipt' and e.evidence_key=ref.receipt
       join community_action_subjects s on s.action_id=e.action_id and s.member_id is not null
+      where not exists(select 1 from community_action_evidence m where m.workspace_id=e.workspace_id
+        and m.action_id=e.action_id and m.source='tightknit_mirror' and m.evidence_key=e.evidence_key)
+      order by e.action_id,e.evidence_key,s.member_id`)
+    ).rows;
+    if (!mirrored.length) continue;
+    // The mirror's signal names who the card is about now (migration 0382).
+    const holders = await subjectHolders(tx, mirrored);
+    const mirrors = mirrored.map((r) => ({
+      action: r.action,
+      receipt: r.receipt,
+      holder: holders.get(`${r.action}:${r.stored}`) ?? null,
+    }));
+    await tx.execute(sql`
+      insert into community_action_evidence(action_id,principal,client_id,source,evidence_key,state,member_id)
+      select m.action,'system','','tightknit_mirror',m.receipt,'succeeded',m.holder
+      from jsonb_to_recordset(${JSON.stringify(mirrors)}::jsonb) as m(action uuid,receipt text,holder uuid)
       on conflict do nothing`);
   }
   return result;

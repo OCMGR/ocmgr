@@ -23,11 +23,14 @@ import {
   memberTimeline,
   mergeMembers,
   operationsAccess,
+  redactMember,
   reportAction,
   sendToSink,
   startRun,
 } from '../src/index.js';
 import { resolveMemberIds } from '../src/member-resolution.js';
+import { messageReceiptKey } from '../src/message-receipt.js';
+import { writeThreadFacts } from '../src/thread-facts.js';
 import { splitMemberIdentity } from '../src/unmerge.js';
 import { measurePool } from './measure-pool.js';
 
@@ -687,4 +690,174 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     expect(shown.has(parent)).toBe(false);
     expect(new Set(shown.values())).toEqual(new Set([survivor]));
   });
+
+  /** A signal webhook listening for community actions, and what it queued. */
+  async function listening(ws: string) {
+    await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`insert into signal_webhooks(name,destination,topics,filters,enabled)
+        values('Actions','https://hooks.example.test/actions',
+          array['community_action.recorded','community_action.updated'],'{}',true)`),
+    );
+    return async (action: string) =>
+      (
+        await t.superuser.query<{ member_id: string | null }>(
+          `select member_id from signal_deliveries where workspace_id=$1 and data->>'action_id'=$2
+           and topic like 'community_action.%' order by created_at`,
+          [ws, action],
+        )
+      ).rows.map((row) => row.member_id);
+  }
+
+  it('signals new evidence for the member holding a merged-away id', async () => {
+    const { ws, actor, report, survivor, absorbed, parent, pending } = await merged();
+    const sent = await listening(ws);
+    await t.db.tenant(ws, (tx) =>
+      confirmTeamCard(tx, actor, pending.card, survivor, 'slack_receipt', 'ts_signal'),
+    );
+    expect(await sent(pending.card)).toEqual([survivor]);
+    await report(absorbed.memberId, `parent_${absorbed.memberId}`, {
+      update_id: 'again',
+      state: 'attempted',
+    });
+    expect(await sent(parent)).toEqual([survivor]);
+  });
+
+  it('records the outcome of a run for the member holding a merged-away id', async () => {
+    const { ws, key, report, survivor, absorbed, run } = await merged();
+    const action = await report(survivor, 'run_welcome', { run_id: run, state: 'attempted' });
+    // Recorded against the absorbed id before the merge reached this report.
+    await t.superuser.query(
+      'update community_action_subjects set member_id=$2 where action_id=$1',
+      [action.id, absorbed.memberId],
+    );
+    const sub = (
+      await t.superuser.query<{ id: string }>(
+        'select source_subscription_id as id from community_actions where id=$1',
+        [action.id],
+      )
+    ).rows[0]?.id as string;
+    const plan = randomUUID();
+    const definition = JSON.stringify({ start: 'workflow', follow: sub, action: 'welcome' });
+    await t.superuser.query(
+      `insert into outcome_plans(id,workspace_id,name,definition,state,request_key)
+       values($1,$2,'Welcomes',$3,'active',$4)`,
+      [plan, ws, definition, `plan_${key}`],
+    );
+    await t.superuser.query(
+      `insert into outcome_cases(workspace_id,plan_id,revision,definition,member_id,anchor_id,started_at,deadline)
+       values($1,$2,1,$3,$4,$5,now()-interval '1 hour',now()+interval '1 hour')`,
+      [ws, plan, definition, survivor, run],
+    );
+    await report(survivor, 'run_welcome', { run_id: run, update_id: 'done' });
+    const [outcome] = (
+      await t.superuser.query<{ action_id: string | null; action_state: string | null }>(
+        'select action_id,action_state from outcome_cases where plan_id=$1',
+        [plan],
+      )
+    ).rows;
+    expect(outcome).toEqual({ action_id: action.id, action_state: 'succeeded' });
+  });
+
+  it('signals evidence for the person an old unmerge handed the id away from', async () => {
+    const { ws, actor, survivor, survivorPending, moved } = await handedOver();
+    const sent = await listening(ws);
+    await t.db.tenant(ws, (tx) =>
+      confirmTeamCard(tx, actor, survivorPending.card, moved, 'slack_receipt', 'ts_moved'),
+    );
+    expect(await sent(survivorPending.card)).toEqual([moved]);
+    expect(await sent(survivorPending.card)).not.toContain(survivor);
+  });
+
+  it('signals a mirrored card for the person an old unmerge handed the id away from', async () => {
+    const { ws, actor, connection, survivorPending, moved } = await handedOver();
+    const sent = await listening(ws);
+    const ts = '171000000.00001';
+    await t.db.tenant(ws, async (tx) => {
+      const receipt = messageReceiptKey(connection, 'CGENERAL', ts);
+      await confirmTeamCard(tx, actor, survivorPending.card, moved, 'slack_receipt', receipt);
+      await writeThreadFacts(tx, connection, [
+        {
+          source: 'tightknit',
+          origin: 'slack',
+          threadRef: `slack:CGENERAL:${ts}`,
+          title: null,
+          url: null,
+          rootExternalId: null,
+          answerCount: 0,
+          postedAt: new Date().toISOString(),
+          answeredAt: null,
+        },
+      ]);
+      const history = (await getAction(tx, actor, survivorPending.card)).history;
+      expect(history.map((e) => e.source)).toContain('tightknit_mirror');
+    });
+    expect(await sent(survivorPending.card)).toEqual([moved, moved]);
+  });
+
+  it('never names an erased member in a new signal after a handover', async () => {
+    const { ws, actor, survivor, survivorPending, moved } = await handedOver();
+    const sent = await listening(ws);
+    // The stored id now names somebody else, who asks to be erased. Erasure
+    // clears the subject today; a row it did not reach must still not leak.
+    await redactMember(t.db, ws, { memberId: survivor, reason: 'erasure request' });
+    await t.superuser.query(
+      'update community_action_subjects set member_id=$2 where action_id=$1',
+      [survivorPending.card, survivor],
+    );
+    await t.db.tenant(ws, async (tx) => {
+      await confirmTeamCard(tx, actor, survivorPending.card, moved, 'slack_receipt', 'ts_after');
+      await tx.insert(schema.communityActionEvidence).values({
+        principal: 'system',
+        clientId: '',
+        actionId: survivorPending.card,
+        source: 'slack_receipt',
+        evidenceKey: 'ts_legacy',
+        state: 'succeeded',
+      });
+    });
+    expect(await sent(survivorPending.card)).toEqual([moved]);
+  });
+
+  it('sends no signal for an action whose holder was erased', async () => {
+    const { ws, actor, survivorPending, moved } = await handedOver();
+    const sent = await listening(ws);
+    await redactMember(t.db, ws, { memberId: moved, reason: 'erasure request' });
+    await t.db.tenant(ws, async (tx) => {
+      await confirmTeamCard(tx, actor, survivorPending.card, moved, 'slack_receipt', 'ts_gone');
+      // A writer that does not say who the action is about.
+      await tx.insert(schema.communityActionEvidence).values({
+        principal: 'system',
+        clientId: '',
+        actionId: survivorPending.card,
+        source: 'slack_receipt',
+        evidenceKey: 'ts_legacy',
+        state: 'succeeded',
+      });
+    });
+    expect(await sent(survivorPending.card)).toEqual([]);
+  });
+
+  it('signals evidence from an older writer only when its stored id is plainly current', async () => {
+    const { ws, report, survivor, survivorPending, pending, stranger } = await handedOver();
+    const plain = (await report(stranger, 'plain')).id;
+    const sent = await listening(ws);
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.communityActionEvidence).values(
+        [plain, survivorPending.contact, pending.contact].map((actionId) => ({
+          principal: 'system',
+          clientId: '',
+          actionId,
+          source: 'legacy',
+          evidenceKey: 'old_binary',
+          state: 'succeeded',
+        })),
+      ),
+    );
+    expect(await sent(plain)).toEqual([stranger]);
+    // Handed over, or merged away: the stored id cannot say who it is about.
+    expect(await sent(survivorPending.contact)).toEqual([]);
+    expect(await sent(pending.contact)).toEqual([]);
+    expect(survivor).not.toBe(stranger);
+  });
+
 });
