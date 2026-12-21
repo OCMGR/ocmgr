@@ -23,6 +23,7 @@ import {
   listAutomations,
   operationsAccess,
   pollAutomation,
+  resolveMemberIds,
   showRun,
   summariseAttention,
 } from '../src/index.js';
@@ -199,7 +200,13 @@ describe.skipIf(databaseUrl() === null)('automation delivery regression', () => 
       listOutbox(
         tx,
         { id },
-        { workspace: ws, agents: [], names: true, webhookReports: true, reader: owner },
+        {
+          workspace: ws,
+          agents: [],
+          memberNames: (ids) => resolveMemberIds(tx, ids, 'omit'),
+          webhookReports: true,
+          reader: owner,
+        },
       ),
     );
     expect(out.deliveries[0]).toMatchObject({

@@ -1,17 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
+import { rebuildMemberCache, schema, unlink } from '@ocmgr/db';
 import { listOutbox, mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   databaseUrl,
   freshDatabase,
+  linkPair,
+  memberOf,
   seedConnection,
   seedIdentity,
   seedWorkspace,
   seedWorkspaceWithOrganisation,
   type TestDatabase,
+  userActor,
 } from '../../db/test/harness.js';
 import {
   reportingReference,
@@ -37,6 +41,7 @@ import {
   recoverAttention,
   reportAction,
   reportProgress,
+  resolveMemberIds,
   runInput,
   startRun,
   summariseAttention,
@@ -940,7 +945,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           await listOutbox(
             tx,
             { attention: 'input' },
-            { workspace: ws, agents: [{ tenant, destination: sub }], names: false, reader: actor },
+            { workspace: ws, agents: [{ tenant, destination: sub }], reader: actor },
           )
         ).deliveries[0],
       ).toMatchObject({
@@ -977,7 +982,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
               {
                 workspace: ws,
                 agents: [{ tenant, destination: sub }],
-                names: false,
                 reader: actor,
               },
             )
@@ -1296,7 +1300,6 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         const page = await listOutbox(tx, query, {
           workspace: ws,
           agents: [{ tenant, destination: sub }],
-          names: false,
           reader,
         });
         return page.deliveries.map((d) => ({
@@ -1335,82 +1338,197 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     expect(await read(actor)).toEqual(hidden);
     expect(await read(owner)).toEqual(shown);
   });
-  it('names the surviving member on Outbox deliveries sent before a merge', async () => {
+  async function memberOutbox() {
     const { ws, actor, tenant, sub } = await testSubscription();
+    const connection = await t.db.tenant(ws, (tx) => seedConnection(tx));
+    const seed = (activity = 0) =>
+      t.db.tenant(ws, (tx) => seedIdentity(tx, connection, { activity }));
     const name = (member: string, value: string) =>
-      t.superuser.query(
-        `insert into member_profiles(workspace_id,member_id,attrs) values($1,$2,jsonb_build_object('name',$3::text))
-         on conflict (workspace_id,member_id) do update set attrs=excluded.attrs`,
-        [ws, member, value],
+      t.db.tenant(ws, (tx) =>
+        tx.execute(sql`
+        insert into member_profiles(member_id,attrs) values(${member},jsonb_build_object('name',${value}::text))
+        on conflict (workspace_id,member_id) do update set attrs=excluded.attrs`),
       );
-    const [a, b, c] = await t.db.tenant(ws, async (tx) => {
-      const connection = await seedConnection(tx, 'generic');
-      const seeded = [];
-      for (let i = 0; i < 3; i++) seeded.push(await seedIdentity(tx, connection));
-      return seeded;
-    });
-    for (const [i, m] of [a, b, c].entries()) await name(m?.memberId as string, `Person ${i}`);
     const send = async (member: string) => {
-      const id = randomUUID();
+      const eventId = randomUUID();
       await t.db.tenant(ws, async (tx) => {
         await tx.execute(sql`insert into agent_member_sends(id,subscription_id,principal,member_id)
-          values(${id},${sub},${actor.principal},${member})`);
+          values(${eventId},${sub},${actor.principal},${member})`);
         await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,original_id,transport_id,first_at,last_at,state)
-          values(${tenant},${sub},${id},${id},${id},now(),now(),'received')`);
+          values(${tenant},${sub},${eventId},${eventId},${eventId},now(),now(),'received')`);
       });
-      return id;
-    };
-    const subject = (id: string) =>
-      t.db.tenant(ws, async (tx) => {
-        const page = await listOutbox(
-          tx,
-          {
-            id: (
-              await tx.execute<{ id: string }>(
-                sql`select id from outbox_deliveries where event_key=${id}`,
-              )
-            ).rows[0]?.id,
-          },
-          { workspace: ws, agents: [{ tenant, destination: sub }], names: true, reader: actor },
-        );
-        return page.deliveries.map((d) => d.subject);
-      });
-    const merge = (one: string, two: string) =>
-      t.db.tenant(ws, async (tx) => {
-        const { memberId } = await mergeMembers(tx, {
-          memberId: one,
-          otherMemberId: two,
-          reason: 'test',
+      return () =>
+        t.db.tenant(ws, async (tx) => {
+          const page = await listOutbox(
+            tx,
+            { eventId, channel: 'agent' },
+            {
+              workspace: ws,
+              agents: [{ tenant, destination: sub }],
+              memberNames: (ids) => resolveMemberIds(tx, ids, 'omit'),
+              reader: actor,
+            },
+          );
+          expect(page.deliveries).toHaveLength(1);
+          expect(JSON.stringify(page)).not.toContain(member);
+          return page.deliveries[0]?.subject;
         });
-        return { survivor: memberId, absorbed: memberId === one ? two : one };
-      });
+    };
+    return { ws, seed, name, send };
+  }
 
-    const first = await merge(a?.memberId as string, b?.memberId as string);
-    const before = await send(first.absorbed);
-    await name(first.survivor, 'Bea Survivor');
-    expect(await subject(before)).toEqual(['Bea Survivor']);
+  it('names the surviving member on Outbox deliveries sent before a merge', async () => {
+    const { ws, seed, name, send } = await memberOutbox();
+    const a = await seed(),
+      b = await seed(2),
+      c = await seed(5);
+    await name(a.memberId, 'Ada');
+    const before = await send(a.memberId);
+    expect(await before()).toBe('Ada');
+    const merge = (memberId: string, otherMemberId: string) =>
+      t.db.tenant(ws, (tx) => mergeMembers(tx, { memberId, otherMemberId, reason: 'test' }));
+    expect((await merge(a.memberId, b.memberId)).memberId).toBe(b.memberId);
+    await name(b.memberId, 'Bea Survivor');
+    expect(await before()).toBe('Bea Survivor');
+    expect((await merge(b.memberId, c.memberId)).memberId).toBe(c.memberId);
+    await name(c.memberId, 'Cy Survivor');
+    expect(await before()).toBe('Cy Survivor');
+    const active = await send(c.memberId);
+    expect(await active()).toBe('Cy Survivor');
 
-    // Two merges leave a chain; the name still follows it to the current member.
-    const second = await merge(first.survivor, c?.memberId as string);
-    await name(second.survivor, 'Cy Survivor');
-    expect(await subject(before)).toEqual(['Cy Survivor']);
-    const active = await send(second.survivor);
-    expect(await subject(active)).toEqual(['Cy Survivor']);
-
-    // A bare redirect without an anchor is trusted only until a split touches its chain.
     const legacy = randomUUID();
-    await t.superuser.query(
-      "insert into members(id,workspace_id,status,merged_into) values($1,$2,'tombstone',$3)",
-      [legacy, ws, second.survivor],
+    await t.db.tenant(ws, (tx) =>
+      tx.insert(schema.members).values({
+        id: legacy,
+        status: 'tombstone',
+        mergedInto: c.memberId,
+      }),
     );
     const old = await send(legacy);
-    expect(await subject(old)).toEqual(['Cy Survivor']);
+    expect(await old()).toBe('Cy Survivor');
     await t.db.tenant(ws, (tx) =>
       tx.execute(sql`insert into audit_events(actor_type,action,subjects)
-        values('system','member.split',jsonb_build_object('from',${second.survivor}::text))`),
+        values('system','member.split',jsonb_build_object('from',${c.memberId}::text))`),
     );
-    expect(await subject(old)).toEqual([null]);
-    expect(await subject(before)).toEqual(['Cy Survivor']);
+    expect(await old()).toBeNull();
+    expect(await before()).toBe('Cy Survivor');
+  });
+
+  it('ignores a stale Outbox anchor after an activity-driven rebuild and automatic merge', async () => {
+    const { ws, seed, name, send } = await memberOutbox();
+    const a = await seed(1),
+      b = await seed(),
+      c = await seed(5);
+    const separate = await t.db.tenant(ws, async (tx) => {
+      const { linkId } = await linkPair(tx, a.id, b.id);
+      await tx.insert(schema.activityEvents).values(
+        ['one', 'two'].map((externalId) => ({
+          connectionId: b.connectionId,
+          identityId: b.id,
+          externalId,
+          type: 'message',
+          occurredAt: new Date(),
+        })),
+      );
+      await tx
+        .update(schema.links)
+        .set({ removedAt: new Date(), removedByType: 'user' })
+        .where(eq(schema.links.id, linkId));
+      await rebuildMemberCache(tx, ws, { apply: true });
+      expect(await memberOf(tx, b.id)).toBe(a.memberId);
+      return memberOf(tx, a.id);
+    });
+    expect(separate).not.toBe(a.memberId);
+    const subject = await send(a.memberId);
+    await t.db.tenant(ws, (tx) => linkPair(tx, b.id, c.id));
+    await name(separate, 'Ada');
+    await name(c.memberId, 'Cy');
+    const current = await t.db.tenant(ws, async (tx) => {
+      const [alias] = await tx
+        .select()
+        .from(schema.members)
+        .where(eq(schema.members.id, a.memberId));
+      expect(alias).toMatchObject({ anchorIdentityId: a.id, mergedInto: c.memberId });
+      return resolveMemberIds(tx, [a.memberId], 'omit');
+    });
+    expect(current.get(a.memberId)).toBe(c.memberId);
+    expect(await subject()).toBe('Cy');
+  });
+
+  it.each([true, false])(
+    'checks the split on the raw Outbox redirect chain (moved=%s)',
+    async (moved) => {
+      const { ws, seed, name, send } = await memberOutbox();
+      const u = await seed(),
+        b = await seed(1),
+        a = await seed(5);
+      const subject = await send(u.memberId);
+      const separate = await t.db.tenant(ws, async (tx) => {
+        // Legacy U → B had no cached representative.
+        const linkId = randomUUID();
+        await tx.insert(schema.links).values({
+          id: linkId,
+          aIdentityId: u.id < b.id ? u.id : b.id,
+          bIdentityId: u.id < b.id ? b.id : u.id,
+          method: 'manual',
+          confidence: 1,
+          createdByType: 'user',
+        });
+        await tx
+          .update(schema.identities)
+          .set({ memberId: b.memberId })
+          .where(eq(schema.identities.id, u.id));
+        await tx
+          .update(schema.members)
+          .set({ status: 'tombstone', mergedInto: b.memberId })
+          .where(eq(schema.members.id, u.memberId));
+        await tx.insert(schema.auditEvents).values({
+          actorType: 'user',
+          action: 'member.merged',
+          subjects: {
+            linkId,
+            loser: u.memberId,
+            survivor: b.memberId,
+            ...(moved ? { moved: [u.id] } : {}),
+          },
+        });
+        await tx
+          .update(schema.members)
+          .set({ anchorIdentityId: b.id })
+          .where(eq(schema.members.id, b.memberId));
+        await linkPair(tx, u.id, a.id);
+        await unlink(tx, linkId, { by: userActor });
+        expect(await memberOf(tx, u.id)).toBe(a.memberId);
+        return memberOf(tx, b.id);
+      });
+      expect(separate).not.toBe(a.memberId);
+      await name(separate, 'Bea');
+      await name(a.memberId, 'Ada');
+      const current = await t.db.tenant(ws, (tx) => resolveMemberIds(tx, [u.memberId], 'omit'));
+      expect(current.get(u.memberId)).toBe(moved ? a.memberId : undefined);
+      expect(await subject()).toBe(current.has(u.memberId) ? 'Ada' : null);
+    },
+  );
+
+  it('names the Outbox survivor after restoring a singleton merge from decisions', async () => {
+    const { ws, seed, name, send } = await memberOutbox();
+    const a = await seed(3),
+      b = await seed();
+    await name(a.memberId, 'Ada');
+    await name(b.memberId, 'Bea');
+    const subject = await send(b.memberId);
+    await t.db.tenant(ws, async (tx) => {
+      await tx.insert(schema.links).values({
+        aIdentityId: a.id < b.id ? a.id : b.id,
+        bIdentityId: a.id < b.id ? b.id : a.id,
+        method: 'manual',
+        confidence: 1,
+        createdByType: 'user',
+        evidence: { members: [a.memberId, b.memberId], representatives: [a.id, b.id] },
+      });
+      expect((await rebuildMemberCache(tx, ws, { apply: true })).tombstoned).toEqual([b.memberId]);
+    });
+    expect(await subject()).toBe('Ada');
   });
   it('removes a hand send and linked run together under the redactor role', async () => {
     const ws = await seedWorkspace(t.system),
