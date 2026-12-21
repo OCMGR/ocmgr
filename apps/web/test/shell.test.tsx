@@ -114,14 +114,34 @@ describe('the sidebar', () => {
     },
   );
 
-  it.each(['/reports', '/outcomes'])('shows the Reports sub-link on %s', async (path) => {
+  it.each([
+    ['/reports', 'Reports'],
+    ['/reports/?open=a1000000-0000-4000-8000-000000000001', 'Reports'],
+    ['/outcomes', 'Outcomes'],
+    ['/outcomes/?member=a1000000-0000-4000-8000-000000000001', 'Outcomes'],
+  ])('shows the Reports sub-link on %s', async (path, current) => {
     mountAt(path);
     const nav = await screen.findByRole('navigation', { name: 'Sections' });
-    expect(await within(nav).findByRole('link', { name: 'Outcomes' })).toHaveAttribute(
-      'href',
-      '/outcomes',
-    );
-    expect(within(nav).getByTestId('reports-subnav')).toBeVisible();
+    const outcomes = await within(nav).findByRole('link', { name: 'Outcomes' });
+    expect(outcomes).toBeVisible();
+    expect(outcomes).toHaveAttribute('href', '/outcomes');
+    expect(within(nav).getByRole('link', { current: 'page' })).toHaveTextContent(current);
+  });
+
+  it('returns focus to Reports when Back removes the focused Outcomes link', async () => {
+    const { user, router } = mountAt('/segments');
+    const nav = await screen.findByRole('navigation', { name: 'Sections' });
+    const reports = within(nav).getByRole('link', { name: /^Reports/ });
+    reports.focus();
+    await user.keyboard('{Enter}');
+    const outcomes = await within(nav).findByRole('link', { name: 'Outcomes' });
+    expect(reports).toHaveFocus();
+    await user.tab();
+    expect(outcomes).toHaveFocus();
+
+    router.history.back();
+    await waitFor(() => expect(outcomes).not.toBeInTheDocument());
+    expect(reports).toHaveFocus();
   });
 
   it('does not claim failed source reads need attention', async () => {

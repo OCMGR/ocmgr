@@ -425,6 +425,16 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
+// Back can collapse the group while its link still has keyboard focus.
+function restoreReportsFocus(group: HTMLDivElement | null) {
+  if (!group) return;
+  return () => {
+    if (!group.contains(document.activeElement)) return;
+    const reports = group.previousElementSibling;
+    if (reports instanceof HTMLAnchorElement) reports.focus({ preventScroll: true });
+  };
+}
+
 export function Sidebar({ onSearch }: { onSearch?: () => void }) {
   const reports = useReports();
   const stats = useStats();
@@ -522,7 +532,7 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
           count={reports.data?.reports.length}
         />
         {inReports && (
-          <div className="flex flex-col gap-0.5" data-testid="reports-subnav">
+          <div ref={restoreReportsFocus} className="flex flex-col gap-0.5">
             <NavItem to="/outcomes" label="Outcomes" sub />
           </div>
         )}
