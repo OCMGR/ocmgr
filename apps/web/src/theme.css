@@ -1337,11 +1337,6 @@ select:not([multiple]):not(.appearance-none):disabled {
     padding-inline: 12px;
   }
 }
-@container (min-width: 660px) {
-  .routing-window {
-    display: none;
-  }
-}
 @media (min-width: 768px) {
   @container (max-width: 659px) {
     .routing-slack-grid.routing-column-headings {

@@ -945,7 +945,10 @@ export function RuleRow({
             >
               <span className="block truncate font-medium">{name}</span>
               {phone && (
-                <span className="mt-1 block text-cell text-muted [overflow-wrap:anywhere]">
+                <span
+                  id={descriptionId}
+                  className="mt-1 block text-cell text-muted [overflow-wrap:anywhere]"
+                >
                   {ruleSentenceParts(rule).map((part, index) =>
                     part.emphasis ? (
                       <strong key={String(index)} className="font-medium text-ink">
@@ -962,9 +965,11 @@ export function RuleRow({
                 </span>
               )}
             </button>
-            <span id={descriptionId} className="sr-only">
-              {ruleSentence(rule)}
-            </span>
+            {!phone && (
+              <span id={descriptionId} className="sr-only">
+                {ruleSentence(rule)}
+              </span>
+            )}
             {draft && (
               <span className="shrink-0 self-start rounded-chip bg-wash px-1.5 text-fine text-muted">
                 Draft
@@ -1122,7 +1127,7 @@ export function RuleRow({
         )}
         {held > 0 && <div className="text-fine text-muted">{held} held</div>}
         {failed > 0 && <div className="text-fine text-danger">{failed} failed</div>}
-        <div className={cx('text-fine text-muted', sharedWindow && 'routing-window')}>
+        <div className={cx('text-fine text-muted', sharedWindow && '@min-[660px]:sr-only')}>
           {stats ? `Last ${stats.windowDays} days` : 'all time'}
         </div>
       </div>

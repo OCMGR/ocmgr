@@ -129,6 +129,7 @@ it('uses rule sentences with emphasis, live delivery counts and the existing fix
   const { user } = mountAt('/settings?section=routing');
   const sentence = await screen.findByRole('button', { name: 'Edit New issues → #support' });
   expect(sentence).toHaveTextContent('When someone in the community');
+  expect(sentence).toHaveAccessibleDescription(/When someone in the community.*#support · Slack/);
   expect(sentence.querySelector('strong')).toHaveTextContent('someone in the community');
   expect(screen.getByText(/Last posted .*41 in 7 days/)).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Start from a template' })).toBeInTheDocument();
