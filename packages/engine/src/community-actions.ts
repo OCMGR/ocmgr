@@ -336,11 +336,12 @@ export async function reportAction(
     .for('update');
   if (!row) return unavailable();
   const r = row.action;
+  // A retry after a merge names the survivor; the action keeps the member it had.
   if (
-    row.member !== member ||
     r.kind !== q.kind ||
     r.runId !== (q.run_id ?? null) ||
-    r.parentId !== (q.parent_id ?? null)
+    r.parentId !== (q.parent_id ?? null) ||
+    !(await heldBy(tx, [row.member], member))
   )
     return conflict('Operation already belongs to another action.');
   const [prior] = await tx

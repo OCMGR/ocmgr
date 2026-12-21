@@ -125,6 +125,16 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     );
   });
 
+  it('replays an action recorded before the merge, under either id', async () => {
+    const { report, survivor, absorbed, stranger, parent } = await merged();
+    // A retry with the same operation key is the same action, not a conflict.
+    for (const member_id of [absorbed.memberId, survivor])
+      expect((await report(member_id, `parent_${absorbed.memberId}`)).id).toBe(parent);
+    await expect(report(stranger, `parent_${absorbed.memberId}`)).rejects.toThrow(
+      'another action',
+    );
+  });
+
   it('follows a split after the merge rather than the survivor', async () => {
     const { ws, report, survivor, absorbed, parent, run } = await merged();
     const { split } = await t.db.tenant(ws, async (tx) => {
