@@ -657,6 +657,10 @@ export async function updateConnection(
         target: [schema.pieceStates.workspaceId, schema.pieceStates.connectionId],
         set: {
           nextPollAt: now?.() ?? new Date(),
+          ...(connectorName.startsWith('piece:') &&
+          (Object.keys(input.credentials ?? {}).length || changedKeys(before, after).length)
+            ? { lastError: null }
+            : {}),
           ...(raised ? { releaseBudgetHolds: true } : {}),
         },
       });

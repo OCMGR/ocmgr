@@ -25,7 +25,7 @@
  *   before anybody types it.
  */
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useCanWrite } from '../api/permissions.js';
 import { useUpdateTag } from '../api/queries.js';
 import { useSegments } from '../api/segments.js';
@@ -43,6 +43,8 @@ import { TagsEmpty } from './empty-states.js';
 const SKELETON_ROWS = ['a', 'b', 'c', 'd', 'e'] as const;
 
 export function Tags() {
+  // A fresh cache hit can show this view before the first fetch after mount.
+  const [wasFirstRun, setWasFirstRun] = useState(false);
   const phone = usePhone();
   const [kind, setKind] = useState<'people' | 'companies' | 'activity'>('people');
   const canWrite = useCanWrite();
@@ -58,8 +60,7 @@ export function Tags() {
     query === '' &&
     (!phone || kind === 'people') &&
     list.isSuccess &&
-    // A background refetch must not unmount the first-run view and its focused button.
-    (list.fetchStatus === 'idle' || list.isFetchedAfterMount) &&
+    (list.fetchStatus === 'idle' || wasFirstRun) &&
     list.data.length === 0;
   const inclusive = useAllTags('', true, checkArchive);
   const tags = checkArchive ? inclusive : list;
@@ -67,8 +68,9 @@ export function Tags() {
   const firstRun =
     checkArchive &&
     tags.isSuccess &&
-    (tags.fetchStatus === 'idle' || tags.isFetchedAfterMount) &&
+    (tags.fetchStatus === 'idle' || wasFirstRun) &&
     tags.data.length === 0;
+  useEffect(() => setWasFirstRun(firstRun), [firstRun]);
   const remove = useDeleteTag();
   const [archiving, setArchiving] = useState<TagRow | null>(null);
   const allRows = (tags.data ?? [])

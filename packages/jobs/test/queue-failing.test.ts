@@ -88,12 +88,14 @@ describe.skipIf(databaseUrl() === null)('a queue that is failing', () => {
   });
 
   it('reports real dead letters, as the runner produces them', async () => {
+    const attempts: (number | undefined)[] = [];
     const failing = defineSystemJob({
       name: 'test.always-fails',
       schema: z.object({}).loose(),
-      queue: { retryLimit: 0, retryDelay: 0 },
-      work: { localConcurrency: 1, pollingIntervalSeconds: 1 },
-      run: async () => {
+      queue: { retryLimit: 1, retryDelay: 0 },
+      work: { localConcurrency: 1, pollingIntervalSeconds: 1, includeMetadata: true },
+      run: async (_payload, ctx) => {
+        attempts.push(ctx.retryCount);
         throw new Error('nope');
       },
     });
@@ -111,6 +113,7 @@ describe.skipIf(databaseUrl() === null)('a queue that is failing', () => {
       while ((await queueSnapshot(t.pool)).deadLetters < 3 && Date.now() < deadline)
         await new Promise((r) => setTimeout(r, 100));
       const snapshot = await queueSnapshot(t.pool);
+      expect(attempts.sort()).toEqual([0, 0, 0, 1, 1, 1]);
       expect(snapshot.status).toBe('queue_failing');
       expect(snapshot.failingQueues).toEqual([
         { queue: failing.name, deadLetters: 3, keys: 3, completed: 0 },

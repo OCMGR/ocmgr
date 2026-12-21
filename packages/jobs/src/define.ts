@@ -83,6 +83,8 @@ export interface QueueConfig {
 
 /** How this process works the queue. Per node, not across the fleet. */
 export interface WorkConfig {
+  /** Request pg-boss metadata for handlers that distinguish retries. */
+  includeMetadata?: boolean;
   /** ingest.inbound only: 0 = automatic share, positive = lower contended ceiling. */
   inboundMaxShare?: number;
   /**
@@ -133,6 +135,8 @@ export interface JobContext {
   /** pg-boss's job id, for the log line and for `jobs ls`. */
   jobId: string;
   jobName: string;
+  /** Zero on the first attempt. Available with includeMetadata. */
+  retryCount?: number;
   /** pg-boss admission group of this job, when set by the producer. */
   groupId?: string;
   /** The whole handle, for the rare job that needs a second transaction. */

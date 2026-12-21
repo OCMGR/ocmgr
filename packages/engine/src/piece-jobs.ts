@@ -10,7 +10,6 @@ import {
   PieceCredentialError,
 } from '@ocmgr/core';
 import {
-  currentJobAttempt,
   type GraphFenceMode,
   lockWorkspace,
   MembersBusyError,
@@ -67,7 +66,13 @@ import {
   walkSkipNoun,
   walkSkipWarning,
 } from './piece-optional-walk.js';
-import { mergePieceLifecycle, readPieceStore, writePieceStore } from './piece-store.js';
+import {
+  mergePieceLifecycle,
+  PIECE_RATE_LIMIT_MESSAGE,
+  PieceStateConflictError,
+  readPieceStore,
+  writePieceStore,
+} from './piece-store.js';
 import { recomputeProfiles } from './profiles.js';
 import { finishIngestRun } from './runs.js';
 import { missingSetupInputs } from './setup-inputs.js';
@@ -77,7 +82,7 @@ import type { ToneEvent } from './tone-state.js';
 const stoppedConnection = (status: string) =>
   ['paused', 'disconnected', 'needs_reauth'].includes(status);
 /**
- * A successful poll returns a connection in `error` to `active`. Each six-hourly
+ * A successful native poll returns a connection in `error` to `active`. Each six-hourly
  * try gets one attempt. If the connection was already in `error`, the runner
  * dead-letters the scheduled head on its first failure. Previously pg-boss
  * retried it eight times, giving nine attempts per try and 36 failed runs a day
@@ -93,10 +98,15 @@ export const ERROR_POLL_INTERVAL_MS = 6 * 60 * 60000;
 function sourceFailing(loaded: {
   connection: { status: string };
   state?: { lastError: string | null } | undefined;
+  store: Record<string, unknown>;
 }) {
   const lastError = loaded.state?.lastError ?? null;
   return (
-    loaded.connection.status === 'error' || (lastError !== null && lastError !== PIECE_BUSY_MESSAGE)
+    loaded.connection.status === 'error' ||
+    (lastError !== null &&
+      lastError !== PIECE_BUSY_MESSAGE &&
+      lastError !== PIECE_RATE_LIMIT_MESSAGE &&
+      lastError !== loaded.store['ocmgr:walkWarning'])
   );
 }
 export interface PieceJobRuntime extends PieceRuntime {
@@ -122,7 +132,7 @@ export async function pollPiece(
   runtime: PieceJobRuntime,
   onToneEvents?: (ids: string[]) => Promise<void>,
   signal?: AbortSignal,
-  onPollClock?: (clock: string, failing: boolean) => void,
+  onPollClock?: (clock: string, phase: 'healthy' | 'failing' | 'effects') => void,
 ) {
   const loaded = await db.tenant(workspaceId, async (tx) => {
     const [connection] = await tx
@@ -139,8 +149,12 @@ export async function pollPiece(
     return { connection, ...(await readPieceStore(tx, connectionId)) };
   });
   if (!loaded) return null;
-  if (loaded.pollClock) onPollClock?.(loaded.pollClock, sourceFailing(loaded));
   const pending = PieceEffects.safeParse(loaded.store['ocmgr:effects']);
+  if (loaded.pollClock)
+    onPollClock?.(
+      loaded.pollClock,
+      pending.success ? 'effects' : sourceFailing(loaded) ? 'failing' : 'healthy',
+    );
   if (pending.success) return pending.data;
   // Already-committed effects remain recoverable, but no new provider I/O is
   // authorised by a queued job after the source has stopped.
@@ -615,6 +629,8 @@ export async function pollPiece(
     };
     await writePieceStore(tx, connectionId, revision, {
       ...store,
+      // A committed walk can carry a warning without failing the poll.
+      ...(walkError || store['ocmgr:walkWarning'] ? { 'ocmgr:walkWarning': walkError } : {}),
       'ocmgr:effects': effects,
     });
     return effects;
@@ -625,7 +641,7 @@ export async function pollPiece(
   });
   // Dispatch and acknowledgement may still fail after this schedule commits.
   // The poll itself succeeded, so a later dispatch failure is not a broken source.
-  if (committed) onPollClock?.(nextPollAt.toISOString(), false);
+  if (committed) onPollClock?.(nextPollAt.toISOString(), 'effects');
   await runTonePass(db, workspaceId, toneEvents, {
     ...(onToneEvents ? { onWritten: onToneEvents } : {}),
   });
@@ -676,7 +692,7 @@ export function pieceJobs(runtime: PieceJobRuntime) {
       retryBackoff: true,
       expireInSeconds: 900,
     },
-    work: { localConcurrency: 2, groupConcurrency: 1 },
+    work: { localConcurrency: 2, groupConcurrency: 1, includeMetadata: true },
     sendOptions: (p) => ({
       singletonKey: `${p.workspaceId}:${p.connectionId}`,
       group: { id: `${p.workspaceId}:${p.connectionId}` },
@@ -717,6 +733,7 @@ export function pieceJobs(runtime: PieceJobRuntime) {
         return;
       let pollClock: string | undefined;
       let failing = false;
+      let dispatching = false;
       try {
         const effects = await pollPiece(
           ctx.db,
@@ -727,9 +744,10 @@ export function pieceJobs(runtime: PieceJobRuntime) {
             await runtime.onToneEvents?.(ctx, p.workspaceId, ids);
           },
           ctx.signal,
-          (clock, wasFailing) => {
+          (clock, phase) => {
             pollClock = clock;
-            failing = wasFailing;
+            failing = phase === 'failing';
+            dispatching = phase === 'effects';
           },
         );
         if (effects) {
@@ -751,23 +769,30 @@ export function pieceJobs(runtime: PieceJobRuntime) {
           { connection_id: p.connectionId, ...failureIdentity(error) },
         );
         const capacity = isPieceCapacityError(error) || refreshBusy || membersBusy;
-        const providerDelay = error instanceof Error && 'retryAfterSeconds' in error;
+        // Neither dispatch nor losing a store race to a webhook tests the provider.
+        const local = dispatching || error instanceof PieceStateConflictError;
+        const retryAfter =
+          error instanceof Error && 'retryAfterSeconds' in error
+            ? Number(error.retryAfterSeconds)
+            : NaN;
+        const providerDelay = Number.isFinite(retryAfter);
         // #97's policy for native sources: a source already broken when this job
         // first read it gets one attempt per ERROR_POLL_INTERVAL_MS and no queue
         // retries. A retry may see the failure this job's first attempt recorded;
         // that is a healthy source's first failure and still comes back in minutes.
         const abandon =
           failing &&
+          !local &&
           !capacity &&
           !cancelled &&
           !providerDelay &&
-          (currentJobAttempt()?.token.retryCount ?? 0) === 0;
+          (ctx.retryCount ?? 0) === 0;
         const seconds = abandon
           ? ERROR_POLL_INTERVAL_MS / 1000
           : membersBusy
             ? 1 + Math.floor(Math.random() * 5)
-            : error instanceof Error && 'retryAfterSeconds' in error
-              ? Number(error.retryAfterSeconds)
+            : providerDelay
+              ? retryAfter
               : 300;
         if (pollClock !== undefined)
           await ctx.db.tenant(p.workspaceId, (tx) =>
@@ -775,12 +800,17 @@ export function pieceJobs(runtime: PieceJobRuntime) {
               .update(schema.pieceStates)
               .set({
                 // A stop says nothing about the source, so what was true before stays.
-                ...(cancelled || refreshBusy || membersBusy
+                ...(local || cancelled || refreshBusy || membersBusy
                   ? {}
-                  : { lastError: capacity ? PIECE_BUSY_MESSAGE : pollFailureReason(error) }),
+                  : {
+                      lastError: capacity
+                        ? PIECE_BUSY_MESSAGE
+                        : providerDelay
+                          ? PIECE_RATE_LIMIT_MESSAGE
+                          : pollFailureReason(error),
+                    }),
                 nextPollAt: new Date(
-                  ctx.now().getTime() +
-                    Math.max(1, Math.min(86400, Number.isFinite(seconds) ? seconds : 300)) * 1000,
+                  ctx.now().getTime() + Math.max(1, Math.min(86400, seconds)) * 1000,
                 ),
               })
               .where(

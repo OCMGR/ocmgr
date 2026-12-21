@@ -355,6 +355,13 @@ describe.skipIf(databaseUrl() === null)('hosted webhook provisioning', () => {
     'prepares the signed %s piece URL with its URL secret, not its HMAC key',
     async (kind) => {
       const id = await create(`piece:${kind}`);
+      await t.db.tenant(ws, (tx) =>
+        tx.insert(schema.pieceStates).values({
+          connectionId: id,
+          lastError: 'Use Prepare webhook',
+          nextPollAt: new Date(Date.now() + 6 * 3600_000),
+        }),
+      );
       const urlSecret = 'url-secret-'.repeat(8);
       await t.db.tenant(ws, (tx) =>
         setCredentials(tx, id, {
@@ -387,6 +394,10 @@ describe.skipIf(databaseUrl() === null)('hosted webhook provisioning', () => {
         type: 'filter',
         path: { $eq: `/${urlSecret}` },
       });
+      const [state] = await t.db.tenant(ws, (tx) =>
+        tx.select().from(schema.pieceStates).where(eq(schema.pieceStates.connectionId, id)),
+      );
+      expect(state?.nextPollAt.getTime()).toBeLessThanOrEqual(Date.now());
       expect(preparedPieceWebhookUrl(`piece:${kind}`, id, await stored(id))).toBe(result.url);
     },
   );

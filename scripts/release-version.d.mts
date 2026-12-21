@@ -51,5 +51,10 @@ export function missingReleaseStatuses(
   statuses: Map<string, string>,
   options?: { liveSuites?: boolean },
 ): Promise<string[]>;
-/** Whether the commit's own tree carries the live suites; throws for an unknown commit. */
+export function requiredStatuses(
+  sha: string,
+  cwd: string,
+  run?: (cmd: string, args: string[], options: { cwd: string }) => string,
+): Map<string, string>;
+/** Whether the candidate or its ancestors carry the live suites. */
 export function hasLiveSuites(sha: string, cwd: string): boolean;

@@ -22,7 +22,7 @@ import {
 import { isProvenanceConnection } from './fragments.js';
 import { unstoredExportBatches } from './inbound.js';
 import { resolveConnectionSetupCredentials } from './oauth.js';
-import { readPieceStore } from './piece-store.js';
+import { readPieceStore, wakeFailedPiece } from './piece-store.js';
 import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import { missingSetupInputs, renderConnectionSetup } from './setup-inputs.js';
 import { urlSecretWarnings } from './url-secret.js';
@@ -473,6 +473,7 @@ export async function verifyConnection(
             : {}),
         })
         .where(eq(schema.connections.id, id));
+      if (result.ok && connector.name.startsWith('piece:')) await wakeFailedPiece(tx, id);
       if (current.kind === 'slack' || current.config.connector === 'teams')
         await releaseHeldRoutes(tx, id, new Date());
     });

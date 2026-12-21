@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -17,6 +18,7 @@ import {
   nextVersion,
   parseArgs,
   renderSection,
+  requiredStatuses,
   sectionBody,
 } from '../scripts/release-version.mjs';
 
@@ -227,25 +229,54 @@ describe('publication gate', () => {
       TARGETS.map(contextFor),
     );
   });
-  it('reads whether a commit carries the live suites from its own tree', () => {
-    expect(hasLiveSuites('HEAD', ROOT)).toBe(true);
-    // A commit of the empty tree stands in for one from before #95.
-    const empty = execFileSync('git', ['hash-object', '-t', 'tree', '/dev/null'], { cwd: ROOT })
-      .toString()
-      .trim();
-    const old = execFileSync('git', ['commit-tree', empty, '-m', 'before live'], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: 't',
-        GIT_AUTHOR_EMAIL: 't@example.com',
-        GIT_COMMITTER_NAME: 't',
-        GIT_COMMITTER_EMAIL: 't@example.com',
-      },
-    })
-      .toString()
-      .trim();
-    expect(hasLiveSuites(old, ROOT)).toBe(false);
-    expect(() => hasLiveSuites('0'.repeat(40), ROOT)).toThrow();
+  it('checks every status page and keeps the newest live result', () => {
+    const live = contextFor('live');
+    const statuses = requiredStatuses('HEAD', ROOT, (cmd, args) => {
+      expect(cmd).toBe('gh');
+      expect(args).toEqual(expect.arrayContaining(['--paginate', '--slurp']));
+      return JSON.stringify([
+        { statuses: [{ context: contextFor('check'), state: 'success' }] },
+        { statuses: [{ context: live, state: 'failure' }] },
+        { statuses: [{ context: live, state: 'success' }] },
+      ]);
+    });
+    expect(statuses.get(live)).toBe('failure');
+  });
+  it('only waives live before the suites existed, even after a rename', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'release-history-'));
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'user.name=t',
+          '-c',
+          'user.email=t@example.com',
+          ...args,
+        ],
+        { cwd, encoding: 'utf8' },
+      ).trim();
+    const commit = () => git('commit', '--no-gpg-sign', '--allow-empty', '-m', 'fixture');
+    try {
+      git('init', '-q');
+      commit();
+      const old = git('rev-parse', 'HEAD');
+      mkdirSync(join(cwd, 'scripts'));
+      writeFileSync(join(cwd, 'scripts/ci-live.mjs'), '');
+      git('add', 'scripts');
+      commit();
+      expect(hasLiveSuites('HEAD', cwd)).toBe(true);
+      expect(hasLiveSuites(old, cwd)).toBe(false);
+      git('mv', 'scripts/ci-live.mjs', 'scripts/renamed.mjs');
+      commit();
+      expect(hasLiveSuites('HEAD', cwd)).toBe(true);
+      expect(() => hasLiveSuites('0'.repeat(40), cwd)).toThrow();
+      writeFileSync(join(cwd, '.git/shallow'), `${git('rev-parse', 'HEAD')}\n`);
+      expect(() => hasLiveSuites('HEAD', cwd)).toThrow(/shallow/);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });
