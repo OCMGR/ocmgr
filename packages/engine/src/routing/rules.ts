@@ -4,7 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import { auditDecision } from '../decision-audit.js';
 import { deliveryStats } from '../delivery-stats.js';
 import { RequestRefusedError, RoutingRuleNotFoundError, RoutingTriggerError } from '../errors.js';
-import { resolveMemberId } from '../member-resolution.js';
+import { memberAliasIds, resolveMemberId } from '../member-resolution.js';
 import { clampLimit, decodeCursor, encodeCursor } from '../query-helpers.js';
 import { RoutingFilter } from '../routing-match.js';
 import { filterReferences, filterReferenceView } from '../segment-filter-references.js';
@@ -104,14 +104,9 @@ export async function listRoutingRules(
     parts.push(routingSegmentReference({ id: sql`${segment.id}`, name: sql`${segment.name}` }));
   }
   if (options.memberId !== undefined) {
-    const member = await resolveMemberId(tx, options.memberId);
-    parts.push(sql`(r.filter->>'member')::uuid in (
-      with recursive family(id, hops) as (
-        select ${member}::uuid, 0
-        union all select m.id, family.hops + 1 from members m
-          join family on m.merged_into = family.id where family.hops < 32
-      ) select id from family
-    )`);
+    // A rule saved before a merge names the member it watched then.
+    const aliases = await memberAliasIds(tx, options.memberId);
+    parts.push(sql`(r.filter->>'member')::uuid = any(${sql.param(aliases)}::uuid[])`);
   }
   const where = sql.join(parts, sql` and `);
   const [count] = (

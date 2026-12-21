@@ -1,10 +1,11 @@
-import { schema, type TenantTx } from '@ocmgr/db';
+import { membershipRecord, schema, type TenantTx } from '@ocmgr/db';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { chunk } from './chunk.js';
 import { MemberNotFoundError } from './errors.js';
 import { memberAnchor, UnrecoverableMemberReferenceError } from './member-anchor.js';
 
 const { members, identities } = schema;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * Follow the original account of a merged reference to its current member.
@@ -133,4 +134,68 @@ export async function resolveMemberIds(
     out.set(original, survivor);
   }
   return out;
+}
+
+/**
+ * Every stored member id that resolves to `memberId` today: the member itself,
+ * the tombstones merged into it, and, after a split, the tombstones whose
+ * original account it now holds. Callers filter stored references with
+ * `= any(...)` over this set, so a member-filtered list stays on its member
+ * index rather than resolving every row it reads.
+ *
+ * Candidates are the members whose `merged_into` chains lead to the member, or
+ * to a member a recorded split or cache rebuild moved accounts from onto it
+ * (those rows are rare and read whole through their partial index). Without
+ * any such row a redirect alone names the holder, so the candidates are the
+ * answer; otherwise each is resolved, as a stored reference is, and kept only
+ * if it lands on this member.
+ */
+export async function memberAliasIds(tx: TenantTx, memberId: string): Promise<string[]> {
+  const member = await resolveMemberId(tx, memberId);
+  const changes = (
+    await tx.execute<{ action: string; subjects: unknown }>(sql`
+      select action, subjects from audit_events
+      where action in ('member.split', 'identity.split', 'cache.rebuilt')`)
+  ).rows;
+  const seeds = new Set([member]);
+  if (changes.length > 0) {
+    // A split can move an account off a member that itself received it in an
+    // earlier split, so follow the moves back until no new source appears.
+    const records = changes.map((row) => membershipRecord(row.action, row.subjects));
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const record of records) {
+        const sources = [
+          ...record.moves.filter((m) => seeds.has(m.to)).map((m) => m.from),
+          ...(record.legacy?.kind === 'split' && record.legacy.to.some((to) => seeds.has(to))
+            ? [record.legacy.from]
+            : []),
+          ...(record.legacy?.kind === 'identity-split' && seeds.has(record.legacy.to)
+            ? [record.legacy.from]
+            : []),
+          // A legacy rebuild does not say where accounts went. The members it
+          // tombstoned are candidates only, and resolution decides.
+          ...(record.legacy?.kind === 'rebuild' ? record.died : []),
+        ];
+        for (const source of sources) {
+          const id = source.toLowerCase();
+          if (UUID.test(id) && !seeds.has(id)) {
+            seeds.add(id);
+            grew = true;
+          }
+        }
+      }
+    }
+  }
+  const family = (
+    await tx.execute<{ id: string }>(sql`
+      with recursive family(id) as (
+        select value::uuid from jsonb_array_elements_text(${JSON.stringify([...seeds])}::jsonb)
+        union select m.id from members m join family f on m.merged_into = f.id
+      ) select id::text as id from family`)
+  ).rows.map((row) => row.id);
+  if (changes.length === 0) return family;
+  const holders = await resolveMemberIds(tx, family, 'omit');
+  return family.filter((id) => holders.get(id) === member);
 }

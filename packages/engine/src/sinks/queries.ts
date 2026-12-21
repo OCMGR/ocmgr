@@ -6,7 +6,7 @@ import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { HELD_UNTIL_ACTIVE } from '../connection-status.js';
 import { RequestRefusedError, SinkDeliveryNotFoundError } from '../errors.js';
 import { parseInstantBound } from '../instant.js';
-import { resolveMemberId } from '../member-resolution.js';
+import { memberAliasIds } from '../member-resolution.js';
 import { organisationReadySql } from '../organisation-erasure.js';
 
 import { resolveSinkRef } from './configuration.js';
@@ -61,7 +61,9 @@ export async function listSinkDeliveries(
   if (options.sinkId !== undefined)
     conditions.push(eq(sinkDeliveries.sinkId, await resolveSinkRef(tx, options.sinkId, true)));
   if (options.memberId !== undefined) {
-    conditions.push(eq(sinkDeliveries.memberId, await resolveMemberId(tx, options.memberId)));
+    // A row written before a merge names the member it was sent for then.
+    const aliases = await memberAliasIds(tx, options.memberId);
+    conditions.push(inArray(sinkDeliveries.memberId, aliases));
   }
   // No resolution step, and none to do: an organisation is never merged away
   // and never tombstoned — it is deleted when it stops being derived, and the
@@ -318,7 +320,7 @@ export async function sinkRecordsForMember(
   tx: TenantTx,
   memberId: string,
 ): Promise<{ sinkId: string; sink: string; farId: string; sentAt?: string }[]> {
-  const id = await resolveMemberId(tx, memberId);
+  const aliases = await memberAliasIds(tx, memberId);
   const rows = await tx
     .select({
       sinkId: sinkDeliveries.sinkId,
@@ -328,7 +330,7 @@ export async function sinkRecordsForMember(
     })
     .from(sinkDeliveries)
     .innerJoin(sinks, eq(sinks.id, sinkDeliveries.sinkId))
-    .where(and(eq(sinkDeliveries.memberId, id), sql`${sinkDeliveries.farId} is not null`))
+    .where(and(inArray(sinkDeliveries.memberId, aliases), sql`${sinkDeliveries.farId} is not null`))
     .orderBy(desc(sinkDeliveries.sequence))
     .limit(50);
   const seen = new Set<string>();

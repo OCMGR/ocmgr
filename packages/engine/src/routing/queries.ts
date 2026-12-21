@@ -2,7 +2,7 @@ import { anyEstimateDisproved, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { RoutingRuleNotFoundError } from '../errors.js';
 import { parseInstantBound } from '../instant.js';
-import { resolveMemberId } from '../member-resolution.js';
+import { memberAliasIds, resolveMemberId } from '../member-resolution.js';
 import { DeliveryFilterValidation } from '../query-enums.js';
 
 import { clampLimit, decodeCursor, encodeCursor } from '../query-helpers.js';
@@ -60,8 +60,12 @@ export async function listDeliveries(
     parts.push(sql`d.rule_id = ${ruleId}::uuid`);
   }
   if (options.memberId !== undefined) {
+    // A card stored before a merge names the member it was about then; the
+    // account behind an activity is already read where it sits now.
+    const member = await resolveMemberId(tx, options.memberId);
+    const aliases = await memberAliasIds(tx, member);
     parts.push(
-      sql`coalesce(d.member_id, i.member_id) = ${await resolveMemberId(tx, options.memberId)}`,
+      sql`(d.member_id = any(${sql.param(aliases)}::uuid[]) or (d.member_id is null and i.member_id = ${member}::uuid))`,
     );
   }
   if (options.status === 'held')
