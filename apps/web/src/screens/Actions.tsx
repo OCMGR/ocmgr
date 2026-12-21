@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
+import { localMidnight } from '../lib/since.js';
 import { MemberCondition } from '../ui/MemberCondition.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
@@ -53,7 +54,7 @@ export function Actions({
   const [evidence, source] = useState<Query['evidence']>();
   const filter = {
     record_type: outcomes ? ('member_event' as const) : ('intervention' as const),
-    ...(since ? { since: new Date(since).toISOString() } : {}),
+    ...(since ? { since: localMidnight(since) } : {}),
     ...(actor ? { actor } : {}),
     ...(!member && memberFilter ? { member_id: memberFilter } : {}),
     ...(member ? { member_id: member } : {}),

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountAt } from './render.js';
@@ -393,3 +393,36 @@ it.each([true, false])(
     expect(!!panel.queryByLabelText(/Notify with comment/)).toBe(shared);
   },
 );
+
+it('filters automation runs and agent actions by the local dates shown in the list', async ({
+  onTestFinished,
+}) => {
+  vi.stubEnv('TZ', 'America/New_York');
+  onTestFinished(() => vi.unstubAllEnvs());
+  setAuth({ workflows: true });
+  const runs = vi.fn();
+  const actions = vi.fn();
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 0, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/automations', ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      runs(query.get('since'), query.get('until'));
+      return HttpResponse.json({ runs: [], nextCursor: null });
+    }),
+    http.get('/v1/community-actions', ({ request }) => {
+      actions(new URL(request.url).searchParams.get('since'));
+      return HttpResponse.json({ actions: [], nextCursor: null });
+    }),
+  );
+  // The clock moves forward on this day in New York. The next midnight
+  // can be less than 24 hours from the first.
+  const { user } = mountAt('/automations?since=2024-03-10&until=2024-03-10');
+  const from = new Date(2024, 2, 10).toISOString();
+  const to = new Date(2024, 2, 11).toISOString();
+  await waitFor(() => expect(runs).toHaveBeenCalledWith(from, to));
+  await user.click(screen.getByRole('button', { name: 'Agent actions' }));
+  fireEvent.change(await screen.findByLabelText('From'), { target: { value: '2024-03-10' } });
+  await waitFor(() => expect(actions).toHaveBeenCalledWith(from));
+});
