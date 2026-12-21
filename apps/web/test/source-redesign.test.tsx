@@ -74,6 +74,17 @@ beforeEach(() => {
 });
 
 it.each([
+  ['', 'Overview'],
+  ['?tab=runs', 'Runs'],
+  ['?tab=intake', 'Intake log'],
+  ['?tab=settings&team=true', 'Settings'],
+])('marks only the current source tab for /sources/c1%s', async (search, label) => {
+  mountAt(`/sources/c1${search}`);
+  const nav = await screen.findByRole('navigation', { name: 'Source sections' });
+  expect(within(nav).getByRole('link', { current: 'page' })).toHaveAccessibleName(label);
+});
+
+it.each([
   ['circle', 'Presence snapshot'],
   ['piece:posthog', 'Presence push'],
 ])('labels %s presence runs by their collection method', async (kind, label) => {
