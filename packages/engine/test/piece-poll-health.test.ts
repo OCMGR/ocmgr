@@ -17,8 +17,10 @@ import {
   type TestDatabase,
 } from '../../db/test/harness.js';
 import { createConnection, updateConnection } from '../src/connections.js';
+import { isPermanentJobError } from '../src/errors.js';
 import {
   acknowledgePieceEffects,
+  ERROR_POLL_INTERVAL_MS,
   type PieceJobRuntime,
   pieceJobs,
   pollPiece,
@@ -227,6 +229,89 @@ describe.skipIf(databaseUrl() === null)('piece polling health timestamps', () =>
       expect((await state())?.enabled).toBe(false);
     },
   );
+
+  it('tries a piece source that was already failing once every six hours, and a healthy one again soon', async () => {
+    const ws = await seedWorkspace(t.system);
+    const mapping = pieceMapping('youtube');
+    const connector = createPieceConnector(mapping) as unknown as Connector;
+    const connection = await t.db.tenant(ws, (tx) =>
+      createConnection(
+        tx,
+        {
+          kind: 'piece:youtube',
+          config: { uploads_playlist: `UU${'b'.repeat(22)}` },
+          credentials: { access_token: 'test-token' },
+        },
+        connector,
+      ),
+    );
+    let calls = 0;
+    const { poll } = pieceJobs({
+      connectorFor: () => connector,
+      mappingFor: () => mapping,
+      dispatch: async () => {},
+      invoke: async () => {
+        calls++;
+        throw new Error('provider down');
+      },
+    } as PieceJobRuntime);
+    const now = new Date();
+    const run = () =>
+      poll.run(
+        { workspaceId: ws, connectionId: connection.id } as never,
+        {
+          db: t.db,
+          now: () => now,
+          log: () => {},
+        } as never,
+      );
+    const state = async () =>
+      (await t.db.tenant(ws, (tx) => readPieceStore(tx, connection.id))).state;
+    const makeDue = (patch: Partial<typeof schema.pieceStates.$inferInsert> = {}) =>
+      t.db.tenant(ws, (tx) =>
+        tx
+          .update(schema.pieceStates)
+          .set({ nextPollAt: new Date(Date.now() - 1000), ...patch })
+          .where(eq(schema.pieceStates.connectionId, connection.id)),
+      );
+    const failure = async () => {
+      const error = await run().then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(Error);
+      return error;
+    };
+
+    // A first failure on a healthy source: retried by pg-boss, polled again in five minutes.
+    expect(isPermanentJobError(await failure())).toBe(false);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + 300_000);
+
+    // The next scheduled poll finds it still failing: one attempt, then six hours.
+    await makeDue();
+    expect(isPermanentJobError(await failure())).toBe(true);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + ERROR_POLL_INTERVAL_MS);
+    expect((await state())?.lastError).toBe(
+      'Piece invocation failed; verify credentials and installed pin.',
+    );
+
+    // Busy is local pressure, not a broken source.
+    await makeDue({ lastError: PIECE_BUSY_MESSAGE });
+    expect(isPermanentJobError(await failure())).toBe(false);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + 300_000);
+
+    // A connection in `error` (a failed backfill put it there) counts as already broken.
+    await makeDue({ lastError: null });
+    await t.db.tenant(ws, (tx) =>
+      tx
+        .update(schema.connections)
+        .set({ status: 'error' })
+        .where(eq(schema.connections.id, connection.id)),
+    );
+    expect(isPermanentJobError(await failure())).toBe(true);
+    expect((await state())?.nextPollAt.getTime()).toBe(now.getTime() + ERROR_POLL_INTERVAL_MS);
+    expect(calls).toBe(4);
+  });
 
   it('keeps the last verify answer when the worker was too busy to try', async () => {
     const ws = await seedWorkspace(t.system);
