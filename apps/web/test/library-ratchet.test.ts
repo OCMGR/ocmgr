@@ -19,7 +19,7 @@ const CEILINGS: { pattern: RegExp; use: string; ceiling: number }[] = [
   { pattern: /<select\b/g, use: 'Select (ui/Field.tsx)', ceiling: 120 },
   { pattern: /<table\b/g, use: 'Table (ui/Table.tsx)', ceiling: 19 },
   { pattern: /<details\b/g, use: 'Disclosure (ui/Disclosure.tsx)', ceiling: 34 },
-  { pattern: /type="checkbox"/g, use: 'Checkbox (ui/Checkbox.tsx)', ceiling: 59 },
+  { pattern: /type=\{?["']checkbox["']\}?/g, use: 'Checkbox (ui/Checkbox.tsx)', ceiling: 59 },
   { pattern: /<textarea\b/g, use: 'Textarea (ui/Field.tsx)', ceiling: 22 },
   { pattern: /border-b-2/g, use: 'TabBar, Tab or tabClass (ui/Tabs.tsx)', ceiling: 2 },
 ];
