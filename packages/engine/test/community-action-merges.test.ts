@@ -860,4 +860,20 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     expect(survivor).not.toBe(stranger);
   });
 
+  it('records who evidence was about, and erasure clears it with the member', async () => {
+    const { ws, report, survivor, stranger } = await merged();
+    const mine = (await report(survivor, 'erase_me')).id;
+    const theirs = (await report(stranger, 'keep_me')).id;
+    const about = async (action: string) =>
+      (
+        await t.superuser.query<{ member_id: string | null }>(
+          'select member_id from community_action_evidence where action_id=$1',
+          [action],
+        )
+      ).rows.map((row) => row.member_id);
+    expect(await about(mine)).toEqual([survivor]);
+    await redactMember(t.db, ws, { memberId: survivor, reason: 'erasure request' });
+    expect(await about(mine)).toEqual([null]);
+    expect(await about(theirs)).toEqual([stranger]);
+  });
 });
