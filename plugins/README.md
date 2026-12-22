@@ -11,6 +11,7 @@ Install only the plugin for your host. Review the code first. Both plugins run w
 ## Prepare one test workflow
 
 Use a Datum version that lists `reporting_host` in the input for `start_workflow_run`.
+The OpenClaw plugin also needs `host_run` in that input if you set `gateway.publicOrigin`.
 Datum checks the host and configured steps before recording the run and its update in one transaction.
 Keep custom steps and delegated executors on explicit reporting.
 
@@ -117,6 +118,21 @@ It matches [MCP ingress metadata](https://github.com/openclaw/openclaw/blob/7273
 It checks up to the most recent 4,096 ingress rows. A long run on a busy gateway can fall outside that window.
 PostgreSQL, other schemas, manual runs and missing or ambiguous receipts cannot supply this evidence.
 
+### Link runs back to OpenClaw
+
+Datum can link each run to its page in the OpenClaw Control UI.
+The plugin reads the address from your OpenClaw configuration. You do not enter it in Datum.
+
+1. Set `gateway.publicOrigin` to the HTTPS origin that your team uses to open OpenClaw.
+2. Restart the gateway and trigger a new test event.
+3. Sign in to Datum as an owner. Open the receipt in **Outbox** and choose **Allow links**.
+
+You choose once for each address. Your choice applies to every run from that address.
+To stop the links, open a run in **Automations** and choose **Stop linking**.
+At a terminal, use `ocmgr events run link --input '{"id":"…","address":"https://gateway.example.com","allowed":true}'`.
+If `gateway.publicOrigin` is not set, or the Control UI is off, the plugin sends no address and no link appears.
+A reader still needs their own access to OpenClaw to open the page.
+
 ## Check the result
 
 1. Trigger a new test event. Open the matching receipt in **Outbox**.
@@ -137,6 +153,7 @@ To stop observing, disable `datum-reporting` on the host, restart it and choose 
 ## Privacy and reliability
 
 The plugins send delivery and subscription IDs, hashed execution and update IDs, sequence numbers and step states.
+When `gateway.publicOrigin` is set, the OpenClaw plugin also sends that address, the Control UI base path, the job ID and the run ID.
 They omit chat content, prompts, tool arguments, answers and provider error text.
 Reports use Datum's existing workflow retention. The plugins add no database tables or listeners.
 They rely on the existing host's delivery history. Pending reports live in memory with a limit of 32.

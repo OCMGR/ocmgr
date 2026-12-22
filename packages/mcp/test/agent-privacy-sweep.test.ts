@@ -104,6 +104,7 @@ function sweep(ids: Ids): Record<string, Entry> {
       enabled: false,
       plan: { name: 'Example', steps: [{ key: 'review', label: 'Review' }] },
     },
+    decide_run_link: { id: Z, address: 'https://gateway.example.com', allowed: false },
     start_workflow_run: { delivery: Z, subscription: Z },
     automation_callback: { subscription: 'cr_example', action: 'verify' },
     report_workflow_progress: {

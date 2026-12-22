@@ -29,6 +29,7 @@ import { checkPolicy, findReferences, parseGatewayPolicy } from '../src/gateway-
 import {
   bindContactDelivery,
   configureReporting,
+  decideRunLink,
   getAction,
   getAttention,
   listActions,
@@ -43,6 +44,7 @@ import {
   reportProgress,
   resolveMemberIds,
   runInput,
+  showRun,
   startRun,
   summariseAttention,
   triage,
@@ -849,6 +851,112 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     const hermes = await setup(['execution'], 'Hermes');
     await expect(send(hermes, 'Hermes', true)).rejects.toThrow('execution result');
     expect((await send(hermes, 'Hermes')).state).toBe('completed');
+  });
+  it('links an OpenClaw run only after an owner allows the address it reported', async () => {
+    const { ws, actor, tenant, sub } = await testSubscription();
+    const address = 'https://gateway.example.com/openclaw';
+    const host = { address, job: 'welcome & more', run: `event:${'f'.repeat(64)}` };
+    const send = (host_run: unknown, extra: object = {}) =>
+      t.db.tenant(ws, async (tx) => {
+        const next = randomUUID();
+        const delivery = mcpLiveEventId(ws, next, tenant, sub);
+        await reportingReference(tx, tenant, sub, next, delivery);
+        return startRun(
+          tx,
+          actor,
+          runInput.parse({
+            subscription: sub,
+            delivery,
+            reporting_host: 'OpenClaw',
+            host_run,
+            update: {
+              update_id: 'done',
+              sequence: 1,
+              state: 'completed',
+              steps: [{ key: 'execution', state: 'completed' }],
+            },
+            ...extra,
+          }),
+        );
+      });
+    await t.db.tenant(ws, (tx) =>
+      configureReporting(tx, actor, {
+        id: sub,
+        enabled: true,
+        plan: {
+          agent: 'OpenClaw',
+          name: 'Welcome',
+          steps: [{ key: 'execution', label: 'Run agent', optional: false }],
+        },
+      }),
+    );
+    for (const bad of [
+      'http://gateway.example.com',
+      'https://user:secret@gateway.example.com',
+      'https://gateway.example.com/',
+      'https://gateway.example.com?next=https://evil.example',
+      'https://gateway.example.com/#x',
+      'https://gateway.example.com/a/../b',
+      'https://GATEWAY.example.com',
+      'javascript:alert(1)',
+    ])
+      await expect(send({ ...host, address: bad })).rejects.toThrow();
+    host.job = 'welcome';
+    await expect(send(host, { reporting_host: undefined })).rejects.toThrow('OpenClaw');
+    const first = await send(host);
+    expect(first).toMatchObject({ link: null, agent: 'OpenClaw' });
+    // The reporter and teammates never see an undecided address.
+    expect(first.link_address).toBeUndefined();
+    const show = (a = owner, id = first.id) => t.db.tenant(ws, (tx) => showRun(tx, a, id));
+    expect((await show()).link_address).toEqual({ address, state: 'undecided' });
+
+    const user = { type: 'user' as const, id: 'owner' };
+    const decide = (a: typeof owner, q: { address?: string; allowed: boolean }) =>
+      t.db.tenant(ws, (tx) => decideRunLink(tx, a, user, { id: first.id, address, ...q }));
+    await expect(decide(actor, { allowed: true })).rejects.toThrow('owner');
+    await expect(decide({ ...owner, owner: false }, { allowed: true })).rejects.toThrow('owner');
+    await expect(
+      decide(owner, { address: 'https://other.example.com', allowed: true }),
+    ).rejects.toThrow('again');
+    const link = `${address}/automations?job=welcome&run=event%3A${'f'.repeat(64)}`;
+    expect(await decide(owner, { allowed: true })).toMatchObject({
+      link,
+      link_address: { address, state: 'allowed' },
+    });
+    // One decision covers later runs from the same address, and no other.
+    const later = await send({ ...host, run: `event:${'a'.repeat(64)}` });
+    expect(later.link).toContain('a'.repeat(64));
+    expect(later.link_address).toBeUndefined();
+    const moved = await send({ ...host, address: 'https://gateway.example.net' });
+    expect((await show(owner, moved.id)).link_address?.state).toBe('undecided');
+    expect(moved.link).toBeNull();
+
+    await decide(owner, { allowed: false });
+    await decide(owner, { allowed: false });
+    expect(await show(owner, later.id)).toMatchObject({
+      link: null,
+      link_address: { state: 'declined' },
+    });
+    const audits = await t.superuser.query(
+      "select action, before, after from audit_events where workspace_id=$1 and action like 'agent_link.%' order by created_at",
+      [ws],
+    );
+    expect(audits.rows).toEqual([
+      {
+        action: 'agent_link.allowed',
+        before: null,
+        after: { agent: 'OpenClaw', address, allowed: true },
+      },
+      {
+        action: 'agent_link.declined',
+        before: { allowed: true },
+        after: { agent: 'OpenClaw', address, allowed: false },
+      },
+    ]);
+    const elsewhere = await seedWorkspace(t.system);
+    expect(
+      await t.db.tenant(elsewhere, (tx) => tx.select().from(schema.agentLinkAddresses)),
+    ).toEqual([]);
   });
   it('allows an early report only on its exact binding and preserves the later receipt', async () => {
     const { ws, actor, tenant, sub, id } = await testSubscription();

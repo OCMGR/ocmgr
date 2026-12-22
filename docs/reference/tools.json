@@ -452,6 +452,34 @@
             "OpenClaw"
           ]
         },
+        "host_run": {
+          "description": "For automatic OpenClaw reports only. The public address of the reporting gateway and its own job and run IDs. A link appears after an owner allows the address.",
+          "type": "object",
+          "properties": {
+            "address": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "job": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[\\x21-\\x7e]+$"
+            },
+            "run": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          "required": [
+            "address",
+            "job",
+            "run"
+          ],
+          "additionalProperties": false
+        },
         "update": {
           "type": "object",
           "properties": {
@@ -544,6 +572,44 @@
       "required": [
         "delivery",
         "subscription"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "decide_run_link",
+    "title": "Allow or stop links to the address an agent reported",
+    "description": "Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that address. Only a signed-in owner or the operator at a terminal can decide.",
+    "group": "agent-operations",
+    "write": true,
+    "scope": "admin",
+    "cli": "ocmgr events run link",
+    "route": "POST /v1/workflow-runs/{id}/link",
+    "readOnly": false,
+    "cliArguments": [],
+    "cliOptions": [],
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "The address shown on this run. It must match exactly."
+        },
+        "allowed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "address",
+        "allowed"
       ],
       "additionalProperties": false
     }

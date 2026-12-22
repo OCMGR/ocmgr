@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { RequestRefusedError } from '@ocmgr/core';
+import { type Actor, RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
 import { and, desc, eq, or, sql } from 'drizzle-orm';
@@ -18,7 +18,8 @@ import {
 const definitions = schema.workflowDefinitions,
   dispatches = schema.workflowDispatches,
   runs = schema.workflowRuns,
-  steps = schema.workflowSteps;
+  steps = schema.workflowSteps,
+  addresses = schema.agentLinkAddresses;
 const title = z
   .string()
   .trim()
@@ -82,6 +83,26 @@ const update = z.strictObject({
     .refine((s) => !!linkFrom(s), 'Invalid W3C trace context.')
     .optional(),
 });
+// The address an agent host is reachable at, without credentials, a query or a
+// fragment. Datum adds the page and identifiers, so a reporter never sends a link.
+const hostAddress = z
+  .string()
+  .max(300)
+  .refine((v) => {
+    const url = URL.parse(v);
+    return (
+      url?.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      `${url.origin}${url.pathname.replace(/\/$/, '')}` === v &&
+      /^(?:\/[A-Za-z0-9._~-]+)*$/.test(v.slice(url.origin.length))
+    );
+  }, 'Expected an https address without credentials, a trailing slash, a query or a fragment.');
+const hostId = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[\x21-\x7e]+$/);
 export const runInput = z.strictObject({
   delivery: z.string().min(1).max(512),
   subscription: z.string().max(256),
@@ -93,7 +114,18 @@ export const runInput = z.strictObject({
     .describe(
       'For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.',
     ),
+  host_run: z
+    .strictObject({ address: hostAddress, job: hostId, run: hostId })
+    .optional()
+    .describe(
+      'For automatic OpenClaw reports only. The public address of the reporting gateway and its own job and run IDs. A link appears after an owner allows the address.',
+    ),
   update: update.optional(),
+});
+export const linkDecisionInput = z.strictObject({
+  id: z.uuid(),
+  address: hostAddress.describe('The address shown on this run. It must match exactly.'),
+  allowed: z.boolean(),
 });
 export const progressInput = update.extend({ run_id: z.uuid(), handoff_id: z.uuid().optional() });
 export const runOutput = z.object({
@@ -102,6 +134,11 @@ export const runOutput = z.object({
   sequence: z.number(),
   name: z.string(),
   link: z.string().nullable(),
+  agent: z.string().optional(),
+  link_address: z
+    .object({ address: z.string(), state: z.enum(['undecided', 'allowed', 'declined']) })
+    .optional()
+    .describe('Owners only. The reported address behind this run link and the decision on it.'),
   receipt_id: z.string().optional(),
   session_url: z.string().optional(),
   plan: plan.shape.steps,
@@ -348,6 +385,12 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     .orderBy(desc(runs.createdAt), desc(runs.id))
     .limit(100);
 
+  const [decision] = r.hostRun
+    ? await tx
+        .select({ allowed: addresses.allowed })
+        .from(addresses)
+        .where(and(eq(addresses.agent, 'OpenClaw'), eq(addresses.address, r.hostRun.address)))
+    : [];
   const updates = await tx
     .select()
     .from(steps)
@@ -374,12 +417,23 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
       at: e.at.toISOString(),
       latest: e.id === d.latestRun,
     })),
+    ...(definition.agent ? { agent: definition.agent } : {}),
+    ...(r.hostRun && (a.owner || a.operator)
+      ? {
+          link_address: {
+            address: r.hostRun.address,
+            state: !decision ? 'undecided' : decision.allowed ? 'allowed' : 'declined',
+          },
+        }
+      : {}),
     link:
-      r.externalId && definition.link
-        ? definition.link.replace('{id}', r.externalId)
-        : definition.agent === 'Zapier'
-          ? 'https://zapier.com/app/history'
-          : null,
+      r.hostRun && decision?.allowed
+        ? openClawRun(r.hostRun)
+        : r.externalId && definition.link
+          ? definition.link.replace('{id}', r.externalId)
+          : definition.agent === 'Zapier'
+            ? 'https://zapier.com/app/history'
+            : null,
     updates: updates.map((s) => ({
       ...s.detail,
       source: s.source,
@@ -387,6 +441,48 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
       at: s.createdAt.toISOString(),
     })),
   });
+}
+// The run page of the OpenClaw Control UI (docs.openclaw.ai/web/urls).
+function openClawRun(host: { address: string; job: string; run: string }) {
+  return `${host.address}/automations?${new URLSearchParams({ job: host.job, run: host.run })}`;
+}
+// A reporter only proposes an address. Allowing it covers every run from that
+// address, so the caller names what they reviewed and the run must still match.
+export async function decideRunLink(
+  tx: TenantTx,
+  a: OperationsAccess,
+  actor: Actor,
+  q: z.infer<typeof linkDecisionInput>,
+) {
+  if (!a.owner && !a.operator)
+    return forbidden('A signed-in workspace owner must review this address.');
+  const { r } = await workflowAccess(tx, a, q.id, false);
+  if (r.hostRun?.address !== q.address) return conflict('Review the address on this run again.');
+  const key = { agent: 'OpenClaw', address: q.address };
+  const change = { allowed: q.allowed, decidedBy: a.principal, decidedAt: new Date() };
+  const [prior] = await tx
+    .select({ allowed: addresses.allowed })
+    .from(addresses)
+    .where(and(eq(addresses.agent, key.agent), eq(addresses.address, key.address)))
+    .for('update');
+  if (prior?.allowed !== q.allowed) {
+    await tx
+      .insert(addresses)
+      .values({ ...key, ...change })
+      .onConflictDoUpdate({
+        target: [addresses.workspaceId, addresses.agent, addresses.address],
+        set: change,
+      });
+    await tx.insert(schema.auditEvents).values({
+      action: q.allowed ? 'agent_link.allowed' : 'agent_link.declined',
+      actorType: actor.type,
+      actorId: actor.id ?? null,
+      subjects: { runId: r.id },
+      before: prior ?? null,
+      after: { ...key, allowed: q.allowed },
+    });
+  }
+  return showRun(tx, a, q.id);
 }
 // Check the opted-in host and project its observation in the same transaction
 // as the start. A failed check must never create a phantom running workflow.
@@ -459,6 +555,8 @@ export async function startRun(
     .for('update');
   if (!d) return unavailable();
   const { definition } = await binding(tx, a, d.id, true);
+  if (q.host_run && q.reporting_host !== 'OpenClaw')
+    return conflict('Only automatic OpenClaw reports can supply a host run.');
   const initial = hostUpdate(q, definition);
   const [prior] = await tx
     .select()
@@ -486,6 +584,7 @@ export async function startRun(
         clientId: a.client,
         dispatchId: d.id,
         executionKey: q.execution_key,
+        hostRun: q.host_run ?? null,
       })
       .returning();
     if (!r) return unavailable();

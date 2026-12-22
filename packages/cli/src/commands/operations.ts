@@ -111,6 +111,12 @@ export function eventsCommands(root: Command) {
   );
   register(
     run,
+    'link',
+    'Allow or stop links to the address an agent reported',
+    TOOL_DEFINITIONS.decide_run_link,
+  );
+  register(
+    run,
     'show',
     'Inspect observed and reported workflow steps',
     TOOL_DEFINITIONS.get_workflow_run,

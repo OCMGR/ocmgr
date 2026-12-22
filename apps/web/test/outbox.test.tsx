@@ -494,3 +494,55 @@ it('links an n8n receipt to its execution and a Zapier receipt to the Zap histor
     execution,
   );
 });
+
+it('asks an owner about a reported address, then links the run to OpenClaw', async () => {
+  const run = '00000000-0000-4000-8000-000000000001';
+  const address = 'https://gateway.example.com/openclaw';
+  const link = `${address}/automations?job=welcome&run=event%3A1`;
+  let state = 'undecided';
+  const body = () => ({
+    id: run,
+    state: 'completed',
+    sequence: 1,
+    name: 'Welcome',
+    agent: 'OpenClaw',
+    plan: [],
+    updates: [],
+    link: state === 'allowed' ? link : null,
+    link_address: { address, state },
+  });
+  const decided = vi.fn();
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', () => HttpResponse.json(body())),
+    http.post('/v1/workflow-runs/:id/link', async ({ request }) => {
+      const choice = (await request.json()) as { address: string; allowed: boolean };
+      decided(choice);
+      state = choice.allowed ? 'allowed' : 'declined';
+      return HttpResponse.json(body());
+    }),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: run }] }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Priya/ }));
+  const ask = within(await screen.findByRole('region', { name: 'Allow run links' }));
+  expect(ask.getByText('Link runs to gateway.example.com/openclaw?')).toBeVisible();
+  expect(screen.queryByRole('link', { name: /in OpenClaw/ })).toBeNull();
+  await user.click(ask.getByRole('button', { name: 'Allow links' }));
+  expect(await screen.findByRole('link', { name: 'Open this run in OpenClaw ↗' })).toHaveAttribute(
+    'href',
+    link,
+  );
+  expect(decided).toHaveBeenLastCalledWith({ address, allowed: true });
+  expect(screen.queryByRole('region', { name: 'Allow run links' })).toBeNull();
+
+  // The run details are where an owner reverses it.
+  await user.click(screen.getByRole('link', { name: /View run/ }));
+  await user.click(await screen.findByRole('button', { name: 'Stop linking' }));
+  expect(await screen.findByRole('button', { name: 'Allow links' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: /in OpenClaw/ })).toBeNull();
+  expect(decided).toHaveBeenLastCalledWith({ address, allowed: false });
+});

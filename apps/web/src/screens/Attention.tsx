@@ -11,6 +11,7 @@ import { Control } from '../ui/primitives.js';
 import { PageHeader } from '../ui/Shell.js';
 import { NotificationSettings } from './NotificationSettings.js';
 import { ReviewAccess } from './ProtectedActions.js';
+import { RunLink } from './run-link.js';
 import './attention.css';
 
 type Item = Json200<'get_attention_item'>['item'];
@@ -371,6 +372,7 @@ function Run({ initial }: { initial: string }) {
           Delivery receipt →
         </Link>
       )}
+      <RunLink run={r} manage />
       {r.session_url && (
         <a className="text-accent" target="_blank" rel="noreferrer" href={r.session_url}>
           {r.session_url.startsWith('https://chatgpt.com/')
@@ -434,11 +436,6 @@ function Run({ initial }: { initial: string }) {
           {r.more_actions && <small>Showing the latest 20 actions.</small>}
         </>
       ) : null}
-      {r.link && (
-        <a href={r.link} target="_blank" rel="noreferrer">
-          Open original run ↗
-        </a>
-      )}
       <Control onClick={() => void q.refetch()}>Check for updates</Control>
     </section>
   );

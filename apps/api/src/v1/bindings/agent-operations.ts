@@ -94,6 +94,13 @@ export const operationBindings = [
     path: '/workflow-runs',
     input: (_c, body) => only({ ...object(body, 'request') }),
   }),
+  bindTool(TOOL_DEFINITIONS.decide_run_link, {
+    method: 'POST',
+    path: '/workflow-runs/:id/link',
+    provides: ['id'],
+    scope: 'admin',
+    input: (c, body) => only({ ...object(body, 'request'), id: c.req.param('id') }),
+  }),
   bindTool(TOOL_DEFINITIONS.automation_callback, {
     method: 'POST',
     path: '/automations/callback',

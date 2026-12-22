@@ -17,11 +17,13 @@ import {
   catalogueView,
   configureReporting,
   decide,
+  decideRunLink,
   decisionInput,
   getAction,
   getAttention,
   getRequest,
   idInput,
+  linkDecisionInput,
   listActions,
   listAttention,
   listAutomations,
@@ -185,6 +187,31 @@ export const start_workflow_run = defineTool({
     );
 
     return ctx.run((tx) => startRun(tx, a, q));
+  },
+});
+export const decide_run_link = defineTool({
+  name: 'decide_run_link',
+  title: 'Allow or stop links to the address an agent reported',
+  description:
+    'Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that address. Only a signed-in owner or the operator at a terminal can decide.',
+  input: linkDecisionInput,
+  output: runOutput,
+  annotations: WRITE('Allow or stop links to the address an agent reported', true),
+  write: true,
+  adminOnly: true,
+  privacy: TOOL_PRIVACY.decide_run_link,
+  cli: 'ocmgr events run link',
+  route: 'POST /v1/workflow-runs/{id}/link',
+  handler: async (ctx, q) => {
+    // A local agent can carry the operator's identity. The reporter must not approve itself.
+    if (ctx.agentChannel)
+      throw new ToolAccessError(
+        'FORBIDDEN',
+        'A signed-in workspace owner must review this address.',
+      );
+    const a = operationsAccess(ctx.actor, ctx.adminEnabled, ctx.surface === 'web');
+
+    return ctx.run((tx) => decideRunLink(tx, a, ctx.actor, q));
   },
 });
 export const automation_callback = defineTool({

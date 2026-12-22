@@ -107,6 +107,9 @@ export const workflowRuns = pgTable(
     state: str('state').default('running'),
     sequence: integer('sequence').notNull().default(0),
     externalId: text('external_id'),
+    // Where the agent host says this run can be opened. Never a link by itself:
+    // an owner's agent_link_addresses decision is what turns it into one.
+    hostRun: jsonb('host_run').$type<{ address: string; job: string; run: string }>(),
     updatedAt: writeStamp('updated_at'),
   },
   (t) => [
@@ -119,6 +122,19 @@ export const workflowRuns = pgTable(
     }).onDelete('cascade'),
     uniqueIndex('workflow_execution').on(t.workspaceId, t.dispatchId, t.executionKey),
   ],
+);
+/** An owner's decision on linking runs to one agent host's reported address. */
+export const agentLinkAddresses = pgTable(
+  'agent_link_addresses',
+  {
+    ...base(),
+    agent: str('agent'),
+    address: str('address'),
+    allowed: boolean('allowed').notNull(),
+    decidedBy: str('decided_by'),
+    decidedAt: writeStamp('decided_at'),
+  },
+  (t) => [tenantPolicy(), uniqueIndex('agent_link_address').on(t.workspaceId, t.agent, t.address)],
 );
 export const workflowSteps = pgTable(
   'workflow_steps',

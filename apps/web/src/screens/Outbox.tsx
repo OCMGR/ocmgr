@@ -36,6 +36,7 @@ import {
   SkippedDeliveries,
   sinkAcceptsRetry,
 } from './OutboxHistory.js';
+import { RunLink } from './run-link.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
 import './outbox.css';
 
@@ -46,7 +47,7 @@ type Target = {
   purpose?: string | null | undefined;
   /** Where the destination lives in its own app. */
   page?: { href: string; label: string } | undefined;
-  /** What to call a link to the exact run, for an app whose runs carry one. */
+  /** What to call a link to the exact run, for an app whose runs can carry one. */
   runLabel?: string | undefined;
   icon: ReactNode;
 };
@@ -393,6 +394,7 @@ function Deliveries({
     targets.set(s.id, {
       name,
       purpose: s.purpose || s.triggerLabel,
+      runLabel: 'Open original run ↗',
       icon: /chatgpt|openai/i.test(name) ? (
         logo(openaiLogo)
       ) : /claude/i.test(name) ? (
@@ -403,7 +405,11 @@ function Deliveries({
     });
   }
   const target = (row: Delivery): Target =>
-    targets.get(row.destinationId) ?? { name: row.destinationId, icon: <DestinationsIcon /> };
+    targets.get(row.destinationId) ?? {
+      name: row.destinationId,
+      runLabel: 'Open original run ↗',
+      icon: <DestinationsIcon />,
+    };
   const params = {
     ...query,
     ...range,
@@ -1000,15 +1006,8 @@ function Receipt({
             : 'Open this session in Claude ↗'}
         </a>
       )}
-      {target.runLabel && run.data?.link && (
-        <a
-          className="block w-fit text-accent"
-          target="_blank"
-          rel="noreferrer"
-          href={run.data.link}
-        >
-          {target.runLabel}
-        </a>
+      {target.runLabel && run.data && (
+        <RunLink run={run.data} label={target.runLabel} className="mt-2 mb-4" />
       )}
       <Result status={row.status} />
       <p>{note}</p>
