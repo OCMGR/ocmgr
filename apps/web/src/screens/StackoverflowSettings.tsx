@@ -2,6 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { verifyConnection } from '../api/verification.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -50,28 +52,22 @@ export function StackoverflowSettings({
           if (!save.isPending) save.mutate();
         }}
       >
-        <label className="flex items-start gap-2 text-base">
-          <input
-            type="checkbox"
-            checked={selection.comments}
-            disabled={save.isPending}
-            onChange={(event) =>
-              setSelection((previous) => ({ ...previous, comments: event.target.checked }))
-            }
-          />
-          <span>Include question and answer comments</span>
-        </label>
-        <label className="flex items-start gap-2 text-base">
-          <input
-            type="checkbox"
-            checked={selection.enabled}
-            disabled={save.isPending}
-            onChange={(event) =>
-              setSelection((previous) => ({ ...previous, enabled: event.target.checked }))
-            }
-          />
-          <span>Sync automatically every 15 minutes</span>
-        </label>
+        <Checkbox
+          label="Include question and answer comments"
+          checked={selection.comments}
+          disabled={save.isPending}
+          onChange={(event) =>
+            setSelection((previous) => ({ ...previous, comments: event.target.checked }))
+          }
+        />
+        <Checkbox
+          label="Sync automatically every 15 minutes"
+          checked={selection.enabled}
+          disabled={save.isPending}
+          onChange={(event) =>
+            setSelection((previous) => ({ ...previous, enabled: event.target.checked }))
+          }
+        />
         <p className="text-fine text-muted">
           Comments also require a daily history scan. Both use your Stack Exchange API quota; an
           optional application key raises the daily allowance. With automatic sync off, use Run now
@@ -81,10 +77,10 @@ export function StackoverflowSettings({
           {save.isPending ? 'Saving…' : 'Save and verify'}
         </Control>
         {save.error && (
-          <p role="alert">
+          <ErrorLine>
             {stored ? 'Settings saved. ' : ''}
             {save.error.message}
-          </p>
+          </ErrorLine>
         )}
         {save.data && (
           <p role="status">

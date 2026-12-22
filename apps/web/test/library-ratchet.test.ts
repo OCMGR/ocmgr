@@ -16,28 +16,28 @@ const src = join(dirname(fileURLToPath(import.meta.url)), '../src');
 
 /** Pattern, the component that replaces it, and how many screens may still hold. */
 const CEILINGS: { pattern: RegExp; use: string; ceiling: number }[] = [
-  { pattern: /<select\b/g, use: 'Select (ui/Field.tsx)', ceiling: 47 },
-  { pattern: /<table\b/g, use: 'Table (ui/Table.tsx)', ceiling: 10 },
-  { pattern: /<details\b/g, use: 'Disclosure (ui/Disclosure.tsx)', ceiling: 22 },
-  { pattern: /type=\{?["']checkbox["']\}?/g, use: 'Checkbox (ui/Checkbox.tsx)', ceiling: 30 },
+  { pattern: /<select\b/g, use: 'Select (ui/Field.tsx)', ceiling: 16 },
+  { pattern: /<table\b/g, use: 'Table (ui/Table.tsx)', ceiling: 5 },
+  { pattern: /<details\b/g, use: 'Disclosure (ui/Disclosure.tsx)', ceiling: 10 },
+  { pattern: /type=\{?["']checkbox["']\}?/g, use: 'Checkbox (ui/Checkbox.tsx)', ceiling: 9 },
   { pattern: /type=\{?["']radio["']\}?/g, use: 'RadioCard (ui/RadioCard.tsx)', ceiling: 9 },
-  { pattern: /<textarea\b/g, use: 'Textarea (ui/Field.tsx)', ceiling: 10 },
+  { pattern: /<textarea\b/g, use: 'Textarea (ui/Field.tsx)', ceiling: 5 },
   {
     // A box to type in: every <input> whose tag doesn't name another kind.
     pattern: /<input\b(?!(?:[^>]|=>)*?type=\{?["'](?:checkbox|radio|file|hidden|range)["'])/g,
     use: 'TextInput or SearchInput (ui/Field.tsx)',
-    ceiling: 94,
+    ceiling: 41,
   },
   { pattern: /border-b-2/g, use: 'TabBar, Tab or tabClass (ui/Tabs.tsx)', ceiling: 2 },
-  { pattern: /role="alert"/g, use: 'ErrorLine (ui/FormMessage.tsx) or LoadError', ceiling: 154 },
+  { pattern: /role="alert"/g, use: 'ErrorLine (ui/FormMessage.tsx) or LoadError', ceiling: 55 },
   { pattern: /role="switch"|SWITCH_TRACK\(/g, use: 'Switch (ui/Switch.tsx)', ceiling: 2 },
-  { pattern: /navigator\.clipboard/g, use: 'CopyButton or useCopy (ui/Copy.tsx)', ceiling: 3 },
+  { pattern: /navigator\.clipboard/g, use: 'CopyButton or useCopy (ui/Copy.tsx)', ceiling: 1 },
   { pattern: /\banimate-pulse\b/g, use: 'Skeleton (ui/Skeleton.tsx)', ceiling: 0 },
   { pattern: /\busePopover\(/g, use: 'Menu, MoreMenu or ActionMenu', ceiling: 2 },
   {
     pattern: /\bsize-(?:1\.5|2|\[7px\])[^"'`]*\brounded-full\b/g,
     use: 'StatusDot or ResultDot (ui/StatusDot.tsx)',
-    ceiling: 5,
+    ceiling: 4,
   },
 ];
 

@@ -60,8 +60,10 @@ import {
   toFilter,
 } from '../lib/segment-filter.js';
 import { ActionMenu, type MenuAction } from '../ui/ActionMenu.js';
+import { Checkbox } from '../ui/Checkbox.js';
 import { Confirm } from '../ui/Confirm.js';
-import { inputClass } from '../ui/Field.js';
+import { Field, Select, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, Panel } from '../ui/primitives.js';
@@ -496,10 +498,6 @@ const sinkSubLine = (sink: Sink): string =>
         : 'people',
     audienceOf(sink),
   ].join(' · ');
-
-/** The field style every Settings form uses; written inline, as they all are. */
-const field =
-  'rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent';
 
 /**
  * What one sink's row says about its deliveries.
@@ -959,10 +957,7 @@ function RequestedAnalyticsErasures({ sinkId }: { sinkId: string }) {
   if (page.isPending) return null;
   if (page.isError)
     return (
-      <div role="alert">
-        Could not load erasure requests.{' '}
-        <Control onClick={() => void page.refetch()}>Try again</Control>
-      </div>
+      <ErrorLine onRetry={() => void page.refetch()}>Could not load erasure requests.</ErrorLine>
     );
   const { deliveries, total } = page.data;
   if (total === 0) return null;
@@ -1116,24 +1111,22 @@ function CloseErasure({
     >
       <div className="flex flex-col gap-4">
         {preview.isPending && <p role="status">Checking this delivery…</p>}
-        {preview.error && <p role="alert">{preview.error.message}</p>}
+        <ErrorLine>{preview.error?.message}</ErrorLine>
         {preview.data && <p className="text-base">{preview.data.warning}</p>}
         {preview.data?.delivery.deletion?.confirmation && (
           <p className="text-base break-all">
             User IDs: {(preview.data.delivery.deletion.confirmation.userIds ?? []).join(', ')}
           </p>
         )}
-        <label className="flex flex-col gap-1 text-base">
-          Request or ticket reference (no personal details)
-          <input
+        <Field label="Request or ticket reference (no personal details)">
+          <TextInput
             value={reason}
             maxLength={500}
             disabled={close.isPending}
             onChange={(event) => setReason(event.target.value)}
-            className="rounded-control border border-input-rule bg-ground px-3 py-2"
           />
-        </label>
-        {close.error && <p role="alert">{close.error.message}</p>}
+        </Field>
+        <ErrorLine>{close.error?.message}</ErrorLine>
         <div className="flex justify-end gap-2">
           <Control variant="ghost" disabled={close.isPending} onClick={onClose}>
             Cancel
@@ -1386,7 +1379,7 @@ export function SinkPage({ id, isOwner }: { id: string; isOwner: boolean }) {
         {warehouse ? '← Destinations' : '← All destinations'}
       </Link>
       {sinks.error ? (
-        <p role="alert">{message(sinks.error)}</p>
+        <ErrorLine>{message(sinks.error)}</ErrorLine>
       ) : sinks.isPending ? (
         <p className="text-muted">Checking…</p>
       ) : sink === undefined ? (
@@ -1682,17 +1675,13 @@ export function SinkForm({
   // or the audience control. Only the detail page has a fixed destination.
   const warehouseDetail = sink !== undefined && memberWarehouse;
   const title = sink === undefined ? `New ${FAMILY_LABEL[family]}` : 'Edit sink';
-  const fieldLayout = warehouseDetail ? 'flex min-w-0 flex-col gap-1.5' : 'flex flex-col gap-1';
-  const formField = warehouseDetail ? cx(inputClass, 'min-w-0 w-full disabled:bg-panel') : field;
   const audience = (
-    <label className={fieldLayout}>
-      <span className="text-fine text-muted">About</span>
-      <select
+    <Field label="About">
+      <Select
         disabled={busy}
         value={segmentId}
         aria-label="About"
         onChange={(e) => setSegmentId(e.target.value)}
-        className={formField}
       >
         {savedFilter && <option value={SAVED_FILTER}>a saved filter</option>}
         <option value="">
@@ -1711,29 +1700,27 @@ export function SinkForm({
             {s.name}
           </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </Field>
   );
   const fields = (
     <div
       className={warehouseDetail ? 'grid gap-4 @min-[480px]:grid-cols-2' : 'flex flex-wrap gap-3'}
     >
-      <label className={fieldLayout}>
-        <span className="text-fine text-muted">Call it</span>
-        <input
+      <Field label="Call it">
+        <TextInput
           disabled={busy}
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={`Champions → ${vendorLabel(mapping)}`}
           aria-label="Call it"
-          className={warehouseDetail ? formField : cx(field, 'w-[240px]')}
+          className={warehouseDetail ? undefined : 'w-[240px]'}
         />
-      </label>
+      </Field>
 
       {warehouseDetail && audience}
-      <label className={fieldLayout}>
-        <span className="text-fine text-muted">Write to</span>
-        <select
+      <Field label="Write to">
+        <Select
           value={mapping}
           aria-label="Write to"
           disabled={busy || sink !== undefined}
@@ -1765,27 +1752,24 @@ export function SinkForm({
             )
               setSegmentId('');
           }}
-          className={formField}
         >
           {offered.map((id) => (
             <option key={id} value={id}>
               {MAPPINGS[id].label}
             </option>
           ))}
-        </select>
-      </label>
+        </Select>
+      </Field>
 
       {unavailable ? (
-        <div className={fieldLayout}>
-          <span className="text-fine text-muted">Through</span>
+        <Field label="Through" as="div">
           <p role="status" className="max-w-[360px] py-2 text-base text-ink">
             {vendorLabel(mapping)} isn’t available on this instance: its network transport isn’t
             allowed by the instance’s security policy.
           </p>
-        </div>
+        </Field>
       ) : noConnection ? (
-        <div className={fieldLayout}>
-          <span className="text-fine text-muted">Through</span>
+        <Field label="Through" as="div">
           <p role="status" className="py-2 text-base text-ink">
             No {vendorLabel(mapping)} connection yet.{' '}
             <Link
@@ -1796,11 +1780,10 @@ export function SinkForm({
               Connect {vendorLabel(mapping)} →
             </Link>
           </p>
-        </div>
+        </Field>
       ) : (
-        <label className={fieldLayout}>
-          <span className="text-fine text-muted">Through</span>
-          <select
+        <Field label="Through">
+          <Select
             value={connectionId}
             aria-label="Through"
             disabled={busy || sink !== undefined}
@@ -1809,7 +1792,6 @@ export function SinkForm({
               setMarkMerges(false);
               setConnectionId(e.target.value);
             }}
-            className={formField}
           >
             <option value="">Choose a connection</option>
             {usable.map((c) => (
@@ -1817,8 +1799,8 @@ export function SinkForm({
                 {c.name}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Field>
       )}
 
       {!warehouseDetail && audience}
@@ -1831,27 +1813,17 @@ export function SinkForm({
         className={warehouseDetail ? 'mt-2 flex flex-wrap gap-x-4 gap-y-3' : 'flex flex-wrap gap-3'}
       >
         {topicsFor(subject, mapping).map((topic) => (
-          <label
+          <Checkbox
             key={topic.id}
-            className={
-              warehouseDetail
-                ? 'flex items-center gap-2 text-cell'
-                : 'flex items-center gap-1 text-fine text-ink'
+            label={topic.label}
+            disabled={busy}
+            checked={topics.includes(topic.id)}
+            onChange={(e) =>
+              setTopics((current) =>
+                e.target.checked ? [...current, topic.id] : current.filter((t) => t !== topic.id),
+              )
             }
-          >
-            <input
-              className={warehouseDetail ? 'size-[15px] shrink-0 accent-accent' : undefined}
-              disabled={busy}
-              type="checkbox"
-              checked={topics.includes(topic.id)}
-              onChange={(e) =>
-                setTopics((current) =>
-                  e.target.checked ? [...current, topic.id] : current.filter((t) => t !== topic.id),
-                )
-              }
-            />
-            {topic.label}
-          </label>
+          />
         ))}
       </div>
     </fieldset>
@@ -1917,7 +1889,7 @@ export function SinkForm({
                 : `${grouped(preview.count)} organizations match.`}
             </p>
           )}
-          {previewProblem && <p role="alert">{previewProblem}</p>}
+          {previewProblem && <ErrorLine>{previewProblem}</ErrorLine>}
         </fieldset>
       )}
 
@@ -1938,45 +1910,35 @@ export function SinkForm({
       )}
 
       {mapping.endsWith('-activities') && (
-        <label className="text-cell">
-          <input
-            type="checkbox"
-            checked={analytics.include_titles}
-            disabled={busy || !personal}
-            onChange={(e) => setAnalytics((a) => ({ ...a, include_titles: e.target.checked }))}
-          />{' '}
-          Include activity titles
-          <p className="text-muted">
-            Titles travel only when this option and Include personal data in events are on. Message
-            text never travels.
-          </p>
-        </label>
+        <Checkbox
+          label="Include activity titles"
+          description="Titles travel only when this option and Include personal data in events are on. Message text never travels."
+          checked={analytics.include_titles}
+          disabled={busy || !personal}
+          onChange={(e) => setAnalytics((a) => ({ ...a, include_titles: e.target.checked }))}
+        />
       )}
       {isAnalytics && (
         <fieldset className="flex flex-col gap-3 text-fine">
           <legend>{mappingLabel(mapping)} settings</legend>
-          <label>
-            Project region{' '}
-            <select
+          <Field label="Project region">
+            <Select
               aria-label={`${mappingLabel(mapping)} region`}
               value={region ?? connectionRegion}
               disabled={busy || !connectionReady}
               onChange={(e) => setConnectionDraft({ ...connectionDraft, region: e.target.value })}
-              className={field}
             >
               <option value="us">United States</option>
               <option value="eu">European Union</option>
               {mapping === 'mixpanel' && <option value="in">India</option>}
               {mapping === 'posthog' && <option value="custom">Self-hosted</option>}
-            </select>
-          </label>
+            </Select>
+          </Field>
           {mapping === 'posthog' && (
             <>
               {(region ?? connectionRegion) === 'custom' && (
-                <label>
-                  Custom HTTPS origin{' '}
-                  <input
-                    className={field}
+                <Field label="Custom HTTPS origin">
+                  <TextInput
                     aria-label="PostHog host"
                     value={host ?? String(analyticsConnection.data?.config.host ?? '')}
                     disabled={busy || !connectionReady}
@@ -1985,12 +1947,10 @@ export function SinkForm({
                     }
                     placeholder="https://posthog.example.com"
                   />
-                </label>
+                </Field>
               )}
-              <label>
-                Project ID{' '}
-                <input
-                  className={field}
+              <Field label="Project ID">
+                <TextInput
                   aria-label="PostHog project ID"
                   value={projectId ?? String(analyticsConnection.data?.config.projectId ?? '')}
                   disabled={busy || !connectionReady}
@@ -1998,14 +1958,12 @@ export function SinkForm({
                     setConnectionDraft({ ...connectionDraft, projectId: e.target.value })
                   }
                 />
-              </label>
+              </Field>
             </>
           )}
           {mapping === 'segment' && (
-            <label>
-              Deletion scope{' '}
-              <select
-                className={field}
+            <Field label="Deletion scope">
+              <Select
                 value={
                   regulationType ??
                   String(analyticsConnection.data?.config.regulationType ?? 'DELETE_ONLY')
@@ -2017,22 +1975,20 @@ export function SinkForm({
               >
                 <option value="DELETE_ONLY">Segment and supported destinations</option>
                 <option value="DELETE_INTERNAL">Segment only</option>
-              </select>
-            </label>
+              </Select>
+            </Field>
           )}
           <p className="text-muted">
             Region belongs to the connection. Changing it requires verification again for sinks
             using that connection.
           </p>
           {connectionId && analyticsConnection.isError && (
-            <p role="alert">
-              Could not load the connection settings.{' '}
-              <Control onClick={() => void analyticsConnection.refetch()}>Try again</Control>
-            </p>
+            <ErrorLine onRetry={() => void analyticsConnection.refetch()}>
+              Could not load the connection settings.
+            </ErrorLine>
           )}
-          <label>
-            User ID{' '}
-            <select
+          <Field label="User ID">
+            <Select
               aria-label={`${mappingLabel(mapping)} user key`}
               value={analytics.user_key.startsWith('custom_field:') ? 'custom' : analytics.user_key}
               onChange={(e) =>
@@ -2042,24 +1998,21 @@ export function SinkForm({
                     e.target.value === 'custom' ? 'custom_field:product_id' : e.target.value,
                 }))
               }
-              className={field}
             >
               <option value="verified_email">Verified primary email</option>
               <option value="member_id">Datum member ID</option>
               <option value="custom">Custom field</option>
-            </select>
-          </label>
+            </Select>
+          </Field>
           {analytics.user_key.startsWith('custom_field:') && (
-            <label>
-              Custom field key{' '}
-              <input
-                className={field}
+            <Field label="Custom field key">
+              <TextInput
                 value={analytics.user_key.slice(13)}
                 onChange={(e) =>
                   setAnalytics((a) => ({ ...a, user_key: `custom_field:${e.target.value}` }))
                 }
               />
-            </label>
+            </Field>
           )}
           {analytics.user_key === 'verified_email' && (
             <p className="text-muted">
@@ -2086,10 +2039,8 @@ export function SinkForm({
                   ? 'Verification checks the personal key and project access; it does not test capture. Group Analytics is a paid add-on. Custom hosts must be HTTPS origins; hosted egress refuses private destinations.'
                   : 'Groups require the paid Accounts add-on.'}
           </p>
-          <label>
-            Event format{' '}
-            <select
-              className={field}
+          <Field label="Event format">
+            <Select
               value={analytics.event_format}
               disabled={busy}
               onChange={(e) =>
@@ -2101,8 +2052,8 @@ export function SinkForm({
             >
               <option value="descriptive">Descriptive</option>
               <option value="classic">Classic</option>
-            </select>
-          </label>
+            </Select>
+          </Field>
           <p className="text-muted">
             {analytics.event_format === 'descriptive' ? (
               <>
@@ -2126,15 +2077,13 @@ export function SinkForm({
             )}
           </p>
           {sink && analytics.event_format !== (sink.config?.event_format ?? 'classic') && (
-            <p role="alert">
+            <ErrorLine>
               Changing the format affects newly queued events only. Update saved charts to include
               both sets of names.
-            </p>
+            </ErrorLine>
           )}
-          <label>
-            Missing user ID{' '}
-            <select
-              className={field}
+          <Field label="Missing user ID">
+            <Select
               value={analytics.missing_key}
               onChange={(e) =>
                 setAnalytics((a) => ({ ...a, missing_key: e.target.value as 'skip' | 'member_id' }))
@@ -2142,8 +2091,8 @@ export function SinkForm({
             >
               <option value="skip">Skip the member</option>
               <option value="member_id">Use Datum member ID</option>
-            </select>
-          </label>
+            </Select>
+          </Field>
           {(
             [
               ['lowercase_email', 'Lowercase email IDs'],
@@ -2152,15 +2101,13 @@ export function SinkForm({
               ['segment_events', 'Track segment entries and departures'],
             ] as const
           ).map(([key, label]) => (
-            <label key={key} className="flex gap-2">
-              <input
-                type="checkbox"
-                checked={analytics[key]}
-                disabled={busy || (key === 'include_titles' && !personal)}
-                onChange={(e) => setAnalytics((a) => ({ ...a, [key]: e.target.checked }))}
-              />
-              {label}
-            </label>
+            <Checkbox
+              key={key}
+              label={label}
+              checked={analytics[key]}
+              disabled={busy || (key === 'include_titles' && !personal)}
+              onChange={(e) => setAnalytics((a) => ({ ...a, [key]: e.target.checked }))}
+            />
           ))}
           {!personal && (
             <p className="text-muted">
@@ -2323,13 +2270,13 @@ export function SinkForm({
             <span className="text-fine text-muted">Test delivery</span>
           </Tooltip>
           <div className="flex flex-wrap items-center gap-2">
-            <input
+            <TextInput
               disabled={busy}
               value={member}
               onChange={(e) => setMember(e.target.value)}
               placeholder={testIdLabel}
               aria-label={testIdLabel}
-              className={warehouseDetail ? cx(formField, 'max-w-[280px]') : cx(field, 'w-[280px]')}
+              className="w-[280px] max-w-full"
             />
             <Control
               disabled={member === '' || test.isPending}

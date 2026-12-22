@@ -1,8 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { Field, Select, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
+import { Table, TableBody, TableHead, TableRow, Td, Th } from '../ui/Table.js';
 
 const MAX_EVENTS = 25;
 type EventPair = { eventId: string; spaceId: string };
@@ -136,10 +141,12 @@ export function CircleAttendance({
   });
   const pending = save.isPending || discover.isPending;
   return (
-    <details className="rounded-control border border-rule p-4">
-      <summary className="cursor-pointer text-base font-semibold">
-        Live-event attendance (optional)
-      </summary>
+    <Disclosure
+      title="Live-event attendance"
+      meta="Optional"
+      inset={false}
+      className="rounded-sheet border border-rule px-4 py-2.5"
+    >
       <SettingsLeaveGuard dirty={dirty} pending={pending} />
       <div className="mt-3 flex flex-col items-start gap-3">
         <p className="text-base text-muted">
@@ -149,40 +156,42 @@ export function CircleAttendance({
           confirmations only, without attendance times.
         </p>
         {config.events === false && (
-          <p role="alert">Enable event import before collecting attendance.</p>
+          <ErrorLine>Enable event import before collecting attendance.</ErrorLine>
         )}
         <Control disabled={pending} onClick={() => discover.mutate(1)}>
           Load events from Circle
         </Control>
-        {discover.error && <p role="alert">{discover.error.message}</p>}
+        <ErrorLine>{discover.error?.message}</ErrorLine>
         {selected.length >= MAX_EVENTS && (
           <p role="status" className="text-fine text-muted">
             {MAX_EVENTS} events is the limit. Clear one to choose another.
           </p>
         )}
         {choices.map((event) => (
-          <label key={event.eventId} className="flex gap-2 text-base">
-            <input
-              type="checkbox"
-              checked={selected.some((item) => item.eventId === event.eventId)}
-              disabled={
-                pending ||
-                config.events === false ||
-                (selected.length >= MAX_EVENTS &&
-                  !selected.some((item) => item.eventId === event.eventId))
-              }
-              onChange={(change) =>
-                setSelected((old) =>
-                  change.target.checked
-                    ? old.length < MAX_EVENTS
-                      ? [...old, { eventId: event.eventId, spaceId: event.spaceId }]
-                      : old
-                    : old.filter((item) => item.eventId !== event.eventId),
-                )
-              }
-            />
-            {event.name} · {new Date(event.startsAt).toLocaleString()}
-          </label>
+          <Checkbox
+            key={event.eventId}
+            label={
+              <>
+                {event.name} · {new Date(event.startsAt).toLocaleString()}
+              </>
+            }
+            checked={selected.some((item) => item.eventId === event.eventId)}
+            disabled={
+              pending ||
+              config.events === false ||
+              (selected.length >= MAX_EVENTS &&
+                !selected.some((item) => item.eventId === event.eventId))
+            }
+            onChange={(change) =>
+              setSelected((old) =>
+                change.target.checked
+                  ? old.length < MAX_EVENTS
+                    ? [...old, { eventId: event.eventId, spaceId: event.spaceId }]
+                    : old
+                  : old.filter((item) => item.eventId !== event.eventId),
+              )
+            }
+          />
         ))}
         {selected
           .filter((item) => !choices.some((event) => event.eventId === item.eventId))
@@ -210,25 +219,25 @@ export function CircleAttendance({
           </Control>
         )}
         {selected.length > 0 && (
-          <label className="w-full text-base">
-            Admin community member ID
-            <input
-              value={member}
-              inputMode="numeric"
-              disabled={pending || (memberShared && Boolean(initialMember))}
-              onChange={(event) => setMember(event.target.value)}
-              className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
-            />
+          <div className="flex flex-col gap-1.5 w-full">
+            <Field label="Admin community member ID">
+              <TextInput
+                value={member}
+                inputMode="numeric"
+                disabled={pending || (memberShared && Boolean(initialMember))}
+                onChange={(event) => setMember(event.target.value)}
+              />
+            </Field>
             <span className="mt-1 block text-fine text-muted">
               The admin who saves each Circle workflow. Circle sends a test delivery naming this
               member, and Datum refuses it from anyone else.
             </span>
-          </label>
+          </div>
         )}
         <Control disabled={!dirty || pending} onClick={() => save.mutate()}>
           Save attendance events
         </Control>
-        {save.error && <p role="alert">{save.error.message}</p>}
+        <ErrorLine>{save.error?.message}</ErrorLine>
         {save.isSuccess && (
           <p role="status">
             Attendance selection saved. Select the matching event in each Circle workflow, then save
@@ -236,9 +245,8 @@ export function CircleAttendance({
           </p>
         )}
         {initial.length > 0 && !retained && (
-          <label className="text-base">
-            Attendance for{' '}
-            <select
+          <Field label="Attendance for">
+            <Select
               value={eventId}
               disabled={roster.isPending}
               onChange={(event) => {
@@ -253,8 +261,8 @@ export function CircleAttendance({
                     `Saved event ${event.eventId}`}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Field>
         )}
         <Control
           disabled={roster.isPending}
@@ -266,22 +274,22 @@ export function CircleAttendance({
           {retained ? 'Back to selected events' : 'Read a deselected event'}
         </Control>
         {retained && (
-          <label className="w-full text-base">
-            Event ID
-            <input
-              value={retainedEvent}
-              inputMode="numeric"
-              disabled={roster.isPending}
-              onChange={(event) => {
-                setRetainedEvent(event.target.value);
-                roster.reset();
-              }}
-              className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
-            />
+          <div className="flex flex-col gap-1.5 w-full">
+            <Field label="Event ID">
+              <TextInput
+                value={retainedEvent}
+                inputMode="numeric"
+                disabled={roster.isPending}
+                onChange={(event) => {
+                  setRetainedEvent(event.target.value);
+                  roster.reset();
+                }}
+              />
+            </Field>
             <span className="mt-1 block text-fine text-muted">
               Deselecting an event keeps the confirmations already collected for it.
             </span>
-          </label>
+          </div>
         )}
         {(initial.length > 0 || retained) && (
           <>
@@ -291,7 +299,7 @@ export function CircleAttendance({
             >
               Read attendance
             </Control>
-            {roster.error && <p role="alert">{roster.error.message}</p>}
+            <ErrorLine>{roster.error?.message}</ErrorLine>
             {roster.data && (
               <>
                 <p className="text-fine text-muted">
@@ -301,26 +309,24 @@ export function CircleAttendance({
                 {roster.data.records.length === 0 ? (
                   <p>No attendance confirmations collected for this event.</p>
                 ) : (
-                  <table className="w-full text-left text-fine">
-                    <thead>
-                      <tr>
-                        <th>Member</th>
-                        <th>Attendance observed</th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                  <Table framed label="Attendance confirmations">
+                    <TableHead>
+                      <Th>Member</Th>
+                      <Th width="w-[45%]">Attendance observed</Th>
+                    </TableHead>
+                    <TableBody>
                       {roster.data.records.map((record) => (
-                        <tr key={record.id}>
-                          <td>
-                            <a href={`/members/${record.memberId}`}>
+                        <TableRow key={record.id} density="compact">
+                          <Td>
+                            <a href={`/members/${record.memberId}`} className="hover:underline">
                               {record.name ?? 'View member'}
                             </a>
-                          </td>
-                          <td>{new Date(record.observedAt).toLocaleString()}</td>
-                        </tr>
+                          </Td>
+                          <Td kind="meta">{new Date(record.observedAt).toLocaleString()}</Td>
+                        </TableRow>
                       ))}
-                    </tbody>
-                  </table>
+                    </TableBody>
+                  </Table>
                 )}
                 {roster.data.nextCursor && (
                   <Control
@@ -337,6 +343,6 @@ export function CircleAttendance({
           </>
         )}
       </div>
-    </details>
+    </Disclosure>
   );
 }

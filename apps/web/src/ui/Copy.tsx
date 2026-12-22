@@ -46,7 +46,7 @@ export function CopyButton({
   /** What a screen reader hears when the words don't say what is copied: "Copy sign-in URL". */
   label?: string;
   what?: string;
-  failed?: string;
+  failed?: string | undefined;
   children?: string;
   variant?: 'outline' | 'ghost' | 'accent';
 }) {

@@ -1,7 +1,7 @@
 /**
  * Screens load on demand, and a stylesheet loads only with a module that
- * imports it. A component that uses `.oc-tabs` without importing `webhooks.css`
- * looks right only after somebody has opened Webhooks. So a file that uses a
+ * imports it. A component that uses `.settings-layout` without importing
+ * `plumbing-mobile.css` looks right only after somebody has opened Settings. So a file that uses a
  * class imports the stylesheet that styles it.
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ const files = readdirSync(src, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())
   .map((entry) => join(entry.parentPath, entry.name));
 
-/** The class each selector starts from: `.oc-tabs` for `.oc-tabs button`. */
+/** The class each selector starts from: `.settings-layout` for `.settings-layout nav`. */
 function rootClasses(css: string): Set<string> {
   const preludes = css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{/g);
   return new Set(
@@ -52,12 +52,13 @@ const sheets = files
 
 it('imports the stylesheet for every class a screen uses', () => {
   // Neither side of the comparison may go empty and pass on nothing.
-  expect(sheets.find(({ path }) => path.endsWith('webhooks.css'))?.classes).toContain('oc-tabs');
+  const sheet = sheets.find(({ path }) => path.endsWith('plumbing-mobile.css'));
+  expect(sheet?.classes).toContain('settings-layout');
   const components = files.filter((path) => path.endsWith('.tsx'));
   expect(components).not.toEqual([]);
-  const webhooks = components.find((path) => path.endsWith('screens/Webhooks.tsx'));
-  expect(webhooks).toBeDefined();
-  expect(usedClasses(readFileSync(webhooks as string, 'utf8'))).toContain('oc-tabs');
+  const settings = components.find((path) => path.endsWith('settings/screen.tsx'));
+  expect(settings).toBeDefined();
+  expect(usedClasses(readFileSync(settings as string, 'utf8'))).toContain('settings-layout');
   const missing = components.flatMap((path) => {
     const text = readFileSync(path, 'utf8');
     const used = usedClasses(text);

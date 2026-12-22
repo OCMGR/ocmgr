@@ -86,7 +86,7 @@ export function Th({
   align?: 'left' | 'right';
   sorted?: 'ascending' | 'descending';
   /** A fixed lane: `w-[180px]`. Leave one column without it to take the slack. */
-  width?: string;
+  width?: string | undefined;
 }) {
   return (
     <th

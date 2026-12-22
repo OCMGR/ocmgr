@@ -2,6 +2,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
 import { verifyConnection } from '../api/verification.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { Field, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { TypeformFields } from './TypeformFields.js';
@@ -84,34 +87,33 @@ function SingleFormSettings({
           onForm={(form) => setSelection({ form, email: '', identity: '' })}
           onEmail={(email) => setSelection((previous) => ({ ...previous, email }))}
         />
-        <details className="text-base">
-          <summary className="cursor-pointer text-accent-text">Advanced identity settings</summary>
-          <label className="mt-3 flex flex-col gap-1.5">
-            Hidden member ID field
-            <input
-              value={selection.identity}
-              disabled={save.isPending}
-              pattern="[A-Za-z0-9_]{1,64}"
-              maxLength={64}
-              onChange={(event) =>
-                setSelection((previous) => ({ ...previous, identity: event.target.value }))
-              }
-              className="rounded-control border border-rule bg-ground px-3 py-2"
-            />
+        <Disclosure title="Advanced identity settings">
+          <div className="flex flex-col gap-1.5">
+            <Field label="Hidden member ID field">
+              <TextInput
+                value={selection.identity}
+                disabled={save.isPending}
+                pattern="[A-Za-z0-9_]{1,64}"
+                maxLength={64}
+                onChange={(event) =>
+                  setSelection((previous) => ({ ...previous, identity: event.target.value }))
+                }
+              />
+            </Field>
             <span className="text-fine text-muted">
               Optional. A hidden field your site fills with its own member ID. Changing the form
               clears its previous identity settings.
             </span>
-          </label>
-        </details>
+          </div>
+        </Disclosure>
         <Control type="submit" disabled={!selection.form || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save and verify'}
         </Control>
         {save.error && (
-          <p role="alert">
+          <ErrorLine>
             {stored ? 'Selection saved. ' : ''}
             {save.error.message}
-          </p>
+          </ErrorLine>
         )}
         {save.data && (
           <p role="status">
@@ -203,26 +205,24 @@ function AllFormSettings({
           onEmail={(email) => update('email_field_ref', email)}
         />
         {form && (
-          <label className="flex flex-col gap-1.5">
-            Hidden member ID field
-            <input
+          <Field label="Hidden member ID field">
+            <TextInput
               value={choices[form]?.identity_field ?? ''}
               pattern="[A-Za-z0-9_]{1,64}"
               maxLength={64}
               disabled={save.isPending}
               onChange={(event) => update('identity_field', event.target.value)}
-              className="rounded-control border border-rule bg-ground px-3 py-2"
             />
-          </label>
+          </Field>
         )}
         <Control type="submit" disabled={!form || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save and verify'}
         </Control>
         {save.error && (
-          <p role="alert">
+          <ErrorLine>
             {stored ? 'Choices saved. ' : ''}
             {save.error.message}
-          </p>
+          </ErrorLine>
         )}
         {save.data && (
           <p role="status">

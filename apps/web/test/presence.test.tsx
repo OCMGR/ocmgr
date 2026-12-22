@@ -403,7 +403,7 @@ it('shows unavailable statistics and chart after a failed read, without empty or
     ),
   );
   mountAt('/activity?view=presence');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Presence is unavailable right now.');
+  expect(await screen.findByText('Presence is unavailable right now.')).toBeVisible();
   const chart = screen.getByRole('region', { name: 'People present each day' });
   expect(chart).toHaveAttribute('aria-busy', 'false');
   expect(chart).toHaveTextContent('Presence chart unavailable');

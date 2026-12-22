@@ -30,13 +30,20 @@ import {
 import { useConnections } from '../api/queries.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { Field, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
+import { LoadError } from '../ui/LoadError.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Avatar, Control, cx, FilterToggle, Menu, MenuItem } from '../ui/primitives.js';
 import { Scope } from '../ui/Scope.js';
-import { grouped } from '../ui/Shell.js';
+import { grouped, usePhone } from '../ui/Shell.js';
 import { Skeleton } from '../ui/Skeleton.js';
 import { StatusDot } from '../ui/StatusDot.js';
+import { phoneGutter, Table, TableBody, TableHead, TableRow, Td, Th } from '../ui/Table.js';
 import { Tooltip } from '../ui/Tooltip.js';
+import { useWidth } from '../ui/useWidth.js';
 
 const DAY_MS = 86_400_000;
 /** Circle collects during a daily walk, so a healthy source is often just over a day old. */
@@ -362,11 +369,7 @@ function MemberPresence({
           </ul>
         )}
       </div>
-      {query.error && (
-        <p role="alert" className="text-base text-ink">
-          {query.error.message}
-        </p>
-      )}
+      <ErrorLine>{query.error?.message}</ErrorLine>
       <PresenceChart
         from={answer?.from ?? from}
         to={answer?.to ?? to}
@@ -393,29 +396,31 @@ function MemberPresence({
       {/* The lanes are ruled while the first page is coming, so the rows
           arriving do not move them and a blank area never reads as "nobody". */}
       {(query.isPending || visitors.length > 0) && (
-        <table className="w-full table-fixed border-collapse text-left" aria-busy={query.isPending}>
-          <thead>
-            <tr className="h-thead border-b border-rule text-fine text-muted">
-              {onActivity && <th className="pr-4 font-normal">Person</th>}
-              <th className={cx('pr-4 font-normal', onActivity && 'w-44')}>Community</th>
-              <th className="w-59 pr-4 font-normal">Days here</th>
-              <th className="w-31.5 pr-4 text-right font-normal">Contributions</th>
-              <th className="w-22.5 text-right font-normal">Last seen</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table label="Days this community saw them" aria-busy={query.isPending} framed>
+          <TableHead>
+            {onActivity && <Th>Person</Th>}
+            <Th width={onActivity ? 'w-44' : undefined}>Community</Th>
+            <Th width="w-63">Days here</Th>
+            <Th align="right" width="w-31.5">
+              Contributions
+            </Th>
+            <Th align="right" width="w-28">
+              Last seen
+            </Th>
+          </TableHead>
+          <TableBody>
             {query.isPending &&
               SKELETON_ROWS.map((row) => (
-                <tr key={row} className="h-row-compact border-b border-rule/60">
-                  <td colSpan={onActivity ? 5 : 4}>
+                <TableRow key={row} density="compact">
+                  <Td colSpan={onActivity ? 5 : 4}>
                     <Skeleton className="h-3.5 w-64" />
-                  </td>
-                </tr>
+                  </Td>
+                </TableRow>
               ))}
             {visitors.map((v) => (
-              <tr key={v.key} className="h-row-compact border-b border-rule/60">
+              <TableRow key={v.key} density="compact">
                 {onActivity && (
-                  <td className="pr-4">
+                  <Td kind="anchor">
                     <Link
                       to="/members/$id"
                       params={{ id: v.memberId }}
@@ -424,12 +429,10 @@ function MemberPresence({
                       <Avatar name={v.name ?? undefined} size={24} />
                       <span className="truncate">{v.name ?? 'Member'}</span>
                     </Link>
-                  </td>
+                  </Td>
                 )}
-                <td className="truncate pr-4 text-base text-ink">
-                  {communityName(v.connectionId)}
-                </td>
-                <td className="pr-4">
+                <Td>{communityName(v.connectionId)}</Td>
+                <Td wrap>
                   <span className="flex items-center gap-2.5">
                     <span className="h-1.5 w-37.5 shrink-0 overflow-hidden rounded-[3px] bg-wash">
                       <span
@@ -441,9 +444,8 @@ function MemberPresence({
                     </span>
                     <span className="font-mono text-fine text-ink">{v.daysVisited}</span>
                   </span>
-                  <details className="py-1 text-fine text-muted">
-                    <summary className="cursor-pointer">Daily history</summary>
-                    <ul className="flex flex-col gap-2 py-2">
+                  <Disclosure title="Daily history" inset={false}>
+                    <ul className="flex flex-col gap-2 py-2 text-fine text-muted">
                       {v.history.map((day) => (
                         <li key={day.day}>
                           <time dateTime={day.day}>{day.day}</time>
@@ -459,21 +461,22 @@ function MemberPresence({
                         {v.history.length} of {v.daysVisited} observed days loaded.
                       </p>
                     )}
-                  </details>
-                </td>
-                <td
-                  className={cx(
-                    'pr-4 text-right font-mono text-fine',
-                    v.contributions === 0 ? 'text-muted' : 'text-ink',
-                  )}
+                  </Disclosure>
+                </Td>
+                <Td
+                  align="right"
+                  kind={v.contributions === 0 ? 'meta' : 'value'}
+                  className="tabular-nums"
                 >
                   {grouped(v.contributions)}
-                </td>
-                <td className="text-right text-base text-muted">{sinceDay(v.lastDay, today)}</td>
-              </tr>
+                </Td>
+                <Td align="right" kind="meta">
+                  {sinceDay(v.lastDay, today)}
+                </Td>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
       {query.hasNextPage && (
         <Control
@@ -687,6 +690,10 @@ function WorkspacePresence({
       : null;
   const unavailable = query.isError ? 'Unavailable' : undefined;
   const stripDays = windowDays(from, to).slice(-30);
+  // The strip of days takes 300px, so it goes before the names are cut.
+  const phone = usePhone();
+  const [box, width] = useWidth();
+  const strip = !phone && width >= 900;
   const sortLabels = {
     last_seen: 'Last seen',
     days: 'Most days',
@@ -842,10 +849,9 @@ function WorkspacePresence({
                 </div>
               )}
               {query.isError && (
-                <p role="alert" className="text-base text-ink">
-                  Presence is unavailable right now.{' '}
-                  <Control onClick={() => void query.refetch()}>Try again</Control>
-                </p>
+                <ErrorLine onRetry={() => void query.refetch()}>
+                  Presence is unavailable right now.
+                </ErrorLine>
               )}
               <p className="text-base text-muted md:hidden">{coverage}</p>
               <PresenceChart
@@ -857,6 +863,12 @@ function WorkspacePresence({
                 error={query.isError}
                 onSelect={setDay}
               />
+              {summary.isError && (
+                <LoadError
+                  what="who visits often, never posts or stopped visiting"
+                  onRetry={() => void summary.refetch()}
+                />
+              )}
               <div className="daily-presence-cohorts grid grid-cols-1 gap-6 md:grid-cols-3 md:gap-10">
                 {(['regulars', 'lurkers', 'notObservedLately'] as const).map((key) => (
                   <PresenceCohort
@@ -865,12 +877,10 @@ function WorkspacePresence({
                     includeTeam={includeTeam}
                     cohort={summary.data?.cohorts[key]}
                     loading={summary.isPending}
-                    error={summary.isError}
-                    retry={() => void summary.refetch()}
                   />
                 ))}
               </div>
-              <section className="flex flex-col gap-2" aria-label="Everyone present">
+              <section ref={box} className="flex flex-col gap-2" aria-label="Everyone present">
                 <div className="flex items-center gap-2">
                   <h2 className="text-section-m font-semibold md:text-section">Everyone present</h2>
                   <span className="font-mono text-fine text-muted">{count ?? '–'}</span>
@@ -894,35 +904,43 @@ function WorkspacePresence({
                     )}
                   </Menu>
                 </div>
-                <table
-                  className="daily-presence-table w-full table-fixed border-collapse text-left"
+                <Table
+                  label="People seen"
+                  framed
+                  className={phoneGutter}
                   aria-busy={query.isPending}
                 >
-                  <thead>
-                    <tr className="h-thead border-b border-rule text-fine text-muted">
-                      <th className="font-normal">Person</th>
-                      <th className="w-16 font-normal">Source</th>
-                      <th className="w-[300px] font-normal">Last {stripDays.length} days</th>
-                      <th className="w-16 text-right font-normal">Days</th>
-                      <th className="w-28 text-right font-normal">Contributions</th>
-                      <th className="w-24 text-right font-normal">Last seen</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                  <TableHead>
+                    <Th>Person</Th>
+                    {!phone && <Th width="w-20">Source</Th>}
+                    {strip && <Th width="w-[316px]">Last {stripDays.length} days</Th>}
+                    <Th align="right" width={phone ? 'w-12' : 'w-16'}>
+                      Days
+                    </Th>
+                    {!phone && (
+                      <Th align="right" width="w-32">
+                        Contributions
+                      </Th>
+                    )}
+                    <Th align="right" width={phone ? 'w-21' : 'w-28'}>
+                      Last seen
+                    </Th>
+                  </TableHead>
+                  <TableBody>
                     {query.isPending &&
                       SKELETON_ROWS.map((key) => (
-                        <tr key={key} className="h-row-compact border-b border-rule">
-                          <td colSpan={6}>
+                        <TableRow key={key} density="compact">
+                          <Td colSpan={strip ? 6 : phone ? 3 : 5}>
                             <Skeleton className="h-3.5 w-64" />
-                          </td>
-                        </tr>
+                          </Td>
+                        </TableRow>
                       ))}
                     {people.map((person) => (
-                      <tr
+                      <TableRow
                         key={`${person.memberId}:${person.connectionId}`}
-                        className="h-row-compact border-b border-rule"
+                        density={phone ? 'row' : 'compact'}
                       >
-                        <td>
+                        <Td kind="anchor">
                           <Link
                             to="/members/$id"
                             params={{ id: person.memberId }}
@@ -931,50 +949,58 @@ function WorkspacePresence({
                             <Avatar name={person.name ?? undefined} size={24} />
                             <span className="truncate">{person.name ?? 'Member'}</span>
                           </Link>
-                        </td>
-                        <td>
-                          <span
-                            role="img"
-                            aria-label={communityName(person.connectionId)}
-                            title={communityName(person.connectionId)}
-                            className="inline-flex size-5 items-center justify-center rounded-chip bg-wash text-fine text-muted"
-                          >
-                            {sourceGlyph(
-                              connections.data?.connections.find(
-                                (c) => c.id === person.connectionId,
-                              )?.kind,
-                            )}
-                          </span>
-                        </td>
-                        <td>
-                          <span
-                            role="img"
-                            aria-label={`Observed days: ${person.days.join(', ')}`}
-                            className="flex gap-1"
-                          >
-                            {stripDays.map((date) => (
-                              <span
-                                key={date}
-                                title={`${shortDay(date)} · ${person.days.includes(date) ? 'observed' : 'no reading'}`}
-                                className={cx(
-                                  'h-3.5 w-1.5 rounded-xs',
-                                  person.days.includes(date) ? 'bg-accent' : 'bg-wash',
-                                )}
-                              />
-                            ))}
-                          </span>
-                        </td>
-                        <td className="text-right text-base">{person.daysVisited}</td>
-                        <td className="text-right font-mono text-fine text-muted">
-                          {grouped(person.contributions)}
-                        </td>
-                        <td className="text-right text-base text-muted">
+                        </Td>
+                        {!phone && (
+                          <Td>
+                            <span
+                              role="img"
+                              aria-label={communityName(person.connectionId)}
+                              title={communityName(person.connectionId)}
+                              className="inline-flex size-5 items-center justify-center rounded-chip bg-wash text-fine text-muted"
+                            >
+                              {sourceGlyph(
+                                connections.data?.connections.find(
+                                  (c) => c.id === person.connectionId,
+                                )?.kind,
+                              )}
+                            </span>
+                          </Td>
+                        )}
+                        {strip && (
+                          <Td>
+                            <span
+                              role="img"
+                              aria-label={`Observed days: ${person.days.join(', ')}`}
+                              className="flex gap-1"
+                            >
+                              {stripDays.map((date) => (
+                                <span
+                                  key={date}
+                                  title={`${shortDay(date)} · ${person.days.includes(date) ? 'observed' : 'no reading'}`}
+                                  className={cx(
+                                    'h-3.5 w-1.5 rounded-xs',
+                                    person.days.includes(date) ? 'bg-accent' : 'bg-wash',
+                                  )}
+                                />
+                              ))}
+                            </span>
+                          </Td>
+                        )}
+                        <Td align="right" className="tabular-nums">
+                          {person.daysVisited}
+                        </Td>
+                        {!phone && (
+                          <Td align="right" kind="meta">
+                            {grouped(person.contributions)}
+                          </Td>
+                        )}
+                        <Td align="right" kind="meta">
                           {sinceDay(person.lastDay, today)}
-                        </td>
-                      </tr>
+                        </Td>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
                 {query.isSuccess && !people.length && (
                   <p className="py-4 text-base text-muted">No visits match these filters.</p>
                 )}
@@ -1089,15 +1115,11 @@ function PresenceCohort({
   includeTeam,
   cohort,
   loading,
-  error,
-  retry,
 }: {
   kind: keyof typeof COHORTS;
   includeTeam: boolean;
   cohort: PresenceCohortData | undefined;
   loading: boolean;
-  error: boolean;
-  retry: () => void;
 }) {
   const canWrite = useCanWrite();
   const { label, help } = COHORTS[kind];
@@ -1161,7 +1183,7 @@ function PresenceCohort({
               className={cx(
                 'daily-cohort-save text-fine font-semibold text-accent-text disabled:text-muted',
                 kind === 'lurkers' &&
-                  'pressable md:transition-none md:active:scale-100 max-md:order-last max-md:h-search-m max-md:rounded-control max-md:bg-accent max-md:px-4 max-md:text-on-accent',
+                  'pressable md:transition-none md:active:scale-100 max-md:order-last max-md:h-search-m max-md:rounded-control max-md:bg-accent max-md:px-4 max-md:text-on-accent max-md:disabled:bg-wash',
               )}
             >
               {save.isPending ? 'Saving…' : alternative ? `Save as “${name}”` : 'Save as segment'}
@@ -1176,18 +1198,10 @@ function PresenceCohort({
             <Skeleton className="h-3.5 w-40" />
           </div>
         ))}
-      {error && (
-        <p className="py-2 text-fine">
-          Could not load <Control onClick={retry}>Try again</Control>
-        </p>
-      )}
       {save.isError && !forbidden && (
-        <p role="alert" className="py-2 text-fine">
-          {save.error.message}{' '}
-          <button type="button" onClick={submit} className="text-accent-text">
-            Try again
-          </button>
-        </p>
+        <ErrorLine onRetry={submit} className="py-2">
+          {save.error.message}
+        </ErrorLine>
       )}
       {cohort?.count === 0 && <p className="py-3 text-fine text-muted">Nobody yet</p>}
       {cohort?.sample.map((person) => (
@@ -1268,10 +1282,9 @@ function PresenceDay({
     <Overlay title={`People present · ${shortDay(day)}`} onClose={onClose}>
       {query.isPending && SKELETON_ROWS.map((key) => <Skeleton key={key} className="h-3.5 w-64" />)}
       {query.isError && (
-        <p role="alert">
-          Presence is unavailable right now.{' '}
-          <Control onClick={() => void query.refetch()}>Try again</Control>
-        </p>
+        <ErrorLine onRetry={() => void query.refetch()}>
+          Presence is unavailable right now.
+        </ErrorLine>
       )}
       {query.isSuccess && !rows.length && <p>Nobody observed on {shortDay(day)}.</p>}
       {rows.map((row) => (
@@ -1383,9 +1396,8 @@ function MinDaysMenu({ value, onChange }: { value: number; onChange: (days: numb
               close();
             }}
           >
-            <label className="flex flex-col gap-1 text-fine text-muted">
-              Minimum days present
-              <input
+            <Field label="Minimum days present">
+              <TextInput
                 type="number"
                 min={1}
                 max={366}
@@ -1393,9 +1405,8 @@ function MinDaysMenu({ value, onChange }: { value: number; onChange: (days: numb
                 required
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                className="rounded-control border border-input-rule bg-ground px-2 py-1 text-base text-ink"
               />
-            </label>
+            </Field>
             <Control type="submit" disabled={!valid} className="self-start">
               Apply
             </Control>
@@ -1428,8 +1439,6 @@ function RangeMenu({
   const valid = draft.from !== '' && draft.to !== '' && span >= 0 && span <= 365;
   const label =
     'days' in range ? `Last ${range.days} days` : `${shortDay(range.from)} – ${shortDay(range.to)}`;
-  const field =
-    'rounded-control border border-input-rule bg-ground px-2 py-1 text-base text-ink [color-scheme:light_dark]';
   return (
     <Menu align="left" label={<span>{label}</span>}>
       {(close) => (
@@ -1457,22 +1466,20 @@ function RangeMenu({
           >
             <span className="text-fine text-muted">Custom range</span>
             <span className="flex items-center gap-2">
-              <input
+              <TextInput
                 aria-label="Presence from"
                 type="date"
                 value={draft.from}
                 max={draft.to}
                 onChange={(e) => setDraft((d) => ({ ...d, from: e.target.value }))}
-                className={field}
               />
               <span className="text-muted">–</span>
-              <input
+              <TextInput
                 aria-label="Presence to"
                 type="date"
                 value={draft.to}
                 min={draft.from}
                 onChange={(e) => setDraft((d) => ({ ...d, to: e.target.value }))}
-                className={field}
               />
             </span>
             {!valid && draft.from !== '' && draft.to !== '' && (
@@ -1724,28 +1731,28 @@ export function SourcePresence({ connection }: { connection: Connection }) {
         }}
       >
         {connection.connector === 'piece:posthog' && (
-          <label>
-            Community hostname{' '}
-            <input
+          <Field label="Community hostname">
+            <TextInput
               required
               placeholder="forum.example.com"
               value={host}
               onChange={(e) => setHost(e.target.value)}
             />
-          </label>
+          </Field>
         )}
-        <label>
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{' '}
-          Collect presence
-        </label>
+        <Checkbox
+          label="Collect presence"
+          checked={enabled}
+          onChange={(e) => setEnabled(e.target.checked)}
+        />
         <Control type="submit" disabled={save.isPending || existing.isPending || existing.isError}>
           Save presence settings
         </Control>
       </form>
       {existing.error && (
-        <p role="alert">Could not load presence settings: {existing.error.message}</p>
+        <ErrorLine>Could not load presence settings: {existing.error.message}</ErrorLine>
       )}
-      {save.error && <p role="alert">{save.error.message}</p>}
+      <ErrorLine>{save.error?.message}</ErrorLine>
       {save.isSuccess && (
         <p role="status">
           {save.data.enabled ? 'Presence enabled.' : 'Presence paused; recorded history remains.'}

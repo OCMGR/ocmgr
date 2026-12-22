@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LogCell, LogRow, LogTable, Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
@@ -90,7 +91,7 @@ export function SourceIntake({
         />
         <span className="text-fine text-muted">Kept for {RETENTION_DAYS} days</span>
       </div>
-      {log.error && <p role="alert">{log.error.message}</p>}
+      <ErrorLine>{log.error?.message}</ErrorLine>
       <LogTable
         label="Deliveries received"
         columns={[
@@ -172,8 +173,8 @@ export function SourceIntake({
           title={event?.eventType ?? event?.providerEventId ?? 'Delivery'}
           onClose={close}
         >
-          {detail.error && <p role="alert">{detail.error.message}</p>}
-          {mismatch && <p role="alert">This delivery belongs to another source.</p>}
+          <ErrorLine>{detail.error?.message}</ErrorLine>
+          {mismatch && <ErrorLine>This delivery belongs to another source.</ErrorLine>}
           {!mismatch && !event && !detail.error && (
             <p className="text-base text-muted">Loading delivery…</p>
           )}
@@ -202,7 +203,7 @@ export function SourceIntake({
                   Replay queued · {replay.data.inbound_event_id}
                 </p>
               )}
-              {replay.error && <p role="alert">{replay.error.message}</p>}
+              <ErrorLine>{replay.error?.message}</ErrorLine>
               <div className="flex flex-col gap-2">
                 <h3 className="text-section font-semibold text-ink">What arrived</h3>
                 {event.payloadVisible ? (

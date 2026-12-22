@@ -169,7 +169,7 @@ it('sets up a custom segment goal and previews without creating or sending', asy
 it('separates operational subscriptions and requires a test receipt', async () => {
   const { user } = mountAt('/destinations/webhooks');
   await screen.findByText('Service desk');
-  expect(screen.getByRole('button', { name: 'Enable' })).toBeDisabled();
+  expect(screen.getByRole('switch', { name: 'Enabled Service desk' })).toBeDisabled();
   const tabs = screen.getByRole('button', { name: 'Needs attention' });
   await user.click(tabs);
   expect(screen.getByText('attention.opened')).toBeVisible();

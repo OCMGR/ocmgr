@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
+import { Field, Textarea } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 
@@ -73,9 +75,8 @@ export function BettermodeSettings({
           if (!pending && dirty && !invalid) save.mutate();
         }}
       >
-        <label className="w-full text-base">
-          Space IDs
-          <textarea
+        <Field label="Space IDs" className="w-full">
+          <Textarea
             value={draft}
             rows={3}
             disabled={pending}
@@ -86,9 +87,8 @@ export function BettermodeSettings({
               save.reset();
               restart.reset();
             }}
-            className="mt-2 block w-full rounded-control border border-input-rule bg-ground px-3 py-2"
           />
-        </label>
+        </Field>
         <p id="bettermode-space-help" className="text-fine text-muted">
           One ID per line, up to 100. Leave blank for all readable spaces. Members are always
           imported across the network.
@@ -98,17 +98,18 @@ export function BettermodeSettings({
           stays. After changing scope, restart the import from the beginning.
         </p>
         {invalid && (
-          <p role="alert">Enter up to 100 space IDs, one per line, without spaces or commas.</p>
+          <ErrorLine>Enter up to 100 space IDs, one per line, without spaces or commas.</ErrorLine>
         )}
         <Control type="submit" disabled={pending || !dirty || invalid}>
           {save.isPending ? 'Saving…' : 'Save scope'}
         </Control>
-        {save.error && <p role="alert">{save.error.message}</p>}
+        <ErrorLine>{save.error?.message}</ErrorLine>
         {save.data && (
           <p role="status">Space scope saved. Restart the import to read this scope.</p>
         )}
       </form>
       <Control
+        className="self-start"
         disabled={pending || dirty}
         onClick={() => {
           if (!pending && !dirty) restart.mutate();
@@ -116,15 +117,15 @@ export function BettermodeSettings({
       >
         {pending ? 'Please wait…' : 'Restart import'}
       </Control>
-      {restart.error && <p role="alert">{restart.error.message}</p>}
+      <ErrorLine>{restart.error?.message}</ErrorLine>
       {restart.data?.status === 'enqueued' && (
         <p role="status">Import queued from the beginning. Check Runs for progress.</p>
       )}
       {restart.data?.status === 'no_worker' && (
-        <p role="alert">No worker is available. Start a worker, then retry.</p>
+        <ErrorLine>No worker is available. Start a worker, then retry.</ErrorLine>
       )}
       {restart.data?.status === 'dry_run' && (
-        <p role="alert">Import was not started. Retry with dry-run mode off.</p>
+        <ErrorLine>Import was not started. Retry with dry-run mode off.</ErrorLine>
       )}
     </section>
   );

@@ -1230,19 +1230,6 @@ select:not([multiple]):not(.appearance-none):disabled {
   .daily-presence-cohorts [data-cohort="lurkers"] > div:has(a[href^="/members/"]) {
     display: none;
   }
-  .daily-presence-table thead,
-  .daily-presence-table tr > :nth-child(2),
-  .daily-presence-table tr > :nth-child(3),
-  .daily-presence-table tr > :nth-child(5) {
-    display: none;
-  }
-  .daily-presence-table td {
-    height: 3.5rem;
-  }
-  .daily-presence-table tr > :nth-child(4),
-  .daily-presence-table tr > :nth-child(6) {
-    width: 4rem;
-  }
   .daily-member-hero dl > div:nth-child(-n + 2) {
     border-bottom: 1px solid var(--color-rule);
   }

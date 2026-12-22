@@ -1,5 +1,7 @@
 import { type ReactNode, useId } from 'react';
-import { cx } from '../ui/primitives.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { ErrorLine } from '../ui/FormMessage.js';
+import { Table, TableBody, TableHead, TableRow, Td, Th } from '../ui/Table.js';
 
 /** Stack the lanes when the settings navigation leaves too little room. */
 export function WarehouseSection({
@@ -31,47 +33,31 @@ export function WarehouseSection({
 /** A fixed illustration. Opening or changing the setting never reads a real member. */
 function MergeExample({ snowflake }: { snowflake: boolean }) {
   return (
-    <div className="@container overflow-hidden rounded-sheet border border-rule">
-      <table className="w-full table-fixed text-left text-fine [overflow-wrap:anywhere]">
-        <caption className="sr-only">Example member rows after a merge</caption>
-        <thead className="bg-panel text-muted">
-          <tr className="h-[34px]">
-            <th scope="col" className="w-[30%] px-2 font-medium text-ink @min-[440px]:pl-4">
-              After a merge
-            </th>
-            {['member_id', 'name', 'merged'].map((field) => (
-              <th
-                key={field}
-                scope="col"
-                className={cx(
-                  'pl-1 font-mono font-normal @min-[440px]:pl-4',
-                  field === 'merged' && 'w-[20%]',
-                )}
-              >
-                {snowflake ? field.toUpperCase() : field}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {[
-            { label: 'Current profile', id: '42bc…d19a', name: 'Mia Chen', merged: false },
-            { label: 'Old ID', id: '29fe…305b', name: null, merged: true },
-          ].map((row) => (
-            <tr key={row.id} className="h-[38px] border-t border-rule">
-              <th scope="row" className="px-2 py-2 text-base font-medium @min-[440px]:pl-4">
-                {row.label}
-              </th>
-              <td className="break-all pl-1 font-mono text-muted @min-[440px]:pl-4">{row.id}</td>
-              <td className="pl-1 text-base @min-[440px]:pl-4">
-                {row.name ?? <code className="text-fine text-muted">NULL</code>}
-              </td>
-              <td className="pl-1 font-mono @min-[440px]:pl-4">{String(row.merged)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Table framed columns="content" label="Example member rows after a merge">
+      <TableHead>
+        <Th>After a merge</Th>
+        {['member_id', 'name', 'merged'].map((field) => (
+          <Th key={field} className="font-mono">
+            {snowflake ? field.toUpperCase() : field}
+          </Th>
+        ))}
+      </TableHead>
+      <TableBody>
+        {[
+          { label: 'Current profile', id: '42bc…d19a', name: 'Mia Chen', merged: false },
+          { label: 'Old ID', id: '29fe…305b', name: null, merged: true },
+        ].map((row) => (
+          <TableRow key={row.id} density="compact">
+            <Td kind="anchor">{row.label}</Td>
+            <Td kind="meta" className="font-mono text-fine">
+              {row.id}
+            </Td>
+            <Td>{row.name ?? <code className="text-fine text-muted">NULL</code>}</Td>
+            <Td className="font-mono text-fine">{String(row.merged)}</Td>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -101,26 +87,22 @@ export function MemberMergeSettings({
       description="Filter out old IDs when counting people. Historical activity keeps its original ID."
     >
       <div className="flex flex-col gap-1">
-        <label className="flex items-center gap-2 text-cell font-semibold">
-          <input
-            className="size-[15px] shrink-0 accent-accent"
-            type="checkbox"
-            checked={checked}
-            disabled={disabled}
-            aria-describedby={missingTopic ? `${hint} ${error}` : hint}
-            aria-invalid={missingTopic}
-            onChange={(e) => onChange(e.target.checked)}
-          />
-          Mark merged member IDs
-        </label>
-        <p id={hint} className="pl-[23px] text-fine text-muted">
+        <Checkbox
+          label="Mark merged member IDs"
+          checked={checked}
+          disabled={disabled}
+          aria-describedby={missingTopic ? `${hint} ${error}` : hint}
+          aria-invalid={missingTopic}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <p id={hint} className="pl-5.5 text-fine text-muted">
           Keep the old ID, clear its profile and set <code className="text-ink">{column}</code> to
           true.
         </p>
         {missingTopic && (
-          <p role="alert" id={error} className="pl-[23px] text-fine font-medium">
+          <ErrorLine id={error} className="pl-5.5">
             Select “a merge” above or turn off merge markers to save.
-          </p>
+          </ErrorLine>
         )}
       </div>
       {checked && <MergeExample snowflake={mapping === 'snowflake'} />}

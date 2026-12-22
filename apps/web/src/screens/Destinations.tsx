@@ -35,10 +35,11 @@ import { docsUrl } from '../lib/docs.js';
 import { ago } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Disclosure } from '../ui/Disclosure.js';
-import { Field, inputClass, Select } from '../ui/Field.js';
+import { Field, Select, TextInput } from '../ui/Field.js';
 import { Explore, type Integration } from '../ui/IntegrationCatalogue.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, Panel } from '../ui/primitives.js';
+import { SecretOnce } from '../ui/SecretOnce.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { grouped, PageHeader } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
@@ -63,7 +64,7 @@ import {
 } from './Sinks.js';
 import './plumbing-mobile.css';
 import { ActionMenu, type MenuAction } from '../ui/ActionMenu.js';
-import { CopyButton } from '../ui/Copy.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Switch } from '../ui/Switch.js';
 import { Tile } from '../ui/Tile.js';
 import { EventSubscriptions } from './settings/event-subscriptions.js';
@@ -203,10 +204,9 @@ export function Destinations() {
           notice={
             <>
               {types.isError && (
-                <p role="alert" className="mb-4">
-                  Could not load event destinations.{' '}
-                  <Control onClick={() => void types.refetch()}>Try again</Control>
-                </p>
+                <ErrorLine onRetry={() => void types.refetch()} className="mb-4">
+                  Could not load event destinations.
+                </ErrorLine>
               )}
               {search.add !== 'all' && !types.isPending && !destinations.isPending && (
                 <p role="status" className="mb-4">
@@ -269,7 +269,22 @@ export function Destinations() {
             <DeliveryStatus isOwner={isOwner} destinations={destinations} events={events} />
           )}
 
-          {secret !== null && <Secret value={secret} dismiss={() => setSecret(null)} />}
+          {secret !== null && (
+            <SecretOnce
+              title={
+                <Tooltip
+                  content="Shown once. Store it in your receiver’s secret settings before dismissing."
+                  docsHref={docsUrl('events/destinations')}
+                >
+                  Save your signing secret
+                </Tooltip>
+              }
+              value={secret}
+              onDone={() => setSecret(null)}
+            >
+              You’ll only see it once.
+            </SecretOnce>
+          )}
 
           {detail?.startsWith(SINK_PREFIX) ? (
             <SinkPage id={detail.slice(SINK_PREFIX.length)} isOwner={isOwner} />
@@ -287,17 +302,11 @@ export function Destinations() {
             <>
               {destinations.error && (
                 <Panel className="flex-row items-center justify-between gap-3 px-4 py-3">
-                  <p role="alert" className="text-cell">
-                    {message(destinations.error)}
-                  </p>
+                  <ErrorLine>{message(destinations.error)}</ErrorLine>
                   <Control onClick={() => void destinations.refetch()}>Try again</Control>
                 </Panel>
               )}
-              {sinks.error && (
-                <p role="alert" className="text-cell">
-                  {message(sinks.error)}
-                </p>
-              )}
+              {sinks.error && <ErrorLine>{message(sinks.error)}</ErrorLine>}
 
               <div className="flex flex-col gap-2.5">
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -587,26 +596,6 @@ function EventDestinationRow({
   );
 }
 
-function Secret({ value, dismiss }: { value: string; dismiss: () => void }) {
-  return (
-    <Panel className="gap-3 p-4">
-      <Tooltip
-        content="Shown once. Store it in your receiver’s secret settings before dismissing."
-        docsHref={docsUrl('events/destinations')}
-      >
-        <h3 className="text-cell font-semibold">Save your signing secret</h3>
-      </Tooltip>
-      <code className="break-all rounded-control bg-wash p-3 font-mono text-fine">{value}</code>
-      <div className="flex gap-2">
-        <CopyButton value={value}>Copy secret</CopyButton>
-        <Control variant="ghost" onClick={dismiss}>
-          I’ve saved it
-        </Control>
-      </div>
-    </Panel>
-  );
-}
-
 function DestinationPage({
   id,
   isOwner,
@@ -654,7 +643,7 @@ function DestinationPage({
         <Link className="w-fit text-base text-muted hover:text-ink" to="/destinations">
           ← Destinations
         </Link>
-        {destination.error && <p role="alert">{message(destination.error)}</p>}
+        {destination.error && <ErrorLine>{message(destination.error)}</ErrorLine>}
         {d && (
           <div className="flex flex-wrap items-center gap-4">
             <Tile>
@@ -1166,7 +1155,7 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
         </Select>
       </Field>
       {preset === 'custom' && (
-        <input
+        <TextInput
           aria-label="Replay from"
           type="date"
           max="9999-12-31"
@@ -1174,11 +1163,11 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
           value={custom}
           disabled={running}
           onChange={(e) => setCustom(e.target.value)}
-          className={cx(inputClass, 'w-full')}
+          className="w-full"
         />
       )}
       {preset === 'custom' && custom && !customSince && (
-        <p role="alert">Choose a date between years 1 and 9999.</p>
+        <ErrorLine>Choose a date between years 1 and 9999.</ErrorLine>
       )}
       {preset === 'all' && waiting.isError && (
         <Control onClick={() => void waiting.refetch()}>Retry waiting dates</Control>
@@ -1211,13 +1200,13 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
           />
         </div>
       )}
-      {preview.error && <p role="alert">{message(preview.error)}</p>}
-      {failure && <p role="alert">{failure}</p>}
+      {preview.error && <ErrorLine>{message(preview.error)}</ErrorLine>}
+      {failure && <ErrorLine>{failure}</ErrorLine>}
       {result && !result.configured && (
-        <p role="alert">Delivery isn't configured; nothing was sent.</p>
+        <ErrorLine>Delivery isn't configured; nothing was sent.</ErrorLine>
       )}
       {result?.capped && (
-        <div role="alert" className="flex items-center gap-3 text-cell">
+        <ErrorLine as="div" className="flex items-center gap-3">
           <Tooltip
             content="Raise the usage cap to resume delivery. Waiting events remain available to replay."
             docsHref={docsUrl('reports/usage')}
@@ -1227,13 +1216,13 @@ function ReplayEvents({ destinations, onClose }: { destinations: number; onClose
           <Link to="/settings" search={{ section: 'billing' }} className="text-accent-text">
             Usage cap settings
           </Link>
-        </div>
+        </ErrorLine>
       )}
       {!!result?.ownedByJob && <p>{result.ownedByJob} left to the automatic job</p>}
       {result?.errors.map((e) => (
-        <p key={e.eventId} role="alert" className="text-cell">
+        <ErrorLine key={e.eventId}>
           {e.eventId} · {e.error}
-        </p>
+        </ErrorLine>
       ))}
       <div className="flex justify-end gap-2">
         <Control disabled={running} onClick={onClose}>

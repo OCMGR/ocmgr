@@ -179,12 +179,14 @@ export function Select({
  */
 export function Textarea({
   className,
+  mono = false,
   rows = 3,
   ref,
   ...props
 }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'className'> & {
   /** Width and layout only. */
   className?: string;
+  mono?: boolean;
   ref?: Ref<HTMLTextAreaElement>;
 }) {
   return (
@@ -194,6 +196,7 @@ export function Textarea({
       rows={rows}
       className={cx(
         'min-w-0 resize-y rounded-control border border-input-rule bg-ground px-2.5 py-2 text-base text-ink outline-none placeholder:text-muted focus:border-accent disabled:text-muted',
+        mono && 'font-mono text-fine',
         className,
       )}
     />
