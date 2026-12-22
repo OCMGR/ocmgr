@@ -1055,9 +1055,9 @@ export function RuleRow({
               >
                 <span className="font-mono">
                   {bucket
-                    ? `skipped: ${bucket.reason} (${bucket.count})`
+                    ? `skipped: ${bucket.reason} (${grouped(bucket.count)})`
                     : !stats && skipped > 0
-                      ? `skipped: ${reasonCode} (${skipped})`
+                      ? `skipped: ${reasonCode} (${grouped(skipped)})`
                       : `Last failure: ${reasonCode}`}
                 </span>
               </Tooltip>
@@ -1065,7 +1065,7 @@ export function RuleRow({
                 rule.destination.kind === 'channel' &&
                 rule.destination.channelId?.startsWith('C') &&
                 onJoin && (
-                  <button type="button" onClick={onJoin} className="text-accent-text">
+                  <button type="button" onClick={onJoin} className="text-left text-accent-text">
                     Let the app join {destinationLabel(rule)} →
                   </button>
                 )}
@@ -1111,8 +1111,8 @@ export function RuleRow({
             {grouped(skipped)} skipped
           </button>
         )}
-        {held > 0 && <div className="text-fine text-muted">{held} held</div>}
-        {failed > 0 && <div className="text-fine text-danger">{failed} failed</div>}
+        {held > 0 && <div className="text-fine text-muted">{grouped(held)} held</div>}
+        {failed > 0 && <div className="text-fine text-danger">{grouped(failed)} failed</div>}
         <div className={cx('text-fine text-muted', sharedWindow && '@min-[660px]:sr-only')}>
           {stats ? `Last ${stats.windowDays} days` : 'all time'}
         </div>

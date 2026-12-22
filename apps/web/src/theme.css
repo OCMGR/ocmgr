@@ -1343,7 +1343,7 @@ select:not([multiple]):not(.appearance-none):disabled {
       display: none;
     }
     .routing-slack-grid {
-      grid-template-columns: minmax(0, 1fr) 100px 96px;
+      grid-template-columns: minmax(0, 1fr) 112px 96px;
       row-gap: 8px;
     }
     .routing-column-headings + .routing-phone-row {

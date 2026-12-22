@@ -307,3 +307,17 @@ it('keeps generated member identifiers out of the name, tooltip and controls', a
     screen.getByRole('button', { name: 'More actions for Member notifications' }),
   ).toBeVisible();
 });
+
+it('groups large held, failed and skipped counts', async () => {
+  serve({
+    deliveryStats: {
+      ...stats,
+      counts: { delivered: 1284512, failed: 31240, skipped: 1204511, held: 23411 },
+      byReason: [{ status: 'skipped', reason: 'is_archived', count: 1204511 }],
+    },
+  });
+  mountAt('/settings?section=routing');
+  expect(await screen.findByText('23,411 held')).toBeVisible();
+  expect(screen.getByText('31,240 failed')).toBeVisible();
+  expect(screen.getByText('skipped: is_archived (1,204,511)')).toBeVisible();
+});
