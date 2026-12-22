@@ -937,3 +937,13 @@ describe('analytics deletion and read-only verification', () => {
     });
   });
 });
+
+it('preserves complete characters when clipping nested Mixpanel properties', async () => {
+  const fetch = capture('mixpanel');
+  const prefix = 'x'.repeat(254);
+  const nested = [`${prefix}🎉`, `🎉${prefix}`];
+  await analyticsAdapter('mixpanel').track(context(fetch), [event({ properties: { nested } })], {
+    batch: false,
+  });
+  expect(payload(fetch)[0].properties.nested).toEqual([prefix, `🎉${'x'.repeat(253)}`]);
+});

@@ -862,6 +862,36 @@ export class ConnectorCheckpointError extends Error {
   }
 }
 
+const MAX_RETRY_MS = 86_400_000;
+// Date.parse alone accepts partial values such as "Mon, 1" as dates.
+// HTTP dates include a clock and use GMT, even in the older asctime form.
+const HTTP_DATE =
+  /^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} [a-z]{3} \d{4}|(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-[a-z]{3}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/i;
+const ASCTIME_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) [a-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/i;
+
+/** Retry-After is a delay or an HTTP date. Bound it like the queued backfill scheduler. */
+export function connectorRetryAfterMs(
+  raw: string | number | null | undefined,
+  now: number,
+): number | null {
+  if (raw == null) return null;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) return null;
+    if (raw >= MAX_RETRY_MS / 1000) return MAX_RETRY_MS;
+    if (raw > 0 && raw < 0.001) return 1;
+  }
+  const value = String(raw).trim();
+  if (/^\d+(?:\.\d+)?$/.test(value)) {
+    // Scale the decimal before rounding. Multiplying 2.007 by 1000 in
+    // floating point would turn an exact 2007 ms into a 2008 ms delay.
+    return Math.min(MAX_RETRY_MS, Math.ceil(Number(`${value}e3`)));
+  }
+  const asctime = ASCTIME_DATE.test(value);
+  if (!asctime && !HTTP_DATE.test(value)) return null;
+  const ms = Date.parse(asctime ? `${value} GMT` : value) - now;
+  return Number.isFinite(ms) ? Math.max(0, Math.min(MAX_RETRY_MS, ms)) : null;
+}
+
 /** A worker should reschedule this page after the vendor's requested wait. */
 export class ConnectorRateLimitError extends Error {
   constructor(readonly retryAfterSeconds: number) {

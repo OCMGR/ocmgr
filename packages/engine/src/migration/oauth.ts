@@ -44,7 +44,7 @@ export function commonRoomFetch(request?: typeof fetch): typeof fetch {
       const seconds = /^\d+$/.test(retry)
         ? Number(retry)
         : Math.ceil((Date.parse(retry) - Date.now()) / 1000);
-      await response.body?.cancel().catch(() => {});
+      void response.body?.cancel().catch(() => undefined);
       throw new MigrationSourceError(
         'rate_limit',
         Number.isFinite(seconds) ? Math.max(1, Math.min(86400, seconds)) : 60,
