@@ -4,7 +4,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
 import { originalRunHref, webHref } from '../lib/href.js';
 
-import { Control, cx } from '../ui/primitives.js';
+import { Control } from '../ui/primitives.js';
 
 type WorkflowRun = Json200<'get_workflow_run'>;
 
@@ -18,14 +18,12 @@ export function RunLink({
   run,
   label = 'Open original run ↗',
   manage = false,
-  className,
 }: {
   run: WorkflowRun;
   /** What to call the link when the agent has no wording of its own. */
   label?: string;
   /** Also let an owner reverse the decision. */
   manage?: boolean;
-  className?: string;
 }) {
   const workspace = useSession().data?.activeWorkspaceId;
   const cache = useQueryClient();
@@ -67,10 +65,7 @@ export function RunLink({
     return (
       <section
         aria-label="Allow run links"
-        className={cx(
-          'flex flex-col gap-3 rounded-[7px] border border-rule bg-panel p-3.5',
-          className,
-        )}
+        className="flex flex-col gap-3 rounded-[7px] border border-rule bg-panel p-3.5"
       >
         <span className="flex flex-col gap-0.5">
           <span className="text-base font-medium text-ink">Link runs to {host}?</span>

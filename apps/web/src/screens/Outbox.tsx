@@ -981,36 +981,36 @@ function Receipt({
         {target.icon}
         {target.name}
       </h2>
-      {row.issueId && (
-        <Link className="text-accent-text" to="/attention" search={{ item: row.issueId }}>
-          {row.issueKind === 'issue' ? 'View workflow issue' : 'Review request'} →
-        </Link>
-      )}
-      {row.runId ? (
-        <Link className="text-accent-text" to="/automations" search={{ run: row.runId }}>
-          View run · {wording(row.workflow ?? 'running')} →
-        </Link>
-      ) : row.workflow === 'no_update' ? (
-        <p>No update from the agent yet. The receipt only confirms delivery.</p>
-      ) : null}
-      {session ? (
-        <a
-          className="block w-fit text-accent-text"
-          target="_blank"
-          rel="noopener noreferrer"
-          href={session}
-        >
-          {session.startsWith('https://chatgpt.com/')
-            ? 'Open conversation in ChatGPT ↗'
-            : 'Open this session in Claude ↗'}
-        </a>
-      ) : row.sessionUrl ? (
-        <p>Session link unavailable.</p>
-      ) : null}
-      {target.runLabel && run.data && (
-        <RunLink run={run.data} label={target.runLabel} className="mt-2 mb-4" />
-      )}
-      <Result status={row.status} />
+      <div className="ob-links">
+        {row.issueId && (
+          <Link className="text-accent-text" to="/attention" search={{ item: row.issueId }}>
+            {row.issueKind === 'issue' ? 'View workflow issue' : 'Review request'} →
+          </Link>
+        )}
+        {row.runId ? (
+          <Link className="text-accent-text" to="/automations" search={{ run: row.runId }}>
+            View run · {wording(row.workflow ?? 'running')} →
+          </Link>
+        ) : row.workflow === 'no_update' ? (
+          <p>No update from the agent yet. The receipt only confirms delivery.</p>
+        ) : null}
+        {session ? (
+          <a
+            className="block w-fit text-accent-text"
+            target="_blank"
+            rel="noopener noreferrer"
+            href={session}
+          >
+            {session.startsWith('https://chatgpt.com/')
+              ? 'Open conversation in ChatGPT ↗'
+              : 'Open this session in Claude ↗'}
+          </a>
+        ) : row.sessionUrl ? (
+          <p>Session link unavailable.</p>
+        ) : null}
+        {target.runLabel && run.data && <RunLink run={run.data} label={target.runLabel} />}
+        <Result status={row.status} />
+      </div>
       <p>{note}</p>
       <dl>
         <dt>Event</dt>
@@ -1028,7 +1028,7 @@ function Receipt({
               {target.purpose}
               {target.page && (
                 <a
-                  className="block w-fit text-accent-text"
+                  className="mt-1 block w-fit text-accent-text"
                   target="_blank"
                   rel="noopener noreferrer"
                   href={target.page.href}
