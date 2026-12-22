@@ -27,6 +27,12 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Add shared tabs, fields, tables, cards and states to the web app's component library ([#112](https://github.com/OCMGR/ocmgr/pull/112))
 - Speed up Datum startup, delivery processing and responsiveness reports ([#117](https://github.com/OCMGR/ocmgr/pull/117))
 - Show which agent subscriptions have reporting off on the empty Automations page ([#124](https://github.com/OCMGR/ocmgr/pull/124))
+- Open Claude routines, n8n executions and Zap history from Outbox receipts ([#125](https://github.com/OCMGR/ocmgr/pull/125))
+- Guide community teams through custom outcomes and automation run history ([#126](https://github.com/OCMGR/ocmgr/pull/126))
+
+### Changed
+
+- Use the shared dropdowns, checkboxes and tables on list pages ([#121](https://github.com/OCMGR/ocmgr/pull/121))
 
 ### Fixed
 
@@ -37,6 +43,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Keep member-card cooldowns and segment card labels right across splits and repeat merges ([#119](https://github.com/OCMGR/ocmgr/pull/119))
 - Show community actions under the right person after old unmerges and during splits ([#118](https://github.com/OCMGR/ocmgr/pull/118))
 - Keep unsaved protected-action rules in the gateway sheet ([#114](https://github.com/OCMGR/ocmgr/pull/114))
+- Line up dropdown labels and show filter descriptions only when you pause ([#133](https://github.com/OCMGR/ocmgr/pull/133))
 
 ### Security
 
