@@ -32,6 +32,32 @@ const tenant = vi.fn(async () => {
 const db = { tenant, keyResolution: async () => [] } as unknown as TenantDb;
 const router = () => contractRouter(db);
 
+it('keeps execution IDs to one path segment and rejects reporter-supplied links', () => {
+  const callback = TOOL_DEFINITIONS.automation_callback.input;
+  const begin = TOOL_DEFINITIONS.start_workflow_run.input;
+  const progress = TOOL_DEFINITIONS.report_workflow_progress.input;
+  const claim = { action: 'claim', subscription: 'cr_n', delivery: 'rd_1', workflow_id: 'abc' };
+  const update = { update_id: 'u1', sequence: 1, state: 'running', steps: [] };
+  const start = { subscription: claim.subscription, delivery: claim.delivery };
+  function accepts(value: string) {
+    const report = { ...update, external_id: value };
+    return [
+      callback.safeParse({ ...claim, execution_id: value }).success,
+      begin.safeParse({ ...start, update: report }).success,
+      progress.safeParse({ run_id: id, ...report }).success,
+    ];
+  }
+  expect(accepts('231')).toEqual([true, true, true]);
+  expect(accepts('retry_2')).toEqual([false, true, true]);
+  for (const value of ['..', '../', '//evil.com', '@', '%2F', '#', '?', '231\n'])
+    expect(accepts(value), value).toEqual([false, false, false]);
+  const link = 'https://example.org/run';
+  expect(callback.safeParse({ ...claim, execution_id: '231', link }).success).toBe(false);
+  expect(begin.safeParse({ ...start, link }).success).toBe(false);
+  expect(begin.safeParse({ ...start, update: { ...update, link } }).success).toBe(false);
+  expect(progress.safeParse({ run_id: id, ...update, link }).success).toBe(false);
+});
+
 describe('contract query validation', () => {
   it.each(['foo', 'pushapi'])('rejects enum source %s across REST, MCP and CLI', async (source) => {
     for (const [path, tool, args, method] of [

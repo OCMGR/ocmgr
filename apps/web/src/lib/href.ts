@@ -41,6 +41,28 @@ export function webHref(raw: unknown, allowLocal = false): string | undefined {
   return url.href;
 }
 
+/** Match the two public session paths returned by the Outbox and workflow APIs. */
+export function agentSessionHref(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  return /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9_-]{1,200}$/.test(raw) ||
+    /^https:\/\/chatgpt\.com\/c\/[A-Za-z0-9_-]{1,128}$/.test(raw)
+    ? raw
+    : undefined;
+}
+
+export const zapHistory = 'https://zapier.com/app/history';
+
+/** A workflow's original link can also point at a configurable webhook host. */
+export function originalRunHref(raw: unknown): string | undefined {
+  if (raw === zapHistory) return zapHistory;
+  if (
+    typeof raw === 'string' &&
+    /^https:\/\/claude\.ai\/code\/routines\/trig_[A-Za-z0-9_-]+$/.test(raw)
+  )
+    return raw;
+  return agentSessionHref(raw);
+}
+
 /** Profiles can also contain mailto links and bare websites such as example.com. */
 export function safeHref(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;

@@ -2,8 +2,9 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useDestinations, useSendableSubscriptions } from '../../api/queries.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
+import { routineLabel } from '../../lib/claude-routine.js';
 import { docsUrl } from '../../lib/docs.js';
-import { webHref } from '../../lib/href.js';
+import { agentSessionHref } from '../../lib/href.js';
 import { messagingLabel } from '../../lib/messaging.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
@@ -47,7 +48,7 @@ export function agentSendToast(
   destinationId: string,
   result: { sent: boolean; attemptId?: string; sessionUrl?: string; reason?: string },
 ): ToastSpec {
-  const session = webHref(result.sessionUrl);
+  const session = agentSessionHref(result.sessionUrl);
   return result.sent
     ? {
         message: result.attemptId
@@ -274,15 +275,6 @@ export function SendTargetTabs({
       ))}
     </div>
   );
-}
-
-/** What a routine is called in the picker: its own instructions, else its trigger. */
-function routineLabel(routine: { target: string | null; config?: Record<string, string> }) {
-  const instructions = routine.config?.instructions?.trim().split('\n')[0] ?? '';
-  if (instructions !== '')
-    return instructions.length > 60 ? `${instructions.slice(0, 59)}…` : instructions;
-  const trigger = routine.target?.match(/trig_[A-Za-z0-9_-]+/)?.[0];
-  return trigger === undefined ? 'Claude routine' : `Routine ${trigger}`;
 }
 
 /**
