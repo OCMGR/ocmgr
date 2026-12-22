@@ -81,6 +81,9 @@ describe('route ↔ tool', () => {
       'decide_gateway_request | ocmgr gateway decision | POST /v1/gateway-requests/{id}/decision | write',
       'configure_workflow_reporting | ocmgr events reporting | PUT /v1/events/subscriptions/{id}/reporting | write',
       'start_workflow_run | ocmgr events run start | POST /v1/workflow-runs | write',
+      'decide_run_link | ocmgr events run link | POST /v1/workflow-runs/{id}/link | write',
+      'list_run_link_addresses | ocmgr events run addresses | GET /v1/run-link-addresses | read',
+      'update_run_link_address | ocmgr events run address | PATCH /v1/run-link-addresses/{id} | write',
       'automation_callback | ocmgr automations callback | POST /v1/automations/callback | write',
       'report_workflow_progress | ocmgr events run report | POST /v1/workflow-runs/{run_id}/updates | write',
       'get_workflow_run | ocmgr events run show | GET /v1/workflow-runs/{id} | read',
@@ -586,6 +589,8 @@ describe('/openapi.json describes every route', () => {
       expect(operation?.security).toEqual(
         // These routes need a person’s session. Identity provider administration also checks ownership.
         route.tool === 'create_api_key' ||
+          route.tool === 'list_run_link_addresses' ||
+          route.tool === 'update_run_link_address' ||
           route.tool === 'reconnect_agent' ||
           path.startsWith('/v1/idp/')
           ? [{ Session: [] }]

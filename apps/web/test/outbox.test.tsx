@@ -771,6 +771,209 @@ it('keeps a bad session and a lookalike Fire URL out of receipt links and send a
   ).toBe('Open run');
 });
 
+it('asks an owner about a reported address, then links the run to OpenClaw', async () => {
+  const run = '00000000-0000-4000-8000-000000000001';
+  const address = 'https://gateway.example.com/openclaw';
+  const link = `${address}/automations?job=welcome&run=event%3A1`;
+  let state = 'undecided';
+  const body = () => ({
+    id: run,
+    state: 'completed',
+    sequence: 1,
+    name: 'Welcome',
+    agent: 'OpenClaw',
+    plan: [],
+    updates: [],
+    link: state === 'allowed' ? link : null,
+    link_address: { address, state },
+  });
+  const decided = vi.fn();
+  let broken = false;
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', () =>
+      broken
+        ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'No.' } }, { status: 500 })
+        : HttpResponse.json(body()),
+    ),
+    http.post('/v1/workflow-runs/:id/link', async ({ request }) => {
+      const choice = (await request.json()) as { address: string; allowed: boolean };
+      decided(choice);
+      state = choice.allowed ? 'allowed' : 'declined';
+      return HttpResponse.json(body());
+    }),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: run }] }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
+  const ask = within(await screen.findByRole('region', { name: 'Allow run links' }));
+  expect(ask.getByText('Link runs to gateway.example.com/openclaw?')).toBeVisible();
+  expect(screen.queryByRole('link', { name: /in OpenClaw/ })).toBeNull();
+  await user.click(ask.getByRole('button', { name: 'Allow links' }));
+  expect(await screen.findByRole('link', { name: 'Open this run in OpenClaw ↗' })).toHaveAttribute(
+    'href',
+    link,
+  );
+  expect(decided).toHaveBeenLastCalledWith({ address, allowed: true });
+  expect(screen.queryByRole('region', { name: 'Allow run links' })).toBeNull();
+
+  // The run details are where an owner reverses it.
+  await user.click(screen.getByRole('link', { name: /View run/ }));
+  const stop = await screen.findByRole('button', { name: 'Stop linking' });
+  // The saved choice shows even if the run cannot refresh after it.
+  broken = true;
+  await user.click(stop);
+  expect(await screen.findByRole('button', { name: 'Allow links' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: /in OpenClaw/ })).toBeNull();
+  expect(decided).toHaveBeenLastCalledWith({ address, allowed: false });
+});
+
+it('asks an owner about a new address on the run page, then opens the run from its header', async () => {
+  const id = '018f0000-0000-7000-8000-000000000104';
+  const address = 'https://gateway.example.com';
+  const link = `${address}/automations?job=welcome&run=event%3A1`;
+  let allowed = false;
+  let refresh = () => {};
+  let refreshing: Promise<void> | undefined;
+  const body = () => ({
+    id,
+    state: 'completed',
+    name: 'Welcome',
+    agent: 'OpenClaw',
+    plan: [],
+    updates: [],
+    link: allowed ? link : null,
+    link_address: { address, state: allowed ? 'allowed' : 'undecided' },
+  });
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Welcome',
+            executor: 'OpenClaw',
+            state: 'completed',
+            attention: null,
+            evidence: 'agent_report',
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', async () => {
+      await refreshing;
+      return HttpResponse.json(body());
+    }),
+    http.post('/v1/workflow-runs/:id/link', () => {
+      allowed = true;
+      refreshing = new Promise((done) => {
+        refresh = done;
+      });
+      return HttpResponse.json(body());
+    }),
+  );
+  const { user } = mountAt(`/automations?run=${id}`);
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(run.queryByRole('link', { name: /OpenClaw/ })).toBeNull();
+  await user.click(await run.findByRole('button', { name: 'Allow links' }));
+  // The page shows one link to the run, and a way to turn it off again.
+  expect(await run.findByRole('link', { name: /OpenClaw/ })).toHaveAttribute('href', link);
+  expect(run.queryByRole('region', { name: 'Allow run links' })).toBeNull();
+  // The first choice is still settling, so it cannot be reversed yet.
+  const stop = run.getByRole('button', { name: 'Stop linking' });
+  expect(stop).toBeDisabled();
+  refresh();
+  await waitFor(() => expect(stop).toBeEnabled());
+});
+
+it('opens a run from its receipt without asking for it again', async () => {
+  const id = '018f0000-0000-7000-8000-000000000105';
+  const read = vi.fn(() =>
+    HttpResponse.json({
+      id,
+      state: 'completed',
+      name: 'Welcome',
+      agent: 'OpenClaw',
+      plan: [],
+      updates: [],
+      link: 'https://gateway.example.com/automations?job=welcome&run=1',
+    }),
+  );
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', read),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: id }] }),
+    ),
+  );
+  const { user, queryClient } = mountAt('/outbox');
+  const row = await screen.findByRole('row', { name: /Priya/ });
+  // The app keeps a read for ten seconds. These tests otherwise keep nothing.
+  const { queries, ...rest } = queryClient.getDefaultOptions();
+  const keep = { gcTime: 60_000, staleTime: 10_000 };
+  queryClient.setDefaultOptions({ ...rest, queries: { ...queries, ...keep } });
+  await user.click(row);
+  await screen.findByRole('link', { name: 'Open this run in OpenClaw ↗' });
+  await user.click(await screen.findByRole('link', { name: /View run/ }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Completed')).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['an agent that links its runs', 'OpenClaw', receipt.destinationId],
+  ['an agent with its own session link', 'Claude', 'claude'],
+])('shows a run as its refreshed receipt does, for %s', async (_label, agent, destinationId) => {
+  const id = '018f0000-0000-7000-8000-000000000106';
+  let state = 'waiting';
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [{ id: 'claude', type: 'claude_routine', target: 'x', config: {} }],
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, state, name: 'Welcome', agent, plan: [], updates: [] }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [{ ...receipt, destinationId, runId: id, workflow: state }],
+      }),
+    ),
+  );
+  const { user, queryClient, router } = mountAt('/outbox');
+  await screen.findByRole('row', { name: /Priya/ });
+  // The app keeps a read for ten seconds. These tests otherwise keep nothing.
+  const { queries, ...rest } = queryClient.getDefaultOptions();
+  const keep = { gcTime: 60_000, staleTime: 10_000 };
+  queryClient.setDefaultOptions({ ...rest, queries: { ...queries, ...keep } });
+  await user.click(screen.getByRole('row', { name: /Priya/ }));
+  await user.click(await screen.findByRole('link', { name: /View run · Waiting/ }));
+  const run = await screen.findByRole('article', { name: 'Automation run' });
+  expect(await within(run).findByText('Waiting')).toBeVisible();
+  await router.navigate({ to: '/outbox' });
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
+  await screen.findByRole('link', { name: /View run · Waiting/ });
+
+  state = 'completed';
+  await user.click(screen.getByLabelText('Refresh deliveries'));
+  await user.click(await screen.findByRole('link', { name: /View run · Completed/ }));
+  const now = await screen.findByRole('article', { name: 'Automation run' });
+  expect(await within(now).findByText('Completed')).toBeVisible();
+});
+
 it.each([
   ['member.tagged', 'Member tagged'],
   ['segment.member_entered', 'Segment member entered'],

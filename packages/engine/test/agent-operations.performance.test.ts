@@ -29,11 +29,13 @@ import { checkPolicy, findReferences, parseGatewayPolicy } from '../src/gateway-
 import {
   bindContactDelivery,
   configureReporting,
+  decideRunLink,
   getAction,
   getAttention,
   listActions,
   listAttention,
   listAutomations,
+  listLinkAddresses,
   memberTimeline,
   mergeMembers,
   openAttention,
@@ -44,9 +46,11 @@ import {
   reportProgress,
   resolveMemberIds,
   runInput,
+  showRun,
   startRun,
   summariseAttention,
   triage,
+  updateLinkAddress,
 } from '../src/index.js';
 import { readPieceStore } from '../src/piece-store.js';
 import { writeProviderOutcomes } from '../src/provider-outcomes.js';
@@ -1095,6 +1099,144 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     const hermes = await setup(['execution'], 'Hermes');
     await expect(send(hermes, 'Hermes', true)).rejects.toThrow('execution result');
     expect((await send(hermes, 'Hermes')).state).toBe('completed');
+  });
+  it('links an OpenClaw run only after an owner allows the address it reported', async () => {
+    const { ws, actor, tenant, sub } = await testSubscription();
+    const address = 'https://gateway.example.com/openclaw';
+    const host = { address, job: 'welcome', run: `event:${'f'.repeat(64)}` };
+    const send = (host_run: unknown, extra: object = {}) =>
+      t.db.tenant(ws, async (tx) => {
+        const next = randomUUID();
+        const delivery = mcpLiveEventId(ws, next, tenant, sub);
+        await reportingReference(tx, tenant, sub, next, delivery);
+        return startRun(
+          tx,
+          actor,
+          runInput.parse({
+            subscription: sub,
+            delivery,
+            reporting_host: 'OpenClaw',
+            host_run,
+            update: {
+              update_id: 'done',
+              sequence: 1,
+              state: 'completed',
+              steps: [{ key: 'execution', state: 'completed' }],
+            },
+            ...extra,
+          }),
+        );
+      });
+    await t.db.tenant(ws, (tx) =>
+      configureReporting(tx, actor, {
+        id: sub,
+        enabled: true,
+        plan: {
+          agent: 'OpenClaw',
+          name: 'Welcome',
+          steps: [{ key: 'execution', label: 'Run agent', optional: false }],
+        },
+      }),
+    );
+    for (const report of [
+      await send({ ...host, job: 'two words' }),
+      await send(host, { reporting_host: undefined }),
+    ]) {
+      expect(report.state).toBe('completed');
+      const run = await t.db.tenant(ws, (tx) => showRun(tx, owner, report.id));
+      expect(run.link_address).toBeUndefined();
+      expect(run.link).toBeNull();
+    }
+    const first = await send(host);
+    expect(first).toMatchObject({ link: null, agent: 'OpenClaw' });
+    // The reporter and teammates never see an undecided address.
+    expect(first.link_address).toBeUndefined();
+    const show = (a = owner, id = first.id) => t.db.tenant(ws, (tx) => showRun(tx, a, id));
+    expect((await show()).link_address).toEqual({ address, state: 'undecided' });
+
+    const user = { type: 'user' as const, id: 'owner' };
+    const decide = (a: typeof owner, q: { address?: string; allowed: boolean }) =>
+      t.db.tenant(ws, (tx) => decideRunLink(tx, a, user, { id: first.id, address, ...q }));
+    await expect(decide(actor, { allowed: true })).rejects.toThrow('owner');
+    await expect(decide({ ...owner, owner: false }, { allowed: true })).rejects.toThrow('owner');
+    await expect(
+      decide(owner, { address: 'https://other.example.com', allowed: true }),
+    ).rejects.toThrow('again');
+    const link = `${address}/automations?job=welcome&run=event%3A${'f'.repeat(64)}`;
+    // Concurrent first approvals must record only one change in the audit below.
+    const approvals = await Promise.all([
+      decide(owner, { allowed: true }),
+      decide(owner, { allowed: true }),
+    ]);
+    for (const approval of approvals)
+      expect(approval).toMatchObject({
+        link,
+        link_address: { address, state: 'allowed' },
+      });
+    // One decision covers later runs from the same address, and no other.
+    const later = await send({ ...host, run: `event:${'a'.repeat(64)}` });
+    expect(later.link).toContain('a'.repeat(64));
+    expect(later.link_address).toBeUndefined();
+    const moved = await send({ ...host, address: 'https://gateway.example.net' });
+    expect((await show(owner, moved.id)).link_address?.state).toBe('undecided');
+    expect(moved.link).toBeNull();
+
+    const list = (a = owner) => t.db.tenant(ws, (tx) => listLinkAddresses(tx, a));
+    await expect(list(actor)).rejects.toThrow('owner');
+    const [approved] = (await list()).addresses;
+    expect(approved).toMatchObject({ agent: 'OpenClaw', address, allowed: true });
+    const change = (a: typeof owner, allowed: boolean, id = approved?.id ?? '') =>
+      t.db.tenant(ws, (tx) => updateLinkAddress(tx, a, user, { id, allowed }));
+    await expect(change(actor, false)).rejects.toThrow('owner');
+    await expect(change(owner, false, randomUUID())).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const elsewhere = await seedWorkspace(t.system);
+    await expect(
+      t.db.tenant(elsewhere, (tx) =>
+        updateLinkAddress(tx, owner, user, { id: approved?.id ?? '', allowed: false }),
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect((await show()).link).toBe(link);
+    expect(await t.db.tenant(elsewhere, (tx) => listLinkAddresses(tx, owner))).toEqual({
+      addresses: [],
+    });
+
+    // Both entry points must see the same prior state and record just one withdrawal.
+    await Promise.all([change(owner, false), decide(owner, { allowed: false })]);
+    expect(await show(owner, later.id)).toMatchObject({
+      link: null,
+      link_address: { state: 'declined' },
+    });
+    const audits = await t.superuser.query(
+      "select action, before, after from audit_events where workspace_id=$1 and action like 'agent_link.%' order by created_at",
+      [ws],
+    );
+    expect(audits.rows).toEqual([
+      {
+        action: 'agent_link.allowed',
+        before: null,
+        after: { agent: 'OpenClaw', address, allowed: true },
+      },
+      {
+        action: 'agent_link.declined',
+        before: { allowed: true },
+        after: { agent: 'OpenClaw', address, allowed: false },
+      },
+    ]);
+    // Runs expire. The decision stays, so an owner can still find and reverse it.
+    await t.superuser.query('delete from workflow_dispatches where workspace_id=$1', [ws]);
+    await expect(show()).rejects.toThrow();
+    const [kept] = (await list()).addresses;
+    expect(kept).toMatchObject({ id: approved?.id, agent: 'OpenClaw', address, allowed: false });
+    expect(await change(owner, true)).toMatchObject({ id: kept?.id, allowed: true });
+    expect(await change(owner, false)).toMatchObject({ id: kept?.id, allowed: false });
+    const reversed = await t.superuser.query(
+      "select action, subjects from audit_events where workspace_id=$1 and action like 'agent_link.%' order by created_at offset $2",
+      [ws, audits.rows.length],
+    );
+    expect(reversed.rows).toEqual([
+      { action: 'agent_link.allowed', subjects: { addressId: kept?.id } },
+      { action: 'agent_link.declined', subjects: { addressId: kept?.id } },
+    ]);
   });
   it('allows an early report only on its exact binding and preserves the later receipt', async () => {
     const { ws, actor, tenant, sub, id } = await testSubscription();

@@ -15,8 +15,9 @@ import { Control, CrossIcon, controlClass, cx, TickIcon, textLink } from '../ui/
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { MobileActionBar, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
-import { wording } from './Attention.js';
+import { useWorkflowRun, wording } from './Attention.js';
 import type { Run } from './Automations.js';
+import { RunLinkView, useLinkDecision } from './run-link.js';
 
 export function ExecutorIcon({ name, size = 16 }: { name: string; size?: number }) {
   const app = name.toLowerCase();
@@ -129,14 +130,8 @@ export function RunDetail({
     refetchInterval: (q) =>
       ['waiting', 'running', 'no_update'].includes(q.state.data?.state ?? '') ? 30000 : false,
   });
-  const q = useQuery({
-    queryKey: ['automation-run', ...key],
-    enabled: !pending,
-    queryFn: async ({ signal }) =>
-      unwrap(await api.GET('/v1/workflow-runs/{id}', { signal, params: { path: { id } } })),
-    refetchInterval: (q) =>
-      ['waiting', 'running'].includes(q.state.data?.state ?? '') ? 30000 : false,
-  });
+  const q = useWorkflowRun(pending ? null : id);
+  const decide = useLinkDecision(q.data);
   const row = meta.data?.type === (pending ? 'pending_dispatch' : 'run') ? meta.data : undefined,
     r = q.data;
   const refresh = () => {
@@ -286,6 +281,8 @@ export function RunDetail({
     ['Started', row && new Date(row.at).toLocaleString()],
   ] as const;
   const original = conversation && link !== conversation ? link : undefined;
+  // A new address is a question, so it leads. A decided one is a setting beside the facts.
+  const asking = r?.link_address?.state === 'undecided';
   return (
     <>
       {header}
@@ -328,6 +325,7 @@ export function RunDetail({
           )}
           <div className="grid items-start gap-8 px-4 pt-2 pb-8 md:px-6 xl:grid-cols-[minmax(0,1fr)_340px]">
             <section className="flex min-w-0 flex-col gap-5">
+              {r && asking && <RunLinkView run={r} decide={decide} />}
               {notice}
               <SectionHeading
                 title="What happened"
@@ -453,6 +451,11 @@ export function RunDetail({
                     {value}
                   </PropertyRow>
                 ))}
+                {r?.link_address && !asking && (
+                  <div className="pt-2">
+                    <RunLinkView run={r} decide={decide} manage showLink={false} />
+                  </div>
+                )}
                 {refused.map((text) => (
                   <p key={text} className="pt-2 text-base break-all text-muted">
                     {text}
