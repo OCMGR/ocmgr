@@ -36,6 +36,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 - Fix connector retries, CSV validation, date filters, Outbox holds and report inputs ([#115](https://github.com/OCMGR/ocmgr/pull/115))
 - Keep member-card cooldowns and segment card labels right across splits and repeat merges ([#119](https://github.com/OCMGR/ocmgr/pull/119))
 - Show community actions under the right person after old unmerges and during splits ([#118](https://github.com/OCMGR/ocmgr/pull/118))
+- Keep unsaved protected-action rules in the gateway sheet ([#114](https://github.com/OCMGR/ocmgr/pull/114))
 
 ### Security
 
