@@ -2,7 +2,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, type OrganisationDetail, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { inputClass } from '../ui/Field.js';
 import { Control } from '../ui/primitives.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
 
 export function OrganisationCustomFields({ organisation }: { organisation: OrganisationDetail }) {
   const canWrite = useCanWrite();
@@ -44,7 +47,7 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
   });
   return (
     <section className="space-y-3 rounded-panel border border-rule p-3">
-      <h3 className="font-medium text-ink">Custom fields</h3>
+      <SectionHeading level="card" title="Custom fields" />
       {(organisation.customFields ?? []).map((f) => (
         <div key={f.key} className="flex items-center gap-3 text-base">
           <span>{f.name}</span>
@@ -87,19 +90,20 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
             placeholder="Field key"
             value={field}
             onChange={(e) => setField(e.target.value)}
-            className="rounded-control border border-rule bg-panel px-2 text-ink"
+            className={inputClass}
           />
           <input
             aria-label="Organization field value"
             placeholder="Value"
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            className="rounded-control border border-rule bg-panel px-2 text-ink"
+            className={inputClass}
           />
-          <label className="text-fine text-muted">
-            <input type="checkbox" checked={both} onChange={(e) => setBoth(e.target.checked)} />{' '}
-            Share definition with members
-          </label>
+          <Checkbox
+            checked={both}
+            onChange={(e) => setBoth(e.target.checked)}
+            label="Share definition with members"
+          />
           <Control type="submit" disabled={!field.trim() || mutation.isPending}>
             Save field
           </Control>

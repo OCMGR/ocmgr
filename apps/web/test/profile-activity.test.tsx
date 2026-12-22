@@ -142,6 +142,8 @@ it('does not call a failed activity read an empty history', async () => {
     ),
   );
   mountAt('/members/mem-1?tab=activity');
-  expect(await screen.findByText(/database down/, {}, { timeout: 4000 })).toBeVisible();
+  expect(
+    await screen.findByText('Couldn’t load activity. database down', {}, { timeout: 4000 }),
+  ).toBeVisible();
   expect(screen.queryByText('Nothing recorded yet.')).toBeNull();
 });

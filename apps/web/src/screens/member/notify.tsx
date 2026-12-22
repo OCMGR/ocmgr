@@ -4,6 +4,7 @@ import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { isMessagingConnection, messagingLabel, provider } from '../../lib/messaging.js';
 import { uiErrorMessage } from '../../lib/ui-error-text.js';
+import { Field, Select } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { DestinationSummary } from '../../ui/SlackTargetPicker.js';
@@ -61,10 +62,8 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
           }}
           width="max-w-[480px]"
         >
-          <label className="flex flex-col gap-2 text-base">
-            {messagingLabel(slack)} connection
-            <select
-              className="rounded-control border border-input-rule bg-ground p-2"
+          <Field label={`${messagingLabel(slack)} connection`}>
+            <Select
               value={connection.id}
               disabled={create.isPending}
               onChange={(e) => {
@@ -77,8 +76,8 @@ export function NotifyMember({ memberId, memberName }: { memberId: string; membe
                   {provider(c)} · {c.name}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Field>
           <DestinationSummary
             connection={connection}
             details={discovery.data?.details}
