@@ -198,7 +198,7 @@ export async function outboxBrowser(request: BrowserRequest) {
       for (const page of views) {
         const failures = await runs(page, 'failed', 'OpenClaw');
         assert.equal(await failures.count(), 2);
-        const failed = failures.filter({ hasText: 'Announcement' });
+        const failed = failures.filter({ has: page.locator(`a[data-row-link][href*="${runId}"]`) });
         await failed.click();
         await page.waitForURL((url) => url.searchParams.get('run') === runId);
         const panel = page.getByRole('article', { name: 'Automation run' });

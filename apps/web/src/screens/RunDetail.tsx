@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
-import { api, unwrap } from '../api/client.js';
+import { ApiError, api, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
 import claude from '../assets/agents/claude.svg';
 import openai from '../assets/agents/openai.svg';
@@ -158,6 +158,7 @@ export function RunDetail({
       phoneActions={null}
     />
   );
+  const missing = !pending && q.error instanceof ApiError && q.error.code === 'NOT_FOUND';
   if (pending ? !row : !r)
     return (
       <>
@@ -165,7 +166,7 @@ export function RunDetail({
         <div className="px-4 py-6 md:px-6">
           {(pending ? meta.isPending : q.isPending) ? (
             <p className="text-base text-muted">Checking workflow…</p>
-          ) : (pending ? meta.isError : q.isError) ? (
+          ) : (pending ? meta.isError : q.isError && !missing) ? (
             <LoadError what="this run" onRetry={refresh} />
           ) : (
             <p className="text-base text-muted">

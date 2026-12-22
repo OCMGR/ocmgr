@@ -311,6 +311,26 @@ it('filters automation runs and opens a failed Slack execution without a member 
   expect(screen.queryByText('View member')).toBeNull();
 });
 
+it('tells a missing run apart from one that did not load', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000105';
+  let missing = false;
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', () =>
+      missing
+        ? HttpResponse.json({ error: { code: 'NOT_FOUND', message: 'No run' } }, { status: 404 })
+        : HttpResponse.json({ error: { code: 'DATABASE', message: 'Down' } }, { status: 503 }),
+    ),
+  );
+  const { user } = mountAt(`/automations?run=${id}`);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load this run.');
+  missing = true;
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText(/This run is unavailable/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('opens the run, not the issue, from a run that needs attention', async () => {
   setAuth({ workflows: true });
   const id = '018f0000-0000-7000-8000-000000000103';

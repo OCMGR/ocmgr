@@ -305,7 +305,11 @@ test('Choose, configure, preview and review on mobile', async ({ page }) => {
   const example = page.getByText('Do newcomers become regulars?');
   await expect(example).toBeVisible();
   await snap(page, '02-templates');
-  await page.getByRole('button', { name: 'Create a custom outcome' }).click();
+  // The whole panel is the target, not only its button. Hold the press: a
+  // target that shrank while pressed would lose the click.
+  const panel = await page.getByText('Start from scratch').boundingBox();
+  if (!panel) throw new Error('The custom outcome panel is missing.');
+  await page.mouse.click(panel.x + 300, panel.y + 10, { delay: 200 });
   await expect(page.getByLabel('Start event')).toHaveText(/Choose a starting event/);
   await expect(page.getByLabel('Success')).toHaveValue('');
   await snap(page, 'custom-blank');
