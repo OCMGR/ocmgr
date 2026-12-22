@@ -135,7 +135,7 @@ const watching = {
   eventName: 'member.updated',
   triggerLabel: 'A member record changed.',
   arguments: { skip_self: true },
-  purpose: null,
+  purpose: null as string | null,
   expiresAt: '2099-01-01T00:00:00Z',
   createdAt: '2026-10-27T10:00:00Z',
   lastDeliveryAt: null,
@@ -161,30 +161,68 @@ it('names an agent subscription without reporting and opens its reporting panel'
     { ...watching, id: 'sub_expired', eventName: 'member.merged', active: false },
   );
   const { user } = mountAt('/automations');
-  const link = await screen.findByRole('link', { name: 'Turn on reporting for Claude →' });
-  const line = link.closest('li');
-  expect(line).toHaveTextContent(
-    'Claude watches “Member updated”, but reporting is off, so its runs don’t appear here.',
-  );
-  expect(screen.queryByText(/New member”/)).toBeNull();
-  expect(screen.queryByText(/Members merged/)).toBeNull();
+  const link = await screen.findByRole('link', {
+    name: 'Set up reporting for Claude · Member updated →',
+  });
+  expect(screen.getByText(/Reporting is off/)).toBeVisible();
+  expect(screen.getAllByRole('link', { name: /Set up reporting for/ })).toHaveLength(1);
   expect(link).toHaveAttribute('href', '/destinations?subscription=sub_quiet#workflow-reporting');
   await user.click(link);
   expect(await screen.findByRole('button', { name: 'Enable reporting' })).toBeVisible();
 });
 
-it('counts the subscriptions without reporting past the first three', async () => {
-  watched(...['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...watching, id: `sub_${id}` })));
-  mountAt('/automations');
-  expect(await screen.findByText('Reporting is also off for 2 more subscriptions.')).toBeVisible();
-  expect(screen.getAllByRole('link', { name: 'Turn on reporting for Claude →' })).toHaveLength(3);
+it('lets the owner reach subscriptions beyond the first three by purpose', async () => {
+  watched(
+    ...['a', 'b', 'c', 'd', 'e'].map((id) => ({
+      ...watching,
+      id: `sub_${id}`,
+      purpose: `Draft ${id}`,
+    })),
+  );
+  const { user } = mountAt('/automations');
+  const more = await screen.findByRole('button', { name: 'Show 2 more', expanded: false });
+  expect(screen.getAllByRole('link', { name: /Set up reporting for/ })).toHaveLength(3);
+  await user.click(more);
+  expect(
+    screen.getByRole('link', { name: 'Set up reporting for Claude · Draft e →' }),
+  ).toHaveAttribute('href', '/destinations?subscription=sub_e#workflow-reporting');
 });
 
-it('says nothing about reporting once every subscription has it', async () => {
-  watched({ ...watching, reporting: true });
-  mountAt('/automations');
-  await screen.findByTestId('automations-empty');
-  expect(screen.queryByText(/reporting is off/)).toBeNull();
+it('hides the hint during a refresh and unless reporting is explicitly off', async () => {
+  watched(watching);
+  const { queryClient } = mountAt('/automations');
+  await screen.findByText(/Reporting is off/);
+  const reply = deferredResponse();
+  server.use(
+    http.get('/v1/events/subscriptions', async () => {
+      await reply.promise;
+      return HttpResponse.json({
+        subscriptions: [
+          { ...watching, reporting: true },
+          { ...watching, id: 'legacy', reporting: undefined },
+        ],
+        failedDeliveries: [],
+      });
+    }),
+  );
+  const refresh = queryClient.invalidateQueries({ queryKey: ['event-subscriptions'] });
+  await waitFor(() => expect(screen.queryByText(/Reporting is off/)).toBeNull());
+  reply.resolve();
+  await act(async () => {
+    await refresh;
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+  expect(screen.queryByText(/Reporting is off/)).toBeNull();
+});
+
+it('drops cached subscription advice when the refresh fails', async () => {
+  watched(watching);
+  const { queryClient } = mountAt('/automations');
+  await screen.findByText(/Reporting is off/);
+  server.use(http.get('/v1/events/subscriptions', failure));
+  await act(() => queryClient.invalidateQueries({ queryKey: ['event-subscriptions'] }));
+  await waitFor(() => expect(screen.queryByText(/Reporting is off/)).toBeNull());
+  expect(screen.getByTestId('automations-empty')).toBeVisible();
 });
 
 it('keeps the one-line view when a filter matches no run', async () => {

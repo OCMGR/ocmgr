@@ -323,8 +323,8 @@ export function Reporting({
           </>
         ) : (
           <p>
-            Ask the agent to start a run using the full delivery ID. It must report each step for
-            progress to appear in Outbox.
+            Reporting applies to future deliveries. Ask the agent to start a run using the full
+            delivery ID and report each step so you can follow its progress in Automations.
           </p>
         )}
         <label>

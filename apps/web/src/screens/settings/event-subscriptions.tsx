@@ -217,7 +217,7 @@ export function EventSubscriptions({
           >
             <div className="grid gap-6 min-[1280px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
               <div className="min-w-0 space-y-3">
-                {owner && (
+                {owner && subscription.active && (
                   <Reporting
                     id={subscription.id}
                     linked={

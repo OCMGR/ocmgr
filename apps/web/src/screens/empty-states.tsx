@@ -8,6 +8,7 @@
  * The primary button is left out for anyone who may not take that action.
  */
 import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
 import {
   subscriptionAgent,
   subscriptionConnector,
@@ -82,42 +83,53 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
   );
 }
 
-/** Names each live agent subscription whose events can never appear here. */
 function UnreportedSubscriptions() {
+  const [expanded, setExpanded] = useState(false);
+  const subscriptions = useEventSubscriptions();
   const connectors = useConnectors();
-  const rows = useEventSubscriptions().data?.subscriptions.filter((s) => s.active && !s.reporting);
-  // Wait for the names, so a line never changes from a host to an agent.
-  if (!rows?.length || connectors.isPending) return null;
+  // A failed refresh can leave a canceled subscription in the query cache.
+  if (!subscriptions.isSuccess || subscriptions.fetchStatus !== 'idle' || connectors.isPending)
+    return null;
+  const rows = subscriptions.data.subscriptions.filter((s) => s.active && s.reporting === false);
+  if (!rows.length) return null;
   return (
-    <ul className="flex flex-col gap-3 text-base text-ink">
-      {rows.slice(0, 3).map((subscription) => {
-        const agent = subscriptionAgent(
-          subscription,
-          subscriptionConnector(subscription, connectors.data?.connectors ?? []),
-          subscription.clientId?.startsWith('api:') ? 'An API key' : undefined,
-        );
-        return (
-          <li key={subscription.id}>
-            {agent} watches “{subscription.purpose || agentTrigger(subscription.eventName)}”, but
-            reporting is off, so its runs don’t appear here.{' '}
-            <Link
-              to="/destinations"
-              search={{ subscription: subscription.id }}
-              hash="workflow-reporting"
-              className={stepLinkClass}
-            >
-              Turn on reporting for {agent} →
-            </Link>
-          </li>
-        );
-      })}
+    <div className="flex flex-col gap-3 text-base text-ink">
+      <p>
+        Reporting is off for the subscriptions below. New runs won’t appear here while it’s off.
+      </p>
+      <ul className="flex flex-col gap-3 break-words">
+        {(expanded ? rows : rows.slice(0, 3)).map((subscription) => {
+          const agent = subscriptionAgent(
+            subscription,
+            subscriptionConnector(subscription, connectors.data?.connectors ?? []),
+            subscription.clientId?.startsWith('api:') ? 'API key' : undefined,
+          );
+          return (
+            <li key={subscription.id}>
+              <Link
+                to="/destinations"
+                search={{ subscription: subscription.id }}
+                hash="workflow-reporting"
+                className={stepLinkClass}
+              >
+                Set up reporting for {agent} ·{' '}
+                {subscription.purpose || agentTrigger(subscription.eventName)} →
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
       {rows.length > 3 && (
-        <li className="text-muted">
-          Reporting is also off for {rows.length - 3} more{' '}
-          {rows.length === 4 ? 'subscription' : 'subscriptions'}.
-        </li>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className={stepLinkClass}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? 'Show fewer subscriptions' : `Show ${rows.length - 3} more`}
+        </button>
       )}
-    </ul>
+    </div>
   );
 }
 
@@ -157,7 +169,7 @@ export function AutomationsEmpty() {
         },
         {
           title: 'Trigger a test run',
-          body: 'Send a test event. The run appears here with every step it reports.',
+          body: 'Trigger a matching event. Ask the agent or workflow to report its progress, then check for updates here.',
           link: <DocsLink href={docsUrl('events/automations', 'basics')}>Check a run →</DocsLink>,
         },
       ]}

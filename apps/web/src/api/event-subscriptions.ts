@@ -29,7 +29,8 @@ export function subscriptionAgent(
   connector: Connector | undefined,
   keyName?: string,
 ) {
-  if (connector?.name ?? keyName) return connector?.name ?? keyName ?? '';
+  const name = connector?.name || keyName;
+  if (name) return name;
   try {
     return (
       new URL((subscription.clientId ?? '').replace(/^oauth:/, '')).hostname || 'Unknown client'
