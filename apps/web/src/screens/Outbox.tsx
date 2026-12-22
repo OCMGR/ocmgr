@@ -13,7 +13,7 @@ import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { useCopyText } from '../lib/clipboard.js';
-import { agentSessionHref, zapHistory } from '../lib/href.js';
+import { agentSessionHref, webHref, zapHistory } from '../lib/href.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Overlay } from '../ui/Overlay.js';
 import {
@@ -27,7 +27,7 @@ import {
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 
-import { wording } from './Attention.js';
+import { useWorkflowRun, wording } from './Attention.js';
 import { OutboxEmpty } from './empty-states.js';
 import {
   attemptOutcome,
@@ -47,6 +47,8 @@ type Target = {
   purpose?: string | null | undefined;
   /** Where the destination lives in its own app. */
   page?: { href: string; label: string } | undefined;
+  /** What to call a link to the exact run, for an app whose runs carry one. */
+  runLabel?: string | undefined;
   icon: ReactNode;
 };
 const labels: Record<Delivery['status'], string> = {
@@ -368,14 +370,12 @@ function Deliveries({
             ? {
                 name: d.type === 'n8n' ? 'n8n' : 'Zapier',
                 purpose: d.config.workflow,
-                // n8n execution hosts come from the webhook. Keep the in-app run link.
-                page:
-                  d.type === 'zapier'
-                    ? {
-                        href: zapHistory,
-                        label: 'Open Zap history in Zapier ↗',
-                      }
-                    : undefined,
+                // Zapier publishes no address for a single run, so its history is the closest page.
+                // An n8n execution opens at the address an admin gave the destination, the
+                // same link as "Open original run". A reporting run cannot change that address.
+                ...(d.type === 'n8n'
+                  ? { runLabel: 'Open this execution in n8n ↗' }
+                  : { page: { href: zapHistory, label: 'Open Zap history in Zapier ↗' } }),
                 icon: <DestinationsIcon />,
               }
             : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
@@ -922,6 +922,8 @@ function Receipt({
     onError: () => setConfirm(false),
   });
   const session = agentSessionHref(row.sessionUrl);
+  const run = useWorkflowRun(target.runLabel && row.runId ? row.runId : null);
+  const execution = webHref(run.data?.link);
   const received = row.status === 'received';
   const note = received
     ? row.runId
@@ -1000,6 +1002,16 @@ function Receipt({
       ) : row.sessionUrl ? (
         <p>Session link unavailable.</p>
       ) : null}
+      {target.runLabel && execution && (
+        <a
+          className="block w-fit text-accent-text"
+          target="_blank"
+          rel="noopener noreferrer"
+          href={execution}
+        >
+          {target.runLabel}
+        </a>
+      )}
       <Result status={row.status} />
       <p>{note}</p>
       <dl>

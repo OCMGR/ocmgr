@@ -449,7 +449,7 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
   expect(document.body.textContent).not.toContain(fire);
 });
 
-it('keeps n8n runs in the app and links Zapier receipts to the fixed Zap history', async () => {
+it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap history', async () => {
   setAuth({ workflows: true });
   const run = '00000000-0000-4000-8000-000000000001';
   const execution = 'https://n8n.example.com/workflow/abc/executions/231';
@@ -494,11 +494,14 @@ it('keeps n8n runs in the app and links Zapier receipts to the fixed Zap history
   expect(history).toHaveAttribute('rel', 'noopener noreferrer');
   await user.click(screen.getByRole('button', { name: /Sam.*Welcome/ }));
   expect(screen.queryByRole('link', { name: /in n8n|in Zapier/ })).toBeNull();
+  // Neither receipt has an execution to look up.
+  expect(read).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: /Ada.*Welcome/ }));
+  const direct = await screen.findByRole('link', { name: /Open this execution in n8n/ });
+  expect(direct).toHaveAttribute('href', execution);
+  expect(direct).toHaveAttribute('rel', 'noopener noreferrer');
   const view = screen.getByRole('link', { name: /View run/ });
   expect(view).toHaveAttribute('href', `/automations?run=${run}`);
-  expect(read).not.toHaveBeenCalled();
-  expect(screen.queryByRole('link', { name: /in n8n/ })).toBeNull();
   await user.click(view);
   const panel = within(await screen.findByRole('dialog', { name: 'Automation run' }));
   const original = await panel.findByRole('link', { name: /Open original run/ });

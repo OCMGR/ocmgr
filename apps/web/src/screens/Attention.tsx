@@ -345,16 +345,21 @@ export function Attention() {
 export function Workflow({ id }: { id: string }) {
   return <Run key={id} initial={id} />;
 }
-function Run({ initial }: { initial: string }) {
-  const [id, select] = useState(initial);
+/** One automation run. `null` asks for nothing. */
+export function useWorkflowRun(id: string | null) {
   const workspace = useSession().data?.activeWorkspaceId;
-  const q = useQuery({
+  return useQuery({
     queryKey: ['attention', workspace, 'run', id],
+    enabled: id !== null,
     refetchInterval: (q) =>
       ['waiting', 'running'].includes(q.state.data?.state ?? '') ? 30000 : false,
     queryFn: async () =>
-      unwrap(await api.GET('/v1/workflow-runs/{id}', { params: { path: { id } } })),
+      unwrap(await api.GET('/v1/workflow-runs/{id}', { params: { path: { id: id ?? '' } } })),
   });
+}
+function Run({ initial }: { initial: string }) {
+  const [id, select] = useState(initial);
+  const q = useWorkflowRun(id);
   if (!q.data) return <p>{q.isError ? 'Run unavailable' : 'Checking workflow…'}</p>;
   const r = q.data;
   const session = agentSessionHref(r.session_url);
