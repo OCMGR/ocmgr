@@ -65,7 +65,6 @@ export const outcomeDefinition = z
         message: 'Choose a compatible goal distinct from the starting event.',
       });
   });
-type Definition = z.infer<typeof outcomeDefinition>;
 export const saveOutcomeInput = z.strictObject({
   id: z.uuid().optional(),
   revision: z.int().positive().optional(),
@@ -212,8 +211,8 @@ export async function saveOutcome(tx: TenantTx, q: z.infer<typeof saveOutcomeInp
 // The first recorded move after a post names its owner when posted. Compute
 // the windows once per batch. Keep the present member as the case owner.
 // Audit record shapes follow membershipRecord in @ocmgr/db.
-function holders(d: Definition) {
-  if ((!d.audience.length && d.goal !== 'segment') || !['activity', 'first'].includes(d.start))
+function holders(history: boolean) {
+  if (!history)
     return sql`matches as materialized (select r.*,member_id holder from raw_matches r)`;
   return sql`changes as materialized (
     select created_at,action,subjects from audit_events
@@ -238,28 +237,40 @@ function holders(d: Definition) {
 // Same first-across-identities predicate as Home. Do not replay historical imports.
 export async function enrolActivities(tx: TenantTx, ids: string[]) {
   if (!ids.length) return;
-  const { rows } = await tx.execute<{ id: string; definition: Definition }>(
-    sql`select id,definition from outcome_plans where state='active' and definition->>'start' in ('first','activity')`,
+  // Share the page scan across plans. Only audience and segment plans
+  // require historical ownership. Recheck the group against the live plan
+  // in the enrolling statement, since plan edits do not fence ingestion.
+  const history = sql`(coalesce(jsonb_array_length(p.definition->'audience'),0) > 0 or p.definition->>'goal'='segment')`;
+  const { rows } = await tx.execute<{ kind: 'first' | 'activity'; history: boolean }>(
+    sql`select distinct p.definition->>'start' kind,${history} history from outcome_plans p
+        where p.state='active' and p.definition->>'start' in ('first','activity')`,
   );
   if (!rows.length) return;
   const settings = await getWorkspaceSettings(tx);
-  for (const p of rows) {
-    const d = p.definition;
-    const outside = isOutsideCommunitySql(settings, sql`i.member_id`);
-    const predicate =
-      d.start === 'first'
-        ? await firstContributionSql(tx, settings, outside)
-        : sql`a.type=${d.startActivity} and not ${outside}`;
-    // `redacted_at is null` matches the predicate of outbound_events_activity_idx.
-    // Without it each ingest page scans every outbound event in the workspace.
-    await tx.execute(sql`with raw_matches as materialized (select i.member_id,i.id identity_id,e.id anchor,a.id,a.connection_id,a.occurred_at at_time
- from outcome_plans p join activity_events a on a.workspace_id=p.workspace_id
- join identities i on i.id=a.identity_id join outbound_events e on e.workspace_id=a.workspace_id and e.activity_id=a.id::text and e.topic='activity.created' and e.redacted_at is null
- where p.id=${p.id} and p.state='active' and a.id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
- and ${predicate} ${d.startSource ? sql`and i.source_kind=${d.startSource}` : sql``}
- and ${notErasedIdentitySql(sql`i.id`)}), ${holders(d)}
- select enrol_outcome_for_holder(p,m.member_id,m.anchor,m.id,m.connection_id,m.at_time,m.holder)
- from matches m join outcome_plans p on p.id=${p.id} order by m.at_time,m.id`);
+  const outside = isOutsideCommunitySql(settings, sql`i.member_id`);
+  const first = rows.some((r) => r.kind === 'first')
+    ? await firstContributionSql(tx, settings, outside)
+    : undefined;
+  const page = JSON.stringify(ids);
+  for (const group of rows) {
+    // Materialize before the join so that erasure and first-contribution
+    // checks run once per event. Keep the outbound_events_activity_idx predicate.
+    await tx.execute(sql`with candidates as materialized (
+      select i.member_id,i.id identity_id,e.id anchor,a.id,a.connection_id,a.occurred_at at_time,
+        i.source_kind::text source,a.type
+      from activity_events a join identities i on i.id=a.identity_id
+      join outbound_events e on e.workspace_id=a.workspace_id and e.activity_id=a.id::text
+        and e.topic='activity.created' and e.redacted_at is null
+      where a.workspace_id=${tx.workspaceId} and a.id in (select jsonb_array_elements_text(${page}::jsonb)::uuid)
+        and ${group.kind === 'first' ? first : sql`not ${outside}`} and ${notErasedIdentitySql(sql`i.id`)}
+    ), raw_matches as materialized (
+      select c.*,p.id plan_id from candidates c join outcome_plans p on p.state='active'
+        and p.definition->>'start'=${group.kind} and ${history}=${group.history}
+        and p.since<=c.at_time and (p.definition->>'startSource' is null or p.definition->>'startSource'=c.source)
+        ${group.kind === 'activity' ? sql`and p.definition->>'startActivity'=c.type` : sql``}
+    ), ${holders(group.history)}
+    select enrol_outcome_for_holder(p,m.member_id,m.anchor,m.id,m.connection_id,m.at_time,m.holder)
+    from matches m join outcome_plans p on p.id=m.plan_id order by p.id,m.at_time,m.id`);
   }
 }
 export const previewOutcomeInput = z.strictObject({ definition: outcomeDefinition });
@@ -295,7 +306,7 @@ export async function previewOutcome(
       candidates: number;
       eligible: number;
       uncertain: number;
-    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders(d)},
+    }>(sql`with raw_matches as materialized (select * from (${start}) q where member_id is not null and at_time>=now()-interval '60 days' and at_time<=clock_timestamp() and not ${isOutsideCommunitySql(settings, sql`q.member_id`)} limit 5001), ${holders((d.audience.length > 0 || d.goal === 'segment') && ['activity', 'first'].includes(d.start))},
     -- Bound the fallback for installations with pre-journal tag changes.
     -- A truncated set cannot prove the latest transition, so ignore it all.
     prior as materialized (

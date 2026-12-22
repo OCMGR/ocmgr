@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { schema, type TenantDb, type TenantTx } from '@ocmgr/db';
+import { schema, type TenantDb, type TenantTx, unnestRows } from '@ocmgr/db';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generate } from '../../../fixtures/src/generate.js';
@@ -746,35 +746,48 @@ describe.skipIf(databaseUrl() === null)('six reports on the 20k spike fixture', 
           name: id,
         })),
       );
-      for (let n = 0; n < humans.length; n += 500)
-        await tx.insert(schema.members).values(
-          humans.slice(n, n + 500).map((h) => ({
-            id: memberIds.get(h),
-            createdAt: new Date(seen.get(h) ?? '2026-08-01'),
-          })),
-        );
-      for (let n = 0; n < fixture.identities.length; n += 500)
-        await tx.insert(schema.identities).values(
-          fixture.identities.slice(n, n + 500).map((i) => ({
-            id: ids.get(`${i.connectionId}/${i.externalId}`),
-            memberId: memberIds.get(fixture.truth.get(i.id) as string) as string,
-            connectionId: connections.get(i.connectionId) as string,
-            sourceKind: i.sourceKind,
-            externalId: i.externalId,
-            firstSeen: i.firstSeen ? new Date(i.firstSeen) : null,
-          })),
-        );
-      for (let n = 0; n < fixture.activity.length; n += 500)
-        await tx.insert(schema.activityEvents).values(
-          fixture.activity.slice(n, n + 500).map((a) => ({
-            identityId: ids.get(`${a.connectionId}/${a.identityExternalId}`) as string,
-            connectionId: connections.get(a.connectionId) as string,
-            externalId: a.externalId,
-            type: a.type,
-            occurredAt: new Date(a.occurredAt),
-            threadRef: String((a.payload as Record<string, unknown>).thread_ref),
-          })),
-        );
+      // Keep the full spike fixture and all tenant triggers, with one bind
+      // per column instead of building a query node for each cell.
+      const batch = 1000;
+      for (let n = 0; n < humans.length; n += batch)
+        await tx.execute(sql`insert into members(id, created_at)
+          select * from ${unnestRows(humans.slice(n, n + batch), [
+            ['id', 'uuid', (h) => memberIds.get(h) as string],
+            ['created_at', 'timestamptz', (h) => seen.get(h) ?? '2026-08-01T00:00:00Z'],
+          ])}`);
+      for (let n = 0; n < fixture.identities.length; n += batch)
+        await tx.execute(sql`insert into identities(id,member_id,connection_id,source_kind,external_id,first_seen)
+          select id,member_id,connection_id,kind::source_kind,external_id,first_seen
+          from ${unnestRows(fixture.identities.slice(n, n + batch), [
+            ['id', 'uuid', (i) => ids.get(`${i.connectionId}/${i.externalId}`) as string],
+            [
+              'member_id',
+              'uuid',
+              (i) => memberIds.get(fixture.truth.get(i.id) as string) as string,
+            ],
+            ['connection_id', 'uuid', (i) => connections.get(i.connectionId) as string],
+            ['kind', 'text', (i) => i.sourceKind],
+            ['external_id', 'text', (i) => i.externalId],
+            ['first_seen', 'timestamptz', (i) => i.firstSeen ?? null],
+          ])}`);
+      for (let n = 0; n < fixture.activity.length; n += batch)
+        await tx.execute(sql`insert into activity_events(identity_id,connection_id,external_id,type,occurred_at,thread_ref)
+          select * from ${unnestRows(fixture.activity.slice(n, n + batch), [
+            [
+              'identity_id',
+              'uuid',
+              (a) => ids.get(`${a.connectionId}/${a.identityExternalId}`) as string,
+            ],
+            ['connection_id', 'uuid', (a) => connections.get(a.connectionId) as string],
+            ['external_id', 'text', (a) => a.externalId],
+            ['type', 'text', (a) => a.type],
+            ['occurred_at', 'timestamptz', (a) => a.occurredAt],
+            [
+              'thread_ref',
+              'text',
+              (a) => String((a.payload as Record<string, unknown>).thread_ref),
+            ],
+          ])}`);
       const [team] = await tx.insert(schema.tags).values({ name: 'team' }).returning();
       if (!team) throw new Error('Missing team');
       const staff = humans.filter((_h, n) => n % 7 === 0);
