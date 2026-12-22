@@ -453,32 +453,56 @@
           ]
         },
         "host_run": {
-          "description": "For automatic OpenClaw reports only. The public address of the reporting gateway and its own job and run IDs. A link appears after an owner allows the address.",
-          "type": "object",
-          "properties": {
-            "address": {
-              "type": "string",
-              "maxLength": 300
+          "description": "For automatic MCP reports only. The public address of the reporting gateway with its own job and run IDs (OpenClaw) or session ID (Hermes). A link appears after an owner allows the address.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "job": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[\\x21-\\x7e]+$"
+                },
+                "run": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[\\x21-\\x7e]+$"
+                }
+              },
+              "required": [
+                "address",
+                "job",
+                "run"
+              ],
+              "additionalProperties": false
             },
-            "job": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200,
-              "pattern": "^[\\x21-\\x7e]+$"
-            },
-            "run": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200,
-              "pattern": "^[\\x21-\\x7e]+$"
+            {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "session": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[\\x21-\\x7e]+$"
+                }
+              },
+              "required": [
+                "address",
+                "session"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "address",
-            "job",
-            "run"
-          ],
-          "additionalProperties": false
+          ]
         },
         "update": {
           "type": "object",

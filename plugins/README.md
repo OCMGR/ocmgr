@@ -11,7 +11,7 @@ Install only the plugin for your host. Review the code first. Both plugins run w
 ## Prepare one test workflow
 
 Use a Datum version that lists `reporting_host` in the input for `start_workflow_run`.
-The OpenClaw plugin also needs `host_run` in that input if you set `gateway.publicOrigin`.
+The plugins also need `host_run` in that input if your OpenClaw or Hermes has a public address set.
 Datum checks the host and configured steps before recording the run and its update in one transaction.
 Keep custom steps and delegated executors on explicit reporting.
 
@@ -70,6 +70,20 @@ Run `hermes plugins enable datum-reporting` and restart the gateway.
 The plugin matches the [verified webhook](https://github.com/NousResearch/hermes-agent/blob/6030806d3896835294d4af8f54e28b274cc29bf6/gateway/platforms/webhook_mcp_events.py) against the original event ID, route, reporting reference and per-delivery chat.
 It follows the first top-level turn. A human decision ends the wait. The turn's final result determines success or failure.
 A turn that ends without completing, for example at its iteration limit, is reported as failed.
+
+### Link runs back to Hermes
+
+Datum can link each run to its chat in the Hermes Webapp.
+The plugin reads the address from the profile's configuration. You do not enter it in Datum.
+
+1. Set `webapp.enabled: true` and set `webapp.public_url` to the HTTPS address that your team uses to open Hermes.
+2. Restart the gateway and trigger a new test event.
+3. Sign in to Datum as an owner. Open the receipt in **Outbox** and choose **Allow links**.
+
+You choose once for each address, and you can [stop the links later](#link-runs-back-to-openclaw).
+If the Webapp is off, or has no HTTPS public address, the plugin sends no address and no link appears.
+The older Hermes dashboard has a different address and gets no link.
+A reader still needs their own access to Hermes. Hermes can open its home page after a sign-in. Open the link again to see the chat.
 
 ## OpenClaw
 
@@ -154,6 +168,7 @@ To stop observing, disable `datum-reporting` on the host, restart it and choose 
 
 The plugins send delivery and subscription IDs, hashed execution and update IDs, sequence numbers and step states.
 When `gateway.publicOrigin` is set, the OpenClaw plugin also sends that address, the Control UI base path, the job ID and the run ID.
+When `webapp.public_url` is set, the Hermes plugin also sends that address and the session ID.
 They omit chat content, prompts, tool arguments, answers and provider error text.
 Reports use Datum's existing workflow retention. The plugins add no database tables or listeners.
 They rely on the existing host's delivery history. Pending reports live in memory with a limit of 32.

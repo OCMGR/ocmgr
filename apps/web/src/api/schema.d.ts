@@ -11583,12 +11583,17 @@ export interface operations {
            * @enum {string}
            */
           reporting_host?: 'Hermes' | 'OpenClaw';
-          /** @description For automatic OpenClaw reports only. The public address of the reporting gateway and its own job and run IDs. A link appears after an owner allows the address. */
-          host_run?: {
-            address: string;
-            job: string;
-            run: string;
-          };
+          /** @description For automatic MCP reports only. The public address of the reporting gateway with its own job and run IDs (OpenClaw) or session ID (Hermes). A link appears after an owner allows the address. */
+          host_run?:
+            | {
+                address: string;
+                job: string;
+                run: string;
+              }
+            | {
+                address: string;
+                session: string;
+              };
           update?: {
             update_id: string;
             sequence: number;

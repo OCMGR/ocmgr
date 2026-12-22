@@ -109,7 +109,9 @@ export const workflowRuns = pgTable(
     externalId: text('external_id'),
     // Where the agent host says this run can be opened. Never a link by itself:
     // an owner's agent_link_addresses decision is what turns it into one.
-    hostRun: jsonb('host_run').$type<{ address: string; job: string; run: string }>(),
+    hostRun: jsonb('host_run').$type<
+      { address: string; job: string; run: string } | { address: string; session: string }
+    >(),
     updatedAt: writeStamp('updated_at'),
   },
   (t) => [

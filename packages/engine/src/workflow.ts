@@ -115,10 +115,13 @@ export const runInput = z.strictObject({
       'For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.',
     ),
   host_run: z
-    .strictObject({ address: hostAddress, job: hostId, run: hostId })
+    .union([
+      z.strictObject({ address: hostAddress, job: hostId, run: hostId }),
+      z.strictObject({ address: hostAddress, session: hostId }),
+    ])
     .optional()
     .describe(
-      'For automatic OpenClaw reports only. The public address of the reporting gateway and its own job and run IDs. A link appears after an owner allows the address.',
+      'For automatic MCP reports only. The public address of the reporting gateway with its own job and run IDs (OpenClaw) or session ID (Hermes). A link appears after an owner allows the address.',
     ),
   update: update.optional(),
 });
@@ -389,7 +392,9 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     ? await tx
         .select({ allowed: addresses.allowed })
         .from(addresses)
-        .where(and(eq(addresses.agent, 'OpenClaw'), eq(addresses.address, r.hostRun.address)))
+        .where(
+          and(eq(addresses.agent, hostOf(r.hostRun)), eq(addresses.address, r.hostRun.address)),
+        )
     : [];
   const updates = await tx
     .select()
@@ -428,7 +433,7 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
       : {}),
     link:
       r.hostRun && decision?.allowed
-        ? openClawRun(r.hostRun)
+        ? hostPage(r.hostRun)
         : r.externalId && definition.link
           ? definition.link.replace('{id}', r.externalId)
           : definition.agent === 'Zapier'
@@ -442,9 +447,14 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
     })),
   });
 }
-// The run page of the OpenClaw Control UI (docs.openclaw.ai/web/urls).
-function openClawRun(host: { address: string; job: string; run: string }) {
-  return `${host.address}/automations?${new URLSearchParams({ job: host.job, run: host.run })}`;
+type HostRun = NonNullable<z.infer<typeof runInput>['host_run']>;
+const hostOf = (host: HostRun) => ('session' in host ? 'Hermes' : 'OpenClaw');
+// The run page of the OpenClaw Control UI (docs.openclaw.ai/web/urls), or the
+// chat in the Hermes Webapp, which keeps its route in the fragment.
+function hostPage(host: HostRun) {
+  return 'session' in host
+    ? `${host.address}/#/${encodeURIComponent(host.session)}`
+    : `${host.address}/automations?${new URLSearchParams({ job: host.job, run: host.run })}`;
 }
 // A reporter only proposes an address. Allowing it covers every run from that
 // address, so the caller names what they reviewed and the run must still match.
@@ -458,7 +468,7 @@ export async function decideRunLink(
     return forbidden('A signed-in workspace owner must review this address.');
   const { r } = await workflowAccess(tx, a, q.id, false);
   if (r.hostRun?.address !== q.address) return conflict('Review the address on this run again.');
-  const key = { agent: 'OpenClaw', address: q.address };
+  const key = { agent: hostOf(r.hostRun), address: q.address };
   const change = { allowed: q.allowed, decidedBy: a.principal, decidedAt: new Date() };
   const [prior] = await tx
     .select({ allowed: addresses.allowed })
@@ -555,8 +565,8 @@ export async function startRun(
     .for('update');
   if (!d) return unavailable();
   const { definition } = await binding(tx, a, d.id, true);
-  if (q.host_run && q.reporting_host !== 'OpenClaw')
-    return conflict('Only automatic OpenClaw reports can supply a host run.');
+  if (q.host_run && q.reporting_host !== hostOf(q.host_run))
+    return conflict('Supply a host run only from the matching automatic host.');
   const initial = hostUpdate(q, definition);
   const [prior] = await tx
     .select()

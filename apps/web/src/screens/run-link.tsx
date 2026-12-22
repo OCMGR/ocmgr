@@ -8,6 +8,11 @@ import { Control, cx } from '../ui/primitives.js';
 
 type WorkflowRun = Json200<'get_workflow_run'>;
 
+const LABELS: Record<string, string> = {
+  OpenClaw: 'Open this run in OpenClaw ↗',
+  Hermes: 'Open this chat in Hermes ↗',
+};
+
 /**
  * The link from a run to the app that ran it. An agent can only report an
  * address, so an owner is asked about each new one before anyone sees a link.
@@ -53,7 +58,7 @@ export function RunLink({
       rel="noopener noreferrer"
       href={href}
     >
-      {run.agent === 'OpenClaw' ? 'Open this run in OpenClaw ↗' : label}
+      {LABELS[run.agent ?? ''] ?? label}
     </a>
   ) : (
     run.link && <p>{run.link}</p>

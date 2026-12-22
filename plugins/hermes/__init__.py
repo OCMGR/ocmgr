@@ -17,11 +17,39 @@ def digest(*parts):
     return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
 
 
+# Datum checks for a canonical https address. Match a strict subset, because a
+# missing link must never cost the outcome.
+_ADDRESS = re.compile(
+    r"https://(?:[a-z0-9-]+\.)*[a-z][a-z0-9-]*(?::[1-9][0-9]{0,4})?"
+    r"(?:/(?!\.{1,2}(?:/|$))[A-Za-z0-9._~-]+)*"
+)
+
+
+def host_run(session_id):
+    """The chat's page in the Hermes Webapp, as parts. Datum builds the link and
+    shows it after an owner allows the address."""
+    try:
+        from gateway.webapp_listener import webapp_settings
+        from hermes_constants import get_hermes_home
+
+        webapp = webapp_settings(get_hermes_home())
+        address = webapp.public_url if webapp.enabled else ""
+    except Exception:
+        # An older Hermes has no Webapp. Its settings are not a public contract.
+        return None
+    address = re.sub(r"^(https://[^/]+):443(?=/|$)", r"\1", address)
+    if (len(address) > 300 or not _ADDRESS.fullmatch(address)
+            or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", session_id)):
+        return None
+    return {"address": address, "session": session_id}
+
+
 @dataclass
 class Turn:
     delivery: str
     subscription: str
     execution: str
+    host_run: dict | None = None
     sequence: int = 0
     waiting: dict = field(default_factory=dict)
 
@@ -119,6 +147,8 @@ class Reporter:
                 "steps": [step],
             },
         }
+        if turn.host_run:
+            body["host_run"] = turn.host_run
         try:
             self.queue.put_nowait(body)
         except queue.Full:
@@ -170,7 +200,8 @@ class Reporter:
             if bound("HERMES_SESSION_USER_ID") != "webhook:" + route or key in self.active:
                 return
             del self.pending[chat]
-            turn = Turn(delivery, sub, digest(sub, "Hermes", route, delivery, session_id, turn_id))
+            turn = Turn(delivery, sub, digest(sub, "Hermes", route, delivery, session_id, turn_id),
+                        host_run(session_id))
             self.active[key] = (now, session_id, turn_id, turn)
             self.emit(turn, "running")
 
