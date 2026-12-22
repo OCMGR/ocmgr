@@ -288,3 +288,459 @@
     gap: 4px 10px;
   }
 }
+
+/* The dashboard, chooser and editor share the same page gutter. */
+.oc-dash .oc-inner {
+  padding-top: 0;
+}
+.oc-dash .oc-toolbar,
+.oc-top {
+  min-height: 74px;
+  margin: 0;
+}
+.oc-top {
+  border-bottom: 1px solid var(--color-rule);
+}
+.oc-between,
+.oc-fields,
+.oc-period,
+.oc-stat,
+.oc-bottom,
+.oc-editor .oc-tabs,
+.oc .oc-start button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.oc-between,
+.oc-stat {
+  justify-content: space-between;
+  padding: 14px 0;
+  flex-wrap: wrap;
+}
+.oc-stat {
+  border-bottom: 1px solid var(--color-rule);
+}
+.oc-outline {
+  border: 1px solid var(--color-rule);
+  border-radius: 7px;
+  font-size: 14px;
+  padding: 6px 11px;
+  cursor: pointer;
+}
+.oc .oc-link,
+.oc .oc-link:hover,
+.oc .oc-refresh {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--color-accent-text);
+  font-weight: 500;
+}
+.oc h1 {
+  font-size: 22px;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.023em;
+}
+.oc h3 {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  margin: 0 0 10px;
+}
+.oc hr {
+  margin: 26px 0;
+  border-color: var(--color-rule);
+}
+.oc-chooser {
+  padding: 20px;
+}
+.oc-chooser > .oc-link {
+  margin-left: -20px;
+  margin-bottom: 30px;
+}
+.oc-chooser h1 {
+  font-size: 25px;
+}
+.oc-chooser p,
+.oc-split p,
+.oc-chooser button small {
+  font-size: 14px;
+}
+.oc-chooser small,
+.oc-grid small,
+.oc-menu small,
+.oc-compact small {
+  display: block;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.oc-chooser .oc-custom,
+.oc-chooser .oc-example {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  gap: 14px;
+  border: 0;
+  font-weight: 400;
+  background: transparent;
+  border-radius: 0;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--color-rule);
+}
+.oc-chooser .oc-custom {
+  margin: 28px 0 14px;
+  background: var(--color-wash);
+  border-radius: 10px;
+  padding: 25px;
+  border: none;
+  justify-content: space-between;
+}
+.oc-chooser b {
+  font-size: 16px;
+  font-weight: 600;
+}
+.oc-custom b,
+.oc-chooser h2 {
+  font-size: 18px;
+}
+.oc-chooser .oc-between {
+  padding: 20px 0 26px;
+  border-bottom: 1px solid var(--color-rule);
+}
+.oc .oc-example i {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  background: color-mix(in srgb, var(--color-accent) 7%, transparent);
+  border-radius: 8px;
+  color: var(--color-accent);
+}
+.oc-example > small {
+  margin-left: auto;
+  width: 160px;
+}
+.oc-example > span:last-child,
+.oc-aud-button span {
+  color: var(--color-accent-text);
+  white-space: nowrap;
+  font-weight: 500;
+}
+.oc .oc-example:hover,
+.oc .oc-custom:hover {
+  font-weight: 400;
+}
+.oc-editor {
+  padding: 0 32px;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.oc-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 61.6% 38.4%;
+}
+.oc-split > div {
+  padding: 24px 36px 32px 0;
+  min-width: 0;
+}
+.oc-split aside {
+  border-left: 1px solid var(--color-rule);
+  padding: 26px 0 28px 30px;
+}
+.oc-split aside > small {
+  display: block;
+  font-weight: 500;
+  margin-bottom: 13px;
+}
+.oc-editor section {
+  padding-left: 36px;
+  margin-bottom: 32px;
+  position: relative;
+}
+.oc-editor h3 span {
+  position: absolute;
+  left: 0;
+  background: var(--color-wash);
+  color: var(--color-muted);
+  width: 24px;
+  height: 24px;
+  text-align: center;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 24px;
+}
+.oc-fields {
+  min-width: 0;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.oc-fields select,
+.oc-start {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+.oc-start {
+  position: relative;
+}
+.oc .oc-start button,
+.oc .oc-aud-button {
+  width: 100%;
+  text-align: left;
+  min-height: 38px;
+}
+.oc .oc-start button > span:last-child {
+  margin-left: auto;
+}
+.oc .oc-aud-button {
+  display: flex;
+  justify-content: space-between;
+  background: var(--color-wash);
+  border: 0;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.oc-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 3;
+  min-width: min(400px, 100%);
+  width: 100%;
+  background: var(--color-ground);
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  padding: 8px;
+  box-shadow: 0 8px 30px #0002;
+  max-height: 50vh;
+  overflow: auto;
+}
+.oc .oc-menu button {
+  border: 0;
+  background: transparent;
+  font-weight: 550;
+  padding: 10px 14px;
+}
+.oc .oc-menu button span {
+  flex: 1;
+}
+.oc .oc-menu button:hover,
+.oc .oc-menu button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-accent) 7%, var(--color-ground));
+}
+.oc-menu svg {
+  color: var(--color-accent-text);
+}
+.oc-period {
+  flex-wrap: wrap;
+}
+.oc-editor .oc-tabs {
+  gap: 2px;
+  width: fit-content;
+  margin: 0;
+}
+.oc-editor .oc-tabs button {
+  font-size: 13px;
+  text-transform: none;
+}
+.oc-editor .oc-between:not(.oc-top) {
+  padding: 6px 0;
+}
+.oc-estimate {
+  margin: 22px 0 8px;
+  background: var(--color-wash);
+  border-radius: 8px;
+  padding: 18px;
+}
+.oc-estimate b,
+.oc-split aside b {
+  font-size: 15px;
+}
+.oc-audience > .oc-tabs {
+  margin: 18px 0 28px;
+}
+.oc-audience label {
+  display: block;
+  margin-top: 16px;
+}
+.oc-editor .oc-refresh {
+  font-size: 12px;
+  color: var(--color-muted);
+  text-decoration: underline;
+  margin-top: 10px;
+}
+.oc.oc-bottom {
+  flex: none;
+  justify-content: flex-end;
+  min-height: 91px;
+  margin: 0 32px;
+  padding: 16px 0;
+  border-top: 1px solid var(--color-rule);
+}
+.oc-bottom small {
+  margin-right: auto;
+}
+.oc .oc-good {
+  color: var(--color-positive, #146748);
+}
+.oc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 1.1fr 1fr 1fr 1.2fr 76px;
+  align-items: center;
+  gap: 14px;
+  min-height: 53px;
+  border-bottom: 1px solid var(--color-rule);
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.oc-grid > :last-child {
+  justify-self: end;
+}
+.oc-grid b,
+.oc-stat b {
+  font-weight: 550;
+}
+.oc-grid.oc-th {
+  background: var(--color-wash);
+  color: var(--color-muted);
+  font-size: 13px;
+  min-height: 39px;
+  padding: 10px 32px;
+  margin: 0 -32px;
+}
+.oc-grid.oc-th > :last-child {
+  justify-self: start;
+}
+.oc-dash .oc-hero {
+  margin: 0 0 12px;
+}
+.oc-dash .oc-hero .oc-sub {
+  font-size: 14px;
+  color: var(--color-muted);
+}
+.oc-result-bars {
+  flex: 1 1 420px;
+}
+.oc-result-bars .oc-line {
+  display: none;
+}
+.oc-dash .oc-note {
+  margin: 24px 0;
+}
+.oc-dash .oc-note > div {
+  flex: 1 1 310px;
+}
+@media (max-width: 1000px) {
+  .oc-editor section {
+    padding-left: 0;
+  }
+  .oc-editor h3 span {
+    position: static;
+    display: inline-block;
+    margin-right: 6px;
+  }
+  .oc-split > div {
+    padding-right: 16px;
+  }
+  .oc-split aside {
+    padding-left: 16px;
+  }
+}
+@media (max-width: 767px) {
+  .oc-chooser {
+    padding: 12px 0;
+  }
+  .oc-chooser > .oc-link {
+    margin: 0 0 10px;
+  }
+  .oc-chooser .oc-custom {
+    align-items: start;
+    flex-direction: column;
+    padding: 18px;
+  }
+  .oc-chooser .oc-example {
+    display: grid;
+    grid-template-columns: 36px 1fr;
+    padding: 16px 0;
+    gap: 6px 12px;
+  }
+  .oc-example > small,
+  .oc-grid.oc-th {
+    display: none;
+  }
+  .oc-example > span:last-child {
+    grid-column: 2;
+  }
+  .oc-split {
+    display: block;
+  }
+  .oc-split > div,
+  .oc-split aside {
+    padding: 16px 0;
+    border: none;
+  }
+  .oc-editor {
+    padding: 0 20px;
+  }
+  .oc-compact > button,
+  .oc-compact > button:hover {
+    display: block;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    text-align: left;
+    width: 100%;
+  }
+  .oc-compact input {
+    width: 100%;
+  }
+  .oc-compact h1,
+  .oc-compact > input {
+    margin-top: 10px;
+  }
+  .oc-compact > p {
+    margin: 8px 0 16px;
+    font-size: 14px;
+  }
+  .oc-compact .oc-choice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 500;
+    padding: 11px 0;
+    border-radius: 0;
+    border-top: 1px solid var(--color-rule);
+  }
+  .oc-choice small {
+    margin: 0 0 3px;
+  }
+  .oc-estimate {
+    margin-top: 12px;
+    padding: 14px;
+  }
+  .oc.oc-bottom {
+    margin: 0;
+    padding: 10px 16px;
+    min-height: var(--spacing-tabs-m, 64px);
+  }
+  .oc-editor .oc-tabs {
+    flex-wrap: wrap;
+  }
+  .oc-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .oc-grid > :first-child {
+    grid-column: 1 / -1;
+  }
+  .oc-dash .oc-toolbar {
+    padding: 10px 0;
+  }
+  .oc-top .oc-fields {
+    flex: 1 1 100%;
+  }
+}

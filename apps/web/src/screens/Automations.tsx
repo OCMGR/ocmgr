@@ -1,69 +1,64 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
-import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
-import { PageHeader } from '../ui/Shell.js';
+import { PageHeader, usePhone } from '../ui/Shell.js';
 import { ActionDrawer, Actions } from './Actions.js';
-import { Workflow, wording } from './Attention.js';
+import { wording } from './Attention.js';
 import { AutomationsEmpty } from './empty-states.js';
+import { clock, Executor, RunDetail, RunState } from './RunDetail.js';
 import './outbox.css';
 import './automations.css';
 
 type Filter = NonNullable<operations['list_automations']['parameters']['query']>;
 type Page = Json200<'list_automations'>;
-type Run = Page['runs'][number];
+export type Run = Page['runs'][number];
+
 const status = (s: string) =>
   s === 'no_update' ? 'No update yet' : s === 'unknown' ? 'No final result' : wording(s);
-const when = (at: string) =>
-  new Date(at).toLocaleString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-function Row({ row }: { row: Run }) {
+function Row({ row: r }: { row: Run }) {
   const search = useSearch({ from: '/automations' });
-  const content = (
-    <>
-      <time dateTime={row.at}>{when(row.at)}</time>
-      <strong>{row.name}</strong>
-      <span>{row.origin === 'datum' ? 'Datum' : 'Slack'}</span>
-      <span>{row.executor}</span>
-      <span>
-        {row.step ? wording(row.step) : row.type === 'pending_dispatch' ? 'Awaiting report' : '—'}
+  const detail =
+    r.type === 'pending_dispatch'
+      ? { dispatch: r.id }
+      : r.type === 'run'
+        ? { run: r.id }
+        : { item: r.id };
+  const at = new Date(r.at);
+  const note =
+    r.reason === 'connection'
+      ? (r.step ? wording(r.step) + ' · ' : '') + 'Connection problem'
+      : r.reason === 'approval_required'
+        ? 'Review request'
+        : r.step
+          ? wording(r.step)
+          : r.type === 'pending_dispatch'
+            ? r.executor === 'Zapier'
+              ? 'Check Zap History'
+              : 'Awaiting report'
+            : r.type === 'provider_execution'
+              ? 'Independent run'
+              : 'No step reports';
+  return (
+    <Link className="automation-row" to="/automations" search={{ ...search, ...detail }}>
+      <time dateTime={r.at} title={at.toLocaleString()}>
+        {clock(r.at)}
+      </time>
+      <strong>{r.name}</strong>
+      <Executor name={r.executor} />
+      <span className="auto-subject">
+        {r.subject ?? (r.origin === 'slack' ? 'Slack' : '—')}
+        <small>{r.origin === 'slack' ? ' · No linked delivery' : ' · Triggered by Datum'}</small>
       </span>
-      <span
-        className="work-state"
-        data-state={
-          row.state === 'failed'
-            ? 'open'
-            : row.state === 'completed'
-              ? 'resolved'
-              : row.state === 'waiting'
-                ? 'needs_input'
-                : row.state
-        }
-      >
-        {row.evidence === 'provider' && row.origin === 'datum' && row.state === 'completed'
-          ? 'Run completed'
-          : status(row.state)}
+      <RunState state={r.state} row={r} />
+      <span className={r.attention ? 'auto-cta' : 'auto-note'}>
+        {note}
+        {r.attention ? ' →' : ''}
       </span>
-    </>
-  );
-  return row.type === 'pending_dispatch' ? (
-    <Link className="automation-row" to="/outbox" search={{ delivery: row.receipt ?? row.id }}>
-      {content}
-    </Link>
-  ) : (
-    <Link
-      className="automation-row"
-      to="/automations"
-      search={{ ...search, ...(row.type === 'run' ? { run: row.id } : { item: row.id }) }}
-    >
-      {content}
+      <span className="auto-arrow">›</span>
     </Link>
   );
 }
@@ -71,7 +66,19 @@ export function Automations() {
   const session = useSession().data;
   const search = useSearch({ from: '/automations' });
   const navigate = useNavigate();
-  const { item, run, view, ...filters } = search;
+  const { item, run, dispatch, view, ...filters } = search;
+  const phone = usePhone();
+  const [expanded, expand] = useState(false);
+  const more = expanded;
+  const presets = [7, 14, 30, 90].map((days) => ({
+    days,
+    since: new Date(Date.now() - 86400000 * (days - 1)).toISOString().slice(0, 10),
+  }));
+  const range = filters.until
+    ? 'custom'
+    : (presets.find((p) => p.since === filters.since)?.since ?? (filters.since ? 'custom' : ''));
+
+  const detail = run ?? dispatch;
   const actions = view === 'actions';
   const params: Filter = {
     ...(filters.state ? { state: filters.state as NonNullable<Filter['state']> } : {}),
@@ -85,7 +92,7 @@ export function Automations() {
   };
   const results = useInfiniteQuery({
     queryKey: ['automations', session?.activeWorkspaceId, session?.user?.id, params],
-    enabled: !!session?.workflows && !actions,
+    enabled: !!session?.workflows && !actions && !detail,
     initialPageParam: '',
     getNextPageParam: (page: Page) => page.nextCursor,
     refetchInterval: (q) => (q.state.data?.pages.length === 1 && !run && !item ? 60000 : false),
@@ -106,6 +113,7 @@ export function Automations() {
       replace: true,
     });
   if (!session?.workflows) return <p className="p-6">Workflow reporting is unavailable.</p>;
+  if (detail) return <RunDetail id={detail} key={detail} pending={!run} filters={filters} />;
   // Only owners see workspace-wide runs. Actions and deep links are independent.
   const firstRun =
     activeWorkspace(session)?.role === 'owner' &&
@@ -122,19 +130,23 @@ export function Automations() {
     <>
       <PageHeader
         title="Automations"
-        summary="Follow runs and actions across your connected tools"
+        summary="Follow work across tools"
+        phoneSummary={null}
+        inlinePhoneActions
+        phoneActions={
+          !actions && !firstRun ? (
+            <button type="button" onClick={() => expand(!expanded)} aria-expanded={expanded}>
+              Filters{Object.keys(params).length ? ' •' : ''}
+            </button>
+          ) : null
+        }
         actions={
-          <>
-            <Link className="mr-4 text-accent-text" to="/outcomes">
-              Outcomes
-            </Link>
-            <Link className="text-accent-text" to="/outbox">
-              View deliveries →
-            </Link>
-          </>
+          <Link className="auto-settings" to="/destinations" hash="agent-subscriptions">
+            Reporting settings
+          </Link>
         }
       />
-      <div className="ob">
+      <div className="ob auto">
         <div className="ob-tools">
           <div className="ob-tabs">
             <button
@@ -153,7 +165,53 @@ export function Automations() {
             </button>
           </div>
           {!actions && !firstRun && (
+            <select
+              aria-label="Run period"
+              value={range}
+              onChange={(e) => {
+                if (e.target.value === 'custom') {
+                  expand(true);
+                  return;
+                }
+                const next = { ...filters };
+                delete next.until;
+                delete next.since;
+                if (e.target.value) next.since = e.target.value;
+                void navigate({
+                  to: '/automations',
+                  search: next,
+                  replace: true,
+                });
+              }}
+            >
+              <option value="">All dates</option>
+              {presets.map((p) => (
+                <option key={p.days} value={p.since}>
+                  Last {p.days} days
+                </option>
+              ))}
+              <option value="custom">Custom dates…</option>
+            </select>
+          )}
+          {!actions && !firstRun && (!phone || expanded) && (
             <>
+              <input
+                list="auto-workflows"
+                className="ob-find"
+                key={`workflow${filters.workflow}`}
+                aria-label="Workflow"
+                defaultValue={filters.workflow}
+                placeholder="Workflow"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+                onBlur={(e) => apply('workflow', e.target.value.trim())}
+              />
+              <datalist id="auto-workflows">
+                {Array.from(new Set(rows.map((r) => r.name))).map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
               <select
                 aria-label="Origin"
                 value={filters.origin ?? ''}
@@ -183,30 +241,37 @@ export function Automations() {
                   </option>
                 ))}
               </select>
-              {(['workflow', 'executor'] as const).map((k) => (
-                <input
-                  className="ob-find"
-                  key={k + filters[k]}
-                  aria-label={wording(k)}
-                  defaultValue={filters[k]}
-                  placeholder={wording(k)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') e.currentTarget.blur();
-                  }}
-                  onBlur={(e) => apply(k, e.target.value.trim())}
-                />
-              ))}
-              {(['since', 'until'] as const).map((k) => (
-                <label key={k}>
-                  {k === 'since' ? 'From' : 'To'}{' '}
+              {!phone && (
+                <button type="button" aria-expanded={more} onClick={() => expand(!expanded)}>
+                  More filters{filters.executor || range === 'custom' ? ' •' : ''}
+                </button>
+              )}
+              {more && (
+                <>
                   <input
-                    type="date"
-                    value={filters[k] ?? ''}
-                    onChange={(e) => apply(k, e.target.value)}
+                    className="ob-find"
+                    key={`executor${filters.executor}`}
+                    aria-label="Executor"
+                    defaultValue={filters.executor}
+                    placeholder="Executor"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
+                    onBlur={(e) => apply('executor', e.target.value.trim())}
                   />
-                </label>
-              ))}
-              <Link to="/automations">Clear filters</Link>
+                  {(['since', 'until'] as const).map((k) => (
+                    <label key={k}>
+                      {k === 'since' ? 'From' : 'To'}{' '}
+                      <input
+                        type="date"
+                        value={filters[k] ?? ''}
+                        onChange={(e) => apply(k, e.target.value)}
+                      />
+                    </label>
+                  ))}
+                </>
+              )}
+              {Object.keys(params).length > 0 && <Link to="/automations">Clear filters</Link>}
             </>
           )}
         </div>
@@ -221,7 +286,18 @@ export function Automations() {
         ) : (
           <>
             <div className="automation-row automation-head">
-              {['Started', 'Workflow', 'Origin', 'Executor', 'Latest step', 'Status'].map((s) => (
+              {[
+                'Time (' +
+                  (new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
+                    .formatToParts(new Date())
+                    .find((p) => p.type === 'timeZoneName')?.value ?? 'local') +
+                  ') ↓',
+                'Workflow',
+                'Runs in',
+                'Subject',
+                'Status',
+                'Latest update',
+              ].map((s) => (
                 <span key={s}>{s}</span>
               ))}
             </div>
@@ -235,7 +311,25 @@ export function Automations() {
                   No matching runs. Enable reporting on a workflow to follow it here.
                 </p>
               ) : (
-                rows.map((r) => <Row key={r.type + r.id} row={r} />)
+                rows.map((r, i) => {
+                  const day = new Date(r.at).toDateString(),
+                    prior = rows[i - 1];
+                  return (
+                    <div key={r.type + r.id}>
+                      {(!prior || new Date(prior.at).toDateString() !== day) && (
+                        <div
+                          className={
+                            'auto-date ' +
+                            (!i && day === new Date().toDateString() ? 'auto-today' : '')
+                          }
+                        >
+                          {day}
+                        </div>
+                      )}
+                      <Row row={r} />
+                    </div>
+                  );
+                })
               )}
               {results.hasNextPage && (
                 <Control
@@ -246,11 +340,11 @@ export function Automations() {
                 </Control>
               )}
             </div>
-            {run && (
-              <Overlay title="Automation run" mobile="fullscreen" side onClose={close}>
-                <Workflow id={run} />
-              </Overlay>
-            )}
+            <footer>
+              <span>Times shown in {Intl.DateTimeFormat().resolvedOptions().timeZone}</span>
+              <Link to="/outcomes">Outcomes</Link>
+              <Link to="/outbox">View deliveries →</Link>
+            </footer>
             {item && !run && <ActionDrawer id={item} setId={close} />}
           </>
         )}

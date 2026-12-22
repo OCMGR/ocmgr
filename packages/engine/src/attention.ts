@@ -15,7 +15,7 @@ import {
 
 // Private workflow items follow the live subscription grant even on direct
 // detail URLs. Reuse this predicate before pagination, counting and mutation.
-function visibility(a: OperationsAccess) {
+export function attentionVisibility(a: OperationsAccess) {
   if (process.env.OCMGR_WORKFLOWS === 'off')
     return sql`source='source_connection' and principal='workspace'`;
   if (a.owner || a.operator) return principalVisibility(a);
@@ -80,10 +80,10 @@ export async function journal(
       reason_code: item.reason,
       state: item.state,
       affected_count: item.impact,
-      path: '/attention?item=' + item.id,
+      path: `/attention?item=${item.id}`,
     };
     await tx.execute(
-      sql`select queue_signal(${'attention.' + topic},null,${JSON.stringify(detail)}::jsonb) where not exists(select from attention_followers where item_id=${item.id} and recipient='workspace' and muted_until>now())`,
+      sql`select queue_signal(${`attention.${topic}`},null,${JSON.stringify(detail)}::jsonb) where not exists(select from attention_followers where item_id=${item.id} and recipient='workspace' and muted_until>now())`,
     );
   }
   // Only explicitly subscribed recipients can generate a delivery intent.
@@ -283,7 +283,7 @@ export async function listAttention(
   q: z.infer<typeof attentionQuery>,
 ) {
   const checks = [
-    visibility(a),
+    attentionVisibility(a),
     q.state === 'closed' ? sql`closed_at is not null` : sql`closed_at is null`,
   ];
   if (q.area)
@@ -306,7 +306,7 @@ export async function listAttention(
     );
   if (q.cursor)
     checks.push(
-      sql`(updated_at,id)<(select updated_at,id from attention_items where id=${q.cursor} and ${visibility(a)})`,
+      sql`(updated_at,id)<(select updated_at,id from attention_items where id=${q.cursor} and ${attentionVisibility(a)})`,
     );
   const rows = await tx
     .select()
@@ -322,14 +322,17 @@ export async function listAttention(
 export async function summariseAttention(tx: TenantTx, a: OperationsAccess) {
   const [counts] = (
     await tx.execute<{ issues: number; requests: number; mine: number }>(
-      sql`select count(*) filter(where kind='issue')::int issues,count(*) filter(where kind='request')::int requests,count(*) filter(where assignee=${a.principal})::int mine from attention_items where closed_at is null and ${visibility(a)}`,
+      sql`select count(*) filter(where kind='issue')::int issues,count(*) filter(where kind='request')::int requests,count(*) filter(where assignee=${a.principal})::int mine from attention_items where closed_at is null and ${attentionVisibility(a)}`,
     )
   ).rows;
   const rows = await tx
     .select()
     .from(items)
     .where(
-      and(visibility(a), sql`closed_at is null and (assignee=${a.principal} or assignee is null)`),
+      and(
+        attentionVisibility(a),
+        sql`closed_at is null and (assignee=${a.principal} or assignee is null)`,
+      ),
     )
     .orderBy(sql`assignee nulls last,due_at nulls last`, desc(items.updatedAt), desc(items.id))
     .limit(2);
@@ -343,7 +346,7 @@ export async function getAttention(tx: TenantTx, a: OperationsAccess, id: string
   const [item] = await tx
     .select()
     .from(items)
-    .where(and(eq(items.id, id), visibility(a)));
+    .where(and(eq(items.id, id), attentionVisibility(a)));
   if (!item) return unavailable();
   const activity = await tx
     .select()
@@ -444,7 +447,7 @@ export async function triage(
   const [item] = await tx
     .select()
     .from(items)
-    .where(and(eq(items.id, q.id), visibility(a)))
+    .where(and(eq(items.id, q.id), attentionVisibility(a)))
     .for('update');
   if (!item) return unavailable();
   if (

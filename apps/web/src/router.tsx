@@ -270,6 +270,7 @@ const automationsRoute = createRoute({
   path: '/automations',
   component: Automations,
   validateSearch: (search: Record<string, unknown>) => ({
+    ...uuidParam(search, 'dispatch'),
     ...uuidParam(search, 'run'),
     ...uuidParam(search, 'item'),
     ...(search.view === 'actions' ? { view: 'actions' as const } : {}),
