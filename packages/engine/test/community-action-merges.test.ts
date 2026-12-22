@@ -926,6 +926,19 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       expect(await sent(action.id)).toEqual([stranger]);
     });
 
+    // Two statements would take two snapshots, and a merge committing between
+    // them would still lose the signal. No test can pause inside a trigger.
+    it('follows the merge and checks the result in one statement', async () => {
+      const { rows } = await t.superuser.query<{ body: string }>(
+        "select prosrc as body from pg_proc where oid='public.guard_action_evidence()'::regprocedure",
+      );
+      const named = rows[0]?.body.replace(/--.*$/gm, '').split(/\bELSE\s+WITH\b/)[1];
+      const [follow, ...rest] = (named ?? '').split(';').map((part) => part.trim());
+      expect(follow).toMatch(/merged_into[\s\S]*INTO NEW\.member_id[\s\S]*'member\.redacted'/);
+      expect(follow).toContain("c.status='active'");
+      expect(rest).toEqual(['END IF', 'RETURN NEW', 'END']);
+    });
+
     it('signals a posted card', async () => {
       const { ws, actor, survivor, stranger, pending } = await merged();
       const sent = await listening(ws);

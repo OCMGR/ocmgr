@@ -46,19 +46,21 @@ BEGIN
      AND e.action IN ('member.split','identity.split','cache.rebuilt')
      AND CASE WHEN e.action='cache.rebuilt' THEN e.created_at>=recorded
        ELSE lower(e.subjects->>'from')=stored::text END) THEN RETURN NEW; END IF;
-   NEW.member_id:=stored;
+   SELECT m.id INTO NEW.member_id FROM members m WHERE m.id=stored AND m.status='active'
+     AND NOT EXISTS(SELECT FROM audit_events e WHERE e.workspace_id=NEW.workspace_id
+       AND e.action='member.redacted' AND e.subjects->>'memberId'=m.id::text);
  ELSE
+   -- Follow, check and assign in one statement. A merge committing between two
+   -- reads would leave the first one's answer retired by the second.
    WITH RECURSIVE chain(id,status,next) AS (
      SELECT m.id,m.status,m.merged_into FROM members m WHERE m.workspace_id=NEW.workspace_id AND m.id=NEW.member_id
      UNION
      SELECT m.id,m.status,m.merged_into FROM chain c JOIN members m ON m.workspace_id=NEW.workspace_id AND m.id=c.next
      WHERE c.status<>'active')
-   SELECT c.id INTO NEW.member_id FROM chain c WHERE c.status='active' LIMIT 1;
+   SELECT c.id INTO NEW.member_id FROM chain c WHERE c.status='active'
+     AND NOT EXISTS(SELECT FROM audit_events e WHERE e.workspace_id=NEW.workspace_id
+       AND e.action='member.redacted' AND e.subjects->>'memberId'=c.id::text);
  END IF;
- IF NOT EXISTS(SELECT FROM members m WHERE m.id=NEW.member_id AND m.status='active')
-   OR EXISTS(SELECT FROM audit_events e WHERE e.workspace_id=NEW.workspace_id
-     AND e.action='member.redacted' AND e.subjects->>'memberId'=NEW.member_id::text)
- THEN NEW.member_id:=null; END IF;
  RETURN NEW;
 END $$;
 --> statement-breakpoint
