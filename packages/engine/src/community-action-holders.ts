@@ -1,6 +1,7 @@
 import { membershipRecord, type TenantTx } from '@ocmgr/db';
 import { type SQL, sql } from 'drizzle-orm';
-import { memberAliasIds } from './member-resolution.js';
+import { erasedGuard } from './erasedGuard.js';
+import { memberAliasIds, resolveMemberIds } from './member-resolution.js';
 
 /**
  * A stored member id that an old unmerge handed to somebody else, for the
@@ -268,5 +269,39 @@ export async function swappedSubjects(
   ).rows;
   return new Map(
     rows.flatMap((r) => (r.holder ? [[`${r.action_id}:${r.member_id}`, r.holder] as const] : [])),
+  );
+}
+
+/**
+ * The member evidence written now about each subject row is about, keyed
+ * `action:stored`: the id the row was recorded against, handed over if an old
+ * unmerge moved it (`swappedSubjects`), then followed through merges. The
+ * evidence row stores it and its signal names it (migration 0383). Ids that
+ * resolve to nobody, and erased members, are left out, so the row stores
+ * null and nothing names them.
+ */
+export async function subjectHolders(
+  tx: TenantTx,
+  rows: readonly { action: string; stored: string }[],
+): Promise<Map<string, string>> {
+  if (!rows.length) return new Map();
+  const key = (r: { action: string; stored: string }) =>
+    `${r.action.toLowerCase()}:${r.stored.toLowerCase()}`;
+  const swaps = await swappedReferences(tx, {
+    members: [...new Set(rows.map((r) => r.stored.toLowerCase()))],
+  });
+  const swapped = await swappedSubjects(
+    tx,
+    rows.map((r) => r.action),
+    swaps,
+  );
+  const recorded = rows.map((r) => swapped.get(key(r)) ?? r.stored.toLowerCase());
+  const holders = await resolveMemberIds(tx, recorded, 'omit');
+  const erased = await erasedGuard(tx, holders.values(), 'drop');
+  return new Map(
+    rows.flatMap((r, i) => {
+      const holder = holders.get(recorded[i] as string);
+      return holder && !erased.has(holder) ? [[`${r.action}:${r.stored}`, holder] as const] : [];
+    }),
   );
 }
