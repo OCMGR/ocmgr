@@ -120,7 +120,11 @@ it('opens a filtered destination grid from Sources and starts the selected mappi
     'page',
   );
   await user.click(await screen.findByRole('button', { name: 'Add destination' }));
-  await user.click(await screen.findByRole('button', { name: /^Storage / }));
+  const storage = await screen.findByRole('button', { name: /^Storage / });
+  const tile = () => screen.getByRole('button', { name: 'Snowflake' }).className;
+  const size = tile();
+  await user.click(storage);
+  expect(tile()).toBe(size);
   expect(screen.queryByRole('button', { name: 'Salesforce' })).toBeNull();
   await user.type(screen.getByRole('searchbox', { name: 'Search destinations' }), 'snow');
   expect(screen.queryByRole('button', { name: 'BigQuery' })).toBeNull();

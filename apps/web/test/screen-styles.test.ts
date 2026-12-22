@@ -54,8 +54,10 @@ it('imports the stylesheet for every class a screen uses', () => {
   // Neither side of the comparison may go empty and pass on nothing.
   expect(sheets.find(({ path }) => path.endsWith('outbox.css'))?.classes).toContain('ob-tabs');
   const components = files.filter((path) => path.endsWith('.tsx'));
-  const history = components.find((path) => path.endsWith('member/contributions.tsx')) ?? '';
-  expect(usedClasses(readFileSync(history, 'utf8'))).toContain('ob-tabs');
+  expect(components).not.toEqual([]);
+  const history = components.find((path) => path.endsWith('member/contributions.tsx'));
+  expect(history).toBeDefined();
+  expect(usedClasses(readFileSync(history as string, 'utf8'))).toContain('ob-tabs');
   const missing = components.flatMap((path) => {
     const text = readFileSync(path, 'utf8');
     const used = usedClasses(text);

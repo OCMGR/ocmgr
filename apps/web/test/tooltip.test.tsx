@@ -112,6 +112,58 @@ describe('Tooltip', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('First');
     rect.mockRestore();
   });
+  it.each([
+    ['above', 300, 300, false, { left: '20px', top: '242px' }],
+    ['below', 40, 300, false, { left: '20px', top: '348px' }],
+    ['after the last row', 40, 552, false, undefined],
+    ['in the dock', 300, 300, true, undefined],
+  ])(
+    'in a small window, explains a pick list %s and never over a row',
+    (_, top, height, docked, at) => {
+      const list = createRef<HTMLDivElement>();
+      const dock = createRef<HTMLDivElement>();
+      render(
+        <div ref={list}>
+          <Tooltip content="First" list={list} {...(docked ? { dock } : {})}>
+            <button type="button">One</button>
+          </Tooltip>
+          <Tooltip content="Second" list={list} {...(docked ? { dock } : {})}>
+            <button type="button">Two</button>
+          </Tooltip>
+          {docked && <div ref={dock} />}
+        </div>,
+      );
+      vi.stubGlobal('innerWidth', 768);
+      vi.stubGlobal('innerHeight', 600);
+      const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+      rect.mockImplementation(function (this: Element) {
+        if (this === list.current) return new DOMRect(20, top, 660, height);
+        return this.tagName === 'BUTTON'
+          ? new DOMRect(20, top, 660, 30)
+          : new DOMRect(0, 0, 200, 50);
+      });
+      const one = screen.getByRole('button', { name: 'One' });
+      keyboardFocus(one);
+      const tip = screen.getByRole('tooltip');
+      expect(tip).toHaveTextContent('First');
+      expect(one).toHaveAttribute('aria-describedby', tip.id);
+      if (at) {
+        expect(tip.parentElement).toBe(document.body);
+        expect(tip).toHaveStyle(at);
+      } else {
+        // In the flow of the list, so it takes its own space.
+        expect(tip.parentElement).toBe(docked ? dock.current : list.current);
+        expect(tip).not.toHaveClass('fixed');
+        expect(list.current?.lastElementChild).toBe(docked ? dock.current : tip);
+        // The next row's explanation replaces it at once; two never stack.
+        keyboardFocus(screen.getByRole('button', { name: 'Two' }));
+        expect(list.current).not.toHaveTextContent('First');
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Second');
+      }
+      rect.mockRestore();
+      vi.unstubAllGlobals();
+    },
+  );
   it('opens on keyboard focus, preserves child handlers and refs, and only opens one', () => {
     const focus = vi.fn();
     const ref = createRef<HTMLButtonElement>();
