@@ -8,8 +8,9 @@ import { Checkbox } from '../src/ui/Checkbox.js';
 import { DetailHero } from '../src/ui/DetailHero.js';
 import { Disclosure } from '../src/ui/Disclosure.js';
 import { Field, Select, Textarea } from '../src/ui/Field.js';
+import { InlineMarkdown } from '../src/ui/InlineMarkdown.js';
 import { LoadError } from '../src/ui/LoadError.js';
-import { IconButton, MoreIcon } from '../src/ui/primitives.js';
+import { IconButton, Menu, MenuItem, MoreIcon } from '../src/ui/primitives.js';
 import { RadioCard } from '../src/ui/RadioCard.js';
 import { SectionHeading } from '../src/ui/SectionHeading.js';
 import { SettingsSection } from '../src/ui/SettingsSection.js';
@@ -272,4 +273,49 @@ it('lays out page structure: toolbar, hero, settings section, callout, icon butt
 it('lets a standalone hero own the page heading', () => {
   render(<DetailHero as="h1" name="Slack" />);
   expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Slack');
+});
+
+it('starts every menu label at the same edge, with the tick before a trailing count', async () => {
+  render(
+    <Menu label="Saved segments">
+      {() => (
+        <>
+          <MenuItem selected trailing={2} onClick={() => {}}>
+            Champions
+          </MenuItem>
+          <MenuItem selected={false} trailing={0} onClick={() => {}}>
+            Newcomers
+          </MenuItem>
+          <MenuItem onClick={() => {}}>New segment</MenuItem>
+        </>
+      )}
+    </Menu>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Saved segments' }));
+  const rows = within(screen.getByRole('menu')).getAllByRole('menuitemradio');
+  expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual([
+    'Champions',
+    'Newcomers',
+    'New segment',
+  ]);
+  expect(rows.map((row) => row.lastElementChild?.textContent)).toEqual(['2', '0', 'New segment']);
+  expect(rows.map((row) => row.querySelector('.icon-swap')?.getAttribute('data-shown'))).toEqual([
+    'true',
+    'false',
+    undefined,
+  ]);
+});
+
+it('formats inline Markdown in a shared description and leaves other text alone', () => {
+  const { container } = render(
+    <InlineMarkdown>
+      {'Any **verified** address of *your* people: `organisation.*` is the derived one, 2 * 3.'}
+    </InlineMarkdown>,
+  );
+  expect(container).toHaveTextContent(
+    'Any verified address of your people: organisation.* is the derived one, 2 * 3.',
+  );
+  expect(container.querySelector('strong')).toHaveTextContent('verified');
+  expect(container.querySelector('em')).toHaveTextContent('your');
+  expect(container.querySelector('code')).toHaveTextContent('organisation.*');
 });

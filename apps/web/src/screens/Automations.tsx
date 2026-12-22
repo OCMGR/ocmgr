@@ -10,6 +10,7 @@ import { PageHeader } from '../ui/Shell.js';
 import { ActionDrawer, Actions } from './Actions.js';
 import { Workflow, wording } from './Attention.js';
 import { AutomationsEmpty } from './empty-states.js';
+import './attention.css';
 import './outbox.css';
 import './automations.css';
 

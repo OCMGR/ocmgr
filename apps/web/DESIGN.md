@@ -361,6 +361,8 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | Optional detail | `Disclosure` (`ui/Disclosure.tsx`) | The browser's own triangle |
 | One icon as a button | `IconButton` (`ui/primitives.tsx`) | An icon with no `aria-label` |
 | The row under a list header | `Toolbar` (`ui/Toolbar.tsx`) | |
+| Pick or act from a menu | `Menu`, `MenuItem` (`ui/primitives.tsx`) | A tick before the label, a count inside it |
+| Explain a row in a list people pick from | `Tooltip` with `list`, and `dock` if the list scrolls (`ui/Tooltip.tsx`) | A bubble over the next row |
 | A settings section | `SettingsSection` (`ui/SettingsSection.tsx`) | Horizontal rules |
 | The top of a detail page | `DetailHero` (`ui/DetailHero.tsx`) | A hero of the screen's own |
 
