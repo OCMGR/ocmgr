@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+export const CsvUploadFile = z
+  .string()
+  .min(1)
+  .max(255)
+  .regex(/^[^/\\]+$/);
+export const CsvUploadRow = z.array(z.string().max(100_000)).max(512);
 export const CsvUploadHeaders = z.array(z.string().max(1000)).min(1).max(512);
 
 export const ProposedColumn = z.object({

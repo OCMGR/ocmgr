@@ -1,4 +1,6 @@
+import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
@@ -10,7 +12,28 @@ import { defineConfig } from 'vite';
  * dev server behaves the same way.
  */
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'datum-compressed-assets',
+      apply: 'build',
+      enforce: 'post',
+      // Vite rewrites preload lists late in generateBundle. Compress the
+      // final output so both representations always execute the same code.
+      async writeBundle({ dir }, bundle) {
+        if (!dir) return;
+        // Only content-addressed static files. Keep the originals for hosts
+        // without negotiation and clients that don't advertise gzip.
+        for (const file of Object.values(bundle)) {
+          if (!/-[\w-]{8,}\.(js|css|json)$/.test(file.fileName)) continue;
+          const body = file.type === 'chunk' ? file.code : file.source;
+          if (body.length < 1024) continue;
+          await writeFile(resolve(dir, `${file.fileName}.gz`), gzipSync(body));
+        }
+      },
+    },
+  ],
   /*
    * Source maps add to the static payload a self-hosted instance serves and
    * caches for a year. Omit them from the shipped bundle; anyone debugging a
@@ -28,6 +51,12 @@ export default defineConfig({
         demo: resolve(import.meta.dirname, 'src/screens/demo.css'),
       },
       output: {
+        // Reuse startup modules across routes without one preload per shared helper.
+        codeSplitting: {
+          groups: [
+            { name: 'startup', tags: ['$initial'], test: /\.[cm]?[jt]sx?$/, minShareCount: 2 },
+          ],
+        },
         assetFileNames: (asset) =>
           asset.names.includes('demo.css') ? 'demo.css' : 'assets/[name]-[hash][extname]',
       },

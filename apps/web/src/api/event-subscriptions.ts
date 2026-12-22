@@ -22,3 +22,20 @@ export function subscriptionConnector(subscription: AgentSubscription, connector
         : subscription.mine && connector.mine),
   );
 }
+
+/** The connection's name, or its client's host when the connection is not listed. */
+export function subscriptionAgent(
+  subscription: AgentSubscription,
+  connector: Connector | undefined,
+  keyName?: string,
+) {
+  const name = connector?.name || keyName;
+  if (name) return name;
+  try {
+    return (
+      new URL((subscription.clientId ?? '').replace(/^oauth:/, '')).hostname || 'Unknown client'
+    );
+  } catch {
+    return 'Unknown client';
+  }
+}

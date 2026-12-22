@@ -225,3 +225,8 @@ describe('evaluate_judgment without a provider', () => {
     ).toMatchObject({ code: 'CONFIG', message: 'No judgment provider' });
   });
 });
+
+it('keeps complete characters in a clipped account description', () => {
+  const bio = 'x'.repeat(499);
+  expect(accountState(identity([['bio', `${bio}🎉`]]))).toMatchObject({ bio });
+});

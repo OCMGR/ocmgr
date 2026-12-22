@@ -240,3 +240,9 @@ it('distinguishes Discord thread messages and direct replies from roots', () => 
   expect(toneIsRoot('discord', 'message', { reply_to_message_id: '1' })).toBe(false);
   expect(toneIsRoot('discord', 'message', { thread_id: '1' })).toBe(false);
 });
+
+it('clips the title and body at complete characters', () => {
+  const body = 'x'.repeat(3999);
+  const title = 'y'.repeat(499);
+  expect(toneState(event(`${body}🎉`, `${title}🎉`))).toMatchObject({ body, title });
+});

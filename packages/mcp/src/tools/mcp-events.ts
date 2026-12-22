@@ -44,6 +44,11 @@ const Subscription = z.object({
   recommended: z.boolean(),
   eventsLast7Days: z.number().int().nonnegative(),
   highVolume: z.boolean(),
+  reporting: z
+    .boolean()
+    .describe(
+      'Whether an enabled workflow reporting plan is saved. Without one, deliveries never appear in Automations.',
+    ),
 });
 export const list_event_triggers = defineTool({
   name: 'list_event_triggers',
@@ -204,19 +209,24 @@ export const list_event_subscriptions = defineTool({
         } while (cursor);
       });
     const now = Date.now();
-    const authorized = await ctx.run(async (tx) => {
-      if (rows.length === 0) return new Set<string>();
-      const result = await tx.execute<{ id: string }>(
-        sql`select id from unnest(${sql.param(rows.map((r) => r.id))}::text[]) as s(id) where mcp_subscription_authorized(id)`,
+    // The newest plan revision decides, as it does when an event is sent.
+    const states = await ctx.run(async (tx) => {
+      if (rows.length === 0) return new Map<string, { authorized: boolean; reporting: boolean }>();
+      const result = await tx.execute<{ id: string; authorized: boolean; reporting: boolean }>(
+        sql`select s.id, mcp_subscription_authorized(s.id) authorized, coalesce((
+              select f.enabled from workflow_definitions f where f.subscription_id = s.id
+              order by f.revision desc limit 1), false) reporting
+            from unnest(${sql.param(rows.map((r) => r.id))}::text[]) as s(id)`,
       );
-      return new Set(result.rows.map((r) => r.id));
+      return new Map(result.rows.map((r) => [r.id, r]));
     });
     const subscriptions = rows.map(({ principal: owner, ...row }) => ({
       ...row,
       mine: owner === principal,
       triggerLabel:
         MCP_EVENT_CATALOGUE.find((entry) => entry.name === row.eventName)?.label ?? row.eventName,
-      active: Date.parse(row.expiresAt) > now && authorized.has(row.id),
+      active: Date.parse(row.expiresAt) > now && states.get(row.id)?.authorized === true,
+      reporting: states.get(row.id)?.reporting ?? false,
       ...(ctx.adminEnabled ? { principal: owner } : {}),
       ...mcpEventVolume(row.eventName, volumes),
       lastDeliveryAt: latest.get(row.id) ?? null,

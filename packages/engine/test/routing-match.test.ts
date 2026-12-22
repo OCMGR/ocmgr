@@ -14,7 +14,7 @@ import {
   RoutingFilter,
   type RoutingRuleMatcher,
 } from '../src/routing-match.js';
-import { buildRoutingMessage, clipMrkdwn, escapeMrkdwn } from '../src/routing-message.js';
+import { buildRoutingMessage, clip, clipMrkdwn, escapeMrkdwn } from '../src/routing-message.js';
 
 const candidate = (over: Partial<RoutingCandidate> = {}): RoutingCandidate => ({
   activityId: '00000000-0000-4000-8000-000000000001',
@@ -353,6 +353,9 @@ describe('buildRoutingMessage', () => {
     // The cut lands inside `<…>`, so the whole link goes rather than its head.
     expect(clipMrkdwn('ok <https://example.com|label>', 10)).toBe('ok …');
     expect(clipMrkdwn('short', 10)).toBe('short');
+    expect(clipMrkdwn('Go 🎉 now', 5)).toBe('Go …');
+    expect(clip('Go 🎉 now', 5)).toBe('Go …');
+    expect(clip('Go 🎉 now', 6)).toBe('Go 🎉…');
   });
 
   it('distinguishes introductions, selected contributions, samples and unanswered threads', () => {
