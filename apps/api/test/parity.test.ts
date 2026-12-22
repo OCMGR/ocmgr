@@ -589,6 +589,8 @@ describe('/openapi.json describes every route', () => {
       expect(operation?.security).toEqual(
         // These routes need a person’s session. Identity provider administration also checks ownership.
         route.tool === 'create_api_key' ||
+          route.tool === 'list_run_link_addresses' ||
+          route.tool === 'update_run_link_address' ||
           route.tool === 'reconnect_agent' ||
           path.startsWith('/v1/idp/')
           ? [{ Session: [] }]

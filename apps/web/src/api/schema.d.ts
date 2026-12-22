@@ -1420,9 +1420,9 @@ export interface paths {
     };
     /**
      * List the agent addresses an owner allowed or declined for run links
-     * @description List every agent address an owner allowed or declined for run links, including addresses whose runs have expired. Only a signed-in owner or the operator at a terminal can read them.
+     * @description List up to 500 run-link decisions, including addresses whose runs have expired. Allowed addresses come first, newest decisions first within each group. Only a signed-in owner or the operator at a terminal can read them.
      *
-     *     Needs the `admin` scope. The same capability is `list_run_link_addresses` over MCP and `ocmgr events run addresses` at a terminal.
+     *     REST requires a signed-in workspace owner session. MCP refuses `list_run_link_addresses`. Local operators can use `ocmgr events run addresses`.
      */
     get: operations['list_run_link_addresses'];
     put?: never;
@@ -1450,7 +1450,7 @@ export interface paths {
      * Withdraw or restore run links to an agent address
      * @description Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that address. Only a signed-in owner or the operator at a terminal can decide.
      *
-     *     Needs the `admin` scope. The same capability is `update_run_link_address` over MCP and `ocmgr events run address` at a terminal.
+     *     REST requires a signed-in workspace owner session. MCP refuses `update_run_link_address`. Local operators can use `ocmgr events run address`.
      */
     patch: operations['update_run_link_address'];
     trace?: never;

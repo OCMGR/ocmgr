@@ -935,8 +935,27 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     expect((await show(owner, moved.id)).link_address?.state).toBe('undecided');
     expect(moved.link).toBeNull();
 
-    await decide(owner, { allowed: false });
-    await decide(owner, { allowed: false });
+    const list = (a = owner) => t.db.tenant(ws, (tx) => listLinkAddresses(tx, a));
+    await expect(list(actor)).rejects.toThrow('owner');
+    const [approved] = (await list()).addresses;
+    expect(approved).toMatchObject({ agent: 'OpenClaw', address, allowed: true });
+    const change = (a: typeof owner, allowed: boolean, id = approved?.id ?? '') =>
+      t.db.tenant(ws, (tx) => updateLinkAddress(tx, a, user, { id, allowed }));
+    await expect(change(actor, false)).rejects.toThrow('owner');
+    await expect(change(owner, false, randomUUID())).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const elsewhere = await seedWorkspace(t.system);
+    await expect(
+      t.db.tenant(elsewhere, (tx) =>
+        updateLinkAddress(tx, owner, user, { id: approved?.id ?? '', allowed: false }),
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect((await show()).link).toBe(link);
+    expect(await t.db.tenant(elsewhere, (tx) => listLinkAddresses(tx, owner))).toEqual({
+      addresses: [],
+    });
+
+    // Both entry points must see the same prior state and record just one withdrawal.
+    await Promise.all([change(owner, false), decide(owner, { allowed: false })]);
     expect(await show(owner, later.id)).toMatchObject({
       link: null,
       link_address: { state: 'declined' },
@@ -960,33 +979,18 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     // Runs expire. The decision stays, so an owner can still find and reverse it.
     await t.superuser.query('delete from workflow_dispatches where workspace_id=$1', [ws]);
     await expect(show()).rejects.toThrow();
-    const list = (a = owner) => t.db.tenant(ws, (tx) => listLinkAddresses(tx, a));
-    await expect(list(actor)).rejects.toThrow('owner');
     const [kept] = (await list()).addresses;
-    expect(kept).toMatchObject({ agent: 'OpenClaw', address, allowed: false });
-    const change = (a: typeof owner, allowed: boolean, id = kept?.id ?? '') =>
-      t.db.tenant(ws, (tx) => updateLinkAddress(tx, a, user, { id, allowed }));
-    await expect(change(actor, true)).rejects.toThrow('owner');
-    await expect(change(owner, true, randomUUID())).rejects.toThrow();
+    expect(kept).toMatchObject({ id: approved?.id, agent: 'OpenClaw', address, allowed: false });
     expect(await change(owner, true)).toMatchObject({ id: kept?.id, allowed: true });
     expect(await change(owner, false)).toMatchObject({ id: kept?.id, allowed: false });
     const reversed = await t.superuser.query(
-      "select action, subjects from audit_events where workspace_id=$1 and subjects ? 'addressId' order by created_at",
-      [ws],
+      "select action, subjects from audit_events where workspace_id=$1 and action like 'agent_link.%' order by created_at offset $2",
+      [ws, audits.rows.length],
     );
     expect(reversed.rows).toEqual([
       { action: 'agent_link.allowed', subjects: { addressId: kept?.id } },
       { action: 'agent_link.declined', subjects: { addressId: kept?.id } },
     ]);
-    const elsewhere = await seedWorkspace(t.system);
-    await expect(
-      t.db.tenant(elsewhere, (tx) =>
-        updateLinkAddress(tx, owner, user, { id: kept?.id ?? '', allowed: true }),
-      ),
-    ).rejects.toThrow();
-    expect(
-      await t.db.tenant(elsewhere, (tx) => tx.select().from(schema.agentLinkAddresses)),
-    ).toEqual([]);
   });
   it('allows an early report only on its exact binding and preserves the later receipt', async () => {
     const { ws, actor, tenant, sub, id } = await testSubscription();
