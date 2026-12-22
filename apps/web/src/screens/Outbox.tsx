@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useSearch } from '@tanstack/react-router';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { api, type Json200, unwrap } from '../api/client.js';
 import { retryDelivery, useEventTopics } from '../api/destinations.js';
@@ -1089,14 +1089,19 @@ function Receipt({
   const session = agentSessionHref(row.sessionUrl);
   const run = useWorkflowRun(target.runLabel && row.runId ? row.runId : null);
   // A refreshed receipt can be ahead of the run kept for its details page, or of
-  // one that was still loading when the receipt moved on.
+  // one that was still loading when the receipt moved on. Ask once for each
+  // receipt state: after that the run's own polling keeps it up to date.
   const workspace = useSession().data?.activeWorkspaceId;
   const loaded = run.data?.state;
+  const asked = useRef('');
   useEffect(() => {
     if (!row.runId || !row.workflow) return;
     const queryKey = [...runsKey(workspace), row.runId];
     const kept = loaded ?? cache.getQueryData<{ state: string }>(queryKey)?.state;
-    if (kept && kept !== row.workflow) void cache.invalidateQueries({ queryKey });
+    const ask = [workspace, row.runId, row.workflow].join(':');
+    if (!kept || kept === row.workflow || asked.current === ask) return;
+    asked.current = ask;
+    void cache.invalidateQueries({ queryKey });
   }, [cache, workspace, row.runId, row.workflow, loaded]);
   const received = row.status === 'received';
   const note = received

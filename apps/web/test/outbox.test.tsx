@@ -1010,6 +1010,30 @@ it('reads a run again when its receipt moved on while the run was loading', asyn
   expect(read.mock.calls).toEqual([['waiting'], ['completed']]);
 });
 
+it('asks once when a run keeps disagreeing with its receipt', async () => {
+  const id = '018f0000-0000-7000-8000-000000000108';
+  let reads = 0;
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/workflow-runs/:id', () => {
+      reads += 1;
+      const state = reads % 2 ? 'waiting' : 'running';
+      const link = `https://gateway.example.com/automations?job=welcome&run=${reads}`;
+      return HttpResponse.json({ id, state, name: 'Welcome', plan: [], updates: [], link });
+    }),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: id, workflow: 'completed' }] }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
+  const link = await screen.findByRole('link', { name: 'Open original run ↗' });
+  await waitFor(() => expect(link).toHaveAttribute('href', expect.stringMatching(/run=2$/)));
+  // Time for another read to follow the second answer, if one were asked for.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(reads).toBe(2);
+});
+
 it.each([
   ['member.tagged', 'Member tagged'],
   ['segment.member_entered', 'Segment member entered'],
