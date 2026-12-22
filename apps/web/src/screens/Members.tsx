@@ -319,19 +319,19 @@ export function Members() {
                               applyView({ segment: s.id });
                               close();
                             }}
-                          >
-                            <span className="flex justify-between gap-4">
-                              <span>{s.name}</span>
-                              <span className="font-mono text-cap text-muted">
+                            trailing={
+                              <span className="font-mono text-cap">
                                 {s.evaluatedAt ? grouped(s.memberCount) : 'not yet counted'}
                               </span>
-                            </span>
+                            }
+                          >
+                            {s.name}
                           </MenuItem>
                         ))}
                       <Link
                         to="/segments"
                         search={{ open: 'new' }}
-                        className="block px-3 py-2 text-base text-ink hover:bg-wash"
+                        className="block px-3 py-[7px] text-base text-ink hover:bg-wash"
                         onClick={close}
                       >
                         New segment
@@ -738,13 +738,11 @@ function Picker({
                 onChange(o.value);
                 close();
               }}
+              trailing={o.detail !== undefined && <span className="text-fine">{o.detail}</span>}
             >
-              <span className="flex items-baseline justify-between gap-3">
-                <span className={cx('inline-flex items-center gap-1', o.nested && 'pl-4')}>
-                  {sourceIcons && <SourceIcon decorative kind={o.kind ?? o.value} size={12} />}
-                  {o.label}
-                </span>
-                {o.detail !== undefined && <span className="text-fine text-muted">{o.detail}</span>}
+              <span className={cx('inline-flex items-center gap-1', o.nested && 'pl-4')}>
+                {sourceIcons && <SourceIcon decorative kind={o.kind ?? o.value} size={12} />}
+                {o.label}
               </span>
             </MenuItem>
           ))}

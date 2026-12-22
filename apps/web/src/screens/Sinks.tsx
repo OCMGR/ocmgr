@@ -197,6 +197,7 @@ export function ActionMenu({
                       docsHref={
                         item.docsHref ?? docsUrl('events/destinations', 'when-delivery-is-off')
                       }
+                      list={menu}
                     >
                       {button}
                     </Tooltip>
