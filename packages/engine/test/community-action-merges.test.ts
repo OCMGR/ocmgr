@@ -8,6 +8,7 @@ import {
   freshDatabase,
   seedConnection,
   seedIdentity,
+  seedIngestRun,
   seedWorkspace,
   type TestDatabase,
 } from '../../db/test/harness.js';
@@ -29,6 +30,8 @@ import {
   sendToSink,
   startRun,
 } from '../src/index.js';
+import { rebuildKeys } from '../src/keys.js';
+import { matchIdentities } from '../src/match.js';
 import { resolveMemberIds } from '../src/member-resolution.js';
 import { messageReceiptKey } from '../src/message-receipt.js';
 import { writeThreadFacts } from '../src/thread-facts.js';
@@ -642,14 +645,11 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     expect(history[0]?.rows).toBe(0);
   });
 
-  it('reads a page from one view of the graph while a split commits', async () => {
-    const { ws, actor, report, survivor, absorbed, parent } = await merged();
-    const after = (await report(survivor, 'after_merge')).id;
-    const reviewer = { type: 'user', id: 'reviewer' } as const;
-    let reads = 0;
-    let committed = false;
-    // A second connection splits the member just before the page's own read.
-    const hooked = new Proxy(t.pool, {
+  /** A pool that runs `hook` once, on other connections, just before the first
+   * statement matching `pattern`. */
+  function interleaved(pattern: RegExp, hook: () => Promise<void>) {
+    let count = 0;
+    const pool = new Proxy(t.pool, {
       get(target, prop, receiver) {
         const value = Reflect.get(target, prop, receiver);
         if (prop !== 'connect' || typeof value !== 'function')
@@ -660,17 +660,7 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
           const hookedQuery = async (...args: Parameters<typeof query>) => {
             const config = args[0] as string | { text?: string };
             const text = typeof config === 'string' ? config : (config.text ?? '');
-            if (/from "community_actions"/.test(text) && ++reads === 1) {
-              await t.db.tenant(ws, async (tx) => {
-                await tx.execute(sql`set local lock_timeout = '1s'`);
-                await splitMemberIdentity(tx, absorbed.id, {
-                  by: reviewer,
-                  allowPinned: true,
-                  reason: 'Different people after all',
-                });
-              });
-              committed = true;
-            }
+            if (pattern.test(text) && ++count === 1) await hook();
             return query(...args);
           };
           return new Proxy(client, {
@@ -683,11 +673,31 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
         };
       },
     });
-    const page = await createDb(hooked).tenant(ws, (tx) =>
+    return { pool, seen: () => count };
+  }
+
+  it('reads a page from one view of the graph while a split commits', async () => {
+    const { ws, actor, report, survivor, absorbed, parent } = await merged();
+    const after = (await report(survivor, 'after_merge')).id;
+    const reviewer = { type: 'user', id: 'reviewer' } as const;
+    let committed = false;
+    // A second connection splits the member just before the page's own read.
+    const { pool, seen } = interleaved(/from "community_actions"/, async () => {
+      await t.db.tenant(ws, async (tx) => {
+        await tx.execute(sql`set local lock_timeout = '1s'`);
+        await splitMemberIdentity(tx, absorbed.id, {
+          by: reviewer,
+          allowPinned: true,
+          reason: 'Different people after all',
+        });
+      });
+      committed = true;
+    });
+    const page = await createDb(pool).tenant(ws, (tx) =>
       listActions(tx, actor, { member_id: survivor, limit: 50 }),
     );
     expect(committed).toBe(true);
-    expect(reads).toBe(2);
+    expect(seen()).toBe(2);
     const shown = new Map(page.actions.map((row) => [row.id, row.member_id]));
     // The retry must discard the absorbed account from the original filter.
     expect(shown.get(after)).toBe(survivor);
@@ -851,6 +861,109 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       state: 'attempted',
     });
     expect(await sent(parent)).toEqual([survivor]);
+  });
+
+  describe('when the matcher merges the holder away during the write', () => {
+    // The matcher shares the graph fence, so it can commit between a writer's
+    // lookup and its insert. The signal must follow, not disappear.
+    async function racing(ws: string, holder: string, stranger: string, pattern: RegExp) {
+      await t.db.tenant(ws, async (tx) => {
+        const people = await tx.execute<{ id: string; connection_id: string }>(
+          sql`select distinct on (member_id) id,connection_id from identities
+            where member_id in (${holder},${stranger}) order by member_id,id`,
+        );
+        expect(people.rows).toHaveLength(2);
+        for (const { id, connection_id } of people.rows) {
+          const ingestRunId = await seedIngestRun(tx, connection_id);
+          for (const [field, value] of [
+            ['name', 'Ada Example'],
+            ['email', 'ada@example.org'],
+          ] as const)
+            await tx.insert(schema.observations).values({
+              identityId: id,
+              field,
+              value,
+              valueNorm: value.toLowerCase(),
+              verified: field === 'email',
+              observedAt: new Date('2026-01-01'),
+              ingestRunId,
+            });
+        }
+        await rebuildKeys(tx, 'all');
+      });
+      const { pool, seen } = interleaved(pattern, async () => {
+        await t.db.tenant(ws, async (tx) => {
+          // The writer's row locks must not hold the matcher up.
+          await tx.execute(sql`set local lock_timeout = '2s'`);
+          await matchIdentities(tx, 'all');
+        });
+        const { rows } = await t.superuser.query('select merged_into from members where id=$1', [
+          holder,
+        ]);
+        expect(rows).toEqual([{ merged_into: stranger }]);
+      });
+      return { db: createDb(pool), seen };
+    }
+
+    it.each([
+      ['before the action is written', /insert into "community_actions"/],
+      ['before the evidence is written', /insert into "community_action_evidence"/],
+    ])('signals a reported action, %s', async (_, pattern) => {
+      const { ws, actor, survivor, stranger } = await merged();
+      const sent = await listening(ws);
+      const { db, seen } = await racing(ws, survivor, stranger, pattern);
+      const action = await db.tenant(ws, (tx) =>
+        reportAction(tx, actor, {
+          member_id: survivor,
+          kind: 'welcome',
+          state: 'succeeded',
+          operation_key: 'raced',
+          update_id: 'sent',
+        }),
+      );
+      expect(seen()).toBeGreaterThan(0);
+      expect(action.member_id).toBe(stranger);
+      expect(await sent(action.id)).toEqual([stranger]);
+    });
+
+    // Two statements would take two snapshots, and a merge committing between
+    // them would still lose the signal. No test can pause inside a trigger.
+    it('follows the merge and checks the result in one statement', async () => {
+      const { rows } = await t.superuser.query<{ body: string }>(
+        "select prosrc as body from pg_proc where oid='public.guard_action_evidence()'::regprocedure",
+      );
+      const named = rows[0]?.body.replace(/--.*$/gm, '').split(/\bELSE\s+WITH\b/)[1];
+      const [follow, ...rest] = (named ?? '').split(';').map((part) => part.trim());
+      expect(follow).toMatch(/merged_into[\s\S]*INTO NEW\.member_id[\s\S]*'member\.redacted'/);
+      expect(follow).toContain("c.status='active'");
+      expect(rest).toEqual(['END IF', 'RETURN NEW', 'END']);
+    });
+
+    it('signals a posted card', async () => {
+      const { ws, actor, survivor, stranger, pending } = await merged();
+      const sent = await listening(ws);
+      const { db } = await racing(
+        ws,
+        survivor,
+        stranger,
+        /insert into "community_action_evidence"/,
+      );
+      await db.tenant(ws, async (tx) =>
+        expect(
+          await confirmTeamCard(tx, actor, pending.card, survivor, 'slack_receipt', 'raced'),
+        ).toBe(true),
+      );
+      expect(await sent(pending.card)).toEqual([stranger]);
+    });
+
+    it('signals a contact receipt', async () => {
+      const { ws, key, survivor, stranger, pending } = await merged();
+      await sendContacts(ws, key, survivor, [pending.contact]);
+      const sent = await listening(ws);
+      const { db } = await racing(ws, survivor, stranger, /insert into community_action_evidence/);
+      await db.tenant(ws, projectAttention);
+      expect(await sent(pending.contact)).toEqual([stranger]);
+    });
   });
 
   it('records the outcome of a run for the member holding a merged-away id', async () => {
