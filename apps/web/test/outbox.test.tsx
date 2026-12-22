@@ -393,3 +393,52 @@ it.each([true, false])(
     expect(!!panel.queryByLabelText(/Notify with comment/)).toBe(shared);
   },
 );
+
+it('names a Claude routine and links its page, never the Fire URL', async () => {
+  const fire = 'https://api.anthropic.com/v1/claude_code/routines/trig_WELCOME/fire';
+  const routine = {
+    id: 'cr_1',
+    type: 'claude_routine',
+    target: fire,
+    config: { url: fire, instructions: 'Welcome new members\nUse get_member first.' },
+    disabledAt: null,
+  };
+  const bare = { ...routine, id: 'cr_2', config: { url: fire } };
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({ configured: true, destinations: [routine, bare] }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [
+          {
+            ...receipt,
+            destinationId: 'cr_1',
+            sessionUrl: 'https://claude.ai/code/session_TEST',
+          },
+          { ...receipt, id: 'r3', destinationId: 'cr_2', subject: 'Sam', status: 'failed' },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Priya.*Welcome new members/ }));
+  const open = within(screen.getByRole('complementary', { name: 'Receipt' }));
+  expect(open.getByRole('link', { name: /Open this session in Claude/ })).toHaveAttribute(
+    'href',
+    'https://claude.ai/code/session_TEST',
+  );
+  expect(open.getByRole('link', { name: /Open routine in Claude/ })).toHaveAttribute(
+    'href',
+    'https://claude.ai/code/routines/trig_WELCOME',
+  );
+
+  await user.click(screen.getByRole('button', { name: /Sam.*Routine trig_WELCOME/ }));
+  const failure = within(screen.getByRole('complementary', { name: 'Receipt' }));
+  expect(failure.queryByRole('link', { name: /Open this session/ })).toBeNull();
+  expect(failure.getByRole('link', { name: /Open routine in Claude/ })).toBeVisible();
+
+  await user.selectOptions(screen.getByLabelText('Destination'), 'cr_1');
+  expect(await screen.findByRole('button', { name: 'Clear destination filter' })).toBeVisible();
+  expect(document.body.textContent).not.toContain(fire);
+});

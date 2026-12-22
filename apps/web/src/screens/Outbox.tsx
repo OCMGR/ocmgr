@@ -11,6 +11,7 @@ import type { operations } from '../api/schema.js';
 import { activeWorkspace, useConnectors, useSession } from '../api/session.js';
 import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
+import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { useCopyText } from '../lib/clipboard.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -40,7 +41,13 @@ import './outbox.css';
 
 type Delivery = Json200<'list_outbox_deliveries'>['deliveries'][number];
 type Query = NonNullable<operations['list_outbox_deliveries']['parameters']['query']>;
-type Target = { name: string; purpose?: string | null | undefined; icon: ReactNode };
+type Target = {
+  name: string;
+  purpose?: string | null | undefined;
+  /** The routine's own page in Claude. */
+  page?: string | undefined;
+  icon: ReactNode;
+};
 const labels: Record<Delivery['status'], string> = {
   received: 'Received',
   saved: 'Saved',
@@ -348,7 +355,12 @@ function Deliveries({
     targets.set(
       d.id,
       d.type === 'claude_routine'
-        ? { name: 'Claude', purpose: d.target, icon: logo(claudeLogo) }
+        ? {
+            name: 'Claude',
+            purpose: routineLabel(d),
+            page: routinePage(d),
+            icon: logo(claudeLogo),
+          }
         : d.type === 'chatgpt_workspace_agent'
           ? { name: 'ChatGPT', purpose: d.config.workflow, icon: logo(openaiLogo) }
           : d.type === 'n8n' || d.type === 'zapier'
@@ -720,8 +732,8 @@ function Deliveries({
           <div className="flex items-center gap-2 min-w-0">
             <span className="min-w-0 truncate">
               {sink?.name ??
-                destination?.target ??
                 targets.get(query.destinationId)?.purpose ??
+                destination?.target ??
                 targets.get(query.destinationId)?.name ??
                 query.destinationId}
             </span>
@@ -968,7 +980,7 @@ function Receipt({
         <a className="text-accent" target="_blank" rel="noreferrer" href={row.sessionUrl}>
           {row.sessionUrl.startsWith('https://chatgpt.com/')
             ? 'Open conversation in ChatGPT ↗'
-            : 'Session created · Open in Claude ↗'}
+            : 'Open this session in Claude ↗'}
         </a>
       )}
       <Result status={row.status} />
@@ -985,7 +997,19 @@ function Receipt({
         {target.purpose && (
           <>
             <dt>Destination</dt>
-            <dd>{target.purpose}</dd>
+            <dd>
+              {target.purpose}
+              {target.page && (
+                <a
+                  className="block text-accent"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={target.page}
+                >
+                  Open routine in Claude ↗
+                </a>
+              )}
+            </dd>
           </>
         )}
         {row.providerReceipt && (
