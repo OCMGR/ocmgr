@@ -64,7 +64,9 @@ function history(rows: Subscription[], entries: Record<string, Attempt[]> = {}) 
     };
   });
   const tx = {
-    execute: async () => ({ rows: rows.map(({ id }) => ({ id, allowed: true })) }),
+    execute: async () => ({
+      rows: rows.map(({ id }) => ({ id, authorized: true, reporting: false })),
+    }),
     select: () => ({
       from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => [] }) }) }),
     }),

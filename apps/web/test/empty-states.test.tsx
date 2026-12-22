@@ -124,6 +124,69 @@ it('explains Automations before any run is reported', async () => {
   );
 });
 
+const watching = {
+  id: 'sub_quiet',
+  workspaceId: 'ws-1',
+  principal: 'user:u-1',
+  grantId: 'workspace-grant',
+  clientId: 'oauth:https://claude.ai/mcp-client.json',
+  mine: true,
+  active: true,
+  eventName: 'member.updated',
+  triggerLabel: 'A member record changed.',
+  arguments: { skip_self: true },
+  purpose: null,
+  expiresAt: '2099-01-01T00:00:00Z',
+  createdAt: '2026-10-27T10:00:00Z',
+  lastDeliveryAt: null,
+  eventsLast7Days: 12,
+  highVolume: false,
+  recommended: true,
+  reporting: false,
+};
+function watched(...subscriptions: (typeof watching)[]) {
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/events/subscriptions', () =>
+      HttpResponse.json({ subscriptions, failedDeliveries: [] }),
+    ),
+  );
+}
+
+it('names an agent subscription without reporting and opens its reporting panel', async () => {
+  watched(
+    watching,
+    { ...watching, id: 'sub_reports', eventName: 'member.created', reporting: true },
+    { ...watching, id: 'sub_expired', eventName: 'member.merged', active: false },
+  );
+  const { user } = mountAt('/automations');
+  const link = await screen.findByRole('link', { name: 'Turn on reporting for Claude →' });
+  const line = link.closest('li');
+  expect(line).toHaveTextContent(
+    'Claude watches “Member updated”, but reporting is off, so its runs don’t appear here.',
+  );
+  expect(screen.queryByText(/New member”/)).toBeNull();
+  expect(screen.queryByText(/Members merged/)).toBeNull();
+  expect(link).toHaveAttribute('href', '/destinations?subscription=sub_quiet#workflow-reporting');
+  await user.click(link);
+  expect(await screen.findByRole('button', { name: 'Enable reporting' })).toBeVisible();
+});
+
+it('counts the subscriptions without reporting past the first three', async () => {
+  watched(...['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...watching, id: `sub_${id}` })));
+  mountAt('/automations');
+  expect(await screen.findByText('Reporting is also off for 2 more subscriptions.')).toBeVisible();
+  expect(screen.getAllByRole('link', { name: 'Turn on reporting for Claude →' })).toHaveLength(3);
+});
+
+it('says nothing about reporting once every subscription has it', async () => {
+  watched({ ...watching, reporting: true });
+  mountAt('/automations');
+  await screen.findByTestId('automations-empty');
+  expect(screen.queryByText(/reporting is off/)).toBeNull();
+});
+
 it('keeps the one-line view when a filter matches no run', async () => {
   setAuth({ workflows: true });
   server.use(http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })));

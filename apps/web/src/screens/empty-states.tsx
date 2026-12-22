@@ -8,6 +8,12 @@
  * The primary button is left out for anyone who may not take that action.
  */
 import { Link } from '@tanstack/react-router';
+import {
+  subscriptionAgent,
+  subscriptionConnector,
+  useEventSubscriptions,
+} from '../api/event-subscriptions.js';
+import { useConnectors } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
 import { DocsLink, EmptyState, guideButtonClass, stepLinkClass } from '../ui/EmptyState.js';
 import { Control, controlClass } from '../ui/primitives.js';
@@ -18,6 +24,7 @@ import {
   SegmentsPicture,
   TagsPicture,
 } from './empty-pictures.js';
+import { agentTrigger } from './settings/agent-rule-row.js';
 
 const primaryLinkClass = controlClass('accent');
 
@@ -75,6 +82,45 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
   );
 }
 
+/** Names each live agent subscription whose events can never appear here. */
+function UnreportedSubscriptions() {
+  const connectors = useConnectors();
+  const rows = useEventSubscriptions().data?.subscriptions.filter((s) => s.active && !s.reporting);
+  // Wait for the names, so a line never changes from a host to an agent.
+  if (!rows?.length || connectors.isPending) return null;
+  return (
+    <ul className="flex flex-col gap-3 text-base text-ink">
+      {rows.slice(0, 3).map((subscription) => {
+        const agent = subscriptionAgent(
+          subscription,
+          subscriptionConnector(subscription, connectors.data?.connectors ?? []),
+          subscription.clientId?.startsWith('api:') ? 'An API key' : undefined,
+        );
+        return (
+          <li key={subscription.id}>
+            {agent} watches “{subscription.purpose || agentTrigger(subscription.eventName)}”, but
+            reporting is off, so its runs don’t appear here.{' '}
+            <Link
+              to="/destinations"
+              search={{ subscription: subscription.id }}
+              hash="workflow-reporting"
+              className={stepLinkClass}
+            >
+              Turn on reporting for {agent} →
+            </Link>
+          </li>
+        );
+      })}
+      {rows.length > 3 && (
+        <li className="text-muted">
+          Reporting is also off for {rows.length - 3} more{' '}
+          {rows.length === 4 ? 'subscription' : 'subscriptions'}.
+        </li>
+      )}
+    </ul>
+  );
+}
+
 export function AutomationsEmpty() {
   return (
     <EmptyState
@@ -92,6 +138,7 @@ export function AutomationsEmpty() {
           </DocsLink>
         </>
       }
+      more={<UnreportedSubscriptions />}
       picture={<AutomationsPicture />}
       steps={[
         {

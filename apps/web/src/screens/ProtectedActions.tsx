@@ -250,7 +250,19 @@ export function ProtectedActions({ gateway }: { gateway: Gateway }) {
     </section>
   );
 }
-export function Reporting({ id, webhook = false }: { id: string; webhook?: boolean }) {
+/** A link to this panel arrives before the list has loaded, so the browser cannot scroll to it. */
+const reveal = (panel: HTMLDetailsElement | null) => panel?.scrollIntoView?.({ block: 'center' });
+export function Reporting({
+  id,
+  webhook = false,
+  linked = false,
+}: {
+  id: string;
+  webhook?: boolean;
+  /** Opened by a link to this panel. */
+  linked?: boolean;
+}) {
+  const cache = useQueryClient();
   const [key, setKey] = useState('');
   const [executionLink, setLink] = useState('');
   const [trace, trust] = useState(false);
@@ -280,10 +292,11 @@ export function Reporting({ id, webhook = false }: { id: string; webhook?: boole
           },
         }),
       ),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ['event-subscriptions'] }),
   });
   if (!enabled) return null;
   return (
-    <details>
+    <details open={linked || undefined} ref={linked ? reveal : undefined}>
       <summary>Workflow reporting</summary>
       <div className="work-panel">
         {webhook ? (
