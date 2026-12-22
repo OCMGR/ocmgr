@@ -1411,6 +1411,50 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/run-link-addresses': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the agent addresses an owner allowed or declined for run links
+     * @description List every agent address an owner allowed or declined for run links, including addresses whose runs have expired. Only a signed-in owner or the operator at a terminal can read them.
+     *
+     *     Needs the `admin` scope. The same capability is `list_run_link_addresses` over MCP and `ocmgr events run addresses` at a terminal.
+     */
+    get: operations['list_run_link_addresses'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/run-link-addresses/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Withdraw or restore run links to an agent address
+     * @description Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that address. Only a signed-in owner or the operator at a terminal can decide.
+     *
+     *     Needs the `admin` scope. The same capability is `update_run_link_address` over MCP and `ocmgr events run address` at a terminal.
+     */
+    patch: operations['update_run_link_address'];
+    trace?: never;
+  };
   '/v1/automations/callback': {
     parameters: {
       query?: never;
@@ -11811,6 +11855,105 @@ export interface operations {
                   | 'unknown';
               }[];
             }[];
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      402: components['responses']['Error402'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      413: components['responses']['Error413'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  list_run_link_addresses: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List the agent addresses an owner allowed or declined for run links */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            addresses: {
+              /** Format: uuid */
+              id: string;
+              agent: string;
+              address: string;
+              allowed: boolean;
+              /** Format: date-time */
+              decided_at: string;
+            }[];
+          };
+        };
+      };
+      400: components['responses']['Error400'];
+      401: components['responses']['Error401'];
+      402: components['responses']['Error402'];
+      403: components['responses']['Error403'];
+      404: components['responses']['Error404'];
+      408: components['responses']['Error408'];
+      409: components['responses']['Error409'];
+      429: components['responses']['Error429'];
+      500: components['responses']['Error500'];
+      501: components['responses']['Error501'];
+      502: components['responses']['Error502'];
+      503: components['responses']['Error503'];
+    };
+  };
+  update_run_link_address: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          allowed: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Withdraw or restore run links to an agent address */
+      200: {
+        headers: {
+          /** @description Requests allowed per rate-limit window. */
+          'X-RateLimit-Limit'?: number;
+          /** @description Requests remaining in the current window. */
+          'X-RateLimit-Remaining'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** Format: uuid */
+            id: string;
+            agent: string;
+            address: string;
+            allowed: boolean;
+            /** Format: date-time */
+            decided_at: string;
           };
         };
       };

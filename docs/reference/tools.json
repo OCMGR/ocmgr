@@ -656,6 +656,91 @@
     }
   },
   {
+    "name": "list_run_link_addresses",
+    "title": "List the agent addresses an owner allowed or declined for run links",
+    "description": "List every agent address an owner allowed or declined for run links, including addresses whose runs have expired. Only a signed-in owner or the operator at a terminal can read them.",
+    "group": "agent-operations",
+    "write": false,
+    "scope": "admin",
+    "cli": "ocmgr events run addresses",
+    "route": "GET /v1/run-link-addresses",
+    "readOnly": true,
+    "cliArguments": [],
+    "cliOptions": [
+      {
+        "flags": "--input <json>",
+        "description": "JSON object matching the REST or MCP input"
+      },
+      {
+        "flags": "--id <uuid>",
+        "description": "Record identifier"
+      },
+      {
+        "flags": "--limit <n>",
+        "description": "Page size"
+      },
+      {
+        "flags": "--cursor <cursor>",
+        "description": "Next page"
+      }
+    ],
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_run_link_address",
+    "title": "Withdraw or restore run links to an agent address",
+    "description": "Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that address. Only a signed-in owner or the operator at a terminal can decide.",
+    "group": "agent-operations",
+    "write": true,
+    "scope": "admin",
+    "cli": "ocmgr events run address",
+    "route": "PATCH /v1/run-link-addresses/{id}",
+    "readOnly": false,
+    "cliArguments": [],
+    "cliOptions": [
+      {
+        "flags": "--input <json>",
+        "description": "JSON object matching the REST or MCP input"
+      },
+      {
+        "flags": "--id <uuid>",
+        "description": "Record identifier"
+      },
+      {
+        "flags": "--limit <n>",
+        "description": "Page size"
+      },
+      {
+        "flags": "--cursor <cursor>",
+        "description": "Next page"
+      }
+    ],
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "allowed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "allowed"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "automation_callback",
     "title": "Pair and report a Datum-triggered automation",
     "description": "Verify a paired reporter, register or remove a Zap hook, claim a delivery, report a checkpoint or request a status refresh. Only the dedicated route key can submit reports. Keep webhook credentials in provider settings.",

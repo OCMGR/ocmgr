@@ -26,6 +26,7 @@ import {
   list_gateway_actions,
   list_member_timeline,
   list_outcomes,
+  list_run_link_addresses,
   list_signal_webhooks,
   manage_signal_webhook,
   preview_outcome,
@@ -36,6 +37,7 @@ import {
   set_attention_preferences,
   start_workflow_run,
   triage_issue,
+  update_run_link_address,
 } from './agent-operations.js';
 import { export_event_attendance, list_event_attendance } from './attendance.js';
 import {
@@ -338,6 +340,8 @@ export const TOOL_DEFINITIONS = {
   configure_workflow_reporting,
   start_workflow_run,
   decide_run_link,
+  list_run_link_addresses,
+  update_run_link_address,
   automation_callback,
   report_workflow_progress,
   get_workflow_run,
@@ -623,6 +627,8 @@ export const TOOLS: AnyToolDefinition[] = [
   configure_workflow_reporting,
   start_workflow_run,
   decide_run_link,
+  list_run_link_addresses,
+  update_run_link_address,
   automation_callback,
   report_workflow_progress,
   get_workflow_run,

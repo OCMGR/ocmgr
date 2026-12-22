@@ -117,6 +117,18 @@ export function eventsCommands(root: Command) {
   );
   register(
     run,
+    'addresses',
+    'List the agent addresses an owner allowed or declined for run links',
+    TOOL_DEFINITIONS.list_run_link_addresses,
+  );
+  register(
+    run,
+    'address',
+    'Withdraw or restore run links to an agent address',
+    TOOL_DEFINITIONS.update_run_link_address,
+  );
+  register(
+    run,
     'show',
     'Inspect observed and reported workflow steps',
     TOOL_DEFINITIONS.get_workflow_run,

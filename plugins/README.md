@@ -144,8 +144,15 @@ The plugin reads the address from your OpenClaw configuration. You do not enter 
 3. Sign in to Datum as an owner. Open the receipt in **Outbox** and choose **Allow links**.
 
 You choose once for each address. Your choice applies to every OpenClaw run from that address.
+Your choice has no end date. It also covers new jobs and other connections in this workspace that report the same address.
 To stop the links, open a run in **Automations** and choose **Stop linking**.
 At a terminal, use `ocmgr events run link --input '{"id":"…","address":"https://gateway.example.com","allowed":true}'`.
+
+Datum keeps your choice after the runs expire. To change it without a run:
+
+1. Run `ocmgr events run addresses --json` and copy the `id` of the address.
+2. Run `ocmgr events run address --id … --input '{"allowed":false}'`.
+
 If `gateway.publicOrigin` is not set, or the Control UI is off, the plugin sends no address and no link appears.
 A reader still needs their own access to OpenClaw to open the page.
 
