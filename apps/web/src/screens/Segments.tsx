@@ -520,7 +520,7 @@ function Row({
             viewBox="0 0 80 22"
             role="img"
             aria-label={`Size by week: ${values.length ? values.join(', ') : 'unavailable'}`}
-            className="hidden md:block shrink-0 text-muted"
+            className="hidden min-w-0 shrink md:block text-muted"
           >
             <title>Size over 12 weeks</title>
             {empty || segment.broken ? (
@@ -537,7 +537,7 @@ function Row({
           </svg>
           <span
             className={cx(
-              'min-w-12 text-right text-row font-semibold tabular-nums',
+              'min-w-12 shrink-0 text-right text-row font-semibold tabular-nums',
               empty || !segment.evaluatedAt ? 'text-muted' : 'text-ink',
             )}
           >
@@ -697,6 +697,12 @@ function Detail({
   // The server names no field, so its words say which one it is about.
   const nameError =
     save.error && /already exists|name/i.test(save.error.message) ? save.error.message : undefined;
+  // A phone folds the name away. An error opens it, and it stays open while the
+  // person types the correction, which clears the error.
+  const [nameOpen, setNameOpen] = useState(false);
+  useEffect(() => {
+    if (nameError) setNameOpen(true);
+  }, [nameError]);
   const saveStatus = useAppendSegmentStatus();
 
   const [name, setName] = useState('');
@@ -1064,7 +1070,8 @@ function Detail({
                 className="flex min-w-0 flex-col gap-5 px-4 pt-4 pb-6 md:gap-7 md:px-6 md:pt-7"
               >
                 <details
-                  open={creating || !phone || nameError !== undefined}
+                  open={creating || !phone || nameOpen}
+                  onToggle={(event) => phone && setNameOpen(event.currentTarget.open)}
                   className="order-2 md:contents"
                 >
                   <summary className="text-base text-muted md:hidden">Name and description</summary>
