@@ -76,6 +76,33 @@ it('says when a change was not saved and keeps the old state', async () => {
   expect(screen.getByText('Allowed')).toBeVisible();
 });
 
+it('shows the saved choice and offers a retry when the refresh after it fails', async () => {
+  setAuth({ workflows: true });
+  const { read } = fixture([row('a1', 'https://gateway.example.com', true)]);
+  const { user } = mountAt('/settings?section=access');
+  const stop = await screen.findByRole('button', { name: /Stop linking to OpenClaw at gateway/ });
+  let broken = true;
+  server.use(
+    http.get('/v1/run-link-addresses', () =>
+      broken
+        ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'No.' } }, { status: 500 })
+        : read(),
+    ),
+  );
+  await user.click(stop);
+  const section = within(screen.getByRole('region', { name: 'Run links' }));
+  expect(await section.findByText('Couldn’t load the latest run links.')).toBeVisible();
+  expect(section.getByText('Off')).toBeVisible();
+  expect(
+    section.getByRole('button', { name: 'Allow links to OpenClaw at gateway.example.com' }),
+  ).toBeEnabled();
+
+  broken = false;
+  await user.click(section.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(section.queryByRole('alert')).toBeNull());
+  expect(section.getByText('Off')).toBeVisible();
+});
+
 it('offers a retry when the list does not load', async () => {
   setAuth({ workflows: true });
   fixture([row('a1', 'https://gateway.example.com', true)]);
@@ -106,6 +133,7 @@ it('shows nothing before the first decision', async () => {
 
 it.each([
   ['a member', { workflows: true, role: 'member' as const }],
+  ['a viewer', { workflows: true, role: 'viewer' as const }],
   ['an instance with workflows off', { workflows: false }],
 ])('does not ask for the list for %s', async (_, auth) => {
   setAuth(auth);
@@ -118,12 +146,32 @@ it.each([
 
 it('changes one agent and leaves another at the same address alone', async () => {
   setAuth({ workflows: true });
-  fixture([
+  const { change } = fixture([
     row('a1', 'https://agents.example.com', true),
     { ...row('a2', 'https://agents.example.com', true), agent: 'Hermes' },
   ]);
   const { user } = mountAt('/settings?section=access');
-  await user.click(await screen.findByRole('button', { name: /Stop linking to Hermes/ }));
-  expect(await screen.findByRole('button', { name: /Allow links to Hermes/ })).toBeVisible();
-  expect(screen.getByRole('button', { name: /Stop linking to OpenClaw/ })).toBeVisible();
+  const section = within(await screen.findByRole('region', { name: 'Run links' }));
+  const names = () =>
+    section.getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+  expect(names()).toEqual([
+    'Stop linking to Hermes at agents.example.com',
+    'Stop linking to OpenClaw at agents.example.com',
+  ]);
+
+  await user.click(
+    section.getByRole('button', { name: 'Stop linking to Hermes at agents.example.com' }),
+  );
+  await waitFor(() =>
+    expect(names()).toEqual([
+      'Allow links to Hermes at agents.example.com',
+      'Stop linking to OpenClaw at agents.example.com',
+    ]),
+  );
+  expect(section.getAllByText(/^(Allowed|Off)$/).map((node) => node.textContent)).toEqual([
+    'Off',
+    'Allowed',
+  ]);
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(change.mock.calls[0]?.[0].params.id).toBe('a2');
 });

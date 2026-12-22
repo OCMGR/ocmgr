@@ -1400,7 +1400,7 @@ export interface paths {
     put?: never;
     /**
      * Allow or stop links to the address an agent reported
-     * @description Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that address. Only a signed-in owner or the operator at a terminal can decide.
+     * @description Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.
      *
      *     Needs the `admin` scope. The same capability is `decide_run_link` over MCP and `ocmgr events run link` at a terminal.
      */
@@ -1448,7 +1448,7 @@ export interface paths {
     head?: never;
     /**
      * Withdraw or restore run links to an agent address
-     * @description Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that address. Only a signed-in owner or the operator at a terminal can decide.
+     * @description Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.
      *
      *     REST requires a signed-in workspace owner session. MCP refuses `update_run_link_address`. Local operators can use `ocmgr events run address`.
      */
