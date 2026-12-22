@@ -166,7 +166,7 @@ function Start({
 }
 type Preview = Json200<'preview_outcome'>;
 function reason(key: string, d: Definition, o: Options) {
-  const c = d.audience[Number(key.split(':')[1])];
+  const c = key.startsWith('condition:') ? d.audience[Number(key.slice(10))] : undefined;
   if (c)
     return (
       (c.type === 'tag'
@@ -183,7 +183,12 @@ function reason(key: string, d: Definition, o: Options) {
       ? 'Repeat matches'
       : key === 'unknown'
         ? 'History unavailable'
-        : 'Included';
+        : key === 'unmatched'
+          ? 'Matches none of the conditions'
+          : key === 'included'
+            ? 'Included'
+            : // A condition removed since the preview ran, or a newer server reason.
+              'Excluded';
 }
 function Estimate({
   data,

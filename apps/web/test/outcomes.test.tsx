@@ -112,7 +112,11 @@ it('separates custom creation, keeps changes staged and explains exclusions', as
         candidates: 5,
         eligible: 4,
         note: 'Preview',
-        breakdown: [{ reason: 'condition:0', count: 1 }],
+        breakdown: [
+          { reason: 'condition:0', count: 1 },
+          { reason: 'unmatched', count: 2 },
+          { reason: 'condition:9', count: 3 },
+        ],
         examples: [{ reason: 'condition:0', name: 'Jo Green' }],
       }),
     ),
@@ -126,6 +130,10 @@ it('separates custom creation, keeps changes staged and explains exclusions', as
   expect(screen.getByRole('button', { name: '30 days' })).toHaveAttribute('aria-pressed', 'true');
   await user.click(screen.getByText('Edit audience →'));
   expect(await screen.findByText('Jo Green')).toBeVisible();
+  expect(screen.getByText('Matches none of the conditions')).toBeVisible();
+  // A reason the builder cannot name is never presented as an inclusion.
+  expect(screen.getByText('Excluded')).toBeVisible();
+  expect(screen.queryByText('Included')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Discard changes' }));
   expect(screen.getByText(/Without tag Staff/, { selector: 'button' })).toBeVisible();
   await user.click(screen.getByText('Edit audience →'));

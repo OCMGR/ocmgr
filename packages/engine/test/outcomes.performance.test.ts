@@ -231,6 +231,15 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         { reason: 'condition:1', count: 1 },
       ]);
       expect((await previewOutcome(tx, scoped, true)).examples?.[0]?.name).toBe('Ada');
+      // With "any", an exclusion failed every condition rather than the first.
+      expect(
+        await previewOutcome(tx, { definition: { ...scoped.definition, match: 'any' } }),
+      ).toMatchObject({
+        breakdown: [
+          { reason: 'included', count: 1 },
+          { reason: 'unmatched', count: 2 },
+        ],
+      });
       expect(
         (await previewOutcome(tx, { definition: { ...d, audience: [], once: true } })).breakdown,
       ).toEqual([

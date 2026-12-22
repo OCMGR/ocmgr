@@ -274,7 +274,7 @@ export async function previewOutcome(
   tx: TenantTx,
   { definition: d }: z.infer<typeof previewOutcomeInput>,
   showNames = false,
-) {
+): Promise<z.infer<typeof outcomePreview>> {
   // Match the dispatch subject lookup in capture_outcome_workflow. Using
   // the UUID key keeps both event and member-send lookups indexable.
   const triggerId = sql`case when w.event_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then w.event_key::uuid end`;
@@ -348,7 +348,9 @@ export async function previewOutcome(
       from tests m group by m.n,m.member_id,m.holder,m.at_time
     ), classified as (
       select member_id,at_time,n,case
-      when not audience_ok then 'condition:'||(failed-1)::text
+      -- With "any", an excluded match failed every condition, so naming the
+      -- first one would misattribute it.
+      when not audience_ok then case when ${d.match === 'any' && d.audience.length > 1} then 'unmatched' else 'condition:'||(failed-1)::text end
       when not goal_ok then 'already'
       when audience_ok is null then 'unknown'
       when ${d.once && d.start !== 'question'} and row_number() over(partition by member_id,(audience_ok and goal_ok) order by at_time,n)>1 then 'repeat'
