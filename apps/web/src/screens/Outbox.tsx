@@ -911,7 +911,7 @@ function Receipt({
       ? 'The destination confirmed the write.'
       : row.status === 'held'
         ? row.channel === 'sink'
-          ? 'Reconnect the account in Settings to resume deliveries.'
+          ? 'Review the destination to see why this sync is on hold.'
           : 'Delivery is paused. Review this destination in Settings.'
         : row.status === 'rejected'
           ? row.code === '410'

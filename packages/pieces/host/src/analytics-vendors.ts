@@ -1,3 +1,4 @@
+import { textPrefix } from '@ocmgr/core';
 import { z } from 'zod';
 import type {
   AnalyticsAdapter,
@@ -192,7 +193,7 @@ const mixpanelUser = (v: unknown): v is string =>
   present(v) && !forbiddenMixpanel.has(v.toLowerCase());
 const truncate = (v: unknown): unknown =>
   typeof v === 'string'
-    ? v.slice(0, 255)
+    ? textPrefix(v, 255)
     : Array.isArray(v)
       ? v.map(truncate)
       : v && typeof v === 'object'
