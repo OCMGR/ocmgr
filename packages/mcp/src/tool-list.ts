@@ -77,7 +77,38 @@ export function listedForScopes(tool: AnyToolDefinition, scopes: readonly string
   );
 }
 
+/**
+ * True when a pattern uses only escapes that every common regex engine reads.
+ * ChatGPT appears to compile patterns with one that knows neither `\p{…}` nor
+ * `\u{…}`, and refuses the whole tool list over a single pattern it cannot read.
+ */
+export function portablePattern(pattern: string): boolean {
+  const rest = pattern.replace(
+    /\\(?:[dDsSwWbBnrtfv]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|[^a-zA-Z\d])/g,
+    '',
+  );
+  return !/\\|\(\?<(?![=!])/.test(rest);
+}
+
+/** Say a pattern clients may not compile in words. The Zod schema still enforces it. */
+function portableSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(portableSchema);
+  if (node === null || typeof node !== 'object') return node;
+  const copy = Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [key, portableSchema(value)]),
+  );
+  // A property that happens to be named "pattern" holds a schema, not a string.
+  if (typeof copy.pattern !== 'string' || portablePattern(copy.pattern)) return copy;
+  const { pattern, ...rest } = copy;
+  const rule = `Must match the JavaScript pattern /${pattern}/u.`;
+  return { ...rest, description: rest.description ? `${rest.description} ${rule}` : rule };
+}
+
 function objectJsonSchema(schema: AnyToolDefinition['input'], direction: 'input' | 'output') {
+  return portableSchema(rawJsonSchema(schema, direction));
+}
+
+function rawJsonSchema(schema: AnyToolDefinition['input'], direction: 'input' | 'output') {
   const object = normalizeObjectSchema(schema);
   if (object) return toJsonSchemaCompat(object, { strictUnions: true, pipeStrategy: direction });
   // MCP requires an object root; a union of object variants still has one.
