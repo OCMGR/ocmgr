@@ -177,6 +177,19 @@ it('opens a folded name on its error and keeps it open while the person corrects
   expect(section).toHaveAttribute('open');
 });
 
+it('opens the name again when a new segment is refused over it', async () => {
+  const { user } = mountAt('/segments?open=new');
+  const fold = await screen.findByText('Name and description');
+  const section = fold.closest('details');
+  expect(section).toHaveAttribute('open');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), String(SEGMENTS[0]?.name));
+  await user.click(fold);
+  expect(section).not.toHaveAttribute('open');
+  await user.click(screen.getByRole('button', { name: 'Create segment' }));
+  expect(await screen.findByText(/already exists/)).toBeVisible();
+  expect(section).toHaveAttribute('open');
+});
+
 it('switches tag counts by kind, and the row menu opens the existing editor', async () => {
   const { user } = mountAt('/tags');
   await user.click(await screen.findByRole('button', { name: 'Companies 2' }));

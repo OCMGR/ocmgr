@@ -699,7 +699,7 @@ function Detail({
     save.error && /already exists|name/i.test(save.error.message) ? save.error.message : undefined;
   // A phone folds the name away. An error opens it, and it stays open while the
   // person types the correction, which clears the error.
-  const [nameOpen, setNameOpen] = useState(false);
+  const [nameOpen, setNameOpen] = useState(creating);
   useEffect(() => {
     if (nameError) setNameOpen(true);
   }, [nameError]);
@@ -1070,7 +1070,7 @@ function Detail({
                 className="flex min-w-0 flex-col gap-5 px-4 pt-4 pb-6 md:gap-7 md:px-6 md:pt-7"
               >
                 <details
-                  open={creating || !phone || nameOpen}
+                  open={!phone || nameOpen}
                   onToggle={(event) => phone && setNameOpen(event.currentTarget.open)}
                   className="order-2 md:contents"
                 >
