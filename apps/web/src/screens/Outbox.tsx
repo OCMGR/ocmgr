@@ -28,6 +28,7 @@ import {
   controlClass,
   cx,
   DestinationsIcon,
+  FilterChip,
   FilterIcon,
   IconButton,
   RefreshIcon,
@@ -45,6 +46,7 @@ import {
   TableBody,
   TableFooter,
   TableHead,
+  TableLoadError,
   TableMessage,
   TableRow,
   Td,
@@ -87,6 +89,20 @@ const labels: Record<Delivery['status'], string> = {
   rejected: 'Rejected',
   uncertain: 'Check outcome',
 };
+const reasons: Record<NonNullable<Query['attention']>, string> = {
+  any: 'Needs attention',
+  delivery: 'Delivery issue',
+  workflow: 'Workflow issue',
+  input: 'Needs input',
+};
+const channels: Record<NonNullable<Query['channel']>, string> = {
+  agent: 'Agents',
+  routine: 'Automation destinations',
+  destination: 'Webhooks and queues',
+  sink: 'Record syncs',
+  hold: 'Paused destinations',
+};
+const rangeLabel = (days: number) => (days === 1 ? '24 hours' : `${days} days`);
 /** The mark beside each status. The words stay ink (DESIGN.md, the colour rule). */
 const tones: Record<Delivery['status'], ResultTone> = {
   received: 'healthy',
@@ -507,10 +523,11 @@ function Deliveries({
       onChange={(e) => filter({ attention: (e.target.value || undefined) as Query['attention'] })}
     >
       <option value="">All results</option>
-      <option value="any">Needs attention</option>
-      <option value="delivery">Delivery issue</option>
-      <option value="workflow">Workflow issue</option>
-      <option value="input">Needs input</option>
+      {Object.entries(reasons).map(([key, text]) => (
+        <option key={key} value={key}>
+          {text}
+        </option>
+      ))}
     </Select>
   );
   const workflow = enabled && (
@@ -554,6 +571,61 @@ function Deliveries({
     query.topic ||
     (query.status && !attention) ||
     (phone && (query.destinationId || query.attention || query.workflow));
+  /*
+   * A phone folds every filter away behind one button, so each one that is on
+   * stays in view as a chip. "Delivery problems" and the destination already
+   * have their own place on the page.
+   */
+  const chips = [
+    ...(query.attention && !attention
+      ? [{ label: reasons[query.attention], clear: () => filter({ attention: undefined }) }]
+      : []),
+    ...(query.workflow
+      ? [
+          {
+            label: `Workflow: ${wording(query.workflow)}`,
+            clear: () => filter({ workflow: undefined }),
+          },
+        ]
+      : []),
+    ...(days !== 7
+      ? [
+          {
+            label: `Last ${rangeLabel(days)}`,
+            clear: () => {
+              setDays(7);
+              filter({});
+            },
+          },
+        ]
+      : []),
+    ...(query.id ? [{ label: 'One delivery', clear: () => filter({ id: undefined }) }] : []),
+    ...(query.eventId
+      ? [
+          {
+            label: `Event ID: ${query.eventId}`,
+            clear: () => {
+              setFind('');
+              filter({ eventId: undefined });
+            },
+          },
+        ]
+      : []),
+    ...(query.topic
+      ? [{ label: eventName(query.topic), clear: () => filter({ topic: undefined }) }]
+      : []),
+    ...(query.channel
+      ? [{ label: channels[query.channel], clear: () => filter({ channel: undefined }) }]
+      : []),
+    ...(query.status
+      ? [
+          {
+            label: `Result: ${query.status === 'failed' ? 'Failed' : (labels[query.status as Delivery['status']] ?? 'Needs attention')}`,
+            clear: () => filter({ status: undefined }),
+          },
+        ]
+      : []),
+  ];
   // A removed destination can still have receipts in the time picker's
   // second week. Check for one only if the default view looks unused.
   const checkHistory =
@@ -610,7 +682,7 @@ function Deliveries({
     >
       {(days === 31 ? [1, 7, 14, 31] : [1, 7, 14]).map((d) => (
         <option key={d} value={d}>
-          {d === 1 ? '24 hours' : `${d} days`}
+          {rangeLabel(d)}
         </option>
       ))}
     </Select>
@@ -711,11 +783,11 @@ function Deliveries({
             onChange={(e) => filter({ channel: (e.target.value as Query['channel']) || undefined })}
           >
             <option value="">All channels</option>
-            <option value="agent">Agents</option>
-            <option value="routine">Automation destinations</option>
-            <option value="destination">Webhooks and queues</option>
-            <option value="sink">Record syncs</option>
-            <option value="hold">Paused destinations</option>
+            {Object.entries(channels).map(([key, text]) => (
+              <option key={key} value={key}>
+                {text}
+              </option>
+            ))}
           </Select>
           <Select
             label="Result"
@@ -756,6 +828,16 @@ function Deliveries({
           </Control>
           {phone && actions}
         </Toolbar>
+      )}
+      {phone && !filters && chips.length > 0 && (
+        <section
+          aria-label="Active filters"
+          className="flex flex-wrap gap-2 border-b border-rule px-4 py-2 wrap-anywhere"
+        >
+          {chips.map(({ label, clear }) => (
+            <FilterChip key={label} label={label} onRemove={clear} />
+          ))}
+        </section>
       )}
       {query.destinationId && (
         <div className="flex items-center justify-between gap-3 border-b border-rule px-4 py-1.5 text-cell md:px-6">
@@ -814,7 +896,14 @@ function Deliveries({
                 {wide && <Th width="w-[110px]">{enabled ? 'Workflow' : 'Attempts'}</Th>}
               </TableHead>
             )}
-            {list.isError || list.isPending || !rows.length ? (
+            {list.isError && !!rows.length && (
+              <TableLoadError
+                colSpan={columns}
+                what="the latest deliveries"
+                onRetry={() => void list.refetch()}
+              />
+            )}
+            {!rows.length ? (
               <TableMessage colSpan={columns}>
                 {list.isError ? (
                   <LoadError what="deliveries" onRetry={() => void list.refetch()} />
@@ -1291,7 +1380,14 @@ function History({ phone }: { phone: boolean }) {
               <Th width="w-[140px]">Receipts</Th>
             </TableHead>
           )}
-          {log.isError || log.isPending || !rows.length ? (
+          {log.isError && !!rows.length && (
+            <TableLoadError
+              colSpan={columns}
+              what="the latest events"
+              onRetry={() => void log.refetch()}
+            />
+          )}
+          {!rows.length ? (
             <TableMessage colSpan={columns}>
               {log.isError ? (
                 <LoadError what="events" onRetry={() => void log.refetch()} />

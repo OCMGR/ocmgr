@@ -402,6 +402,10 @@ phone a table has two lanes, a name over muted lines and a status over a time;
 `PhoneTableHead` names them for a screen reader. When a panel beside the table
 narrows it, drop columns with `useWidth` rather than with a CSS class: a day
 heading or a footer still counts a column that CSS hides.
+A fact whose column goes moves into the muted line under the name. A read that
+fails never clears rows already on screen: `TableLoadError` goes above them for
+a refresh and below them for a next page. Filters folded away on a phone stay in
+view as `FilterChip`s.
 
 **Toolbar** (`Toolbar`). `min-h-toolbar`, under the page header. Views or a segmented
 control on the left, then filters; search, sort and columns on the right.
@@ -474,7 +478,8 @@ person can fill it, show a clickable "Add…" in muted, so it meets 4.5:1 contra
 three sides. A dot, a 13px medium title, a muted detail line and one pink
 link on the right. Use `accent` (pink wash) for something pink owns,
 `neutral` (panel) for information and `attention` (panel, danger dot) for
-a source or destination that needs fixing. One per screen.
+a source or destination that needs fixing. One per screen. On a phone the
+detail line wraps and a wide action goes under the words.
 
 **Tabs** (`TabBar`, `Tab`, `tabClass`). 42px row, 20px apart, 13px labels; the
 current one ink and semibold on a 2px ink underline, the rest muted; a count

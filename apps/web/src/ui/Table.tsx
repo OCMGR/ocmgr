@@ -1,4 +1,5 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
+import { LoadError } from './LoadError.js';
 import { cx, textTitle } from './primitives.js';
 
 /**
@@ -128,6 +129,27 @@ export function TableMessage({ colSpan, children }: { colSpan: number; children:
         </td>
       </tr>
     </TableBody>
+  );
+}
+
+/**
+ * A read that failed, as a row of its table. When rows are already on screen
+ * they stay: a failed refresh goes above them ("the latest deliveries"), a
+ * failed next page below them ("more actions").
+ */
+export function TableLoadError({
+  colSpan,
+  what,
+  onRetry,
+}: {
+  colSpan: number;
+  what: string;
+  onRetry: () => void;
+}) {
+  return (
+    <TableMessage colSpan={colSpan}>
+      <LoadError what={what} onRetry={onRetry} />
+    </TableMessage>
   );
 }
 

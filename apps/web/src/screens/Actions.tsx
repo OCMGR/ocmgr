@@ -22,6 +22,7 @@ import {
   TableBody,
   TableFooter,
   TableHead,
+  TableLoadError,
   TableMessage,
   TableRow,
   Td,
@@ -29,6 +30,7 @@ import {
 } from '../ui/Table.js';
 import { Toolbar } from '../ui/Toolbar.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
+import { useWidth } from '../ui/useWidth.js';
 import { Workflow, wording } from './Attention.js';
 
 type Query = NonNullable<operations['list_community_actions']['parameters']['query']>;
@@ -62,6 +64,7 @@ export function Actions({
   const session = useSession().data;
   const navigate = useNavigate();
   const phone = usePhone();
+  const [box, width] = useWidth();
   const rowLinks = useRowLinks();
   const [selected, select] = useState('');
   const id = member ? selected : (initial ?? '');
@@ -107,9 +110,13 @@ export function Actions({
   });
   if (!session?.workflows) return null;
   const rows = list.data?.pages.flatMap((p) => p.actions) ?? [];
-  const columns = phone ? 2 : member ? 5 : 6;
+  // On a member page the table shares the window with the sidebar and the facts,
+  // so its own width decides when the columns become two lanes.
+  const compact = phone || width < (member ? 640 : 800);
+  const columns = compact ? 2 : member ? 5 : 6;
+  const noun = outcomes ? 'milestones and events' : 'actions';
   return (
-    <div className={cx(member && 'flex flex-col gap-3')}>
+    <div ref={box} className={cx('contain-inline-size', member && 'flex flex-col gap-3')}>
       <Toolbar
         label={outcomes ? 'Milestone filters' : 'Action filters'}
         gutter={!member}
@@ -236,7 +243,7 @@ export function Actions({
         framed={!!member}
         className={phoneGutter}
       >
-        {phone ? (
+        {compact ? (
           <PhoneTableHead first="Action" second="Outcome and time" />
         ) : (
           <TableHead sticky={!member}>
@@ -250,13 +257,17 @@ export function Actions({
             <Th width="w-[17%]">Reported by</Th>
           </TableHead>
         )}
-        {list.isError || list.isPending || !rows.length ? (
+        {list.isError && !!rows.length && !list.isFetchNextPageError && (
+          <TableLoadError
+            colSpan={columns}
+            what={`the latest ${noun}`}
+            onRetry={() => void list.refetch()}
+          />
+        )}
+        {!rows.length ? (
           <TableMessage colSpan={columns}>
             {list.isError ? (
-              <LoadError
-                what={outcomes ? 'milestones and events' : 'actions'}
-                onRetry={() => void list.refetch()}
-              />
+              <LoadError what={noun} onRetry={() => void list.refetch()} />
             ) : list.isPending ? (
               outcomes ? (
                 'Loading milestones and events…'
@@ -288,14 +299,14 @@ export function Actions({
                 return (
                   <TableRow
                     key={r.id}
-                    density={phone ? 'row' : 'compact'}
+                    density={compact ? 'row' : 'compact'}
                     className="cursor-pointer"
                   >
-                    {!phone && <Td kind="meta">{time}</Td>}
+                    {!compact && <Td kind="meta">{time}</Td>}
                     <Td kind="anchor" className="max-md:py-2.5">
                       <CellAnchor
                         secondary={
-                          phone
+                          compact
                             ? [!member && who, by, evidence].filter(Boolean).join(' · ')
                             : undefined
                         }
@@ -310,7 +321,7 @@ export function Actions({
                         </button>
                       </CellAnchor>
                     </Td>
-                    {phone ? (
+                    {compact ? (
                       <Td align="right">
                         <span className="flex justify-end">{outcome}</span>
                         <span className="block text-fine tabular-nums text-muted">{time}</span>
@@ -332,6 +343,13 @@ export function Actions({
               })}
             </TableBody>
           ))
+        )}
+        {list.isFetchNextPageError && (
+          <TableLoadError
+            colSpan={columns}
+            what={`more ${noun}`}
+            onRetry={() => void list.fetchNextPage()}
+          />
         )}
         {list.hasNextPage && (
           <TableFooter
@@ -444,7 +462,14 @@ export function MemberHistory({
             Time ({zone()})
           </Th>
         </TableHead>
-        {history.isPending || history.isError || !rows.length ? (
+        {history.isError && !!rows.length && !history.isFetchNextPageError && (
+          <TableLoadError
+            colSpan={2}
+            what={`the latest ${what}`}
+            onRetry={() => void history.refetch()}
+          />
+        )}
+        {!rows.length ? (
           <TableMessage colSpan={2}>
             {history.isPending ? (
               `Loading ${what}…`
@@ -498,6 +523,13 @@ export function MemberHistory({
               ))}
             </TableBody>
           ))
+        )}
+        {history.isFetchNextPageError && (
+          <TableLoadError
+            colSpan={2}
+            what={`earlier ${what}`}
+            onRetry={() => void history.fetchNextPage()}
+          />
         )}
         {history.hasNextPage && (
           <TableFooter

@@ -23,6 +23,7 @@ import {
   TableBody,
   TableFooter,
   TableHead,
+  TableLoadError,
   TableMessage,
   TableRow,
   Td,
@@ -107,6 +108,12 @@ const stamp = (iso: string) =>
     hour: '2-digit',
     minute: '2-digit',
   });
+const impact = (i: Item) =>
+  i.connection_id
+    ? 'Source connection'
+    : i.kind === 'request'
+      ? 'Decision'
+      : `${i.impact} ${i.impact === 1 ? 'update' : 'updates'}`;
 const tones: Record<string, ResultTone> = {
   open: 'attention',
   needs_input: 'attention',
@@ -327,7 +334,14 @@ export function Attention() {
                 </Th>
               </TableHead>
             )}
-            {q.isPending || q.isError || !q.data.items.length ? (
+            {q.isError && !!q.data?.items.length && (
+              <TableLoadError
+                colSpan={columns}
+                what="the latest issues and requests"
+                onRetry={() => void q.refetch()}
+              />
+            )}
+            {!q.data?.items.length ? (
               <TableMessage colSpan={columns}>
                 {q.isPending ? (
                   'Checking for work…'
@@ -345,7 +359,30 @@ export function Attention() {
                 {q.data.items.map((i) => (
                   <TableRow key={i.id} className="cursor-pointer" selected={i.id === search.item}>
                     <Td kind="anchor" className="max-md:py-2.5">
-                      <CellAnchor secondary={`${wording(i.kind)} · ${i.service}`}>
+                      <CellAnchor
+                        secondary={
+                          // A fact with no column of its own reads under the name.
+                          phone ? (
+                            <>
+                              <span className="block truncate">
+                                {wording(i.kind)} · {i.service}
+                              </span>
+                              <span className="block truncate">
+                                {impact(i)} · {name(i.assignee)}
+                              </span>
+                            </>
+                          ) : (
+                            [
+                              wording(i.kind),
+                              i.service,
+                              !wide && impact(i),
+                              !medium && name(i.assignee),
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
+                          )
+                        }
+                      >
                         <Link to="/attention" search={{ ...filter, item: i.id }} data-row-link>
                           {wording(i.reason)}
                         </Link>
@@ -362,15 +399,7 @@ export function Attention() {
                       </Td>
                     ) : (
                       <>
-                        {wide && (
-                          <Td>
-                            {i.connection_id
-                              ? 'Source connection'
-                              : i.kind === 'request'
-                                ? 'Decision'
-                                : `${i.impact} ${i.impact === 1 ? 'update' : 'updates'}`}
-                          </Td>
-                        )}
+                        {wide && <Td>{impact(i)}</Td>}
                         <Td>
                           <span className="flex">
                             <State item={i} />

@@ -18,6 +18,7 @@ import {
   TableBody,
   TableFooter,
   TableHead,
+  TableLoadError,
   TableMessage,
   TableRow,
   Td,
@@ -360,7 +361,14 @@ export function Automations() {
                 <Th width="w-[22%] xl:w-[25%]">Latest update</Th>
               </TableHead>
             )}
-            {results.isPending || results.isError || !rows.length ? (
+            {results.isError && !!rows.length && !results.isFetchNextPageError && (
+              <TableLoadError
+                colSpan={columns}
+                what="the latest runs"
+                onRetry={() => void results.refetch()}
+              />
+            )}
+            {!rows.length ? (
               <TableMessage colSpan={columns}>
                 {results.isError ? (
                   <LoadError what="runs" onRetry={() => void results.refetch()} />
@@ -379,6 +387,13 @@ export function Automations() {
                   ))}
                 </TableBody>
               ))
+            )}
+            {results.isFetchNextPageError && (
+              <TableLoadError
+                colSpan={columns}
+                what="older runs"
+                onRetry={() => void results.fetchNextPage()}
+              />
             )}
             <TableFooter
               colSpan={columns}
