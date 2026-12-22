@@ -108,7 +108,7 @@ export async function listAutomations(
         : sql`f.principal=${a.principal} and (${a.human} or f.client_id=${a.client}) and not(f.plan ? 'webhook_key') and exists(
  select 1 from mcp_subscriptions s where s.id=d.destination_id and s.principal=f.principal and coalesce(s.client_id,'')=f.client_id and s.expires_at>now() and mcp_subscription_authorized(s.id))`;
     const common = sql`'datum'::text origin,encode(sha256(convert_to(f.workspace_id::text||':datum:'||f.subscription_id,'UTF8')),'hex') workflow_id,f.plan->>'name' as name,coalesce(f.plan->>'agent',case when d.tenant='routine' then 'Claude' else 'Agent' end) executor,
- d.id dispatch,d.event_key,d.destination_id,d.tenant,c.member_id direct,b.topic trigger,coalesce(b.state,c.status) delivery,
+ d.id dispatch,d.event_key,d.destination_id,d.tenant,c.member_id direct,b.topic,coalesce(b.state,c.status) delivery,
  to_char(coalesce(b.last_at,c.created_at) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') received_at,
  f.revision,coalesce(b.id::text,c.id) receipt,${a.human || a.operator ? sql`case when c.session_url ~ '^https://chatgpt[.]com/c/[a-zA-Z0-9_-]{1,128}$' then c.session_url when c.session_url ~ '^https://claude[.]ai/code/session_[A-Za-z0-9_-]{1,200}$' then c.session_url end` : sql`null::text`} session_url`;
     const tables = sql`join workflow_definitions f on f.id=d.definition_id
@@ -135,7 +135,7 @@ export async function listAutomations(
       sql`select a.id,a.occurred_at stamp,
  case a.state when 'succeeded' then 'completed' when 'failed' then 'failed' else 'unknown' end state,'slack'::text origin,encode(sha256(convert_to(a.workspace_id::text||':slack:'||a.client_id,'UTF8')),'hex') workflow_id,
  ${a.human ? sql`coalesce(left(c.name,128),'Slack workflow')` : sql`'Slack workflow'::text`} name,
- 'Slack'::text executor,null::uuid dispatch,null::text event_key,null::text destination_id,null::text tenant,null::uuid direct,null::text trigger,null::text delivery,null::text received_at,null::int revision,null::text receipt,null::text session_url
+ 'Slack'::text executor,null::uuid dispatch,null::text event_key,null::text destination_id,null::text tenant,null::uuid direct,null::text topic,null::text delivery,null::text received_at,null::int revision,null::text receipt,null::text session_url
  from community_actions a join community_action_subjects s on s.action_id=a.id and s.role='execution'
  ${a.human ? sql`left join connections c on c.id::text=a.client_id` : sql.empty()}
  where a.principal='workspace' and a.kind='slack_workflow'`,
@@ -146,6 +146,11 @@ export async function listAutomations(
       z.infer<typeof row> & { storedMember: string | null }
     >(sql`with page as materialized (select * from (${sql.join(branches, sql` union all `)}) u order by stamp desc,type desc,id desc limit ${take})
  select p.*, null::text subject,
+ -- Routine sends have no outbox receipt, and a receipt can predate its topic.
+ coalesce(p.topic,
+ (select e.topic from outbound_events e where e.id=case when split_part(p.event_key,'.',1) ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then split_part(p.event_key,'.',1)::uuid end),
+ (select case when ms.member_id is null then 'organisation.sent' else 'member.sent' end from agent_member_sends ms where ms.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then p.event_key::uuid end and ms.subscription_id=p.destination_id),
+ case when starts_with(p.event_key,'member_') then 'member.sent' when starts_with(p.event_key,'organisation_') then 'organisation.sent' end) as trigger,
  ${
    showNames
      ? sql`coalesce(p.direct,

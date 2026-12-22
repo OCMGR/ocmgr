@@ -108,6 +108,10 @@ export function RunState({ state, row }: { state: string; row: Run | undefined }
           : 'quiet';
   return <ResultDot tone={tone}>{title}</ResultDot>;
 }
+const startedBy = (topic: string) =>
+  ['member.sent', 'organisation.sent'].includes(topic)
+    ? 'Sent by hand'
+    : wording(topic.replaceAll('.', '_')).replace('rganisation', 'rganization');
 export function RunDetail({
   id,
   pending,
@@ -196,19 +200,23 @@ export function RunDetail({
     (row?.attention?.kind === 'request' ||
       row?.reason === 'approval_required' ||
       row?.reason === 'input_required');
+  // The step's own reason decides: an answer is not an approval.
+  const input = needs && row?.reason === 'input_required';
   const message = pending
     ? `${executor} received the event. No progress has been reported yet.`
-    : needs
-      ? 'Someone needs to review this run before it can continue.'
-      : state === 'failed'
-        ? 'The workflow reported a failure. Check the last successful step before retrying.'
-        : state === 'completed'
-          ? provider
-            ? `${executor} finished the run. Individual actions need separate confirmation.`
-            : 'The workflow reported that it finished.'
-          : state === 'waiting'
-            ? 'The workflow is waiting for an update.'
-            : 'Review the latest reported progress.';
+    : input
+      ? 'The workflow needs more information before it can continue.'
+      : needs
+        ? 'Someone needs to review this run before it can continue.'
+        : state === 'failed'
+          ? 'The workflow reported a failure. Check the last successful step before retrying.'
+          : state === 'completed'
+            ? provider
+              ? `${executor} finished the run. Individual actions need separate confirmation.`
+              : 'The workflow reported that it finished.'
+            : state === 'waiting'
+              ? 'The workflow is waiting for an update.'
+              : 'Review the latest reported progress.';
   const external = url && (
     <a className={controlClass('accent')} href={url} target="_blank" rel="noopener noreferrer">
       {url === zapHistory
@@ -235,11 +243,13 @@ export function RunDetail({
   const failed = state === 'failed';
   const guidance = pending
     ? 'Check for an existing action before trying again.'
-    : needs
-      ? 'Wait for a reported decision.'
-      : failed
-        ? 'Check the failed step first.'
-        : null;
+    : input
+      ? 'Check for updates after you answer.'
+      : needs
+        ? 'Wait for a reported decision.'
+        : failed
+          ? 'Check the failed step first.'
+          : null;
   const notice = (pending || needs || provider || failed || attention) && (
     <div className="flex flex-col gap-2">
       <Callout
@@ -247,22 +257,26 @@ export function RunDetail({
         title={
           pending
             ? `Check ${executor === 'Zapier' ? 'Zap History' : executor} before sending again`
-            : needs
-              ? `Review in ${executor}`
-              : failed
-                ? row?.reason === 'connection'
-                  ? `Check the connection in ${executor}`
-                  : 'Review the failure'
-                : 'Check the individual actions'
+            : input
+              ? `Answer in ${executor}`
+              : needs
+                ? `Review in ${executor}`
+                : failed
+                  ? row?.reason === 'connection'
+                    ? `Check the connection in ${executor}`
+                    : 'Review the failure'
+                  : 'Check the individual actions'
         }
         detail={
           pending
             ? 'A filter may have stopped it, or it may still run.'
-            : needs
-              ? 'Opening a session does not approve a request.'
-              : failed
-                ? 'Starting again could repeat work already done.'
-                : 'Turn on step reporting to follow each action.'
+            : input
+              ? 'The run continues once it has the information it asked for.'
+              : needs
+                ? 'Opening a session does not approve a request.'
+                : failed
+                  ? 'Starting again could repeat work already done.'
+                  : 'Turn on step reporting to follow each action.'
         }
         action={action && <span className="max-md:hidden">{action}</span>}
       />
@@ -271,7 +285,7 @@ export function RunDetail({
   );
   const facts = [
     ['Subject', row?.subject],
-    ['Started by', row?.trigger && wording(row.trigger.replaceAll('.', '_'))],
+    ['Started by', row?.trigger && startedBy(row.trigger)],
     ['Delivery', row?.delivery && wording(row.delivery)],
     ['Evidence', pending ? 'Delivery only' : provider ? 'Provider run status' : 'Workflow reports'],
     ['Started', row && new Date(row.at).toLocaleString()],

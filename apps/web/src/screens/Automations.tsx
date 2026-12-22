@@ -52,15 +52,17 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
       ? (r.step ? wording(r.step) + ' · ' : '') + 'Connection problem'
       : r.reason === 'approval_required'
         ? 'Review request'
-        : r.step
-          ? wording(r.step)
-          : r.type === 'pending_dispatch'
-            ? r.executor === 'Zapier'
-              ? 'Check Zap History'
-              : 'Awaiting report'
-            : r.type === 'provider_execution'
-              ? 'Independent run'
-              : 'No step reports';
+        : r.reason === 'input_required'
+          ? 'Answer needed'
+          : r.step
+            ? wording(r.step)
+            : r.type === 'pending_dispatch'
+              ? r.executor === 'Zapier'
+                ? 'Check Zap History'
+                : 'Awaiting report'
+              : r.type === 'provider_execution'
+                ? 'Independent run'
+                : 'No step reports';
   const subject = r.subject ?? (r.origin === 'slack' ? 'Slack' : undefined);
   const time = (
     <time dateTime={r.at} title={at.toLocaleString()}>
@@ -228,7 +230,7 @@ export function Automations() {
         <Toolbar label="Run filters">
           <Select
             label="Run period"
-            className="w-[140px]"
+            className="w-[130px]"
             value={range}
             onChange={(e) => {
               if (e.target.value === 'custom') {
@@ -254,7 +256,7 @@ export function Automations() {
             <>
               <input
                 list="run-workflows"
-                className={cx(inputClass, 'w-[170px]')}
+                className={cx(inputClass, 'w-[150px]')}
                 key={`workflow${filters.workflow}`}
                 aria-label="Workflow"
                 defaultValue={filters.workflow}
@@ -271,7 +273,7 @@ export function Automations() {
               </datalist>
               <Select
                 label="Origin"
-                className="w-[160px]"
+                className="w-[140px]"
                 value={filters.origin ?? ''}
                 onChange={(e) => apply('origin', e.target.value)}
               >
@@ -281,7 +283,7 @@ export function Automations() {
               </Select>
               <Select
                 label="Run status"
-                className="w-[140px]"
+                className="w-[130px]"
                 value={filters.state ?? ''}
                 onChange={(e) => apply('state', e.target.value)}
               >
@@ -372,10 +374,10 @@ export function Automations() {
                   Time ({zone()})
                 </Th>
                 <Th>Workflow</Th>
-                <Th width="w-[13%]">Runs in</Th>
-                <Th width="w-[15%]">Subject</Th>
+                <Th width="w-[12%]">Runs in</Th>
+                <Th width="w-[13%]">Subject</Th>
                 <Th width="w-[14%]">Status</Th>
-                <Th width="w-[25%]">Latest update</Th>
+                <Th width="w-[22%] xl:w-[25%]">Latest update</Th>
               </TableHead>
             )}
             {results.isPending || results.isError || !rows.length ? (

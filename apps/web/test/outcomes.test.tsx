@@ -1,6 +1,13 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  type Counts,
+  type Definition,
+  type Options,
+  question,
+  sentence,
+} from '../src/screens/outcome-model.js';
 import { mountAt } from './render.js';
 import { reset, server } from './server.js';
 
@@ -234,4 +241,112 @@ it('filters the underlying report by action timing across pages', async () => {
   await screen.findByText('No entries in this selection.');
   expect(seen.at(-1)).toContain('timing=before');
   expect(seen.at(-1)).toContain('state=met');
+});
+
+const start = '5a0b2f0e-6f0a-4f53-9a51-0f6f0f6b7c12';
+const awkward = {
+  ...definition,
+  start: 'segment',
+  startSegment: start,
+  hours: 1,
+  audience: [{ type: 'segment', id: start, exclude: false }],
+};
+it('keeps awkward segment names as written and shows times for a short window', async () => {
+  const totals = { ...counts, met: 3, missed: 0 };
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        plans: [{ ...options.plans[0], definition: awkward }],
+        summary: [{ ...totals, plan: id, current: true }],
+        segments: [
+          { id, name: 'Came back' },
+          { id: start, name: 'Quiet for 60 days' },
+        ],
+      }),
+    ),
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({
+        revision: 1,
+        definition: awkward,
+        counts: totals,
+        previous: totals,
+        entries: [
+          {
+            id: 'entry',
+            member: id,
+            name: 'Ada Chen',
+            state: 'met',
+            start: '2026-12-22T09:00:00.000Z',
+            deadline: '2026-12-22T10:00:00.000Z',
+            observed: '2026-12-22T09:35:00.000Z',
+          },
+        ],
+        next: null,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outcomes');
+  expect(
+    await screen.findByText(
+      '3 of 3 members entered Came back within 1 hour of entering Quiet for 60 days.',
+    ),
+  ).toBeVisible();
+  expect(screen.getByText(/^In Quiet for 60 days · 20 pending/)).toBeVisible();
+  await user.click(screen.getByRole('link', { name: /Explore results/ }));
+  expect(await screen.findByText('Enter Quiet for 60 days → Enter Came back')).toBeVisible();
+  expect(
+    screen.getByText(
+      'Enter Came back within 1 hour of entering Quiet for 60 days. In Quiet for 60 days at the start.',
+    ),
+  ).toBeVisible();
+  const row = within(screen.getByRole('row', { name: /Ada Chen/ }));
+  const moment = (iso: string) =>
+    new Date(iso).toLocaleString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  expect(row.getByText(moment('2026-12-22T09:00:00.000Z'))).toBeVisible();
+  expect(row.getByText(moment('2026-12-22T10:00:00.000Z'))).toBeVisible();
+  expect(row.getByText(`${moment('2026-12-22T09:35:00.000Z')} · 35 min`)).toBeVisible();
+});
+it('words every start and goal around names it cannot predict', () => {
+  const o = {
+    ...options,
+    segments: [
+      { id, name: 'Came back' },
+      { id: start, name: 'Quiet for 60 days' },
+    ],
+    rules: [{ id, name: 'waiting > 4h?' }],
+    workflows: [{ id: 'w', name: 'Say hi (v2)' }],
+    sources: [{ id: 's', name: 'Discourse' }],
+  } as unknown as Options;
+  const say = (d: object, c: object = counts) => {
+    const plan = { ...definition, hours: 48, ...d } as Definition;
+    return [question(plan, o), sentence(plan, o, c as Counts)];
+  };
+  expect(say({})).toEqual([
+    'Do members enter Came back within 2 days of their first contribution?',
+    '3 of 10 members entered Came back within 2 days of their first contribution.',
+  ]);
+  expect(say({ start: 'workflow', workflow: 'w', goal: 'contribution' })).toEqual([
+    'Do members make a contribution within 2 days of the start of Say hi (v2)?',
+    '3 of 10 members met the goal within 2 days of the start of Say hi (v2).',
+  ]);
+  expect(
+    say({
+      start: 'activity',
+      startActivity: 'event_attended',
+      startSource: 's',
+      goal: 'activity',
+      goalActivity: 'issue_opened',
+    })[0],
+  ).toBe('Do members record “issue opened” within 2 days of “event attended” on Discourse?');
+  expect(say({ start: 'question', rule: id, goal: 'team_reply' })).toEqual([
+    'Does the team reply in the same thread within 2 days of the alert?',
+    '3 of 10 questions received a team reply within 2 days of the alert.',
+  ]);
+  expect(say({}, { ...counts, met: 0, missed: 0 })[1]).toBe('Waiting for complete results.');
 });

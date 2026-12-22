@@ -38,6 +38,8 @@ import {
   type Options,
   type Plan,
   rate,
+  sentence,
+  startPoint,
   startText,
   success,
   type Template,
@@ -327,15 +329,14 @@ export function Outcomes() {
                 >
                   <h2 className="text-section font-semibold text-ink">{lead.name}</h2>
                   <p className="text-fact text-ink">
-                    {headline(lead.definition, o, counted(lead.id, true))} within{' '}
-                    {duration(lead.definition.hours)} from{' '}
-                    {startText(lead.definition, o).toLowerCase()}.
+                    {sentence(lead.definition, o, counted(lead.id, true))}
                   </p>
                   <div className="flex flex-wrap items-center gap-3">
                     <Link className={textLink} to="/outcomes" search={{ ...search, plan: lead.id }}>
                       Explore results →
                     </Link>
                     <span className="text-fine text-muted">
+                      {!!lead.definition.audience.length && `${audience(lead.definition, o)} · `}
                       {counted(lead.id, true)?.pending ?? 0} pending ·{' '}
                       {counted(lead.id, true)?.incomplete ?? 0} incomplete
                     </span>
@@ -468,6 +469,24 @@ type Entry = Report['entries'][number];
 const date = (s: string) =>
   new Date(s).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const time = (s: string) => new Date(s).toLocaleString();
+/** Entries with a window this short need times: every date would read the same. */
+const shortWindow = 72;
+const moment = (s: string) =>
+  new Date(s).toLocaleString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+/** How long after the start something happened. */
+export function elapsed(start: string, end: string, hours: number) {
+  const minutes = Math.floor((Date.parse(end) - Date.parse(start)) / 60000);
+  return hours > shortWindow
+    ? `Day ${Math.floor(minutes / 1440) + 1}`
+    : minutes < 60
+      ? `${minutes} min`
+      : `${Math.floor(minutes / 60)} h`;
+}
 function resultLabel(e: Entry, follow: boolean) {
   if (e.state !== 'met') return e.state === 'missed' ? 'Missed deadline' : capital(words(e.state));
   if (!follow) return 'Met';
@@ -587,6 +606,7 @@ function Results({
   const every = c ? measured(c) + c.pending + c.incomplete : 0;
   const startTitle = startText(d, o),
     successTitle = success(d, o);
+  const when = d.hours > shortWindow ? date : moment;
   const columns = phone ? 2 : 6;
   return (
     <>
@@ -666,7 +686,7 @@ function Results({
           >
             <h2 className="text-fact font-semibold text-ink">{headline(d, o, c)}</h2>
             <p className="text-row text-muted">
-              {goal(d, o)} from {startTitle.toLowerCase()}. {audience(d, o)} at the start.
+              {goal(d, o)} of {startPoint(d, o)}. {audience(d, o)} at the start.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -792,11 +812,11 @@ function Results({
               {!phone && (
                 <>
                   <Th width="w-[15%]" title={startTitle}>
-                    <span className="block truncate">{startTitle}</span>
+                    Started
                   </Th>
                   <Th width="w-[15%]">{follow ? action : 'Deadline'}</Th>
                   <Th width="w-[18%]" title={successTitle}>
-                    <span className="block truncate">{successTitle}</span>
+                    Goal met
                   </Th>
                 </>
               )}
@@ -821,12 +841,9 @@ function Results({
                   ? e.action
                     ? `Reported ${words(e.action)}`
                     : 'No report'
-                  : date(e.deadline);
+                  : when(e.deadline);
                 const observed =
-                  e.observed &&
-                  date(e.observed) +
-                    ' · Day ' +
-                    (Math.floor((Date.parse(e.observed) - Date.parse(e.start)) / 86400000) + 1);
+                  e.observed && `${when(e.observed)} · ${elapsed(e.start, e.observed, d.hours)}`;
                 const outcome = (
                   <span className="flex">
                     <ResultDot tone={tones[e.state] ?? 'quiet'}>{resultLabel(e, follow)}</ResultDot>
@@ -851,7 +868,7 @@ function Results({
                             phone ? (
                               <>
                                 <span className="block truncate">
-                                  Started {date(e.start)} · {follow ? followed : `Due ${followed}`}
+                                  Started {when(e.start)} · {follow ? followed : `Due ${followed}`}
                                 </span>
                                 {observed && (
                                   <span className="block truncate">Observed {observed}</span>
@@ -871,7 +888,7 @@ function Results({
                       </Td>
                       {!phone && (
                         <>
-                          <Td kind="meta">{date(e.start)}</Td>
+                          <Td kind="meta">{when(e.start)}</Td>
                           <Td kind="meta">{followed}</Td>
                           <Td kind="meta">{observed || '—'}</Td>
                         </>

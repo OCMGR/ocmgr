@@ -34,6 +34,7 @@ import {
   type Plan,
   preset,
   question,
+  startPoint,
   starts,
   startText,
   success,
@@ -689,7 +690,7 @@ export function Builder({
           hours
         </label>
       )}
-      <span>{chosen ? `from ${startText(d, o).toLowerCase()}` : 'from the start'}</span>
+      <span>{chosen ? `after ${startPoint(d, o)}` : 'after the start'}</span>
     </div>,
     <div key="follow" className="flex flex-col gap-2">
       {d.start === 'question' ? (
@@ -788,7 +789,7 @@ export function Builder({
   };
   const example = ready && [
     [
-      'Day 1',
+      d.hours >= 96 ? 'Day 1' : 'At the start',
       d.start === 'first'
         ? 'Ada posts for the first time'
         : d.start === 'segment'

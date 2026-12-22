@@ -739,3 +739,45 @@ it('keeps a bad session and a lookalike Fire URL out of receipt links and send a
       .action?.label,
   ).toBe('Open run');
 });
+
+it.each([
+  ['member.tagged', 'Member tagged'],
+  ['segment.member_entered', 'Segment member entered'],
+  ['organisation.created', 'Organization created'],
+  ['member.sent', 'Sent by hand'],
+])('asks for input rather than an approval, on a run started by %s', async (trigger, started) => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000102';
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Plan a meetup',
+            executor: 'n8n',
+            state: 'waiting',
+            reason: 'input_required',
+            step: 'Venue',
+            attention: { id, kind: 'request' },
+            evidence: 'agent_report',
+            trigger,
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, name: 'Plan a meetup', state: 'waiting', plan: [], updates: [] }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  await user.click(await screen.findByRole('link', { name: /Answer needed/ }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Answer in n8n')).toBeVisible();
+  expect(run.queryByText(/approve|decision|review/i)).toBeNull();
+  expect(run.getByText(started)).toBeVisible();
+});

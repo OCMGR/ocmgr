@@ -833,6 +833,9 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         sql`insert into routine_destinations(id,url,topics,token_enc) values(${subscription},'https://example.invalid','{}','test')`,
       );
       await tx.execute(
+        sql`insert into outbound_events(id,topic,payload,occurred_at) values(${event},'member.tagged','{}',now())`,
+      );
+      await tx.execute(
         sql`insert into routine_deliveries(id,destination_id,event_id,status,manual,session_url) values(${delivery},${subscription},${event},'success',true,'https://claude.ai/code/session_valid')`,
       );
       expect(await routineReportContext(tx, subscription, event, delivery)).toBe('');
@@ -850,6 +853,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           type: 'pending_dispatch',
           receipt: delivery,
           session_url: 'https://claude.ai/code/session_valid',
+          trigger: 'member.tagged',
         },
       ]);
       const run = await startRun(tx, reporter, {
@@ -860,12 +864,22 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect(run).not.toHaveProperty('session_url');
       expect((await listAutomations(tx, other, { limit: 10 })).runs).toEqual([]);
       expect((await listAutomations(tx, owner, { limit: 10 })).runs).toMatchObject([
-        { type: 'run', id: run.id, receipt: delivery },
+        { type: 'run', id: run.id, receipt: delivery, trigger: 'member.tagged' },
       ]);
       await tx.execute(
         sql`update routine_deliveries set session_url='https://claude.ai.example.invalid/code/session_fake' where id=${delivery}`,
       );
       expect((await listAutomations(tx, owner, { limit: 10 })).runs[0]?.session_url).toBeNull();
+      for (const sent of ['member', 'organisation']) {
+        const byHand = `rd_${randomUUID()}`,
+          sentEvent = `${sent}_${randomUUID()}`;
+        await tx.execute(
+          sql`insert into routine_deliveries(id,destination_id,event_id,status,manual) values(${byHand},${subscription},${sentEvent},'success',true)`,
+        );
+        await routineReportContext(tx, subscription, sentEvent, byHand);
+        const { runs } = await listAutomations(tx, owner, { limit: 10 });
+        expect(runs.find((r) => r.receipt === byHand)?.trigger).toBe(`${sent}.sent`);
+      }
     });
     await t.superuser.query('update api_keys set revoked_at=now() where id=$1', [key]);
     await expect(

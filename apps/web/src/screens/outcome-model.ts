@@ -18,7 +18,7 @@ export const duration = (hours: number) =>
 export const goals = {
   contribution: 'Make a contribution',
   activity: 'Record an activity',
-  segment: 'Join a segment',
+  segment: 'Enter a segment',
   reply: 'Reply to another member’s question',
   team_reply: 'Team replies in the same thread',
 };
@@ -32,9 +32,9 @@ export const starts = {
 export function goal(d: Definition, o: Options) {
   return (
     (d.goal === 'segment'
-      ? `Join ${o.segments.find((s) => s.id === d.goalSegment)?.name ?? 'a segment'}`
+      ? `Enter ${o.segments.find((s) => s.id === d.goalSegment)?.name ?? 'a segment'}`
       : d.goal === 'activity'
-        ? words(d.goalActivity ?? 'Record an activity')
+        ? `Record ${d.goalActivity ? `“${words(d.goalActivity)}”` : 'an activity'}`
         : goals[d.goal]) +
     ' within ' +
     duration(d.hours)
@@ -145,12 +145,30 @@ export function startText(d: Definition, o: Options) {
     case 'question':
       return d.rule ? label(o.rules, d.rule) : starts.question;
     case 'segment':
-      return d.startSegment ? `Enters ${label(o.segments, d.startSegment)}` : starts.segment;
+      return d.startSegment ? `Enter ${label(o.segments, d.startSegment)}` : starts.segment;
     case 'workflow':
       return d.workflow ? `${label(o.workflows, d.workflow)} starts` : starts.workflow;
     case 'activity':
       return (
         (d.startActivity ? words(d.startActivity) : starts.activity) +
+        (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
+      );
+  }
+}
+/** The start, worded to follow "within 1 hour of". Segment names are never bent to fit. */
+export function startPoint(d: Definition, o: Options) {
+  switch (d.start) {
+    case 'first':
+      return 'their first contribution';
+    case 'question':
+      return 'the alert';
+    case 'segment':
+      return `entering ${d.startSegment ? label(o.segments, d.startSegment) : 'a segment'}`;
+    case 'workflow':
+      return d.workflow ? `the start of ${label(o.workflows, d.workflow)}` : 'the workflow start';
+    case 'activity':
+      return (
+        (d.startActivity ? `“${words(d.startActivity)}”` : 'the activity') +
         (d.startSource ? ` on ${label(o.sources, d.startSource)}` : '')
       );
   }
@@ -169,56 +187,29 @@ export function success(d: Definition, o: Options) {
   return verb + (d.source ? ` on ${label(o.sources, d.source)}` : '');
 }
 export function question(d: Definition, o: Options) {
-  const when = ` within ${duration(d.hours)}`;
-  const group = d.audience.find((c) => c.type === 'segment' && !c.exclude);
-  const members =
-    group && d.match === 'all' ? label(o.segments, group.id).toLowerCase() : 'members';
-  if (d.goal === 'segment' && d.start === 'first' && d.goalSegment)
-    return (
-      'Do ' +
-      members +
-      ' become ' +
-      label(o.segments, d.goalSegment).toLowerCase() +
-      when +
-      ' of their first contribution?'
-    );
-  if (d.goal === 'reply' && d.start === 'segment' && d.startSegment)
-    return (
-      'Do ' +
-      label(o.segments, d.startSegment).toLowerCase() +
-      ' ' +
-      (d.audience.length ? `${audience(d, o).replace(/^./, (c) => c.toLowerCase())} ` : '') +
-      'reply to another member’s question' +
-      (d.source ? ` on ${label(o.sources, d.source)}` : '') +
-      when +
-      '?'
-    );
-  if (d.goal === 'team_reply') return `Does the team reply in the same thread${when} of the alert?`;
-  const predicate = success(d, o).replace(/^./, (c) => c.toLowerCase());
-  return `After “${startText(d, o)}”, do ${members} ${predicate}${when}?`;
+  const when = ` within ${duration(d.hours)} of ${startPoint(d, o)}?`;
+  if (d.goal === 'team_reply') return `Does the team reply in the same thread${when}`;
+  const goal =
+    d.goal === 'activity' && d.goalActivity
+      ? `record “${words(d.goalActivity)}”` + (d.source ? ` on ${label(o.sources, d.source)}` : '')
+      : success(d, o).replace(/^./, (c) => c.toLowerCase());
+  return `Do members ${goal}${when}`;
 }
 export const measured = (c?: Counts) => (c ? c.met + c.missed : 0);
 export function headline(d: Definition, o: Options, c: Counts | undefined) {
   if (!c || !measured(c)) return 'Waiting for complete results';
-  const total = `${c.met} of ${measured(c)}`;
-  const group = d.match === 'all' && d.audience.find((a) => a.type === 'segment' && !a.exclude);
-  const who =
-    d.start === 'question'
-      ? 'questions'
-      : d.once
-        ? group
-          ? label(o.segments, group.id).toLowerCase()
-          : 'members'
-        : 'entries';
+  const who = d.start === 'question' ? 'questions' : d.once ? 'members' : 'entries';
   return (
-    total +
-    ' ' +
-    who +
-    ' ' +
+    `${c.met} of ${measured(c)} ${who} ` +
     (d.goal === 'segment' && d.goalSegment && d.once && d.start !== 'question'
-      ? `became ${label(o.segments, d.goalSegment).toLowerCase()}`
+      ? `entered ${label(o.segments, d.goalSegment)}`
       : d.goal === 'team_reply'
         ? 'received a team reply'
         : 'met the goal')
   );
 }
+/** The headline with its time limit, as one sentence. */
+export const sentence = (d: Definition, o: Options, c: Counts | undefined) =>
+  measured(c)
+    ? `${headline(d, o, c)} within ${duration(d.hours)} of ${startPoint(d, o)}.`
+    : `${headline(d, o, c)}.`;
