@@ -974,6 +974,42 @@ it.each([
   expect(await within(now).findByText('Completed')).toBeVisible();
 });
 
+it('reads a run again when its receipt moved on while the run was loading', async () => {
+  const id = '018f0000-0000-7000-8000-000000000107';
+  const link = 'https://gateway.example.com/automations?job=welcome&run=1';
+  let state = 'waiting';
+  let answer = () => {};
+  const late = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const read = vi.fn();
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', async () => {
+      const body = { id, state, name: 'Welcome', agent: 'OpenClaw', plan: [], updates: [] };
+      read(state);
+      if (state === 'waiting') await late;
+      return HttpResponse.json({ ...body, link: body.state === 'completed' ? link : null });
+    }),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: id, workflow: state }] }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
+  await waitFor(() => expect(read).toHaveBeenCalledWith('waiting'));
+  state = 'completed';
+  await user.click(screen.getByLabelText('Refresh deliveries'));
+  await screen.findByRole('link', { name: /View run · Completed/ });
+  answer();
+  expect(await screen.findByRole('link', { name: 'Open this run in OpenClaw ↗' })).toHaveAttribute(
+    'href',
+    link,
+  );
+  expect(read.mock.calls).toEqual([['waiting'], ['completed']]);
+});
+
 it.each([
   ['member.tagged', 'Member tagged'],
   ['segment.member_entered', 'Segment member entered'],

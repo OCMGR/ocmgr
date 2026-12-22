@@ -1088,14 +1088,16 @@ function Receipt({
   });
   const session = agentSessionHref(row.sessionUrl);
   const run = useWorkflowRun(target.runLabel && row.runId ? row.runId : null);
-  // A refreshed receipt can be ahead of the run kept for its details page.
+  // A refreshed receipt can be ahead of the run kept for its details page, or of
+  // one that was still loading when the receipt moved on.
   const workspace = useSession().data?.activeWorkspaceId;
+  const loaded = run.data?.state;
   useEffect(() => {
     if (!row.runId || !row.workflow) return;
     const queryKey = [...runsKey(workspace), row.runId];
-    const kept = cache.getQueryData<{ state: string }>(queryKey);
-    if (kept && kept.state !== row.workflow) void cache.invalidateQueries({ queryKey });
-  }, [cache, workspace, row.runId, row.workflow]);
+    const kept = loaded ?? cache.getQueryData<{ state: string }>(queryKey)?.state;
+    if (kept && kept !== row.workflow) void cache.invalidateQueries({ queryKey });
+  }, [cache, workspace, row.runId, row.workflow, loaded]);
   const received = row.status === 'received';
   const note = received
     ? row.runId
