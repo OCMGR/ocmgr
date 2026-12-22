@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, unwrap } from '../../api/client.js';
+import { api, type Json200, unwrap } from '../../api/client.js';
 import { useSession } from '../../api/session.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { LoadError } from '../../ui/LoadError.js';
@@ -7,6 +7,8 @@ import { Control, Panel } from '../../ui/primitives.js';
 import { StatusWord } from '../../ui/StatusWord.js';
 import { useToast } from '../../ui/Toast.js';
 import { message } from './shared.js';
+
+type Addresses = Json200<'list_run_link_addresses'>;
 
 /**
  * The agent addresses an owner allowed or declined for run links. Decisions
@@ -19,9 +21,10 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
   const workspace = session?.activeWorkspaceId;
   const cache = useQueryClient();
   const toast = useToast();
+  // Under the runs' own key, so a decision made on either screen refreshes both.
+  const queryKey = ['attention', workspace, 'run', 'addresses'];
   const list = useQuery({
-    // Under the runs' own key, so a decision made on either screen refreshes both.
-    queryKey: ['attention', workspace, 'run', 'addresses'],
+    queryKey,
     enabled: isOwner && session?.workflows === true,
     queryFn: async () => unwrap(await api.GET('/v1/run-link-addresses')),
   });
@@ -32,6 +35,12 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
           params: { path: { id } },
           body: { allowed },
         }),
+      ),
+    // Show the saved choice even if the refresh below fails.
+    onSuccess: (saved) =>
+      cache.setQueryData<Addresses>(
+        queryKey,
+        (old) => old && { addresses: old.addresses.map((r) => (r.id === saved.id ? saved : r)) },
       ),
     onError: (error) => toast({ message: message(error) }),
     onSettled: () => cache.invalidateQueries({ queryKey: ['attention', workspace, 'run'] }),
@@ -49,13 +58,17 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
           Run links
         </h3>
         <p className="text-base leading-5 text-muted">
-          Your team can open a run where it happened. Each choice covers every run from that address
-          until an owner changes it.
+          Your team can open a run where it happened. Each choice covers every run from that agent
+          at that address until an owner changes it.
         </p>
       </div>
-      {rows.length === 0 ? (
-        <LoadError what="run links" onRetry={() => void list.refetch()} />
-      ) : (
+      {list.isError && (
+        <LoadError
+          what={rows.length ? 'the latest run links' : 'run links'}
+          onRetry={() => void list.refetch()}
+        />
+      )}
+      {rows.length > 0 && (
         <Panel className="overflow-hidden">
           <div className="settings-table-row settings-table-head hidden bg-panel text-fine text-muted md:grid">
             <span>Address</span>

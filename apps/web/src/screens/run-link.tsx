@@ -36,7 +36,9 @@ export function RunLink({
           body: { address: reported?.address ?? '', allowed },
         }),
       ),
-    // One decision covers every run from the address, not only this one.
+    // Show the saved choice even if the refresh below fails.
+    onSuccess: (saved) => cache.setQueryData(['attention', workspace, 'run', run.id], saved),
+    // One decision covers every run from this agent at the address, not only this one.
     onSettled: () => cache.invalidateQueries({ queryKey: ['attention', workspace, 'run'] }),
   });
   const host = reported?.address.replace('https://', '');

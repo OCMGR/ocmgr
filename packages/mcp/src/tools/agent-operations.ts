@@ -204,7 +204,7 @@ export const decide_run_link = defineTool({
   name: 'decide_run_link',
   title: 'Allow or stop links to the address an agent reported',
   description:
-    'Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that address. Only a signed-in owner or the operator at a terminal can decide.',
+    'Allow or stop links from Datum to the gateway address an agent reported on a run. The decision covers every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.',
   input: linkDecisionInput,
   output: runOutput,
   annotations: WRITE('Allow or stop links to the address an agent reported', true),
@@ -242,7 +242,7 @@ export const update_run_link_address = defineTool({
   name: 'update_run_link_address',
   title: 'Withdraw or restore run links to an agent address',
   description:
-    'Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that address. Only a signed-in owner or the operator at a terminal can decide.',
+    'Withdraw or restore run links to an agent address an owner already decided on. It needs no current run and applies to every run from that agent at that address. Only a signed-in owner or the operator at a terminal can decide.',
   input: linkAddressInput,
   output: linkAddressOutput,
   annotations: WRITE('Withdraw or restore run links to an agent address', true),

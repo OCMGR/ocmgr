@@ -700,10 +700,15 @@ it('asks an owner about a reported address, then links the run to OpenClaw', asy
     link_address: { address, state },
   });
   const decided = vi.fn();
+  let broken = false;
   setAuth({ workflows: true });
   server.use(
     http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
-    http.get('/v1/workflow-runs/:id', () => HttpResponse.json(body())),
+    http.get('/v1/workflow-runs/:id', () =>
+      broken
+        ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'No.' } }, { status: 500 })
+        : HttpResponse.json(body()),
+    ),
     http.post('/v1/workflow-runs/:id/link', async ({ request }) => {
       const choice = (await request.json()) as { address: string; allowed: boolean };
       decided(choice);
@@ -729,7 +734,10 @@ it('asks an owner about a reported address, then links the run to OpenClaw', asy
 
   // The run details are where an owner reverses it.
   await user.click(screen.getByRole('link', { name: /View run/ }));
-  await user.click(await screen.findByRole('button', { name: 'Stop linking' }));
+  const stop = await screen.findByRole('button', { name: 'Stop linking' });
+  // The saved choice shows even if the run cannot refresh after it.
+  broken = true;
+  await user.click(stop);
   expect(await screen.findByRole('button', { name: 'Allow links' })).toBeVisible();
   expect(screen.queryByRole('link', { name: /in OpenClaw/ })).toBeNull();
   expect(decided).toHaveBeenLastCalledWith({ address, allowed: false });
