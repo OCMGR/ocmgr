@@ -909,7 +909,9 @@ export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
             ? 'Only a workspace owner can change destinations.'
             : !sink.verifiedAt
               ? 'Verify this sink before switching it on, so records are matched on our key property.'
-              : undefined
+              : toggle?.disabled
+                ? 'Saving the last change.'
+                : undefined
       }
       onToggle={() => toggle?.onSelect()}
       menu={

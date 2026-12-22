@@ -574,6 +574,7 @@ function EventDestinationRow({
       stats={d.deliveryStats}
       enabled={d.disabledAt === null}
       disabled={!isOwner || busy}
+      disabledReason={isOwner && busy ? 'Saving the last change.' : undefined}
       onToggle={() => actions[0]?.onSelect()}
       menu={isOwner ? <ActionMenu name={host(d.target) ?? d.id} items={actions} /> : undefined}
     >

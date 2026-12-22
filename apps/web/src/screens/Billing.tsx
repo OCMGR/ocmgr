@@ -262,7 +262,6 @@ function ChildBilling({
           />
         </FactStrip>
       </section>
-      <ErrorLine>{usage.error?.message}</ErrorLine>
       <FamilyUsage />
       <Usage />
     </section>

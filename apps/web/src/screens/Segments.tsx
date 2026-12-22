@@ -6,7 +6,7 @@ import { isMessagingConnection, messagingLabel, provider } from '../lib/messagin
 
 import { useInfiniteQuery, useIsMutating } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ApiError, api, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { useStaffCount } from '../api/queries/member-views.js';
@@ -308,7 +308,7 @@ function SegmentList() {
             <Table label="Saved segments, community size, movement, usage, freshness and owner">
               <TableHead className="hidden md:table-header-group">
                 <Th width="w-[33%]">Segment</Th>
-                <Th align="right" width="w-[150px]">
+                <Th align="right" width="w-[184px]">
                   <Tooltip
                     content="Community members in the segment now, with your team left out. The line shows the last 12 weeks."
                     docsHref={docsUrl('segments', 'read-a-segment')}
@@ -316,7 +316,7 @@ function SegmentList() {
                     Size · 12 weeks
                   </Tooltip>
                 </Th>
-                <Th align="right" width="w-[90px]">
+                <Th align="right" width="w-[112px]">
                   <Tooltip
                     content="People who entered / left in the last 7 days. Click a number to see who moved."
                     docsHref={docsUrl('segments', 'membership-history')}
@@ -512,7 +512,7 @@ function Row({
           </div>
         )}
       </td>
-      <td className="w-22 md:w-auto pr-4 align-middle">
+      <td className="w-28 md:w-auto pr-4 align-middle">
         <div className="flex items-center justify-end gap-3">
           <svg
             width="80"
@@ -537,7 +537,7 @@ function Row({
           </svg>
           <span
             className={cx(
-              'w-12 text-right text-row font-semibold tabular-nums',
+              'min-w-12 text-right text-row font-semibold tabular-nums',
               empty || !segment.evaluatedAt ? 'text-muted' : 'text-ink',
             )}
           >
@@ -555,7 +555,7 @@ function Row({
           </Link>
         )}
       </td>
-      <td className="hidden md:table-cell pr-4 text-right text-cell whitespace-nowrap">
+      <td className="hidden md:table-cell py-1 pr-4 text-right text-cell [&>a]:whitespace-nowrap">
         <Link
           to="/segments"
           search={{ open: segment.id, tab: 'history', ...rowScope }}
@@ -693,6 +693,10 @@ function Detail({
   const fieldsQuery = useSegmentFields();
   const fields = fieldsQuery.data?.fields ?? [];
   const save = useSaveSegment();
+  const nameErrorId = useId();
+  // The server names no field, so its words say which one it is about.
+  const nameError =
+    save.error && /already exists|name/i.test(save.error.message) ? save.error.message : undefined;
   const saveStatus = useAppendSegmentStatus();
 
   const [name, setName] = useState('');
@@ -1059,7 +1063,10 @@ function Detail({
                 disabled={save.isPending}
                 className="flex min-w-0 flex-col gap-5 px-4 pt-4 pb-6 md:gap-7 md:px-6 md:pt-7"
               >
-                <details open={creating || !phone} className="order-2 md:contents">
+                <details
+                  open={creating || !phone || nameError !== undefined}
+                  className="order-2 md:contents"
+                >
                   <summary className="text-base text-muted md:hidden">Name and description</summary>
                   <div className="flex flex-col md:flex-row items-stretch md:items-start gap-4">
                     <div className="flex flex-col gap-1.5 md:w-[38%]">
@@ -1072,11 +1079,13 @@ function Detail({
                           }}
                           placeholder="Champions"
                           required
+                          aria-invalid={nameError !== undefined}
+                          aria-describedby={nameError && nameErrorId}
                         />
                       </Field>
-                      {save.error && /already exists|name/i.test(save.error.message) && (
-                        <ErrorLine as="span">{save.error.message}</ErrorLine>
-                      )}
+                      <ErrorLine as="span" id={nameErrorId}>
+                        {nameError}
+                      </ErrorLine>
                     </div>
                     <Field label="What it is for" className="grow">
                       <TextInput
@@ -1165,7 +1174,7 @@ function Detail({
                   )}
                 </section>
                 {save.error &&
-                  !/already exists|name/i.test(save.error.message) &&
+                  nameError === undefined &&
                   (save.error instanceof ApiError && save.error.code === 'FORBIDDEN' ? (
                     <ErrorLine>You need write access to change segments.</ErrorLine>
                   ) : save.error instanceof ApiError && save.error.code === 'USAGE' ? (

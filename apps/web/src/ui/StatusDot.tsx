@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react';
-import { cx } from './primitives.js';
+import { cx, textTitle } from './primitives.js';
 
 const TONE = {
   /** Working, delivered, on. */
@@ -61,7 +61,9 @@ export function DotPill({
       )}
     >
       <StatusDot tone={tone} />
-      <span className="truncate">{children}</span>
+      <span className="truncate" title={textTitle(children)}>
+        {children}
+      </span>
     </span>
   );
 }

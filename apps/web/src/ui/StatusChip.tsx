@@ -39,7 +39,9 @@ export function StatusChip({
       data-testid="status-chip"
       data-tone={def?.tone ?? 'muted'}
     >
-      <span className="truncate">{def?.label ?? status}</span>
+      <span className="truncate" title={def?.label ?? status}>
+        {def?.label ?? status}
+      </span>
     </span>
   );
 }

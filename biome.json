@@ -49,21 +49,6 @@
       "suspicious": {
         "noExplicitAny": "error"
       },
-      "a11y": {
-        "noLabelWithoutControl": {
-          "level": "error",
-          "options": {
-            "inputComponents": [
-              "TextInput",
-              "Select",
-              "Textarea",
-              "SearchInput",
-              "Checkbox",
-              "Switch"
-            ]
-          }
-        }
-      },
       "style": {
         "noNonNullAssertion": "error",
         "useConst": "error",
@@ -103,6 +88,28 @@
         "rules": {
           "style": {
             "noRestrictedImports": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/web/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "noLabelWithoutControl": {
+              "level": "error",
+              "options": {
+                "inputComponents": [
+                  "TextInput",
+                  "Select",
+                  "Textarea",
+                  "SearchInput",
+                  "Checkbox",
+                  "Switch"
+                ]
+              }
+            }
           }
         }
       }

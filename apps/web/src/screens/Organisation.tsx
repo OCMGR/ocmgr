@@ -391,7 +391,9 @@ function OrganisationPage() {
                         Restore
                       </Control>
                     )}
-                    {exclusion.error && <ErrorLine>{errorCopy(exclusion.error).message}</ErrorLine>}
+                    {exclusion.error && !restoring && (
+                      <ErrorLine>{errorCopy(exclusion.error).message}</ErrorLine>
+                    )}
                     {sinks.isError && (
                       <ErrorLine onRetry={() => void sinks.refetch()}>
                         Couldn't check CRM records.
@@ -626,7 +628,9 @@ function OrganisationPage() {
                     onChange={(e) => setReason(e.target.value)}
                   />
                 </Field>
-                {exclusion.error && <ErrorLine>{errorCopy(exclusion.error).message}</ErrorLine>}
+                {exclusion.error && !restoring && (
+                  <ErrorLine>{errorCopy(exclusion.error).message}</ErrorLine>
+                )}
                 <div className="flex justify-end gap-2">
                   <Control disabled={exclusion.isPending} onClick={() => setExcluding(false)}>
                     Cancel

@@ -471,7 +471,12 @@ function DataAccess({
             title="References inside text"
             description="Also swap references found in free text, such as a note."
           >
-            <Switch aria-label="References inside text" on={embed} onChange={setEmbed} />
+            <Switch
+              aria-label="References inside text"
+              on={embed}
+              disabled={save.isPending}
+              onChange={setEmbed}
+            />
           </LimitRow>
           <LimitRow title="Members per call" description="Up to 1,000.">
             <input
@@ -504,7 +509,12 @@ function DataAccess({
             title="Only through act"
             description="Refuse direct tool calls. Reviewed scripts only."
           >
-            <Switch aria-label="Only through act" on={actOnly} onChange={setActOnly} />
+            <Switch
+              aria-label="Only through act"
+              on={actOnly}
+              disabled={save.isPending}
+              onChange={setActOnly}
+            />
           </LimitRow>
         </div>
       </Section>
