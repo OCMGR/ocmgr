@@ -51,9 +51,8 @@ overrides:
 # pnpm 11.7 spelling. Every ID here must have an unexpired, reviewed reason in
 # .pnpm-audit-ignore.json; test/audit-ignore.test.ts enforces exact equality.
 auditConfig:
-  ignoreGhsas:
-    - GHSA-q747-mqgr-4gh7
+  ignoreGhsas: []
 patchedDependencies:
-  better-auth@1.7.7: patches/better-auth@1.7.7.patch
-  '@better-auth/sso@1.7.7': patches/better-auth-sso@1.7.7.patch
+  better-auth@1.7.31: patches/better-auth@1.7.31.patch
+  '@better-auth/sso@1.7.31': patches/better-auth-sso@1.7.31.patch
   pg-boss@12.30.0: patches/pg-boss@12.30.0.patch

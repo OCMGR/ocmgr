@@ -157,7 +157,15 @@ describe.skipIf(databaseUrl() === null)('control sign-in against real Better Aut
     expect(affected.status).toBe(202);
     expect(await affected.json()).toEqual({ sent: true });
     expect(h.links).toHaveLength(before);
-    expect(await h.auth.db.select().from(schema.authVerification)).toEqual(tokens);
+    // The row it adds is not a token: it matches no link and has already expired.
+    expect(await h.auth.db.select().from(schema.authVerification)).toEqual([
+      ...tokens,
+      expect.objectContaining({
+        identifier: expect.stringMatching(/^sso-required:/),
+        value: '{}',
+        expiresAt: new Date(0),
+      }),
+    ]);
     const unaffected = await send(app, JSON.stringify({ email: 'other@example.com' }));
     expect(unaffected.status).toBe(202);
     expect(await unaffected.json()).toEqual({ sent: true });

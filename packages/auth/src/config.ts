@@ -1067,8 +1067,18 @@ export function createAuth(options: CreateAuthOptions) {
               const requirement = await ssoRequirement(db, email);
               await magicRequirement.set(requirement);
               // Let the normal endpoint finish, including its mail callback and rate budget,
-              // but never store a usable token for an affected address.
-              if (requirement) return false;
+              // but never store a usable token for an affected address. Refusing the write
+              // would fail the request, and so tell a stranger which addresses use SSO. The
+              // row stored instead matches no link, names nobody and has already expired.
+              if (requirement)
+                return {
+                  data: {
+                    ...verification,
+                    identifier: `sso-required:${randomUUID()}`,
+                    value: '{}',
+                    expiresAt: new Date(0),
+                  },
+                };
             }
             return { data: { ...verification, value: bindAuthorizationCode(verification.value) } };
           },
@@ -1294,7 +1304,7 @@ export function createAuth(options: CreateAuthOptions) {
               (await options.ssoDefaultRole?.(provider.organizationId)) ?? 'member',
             );
             if (role !== 'member' && role !== 'viewer') throw new APIError('FORBIDDEN');
-            // 1.7.7 types list member|admin, but its implementation stores this
+            // 1.7.31 types list member|admin, but its implementation stores this
             // string unchanged. Viewer is validated here and by our DB constraint.
             return role as 'member';
           },
@@ -1536,18 +1546,6 @@ export function createAuth(options: CreateAuthOptions) {
        * prefix of them.
        */
       jwt(jwtOptions),
-      /*
-       * The two casts in this file, and they are both the same upstream defect
-       * rather than anything about ocmgr. `@better-auth/oauth-provider`
-       * 1.7.3 declares OpenAPI parameters for `/oauth2/authorize` whose schema
-       * objects omit `items`, which `better-call` 1.4.0's `OpenAPIParameter`
-       * requires — so the plugin's `endpoints` do not satisfy
-       * `BetterAuthPlugin` structurally even though every value in them is
-       * correct. It is documentation metadata for an OpenAPI document this
-       * instance does not generate from Better Auth at all (`/openapi.json`
-       * comes from the Zod tool schemas), so nothing here depends on the shape
-       * that fails. The casts are needed while these types disagree.
-       */
       mcp({
         extensions: [
           enterpriseOAuth({
@@ -1648,7 +1646,7 @@ export function createAuth(options: CreateAuthOptions) {
           }
           return { ocmgr_grant: grant.id };
         },
-      }) as unknown as BetterAuthPlugin,
+      }),
       cimd({
         fetchClientMetadataResource:
           options.fetchClientMetadataResource ?? fetchClientMetadataResource,
@@ -1660,7 +1658,7 @@ export function createAuth(options: CreateAuthOptions) {
          * appearing there with no name.
          */
         metadataProfile: 'mcp-2026-07-28',
-      }) as unknown as BetterAuthPlugin,
+      }),
     ],
   });
 

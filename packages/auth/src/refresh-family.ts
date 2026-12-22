@@ -14,6 +14,13 @@ export function withRefreshFamily<T>(fn: () => T): T {
   return requests.run({}, fn);
 }
 
+interface Condition {
+  field: string;
+  value: unknown;
+  operator?: string;
+  connector?: string;
+}
+
 type Adapter = {
   findOne: <T>(data: { model: string; where: never[] }) => Promise<T | null>;
   findMany: <T>(data: { model: string; where?: never[] }) => Promise<T[]>;
@@ -23,8 +30,9 @@ type Adapter = {
 /**
  * The provider invalidates refresh families by (client, user). OCMGR has an
  * independent consent lifetime per workspace, named by referenceId, so that
- * pair is too broad. Scope both the refresh-id read (whose IDs select opaque
- * access tokens) and the refresh delete to the token the provider just read.
+ * pair is too broad. Scope the refresh reads, the refresh delete and the delete
+ * of opaque access tokens that came from a refresh token to the token the
+ * provider just read.
  *
  * Keep its original predicates too: the RFC7009 revoked-token branch can reach
  * cleanup before comparing the requesting client to the token's client. The
@@ -73,6 +81,40 @@ export function scopeRefreshFamilies<A extends Adapter>(
       ],
     };
   };
+  /**
+   * The provider deletes the family's opaque access tokens by (client, user),
+   * as every row that has a refresh token. Only that delete has these three
+   * predicates; a logout or an ordinary revocation names one token.
+   */
+  const scopedAccessTokens = <T extends { model: string; where: never[] }>(data: T): T => {
+    const family = requests.getStore()?.family;
+    const where = data.where as Condition[];
+    if (
+      data.model !== 'oauthAccessToken' ||
+      family === undefined ||
+      where.length !== 3 ||
+      !where.some((condition) => condition.field === 'clientId') ||
+      !where.some((condition) => condition.field === 'userId') ||
+      !where.some(
+        (condition) =>
+          condition.field === 'refreshId' &&
+          condition.operator === 'ne' &&
+          condition.value === null,
+      )
+    )
+      return data;
+    return {
+      ...data,
+      where: [
+        ...data.where,
+        { field: 'clientId', value: family.clientId },
+        { field: 'userId', value: family.userId },
+        family.referenceId
+          ? { field: 'referenceId', value: family.referenceId }
+          : { field: 'refreshId', value: family.id },
+      ],
+    };
+  };
   adapter.findMany = ((data: Parameters<A['findMany']>[0]) =>
     findMany(scoped(data))) as A['findMany'];
   adapter.deleteMany = (async (data: Parameters<A['deleteMany']>[0]) => {
@@ -80,12 +122,7 @@ export function scopeRefreshFamilies<A extends Adapter>(
     // Only the provider's actual family invalidation has exactly these two
     // equality predicates. Ordinary token deletion, logout and wrong-client
     // revocation must not turn a token lookup into authority over a consent.
-    const where = data.where as {
-      field: string;
-      value: unknown;
-      operator?: string;
-      connector?: string;
-    }[];
+    const where = data.where as Condition[];
     if (
       data.model === 'oauthRefreshToken' &&
       family?.referenceId &&
@@ -105,7 +142,7 @@ export function scopeRefreshFamilies<A extends Adapter>(
       // and pending authorization codes through the existing live-grant checks.
       await endGrant(family);
     }
-    return deleteMany(scoped(data));
+    return deleteMany(scopedAccessTokens(scoped(data)));
   }) as A['deleteMany'];
   return adapter;
 }

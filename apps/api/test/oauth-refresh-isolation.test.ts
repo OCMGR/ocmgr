@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { schema } from '@ocmgr/db';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl } from './harness.js';
@@ -307,6 +307,34 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
     const tokenA = await connect(h.resource);
     const resourceB = `${h.url}/mcp/${b}`;
     const tokenB = await connect(resourceB);
+    // The MCP tokens are JWTs. A refresh family can also hold opaque access
+    // tokens, which the provider ends by client and person, not by grant.
+    const opaque = async (resource: string) => {
+      const [refresh] = await h.t.system
+        .select()
+        .from(schema.oauthRefreshToken)
+        .where(
+          and(
+            eq(schema.oauthRefreshToken.userId, user?.id as string),
+            sql`${schema.oauthRefreshToken.resources} @> ${JSON.stringify([resource])}::jsonb`,
+          ),
+        );
+      expect.assert(refresh);
+      const id = randomUUID();
+      await h.t.system.insert(schema.oauthAccessToken).values({
+        id,
+        token: id,
+        clientId,
+        userId: refresh.userId,
+        referenceId: refresh.referenceId,
+        refreshId: refresh.id,
+        scopes: refresh.scopes,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      return id;
+    };
+    const opaqueA = await opaque(h.resource);
+    const opaqueB = await opaque(resourceB);
     const revoked = await fetch(`${h.url}/auth/oauth/connectors/revoke`, {
       method: 'POST',
       headers: { cookie: owner.join('; '), origin: h.url, 'content-type': 'application/json' },
@@ -325,5 +353,11 @@ describe.skipIf(databaseUrl() === null)('refresh grant isolation', () => {
       resource: resourceB,
     });
     expect(refreshedB.status).toBe(200);
+    const left = await h.t.system
+      .select({ id: schema.oauthAccessToken.id })
+      .from(schema.oauthAccessToken)
+      .where(eq(schema.oauthAccessToken.userId, user?.id as string));
+    expect(left.map((row) => row.id)).toContain(opaqueB);
+    expect(left.map((row) => row.id)).not.toContain(opaqueA);
   });
 });
