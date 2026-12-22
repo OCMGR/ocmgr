@@ -450,7 +450,7 @@ it('--detach returns at once and the run carries on in its own session', async (
   const log = /log (\S+\.log)/.exec(result.stdout)?.[1] as string;
   expect(pid).toBeGreaterThan(0);
   const deadline = Date.now() + 10_000;
-  while (!readFileSync(log, 'utf8').includes('unit passed')) {
+  while (!readFileSync(log, 'utf8').includes('ci:local: finished, exit')) {
     if (Date.now() > deadline) throw new Error(readFileSync(log, 'utf8'));
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
