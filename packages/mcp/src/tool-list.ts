@@ -78,16 +78,17 @@ export function listedForScopes(tool: AnyToolDefinition, scopes: readonly string
 }
 
 /**
- * True when a pattern uses only escapes that every common regex engine reads.
- * ChatGPT appears to compile patterns with one that knows neither `\p{…}` nor
- * `\u{…}`, and refuses the whole tool list over a single pattern it cannot read.
+ * True when a pattern uses only syntax that every common regex engine reads.
+ * ChatGPT appears to refuse the whole tool list over one pattern it cannot
+ * compile, and its engine is not documented. `\p{…}`, `\u{…}`, lookarounds, named
+ * groups and inline flags each fail in at least one common engine.
  */
 export function portablePattern(pattern: string): boolean {
   const rest = pattern.replace(
     /\\(?:[dDsSwWbBnrtfv]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|[^a-zA-Z\d])/g,
     '',
   );
-  return !/\\|\(\?<(?![=!])/.test(rest);
+  return !/\\|\(\?(?!:)/.test(rest);
 }
 
 /** Say a pattern clients may not compile in words. The Zod schema still enforces it. */

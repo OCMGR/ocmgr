@@ -19,13 +19,12 @@ describe('schemas sent to MCP clients', () => {
   it('lists no pattern that needs a JavaScript regex engine', () => {
     const found = [
       ...toolList(['read', 'write', 'admin'], 'compact').tools,
+      ...toolList(['read', 'write', 'admin'], 'act').tools,
       ...toolList(undefined, 'full').tools,
       ...mcpEventCatalogue(),
     ].flatMap((entry) => patterns(entry, entry.name));
     expect(found.length).toBeGreaterThan(0);
-    expect(found.filter(({ pattern }) => /\\[pP]\{|\\u\{|\\k<|\(\?<[^=!]/.test(pattern))).toEqual(
-      [],
-    );
+    expect(found.filter(({ pattern }) => /\\[pP]\{|\\u\{|\\k<|\(\?[^:]/.test(pattern))).toEqual([]);
     expect(found.filter(({ pattern }) => !portablePattern(pattern))).toEqual([]);
   });
 
@@ -53,13 +52,18 @@ describe('schemas sent to MCP clients', () => {
   it.each([
     ['^[a-z0-9._-]+$', true],
     ['^\\d{4}-\\d{2}$', true],
-    ['^https:\\/\\/x\\.y(?![\\s\\S])', true],
-    ['(?<=a)b\\u00e9\\x41', true],
+    ['^https:\\/\\/x\\.y\\/(?:a|b)$', true],
+    ['b\\u00e9\\x41', true],
     ['^\\\\p{L}$', true],
     ['^[\\p{L}]+$', false],
     ['^[^\\P{L}]+$', false],
     ['\\u{1F600}', false],
     ['(?<year>\\d{4})', false],
+    ['^a$(?![\\s\\S])', false],
+    ['(?=a)a', false],
+    ['(?<=a)b', false],
+    ['(?<!a)b', false],
+    ['(?i)a', false],
   ])('judges %s portable: %s', (pattern, portable) => {
     expect(portablePattern(pattern)).toBe(portable);
   });
