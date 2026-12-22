@@ -775,6 +775,7 @@ it.each([
   ['segment.member_entered', 'Segment member entered'],
   ['organisation.created', 'Organization created'],
   ['member.sent', 'Sent by hand'],
+  ['commonroom.contact', 'Common Room contact'],
 ])('asks for input rather than an approval, on a run started by %s', async (trigger, started) => {
   setAuth({ workflows: true });
   const id = '018f0000-0000-7000-8000-000000000102';
@@ -810,4 +811,43 @@ it.each([
   expect(await run.findByText('Answer in n8n')).toBeVisible();
   expect(run.queryByText(/approve|decision|review/i)).toBeNull();
   expect(run.getByText(started)).toBeVisible();
+});
+
+it('stops asking for an answer once the run has moved on', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  server.use(
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            at: '2026-12-22T09:00:00.000Z',
+            type: 'run',
+            origin: 'datum',
+            name: 'Plan a meetup',
+            executor: 'n8n',
+            state: 'completed',
+            reason: 'input_required',
+            step: 'Venue',
+            attention: null,
+            evidence: 'agent_report',
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, name: 'Plan a meetup', state: 'completed', plan: [], updates: [] }),
+    ),
+  );
+  const { user } = mountAt('/automations');
+  const row = within(await screen.findByRole('row', { name: /Plan a meetup/ }));
+  expect(row.getByText('Venue')).toBeVisible();
+  expect(row.queryByText(/Answer needed/)).toBeNull();
+  await user.click(row.getByRole('link', { name: 'Plan a meetup' }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Completed')).toBeVisible();
+  expect(run.queryByText('Answer in n8n')).toBeNull();
+  expect(run.queryByText('Needs input')).toBeNull();
 });

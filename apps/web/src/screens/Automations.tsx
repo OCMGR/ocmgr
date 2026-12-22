@@ -50,9 +50,9 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
   const note =
     r.reason === 'connection'
       ? (r.step ? wording(r.step) + ' · ' : '') + 'Connection problem'
-      : r.reason === 'approval_required'
+      : r.state === 'waiting' && r.reason === 'approval_required'
         ? 'Review request'
-        : r.reason === 'input_required'
+        : r.state === 'waiting' && r.reason === 'input_required'
           ? 'Answer needed'
           : r.step
             ? wording(r.step)

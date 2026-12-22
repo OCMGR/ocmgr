@@ -148,7 +148,8 @@ export async function listAutomations(
  select p.*, null::text subject,
  -- Routine sends have no outbox receipt, and a receipt can predate its topic.
  coalesce(p.topic,
- (select e.topic from outbound_events e where e.id=case when split_part(p.event_key,'.',1) ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then split_part(p.event_key,'.',1)::uuid end),
+ (select case when p.event_key not like '%.commonroom' then e.topic else case e.topic when 'member.created' then 'commonroom.contact' when 'organisation.created' then 'commonroom.organization' when 'activity.created' then 'commonroom.activity' end end
+ from outbound_events e where e.redacted_at is null and e.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}([.]commonroom)?$' then split_part(p.event_key,'.',1)::uuid end),
  (select case when ms.member_id is null then 'organisation.sent' else 'member.sent' end from agent_member_sends ms where ms.id=case when p.event_key ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' then p.event_key::uuid end and ms.subscription_id=p.destination_id),
  case when starts_with(p.event_key,'member_') then 'member.sent' when starts_with(p.event_key,'organisation_') then 'organisation.sent' end) as trigger,
  ${
