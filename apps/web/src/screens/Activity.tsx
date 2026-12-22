@@ -35,7 +35,7 @@ import { memberTotalLabel } from '../lib/member-total.js';
 import { deliveryLabel, messageLink, messagingLabel, receiptProvider } from '../lib/messaging.js';
 import { activityRoutingDraft } from '../lib/routing-draft.js';
 import { uniformSource } from '../lib/routing-sources.js';
-import { ago, dayKey } from '../lib/since.js';
+import { ago, dayKey, localMidnight } from '../lib/since.js';
 import { uiErrorText } from '../lib/ui-error-text.js';
 import { SearchInput } from '../ui/Field.js';
 import { ViaTag } from '../ui/LinkVia.js';
@@ -312,11 +312,6 @@ type ActivitySearch = {
 function localDate(at: Date) {
   return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 }
-function midnight(day: string, next = false) {
-  const at = new Date(`${day}T00:00:00`);
-  if (next) at.setDate(at.getDate() + 1);
-  return at.toISOString();
-}
 function ActivityList({
   search,
   onChange,
@@ -351,8 +346,8 @@ function ActivityList({
     excludeActivityTags: search.exclude_activity_tag ? [search.exclude_activity_tag] : undefined,
   };
   const range = {
-    since: search.since ? midnight(search.since) : undefined,
-    until: search.until ? midnight(search.until, true) : undefined,
+    since: search.since ? localMidnight(search.since) : undefined,
+    until: search.until ? localMidnight(search.until, true) : undefined,
   };
   const replyFilter: FeedFilter = {
     ...base,
@@ -389,13 +384,13 @@ function ActivityList({
         : {
             ...base,
             ...range,
-            since: range.since ?? midnight(windowStart),
+            since: range.since ?? localMidnight(windowStart),
             sort: search.sort,
             firstContribution: search.first,
           };
   const query = useActivityFeed(filter, view !== 'presence' && view !== 'threads');
   const totalWindow = useActivityCount(
-    { ...base, since: midnight(windowStart) },
+    { ...base, since: localMidnight(windowStart) },
     view !== 'presence',
   );
   const older = useActivityCount(

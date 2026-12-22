@@ -11,6 +11,7 @@ import {
   DestinationConfigError,
   type DestinationView,
 } from './destinations.js';
+import { eventCutoff } from './event-cutoff.js';
 import { getEventRows } from './log.js';
 import { type EventsClient, publishCurrent } from './outpost.js';
 import {
@@ -1157,7 +1158,7 @@ export async function heldAttempts(tx: TenantTx, query: AttemptQuery) {
     from destination_held_deliveries where state not in ('held', 'attempted')
       ${query.destinationId ? sql`and destination_id = ${query.destinationId}` : sql``}
       ${query.eventId ? sql`and (id = ${query.eventId} or original_id = ${query.eventId})` : sql``}
-      ${query.since ? sql`and created_at >= ${query.since}::timestamptz` : sql``}
+      ${query.since ? sql`and created_at >= ${eventCutoff(query.since, 'ceil')}::timestamptz` : sql``}
       ${cursor ? sql`and (created_at, id) < (${cursor.at}::timestamptz, ${cursor.id})` : sql``}
     order by created_at desc, id desc limit 20
   `)

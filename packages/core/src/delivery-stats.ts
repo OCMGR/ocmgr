@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { compareStrings } from './compare.js';
 
+/** A pending delivery at this deadline needs intervention, not a scheduled retry. */
+export const HELD_UNTIL_ACTIVE_ISO = '9999-12-31T00:00:00.000Z';
+
 export const DeliveryWindowDays = z
   .int()
   .min(1)

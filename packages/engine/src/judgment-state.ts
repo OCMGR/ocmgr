@@ -26,7 +26,7 @@
  */
 import { domainToASCII } from 'node:url';
 import type { Identity, Observation, ScoreBreakdown } from '@ocmgr/core';
-import { emailDomain } from '@ocmgr/core';
+import { emailDomain, textPrefix } from '@ocmgr/core';
 import {
   type PairAccount,
   type PairSubject,
@@ -52,7 +52,7 @@ const latest = (observations: readonly Observation[], field: string): string | u
   // Bios and display names can carry contact details just as URLs can. Check
   // the original value before truncating, so a cut-off address cannot slip out.
   if (value === undefined || value === '' || carriesContactDetails(value)) return undefined;
-  const projected = value.slice(0, 500);
+  const projected = textPrefix(value, 500);
   // Truncation can turn a long non-contact digit run into a phone-shaped one.
   return carriesContactDetails(projected) ? undefined : projected;
 };
@@ -283,7 +283,7 @@ const all = (observations: readonly Observation[], fields: readonly string[]): s
     if (!fields.includes(o.field)) continue;
     const raw = o.value.trim();
     if (raw === '' || carriesContactDetails(raw)) continue;
-    const value = raw.slice(0, 500);
+    const value = textPrefix(raw, 500);
     if (carriesContactDetails(value)) continue;
     if (!out.includes(value)) out.push(value);
   }
@@ -326,10 +326,7 @@ export function accountState(identity: Identity, options: AccountStateOptions = 
   // Each part is at most 500 characters and so is the contract's `location`:
   // joined unsliced, a long city and country would fail `PairAccount` and
   // cause the whole pair to be skipped.
-  const location = [city, country]
-    .filter((v) => v !== undefined)
-    .join(', ')
-    .slice(0, 500);
+  const location = textPrefix([city, country].filter((v) => v !== undefined).join(', '), 500);
   /*
    * The domain, preferring `valueNorm`, the address the matcher keys on.
    * Its permissive domain split
@@ -386,7 +383,7 @@ export function stateBreakdown(breakdown: JudgmentEvidence): PairSubject['breakd
     .map((s) => ({
       signal: s.signal,
       outcome: s.outcome as 'agree' | 'disagree',
-      ...(s.variant === undefined ? {} : { variant: s.variant.slice(0, 64) }),
+      ...(s.variant === undefined ? {} : { variant: textPrefix(s.variant, 64) }),
     }));
 }
 

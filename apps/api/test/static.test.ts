@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiEnv } from '../src/principal.js';
@@ -28,6 +29,53 @@ afterEach(() => {
 });
 
 describe('SPA fallback confinement', () => {
+  it('negotiates immutable precompressed assets without changing their metadata', async () => {
+    const root = directory();
+    const body = 'export default 42;';
+    const compressed = gzipSync(body);
+    writeFileSync(join(root, 'index.html'), 'app');
+    writeFileSync(join(root, 'bundle-abcdefgh.js'), body);
+    writeFileSync(join(root, 'bundle-abcdefgh.js.gz'), compressed);
+    const app = appFor(root);
+    for (const [encoding, accepted] of [
+      ['br, gzip, deflate', true],
+      ['GZIP; q=0.5', true],
+      ['gzip;q=0, *', false],
+      ['br', false],
+      ['', false],
+    ] as const) {
+      for (const method of ['GET', 'HEAD']) {
+        const response = await app.request('/bundle-abcdefgh.js', {
+          method,
+          headers: { 'accept-encoding': encoding },
+        });
+        expect(response.headers.get('vary')).toBe('Accept-Encoding');
+        expect(response.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+        expect(response.headers.get('cache-control')).toContain('immutable');
+        expect(response.headers.get('content-encoding')).toBe(accepted ? 'gzip' : null);
+        expect(Buffer.from(await response.arrayBuffer())).toEqual(
+          method === 'HEAD' ? Buffer.alloc(0) : accepted ? compressed : Buffer.from(body),
+        );
+      }
+    }
+  });
+  it('keeps the original when a gzip copy is absent or outside the root', async () => {
+    const root = directory();
+    const outside = directory();
+    writeFileSync(join(root, 'index.html'), 'app');
+    writeFileSync(join(root, 'style-abcdefgh.css'), 'body{}');
+    writeFileSync(join(outside, 'other.gz'), 'outside');
+    const app = appFor(root);
+    for (const link of [false, true]) {
+      if (link) symlinkSync(join(outside, 'other.gz'), join(root, 'style-abcdefgh.css.gz'));
+      const res = await app.request('/style-abcdefgh.css', {
+        headers: { 'accept-encoding': 'gzip' },
+      });
+      expect(res.headers.get('content-encoding')).toBeNull();
+      expect(await res.text()).toBe('body{}');
+    }
+  });
+
   it('answers repeated asset and navigation HEAD requests without opening streams', async () => {
     const root = directory();
     const content = 'x'.repeat(1024 * 1024);

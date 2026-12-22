@@ -23,6 +23,8 @@
  *    link rather than a broken one.
  */
 
+import { textPrefix } from '@ocmgr/core';
+
 /**
  * Slack's mrkdwn escaping, which is exactly three characters and one order.
  *
@@ -99,7 +101,7 @@ export const MAX_FALLBACK = 1000;
 
 /** Clip a *raw* value — before escaping, before it becomes markup. */
 export function clip(value: string, max: number): string {
-  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+  return value.length <= max ? value : `${textPrefix(value, max - 1)}…`;
 }
 
 /**
@@ -111,7 +113,7 @@ export function clip(value: string, max: number): string {
  */
 export function clipMrkdwn(text: string, max: number = MAX_BLOCK_TEXT): string {
   if (text.length <= max) return text;
-  let cut = text.slice(0, max - 1);
+  let cut = textPrefix(text, max - 1);
   const open = cut.lastIndexOf('<');
   if (open !== -1 && cut.indexOf('>', open) === -1) cut = cut.slice(0, open);
   return `${cut}…`;

@@ -737,13 +737,33 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
   it('stamps a tag that queued behind a page after the events that page wrote', async () => {
     const f = await taggedThread();
     const reply = await f.arrive('webhook', 'comment', 89);
-    let locked!: () => void;
-    const holding = new Promise<void>((r) => {
-      locked = r;
-    });
-    const page = t.db.tenant(f.ws, async (tx) => {
+    const { activityEventIds, tagging } = await t.db.tenant(f.ws, async (tx) => {
       await lockWorkspace(tx);
-      locked();
+      const holder = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))
+        .rows[0];
+      let waiter: number | undefined;
+      // Start the tag transaction before the page writes its event. Observe
+      // this page blocking it, even if the second connection starts slowly.
+      const tagging = t.db.tenant(f.ws, async (tagTx) => {
+        waiter = (await tagTx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)).rows[0]
+          ?.pid;
+        return tagActivity(tagTx, { eventId: reply, tag: 'escalate' });
+      });
+      await Promise.race([
+        tagging.then(() => {
+          throw new Error('the tag bypassed the page lock');
+        }),
+        vi.waitFor(
+          async () => {
+            const { rows } = await t.superuser.query<{ blocked: boolean }>(
+              'select $1::int = any(pg_blocking_pids($2::int)) as blocked',
+              [holder?.pid, waiter],
+            );
+            expect(rows[0]?.blocked).toBe(true);
+          },
+          { timeout: 5000, interval: 10 },
+        ),
+      ]);
       const result = await ingest(tx, {
         connectionId: f.setup.connection,
         ingestRunId: f.setup.runs.backfill,
@@ -761,21 +781,9 @@ describe.skipIf(databaseUrl() === null)('thread tags and activity audiences', ()
           },
         ],
       });
-      await new Promise((r) => setTimeout(r, 300));
-      return result;
+      return { activityEventIds: result.activityEventIds, tagging };
     });
-    await holding;
-    // The tag's transaction begins now and waits for the page.
-    const tagging = f.tag(reply);
-    for (let i = 0; ; i += 1) {
-      const { rows } = await t.superuser.query<{ n: number }>(
-        `select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`,
-      );
-      if ((rows[0]?.n ?? 0) >= 1) break;
-      if (i > 400) throw new Error('the tag never queued behind the page');
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    const [{ activityEventIds }, tagged] = await Promise.all([page, tagging]);
+    const tagged = await tagging;
     const [root] = activityEventIds;
     if (!root) throw new Error('root missing');
     // The tag resolved to the root the page brought in, and is dated after it.
