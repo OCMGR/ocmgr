@@ -989,14 +989,24 @@ function Receipt({
         <p>No update from the agent yet. The receipt only confirms delivery.</p>
       ) : null}
       {row.sessionUrl && (
-        <a className="text-accent" target="_blank" rel="noreferrer" href={row.sessionUrl}>
+        <a
+          className="block w-fit text-accent"
+          target="_blank"
+          rel="noreferrer"
+          href={row.sessionUrl}
+        >
           {row.sessionUrl.startsWith('https://chatgpt.com/')
             ? 'Open conversation in ChatGPT ↗'
             : 'Open this session in Claude ↗'}
         </a>
       )}
       {target.runLabel && run.data?.link && (
-        <a className="text-accent" target="_blank" rel="noreferrer" href={run.data.link}>
+        <a
+          className="block w-fit text-accent"
+          target="_blank"
+          rel="noreferrer"
+          href={run.data.link}
+        >
           {target.runLabel}
         </a>
       )}
