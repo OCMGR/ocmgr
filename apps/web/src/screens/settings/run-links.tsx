@@ -6,6 +6,7 @@ import { LoadError } from '../../ui/LoadError.js';
 import { Control, Panel } from '../../ui/primitives.js';
 import { StatusWord } from '../../ui/StatusWord.js';
 import { useToast } from '../../ui/Toast.js';
+import { applyLinkDecision, runsKey } from '../run-link.js';
 import { message } from './shared.js';
 
 type Addresses = Json200<'list_run_link_addresses'>;
@@ -21,8 +22,7 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
   const workspace = session?.activeWorkspaceId;
   const cache = useQueryClient();
   const toast = useToast();
-  // Under the runs' own key, so a decision made on either screen refreshes both.
-  const runs = ['attention', workspace, 'run'];
+  const runs = runsKey(workspace);
   const queryKey = [...runs, 'addresses'];
   const list = useQuery({
     queryKey,
@@ -39,8 +39,7 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
       ),
     // Show the saved choice even if the refresh below fails.
     onSuccess: async (saved) => {
-      // A read that began before the save still holds the old choice.
-      await cache.cancelQueries({ queryKey: runs });
+      await applyLinkDecision(cache, workspace, saved);
       cache.setQueryData<Addresses>(
         queryKey,
         (old) => old && { addresses: old.addresses.map((r) => (r.id === saved.id ? saved : r)) },

@@ -835,6 +835,8 @@ it('asks an owner about a new address on the run page, then opens the run from i
   const address = 'https://gateway.example.com';
   const link = `${address}/automations?job=welcome&run=event%3A1`;
   let allowed = false;
+  let refresh = () => {};
+  let refreshing: Promise<void> | undefined;
   const body = () => ({
     id,
     state: 'completed',
@@ -865,9 +867,15 @@ it('asks an owner about a new address on the run page, then opens the run from i
         nextCursor: null,
       }),
     ),
-    http.get('/v1/workflow-runs/:id', () => HttpResponse.json(body())),
+    http.get('/v1/workflow-runs/:id', async () => {
+      await refreshing;
+      return HttpResponse.json(body());
+    }),
     http.post('/v1/workflow-runs/:id/link', () => {
       allowed = true;
+      refreshing = new Promise((done) => {
+        refresh = done;
+      });
       return HttpResponse.json(body());
     }),
   );
@@ -878,7 +886,46 @@ it('asks an owner about a new address on the run page, then opens the run from i
   // The page shows one link to the run, and a way to turn it off again.
   expect(await run.findByRole('link', { name: /OpenClaw/ })).toHaveAttribute('href', link);
   expect(run.queryByRole('region', { name: 'Allow run links' })).toBeNull();
-  expect(run.getByRole('button', { name: 'Stop linking' })).toBeVisible();
+  // The first choice is still settling, so it cannot be reversed yet.
+  const stop = run.getByRole('button', { name: 'Stop linking' });
+  expect(stop).toBeDisabled();
+  refresh();
+  await waitFor(() => expect(stop).toBeEnabled());
+});
+
+it('opens a run from its receipt without asking for it again', async () => {
+  const id = '018f0000-0000-7000-8000-000000000105';
+  const read = vi.fn(() =>
+    HttpResponse.json({
+      id,
+      state: 'completed',
+      name: 'Welcome',
+      agent: 'OpenClaw',
+      plan: [],
+      updates: [],
+      link: 'https://gateway.example.com/automations?job=welcome&run=1',
+    }),
+  );
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/workflow-runs/:id', read),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, runId: id }] }),
+    ),
+  );
+  const { user, queryClient } = mountAt('/outbox');
+  const row = await screen.findByRole('button', { name: /Priya/ });
+  // The app keeps a read for ten seconds. These tests otherwise keep nothing.
+  const { queries, ...rest } = queryClient.getDefaultOptions();
+  const keep = { gcTime: 60_000, staleTime: 10_000 };
+  queryClient.setDefaultOptions({ ...rest, queries: { ...queries, ...keep } });
+  await user.click(row);
+  await screen.findByRole('link', { name: 'Open this run in OpenClaw ↗' });
+  await user.click(await screen.findByRole('link', { name: /View run/ }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Completed')).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(1);
 });
 
 it.each([
