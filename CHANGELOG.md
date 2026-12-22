@@ -20,6 +20,28 @@ This file is written by `pnpm release:prepare` from the labels and
 descriptions of the merged pull requests. See "Releases and the changelog" in
 `AGENTS.md`.
 
+## [0.3.5] - 2026-12-22
+
+### Added
+
+- Add shared tabs, fields, tables, cards and states to the web app's component library ([#112](https://github.com/OCMGR/ocmgr/pull/112))
+- Speed up Datum startup, delivery processing and responsiveness reports ([#117](https://github.com/OCMGR/ocmgr/pull/117))
+- Show which agent subscriptions have reporting off on the empty Automations page ([#124](https://github.com/OCMGR/ocmgr/pull/124))
+
+### Fixed
+
+- Keep delivery lists, action history and send cooldowns correct across member merges and splits ([#110](https://github.com/OCMGR/ocmgr/pull/110))
+- Hide Needs attention details from agents whose access ended, and name merged members in Outbox ([#111](https://github.com/OCMGR/ocmgr/pull/111))
+- Show Outcomes in the sidebar only while in Reports ([#123](https://github.com/OCMGR/ocmgr/pull/123))
+- Fix connector retries, CSV validation, date filters, Outbox holds and report inputs ([#115](https://github.com/OCMGR/ocmgr/pull/115))
+- Keep member-card cooldowns and segment card labels right across splits and repeat merges ([#119](https://github.com/OCMGR/ocmgr/pull/119))
+- Show community actions under the right person after old unmerges and during splits ([#118](https://github.com/OCMGR/ocmgr/pull/118))
+
+### Security
+
+- Redact sensitive delivery fields and limit self-hosted app privileges ([#116](https://github.com/OCMGR/ocmgr/pull/116))
+- Override parse5 to 8.1.1 for GHSA-wp8c-jm64-5g84 ([#122](https://github.com/OCMGR/ocmgr/pull/122))
+
 ## [0.3.4] - 2026-12-21
 
 ### Added
@@ -205,6 +227,7 @@ descriptions of the merged pull requests. See "Releases and the changelog" in
 
 The first versioned release.
 
+[0.3.5]: https://github.com/OCMGR/ocmgr/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/OCMGR/ocmgr/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/OCMGR/ocmgr/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/OCMGR/ocmgr/compare/v0.3.1...v0.3.2
