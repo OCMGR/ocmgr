@@ -67,7 +67,8 @@ export function hostRun(event, config) {
   )
     return;
   const address = `${url.origin}${base ? `/${base}` : ''}`;
-  if (address.length > 300) return;
+  // Datum compares the canonical form, which would collapse a dot segment.
+  if (address.length > 300 || (base && URL.parse(address)?.pathname !== `/${base}`)) return;
   return { address, job: event.jobId, run: event.runId };
 }
 

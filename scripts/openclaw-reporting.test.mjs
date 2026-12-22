@@ -94,7 +94,8 @@ test('describes the run page only when the gateway has a public address', () => 
   assert.equal(at({ publicOrigin: 'http://127.0.0.1:18789' }), undefined);
   assert.equal(at({ publicOrigin: 'https://user:secret@gateway.example.com' }), undefined);
   assert.equal(at({ publicOrigin, controlUi: { enabled: false } }), undefined);
-  assert.equal(at({ publicOrigin, controlUi: { basePath: '/a b' } }), undefined);
+  for (const basePath of ['/a b', '/a/../b', '..'])
+    assert.equal(at({ publicOrigin, controlUi: { basePath } }), undefined);
   assert.equal(at({ publicOrigin }, { jobId: 'two words' }), undefined);
 });
 
