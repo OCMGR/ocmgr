@@ -19,6 +19,7 @@ import { Glance } from './glance.js';
 import { LinkClicks } from './link-clicks.js';
 import { AddActivity } from './manual-activity.js';
 import { Retry, Skeleton, SourceGlyph, textAction } from './parts.js';
+import '../outbox.css';
 
 // Compact labels for the fixed member-history lane; the full feed keeps its sentences.
 const HISTORY_VERBS: Record<string, string> = {
