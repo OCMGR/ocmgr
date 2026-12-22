@@ -12,6 +12,7 @@ export function Disclosure({
   title,
   meta,
   defaultOpen = false,
+  inset = true,
   children,
   className,
   onToggle,
@@ -19,6 +20,8 @@ export function Disclosure({
   title: ReactNode;
   meta?: ReactNode;
   defaultOpen?: boolean;
+  /** Set to false when the content brings its own gutter and spacing. */
+  inset?: boolean;
   children: ReactNode;
   className?: string;
   onToggle?: (open: boolean) => void;
@@ -47,7 +50,7 @@ export function Disclosure({
         <span className="grow text-base font-semibold text-ink">{title}</span>
         {meta !== undefined && <span className="text-fine text-muted">{meta}</span>}
       </summary>
-      <div className="flex flex-col gap-4 pt-3 pl-5">{children}</div>
+      {inset ? <div className="flex flex-col gap-4 pt-3 pl-5">{children}</div> : children}
     </details>
   );
 }

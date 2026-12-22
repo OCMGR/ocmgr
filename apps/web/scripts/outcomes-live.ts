@@ -14,7 +14,10 @@ export async function checkOutcomes(request: BrowserRequest) {
         const nav = page.getByRole('navigation', { name: 'Sections' });
         await nav.getByText('Admin', { exact: true }).waitFor();
         await page.getByText('Explore results →').click();
-        await page.getByText('met 1', { exact: true }).waitFor();
+        await page.getByRole('button', { name: /^measured 1$/i }).click();
+        await page.getByText('Met', { exact: true }).last().waitFor();
+        await page.getByLabel('Result', { exact: true }).selectOption('missed');
+        await page.getByText('No entries in this selection.').waitFor();
       }
       await page.goto(origin + '/destinations/webhooks');
       await page.getByRole('heading', { name: 'Webhooks', exact: true }).waitFor();

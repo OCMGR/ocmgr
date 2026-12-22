@@ -63,6 +63,7 @@ import {
   toFilter,
 } from '../lib/segment-filter.js';
 import { shortAgo } from '../lib/since.js';
+import { Field, Select } from '../ui/Field.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Avatar, Control, controlClass, cx, Menu, More, Tag } from '../ui/primitives.js';
 import { Scope, scopeFromSearch, scopeSearch } from '../ui/Scope.js';
@@ -78,6 +79,7 @@ import {
 import { DestinationSummary } from '../ui/SlackTargetPicker.js';
 import { Sparkline } from '../ui/Sparkline.js';
 import { STATUS_TONES, StatusChip } from '../ui/StatusChip.js';
+import { Table } from '../ui/Table.js';
 import { TabCount, tabClass } from '../ui/Tabs.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
@@ -294,10 +296,7 @@ function SegmentList() {
                 <Control onClick={() => void query.refetch()}>Retry</Control>
               </div>
             )}
-            <table className="w-full table-fixed border-collapse">
-              <caption className="sr-only">
-                Saved segments, community size, movement, usage, freshness and owner
-              </caption>
+            <Table label="Saved segments, community size, movement, usage, freshness and owner">
               <thead className="hidden md:table-header-group">
                 <tr className="border-b border-rule text-left">
                   <Th className="w-[33%] pl-6">Segment</Th>
@@ -369,7 +368,7 @@ function SegmentList() {
                   </Fragment>
                 ))}
               </tbody>
-            </table>
+            </Table>
             {query.hasNextPage && (
               <div className="px-6 py-3">
                 <Control
@@ -1856,10 +1855,13 @@ function StatusesEditor({
             }
           />
           <span className="font-mono text-cap text-muted">{s.key}</span>
-          <label className="inline-flex items-center gap-1 text-fine text-muted">
-            Tone
-            <select
-              aria-label={`Tone for ${s.label}`}
+          <label
+            htmlFor={`status-tone-${s.key}`}
+            className="inline-flex items-center gap-1 text-fine text-muted"
+          >
+            Tone <span className="sr-only">for {s.label}</span>
+            <Select
+              id={`status-tone-${s.key}`}
               value={s.tone}
               onChange={(e) =>
                 onChange(
@@ -1868,14 +1870,13 @@ function StatusesEditor({
                   ),
                 )
               }
-              className="rounded-control border border-input-rule bg-ground px-1.5 py-[2px] text-fine text-ink"
             >
               {STATUS_TONES.map((tone) => (
                 <option key={tone} value={tone}>
                   {tone}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <Control
             variant="ghost"
@@ -1929,6 +1930,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
   const connections = useConnections();
   const owner = activeWorkspace(session.data)?.role === 'owner';
   const [dialog, setDialog] = useState<'slack' | 'crm' | 'notify' | null>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const all = connections.data?.connections ?? [];
   const slack = all.filter(isMessagingConnection);
   const crm = all.filter(
@@ -1949,7 +1951,12 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
     docs: string,
     close: () => void,
   ) => (
-    <Tooltip content={reason(kind) ?? tip} docsHref={docs} disabledReason={!!reason(kind)}>
+    <Tooltip
+      content={reason(kind) ?? tip}
+      docsHref={docs}
+      disabledReason={!!reason(kind)}
+      list={menu}
+    >
       <button
         type="button"
         role="menuitem"
@@ -1996,7 +2003,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
         triggerClassName="pressable inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-base font-semibold text-on-accent"
       >
         {(close) => (
-          <div className="w-[288px] p-1.5">
+          <div ref={menu} className="w-[288px] p-1.5">
             {item(
               'slack',
               `Post entries to ${messagingLabel(slack)}`,
@@ -2013,6 +2020,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
             )}
             <Tooltip
               content={`Downloads a CSV of the people in this view, including their email addresses.`}
+              list={menu}
             >
               <a role="menuitem" href={exportHref} className={menuItem} onClick={close}>
                 Export
@@ -2137,19 +2145,17 @@ function SegmentDeliveryDialog({
       width="max-w-[480px]"
     >
       {!sinkId && (
-        <label className="flex flex-col gap-1 text-fine text-muted">
-          {kind === 'crm' ? 'CRM connection' : messagingLabel(connections) + ' connection'}
-          <select
-            aria-label={
-              kind === 'crm' ? 'CRM connection' : messagingLabel(connections) + ' connection'
-            }
+        <Field
+          label={kind === 'crm' ? 'CRM connection' : messagingLabel(connections) + ' connection'}
+        >
+          <Select
+            label={kind === 'crm' ? 'CRM connection' : messagingLabel(connections) + ' connection'}
             disabled={busy}
             value={connectionId}
             onChange={(e) => {
               setConnectionId(e.target.value);
               setChannel('');
             }}
-            className="rounded-control border border-input-rule bg-ground p-2 text-base text-ink"
           >
             {connections.map((c) => (
               <option key={c.id} value={c.id}>
@@ -2157,18 +2163,16 @@ function SegmentDeliveryDialog({
                 {c.name ?? c.connector}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Field>
       )}
       {kind === 'slack' && (
-        <label className="flex flex-col gap-1 text-fine text-muted">
-          Channel
-          <select
-            aria-label="Channel"
+        <Field label="Channel">
+          <Select
+            label="Channel"
             disabled={discover.isPending || busy}
             value={channel}
             onChange={(e) => setChannel(e.target.value)}
-            className="rounded-control border border-input-rule bg-ground p-2 text-base text-ink"
           >
             <option value="">
               {discover.isPending ? 'Loading channels…' : 'Choose a channel'}
@@ -2178,8 +2182,8 @@ function SegmentDeliveryDialog({
                 #{t.name}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Field>
       )}
       {kind !== 'crm' && (
         <DestinationSummary
@@ -2373,26 +2377,24 @@ function History({
             { id: 'left', label: 'Left', count: totals?.left ?? null },
           ]}
         />
-        <select
-          aria-label="Movement window"
+        <Select
+          label="Movement window"
           value={window}
           onChange={(e) => {
             onWindow(e.target.value as MovementWindow);
             setCursors([undefined]);
           }}
-          className="rounded-control border border-input-rule bg-ground px-2.5 py-1.5 text-base text-ink"
         >
           <option value="7">This week</option>
           <option value="30">30 days</option>
           <option value="90">90 days</option>
           <option value="all">All time</option>
-        </select>
+        </Select>
       </div>
       <div className="overflow-x-auto">
         {/* Phones hide four of the five columns; a fixed layout would still split
             the width five ways and squeeze the name into the first fifth. */}
-        <table className="w-full border-collapse text-left md:table-fixed">
-          <caption className="sr-only">Segment movement</caption>
+        <Table label="Segment movement" className="max-md:table-auto">
           <thead className="hidden md:table-header-group">
             <tr className="border-b border-rule">
               <Th className="w-[144px] pl-6">When</Th>
@@ -2422,7 +2424,7 @@ function History({
               />
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
     </>
   );

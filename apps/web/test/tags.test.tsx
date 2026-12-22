@@ -260,7 +260,7 @@ it('walks every page, so an archived tag sorted past the first 200 is listed', a
 it('narrows the Members tag picker on the server, so a tag past the first thirty is reachable', async () => {
   const { user, router } = mountAt('/members');
   await user.click(await screen.findByRole('button', { name: 'Filter' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Tag' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Tag' }));
   await user.click(screen.getByRole('button', { name: 'Tag' }));
   await user.type(await screen.findByRole('searchbox', { name: 'Find tag' }), 'speak');
   await waitFor(() =>
@@ -269,7 +269,7 @@ it('narrows the Members tag picker on the server, so a tag past the first thirty
     ).toBe(true),
   );
   const menu = screen.getByRole('menu');
-  await waitFor(() => expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(1));
-  await user.click(within(menu).getByRole('menuitemradio', { name: /speaker/ }));
+  await waitFor(() => expect(within(menu).getAllByRole('menuitem')).toHaveLength(1));
+  await user.click(within(menu).getByRole('menuitem', { name: /speaker/ }));
   await waitFor(() => expect(router.state.location.search).toMatchObject({ tag: 'speaker' }));
 });

@@ -44,7 +44,7 @@ import { memberTotalLabel } from '../lib/member-total.js';
 import { SearchInput } from '../ui/Field.js';
 import { SelectionBar, useMemberSelection } from '../ui/MemberBulk.js';
 import { MEMBER_COLUMNS, MemberTable, memberInclude, useColumns } from '../ui/MemberTable.js';
-import { Control, cx, FilterToggle, Menu, MenuItem } from '../ui/primitives.js';
+import { Control, cx, FilterToggle, Menu, MenuItem, moveInMenu } from '../ui/primitives.js';
 import { grouped } from '../ui/Shell.js';
 import { Sparkline } from '../ui/Sparkline.js';
 import { StatusPill } from '../ui/StatusChip.js';
@@ -651,19 +651,7 @@ export function Popover({
                 close();
                 return;
               }
-              if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-              e.preventDefault();
-              const items = Array.from(
-                e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])'),
-              );
-              const current = items.indexOf(document.activeElement as HTMLElement);
-              const next =
-                e.key === 'Home'
-                  ? 0
-                  : e.key === 'End'
-                    ? items.length - 1
-                    : (current + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-              items[next]?.focus();
+              moveInMenu(e, popup.current);
             }}
             style={{ ...position, '--popover-origin': `top ${align}` } as CSSProperties}
             className={cx(

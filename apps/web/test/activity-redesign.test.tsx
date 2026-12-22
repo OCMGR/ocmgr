@@ -189,10 +189,11 @@ it('has distinct empty, error and loading states', async () => {
     ),
   );
   const error = mountAt('/activity?view=all');
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Activity could not be read right now.',
-  );
-  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load activity.');
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  expect(screen.getByText('offline')).not.toBeVisible();
+  await error.user.click(screen.getByText('Details'));
+  expect(screen.getByText('offline')).toBeVisible();
   error.unmount();
   server.use(http.get('/v1/activity', () => new Promise<never>(() => {})));
   const loading = mountAt('/activity');

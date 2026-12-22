@@ -221,7 +221,7 @@ export function SourceConnect({ kind }: { kind?: string } = {}) {
                   key={item.kind}
                   item={item}
                   selected={kind === item.kind}
-                  compact={!!activeCategory}
+                  compact={!!kind}
                   filtered={!!activeCategory}
                 />
               ))}

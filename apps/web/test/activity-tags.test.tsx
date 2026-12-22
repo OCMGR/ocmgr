@@ -149,7 +149,7 @@ describe('the Activity tag menus', () => {
     const { user } = mountAt('/activity');
     await user.click(await screen.findByRole('button', { name: 'Filter' }));
     await user.click(screen.getByRole('button', { name: 'Activity tag' }));
-    expect(await screen.findByRole('menuitemradio', { name: 'zulu' })).toBeVisible();
+    expect(await screen.findByRole('menuitem', { name: 'zulu' })).toBeVisible();
   });
 });
 

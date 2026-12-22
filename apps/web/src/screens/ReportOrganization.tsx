@@ -44,11 +44,11 @@ function TagChoices({
         onChange={(e) => setSearch(e.target.value)}
         className="mx-3 my-2"
       />
-      <MenuItem selected onClick={() => onPick(undefined)}>
-        All reports <span className="ml-auto">{total}</span>
+      <MenuItem selected trailing={total} onClick={() => onPick(undefined)}>
+        All reports
       </MenuItem>
-      <MenuItem onClick={() => onPick(null)}>
-        Untagged <span className="ml-auto">{untagged}</span>
+      <MenuItem selected={false} trailing={untagged} onClick={() => onPick(null)}>
+        Untagged
       </MenuItem>
       <span className="mt-1 border-t border-rule px-3 pt-3 pb-1 text-fine text-muted">
         Shared tags
@@ -58,12 +58,12 @@ function TagChoices({
           type="button"
           role="menuitem"
           key={name}
-          className="flex items-center gap-2 px-3 py-2 text-base hover:bg-wash"
+          className="flex items-center gap-2 px-3 py-[7px] text-base hover:bg-wash"
           onClick={() => onPick(name)}
         >
           <TagIcon />
           <span className="min-w-0 truncate">{name}</span>
-          <span className="ml-auto text-fine text-muted">{count}</span>
+          <span className="ml-auto text-muted">{count}</span>
         </button>
       ))}
       {!visible.length && (

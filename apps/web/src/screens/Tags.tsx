@@ -32,11 +32,12 @@ import { useSegments } from '../api/segments.js';
 import { type TagRow, useAllTags, useCreateTag, useDeleteTag } from '../api/tags.js';
 import { shortAgo } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
-import { inputClass, SearchInput } from '../ui/Field.js';
+import { Field, inputClass, SearchInput, Textarea } from '../ui/Field.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control, cx, MenuItem, MoreMenu } from '../ui/primitives.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
+import { Table } from '../ui/Table.js';
 import { useToast } from '../ui/Toast.js';
 import { TagsEmpty } from './empty-states.js';
 
@@ -194,11 +195,10 @@ export function Tags() {
             {tags.isError && <p className="px-6 py-6 text-nav text-ink">{tags.error.message}</p>}
             {/* Phones hide most columns; a fixed layout would still split the width
             between all of them. */}
-            <table className="w-full border-collapse md:table-fixed">
-              <caption className="sr-only">
-                The workspace’s tags, with what each is for, how many members carry it, and when it
-                was first used.
-              </caption>
+            <Table
+              label="The workspace’s tags, with what each is for, how many members carry it, and when it was first used."
+              className="max-md:table-auto"
+            >
               <thead className="hidden md:table-header-group">
                 <tr className="h-thead border-b border-rule text-left">
                   <Th className="w-[280px] pl-6">Tag</Th>
@@ -236,7 +236,7 @@ export function Tags() {
                   <Row key={tag.id} tag={tag} kind={kind} onArchive={() => setArchiving(tag)} />
                 ))}
               </tbody>
-            </table>
+            </Table>
           </div>
         </>
       )}
@@ -675,18 +675,16 @@ function NewTag({
           and takes them out of every community count.
         </p>
       )}
-      <label className="flex flex-col gap-1.5">
-        <span className="text-base text-muted">What it is for</span>
-        <textarea
+      <Field label="What it is for">
+        <Textarea
           disabled={create.isPending}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="People who have spoken at one of our events"
           aria-label="Tag description"
           rows={3}
-          className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
         />
-      </label>
+      </Field>
       {failure !== null && <p className="text-base text-ink">{failure}</p>}
       <div className="flex items-center gap-2">
         <Control

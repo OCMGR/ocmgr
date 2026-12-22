@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Connector } from '@ocmgr/core';
 import { createDb, rebuildMemberCache, schema, unlink } from '@ocmgr/db';
-import { listOutbox, mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
+import { listOutbox, mcpLiveEventId, mcpTenantId, recordEvent } from '@ocmgr/events';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -41,6 +41,7 @@ import {
   openAttention,
   operationsAccess,
   recoverAttention,
+  redactMember,
   reportAction,
   reportProgress,
   resolveMemberIds,
@@ -836,6 +837,9 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         sql`insert into routine_destinations(id,url,topics,token_enc) values(${subscription},'https://example.invalid','{}','test')`,
       );
       await tx.execute(
+        sql`insert into outbound_events(id,topic,payload,occurred_at) values(${event},'member.tagged','{}',now())`,
+      );
+      await tx.execute(
         sql`insert into routine_deliveries(id,destination_id,event_id,status,manual,session_url) values(${delivery},${subscription},${event},'success',true,'https://claude.ai/code/session_valid')`,
       );
       expect(await routineReportContext(tx, subscription, event, delivery)).toBe('');
@@ -853,6 +857,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           type: 'pending_dispatch',
           receipt: delivery,
           session_url: 'https://claude.ai/code/session_valid',
+          trigger: 'member.tagged',
         },
       ]);
       const run = await startRun(tx, reporter, {
@@ -863,12 +868,41 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       expect(run).not.toHaveProperty('session_url');
       expect((await listAutomations(tx, other, { limit: 10 })).runs).toEqual([]);
       expect((await listAutomations(tx, owner, { limit: 10 })).runs).toMatchObject([
-        { type: 'run', id: run.id, receipt: delivery },
+        { type: 'run', id: run.id, receipt: delivery, trigger: 'member.tagged' },
       ]);
       await tx.execute(
         sql`update routine_deliveries set session_url='https://claude.ai.example.invalid/code/session_fake' where id=${delivery}`,
       );
       expect((await listAutomations(tx, owner, { limit: 10 })).runs[0]?.session_url).toBeNull();
+      const created = randomUUID(),
+        erased = randomUUID();
+      await tx.execute(
+        sql`insert into outbound_events(id,topic,payload,occurred_at,redacted_at) values(${created},'member.created','{}',now(),null),(${erased},'member.created','{}',now(),now())`,
+      );
+      for (const [key, trigger] of [
+        [created, 'member.created'],
+        [`${created}.commonroom`, 'commonroom.contact'],
+        [`${created}.other`, null],
+        [erased, null],
+      ] as const) {
+        const send = `rd_${randomUUID()}`;
+        await tx.execute(
+          sql`insert into routine_deliveries(id,destination_id,event_id,status,manual) values(${send},${subscription},${key},'success',true)`,
+        );
+        await reserveDispatch(tx, 'routine', subscription, key, send);
+        const { runs } = await listAutomations(tx, owner, { limit: 20 });
+        expect(runs.find((r) => r.receipt === send)).toMatchObject({ trigger });
+      }
+      for (const sent of ['member', 'organisation']) {
+        const byHand = `rd_${randomUUID()}`,
+          sentEvent = `${sent}_${randomUUID()}`;
+        await tx.execute(
+          sql`insert into routine_deliveries(id,destination_id,event_id,status,manual) values(${byHand},${subscription},${sentEvent},'success',true)`,
+        );
+        await routineReportContext(tx, subscription, sentEvent, byHand);
+        const { runs } = await listAutomations(tx, owner, { limit: 10 });
+        expect(runs.find((r) => r.receipt === byHand)?.trigger).toBe(`${sent}.sent`);
+      }
     });
     await t.superuser.query('update api_keys set revoked_at=now() where id=$1', [key]);
     await expect(
@@ -1720,6 +1754,13 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
   async function memberOutbox() {
     const { ws, actor, tenant, sub } = await testSubscription();
     const connection = await t.db.tenant(ws, (tx) => seedConnection(tx));
+    await t.db.tenant(ws, (tx) =>
+      configureReporting(tx, actor, {
+        id: sub,
+        enabled: true,
+        plan: { name: 'Welcome', agent: 'Hermes', steps: [] },
+      }),
+    );
     const seed = (activity = 0) =>
       t.db.tenant(ws, (tx) => seedIdentity(tx, connection, { activity }));
     const name = (member: string, value: string) =>
@@ -1730,11 +1771,17 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       );
     const send = async (member: string) => {
       const eventId = randomUUID();
-      await t.db.tenant(ws, async (tx) => {
+      const run = await t.db.tenant(ws, async (tx) => {
+        await reserveDispatch(tx, tenant, sub, eventId, eventId);
         await tx.execute(sql`insert into agent_member_sends(id,subscription_id,principal,member_id)
           values(${eventId},${sub},${actor.principal},${member})`);
         await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,original_id,transport_id,first_at,last_at,state)
           values(${tenant},${sub},${eventId},${eventId},${eventId},now(),now(),'received')`);
+        return startRun(tx, actor, {
+          subscription: sub,
+          delivery: eventId,
+          execution_key: 'first',
+        });
       });
       return () =>
         t.db.tenant(ws, async (tx) => {
@@ -1750,13 +1797,53 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           );
           expect(page.deliveries).toHaveLength(1);
           expect(JSON.stringify(page)).not.toContain(member);
-          return page.deliveries[0]?.subject;
+          const subject = page.deliveries[0]?.subject;
+          const detail = await listAutomations(tx, owner, { id: run.id, limit: 1 });
+          expect(detail.runs).toMatchObject([{ id: run.id, subject }]);
+          expect(JSON.stringify(detail)).not.toContain(member);
+          return subject;
         });
     };
-    return { ws, seed, name, send };
+    return { ws, seed, name, send, actor, tenant, sub };
   }
 
-  it('names the surviving member on Outbox deliveries sent before a merge', async () => {
+  it('resolves automation subjects on event deliveries before and after reporting, respecting privacy and erasure', async () => {
+    const { ws, seed, name, actor, tenant, sub } = await memberOutbox();
+    const a = await seed(),
+      b = await seed(4);
+    const delivery = await t.db.tenant(ws, async (tx) => {
+      const { id } = await recordEvent(tx, {
+        topic: 'member.created',
+        data: { member_id: a.memberId, sources: ['github'] },
+      });
+      const transport = mcpLiveEventId(ws, id, tenant, sub);
+      await reserveDispatch(tx, tenant, sub, id, transport);
+      await tx.execute(sql`insert into outbox_deliveries(tenant,destination_id,event_key,original_id,transport_id,first_at,last_at,state)
+        values(${tenant},${sub},${id},${id},${transport},now(),now(),'received')`);
+      return transport;
+    });
+    await t.db.tenant(ws, (tx) =>
+      mergeMembers(tx, { memberId: a.memberId, otherMemberId: b.memberId, reason: 'Duplicate' }),
+    );
+    await name(b.memberId, 'Bea Survivor');
+    const read = (access: typeof owner) =>
+      t.db.tenant(ws, (tx) => listAutomations(tx, access, { limit: 10 }));
+    expect((await read(owner)).runs).toMatchObject([
+      { type: 'pending_dispatch', subject: 'Bea Survivor' },
+    ]);
+    await t.db.tenant(ws, (tx) =>
+      startRun(tx, actor, { subscription: sub, delivery, execution_key: 'first' }),
+    );
+    expect((await read(owner)).runs).toMatchObject([{ type: 'run', subject: 'Bea Survivor' }]);
+    const agent = await read(actor);
+    expect(agent.runs).toMatchObject([{ subject: null }]);
+    expect(JSON.stringify(agent)).not.toContain(a.memberId);
+    expect(JSON.stringify(agent)).not.toContain(b.memberId);
+    await redactMember(t.db, ws, { memberId: b.memberId, reason: 'Erase' });
+    expect((await read(owner)).runs).toEqual([]);
+  });
+
+  it('names the same surviving member in Outbox and Automations after successive merges', async () => {
     const { ws, seed, name, send } = await memberOutbox();
     const a = await seed(),
       b = await seed(2),
@@ -1981,8 +2068,25 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       const ws = await seedWorkspace(t.system);
       await t.superuser.query(
         `with plan as (insert into workflow_definitions(workspace_id,principal,subscription_id,revision,enabled,plan) values($1,'workspace','welcome',1,true,'{"name":"Welcome","agent":"OpenClaw","steps":[]}') returning id),
- d as(insert into workflow_dispatches(workspace_id,definition_id,tenant,destination_id,event_key,transport_id,state) select $1,id,'workspace','welcome',n::text,n::text,'completed' from plan cross join generate_series(1,100000)n returning id)
+ d as(insert into workflow_dispatches(workspace_id,definition_id,tenant,destination_id,event_key,transport_id,state) select $1,id,'workspace','welcome',gen_random_uuid()::text,n::text,'completed' from plan cross join generate_series(1,100000)n returning id)
  insert into workflow_runs(workspace_id,dispatch_id,principal,execution_key,state,created_at) select $1,id,'workspace','initial','completed',now() from d`,
+        [ws],
+      );
+      // Exercise profile resolution on every measured page, with a distinct
+      // retired reference for each send. The other runs stay outside the page.
+      await t.superuser.query(
+        `with sample as materialized (
+          select r.id as run,d.event_key::uuid as send,gen_random_uuid() as retired,gen_random_uuid() as current_id
+          from workflow_runs r join workflow_dispatches d on d.id=r.dispatch_id
+          where r.workspace_id=$1 order by r.created_at desc,r.id desc limit 440
+        ), survivors as (
+          insert into members(workspace_id,id) select $1,current_id from sample
+        ), aliases as (
+          insert into members(workspace_id,id,status,merged_into) select $1,retired,'tombstone',current_id from sample
+        ), profiles as (
+          insert into member_profiles(workspace_id,member_id,attrs) select $1,current_id,jsonb_build_object('name','Profile '||run) from sample
+        ) insert into agent_member_sends(workspace_id,id,subscription_id,principal,member_id)
+          select $1,send,'welcome','workspace',retired from sample`,
         [ws],
       );
       await t.superuser.query('analyze workflow_runs; analyze workflow_dispatches');
@@ -1995,6 +2099,7 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
           listAutomations(tx, owner, { limit: 40, cursor, executor: 'OpenClaw' }),
         );
         expect(page.runs).toHaveLength(40);
+        expect(page.runs.every((run) => run.subject === `Profile ${run.id}`)).toBe(true);
         for (const run of page.runs) seen.add(run.id);
         cursor = page.nextCursor ?? undefined;
         if (i) durations.push(performance.now() - start);

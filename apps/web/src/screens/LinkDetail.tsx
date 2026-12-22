@@ -17,7 +17,9 @@ import {
 import { useCanWrite } from '../api/permissions.js';
 import { useSegments } from '../api/segments.js';
 import { webHref } from '../lib/href.js';
+import { Select, Textarea } from '../ui/Field.js';
 import { Control, CopyIcon } from '../ui/primitives.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { LinkDialog } from './LinkDialog.js';
@@ -236,15 +238,14 @@ function Note({ link, disabled }: { link: TrackedLink; disabled: boolean }) {
       <label htmlFor="link-note" className="text-title font-semibold text-ink">
         Note
       </label>
-      <textarea
+      <Textarea
         id="link-note"
         value={text}
         disabled={disabled || update.isPending}
         onChange={(e) => setText(e.target.value)}
         placeholder="Where this link is used, for your team"
         maxLength={2000}
-        rows={3}
-        className="w-full rounded-control border border-input-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent disabled:text-muted"
+        className="w-full"
       />
       {!disabled && dirty && (
         <div className="flex gap-2">
@@ -280,14 +281,14 @@ function Recipients({ link }: { link: TrackedLink }) {
   const options = segments.data?.segments ?? [];
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-title font-semibold text-ink">Recipient links</h2>
+      <SectionHeading title="Recipient links" />
       <div className="flex flex-col gap-2 sm:flex-row">
-        <select
-          aria-label="Segment"
+        <Select
+          label="Segment"
           value={segment}
           disabled={mint.isPending}
           onChange={(e) => setSegment(e.target.value)}
-          className="min-w-0 grow rounded-control border border-input-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent sm:max-w-[320px]"
+          className="grow sm:max-w-[320px]"
         >
           <option value="">{segments.isPending ? 'Loading segments…' : 'Choose a segment'}</option>
           {options.map((s) => (
@@ -296,7 +297,7 @@ function Recipients({ link }: { link: TrackedLink }) {
               {typeof s.memberCount === 'number' ? ` (${grouped(s.memberCount)})` : ''}
             </option>
           ))}
-        </select>
+        </Select>
         <Control
           className="justify-center"
           disabled={segment === '' || mint.isPending}

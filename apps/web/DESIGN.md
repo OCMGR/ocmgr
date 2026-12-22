@@ -188,8 +188,9 @@ uses) is shown disabled with the reason in its tooltip, not left to fail.
 A value takes one line. When it does not fit it is cut with an ellipsis
 (`truncate`, on a `min-w-0` parent) and the whole value goes in `title`; it
 never wraps onto a second line and pushes its neighbours down. This holds for
-a card title on Home, a job title in a hero, a tag in a cell and a figure in a
-lane.
+a card title on Home, a tag in a cell and a figure in a lane. The exceptions
+are a hero's meta, and a `Td wrap` of chips and counts, where a cut would hide a
+fact with no other place to read it.
 
 - **A row is at most two lines**: the anchor, and one muted line of meta under
   it. The meta line is a single `h-[18px]` no-wrap line, so a row with three
@@ -361,6 +362,8 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | Optional detail | `Disclosure` (`ui/Disclosure.tsx`) | The browser's own triangle |
 | One icon as a button | `IconButton` (`ui/primitives.tsx`) | An icon with no `aria-label` |
 | The row under a list header | `Toolbar` (`ui/Toolbar.tsx`) | |
+| Pick or act from a menu | `Menu`, `MenuItem` (`ui/primitives.tsx`); `moveInMenu` for a menu of its own | A tick before the label, a count inside it, `selected` on an action |
+| Explain a row in a list people pick from | `Tooltip` with `list`, and `dock` if the list scrolls (`ui/Tooltip.tsx`) | A bubble over the next row |
 | A settings section | `SettingsSection` (`ui/SettingsSection.tsx`) | Horizontal rules |
 | The top of a detail page | `DetailHero` (`ui/DetailHero.tsx`) | A hero of the screen's own |
 
@@ -375,9 +378,9 @@ actions; its views go in a row under the header. A detail page shows a
 breadcrumb and actions only, and its name goes in the hero below.
 
 **Detail hero** (`DetailHero`). 56px avatar or icon tile, `text-hero` name with
-its status beside it, one muted line of meta. At most three actions on the
-right (primary last), or the tags. Admin actions go in the ⋯ menu. The key
-facts strip goes under the hero.
+its status beside it, a muted line of meta that wraps when it has to. At most
+three actions on the right (primary last), or the tags. Admin actions go in
+the ⋯ menu. The key facts strip goes under the hero.
 
 **Property card** (`Card`, `PropertyRow`). `SectionHeading level="card"`: the
 title, a muted count, and an action right-aligned in `text-accent-text`. Then
@@ -480,7 +483,8 @@ accent with a 13px label and one muted line. Two to four choices that each
 need a sentence are radio cards: the chosen one has an accent border and wash.
 
 **Load error** (`LoadError`). "Couldn’t load <things>." in muted 13px and an
-outline "Try again". Inline in a card, rail or toolbar; `block` in an empty
+outline "Try again". `reason` adds the server's own sentence where a read can
+be refused. Inline in a card, rail or toolbar; `block` in an empty
 table or panel. No red: a failed load is not a danger.
 
 **Disclosure** (`Disclosure`). A chevron, a 13px semibold title and muted meta

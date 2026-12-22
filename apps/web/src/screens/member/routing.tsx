@@ -8,6 +8,8 @@ import { docsUrl } from '../../lib/docs.js';
 import { deliveryLabel, readableRuleName } from '../../lib/messaging.js';
 import { uiErrorText } from '../../lib/ui-error-text.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { Disclosure } from '../../ui/Disclosure.js';
+import { LoadError } from '../../ui/LoadError.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { shortDate } from './contributions.js';
@@ -171,12 +173,11 @@ export function MemberDeliveryHistory({ memberId }: { memberId: string }) {
   const deliveries = useMemberDeliveries(memberId);
   const [open, setOpen] = useState(false);
   return (
-    <details className="text-fine" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="cursor-pointer text-muted">Delivery history</summary>
+    <Disclosure title="Delivery history" className="text-fine" onToggle={setOpen}>
       {deliveries.isPending ? (
         <span>Loading…</span>
       ) : deliveries.isError ? (
-        <span role="alert">Couldn't load deliveries.</span>
+        <LoadError what="deliveries" onRetry={() => void deliveries.refetch()} />
       ) : deliveries.data?.deliveries.length === 0 ? (
         <span className="text-muted">No deliveries.</span>
       ) : (
@@ -204,6 +205,6 @@ export function MemberDeliveryHistory({ memberId }: { memberId: string }) {
           ))}
         </ul>
       )}
-    </details>
+    </Disclosure>
   );
 }

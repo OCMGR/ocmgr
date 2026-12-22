@@ -47,10 +47,11 @@ import {
   wireDepth,
 } from '../lib/segment-filter.js';
 import { inputClass, SearchInput } from '../ui/Field.js';
+import { InlineMarkdown } from '../ui/InlineMarkdown.js';
 import { Segmented } from '../ui/LogTable.js';
 import { ChevronDown, Control, cx, Tag } from '../ui/primitives.js';
 import { usePhone } from '../ui/Shell.js';
-import { Tooltip } from '../ui/Tooltip.js';
+import { roomBeside, Tooltip } from '../ui/Tooltip.js';
 import { usePopover } from '../ui/usePopover.js';
 
 const GROUP_LABELS: Record<SegmentFieldGroup, string> = {
@@ -1230,10 +1231,12 @@ function Where({
 // The field picker
 // ---------------------------------------------------------------------------
 
+const PICKER_WIDTH = 660;
+
 /**
  * The field picker: one search box over three named columns.
  *
- * The description is the `title` rather than a second line to keep the long
+ * The description is a `Tooltip` rather than a second line to keep the long
  * list compact. Search matches descriptions as well as labels, so somebody
  * looking for "headcount" finds `Employees` and can read why it is empty.
  */
@@ -1259,7 +1262,10 @@ export function FieldPicker({
   const [search, setSearch] = useState('');
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const descriptions = useRef<HTMLDivElement>(null);
   const position = usePopover(open, trigger, panel, () => setOpen(false));
+  const width = Math.min(PICKER_WIDTH, window.innerWidth - 16);
+  const beside = roomBeside({ left: position.left, right: position.left + width });
 
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1293,8 +1299,8 @@ export function FieldPicker({
             ref={panel}
             role="dialog"
             aria-label="Choose a condition"
-            style={position}
-            className="popover-enter floating fixed z-40 flex w-[660px] max-w-[calc(100vw-16px)] overflow-y-auto flex-col gap-2 rounded-panel bg-ground p-3"
+            style={{ ...position, width }}
+            className="popover-enter floating fixed z-40 flex flex-col gap-2 rounded-panel bg-ground p-3"
           >
             <div className="flex items-center gap-2">
               <SearchInput
@@ -1316,7 +1322,12 @@ export function FieldPicker({
                 Cancel
               </button>
             </div>
-            <div className={cx('grid grid-cols-3 gap-4', phoneCards && 'max-md:grid-cols-1')}>
+            <div
+              className={cx(
+                'grid min-h-0 grid-cols-3 gap-4 overflow-y-auto',
+                phoneCards && 'max-md:grid-cols-1',
+              )}
+            >
               {/*
                * Show only the groups this picker offers, so a restricted picker
                * has no empty columns.
@@ -1335,8 +1346,9 @@ export function FieldPicker({
                     {rows.map((f) => (
                       <Tooltip
                         key={f.id}
-                        content={f.description ?? f.label}
-                        docsHref={docsUrl('segments')}
+                        content={<InlineMarkdown>{f.description ?? f.label}</InlineMarkdown>}
+                        list={panel}
+                        dock={descriptions}
                       >
                         <button
                           type="button"
@@ -1370,6 +1382,27 @@ export function FieldPicker({
                 );
               })}
             </div>
+            {/*
+             * With no room beside the picker, descriptions show here. The height
+             * is fixed and a long one scrolls, so the options never move.
+             * A phone has no pointer to open one, so it keeps no space.
+             */}
+            <div
+              ref={descriptions}
+              className={cx(
+                'shrink-0',
+                !beside &&
+                  'h-16 overflow-y-auto border-t border-rule max-md:h-20 max-md:pointer-coarse:h-auto max-md:pointer-coarse:border-0',
+              )}
+            />
+            <a
+              href={docsUrl('segments')}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 self-start text-fine font-medium text-accent-text hover:underline"
+            >
+              About filter conditions →<span className="sr-only"> (opens in a new tab)</span>
+            </a>
           </div>,
           document.body,
         )}

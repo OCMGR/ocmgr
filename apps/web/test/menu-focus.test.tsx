@@ -27,7 +27,7 @@ describe('Menu focus', () => {
       trigger.focus();
       await user.keyboard(key);
       expect(trigger).toHaveAttribute('aria-expanded', 'true');
-      expect(screen.getByRole('menuitemradio', { name: 'Apply' })).toHaveFocus();
+      expect(screen.getByRole('menuitem', { name: 'Apply' })).toHaveFocus();
     },
   );
 
@@ -44,7 +44,7 @@ describe('Menu focus', () => {
     );
     const trigger = screen.getByRole('button', { name: 'Actions' });
     await user.click(trigger);
-    const item = screen.getByRole('menuitemradio', { name: 'Apply' });
+    const item = screen.getByRole('menuitem', { name: 'Apply' });
     item.focus();
     if (reason === 'escape') await user.keyboard('{Escape}');
     else if (reason === 'selection') await user.keyboard('{Enter}');
@@ -70,7 +70,7 @@ describe('Menu focus', () => {
     );
     const trigger = screen.getByRole('button', { name: 'Actions' });
     await user.click(trigger);
-    screen.getByRole('menuitemradio').focus();
+    screen.getByRole('menuitem').focus();
     const focus = vi.spyOn(trigger, 'focus');
     const outside = screen.getByRole('button', { name: 'Elsewhere' });
     await user.click(outside);
@@ -143,6 +143,83 @@ describe('Menu focus', () => {
   });
 });
 
+it('moves between menu rows with the arrow keys, Home and End', async () => {
+  const user = userEvent.setup();
+  render(
+    <Menu label="View">
+      {(close) => (
+        <>
+          <input type="search" aria-label="Find a view" />
+          <MenuItem selected onClick={close}>
+            First
+          </MenuItem>
+          <button type="button" role="menuitem" disabled>
+            Unavailable
+          </button>
+          <MenuItem selected={false} onClick={close}>
+            Second
+          </MenuItem>
+          <MenuItem onClick={close}>New view</MenuItem>
+          <input aria-label="Name" />
+        </>
+      )}
+    </Menu>,
+  );
+  const trigger = screen.getByRole('button', { name: 'View' });
+  // A click leaves the focus on the trigger; the down arrow then enters the menu.
+  await user.click(trigger);
+  expect(trigger).toHaveFocus();
+  await user.keyboard('{ArrowDown}');
+  const search = screen.getByRole('searchbox', { name: 'Find a view' });
+  expect(search).toHaveFocus();
+  const first = screen.getByRole('menuitemradio', { name: 'First' });
+  const second = screen.getByRole('menuitemradio', { name: 'Second' });
+  const last = screen.getByRole('menuitem', { name: 'New view' });
+  await user.keyboard('ab{Home}');
+  expect(search).toHaveFocus();
+  await user.keyboard('{ArrowDown}');
+  expect(first).toHaveFocus();
+  await user.keyboard('{ArrowDown}');
+  expect(second).toHaveFocus();
+  await user.keyboard('{End}');
+  expect(last).toHaveFocus();
+  await user.keyboard('{ArrowDown}');
+  expect(first).toHaveFocus();
+  await user.keyboard('{ArrowUp}');
+  expect(last).toHaveFocus();
+  await user.keyboard('{Home}');
+  expect(first).toHaveFocus();
+  // Any other field in the menu keeps its own arrow keys.
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  name.focus();
+  await user.keyboard('{ArrowDown}');
+  expect(name).toHaveFocus();
+});
+
+it('reaches a row that is off for a reason, so the reason can be read', async () => {
+  const user = userEvent.setup();
+  render(
+    <Menu label="Actions">
+      {(close) => (
+        <>
+          <MenuItem onClick={close}>Edit</MenuItem>
+          <button type="button" role="menuitem" aria-disabled="true">
+            Backfill
+          </button>
+          <button type="button" role="menuitem" disabled>
+            Archive
+          </button>
+        </>
+      )}
+    </Menu>,
+  );
+  screen.getByRole('button', { name: 'Actions' }).focus();
+  await user.keyboard('{ArrowDown}{ArrowDown}');
+  expect(screen.getByRole('menuitem', { name: 'Backfill' })).toHaveFocus();
+  await user.keyboard('{ArrowDown}');
+  expect(screen.getByRole('menuitem', { name: 'Edit' })).toHaveFocus();
+});
+
 it('opens an accessible icon-only MoreMenu and restores focus after selection', async () => {
   const user = userEvent.setup();
   render(
@@ -162,7 +239,7 @@ it('opens an accessible icon-only MoreMenu and restores focus after selection', 
   expect(trigger.querySelectorAll('circle')).toHaveLength(3);
   trigger.focus();
   await user.keyboard('{ArrowDown}');
-  expect(screen.getByRole('menuitemradio', { name: 'Edit' })).toHaveFocus();
+  expect(screen.getByRole('menuitem', { name: 'Edit' })).toHaveFocus();
   expect(screen.getByRole('menu').style.getPropertyValue('--popover-origin')).toBe('bottom left');
   await user.keyboard('{Enter}');
   expect(screen.queryByRole('menu')).toBeNull();

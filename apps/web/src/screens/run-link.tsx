@@ -23,12 +23,15 @@ export function RunLink({
   run,
   label = 'Open original run ↗',
   manage = false,
+  showLink = true,
 }: {
   run: WorkflowRun;
   /** What to call the link when the agent has no wording of its own. */
   label?: string;
   /** Also let an owner reverse the decision. */
   manage?: boolean;
+  /** False where the page has its own button for the link. */
+  showLink?: boolean;
 }) {
   const workspace = useSession().data?.activeWorkspaceId;
   const cache = useQueryClient();
@@ -46,7 +49,8 @@ export function RunLink({
     onSuccess: async (saved) => {
       // A read that began before the save still holds the old choice.
       await cache.cancelQueries({ queryKey: runs });
-      cache.setQueryData([...runs, run.id], saved);
+      // The run page and the receipt each read the run under this key.
+      cache.setQueriesData({ queryKey: [...runs, run.id] }, saved);
     },
     // One decision covers every run from this agent at the address, not only this one.
     onSettled: () => cache.invalidateQueries({ queryKey: runs }),
@@ -97,11 +101,11 @@ export function RunLink({
         {failed}
       </section>
     );
-  if (!manage || !reported) return link || null;
+  if (!manage || !reported) return (showLink && link) || null;
   const allowed = reported.state === 'allowed';
   return (
     <div className="flex flex-col gap-1">
-      {link}
+      {showLink && link}
       <span className="text-fine text-muted">
         Links to {host} are {allowed ? 'allowed' : 'off'}.{' '}
         <button

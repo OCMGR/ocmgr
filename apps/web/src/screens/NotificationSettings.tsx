@@ -7,6 +7,8 @@ import { useSession } from '../api/session.js';
 import { isMessagingConnection, provider } from '../lib/messaging.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
+import './attention.css';
+import './outbox.css';
 
 type Settings = NonNullable<Json200<'get_attention_preferences'>['settings']>;
 export function NotificationSettings({ owner, close }: { owner: boolean; close: () => void }) {

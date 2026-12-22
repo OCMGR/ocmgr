@@ -10889,6 +10889,14 @@ export interface operations {
         };
         content: {
           'application/json': {
+            breakdown?: {
+              reason: string;
+              count: number;
+            }[];
+            examples?: {
+              reason: string;
+              name: string;
+            }[];
             candidates: number | null;
             eligible: number | null;
             note: string;
@@ -10916,6 +10924,8 @@ export interface operations {
         days?: number | null;
         revision?: number | null;
         member?: string;
+        timing?: 'after' | 'before' | 'same' | 'unreported' | 'reported';
+        measured?: 'yes';
         state?: 'met' | 'missed' | 'incomplete' | 'pending' | 'excluded';
         cursor?: string;
         limit?: number | null;
@@ -10991,6 +11001,10 @@ export interface operations {
               excluded: number;
               acted: number;
               before: number;
+              afterReport: number;
+              beforeReport: number;
+              sameTime: number;
+              withoutReport: number;
             };
             previous: {
               met: number;
@@ -11000,6 +11014,10 @@ export interface operations {
               excluded: number;
               acted: number;
               before: number;
+              afterReport: number;
+              beforeReport: number;
+              sameTime: number;
+              withoutReport: number;
             };
             entries: {
               id: string;
@@ -11012,6 +11030,7 @@ export interface operations {
               observed: string | null;
               action: string | null;
               actionAt: string | null;
+              timing: string;
               memberRef?: string;
               memberLabel?: string;
               memberResolvable?: string[];
@@ -12383,6 +12402,7 @@ export interface operations {
     parameters: {
       query?: {
         limit?: number | null;
+        id?: string;
         cursor?: string;
         origin?: 'datum' | 'slack';
         state?:
@@ -12440,6 +12460,16 @@ export interface operations {
               evidence: 'agent_report' | 'delivery' | 'provider';
               revision: number | null;
               step: string | null;
+              subject: string | null;
+              trigger: string | null;
+              delivery: string | null;
+              received_at: string | null;
+              reason: string | null;
+              attention: {
+                /** Format: uuid */
+                id: string;
+                kind: string;
+              } | null;
               receipt: string | null;
               session_url: string | null;
             }[];
