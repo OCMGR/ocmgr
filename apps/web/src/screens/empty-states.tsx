@@ -8,6 +8,13 @@
  * The primary button is left out for anyone who may not take that action.
  */
 import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
+import {
+  subscriptionAgent,
+  subscriptionConnector,
+  useEventSubscriptions,
+} from '../api/event-subscriptions.js';
+import { useConnectors } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
 import { DocsLink, EmptyState, guideButtonClass, stepLinkClass } from '../ui/EmptyState.js';
 import { Control, controlClass } from '../ui/primitives.js';
@@ -18,6 +25,7 @@ import {
   SegmentsPicture,
   TagsPicture,
 } from './empty-pictures.js';
+import { agentTrigger } from './settings/agent-rule-row.js';
 
 const primaryLinkClass = controlClass('accent');
 
@@ -75,6 +83,56 @@ export function OutboxEmpty({ owner }: { owner: boolean }) {
   );
 }
 
+function UnreportedSubscriptions() {
+  const [expanded, setExpanded] = useState(false);
+  const subscriptions = useEventSubscriptions();
+  const connectors = useConnectors();
+  // A failed refresh can leave a canceled subscription in the query cache.
+  if (!subscriptions.isSuccess || subscriptions.fetchStatus !== 'idle' || connectors.isPending)
+    return null;
+  const rows = subscriptions.data.subscriptions.filter((s) => s.active && s.reporting === false);
+  if (!rows.length) return null;
+  return (
+    <div className="flex flex-col gap-3 text-base text-ink">
+      <p>
+        Reporting is off for the subscriptions below. New runs won’t appear here while it’s off.
+      </p>
+      <ul className="flex flex-col gap-3 break-words">
+        {(expanded ? rows : rows.slice(0, 3)).map((subscription) => {
+          const agent = subscriptionAgent(
+            subscription,
+            subscriptionConnector(subscription, connectors.data?.connectors ?? []),
+            subscription.clientId?.startsWith('api:') ? 'API key' : undefined,
+          );
+          return (
+            <li key={subscription.id}>
+              <Link
+                to="/destinations"
+                search={{ subscription: subscription.id }}
+                hash="workflow-reporting"
+                className={stepLinkClass}
+              >
+                Set up reporting for {agent} ·{' '}
+                {subscription.purpose || agentTrigger(subscription.eventName)} →
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {rows.length > 3 && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className={stepLinkClass}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? 'Show fewer subscriptions' : `Show ${rows.length - 3} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function AutomationsEmpty() {
   return (
     <EmptyState
@@ -92,6 +150,7 @@ export function AutomationsEmpty() {
           </DocsLink>
         </>
       }
+      more={<UnreportedSubscriptions />}
       picture={<AutomationsPicture />}
       steps={[
         {
@@ -110,7 +169,7 @@ export function AutomationsEmpty() {
         },
         {
           title: 'Trigger a test run',
-          body: 'Send a test event. The run appears here with every step it reports.',
+          body: 'Trigger a matching event. Ask the agent or workflow to report its progress, then check for updates here.',
           link: <DocsLink href={docsUrl('events/automations', 'basics')}>Check a run →</DocsLink>,
         },
       ]}
