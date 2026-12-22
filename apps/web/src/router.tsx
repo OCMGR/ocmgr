@@ -272,6 +272,7 @@ const automationsRoute = createRoute({
   path: '/automations',
   component: screen(() => import('./screens/Automations.js').then((m) => m.Automations)),
   validateSearch: (search: Record<string, unknown>) => ({
+    ...uuidParam(search, 'dispatch'),
     ...uuidParam(search, 'run'),
     ...uuidParam(search, 'item'),
     ...(search.view === 'actions' ? { view: 'actions' as const } : {}),

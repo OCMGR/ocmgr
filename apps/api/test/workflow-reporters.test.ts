@@ -149,6 +149,12 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
       expect(started.status, await started.clone().text()).toBe(200);
       const run = (await started.json()) as { id: string; handoff_id: string };
       expect(run.handoff_id).toBeTruthy();
+      const detail = await h.request(`/v1/automations?id=${run.id}`, admin);
+      expect(await detail.json()).toMatchObject({
+        runs: [{ id: run.id, trigger: 'member.created' }],
+      });
+      const other = await h.request(`/v1/automations?id=${randomUUID()}`, admin);
+      expect(await other.json()).toMatchObject({ runs: [] });
       expect(run).toMatchObject({ plan: [], updates: [], link: null });
       const path = `/v1/workflow-runs/${run.id}`;
       const report = (token: string, body: unknown) =>

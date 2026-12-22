@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { PageHeader } from '../ui/Shell.js';
-import './outcomes.css';
+import './webhooks.css';
 
 type List = Json200<'list_signal_webhooks'>;
 type Topic = List['hooks'][number]['topics'][number];
