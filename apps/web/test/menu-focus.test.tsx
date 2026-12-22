@@ -196,6 +196,30 @@ it('moves between menu rows with the arrow keys, Home and End', async () => {
   expect(name).toHaveFocus();
 });
 
+it('reaches a row that is off for a reason, so the reason can be read', async () => {
+  const user = userEvent.setup();
+  render(
+    <Menu label="Actions">
+      {(close) => (
+        <>
+          <MenuItem onClick={close}>Edit</MenuItem>
+          <button type="button" role="menuitem" aria-disabled="true">
+            Backfill
+          </button>
+          <button type="button" role="menuitem" disabled>
+            Archive
+          </button>
+        </>
+      )}
+    </Menu>,
+  );
+  screen.getByRole('button', { name: 'Actions' }).focus();
+  await user.keyboard('{ArrowDown}{ArrowDown}');
+  expect(screen.getByRole('menuitem', { name: 'Backfill' })).toHaveFocus();
+  await user.keyboard('{ArrowDown}');
+  expect(screen.getByRole('menuitem', { name: 'Edit' })).toHaveFocus();
+});
+
 it('opens an accessible icon-only MoreMenu and restores focus after selection', async () => {
   const user = userEvent.setup();
   render(

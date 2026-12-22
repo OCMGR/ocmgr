@@ -641,9 +641,11 @@ export function Avatar({
 }
 
 /**
- * Arrow keys, Home and End move between a menu's enabled rows. From a search
- * box above the rows, the down arrow goes to the first one. Other fields keep
- * their own arrow keys, and so does a menu opened from inside this one.
+ * Arrow keys, Home and End move between a menu's rows. A `disabled` row is
+ * skipped. An `aria-disabled` one is not: its tooltip says why it is off, and a
+ * keyboard has to reach it to read that. From a search box above the rows, the
+ * down arrow goes to the first one. Other fields keep their own arrow keys, and
+ * so does a menu opened from inside this one.
  */
 export function moveInMenu(event: ReactKeyboardEvent, menu: HTMLElement | null) {
   const from = event.target;

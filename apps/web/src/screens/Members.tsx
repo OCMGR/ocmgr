@@ -330,6 +330,7 @@ export function Members() {
                         ))}
                       <Link
                         to="/segments"
+                        role="menuitem"
                         search={{ open: 'new' }}
                         className="block px-3 py-[7px] text-base text-ink hover:bg-wash"
                         onClick={close}
@@ -748,8 +749,11 @@ function Picker({
           ))}
           {(options.length > visible || nextPage) && (
             <Control
-              disabled={loadingMore}
+              role="menuitem"
+              // Not `disabled`, which would drop the keyboard's place in the menu.
+              aria-disabled={loadingMore || undefined}
               onClick={() => {
+                if (loadingMore) return;
                 setVisible(visible + 30);
                 if (visible >= options.length) nextPage?.();
               }}

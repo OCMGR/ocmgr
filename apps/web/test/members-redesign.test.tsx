@@ -61,7 +61,7 @@ describe('Members redesign views and scope', () => {
     await user.click(await screen.findByRole('button', { name: 'Filter' }));
     await user.click(screen.getByRole('menuitem', { name: 'Source' }));
     await user.click(screen.getByRole('button', { name: 'Source' }));
-    await user.click(await screen.findByRole('button', { name: 'Show more sources' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Show more sources' }));
     await user.click(screen.getByRole('menuitem', { name: /GitHub project 39/ }));
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({ connection: 'connection-39' }),
@@ -133,7 +133,7 @@ describe('Members redesign views and scope', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Find tag' }), {
       target: { value: 'speaker' },
     });
-    await user.click(await screen.findByRole('button', { name: 'Show more tags' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Show more tags' }));
     await user.click(
       await within(screen.getByRole('menu')).findByRole('menuitem', { name: 'Speaker' }),
     );
@@ -668,7 +668,9 @@ describe('Members download and incremental states', () => {
     expect(screen.queryByTestId('page-summary')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Saved segments' }));
     expect(screen.getByText('No saved segments yet.')).toBeVisible();
-    expect(screen.getByRole('link', { name: 'New segment' })).toHaveAttribute(
+    await user.keyboard('{ArrowDown}{End}');
+    expect(screen.getByRole('menuitem', { name: 'New segment' })).toHaveFocus();
+    expect(screen.getByRole('menuitem', { name: 'New segment' })).toHaveAttribute(
       'href',
       '/segments?open=new',
     );
