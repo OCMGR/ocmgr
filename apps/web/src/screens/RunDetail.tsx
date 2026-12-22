@@ -221,31 +221,41 @@ export function RunDetail({
   );
   const action = attention ?? (pending || provider ? setup : null);
   const failed = state === 'failed';
+  const guidance = pending
+    ? 'Check for an existing action before trying again.'
+    : needs
+      ? 'Wait for a reported decision.'
+      : failed
+        ? 'Check the failed step first.'
+        : null;
   const notice = (pending || needs || provider || failed || attention) && (
-    <Callout
-      tone={failed ? 'attention' : needs ? 'accent' : 'neutral'}
-      title={
-        pending
-          ? `Check ${executor === 'Zapier' ? 'Zap History' : executor} before sending again`
-          : needs
-            ? `Review in ${executor}`
-            : failed
-              ? row?.reason === 'connection'
-                ? `Check the connection in ${executor}`
-                : 'Review the failure'
-              : 'Check the individual actions'
-      }
-      detail={
-        pending
-          ? 'A filter may have stopped it, or it may still run.'
-          : needs
-            ? 'Opening a session does not approve a request.'
-            : failed
-              ? 'Starting again could repeat work already done.'
-              : 'Turn on step reporting to follow each action.'
-      }
-      action={action && <span className="max-md:hidden">{action}</span>}
-    />
+    <div className="flex flex-col gap-2">
+      <Callout
+        tone={failed ? 'attention' : needs ? 'accent' : 'neutral'}
+        title={
+          pending
+            ? `Check ${executor === 'Zapier' ? 'Zap History' : executor} before sending again`
+            : needs
+              ? `Review in ${executor}`
+              : failed
+                ? row?.reason === 'connection'
+                  ? `Check the connection in ${executor}`
+                  : 'Review the failure'
+                : 'Check the individual actions'
+        }
+        detail={
+          pending
+            ? 'A filter may have stopped it, or it may still run.'
+            : needs
+              ? 'Opening a session does not approve a request.'
+              : failed
+                ? 'Starting again could repeat work already done.'
+                : 'Turn on step reporting to follow each action.'
+        }
+        action={action && <span className="max-md:hidden">{action}</span>}
+      />
+      {guidance && <p className="text-base text-muted">{guidance}</p>}
+    </div>
   );
   const facts = [
     ['Subject', row?.subject],
@@ -261,6 +271,7 @@ export function RunDetail({
       <ScrollPage>
         <article aria-label="Automation run">
           <DetailHero
+            as={phone ? 'h1' : 'h2'}
             lead={
               <span className="flex size-14 items-center justify-center rounded-sheet border border-rule">
                 <ExecutorIcon name={executor} size={26} />

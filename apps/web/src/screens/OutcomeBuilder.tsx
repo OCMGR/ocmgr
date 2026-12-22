@@ -65,11 +65,18 @@ export function Chooser({ choose }: { choose: (key: Template) => void }) {
         </p>
       </div>
       <SectionHeading
-        className="items-center! rounded-sheet bg-panel px-4 py-4 max-md:flex-col max-md:items-start!"
+        className="relative items-center! rounded-sheet bg-panel px-4 py-4 max-md:flex-col max-md:items-start!"
         title="Start from scratch"
         description="Choose when to start, who to include and what counts as success."
         action={
-          <Control variant="accent" onClick={() => choose('custom')}>
+          <Control
+            variant="accent"
+            // The whole panel is the button's target. A press scale would
+            // shrink that target mid-click, so this one stays still.
+            static
+            className="after:absolute after:inset-0 after:rounded-sheet"
+            onClick={() => choose('custom')}
+          >
             Create a custom outcome
           </Control>
         }
@@ -580,8 +587,8 @@ export function Builder({
       {d.start === 'question' && pick('rule', o.rules, 'Unanswered question rule')}
       {d.start === 'activity' && (
         <>
-          {pick('startActivity', o.activities, 'Starting activity')}
           {pick('startSource', o.sources, 'All sources')}
+          {pick('startActivity', o.activities, 'Starting activity')}
         </>
       )}
     </div>,

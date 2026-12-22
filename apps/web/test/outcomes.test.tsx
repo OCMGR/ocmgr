@@ -1,6 +1,6 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountAt } from './render.js';
 import { reset, server } from './server.js';
 
@@ -59,6 +59,77 @@ beforeEach(() => {
       }),
     ),
   );
+});
+afterEach(() => vi.unstubAllGlobals());
+it('says when a refresh failed and keeps the last results', async () => {
+  const { user, queryClient } = mountAt('/outcomes');
+  expect(await screen.findByText('3 of 10')).toBeVisible();
+  let failing = true;
+  server.use(
+    http.get('/v1/outcomes', () =>
+      failing ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json(options),
+    ),
+  );
+  void queryClient.invalidateQueries({ queryKey: ['outcomes'] });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load the latest outcomes.');
+  expect(screen.getByText('3 of 10')).toBeVisible();
+  failing = false;
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+});
+it('keeps the audience, counts and dates in the phone lists', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 767px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const second = '5a0b2f0e-6f0a-4f53-9a51-0f6f0f6b7c11';
+  server.use(
+    http.get('/v1/outcomes', () =>
+      HttpResponse.json({
+        ...options,
+        plans: [...options.plans, { ...options.plans[0], id: second, name: 'Second outcome' }],
+        summary: [
+          ...options.summary,
+          { ...counts, met: 4, missed: 6, plan: second, current: true },
+          { ...counts, met: 3, missed: 7, plan: second, current: false },
+        ],
+      }),
+    ),
+    http.get('/v1/outcomes/:id', () =>
+      HttpResponse.json({
+        revision: 1,
+        definition,
+        counts,
+        previous: counts,
+        entries: [
+          {
+            id: 'entry',
+            member: id,
+            name: 'Ada Chen',
+            state: 'met',
+            start: '2026-11-02T12:00:00Z',
+            deadline: '2026-12-02T12:00:00Z',
+            observed: '2026-11-19T12:00:00Z',
+            reason: null,
+            action: null,
+            actionAt: null,
+            timing: 'unreported',
+          },
+        ],
+        next: null,
+      }),
+    ),
+  );
+  const { user } = mountAt('/outcomes');
+  const row = await screen.findByRole('row', { name: /Second outcome/ });
+  expect(row).toHaveTextContent('Everyone who matches');
+  expect(row).toHaveTextContent('4 of 10');
+  expect(row).toHaveTextContent(/10 points/);
+  await user.click(within(row).getByRole('link', { name: 'Second outcome' }));
+  const entry = await screen.findByRole('row', { name: /Ada Chen/ });
+  expect(entry).toHaveTextContent(/Started .*2.* · Due .*2/);
+  expect(entry).toHaveTextContent(/Observed .*19.* · Day 18/);
 });
 it('shows the complete-window denominator and keeps open and incomplete cases visible', async () => {
   const { user } = mountAt('/outcomes');

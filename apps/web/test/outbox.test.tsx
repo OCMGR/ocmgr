@@ -305,9 +305,42 @@ it('filters automation runs and opens a failed Slack execution without a member 
   const pending = await screen.findByRole('row', { name: /Invite volunteers/ });
   expect(pending).toHaveTextContent('No final result');
   expect(pending).not.toHaveTextContent(/confirmed|succeeded/i);
+  expect(within(pending).getByText('Slack', { selector: 'td' })).toBeVisible();
   await user.click(await screen.findByRole('link', { name: /Newcomer welcome/ }));
   expect(await screen.findByText(/Step 2 result/)).toBeVisible();
   expect(screen.queryByText('View member')).toBeNull();
+});
+
+it('opens the run, not the issue, from a run that needs attention', async () => {
+  setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
+  server.use(
+    http.get('/v1/attention/summary', () =>
+      HttpResponse.json({ issues: 0, requests: 1, mine: 0, items: [], asOf: at }),
+    ),
+    http.get('/v1/automations', () =>
+      HttpResponse.json({
+        runs: [
+          {
+            id,
+            type: 'run',
+            origin: 'datum',
+            executor: 'Hermes',
+            at,
+            name: 'Community digest',
+            state: 'waiting',
+            reason: 'approval_required',
+            attention: { id: '018f0000-0000-7000-8000-000000000104', kind: 'request' },
+          },
+        ],
+        nextCursor: null,
+      }),
+    ),
+  );
+  const { user, router } = mountAt('/automations');
+  await user.click(await screen.findByRole('link', { name: 'Review request →' }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ run: id }));
+  expect(router.state.location.pathname).toBe('/automations');
 });
 
 it('refreshes an open request by receipt ID without losing the selection or the filter', async () => {

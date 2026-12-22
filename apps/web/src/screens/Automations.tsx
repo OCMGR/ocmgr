@@ -61,6 +61,7 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
             : r.type === 'provider_execution'
               ? 'Independent run'
               : 'No step reports';
+  const subject = r.subject ?? (r.origin === 'slack' ? 'Slack' : undefined);
   const time = (
     <time dateTime={r.at} title={at.toLocaleString()}>
       {clock(r.at)}
@@ -73,11 +74,17 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
         <CellAnchor
           lead={phone && <ExecutorIcon name={r.executor} size={18} />}
           secondary={
-            phone
-              ? [r.executor, r.subject ?? (r.origin === 'slack' && 'No linked delivery')]
-                  .filter(Boolean)
-                  .join(' · ')
-              : undefined
+            phone ? (
+              <>
+                <span className="block truncate">
+                  {r.executor}
+                  {subject && ` · ${subject}`}
+                </span>
+                <span className="block truncate">
+                  {r.origin === 'slack' ? 'No linked delivery' : 'Triggered by Datum'}
+                </span>
+              </>
+            ) : undefined
           }
         >
           <Link to="/automations" search={{ ...search, ...detail }} data-row-link>
@@ -97,7 +104,7 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
           <Td>
             <Executor name={r.executor} />
           </Td>
-          <Td title={r.subject ?? undefined}>{r.subject ?? '—'}</Td>
+          <Td title={subject}>{subject ?? '—'}</Td>
           <Td>
             <span className="flex">
               <RunState state={r.state} row={r} />
@@ -105,7 +112,7 @@ function Row({ row: r, phone }: { row: Run; phone: boolean }) {
           </Td>
           <Td kind="meta" title={note}>
             {r.attention ? (
-              <Link className={textLink} to="/attention" search={{ item: r.attention.id }}>
+              <Link className={textLink} to="/automations" search={{ ...search, ...detail }}>
                 {note} →
               </Link>
             ) : (
@@ -347,10 +354,18 @@ export function Automations() {
             className="max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-child]:pr-4"
           >
             {phone ? (
-              <colgroup>
-                <col />
-                <col className="w-[140px]" />
-              </colgroup>
+              <>
+                <colgroup>
+                  <col />
+                  <col className="w-[140px]" />
+                </colgroup>
+                <thead className="sr-only">
+                  <tr>
+                    <th scope="col">Workflow</th>
+                    <th scope="col">Status and time</th>
+                  </tr>
+                </thead>
+              </>
             ) : (
               <TableHead sticky>
                 <Th className="w-[124px]" sorted="descending">

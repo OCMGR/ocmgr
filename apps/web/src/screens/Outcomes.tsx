@@ -203,6 +203,13 @@ export function Outcomes() {
         {query.error && !o && (
           <LoadError what="outcomes" layout="block" onRetry={() => void query.refetch()} />
         )}
+        {query.error && o && (
+          <LoadError
+            what="the latest outcomes"
+            className="px-4 pt-4 md:px-6"
+            onRetry={() => void query.refetch()}
+          />
+        )}
         {query.isPending && (
           <p className="px-4 py-6 text-base text-muted md:px-6">Loading outcomes…</p>
         )}
@@ -292,7 +299,9 @@ export function Outcomes() {
               </Toolbar>
               {!lead &&
                 (o.plans.length ? (
-                  <p className="px-4 py-6 text-base text-muted md:px-6">No matching outcomes.</p>
+                  <p className="px-4 py-6 text-base text-muted md:px-6">
+                    No matching outcomes. Try another status or filter.
+                  </p>
                 ) : (
                   <div className="px-4 py-6 md:px-6">
                     <SectionHeading
@@ -377,8 +386,21 @@ export function Outcomes() {
                         const who = audience(p.definition, o);
                         return (
                           <TableRow key={p.id} className="cursor-pointer">
-                            <Td kind="anchor">
-                              <CellAnchor secondary={goal(p.definition, o)}>
+                            <Td kind="anchor" className="max-md:py-2.5">
+                              <CellAnchor
+                                secondary={
+                                  phone ? (
+                                    <>
+                                      <span className="block truncate">
+                                        {goal(p.definition, o)}
+                                      </span>
+                                      <span className="block truncate">{who}</span>
+                                    </>
+                                  ) : (
+                                    goal(p.definition, o)
+                                  )
+                                }
+                              >
                                 <Link
                                   data-row-link
                                   to="/outcomes"
@@ -398,6 +420,14 @@ export function Outcomes() {
                             )}
                             <Td kind="figure" align="right">
                               {current === null ? '—' : `${current}%`}
+                              {phone && (
+                                <span className="block text-fine font-normal text-muted">
+                                  {now?.met ?? 0} of {measured(now)}
+                                  <span className="block">
+                                    <Change now={current} last={last} unit="point" />
+                                  </span>
+                                </span>
+                              )}
                             </Td>
                             {!phone && (
                               <Td align="right">
@@ -560,7 +590,7 @@ function Results({
   const columns = phone ? 2 : 6;
   return (
     <>
-      <DetailHero name={p.name} meta={`${startTitle} → ${successTitle}`} />
+      <DetailHero as={phone ? 'h1' : 'h2'} name={p.name} meta={`${startTitle} → ${successTitle}`} />
       <Toolbar
         label="Report options"
         end={
@@ -787,6 +817,16 @@ function Results({
               )}
               {result.entries.map((e) => {
                 const shown = open === e.id;
+                const followed = follow
+                  ? e.action
+                    ? `Reported ${words(e.action)}`
+                    : 'No report'
+                  : date(e.deadline);
+                const observed =
+                  e.observed &&
+                  date(e.observed) +
+                    ' · Day ' +
+                    (Math.floor((Date.parse(e.observed) - Date.parse(e.start)) / 86400000) + 1);
                 const outcome = (
                   <span className="flex">
                     <ResultDot tone={tones[e.state] ?? 'quiet'}>{resultLabel(e, follow)}</ResultDot>
@@ -804,36 +844,36 @@ function Results({
                 );
                 return (
                   <Fragment key={e.id}>
-                    <TableRow density="compact">
-                      <Td kind="anchor">
-                        <Link
-                          className="hover:underline"
-                          to="/members/$id"
-                          params={{ id: e.member }}
+                    <TableRow density={phone ? 'row' : 'compact'}>
+                      <Td kind="anchor" className="max-md:py-2.5">
+                        <CellAnchor
+                          secondary={
+                            phone ? (
+                              <>
+                                <span className="block truncate">
+                                  Started {date(e.start)} · {follow ? followed : `Due ${followed}`}
+                                </span>
+                                {observed && (
+                                  <span className="block truncate">Observed {observed}</span>
+                                )}
+                              </>
+                            ) : undefined
+                          }
                         >
-                          {e.name || `Member ${e.member.slice(0, 8)}`}
-                        </Link>
+                          <Link
+                            className="hover:underline"
+                            to="/members/$id"
+                            params={{ id: e.member }}
+                          >
+                            {e.name || `Member ${e.member.slice(0, 8)}`}
+                          </Link>
+                        </CellAnchor>
                       </Td>
                       {!phone && (
                         <>
                           <Td kind="meta">{date(e.start)}</Td>
-                          <Td kind="meta">
-                            {follow
-                              ? e.action
-                                ? `Reported ${words(e.action)}`
-                                : 'No report'
-                              : date(e.deadline)}
-                          </Td>
-                          <Td kind="meta">
-                            {e.observed
-                              ? date(e.observed) +
-                                ' · Day ' +
-                                (Math.floor(
-                                  (Date.parse(e.observed) - Date.parse(e.start)) / 86400000,
-                                ) +
-                                  1)
-                              : '—'}
-                          </Td>
+                          <Td kind="meta">{followed}</Td>
+                          <Td kind="meta">{observed || '—'}</Td>
                         </>
                       )}
                       <Td>
