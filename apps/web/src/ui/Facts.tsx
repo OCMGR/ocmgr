@@ -54,7 +54,8 @@ export function Fact({
       <dd className="flex min-w-0 items-baseline gap-2">
         <span
           className={cx(
-            'truncate text-fact font-semibold tabular-nums',
+            // The note gives way first: a cut number is a wrong number.
+            'max-w-full shrink-0 truncate text-fact font-semibold tabular-nums',
             positive ? 'text-healthy' : 'text-ink',
           )}
         >

@@ -334,7 +334,7 @@ describe('Home digest', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Database unavailable');
     expect(screen.queryByText('Nothing needs you this week')).toBeNull();
     fail = false;
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(
       await within(await screen.findByRole('region', { name: 'How the community did' })).findByText(
         '412',
@@ -509,10 +509,12 @@ it('keeps pinned segments readable on a narrow screen', async () => {
   mountAt('/');
   const section = await screen.findByRole('region', { name: 'Pinned segments' });
   expect(within(section).getByText('Champions')).toBeVisible();
-  // The name lane shrinks while the three number lanes stay fixed, so a
-  // narrow screen loses name width rather than overflowing (DESIGN.md rule 5).
-  const row = within(section).getByRole('link', { name: /Champions/ });
-  expect(row.className).toContain('grid-cols-[minmax(0,1fr)_90px_90px_90px]');
+  // The name lane has no width of its own and takes what the three number lanes
+  // leave, so a narrow screen loses name width rather than overflowing (rule 5).
+  const [name, ...numbers] = within(section).getAllByRole('columnheader');
+  expect(name?.className).not.toMatch(/\bw-/);
+  expect(numbers).toHaveLength(3);
+  for (const lane of numbers) expect(lane.className).toMatch(/\bw-\[/);
   // The segment's count holds whoever its definition does, the team included:
   // it is not a "community members" headline.
   expect(within(section).getByText(/^(people|person) in it$/)).toBeVisible();

@@ -197,7 +197,7 @@ describe('Reports community pulse', () => {
     );
     mountAt('/reports');
     expect(await screen.findByRole('alert')).toHaveTextContent('Database unavailable');
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
     expect(screen.queryByText('No community activity in the last 28 days.')).toBeNull();
   });
 

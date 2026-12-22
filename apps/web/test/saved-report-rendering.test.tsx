@@ -95,7 +95,7 @@ it('displays an inert image, retains table rows, and rerenders palettes with URL
   expect(image.getAttribute('src')).toMatch(/^blob:chart-/);
   expect(document.querySelector('.report-chart svg')).toBeNull();
   expect(await screen.findByRole('cell', { name: '42' })).toBeVisible();
-  await user.selectOptions(screen.getByLabelText('Chart palette'), 'diverging');
+  await user.selectOptions(screen.getByLabelText('Chart colors'), 'diverging');
   await waitFor(() =>
     expect(requests.at(-1)).toMatchObject({ format: 'svg', palette: 'diverging' }),
   );

@@ -358,6 +358,7 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | Facts that belong together | `Card`, `PropertyRow` (`ui/Card.tsx`) | Rules between rows |
 | Facts read one under another, in full | `FactList`, `FactRow` (`ui/Facts.tsx`) | A `<dl>` with its own grid |
 | Rows of things | `Table` and its parts (`ui/Table.tsx`) | A raw `<table>` |
+| A chart with nothing to draw yet | `ChartLoading`, `ChartMessage` (`ui/ChartFrame.tsx`) | A blank space, a red sentence |
 | Something to act on now | `Callout` (`ui/Callout.tsx`) | A paragraph in a box |
 | A part that didn't load | `LoadError` (`ui/LoadError.tsx`) | A new sentence or style |
 | Optional detail | `Disclosure` (`ui/Disclosure.tsx`) | The browser's own triangle |
@@ -381,7 +382,8 @@ breadcrumb and actions only, and its name goes in the hero below.
 **Detail hero** (`DetailHero`). 56px avatar or icon tile, `text-hero` name with
 its status beside it, a muted line of meta that wraps when it has to. At most
 three actions on the right (primary last), or the tags. Admin actions go in
-the ⋯ menu. The key facts strip goes under the hero.
+the ⋯ menu. The key facts strip goes under the hero. On a phone a long name
+wraps, and the status goes under it when both do not fit on one line.
 
 **Property card** (`Card`, `PropertyRow`). `SectionHeading level="card"`: the
 title, a muted count, and an action right-aligned in `text-accent-text`. Then
@@ -405,7 +407,9 @@ heading or a footer still counts a column that CSS hides.
 A fact whose column goes moves into the muted line under the name. A read that
 fails never clears rows already on screen: `TableLoadError` goes above them for
 a refresh and below them for a next page. Filters folded away on a phone stay in
-view as `FilterChip`s.
+view as `FilterChip`s. A table whose columns come from a query (a report) uses
+`columns="content"`, which sizes each column to its values and may scroll
+sideways. `Td kind="negative"` is for a number that went down.
 
 **Toolbar** (`Toolbar`). `min-h-toolbar`, under the page header. Views or a segmented
 control on the left, then filters; search, sort and columns on the right.
@@ -506,6 +510,12 @@ table or panel. No red: a failed load is not a danger.
 
 **Disclosure** (`Disclosure`). A chevron, a 13px semibold title and muted meta
 on the right; the content indents 20px under it.
+
+**Chart states** (`ChartLoading`, `ChartMessage`). While a chart loads, four
+gridlines and a grey line shape hold its space. A chart that failed or has no
+rows says so in one ink sentence and one muted sentence, with "Show SQL" when
+the query can be fixed. A chart that a person can’t read as a picture keeps its
+values in a `Disclosure` under it.
 
 **Icon button** (`IconButton`). 32px square, outline or ghost, one icon and a
 required `label`.

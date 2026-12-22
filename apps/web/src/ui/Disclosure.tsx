@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { cx } from './primitives.js';
 
 /**
@@ -16,6 +16,7 @@ export function Disclosure({
   children,
   className,
   onToggle,
+  ref,
 }: {
   title: ReactNode;
   meta?: ReactNode;
@@ -25,9 +26,12 @@ export function Disclosure({
   children: ReactNode;
   className?: string;
   onToggle?: (open: boolean) => void;
+  /** For a link elsewhere on the page that opens it and scrolls to it. */
+  ref?: Ref<HTMLDetailsElement>;
 }) {
   return (
     <details
+      ref={ref}
       open={defaultOpen || undefined}
       onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined}
       className={cx('flex flex-col [&[open]>summary>.disclosure]:rotate-90', className)}

@@ -18,6 +18,7 @@ import { cx, textTitle } from './primitives.js';
 export function Table({
   label,
   framed = false,
+  columns = 'lanes',
   className,
   frameClassName,
   ...rest
@@ -25,6 +26,12 @@ export function Table({
   /** What a screen reader hears for the table: "Members". */
   label: string;
   framed?: boolean;
+  /**
+   * `lanes` have the widths the header gives them. `content` is for columns
+   * nobody can plan, such as a query's result: each is as wide as its values,
+   * and a framed table scrolls sideways when they do not fit.
+   */
+  columns?: 'lanes' | 'content';
   /** Extra classes for the wrapper when framed. */
   frameClassName?: string;
 }) {
@@ -32,7 +39,11 @@ export function Table({
     <table
       {...rest}
       aria-label={label}
-      className={cx('w-full table-fixed border-collapse text-left', className)}
+      className={cx(
+        'w-full border-collapse text-left',
+        columns === 'lanes' ? 'table-fixed' : 'table-auto',
+        className,
+      )}
     />
   );
   if (!framed) return table;
@@ -40,7 +51,8 @@ export function Table({
     <div
       className={cx(
         // The frame closes the box, so the last row draws no line of its own.
-        'overflow-clip rounded-sheet border border-rule [&_tbody:last-child>tr:last-child]:border-b-0',
+        'rounded-sheet border border-rule [&_tbody:last-child>tr:last-child]:border-b-0',
+        columns === 'lanes' ? 'overflow-clip' : 'overflow-x-auto',
         frameClassName,
       )}
     >
@@ -189,6 +201,8 @@ const KIND = {
   figure: 'text-row font-semibold tabular-nums text-ink',
   value: 'text-cell text-ink',
   meta: 'text-cell text-muted',
+  /** A number below zero, the one red a table spends. */
+  negative: 'text-cell text-danger',
 } as const;
 
 /**

@@ -1,8 +1,8 @@
 /**
  * `--color-danger` is not a general error colour.
  *
- * theme.css's header names its jobs: a negative number, a failed Reports
- * query, a source that needs attention, and a filter validation error.
+ * theme.css's header names its jobs: a negative number, a source that needs
+ * attention, and a filter validation error.
  * Other failures remain ink. The allowlist is by file with a reason, so a
  * new use needs an explicit decision.
  */
@@ -15,13 +15,13 @@ const src = join(dirname(fileURLToPath(import.meta.url)), '../src');
 
 /** Every file that may name the token, and what its use is. */
 const ALLOWED: Record<string, string> = {
-  'theme.css': 'the token itself, the negative number and the failed report query',
+  'theme.css': 'the token itself',
+  'ui/Table.tsx': 'a negative number in a report’s result',
   'ui/StatusWord.tsx':
     'closed status vocabulary: attention, broken filter, failed delivery and negative delta',
   'screens/Account.tsx': 'the phone Sign out action (approved mobile screen 29)',
   'screens/Home.tsx':
     'negative KPI deltas and missing data from a source that needs attention (screen 01)',
-  'ui/SavedReportChart.tsx': 'a failed report query in a compact Home tile (screen 01)',
   'ui/Shell.tsx': 'the health dot in the shell',
   'screens/Activity.tsx': 'overdue phone reply waits (approved mobile artboard 02)',
   'review/Detail.tsx': 'conflicting match evidence on phones (approved mobile artboard 06)',

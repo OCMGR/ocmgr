@@ -133,7 +133,7 @@ export function IconButton({
       {...rest}
       type="button"
       aria-label={label}
-      title={label}
+      title={rest.title ?? label}
       className={cx(
         'pressable inline-flex size-control shrink-0 items-center justify-center rounded-control text-muted hover:text-ink',
         'disabled:cursor-not-allowed disabled:opacity-45',
