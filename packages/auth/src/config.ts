@@ -1285,6 +1285,8 @@ export function createAuth(options: CreateAuthOptions) {
           allowIdpInitiated: false,
           requestTTL: 15 * 60 * 1000,
           requireTimestamps: true,
+          // The plugin's default accepts an assertion for five minutes after it expires.
+          clockSkew: 0,
           algorithms: { onDeprecated: 'reject' },
           enableSingleLogout: false,
         },

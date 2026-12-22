@@ -21,6 +21,43 @@ interface Condition {
   connector?: string;
 }
 
+const TOKEN_MODELS = ['oauthAccessToken', 'oauthRefreshToken'];
+
+/** Whether `where` is exactly these conditions, all joined with AND, in any order. */
+function isExactly(where: Condition[], expected: Condition[]): boolean {
+  return (
+    where.length === expected.length &&
+    where.every((condition) => (condition.connector ?? 'AND') === 'AND') &&
+    expected.every((wanted) =>
+      where.some(
+        (condition) =>
+          condition.field === wanted.field &&
+          condition.value === wanted.value &&
+          (condition.operator ?? 'eq') === (wanted.operator ?? 'eq'),
+      ),
+    )
+  );
+}
+
+/** Deletes that already name one authorization code's or one refresh token's rows. */
+function namesOneGrantsTokens(model: string, where: Condition[]): boolean {
+  const value = where[0]?.value;
+  if (typeof value !== 'string' || value === '') return false;
+  return (
+    isExactly(where, [{ field: 'authorizationCodeId', value }]) ||
+    (model === 'oauthAccessToken' && isExactly(where, [{ field: 'refreshId', value }]))
+  );
+}
+
+/** The provider's own family delete, for the token this request presented. */
+function isFamilyDelete(model: string, where: Condition[], family: RefreshFamily): boolean {
+  return isExactly(where, [
+    { field: 'clientId', value: family.clientId },
+    { field: 'userId', value: family.userId },
+    ...(model === 'oauthAccessToken' ? [{ field: 'refreshId', operator: 'ne', value: null }] : []),
+  ]);
+}
+
 type Adapter = {
   findOne: <T>(data: { model: string; where: never[] }) => Promise<T | null>;
   findMany: <T>(data: { model: string; where?: never[] }) => Promise<T[]>;
@@ -34,9 +71,10 @@ type Adapter = {
  * of opaque access tokens that came from a refresh token to the token the
  * provider just read.
  *
- * Keep its original predicates too: the RFC7009 revoked-token branch can reach
- * cleanup before comparing the requesting client to the token's client. The
- * intersection then matches nothing instead of deleting either client's grant.
+ * Everything else fails closed: a bulk delete of tokens that is neither that
+ * family delete for that token nor already limited to one authorization code or
+ * one refresh token is refused, so a provider upgrade that changes the shape
+ * breaks the replay tests instead of ending another workspace's grant.
  * A legacy token without a grant identity can only invalidate its own row;
  * such tokens already fail the access-token claim hook and require reconnecting.
  */
@@ -81,68 +119,23 @@ export function scopeRefreshFamilies<A extends Adapter>(
       ],
     };
   };
-  /**
-   * The provider deletes the family's opaque access tokens by (client, user),
-   * as every row that has a refresh token. Only that delete has these three
-   * predicates; a logout or an ordinary revocation names one token.
-   */
-  const scopedAccessTokens = <T extends { model: string; where: never[] }>(data: T): T => {
-    const family = requests.getStore()?.family;
-    const where = data.where as Condition[];
-    if (
-      data.model !== 'oauthAccessToken' ||
-      family === undefined ||
-      where.length !== 3 ||
-      !where.some((condition) => condition.field === 'clientId') ||
-      !where.some((condition) => condition.field === 'userId') ||
-      !where.some(
-        (condition) =>
-          condition.field === 'refreshId' &&
-          condition.operator === 'ne' &&
-          condition.value === null,
-      )
-    )
-      return data;
-    return {
-      ...data,
-      where: [
-        ...data.where,
-        { field: 'clientId', value: family.clientId },
-        { field: 'userId', value: family.userId },
-        family.referenceId
-          ? { field: 'referenceId', value: family.referenceId }
-          : { field: 'refreshId', value: family.id },
-      ],
-    };
-  };
   adapter.findMany = ((data: Parameters<A['findMany']>[0]) =>
     findMany(scoped(data))) as A['findMany'];
   adapter.deleteMany = (async (data: Parameters<A['deleteMany']>[0]) => {
-    const family = requests.getStore()?.family;
-    // Only the provider's actual family invalidation has exactly these two
-    // equality predicates. Ordinary token deletion, logout and wrong-client
-    // revocation must not turn a token lookup into authority over a consent.
+    if (!TOKEN_MODELS.includes(data.model)) return deleteMany(data);
     const where = data.where as Condition[];
-    if (
-      data.model === 'oauthRefreshToken' &&
-      family?.referenceId &&
-      where.length === 2 &&
-      where.every(
-        (condition) =>
-          (condition.operator === undefined || condition.operator === 'eq') &&
-          (condition.connector === undefined || condition.connector === 'AND'),
-      ) &&
-      where.some(
-        (condition) => condition.field === 'clientId' && condition.value === family.clientId,
-      ) &&
-      where.some((condition) => condition.field === 'userId' && condition.value === family.userId)
-    ) {
-      // A rotation can have committed its CAS but not inserted its successor.
-      // Ending the immutable consent lifetime fences that late row, its JWT,
-      // and pending authorization codes through the existing live-grant checks.
-      await endGrant(family);
-    }
-    return deleteMany(scopedAccessTokens(scoped(data)));
+    if (namesOneGrantsTokens(data.model, where)) return deleteMany(data);
+    const family = requests.getStore()?.family;
+    if (family === undefined || !isFamilyDelete(data.model, where, family))
+      throw new Error(`refused an unrecognised bulk delete of ${data.model}`);
+    // A rotation can have committed its CAS but not inserted its successor.
+    // Ending the immutable consent lifetime fences that late row, its JWT,
+    // and pending authorization codes through the existing live-grant checks.
+    if (data.model === 'oauthRefreshToken' && family.referenceId) await endGrant(family);
+    const scope: Condition = family.referenceId
+      ? { field: 'referenceId', value: family.referenceId }
+      : { field: data.model === 'oauthRefreshToken' ? 'id' : 'refreshId', value: family.id };
+    return deleteMany({ ...data, where: [...data.where, scope as never] });
   }) as A['deleteMany'];
   return adapter;
 }
