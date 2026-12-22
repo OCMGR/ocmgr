@@ -73,13 +73,16 @@ export async function outboxBrowser(request: BrowserRequest) {
     if (page.viewportSize()?.width === 390)
       await page.getByRole('button', { name: 'Filter deliveries' }).click();
     await filter.selectOption(reason);
-    const row = page.locator('.ob-row');
+    const row = page
+      .getByRole('table', { name: 'Deliveries' })
+      .getByRole('row')
+      .filter({ has: page.locator('[data-row-link]') });
     await row.first().waitFor();
     assert.equal(await row.count(), 1);
     assert.match(await row.innerText(), reason === 'input' ? /Needs input/i : /Workflow failed/i);
     assert.ok(await page.locator('body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
     await row.click();
-    await page.locator('.ob-receipt').waitFor();
+    await page.getByRole('complementary', { name: 'Receipt' }).waitFor();
   }
   async function runs(page: Page, state: string, agent: string) {
     await page.goto(`${origin}/automations`);
@@ -139,12 +142,12 @@ export async function outboxBrowser(request: BrowserRequest) {
       await Promise.all(
         views.map(async (page) => {
           await page
-            .locator('.ob-receipt')
+            .getByRole('complementary', { name: 'Receipt' })
             .getByText(/View run · Completed/i)
             .waitFor();
           assert.equal(await page.getByRole('link', { name: /Review request/ }).count(), 0);
           await page
-            .locator('.ob-receipt')
+            .getByRole('complementary', { name: 'Receipt' })
             .getByRole('link', { name: /View run/ })
             .click();
           const panel = page.getByRole('article', { name: 'Automation run' });
@@ -187,7 +190,7 @@ export async function outboxBrowser(request: BrowserRequest) {
         await page.getByText(/No update from the agent yet/).waitFor();
         assert.equal(
           await page
-            .locator('.ob-receipt')
+            .getByRole('complementary', { name: 'Receipt' })
             .getByRole('link', { name: /View run/ })
             .count(),
           0,

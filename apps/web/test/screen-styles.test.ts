@@ -1,7 +1,7 @@
 /**
  * Screens load on demand, and a stylesheet loads only with a module that
- * imports it. A component that uses `.ob-tabs` without importing `outbox.css`
- * looks right only after somebody has opened Outbox. So a file that uses a
+ * imports it. A component that uses `.oc-tabs` without importing `webhooks.css`
+ * looks right only after somebody has opened Webhooks. So a file that uses a
  * class imports the stylesheet that styles it.
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ const files = readdirSync(src, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())
   .map((entry) => join(entry.parentPath, entry.name));
 
-/** The class each selector starts from: `.ob-tools` for `.ob-tools select`. */
+/** The class each selector starts from: `.oc-tabs` for `.oc-tabs button`. */
 function rootClasses(css: string): Set<string> {
   const preludes = css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{/g);
   return new Set(
@@ -52,12 +52,12 @@ const sheets = files
 
 it('imports the stylesheet for every class a screen uses', () => {
   // Neither side of the comparison may go empty and pass on nothing.
-  expect(sheets.find(({ path }) => path.endsWith('outbox.css'))?.classes).toContain('ob-tabs');
+  expect(sheets.find(({ path }) => path.endsWith('webhooks.css'))?.classes).toContain('oc-tabs');
   const components = files.filter((path) => path.endsWith('.tsx'));
   expect(components).not.toEqual([]);
-  const outbox = components.find((path) => path.endsWith('screens/Outbox.tsx'));
-  expect(outbox).toBeDefined();
-  expect(usedClasses(readFileSync(outbox as string, 'utf8'))).toContain('ob-tabs');
+  const webhooks = components.find((path) => path.endsWith('screens/Webhooks.tsx'));
+  expect(webhooks).toBeDefined();
+  expect(usedClasses(readFileSync(webhooks as string, 'utf8'))).toContain('oc-tabs');
   const missing = components.flatMap((path) => {
     const text = readFileSync(path, 'utf8');
     const used = usedClasses(text);

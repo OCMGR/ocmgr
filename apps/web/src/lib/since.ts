@@ -99,3 +99,33 @@ export function dayKey(iso: string, now: number = Date.now()): string {
     ...(at.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
   });
 }
+
+/** Rows under the day they happened on, in the order they came. */
+export function byDay<T>(rows: readonly T[], at: (row: T) => string): [string, T[]][] {
+  const days = new Map<string, T[]>();
+  for (const row of rows) {
+    const day = dayKey(at(row));
+    const group = days.get(day);
+    if (group) group.push(row);
+    else days.set(day, [row]);
+  }
+  return [...days];
+}
+
+/** The time of day a log row happened, to the second. */
+export const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString(undefined, {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
+/** The reader's time zone, for a log's Time header: "GMT". */
+export const zone = () =>
+  new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
+    .formatToParts(new Date())
+    .find((part) => part.type === 'timeZoneName')?.value ?? 'local';
+
+/** The same zone by name, for a log's footer: "Europe/London". */
+export const zoneName = () => Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ');

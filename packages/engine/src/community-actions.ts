@@ -476,7 +476,8 @@ export async function reportAction(
       source: 'reported',
       evidenceKey: q.update_id,
       state: q.state,
-      // Resolved, held and not erased: checked above.
+      // Resolved, held and not erased: checked above. If the matcher merges
+      // this member before the insert, the evidence guard follows it.
       memberId: member,
     });
     if (!fresh && r.evidence === 'reported')

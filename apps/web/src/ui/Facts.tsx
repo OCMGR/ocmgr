@@ -67,3 +67,33 @@ export function Fact({
     </div>
   );
 }
+
+/**
+ * Facts read one under another (DESIGN.md, "Fact list"): a muted label lane
+ * and the value beside it, which wraps. For a receipt, an attempt or a set of
+ * IDs, where a cut value is no use. A card's facts stay on one line each and
+ * use `PropertyRow`.
+ */
+export function FactList({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <dl
+      className={cx(
+        'grid grid-cols-[116px_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-base wrap-anywhere',
+        className,
+      )}
+    >
+      {children}
+    </dl>
+  );
+}
+
+/** Draws nothing for an empty value, so a list says only what is known. */
+export function FactRow({ label, children }: { label: string; children: ReactNode }) {
+  if (children === undefined || children === null || children === '') return null;
+  return (
+    <>
+      <dt className="text-muted">{label}</dt>
+      <dd className="min-w-0 text-ink">{children}</dd>
+    </>
+  );
+}

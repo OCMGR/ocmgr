@@ -1532,7 +1532,8 @@ function Fact({
 function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3" aria-label={title}>
-      <SectionHeading as="h3" title={title} />
+      {/* Not `SectionHeading`: theme.css puts only a direct h3 in the left lane. */}
+      <h3 className="text-section font-semibold text-ink">{title}</h3>
       {children}
     </section>
   );

@@ -5,12 +5,13 @@ import { useSession } from '../api/session.js';
 import claude from '../assets/agents/claude.svg';
 import openai from '../assets/agents/openai.svg';
 import { agentSessionHref, originalRunHref, webHref, zapHistory } from '../lib/href.js';
+import { clock } from '../lib/since.js';
 import { Callout } from '../ui/Callout.js';
 import { Card, PropertyRow } from '../ui/Card.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { LoadError } from '../ui/LoadError.js';
 import { ResultDot, type ResultTone } from '../ui/LogTable.js';
-import { Control, CrossIcon, controlClass, cx, TickIcon } from '../ui/primitives.js';
+import { Control, CrossIcon, controlClass, cx, TickIcon, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { MobileActionBar, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
@@ -18,14 +19,6 @@ import { useWorkflowRun, wording } from './Attention.js';
 import type { Run } from './Automations.js';
 import { RunLinkView, useLinkDecision } from './run-link.js';
 
-export const textLink = 'text-base font-medium text-accent-text hover:underline';
-export const clock = (s: string) =>
-  new Date(s).toLocaleTimeString(undefined, {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
 export function ExecutorIcon({ name, size = 16 }: { name: string; size?: number }) {
   const app = name.toLowerCase();
   if (app === 'chatgpt' || app === 'claude')

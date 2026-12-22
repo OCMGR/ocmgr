@@ -4,7 +4,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
 import { originalRunHref, webHref } from '../lib/href.js';
 
-import { Control } from '../ui/primitives.js';
+import { Control, cx, textLink } from '../ui/primitives.js';
 
 type WorkflowRun = Json200<'get_workflow_run'>;
 type Addresses = Json200<'list_run_link_addresses'>;
@@ -105,7 +105,7 @@ export function RunLinkView({
   const href = originalRunHref(run.link) ?? webHref(run.link);
   const link = href ? (
     <a
-      className="block w-fit text-accent-text"
+      className={cx(textLink, 'block w-fit')}
       target="_blank"
       rel="noopener noreferrer"
       href={href}
@@ -113,7 +113,7 @@ export function RunLinkView({
       {LABELS[run.agent ?? ''] ?? label}
     </a>
   ) : (
-    run.link && <p>{run.link}</p>
+    run.link && <p className="text-muted">{run.link}</p>
   );
   const failed = decide.isError && (
     <span role="alert" className="text-fine text-ink">
@@ -124,7 +124,7 @@ export function RunLinkView({
     return (
       <section
         aria-label="Allow run links"
-        className="flex flex-col gap-3 rounded-[7px] border border-rule bg-panel p-3.5"
+        className="flex flex-col gap-3 self-stretch rounded-[7px] border border-rule bg-panel p-3.5"
       >
         <span className="flex flex-col gap-0.5">
           <span className="text-base font-medium text-ink">Link runs to {host}?</span>

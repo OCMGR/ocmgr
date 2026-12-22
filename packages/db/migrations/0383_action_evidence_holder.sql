@@ -23,7 +23,11 @@ CREATE OR REPLACE TRIGGER erase_action_holder AFTER INSERT ON public.audit_event
 --> statement-breakpoint
 -- Fence even old writers against redactMember's exclusive graph lock. The
 -- reads after the wait get fresh READ COMMITTED snapshots. Check before
--- storage so a stale explicit holder cannot survive or fall back to another id.
+-- storage so a holder erased or split since cannot survive.
+-- The matcher merges under the same shared fence, so it can retire the holder
+-- between the writer's lookup and this insert. Follow that merge, or the signal
+-- is lost. Writers that name a holder take the fence before looking it up, so
+-- no split or rebuild can have changed who the redirect leads to.
 CREATE OR REPLACE FUNCTION public.guard_action_evidence() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
 DECLARE stored uuid; recorded timestamptz;
 BEGIN
@@ -42,12 +46,21 @@ BEGIN
      AND e.action IN ('member.split','identity.split','cache.rebuilt')
      AND CASE WHEN e.action='cache.rebuilt' THEN e.created_at>=recorded
        ELSE lower(e.subjects->>'from')=stored::text END) THEN RETURN NEW; END IF;
-   NEW.member_id:=stored;
+   SELECT m.id INTO NEW.member_id FROM members m WHERE m.id=stored AND m.status='active'
+     AND NOT EXISTS(SELECT FROM audit_events e WHERE e.workspace_id=NEW.workspace_id
+       AND e.action='member.redacted' AND e.subjects->>'memberId'=m.id::text);
+ ELSE
+   -- Follow, check and assign in one statement. A merge committing between two
+   -- reads would leave the first one's answer retired by the second.
+   WITH RECURSIVE chain(id,status,next) AS (
+     SELECT m.id,m.status,m.merged_into FROM members m WHERE m.workspace_id=NEW.workspace_id AND m.id=NEW.member_id
+     UNION
+     SELECT m.id,m.status,m.merged_into FROM chain c JOIN members m ON m.workspace_id=NEW.workspace_id AND m.id=c.next
+     WHERE c.status<>'active')
+   SELECT c.id INTO NEW.member_id FROM chain c WHERE c.status='active'
+     AND NOT EXISTS(SELECT FROM audit_events e WHERE e.workspace_id=NEW.workspace_id
+       AND e.action='member.redacted' AND e.subjects->>'memberId'=c.id::text);
  END IF;
- IF NOT EXISTS(SELECT FROM members m WHERE m.id=NEW.member_id AND m.status='active')
-   OR EXISTS(SELECT FROM audit_events e WHERE e.workspace_id=NEW.workspace_id
-     AND e.action='member.redacted' AND e.subjects->>'memberId'=NEW.member_id::text)
- THEN NEW.member_id:=null; END IF;
  RETURN NEW;
 END $$;
 --> statement-breakpoint

@@ -90,6 +90,12 @@ export function controlClass(variant: ControlProps['variant'] = 'outline', isSta
   );
 }
 
+/** A text link to somewhere else, on a line of its own or beside a value. */
+export const textLink = 'text-base font-medium text-accent-text hover:underline';
+
+/** The body of a side sheet or a set-up panel: its parts one under another, long IDs broken. */
+export const panelStack = 'flex flex-col gap-4 text-base wrap-anywhere';
+
 /** Shared button treatments for filters and actions. */
 export function Control({
   variant = 'outline',
@@ -322,6 +328,7 @@ export const QrIcon = ({ size = 13 }: { size?: number }) =>
       <rect x="3" y="14" width="7" height="7" rx="1" />
     </>,
   );
+export const RefreshIcon = () => icon('M20 11a8 8 0 1 0-2.3 6.7M20 5v6h-6', 15);
 export const UndoIcon = () => icon('M9 7L4 12l5 5M4 12h9a6 6 0 0 1 0 12h-1', 13);
 
 // ---------------------------------------------------------------------------
