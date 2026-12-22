@@ -222,12 +222,26 @@
 .ob-receipt h2 {
   font-weight: 600;
   font-size: 19px;
-  margin: 22px 0 8px;
+  margin: 22px 0 12px;
 }
 .ob-receipt p {
   color: var(--color-muted);
   line-height: 1.55;
   margin-top: 10px;
+}
+/* One line each, with the same gap whichever of them a receipt has. */
+.ob-links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 20px;
+}
+.ob-links > a {
+  width: fit-content;
+}
+.ob-links > p {
+  margin: 0;
+  line-height: inherit;
 }
 .ob-receipt dl {
   display: grid;

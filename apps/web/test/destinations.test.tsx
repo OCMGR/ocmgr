@@ -1109,7 +1109,7 @@ it('sends a routine test and opens the Claude session from its filtered receipt'
   await user.click(link);
   await user.click(await screen.findByRole('button', { name: /Direct send/ }));
   expect(screen.queryByText(/Attempt log/)).toBeNull();
-  expect(screen.getByRole('link', { name: /Session created · Open in Claude/ })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: /Open this session in Claude/ })).toHaveAttribute(
     'href',
     'https://claude.ai/code/session_TEST',
   );
