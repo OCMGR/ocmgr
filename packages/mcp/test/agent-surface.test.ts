@@ -240,14 +240,18 @@ describe('OpenClaw and Hermes run links', () => {
     }
   });
 
-  it('refuses even an owner or operator identity on an agent channel before database access', async () => {
+  it.each([
+    [decision.name, { id, address: host.address, allowed: true }],
+    ['list_run_link_addresses', {}],
+    ['update_run_link_address', { id, allowed: true }],
+  ] as const)('%s refuses agents before database access', async (name, args) => {
     for (const actor of [
       { type: 'operator', id },
       { type: 'user', id },
       { type: 'api', id },
     ] as const) {
       await expect(
-        decision.handler(
+        tool(name).handler(
           {
             workspaceId: id,
             actor,
@@ -259,7 +263,7 @@ describe('OpenClaw and Hermes run links', () => {
               throw new Error('Unexpected database access');
             },
           },
-          { id, address: host.address, allowed: true },
+          args,
         ),
       ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     }

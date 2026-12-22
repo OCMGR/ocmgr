@@ -548,7 +548,11 @@ export async function updateLinkAddress(
 ) {
   if (!a.owner && !a.operator)
     return forbidden('A signed-in workspace owner must review this address.');
-  const read = () => tx.select().from(addresses).where(eq(addresses.id, q.id));
+  const read = () =>
+    tx
+      .select()
+      .from(addresses)
+      .where(and(eq(addresses.workspaceId, tx.workspaceId), eq(addresses.id, q.id)));
   const [found] = await read();
   if (!found) return unavailable();
   await saveLinkDecision(tx, a, actor, { agent: found.agent, address: found.address }, q.allowed, {

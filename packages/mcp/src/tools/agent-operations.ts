@@ -223,7 +223,7 @@ export const list_run_link_addresses = defineTool({
   name: 'list_run_link_addresses',
   title: 'List the agent addresses an owner allowed or declined for run links',
   description:
-    'List every agent address an owner allowed or declined for run links, including addresses whose runs have expired. Only a signed-in owner or the operator at a terminal can read them.',
+    'List up to 500 run-link decisions, including addresses whose runs have expired. Allowed addresses come first, newest decisions first within each group. Only a signed-in owner or the operator at a terminal can read them.',
   input: emptyInput,
   output: linkAddressesOutput,
   annotations: READ('List run link addresses'),
