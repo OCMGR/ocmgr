@@ -4,6 +4,7 @@ import { ApiError, api, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
 import claude from '../assets/agents/claude.svg';
 import openai from '../assets/agents/openai.svg';
+import { agentSessionHref, originalRunHref, webHref, zapHistory } from '../lib/href.js';
 import { Callout } from '../ui/Callout.js';
 import { Card, PropertyRow } from '../ui/Card.js';
 import { DetailHero } from '../ui/DetailHero.js';
@@ -180,11 +181,14 @@ export function RunDetail({
     state = r?.state ?? 'no_update';
   const received = row?.delivery === 'received' || row?.delivery === 'success';
   const receipt = r?.receipt_id ?? row?.receipt;
-  const url =
-    r?.session_url ??
-    r?.link ??
-    row?.session_url ??
-    (executor === 'Zapier' ? 'https://zapier.com/app/history' : null);
+  // Stored addresses become links only through the checks in lib/href.
+  const conversation = agentSessionHref(r?.session_url) ?? agentSessionHref(row?.session_url);
+  const link = originalRunHref(r?.link) ?? webHref(r?.link);
+  const url = conversation ?? link ?? (executor === 'Zapier' ? zapHistory : undefined);
+  const refused = [
+    !conversation && (r?.session_url || row?.session_url) ? 'Session link unavailable.' : null,
+    !link && r?.link ? r.link : null,
+  ].filter((text) => text !== null);
   const provider =
     row?.evidence === 'provider' || (!row && r?.updates.some((u) => u.source === 'provider'));
   const needs =
@@ -206,8 +210,15 @@ export function RunDetail({
             ? 'The workflow is waiting for an update.'
             : 'Review the latest reported progress.';
   const external = url && (
-    <a className={controlClass('accent')} href={url} target="_blank" rel="noreferrer">
-      {url === 'https://zapier.com/app/history' ? 'Open Zap History' : `Open in ${executor}`} ↗
+    <a className={controlClass('accent')} href={url} target="_blank" rel="noopener noreferrer">
+      {url === zapHistory
+        ? 'Open Zap History'
+        : conversation
+          ? `Open in ${conversation.startsWith('https://chatgpt.com/') ? 'ChatGPT' : 'Claude'}`
+          : row
+            ? `Open in ${executor}`
+            : 'Open original run'}{' '}
+      ↗
     </a>
   );
   const attention = row?.attention && (
@@ -265,7 +276,7 @@ export function RunDetail({
     ['Evidence', pending ? 'Delivery only' : provider ? 'Provider run status' : 'Workflow reports'],
     ['Started', row && new Date(row.at).toLocaleString()],
   ] as const;
-  const original = r?.link && r.session_url && r.link !== r.session_url ? r.link : undefined;
+  const original = conversation && link !== conversation ? link : undefined;
   return (
     <>
       {header}
@@ -418,7 +429,7 @@ export function RunDetail({
                               className={textLink}
                               href={original}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                             >
                               Open original run ↗
                             </a>
@@ -432,6 +443,11 @@ export function RunDetail({
                   <PropertyRow key={label} label={label}>
                     {value}
                   </PropertyRow>
+                ))}
+                {refused.map((text) => (
+                  <p key={text} className="pt-2 text-base break-all text-muted">
+                    {text}
+                  </p>
                 ))}
               </Card>
             </aside>

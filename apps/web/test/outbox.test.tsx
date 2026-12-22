@@ -608,7 +608,7 @@ it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap 
   const view = screen.getByRole('link', { name: /View run/ });
   expect(view).toHaveAttribute('href', `/automations?run=${run}`);
   await user.click(view);
-  const panel = within(await screen.findByRole('dialog', { name: 'Automation run' }));
+  const panel = within(await screen.findByRole('article', { name: 'Automation run' }));
   const original = await panel.findByRole('link', { name: /Open original run/ });
   expect(original).toHaveAttribute('href', execution);
   expect(original).toHaveAttribute('target', '_blank');
@@ -668,8 +668,12 @@ it('links a ChatGPT conversation from its receipt and automation run', async () 
   const name = /Open conversation in ChatGPT/;
   expect(screen.getByRole('link', { name })).toHaveAttribute('href', sessionUrl);
   await user.click(screen.getByRole('link', { name: /View run/ }));
-  const panel = within(await screen.findByRole('dialog', { name: 'Automation run' }));
-  expect(await panel.findByRole('link', { name })).toHaveAttribute('href', sessionUrl);
+  const panel = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await panel.findByRole('link', { name: /Open in ChatGPT/ })).toHaveAttribute(
+    'href',
+    sessionUrl,
+  );
+  expect(panel.getByText('javascript:alert(1)').closest('a')).toBeNull();
   expect(panel.queryByRole('link', { name: /Open original run/ })).toBeNull();
 });
 
