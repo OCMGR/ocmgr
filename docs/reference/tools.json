@@ -587,7 +587,24 @@
     "route": "POST /v1/workflow-runs/{id}/link",
     "readOnly": false,
     "cliArguments": [],
-    "cliOptions": [],
+    "cliOptions": [
+      {
+        "flags": "--input <json>",
+        "description": "JSON object matching the REST or MCP input"
+      },
+      {
+        "flags": "--id <uuid>",
+        "description": "Record identifier"
+      },
+      {
+        "flags": "--limit <n>",
+        "description": "Page size"
+      },
+      {
+        "flags": "--cursor <cursor>",
+        "description": "Next page"
+      }
+    ],
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
