@@ -442,3 +442,55 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
   expect(await screen.findByRole('button', { name: 'Clear destination filter' })).toBeVisible();
   expect(document.body.textContent).not.toContain(fire);
 });
+
+it('links an n8n receipt to its execution and a Zapier receipt to the Zap history', async () => {
+  const run = '00000000-0000-4000-8000-000000000001';
+  const execution = 'https://n8n.example.com/workflow/abc/executions/231';
+  const read = vi.fn(({ params }: { params: { id?: string | readonly string[] } }) =>
+    HttpResponse.json({
+      id: params.id,
+      state: 'completed',
+      sequence: 1,
+      name: 'Welcome in Slack',
+      plan: [],
+      updates: [],
+      link: execution,
+    }),
+  );
+  server.use(
+    http.get('/v1/workflow-runs/:id', read),
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [
+          { id: 'n', type: 'n8n', target: 'n8n.example.com', config: { workflow: 'Welcome' } },
+          { id: 'z', type: 'zapier', target: 'Zapier', config: { workflow: 'Newsletter' } },
+        ],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [
+          { ...receipt, destinationId: 'z', runId: run },
+          { ...receipt, id: 'r3', destinationId: 'n', subject: 'Sam' },
+          { ...receipt, id: 'r4', destinationId: 'n', subject: 'Ada', runId: run },
+        ],
+      }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Priya.*Newsletter/ }));
+  expect(screen.getByRole('link', { name: /Open Zap history in Zapier/ })).toHaveAttribute(
+    'href',
+    'https://zapier.com/app/history',
+  );
+  await user.click(screen.getByRole('button', { name: /Sam.*Welcome/ }));
+  expect(screen.queryByRole('link', { name: /in n8n|in Zapier/ })).toBeNull();
+  // Neither receipt has an execution to look up.
+  expect(read).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: /Ada.*Welcome/ }));
+  expect(await screen.findByRole('link', { name: /Open this execution in n8n/ })).toHaveAttribute(
+    'href',
+    execution,
+  );
+});

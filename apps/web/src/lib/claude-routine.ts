@@ -18,5 +18,10 @@ export function routineLabel(routine: Routine) {
  */
 export function routinePage(routine: Routine) {
   const trigger = triggerOf(routine);
-  return trigger === undefined ? undefined : `https://claude.ai/code/routines/${trigger}`;
+  return trigger === undefined
+    ? undefined
+    : {
+        href: `https://claude.ai/code/routines/${trigger}`,
+        label: 'Open routine in Claude ↗',
+      };
 }

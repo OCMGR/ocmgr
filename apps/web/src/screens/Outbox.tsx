@@ -26,7 +26,7 @@ import {
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 
-import { wording } from './Attention.js';
+import { useWorkflowRun, wording } from './Attention.js';
 import { OutboxEmpty } from './empty-states.js';
 import {
   attemptOutcome,
@@ -44,8 +44,10 @@ type Query = NonNullable<operations['list_outbox_deliveries']['parameters']['que
 type Target = {
   name: string;
   purpose?: string | null | undefined;
-  /** The routine's own page in Claude. */
-  page?: string | undefined;
+  /** Where the destination lives in its own app. */
+  page?: { href: string; label: string } | undefined;
+  /** What to call a link to the exact run, for an app whose runs carry one. */
+  runLabel?: string | undefined;
   icon: ReactNode;
 };
 const labels: Record<Delivery['status'], string> = {
@@ -367,6 +369,15 @@ function Deliveries({
             ? {
                 name: d.type === 'n8n' ? 'n8n' : 'Zapier',
                 purpose: d.config.workflow,
+                // Zapier publishes no address for a single run, so its history is the closest page.
+                ...(d.type === 'n8n'
+                  ? { runLabel: 'Open this execution in n8n ↗' }
+                  : {
+                      page: {
+                        href: 'https://zapier.com/app/history',
+                        label: 'Open Zap history in Zapier ↗',
+                      },
+                    }),
                 icon: <DestinationsIcon />,
               }
             : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
@@ -912,6 +923,7 @@ function Receipt({
     },
     onError: () => setConfirm(false),
   });
+  const run = useWorkflowRun(target.runLabel && row.runId ? row.runId : null);
   const received = row.status === 'received';
   const note = received
     ? row.runId
@@ -983,6 +995,11 @@ function Receipt({
             : 'Open this session in Claude ↗'}
         </a>
       )}
+      {target.runLabel && run.data?.link && (
+        <a className="text-accent" target="_blank" rel="noreferrer" href={run.data.link}>
+          {target.runLabel}
+        </a>
+      )}
       <Result status={row.status} />
       <p>{note}</p>
       <dl>
@@ -1004,9 +1021,9 @@ function Receipt({
                   className="block text-accent"
                   target="_blank"
                   rel="noreferrer"
-                  href={target.page}
+                  href={target.page.href}
                 >
-                  Open routine in Claude ↗
+                  {target.page.label}
                 </a>
               )}
             </dd>
