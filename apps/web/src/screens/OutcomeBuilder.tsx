@@ -1,9 +1,27 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { cloneElement, type ReactNode, useEffect, useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
-import { MobileActionBar, PageHeader, usePhone } from '../ui/Shell.js';
+import { Card } from '../ui/Card.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { inputClass, Select } from '../ui/Field.js';
+import { Segmented } from '../ui/LogTable.js';
+import {
+  ActivityIcon,
+  Control,
+  CrossIcon,
+  cx,
+  HistoryIcon,
+  IconButton,
+  MembersIcon,
+  Menu,
+  MenuItem,
+  SegmentsIcon,
+} from '../ui/primitives.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
+import { MobileActionBar, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
+import { Toolbar } from '../ui/Toolbar.js';
 import {
   audience,
   type Definition,
@@ -29,67 +47,65 @@ const hints = {
   question: 'Start when an unanswered question matches an alert rule.',
   workflow: 'Count only runs that report a start and identify the member.',
 };
-function Mark({ i }: { i: number }) {
-  const paths = [
-    'M3 3h6v6H3zM13 3h5v5h-5zM3 13h5v5H3zM12 12h7v7h-7z',
-    'M3 4h16v11H9l-4 4v-4H3z',
-    'M4 10a7 7 0 1 1 2 6M4 4v6h6',
-    'M3 4h16v11H9l-4 4v-4H3zM8 9h6',
-    'M2 7h6l3 5h7m-5-4 5 4-5 4',
-  ];
+export const textLink = 'text-base font-medium text-accent-text hover:underline';
+const icons = {
+  regular: SegmentsIcon,
+  champion: MembersIcon,
+  welcome: HistoryIcon,
+  question: ActivityIcon,
+};
+
+export function Chooser({ choose }: { choose: (key: Template) => void }) {
   return (
-    <svg
-      aria-hidden="true"
-      width="18"
-      height="18"
-      viewBox="0 0 22 22"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinejoin="round"
-    >
-      <path d={paths[i]} />
-    </svg>
-  );
-}
-export function Chooser({
-  choose,
-  cancel,
-}: {
-  choose: (key: Template) => void;
-  cancel: () => void;
-}) {
-  return (
-    <div className="oc-chooser">
-      <button className="oc-link" type="button" onClick={cancel}>
-        ← Outcomes
-      </button>
-      <h1>What would you like to learn?</h1>
-      <p>Choose an example and change any part of it, or start with your own question.</p>
-      <button type="button" className="oc-custom" onClick={() => choose('custom')}>
-        <span>
-          <b>Start from scratch</b>
-          <small>Choose when to start, who to include and what counts as success.</small>
-        </span>
-        <span className="oc-primary">+ Create a custom outcome</span>
-      </button>
-      <div className="oc-between">
-        <h2>Editable examples</h2>
-        <small>You can track a goal without sending a message.</small>
+    <div className="flex flex-col gap-7 px-4 py-6 md:px-6 md:py-8">
+      <div className="flex flex-col gap-1.5">
+        <h2 className="text-hero font-semibold text-ink">What would you like to learn?</h2>
+        <p className="text-row text-muted">
+          Choose an example and change any part of it, or start with your own question.
+        </p>
       </div>
-      {examples.map(([key, title, description, type], i) => (
-        <button type="button" className="oc-example" key={key} onClick={() => choose(key)}>
-          <i>
-            <Mark i={i} />
-          </i>
-          <span>
-            <b>{title}</b>
-            <small>{description}</small>
-          </span>
-          <small>{type}</small>
-          <span>Use example →</span>
-        </button>
-      ))}
+      <SectionHeading
+        className="items-center! rounded-sheet bg-panel px-4 py-4 max-md:flex-col max-md:items-start!"
+        title="Start from scratch"
+        description="Choose when to start, who to include and what counts as success."
+        action={
+          <Control variant="accent" onClick={() => choose('custom')}>
+            Create a custom outcome
+          </Control>
+        }
+      />
+      <div>
+        <SectionHeading
+          className="pb-3"
+          title="Editable examples"
+          description="You can track a goal without sending a message."
+        />
+        {examples.map(([key, title, description, type]) => {
+          const Icon = icons[key];
+          return (
+            <button
+              type="button"
+              className="flex min-h-row w-full items-center gap-3.5 border-b border-rule py-3 text-left first-of-type:border-t hover:bg-wash"
+              key={key}
+              onClick={() => choose(key)}
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-wash text-muted">
+                <Icon />
+              </span>
+              <span className="flex min-w-0 grow flex-col gap-0.5">
+                <span className="text-row font-medium text-ink">{title}</span>
+                <span className="truncate text-fine text-muted" title={description}>
+                  {description}
+                </span>
+              </span>
+              <span className="w-[140px] shrink-0 text-cell text-muted max-md:hidden">{type}</span>
+              <span className="shrink-0 text-base font-medium text-accent-text max-md:hidden">
+                Use example →
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -100,68 +116,38 @@ function Start({
   value: Definition['start'] | undefined;
   onChange: (k: Definition['start']) => void;
 }) {
-  const [open, toggle] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: Event) => {
-      if (e.target instanceof Node && !root.current?.contains(e.target)) toggle(false);
-    };
-    const dismissOnEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        toggle(false);
-        root.current?.querySelector('button')?.focus();
-      }
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('focusin', outside);
-    document.addEventListener('keydown', dismissOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('focusin', outside);
-      document.removeEventListener('keydown', dismissOnEscape);
-    };
-  }, [open]);
+  const chosen = !value
+    ? 'Choose a starting event'
+    : value === 'first'
+      ? 'First contribution across linked accounts'
+      : starts[value];
   return (
-    <div className="oc-start" ref={root}>
-      <button
-        type="button"
-        aria-label="Start event"
-        aria-expanded={open}
-        onClick={() => toggle(!open)}
-      >
-        <Mark i={1} />
-        {value
-          ? value === 'first'
-            ? 'First contribution across linked accounts'
-            : starts[value]
-          : 'Choose a starting event'}
-        <span>⌄</span>
-      </button>
-      {open && (
-        <div className="oc-menu">
-          {(Object.keys(starts) as Definition['start'][]).map((k, i) => (
-            <button
-              type="button"
-              key={k}
-              aria-pressed={value === k}
-              onClick={(e) => {
-                onChange(k);
-                toggle(false);
-                e.currentTarget.closest('.oc-start')?.querySelector('button')?.focus();
-              }}
-            >
-              <Mark i={[1, 2, 0, 3, 4][i] ?? 0} />
-              <span>
-                {starts[k]}
-                <small>{hints[k]}</small>
-              </span>
-              {value === k ? '✓' : ''}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <Menu
+      align="left"
+      label={<span className="grow truncate text-left">{chosen}</span>}
+      triggerClassName={cx(inputClass, 'flex w-full items-center gap-2 hover:bg-wash')}
+      renderTrigger={(button) =>
+        cloneElement(button as React.ReactElement<React.AriaAttributes>, {
+          'aria-label': `Start event: ${chosen}`,
+        })
+      }
+    >
+      {(close) =>
+        (Object.keys(starts) as Definition['start'][]).map((k) => (
+          <MenuItem
+            key={k}
+            selected={value === k}
+            onClick={() => {
+              onChange(k);
+              close();
+            }}
+          >
+            <span className="block text-ink">{starts[k]}</span>
+            <span className="block text-fine font-normal text-muted">{hints[k]}</span>
+          </MenuItem>
+        ))
+      }
+    </Menu>
   );
 }
 type Preview = Json200<'preview_outcome'>;
@@ -202,36 +188,37 @@ function Estimate({
   review?: () => void;
 }) {
   const count = d.once && d.start !== 'question' ? 'people' : 'entries';
+  const row = (key: string, label: string, value: ReactNode) => (
+    <div key={key} className="flex min-h-8 items-center justify-between gap-3 text-base text-ink">
+      <span className="truncate" title={label}>
+        {label}
+      </span>
+      <span className="shrink-0 tabular-nums">{value}</span>
+    </div>
+  );
   return (
-    <div className={review ? 'oc-estimate' : ''}>
+    <div className="flex flex-col gap-2">
       {data.eligible !== null && (
-        <b>
+        <p className="text-row font-semibold text-ink">
           {data.eligible} {count} would have qualified
-        </b>
+        </p>
       )}
-      <p>{data.note}</p>
+      <p className="text-fine text-muted">{data.note}</p>
       {review ? (
-        <button type="button" className="oc-link" onClick={review}>
+        <button type="button" className={cx(textLink, 'self-start')} onClick={review}>
           Review exclusions →
         </button>
       ) : (
         <>
-          {data.candidates !== null && (
-            <div className="oc-stat">
-              Starting matches<b>{data.candidates}</b>
-            </div>
-          )}
-          {data.breakdown
-            ?.filter((b) => b.reason !== 'included')
-            .map((b) => (
-              <div className="oc-stat" key={b.reason}>
-                {reason(b.reason, d, o)}
-                <b>− {b.count}</b>
-              </div>
-            ))}
+          <div>
+            {data.candidates !== null && row('matches', 'Starting matches', data.candidates)}
+            {data.breakdown
+              ?.filter((b) => b.reason !== 'included')
+              .map((b) => row(b.reason, reason(b.reason, d, o), `− ${b.count}`))}
+          </div>
           {!!data.examples?.length && (
-            <>
-              <h3>Examples</h3>
+            <div>
+              <SectionHeading level="card" title="Examples" className="py-1" />
               {data.examples
                 .filter(
                   (ex, i, all) =>
@@ -239,18 +226,15 @@ function Estimate({
                       (other) => other.name === ex.name && other.reason === ex.reason,
                     ) === i,
                 )
-                .map((ex) => (
-                  <div className="oc-stat" key={ex.name + ex.reason}>
-                    {ex.name}
-                    <small>{reason(ex.reason, d, o)}</small>
-                  </div>
-                ))}
-            </>
+                .map((ex) =>
+                  row(
+                    ex.name + ex.reason,
+                    ex.name,
+                    <span className="text-muted">{reason(ex.reason, d, o)}</span>,
+                  ),
+                )}
+            </div>
           )}
-          <div className="oc-estimate">
-            <b>A preview only</b>
-            <p>Tracking starts with new matches. Nobody in this preview will be contacted.</p>
-          </div>
         </>
       )}
     </div>
@@ -271,150 +255,158 @@ function Audience({
   ];
   const [editing, setEditing] = useState(!!d.audience.length);
   return (
-    <div className="oc-audience">
-      <h1>Who should we include?</h1>
-      <p>Check these conditions at the start of tracking for each person.</p>
-      <div className="oc-tabs">
-        <button
-          type="button"
-          aria-pressed={!editing}
-          onClick={() => {
-            setEditing(false);
-            update({ audience: [] });
+    <div className="flex min-w-0 max-w-[720px] flex-col gap-7">
+      <div className="flex flex-col gap-4">
+        <SectionHeading
+          title="Who should we include?"
+          description="Check these conditions at the start of tracking for each person."
+        />
+        <Segmented
+          label="Audience"
+          value={editing ? 'filter' : 'everyone'}
+          onChange={(v) => {
+            setEditing(v === 'filter');
+            if (v === 'everyone') update({ audience: [] });
           }}
-        >
-          Everyone
-        </button>
-        <button type="button" aria-pressed={editing} onClick={() => setEditing(true)}>
-          Filter by segment or tag
-        </button>
-      </div>
-      {editing && (
-        <>
-          <div className="oc-line">
-            Include people who match{' '}
-            <div className="oc-tabs">
-              {(['all', 'any'] as const).map((k) => (
-                <button
-                  type="button"
-                  key={k}
-                  aria-pressed={d.match === k}
-                  onClick={() => update({ match: k })}
-                >
-                  {k === 'all' ? 'All conditions' : 'Any condition'}
-                </button>
-              ))}
+          options={[
+            { value: 'everyone', label: 'Everyone' },
+            { value: 'filter', label: 'Filter by segment or tag' },
+          ]}
+        />
+        {editing && (
+          <>
+            <div className="flex flex-wrap items-center gap-3 text-base text-ink">
+              Include people who match
+              <Segmented
+                label="Conditions to match"
+                value={d.match}
+                onChange={(match) => update({ match })}
+                options={[
+                  { value: 'all', label: 'All conditions' },
+                  { value: 'any', label: 'Any condition' },
+                ]}
+              />
             </div>
-          </div>
-          {d.audience.map((a, i) => {
-            const change = (v: Partial<typeof a>) =>
-              update({ audience: d.audience.map((c) => (c === a ? { ...c, ...v } : c)) });
-            return (
-              <div className="oc-fields" key={a.id}>
-                <select
-                  aria-label={`Condition type ${i + 1}`}
-                  value={a.type}
-                  onChange={(e) => {
-                    const v = filters.find(
-                      (f) => f.type === e.target.value && !d.audience.some((c) => c.id === f.id),
-                    );
-                    if (v) change({ type: v.type, id: v.id });
-                  }}
-                >
-                  {(['segment', 'tag'] as const).map((t) => (
-                    <option
-                      key={t}
-                      value={t}
-                      disabled={
-                        t !== a.type &&
-                        !filters.some((f) => f.type === t && !d.audience.some((c) => c.id === f.id))
-                      }
-                    >
-                      {t === 'segment' ? 'Segment' : 'Tag'}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Include or exclude"
-                  value={a.exclude ? 'exclude' : 'include'}
-                  onChange={(e) => change({ exclude: e.target.value === 'exclude' })}
-                >
-                  <option value="include">{a.type === 'tag' ? 'has' : 'is in'}</option>
-                  <option value="exclude">
-                    {a.type === 'tag' ? 'does not have' : 'is not in'}
-                  </option>
-                </select>
-                <select
-                  aria-label={`Condition ${i + 1}`}
-                  value={a.id}
-                  onChange={(e) => change({ id: e.target.value })}
-                >
-                  {!filters.some((f) => f.id === a.id) && <option value={a.id}>Unavailable</option>}
-                  {filters
-                    .filter(
-                      (f) =>
-                        f.type === a.type &&
-                        (a.id === f.id || !d.audience.some((c) => c.id === f.id)),
-                    )
-                    .map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name}
+            {d.audience.map((a, i) => {
+              const change = (v: Partial<typeof a>) =>
+                update({ audience: d.audience.map((c) => (c === a ? { ...c, ...v } : c)) });
+              return (
+                <div className="flex items-center gap-2" key={a.id}>
+                  <Select
+                    label={`Condition type ${i + 1}`}
+                    className="flex-1"
+                    value={a.type}
+                    onChange={(e) => {
+                      const v = filters.find(
+                        (f) => f.type === e.target.value && !d.audience.some((c) => c.id === f.id),
+                      );
+                      if (v) change({ type: v.type, id: v.id });
+                    }}
+                  >
+                    {(['segment', 'tag'] as const).map((t) => (
+                      <option
+                        key={t}
+                        value={t}
+                        disabled={
+                          t !== a.type &&
+                          !filters.some(
+                            (f) => f.type === t && !d.audience.some((c) => c.id === f.id),
+                          )
+                        }
+                      >
+                        {t === 'segment' ? 'Segment' : 'Tag'}
                       </option>
                     ))}
-                </select>
-                <button
-                  aria-label={`Remove condition ${i + 1}`}
-                  type="button"
-                  onClick={() => update({ audience: d.audience.filter((c) => c !== a) })}
-                >
-                  ×
-                </button>
-              </div>
-            );
-          })}
-          <div className="oc-between">
-            <select
-              aria-label="Add audience"
-              value=""
-              onChange={(e) => {
-                const f = filters.find((v) => v.id === e.target.value);
-                if (f)
-                  update({ audience: [...d.audience, { id: f.id, type: f.type, exclude: false }] });
-              }}
-            >
-              <option value="">+ Add condition</option>
-              {filters
-                .filter((f) => !d.audience.some((c) => c.id === f.id))
-                .map((f) => (
-                  <option value={f.id} key={f.id}>
-                    {f.type} · {f.name}
-                  </option>
+                  </Select>
+                  <Select
+                    label="Include or exclude"
+                    className="flex-1"
+                    value={a.exclude ? 'exclude' : 'include'}
+                    onChange={(e) => change({ exclude: e.target.value === 'exclude' })}
+                  >
+                    <option value="include">{a.type === 'tag' ? 'has' : 'is in'}</option>
+                    <option value="exclude">
+                      {a.type === 'tag' ? 'does not have' : 'is not in'}
+                    </option>
+                  </Select>
+                  <Select
+                    label={`Condition ${i + 1}`}
+                    className="flex-1"
+                    value={a.id}
+                    onChange={(e) => change({ id: e.target.value })}
+                  >
+                    {!filters.some((f) => f.id === a.id) && (
+                      <option value={a.id}>Unavailable</option>
+                    )}
+                    {filters
+                      .filter(
+                        (f) =>
+                          f.type === a.type &&
+                          (a.id === f.id || !d.audience.some((c) => c.id === f.id)),
+                      )
+                      .map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                  </Select>
+                  <IconButton
+                    label={`Remove condition ${i + 1}`}
+                    icon={<CrossIcon />}
+                    variant="ghost"
+                    onClick={() => update({ audience: d.audience.filter((c) => c !== a) })}
+                  />
+                </div>
+              );
+            })}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Select
+                label="Add audience"
+                className="w-[180px]"
+                value=""
+                onChange={(e) => {
+                  const f = filters.find((v) => v.id === e.target.value);
+                  if (f)
+                    update({
+                      audience: [...d.audience, { id: f.id, type: f.type, exclude: false }],
+                    });
+                }}
+              >
+                <option value="">+ Add condition</option>
+                {(['segment', 'tag'] as const).map((type) => (
+                  <optgroup key={type} label={type === 'segment' ? 'Segments' : 'Tags'}>
+                    {filters
+                      .filter((f) => f.type === type && !d.audience.some((c) => c.id === f.id))
+                      .map((f) => (
+                        <option value={f.id} key={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                  </optgroup>
                 ))}
-            </select>
-            <Link to="/segments" search={{ open: 'new' }} target="_blank">
-              Create a segment ↗
-            </Link>
-          </div>
-        </>
-      )}
-      <hr />
-      <h2>After tracking starts</h2>
-      <p>
-        Someone who qualifies stays in the original group even if their tags or segments change
-        later.
-      </p>
-      {d.start === 'question' ? (
-        <p>Each flagged question counts separately.</p>
-      ) : (
-        <label>
-          <input
-            type="checkbox"
+              </Select>
+              <Link className={textLink} to="/segments" search={{ open: 'new' }} target="_blank">
+                Create a segment ↗
+              </Link>
+            </div>
+          </>
+        )}
+      </div>
+      <div className="flex flex-col gap-4">
+        <SectionHeading
+          title="After tracking starts"
+          description="Someone who qualifies stays in the original group even if their tags or segments change later."
+        />
+        {d.start === 'question' ? (
+          <p className="text-base text-muted">Each flagged question counts separately.</p>
+        ) : (
+          <Checkbox
+            label="Count each person only once"
             checked={d.once}
             onChange={(e) => update({ once: e.target.checked })}
-          />{' '}
-          Count each person only once
-        </label>
-      )}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -510,8 +502,9 @@ export function Builder({
     placeholder: string,
   ) {
     return (
-      <select
-        aria-label={placeholder}
+      <Select
+        label={placeholder}
+        className="w-full"
         value={d[key] ?? ''}
         onChange={(e) => (e.target.value ? update({ [key]: e.target.value }) : update({}, [key]))}
       >
@@ -526,7 +519,7 @@ export function Builder({
             {v.name}
           </option>
         ))}
-      </select>
+      </Select>
     );
   }
 
@@ -538,75 +531,77 @@ export function Builder({
     template === 'regular' && !o.segments.some((v) => v.name.toLowerCase() === 'newcomers');
   const canSave = ready && !!name.trim() && !save.isPending;
   const draftButton = (!plan || plan.state === 'draft') && (
-    <button
-      className="oc-outline"
-      type="button"
-      disabled={!canSave}
-      onClick={() => save.mutate('draft')}
-    >
+    <Control disabled={!canSave} onClick={() => save.mutate('draft')}>
       Save draft
-    </button>
+    </Control>
   );
   const saveButton = (
-    <button
-      type="button"
-      className="oc-primary"
-      disabled={!canSave}
-      onClick={() => save.mutate('active')}
-    >
+    <Control variant="accent" disabled={!canSave} onClick={() => save.mutate('active')}>
       {plan ? 'Save and track' : 'Start tracking'}
-    </button>
+    </Control>
   );
   const statusButton =
     plan?.state === 'active' || plan?.state === 'paused' ? (
-      <button
-        type="button"
+      <Control
         disabled={save.isPending}
         onClick={() => save.mutate(plan.state === 'active' ? 'paused' : 'archived')}
       >
         {plan.state === 'active' ? 'Pause' : 'Archive'}
-      </button>
+      </Control>
     ) : null;
+  const pair = 'grid gap-2 md:grid-cols-2';
   const form = [
-    <div className="oc-fields" key="start">
-      <Start
-        value={chosen ? d.start : undefined}
-        onChange={(start) => {
-          choose(true);
-          if (d.goal === 'team_reply' && start !== 'question') aim(false);
-          update(
-            {
-              start,
-              goal: d.goal === 'team_reply' && start !== 'question' ? 'contribution' : d.goal,
-            },
-            [
-              'startSegment',
-              'startSource',
-              'workflow',
-              'rule',
-              'startActivity',
-              ...(start === 'question' ? ['follow' as const] : []),
-            ],
-          );
-        }}
-      />
+    <div className={pair} key="start">
+      <div className={cx(d.start === 'first' && 'md:col-span-2')}>
+        <Start
+          value={chosen ? d.start : undefined}
+          onChange={(start) => {
+            choose(true);
+            if (d.goal === 'team_reply' && start !== 'question') aim(false);
+            update(
+              {
+                start,
+                goal: d.goal === 'team_reply' && start !== 'question' ? 'contribution' : d.goal,
+              },
+              [
+                'startSegment',
+                'startSource',
+                'workflow',
+                'rule',
+                'startActivity',
+                ...(start === 'question' ? ['follow' as const] : []),
+              ],
+            );
+          }}
+        />
+      </div>
       {d.start === 'segment' && pick('startSegment', o.segments, 'Starting segment')}
       {d.start === 'workflow' && pick('workflow', o.workflows, 'Workflow')}
       {d.start === 'question' && pick('rule', o.rules, 'Unanswered question rule')}
       {d.start === 'activity' && (
         <>
-          {pick('startSource', o.sources, 'All sources')}
           {pick('startActivity', o.activities, 'Starting activity')}
+          {pick('startSource', o.sources, 'All sources')}
         </>
       )}
     </div>,
-    <button type="button" key="aud" className="oc-aud-button" onClick={review}>
-      {audience(d, o)} <span>Edit audience →</span>
+    <button
+      type="button"
+      key="aud"
+      className={cx(
+        inputClass,
+        'flex w-full items-center justify-between gap-3 text-left hover:bg-wash',
+      )}
+      onClick={review}
+    >
+      {audience(d, o)}{' '}
+      <span className="shrink-0 font-medium text-accent-text">Edit audience →</span>
     </button>,
-    <div key="goal">
-      <div className="oc-fields">
-        <select
-          aria-label="Success"
+    <div key="goal" className="flex flex-col gap-2.5">
+      <div className={pair}>
+        <Select
+          label="Success"
+          className={cx('w-full', (!target || d.goal === 'team_reply') && 'md:col-span-2')}
           value={target ? d.goal : ''}
           onChange={(e) => {
             aim(true);
@@ -629,89 +624,91 @@ export function Builder({
                 {v}
               </option>
             ))}
-        </select>
+        </Select>
         {target &&
           (d.goal === 'segment'
             ? pick('goalSegment', o.segments, 'Target segment')
             : d.goal !== 'team_reply' && pick('source', o.sources, 'Any source'))}
+        {target &&
+          d.goal === 'activity' &&
+          pick('goalActivity', o.activities, 'Qualifying activity')}
       </div>
-      {target && d.goal === 'activity' && (
-        <div className="oc-fields">{pick('goalActivity', o.activities, 'Qualifying activity')}</div>
-      )}
       {target && d.goal === 'segment' && (
-        <div className="oc-between">
-          <label>
-            <input
-              type="checkbox"
-              checked={d.manual}
-              onChange={(e) => update({ manual: e.target.checked })}
-            />{' '}
-            Count people added by hand
-          </label>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Checkbox
+            label="Count people added by hand"
+            checked={d.manual}
+            onChange={(e) => update({ manual: e.target.checked })}
+          />
           {d.goalSegment && (
-            <Link to="/segments" target="_blank" search={{ open: d.goalSegment }}>
+            <Link
+              className={textLink}
+              to="/segments"
+              target="_blank"
+              search={{ open: d.goalSegment }}
+            >
               View segment rules ↗
             </Link>
           )}
         </div>
       )}
     </div>,
-    <div key="time">
-      <div className="oc-period">
-        <div className="oc-tabs">
-          {[...(d.start === 'question' || d.hours === 24 ? [24] : []), 168, 336, 720].map((n) => (
-            <button
-              key={n}
-              type="button"
-              aria-pressed={!custom && d.hours === n}
-              onClick={() => {
-                customize(false);
-                update({ hours: n });
-              }}
-            >
-              {duration(n)}
-            </button>
-          ))}
-          <button type="button" aria-pressed={custom} onClick={() => customize(true)}>
-            Custom
-          </button>
-        </div>
-        <small>{chosen ? `from ${startText(d, o)}` : 'from the start'}</small>
-      </div>
+    <div key="time" className="flex flex-wrap items-center gap-3 text-base text-muted">
+      <Segmented
+        label="Time allowed"
+        value={custom ? 'custom' : String(d.hours)}
+        onChange={(v) => {
+          customize(v === 'custom');
+          if (v !== 'custom') update({ hours: Number(v) });
+        }}
+        options={[
+          ...[...(d.start === 'question' || d.hours === 24 ? [24] : []), 168, 336, 720].map(
+            (n) => ({ value: String(n), label: duration(n) }),
+          ),
+          { value: 'custom', label: 'Custom' },
+        ]}
+      />
       {custom && (
-        <label>
+        <label className="flex items-center gap-2">
           <input
             aria-label="Hours"
             type="number"
+            className={cx(inputClass, 'w-20')}
             min={1}
             max={8760}
             value={d.hours || ''}
             onChange={(e) => update({ hours: Number(e.target.value) })}
-          />{' '}
+          />
           hours
         </label>
       )}
+      <span>{chosen ? `from ${startText(d, o).toLowerCase()}` : 'from the start'}</span>
     </div>,
-    <div key="follow">
+    <div key="follow" className="flex flex-col gap-2">
       {d.start === 'question' ? (
-        <p>Track alert delivery separately from the team’s reply.</p>
+        <p className="text-base text-muted">
+          Track alert delivery separately from the team’s reply.
+        </p>
       ) : (
         <>
-          <div className="oc-fields">
+          <div className={pair}>
             {pick('follow', o.workflows, 'No workflow')}
             {d.follow && (
-              <select
-                aria-label="Action"
+              <Select
+                label="Action"
+                className="w-full"
                 value={d.action}
                 onChange={(e) => update({ action: e.target.value as Definition['action'] })}
               >
                 {['welcome', 'invitation', 'thanks', 'resource', 'contact'].map((a) => (
-                  <option key={a}>{a}</option>
+                  <option key={a} value={a}>
+                    {a[0]?.toUpperCase() + a.slice(1)}
+                  </option>
                 ))}
-              </select>
+              </Select>
             )}
           </div>
-          <p>
+          <p className="text-fine text-muted">
             {d.follow
               ? `We’ll show ${d.action} reports alongside the results.`
               : 'You can link a workflow later.'}
@@ -725,7 +722,7 @@ export function Builder({
     'Who should we include?',
     'What counts as success?',
     'How long should we wait?',
-    'Which action should we follow? · Optional',
+    'Which action should we follow?',
   ];
   const compact = ['Start', 'Audience', 'Success', 'Time allowed', 'Follow this action'];
   const values = [
@@ -742,7 +739,7 @@ export function Builder({
       {ready && preview.data ? (
         <Estimate data={preview.data} d={d} o={o} {...(draft ? {} : { review })} />
       ) : (
-        <p>
+        <p className="text-fine text-muted">
           {ready
             ? (preview.error?.message ?? 'Estimating recent matches…')
             : conflict
@@ -751,22 +748,22 @@ export function Builder({
         </p>
       )}
       {ready && (!preview.data || preview.isError) && (
-        <button
-          type="button"
-          className="oc-link oc-refresh"
+        <Control
+          className="self-start"
           disabled={preview.isFetching}
           onClick={() => void preview.refetch()}
         >
           Preview recent matches
-        </button>
+        </Control>
       )}
     </>
   );
   const nameField = (
     <input
       aria-label="Name"
+      className={cx(inputClass, 'w-full md:w-[280px]')}
       value={name}
-      placeholder="Name your outcome"
+      placeholder="Outcome name"
       maxLength={160}
       onChange={(e) => rename(e.target.value)}
       onKeyDown={(e) => {
@@ -782,178 +779,206 @@ export function Builder({
     }
     open(undefined);
   };
+  const example = ready && [
+    [
+      'Day 1',
+      d.start === 'first'
+        ? 'Ada posts for the first time'
+        : d.start === 'segment'
+          ? `Jo enters ${label(o.segments, d.startSegment)}`
+          : startText(d, o),
+    ],
+    [
+      d.hours >= 96
+        ? `Day ${Math.min(d.goal === 'segment' ? 18 : 4, Math.floor(d.hours / 24))}`
+        : `Within ${duration(d.hours)}`,
+      d.start === 'first' && d.goal === 'segment'
+        ? `Ada enters ${label(o.segments, d.goalSegment)}`
+        : d.start === 'segment' && d.goal === 'reply'
+          ? 'Jo replies to another member’s question' +
+            (d.source ? ` on ${label(o.sources, d.source)}` : '')
+          : success(d, o),
+    ],
+  ];
+  const split =
+    'grid items-start gap-x-12 gap-y-8 px-4 py-6 md:px-6 md:py-8 xl:grid-cols-[minmax(0,1fr)_400px]';
   return (
     <>
       <PageHeader
         title="Track an outcome"
         summary={name}
-        actions={
-          <button type="button" className="oc-outline" onClick={cancel}>
-            Cancel
-          </button>
-        }
+        actions={<Control onClick={cancel}>Cancel</Control>}
         phoneBack={
-          <button type="button" onClick={exit}>
+          <button type="button" className="text-title text-accent-text" onClick={exit}>
             ‹ {draft || part !== undefined ? 'Back' : 'Outcomes'}
           </button>
         }
         phoneActions={draft || part !== undefined ? null : draftButton}
       />
-      <div className="oc oc-editor" key={draft ? 'audience' : phone ? String(part) : 'editor'}>
-        {!phone && (
-          <div className="oc-between oc-top">
-            <button className="oc-link" type="button" onClick={draft ? exit : plan ? cancel : back}>
-              ← {draft ? 'Back to builder' : plan ? 'Back to results' : 'Choose a starting point'}
-            </button>
-            {draft ? (
-              <button type="button" className="oc-link" onClick={() => update({ audience: [] })}>
+      {!phone && (
+        <Toolbar
+          label="Outcome setup"
+          end={
+            draft ? (
+              <Control variant="ghost" onClick={() => update({ audience: [] })}>
                 Clear conditions
-              </button>
+              </Control>
             ) : naming ? (
               <>
                 {nameField}
-                <button type="button" disabled={!name.trim()} onClick={() => setNaming(false)}>
+                <Control disabled={!name.trim()} onClick={() => setNaming(false)}>
                   Done
-                </button>
+                </Control>
               </>
             ) : (
-              <button type="button" className="oc-link" onClick={() => setNaming(true)}>
+              <Control variant="ghost" onClick={() => setNaming(true)}>
                 Rename outcome
-              </button>
-            )}
-          </div>
-        )}
+              </Control>
+            )
+          }
+        >
+          <button type="button" className={textLink} onClick={draft ? exit : plan ? cancel : back}>
+            ← {draft ? 'Back to builder' : plan ? 'Back to results' : 'Choose a starting point'}
+          </button>
+        </Toolbar>
+      )}
+      <ScrollPage key={draft ? 'audience' : phone ? String(part) : 'editor'}>
         {draft ? (
-          <div className="oc-split">
+          <div className={split}>
             <Audience d={d} o={o} update={update} />
-            <aside>
-              <small>Audience preview</small>
+            <Card
+              heading={<SectionHeading level="card" as="h2" title="Audience preview" />}
+              footer="Tracking starts with new matches. Nobody in this preview will be contacted."
+            >
               {previewPanel}
-            </aside>
+            </Card>
           </div>
         ) : phone && part === undefined ? (
-          <div className="oc-compact">
+          <div className="flex flex-col gap-4 px-4 py-5">
             {naming ? (
               nameField
             ) : (
-              <button type="button" onClick={() => setNaming(true)}>
-                <h1>{name}</h1>
+              <button type="button" className="text-left" onClick={() => setNaming(true)}>
+                <h1 className="text-hero font-semibold text-ink">{name}</h1>
               </button>
             )}
-            <p>{summary}</p>
-            {compact.map((v, i) => (
-              <button
-                className="oc-choice"
-                key={v}
-                type="button"
-                onClick={() => (i === 1 ? review() : open(i))}
-              >
-                <span>
-                  <small>{v}</small>
-                  {values[i]}
-                </span>
-                ›
-              </button>
-            ))}
-            {previewPanel}
+            <p className="text-base text-muted">{summary}</p>
+            <div>
+              {compact.map((v, i) => (
+                <button
+                  className="flex min-h-row w-full items-center justify-between gap-3 border-b border-rule py-2 text-left"
+                  key={v}
+                  type="button"
+                  onClick={() => (i === 1 ? review() : open(i))}
+                >
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-fine text-muted">{v}</span>
+                    <span className="truncate text-row text-ink">{values[i]}</span>
+                  </span>
+                  <span aria-hidden="true" className="text-muted">
+                    ›
+                  </span>
+                </button>
+              ))}
+            </div>
+            <Card label="Recent matches">{previewPanel}</Card>
             {statusButton}
           </div>
         ) : (
-          <div className="oc-split">
-            <div>
+          <div className={split}>
+            <ol className="flex min-w-0 max-w-[720px] flex-col gap-7">
               {titles.map((title, i) =>
                 phone && i !== part ? null : (
-                  <section key={title}>
-                    <h3>
-                      <span>{i + 1}</span>
-                      {title}
-                    </h3>
-                    {form[i]}
-                  </section>
+                  <li key={title} className="flex gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="flex size-6 shrink-0 items-center justify-center rounded-full border border-faint text-fine font-semibold text-ink max-md:hidden"
+                    >
+                      {i + 1}
+                    </span>
+                    <div className="flex min-w-0 grow flex-col gap-3">
+                      <SectionHeading title={title} {...(i === 4 ? { count: 'Optional' } : {})} />
+                      {form[i]}
+                    </div>
+                  </li>
                 ),
               )}
-            </div>
+            </ol>
             {!phone && (
-              <aside>
-                <small>Your question</small>
-                <h1>{summary}</h1>
-                <p>
-                  {d.audience.length
-                    ? `${audience(d, o)} at the start.`
-                    : 'Everyone who matches the starting event qualifies.'}
-                </p>
-                {ready && (
-                  <>
-                    <hr />
-                    <h3>Example</h3>
-                    <p>
-                      ● Day 1　
-                      {d.start === 'first'
-                        ? 'Ada posts for the first time'
-                        : d.start === 'segment'
-                          ? `Jo enters ${label(o.segments, d.startSegment)}`
-                          : startText(d, o)}
-                    </p>
-                    <p className="oc-good">
-                      ●{' '}
-                      {d.hours >= 96
-                        ? `Day ${Math.min(d.goal === 'segment' ? 18 : 4, Math.floor(d.hours / 24))}`
-                        : `Within ${duration(d.hours)}`}
-                      　
-                      {d.start === 'first' && d.goal === 'segment'
-                        ? `Ada enters ${label(o.segments, d.goalSegment)}`
-                        : d.start === 'segment' && d.goal === 'reply'
-                          ? 'Jo replies to another member’s question' +
-                            (d.source ? ` on ${label(o.sources, d.source)}` : '')
-                          : success(d, o)}
-                    </p>
-                    <p>
-                      {d.goal === 'segment'
-                        ? (d.manual
-                            ? 'Manual additions count.'
-                            : 'Adding someone by hand wouldn’t count.') +
-                          ' People already in this segment are excluded.'
-                        : d.goal === 'reply'
-                          ? 'A new post or a reply to your own question wouldn’t count.'
-                          : 'The starting event itself cannot count as success.'}
-                    </p>
-                  </>
-                )}
-                {previewPanel}
-              </aside>
+              <Card
+                className="xl:sticky xl:top-8"
+                heading={<SectionHeading level="card" as="h2" title="Your question" />}
+                footer={previewPanel}
+              >
+                <div className="flex flex-col gap-3 pb-1">
+                  <p className="text-fact font-semibold text-ink">{summary}</p>
+                  <p className="text-base text-muted">
+                    {d.audience.length
+                      ? `${audience(d, o)} at the start.`
+                      : 'Everyone who matches the starting event qualifies.'}
+                  </p>
+                  {example && (
+                    <>
+                      <dl
+                        aria-label="Example"
+                        className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-base"
+                      >
+                        {example.map(([when, what]) => (
+                          <div key={when} className="contents">
+                            <dt className="text-muted">{when}</dt>
+                            <dd className="text-ink">{what}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <p className="text-fine text-muted">
+                        {d.goal === 'segment'
+                          ? (d.manual
+                              ? 'Manual additions count.'
+                              : 'Adding someone by hand wouldn’t count.') +
+                            ' People already in this segment are excluded.'
+                          : d.goal === 'reply'
+                            ? 'A new post or a reply to your own question wouldn’t count.'
+                            : 'The starting event itself cannot count as success.'}
+                      </p>
+                    </>
+                  )}
+                </div>
+              </Card>
             )}
           </div>
         )}
         {missingAudience && !d.audience.length && (
-          <p role="status">
+          <p role="status" className="px-4 pb-6 text-base text-muted md:px-6">
             This workspace has no Newcomers segment. This example includes all first-time
             contributors unless you edit the audience.
           </p>
         )}
-        {save.error && <p role="alert">{save.error.message}</p>}
-      </div>
+        {save.error && (
+          <p role="alert" className="px-4 pb-6 text-base text-ink md:px-6">
+            {save.error.message}
+          </p>
+        )}
+      </ScrollPage>
       <MobileActionBar desktopFallback>
-        <div className="oc oc-bottom">
+        <div className="flex w-full shrink-0 items-center justify-end gap-2 md:border-t md:border-rule md:px-6 md:py-3">
           {draft ? (
             <>
-              <button type="button" onClick={exit}>
-                Discard changes
-              </button>
-              <button type="button" className="oc-primary" onClick={apply}>
+              <Control onClick={exit}>Discard changes</Control>
+              <Control variant="accent" onClick={apply}>
                 Apply audience
-              </button>
+              </Control>
             </>
           ) : phone && part !== undefined ? (
-            <button type="button" className="oc-primary" onClick={() => open(undefined)}>
+            <Control variant="accent" onClick={() => open(undefined)}>
               Done
-            </button>
+            </Control>
           ) : (
             <>
-              <small>
+              <span className="mr-auto text-fine text-muted">
                 {phone
                   ? 'No messages will be sent.'
                   : 'Tracking starts when you activate this outcome. This won’t send anything.'}
-              </small>
+              </span>
               {!phone && (
                 <>
                   {statusButton}

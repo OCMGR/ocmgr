@@ -302,7 +302,7 @@ it('filters automation runs and opens a failed Slack execution without a member 
   const { user } = mountAt('/automations');
   await user.selectOptions(await screen.findByLabelText('Origin'), 'slack');
   await waitFor(() => expect(source).toHaveBeenCalledWith('slack'));
-  const pending = await screen.findByRole('link', { name: /Invite volunteers/ });
+  const pending = await screen.findByRole('row', { name: /Invite volunteers/ });
   expect(pending).toHaveTextContent('No final result');
   expect(pending).not.toHaveTextContent(/confirmed|succeeded/i);
   await user.click(await screen.findByRole('link', { name: /Newcomer welcome/ }));

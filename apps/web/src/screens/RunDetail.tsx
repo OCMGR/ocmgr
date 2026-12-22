@@ -4,10 +4,19 @@ import { api, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
 import claude from '../assets/agents/claude.svg';
 import openai from '../assets/agents/openai.svg';
-import { MobileActionBar, PageHeader } from '../ui/Shell.js';
+import { Callout } from '../ui/Callout.js';
+import { Card, PropertyRow } from '../ui/Card.js';
+import { DetailHero } from '../ui/DetailHero.js';
+import { LoadError } from '../ui/LoadError.js';
+import { ResultDot, type ResultTone } from '../ui/LogTable.js';
+import { Control, CrossIcon, controlClass, cx, TickIcon } from '../ui/primitives.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
+import { MobileActionBar, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { wording } from './Attention.js';
 import type { Run } from './Automations.js';
+
+export const textLink = 'text-base font-medium text-accent-text hover:underline';
 export const clock = (s: string) =>
   new Date(s).toLocaleTimeString(undefined, {
     hour12: false,
@@ -15,36 +24,59 @@ export const clock = (s: string) =>
     minute: '2-digit',
     second: '2-digit',
   });
-export function Executor({ name }: { name: string }) {
+export function ExecutorIcon({ name, size = 16 }: { name: string; size?: number }) {
   const app = name.toLowerCase();
+  if (app === 'chatgpt' || app === 'claude')
+    return (
+      <img
+        alt=""
+        className="shrink-0 dark:invert"
+        width={size}
+        height={size}
+        src={app === 'claude' ? claude : openai}
+      />
+    );
+  if (app === 'zapier')
+    return (
+      <svg
+        aria-hidden="true"
+        className="shrink-0"
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        stroke="#ff4f00"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+      >
+        <path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" />
+      </svg>
+    );
+  if (app === 'n8n')
+    return (
+      <svg
+        aria-hidden="true"
+        className="shrink-0"
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        stroke="#e34569"
+        strokeWidth="1.8"
+        fill="none"
+      >
+        <path d="M5 12h4m4 0h1q2 0 3-4h2m-6 4h1q2 0 3 4h2" />
+        <circle cx="3" cy="12" r="2" />
+        <circle cx="11" cy="12" r="2" />
+        <circle cx="21" cy="8" r="2" />
+        <circle cx="21" cy="16" r="2" />
+      </svg>
+    );
+  return <SourceIcon decorative kind={app} size={size} monochrome={false} />;
+}
+export function Executor({ name }: { name: string }) {
   return (
-    <span className="auto-app">
-      {app === 'chatgpt' || app === 'claude' ? (
-        <img alt="" width={17} height={17} src={app === 'claude' ? claude : openai} />
-      ) : app === 'zapier' ? (
-        <b aria-hidden="true" className="auto-zap">
-          ✱
-        </b>
-      ) : app === 'n8n' ? (
-        <svg
-          aria-hidden="true"
-          width={19}
-          height={18}
-          viewBox="0 0 24 18"
-          stroke="#e34569"
-          strokeWidth="1.6"
-          fill="none"
-        >
-          <path d="M5 9h4m4 0h1q2 0 3-4h2m-6 4h1q2 0 3 4h2" />
-          <circle cx="3" cy="9" r="2" />
-          <circle cx="11" cy="9" r="2" />
-          <circle cx="21" cy="5" r="2" />
-          <circle cx="21" cy="13" r="2" />
-        </svg>
-      ) : (
-        <SourceIcon decorative kind={app} size={16} monochrome={false} />
-      )}
-      {name}
+    <span className="flex min-w-0 items-center gap-2">
+      <ExecutorIcon name={name} />
+      <span className="truncate">{name}</span>
     </span>
   );
 }
@@ -65,11 +97,15 @@ export function RunState({ state, row }: { state: string; row: Run | undefined }
           : state === 'running'
             ? 'In progress'
             : wording(state);
-  return (
-    <span className="auto-state" data-state={needs ? 'input' : state}>
-      {title}
-    </span>
-  );
+  const tone: ResultTone =
+    state === 'completed'
+      ? 'healthy'
+      : state === 'failed' || needs
+        ? 'attention'
+        : state === 'waiting' || state === 'running'
+          ? 'waiting'
+          : 'quiet';
+  return <ResultDot tone={tone}>{title}</ResultDot>;
 }
 export function RunDetail({
   id,
@@ -81,7 +117,8 @@ export function RunDetail({
   filters: Record<string, string | undefined>;
 }) {
   const session = useSession().data,
-    search = useSearch({ from: '/automations' });
+    search = useSearch({ from: '/automations' }),
+    phone = usePhone();
   const key = [session?.activeWorkspaceId, session?.user?.id, id];
   const meta = useQuery({
     queryKey: ['run-info', ...key],
@@ -102,21 +139,21 @@ export function RunDetail({
   });
   const row = meta.data?.type === (pending ? 'pending_dispatch' : 'run') ? meta.data : undefined,
     r = q.data;
-  const back = (
-    <Link to="/automations" search={filters}>
-      ‹ Runs
-    </Link>
-  );
+  const refresh = () => {
+    void meta.refetch();
+    if (!pending) void q.refetch();
+  };
+  const name = r?.name ?? row?.name;
   const header = (
     <PageHeader
-      title="Automations"
-      summary="Run details"
-      actions={
-        <Link className="auto-settings" to="/automations">
-          All runs
-        </Link>
-      }
-      phoneBack={back}
+      title={name ?? 'Run details'}
+      parent={{
+        label: 'Automations',
+        to: '/automations',
+        search: Object.fromEntries(
+          Object.entries(filters).filter((entry): entry is [string, string] => !!entry[1]),
+        ),
+      }}
       phoneBarTitle="Run details"
       phoneActions={null}
     />
@@ -125,18 +162,21 @@ export function RunDetail({
     return (
       <>
         {header}
-        <div className="p-6">
+        <div className="px-4 py-6 md:px-6">
           {(pending ? meta.isPending : q.isPending) ? (
-            'Checking workflow…'
+            <p className="text-base text-muted">Checking workflow…</p>
+          ) : (pending ? meta.isError : q.isError) ? (
+            <LoadError what="this run" onRetry={refresh} />
           ) : (
-            <>This run is unavailable or a newer report has arrived. {back}</>
+            <p className="text-base text-muted">
+              This run is unavailable or a newer report has arrived.
+            </p>
           )}
         </div>
       </>
     );
   const executor = row?.executor ?? 'Workflow',
-    state = r?.state ?? 'no_update',
-    name = r?.name ?? row?.name;
+    state = r?.state ?? 'no_update';
   const received = row?.delivery === 'received' || row?.delivery === 'success';
   const receipt = r?.receipt_id ?? row?.receipt;
   const url =
@@ -165,238 +205,237 @@ export function RunDetail({
             ? 'The workflow is waiting for an update.'
             : 'Review the latest reported progress.';
   const external = url && (
-    <a className="auto-settings auto-primary" href={url} target="_blank" rel="noreferrer">
+    <a className={controlClass('accent')} href={url} target="_blank" rel="noreferrer">
       {url === 'https://zapier.com/app/history' ? 'Open Zap History' : `Open in ${executor}`} ↗
     </a>
   );
   const attention = row?.attention && (
-    <Link to="/attention" search={{ item: row.attention.id }}>
+    <Link className={textLink} to="/attention" search={{ item: row.attention.id }}>
       {row.attention.kind === 'request' ? 'View request' : 'Open issue'} →
     </Link>
   );
   const setup = (
-    <Link to="/destinations" hash="agent-subscriptions">
+    <Link className={textLink} to="/destinations" hash="agent-subscriptions">
       {pending ? 'Review setup' : 'Edit reporting'} →
     </Link>
   );
   const action = attention ?? (pending || provider ? setup : null);
-  const receiptLink = receipt && (
-    <Link to="/outbox" search={{ delivery: receipt }}>
-      View Outbox receipt →
-    </Link>
-  );
-  const notice = (pending || needs || provider || state === 'failed' || attention) && (
-    <div className="auto-notice" data-state={state}>
-      <b>
-        {pending
+  const failed = state === 'failed';
+  const notice = (pending || needs || provider || failed || attention) && (
+    <Callout
+      tone={failed ? 'attention' : needs ? 'accent' : 'neutral'}
+      title={
+        pending
           ? `Check ${executor === 'Zapier' ? 'Zap History' : executor} before sending again`
           : needs
             ? `Review in ${executor}`
-            : state === 'failed'
+            : failed
               ? row?.reason === 'connection'
                 ? `Check the connection in ${executor}`
                 : 'Review the failure'
-              : 'Check the individual actions'}
-      </b>
-      <p>
-        {pending
-          ? 'A filter may have stopped this run, or it may still be running. Check for an existing action before trying again.'
+              : 'Check the individual actions'
+      }
+      detail={
+        pending
+          ? 'A filter may have stopped it, or it may still run.'
           : needs
-            ? 'Opening a session does not approve a request. Wait for a reported decision.'
-            : state === 'failed'
-              ? 'Starting again could repeat work that already succeeded. Check the failed step first.'
-              : 'A provider can confirm run status. To follow individual actions, enable step reporting.'}
-      </p>
-      <div className="auto-desktop">{action}</div>
-    </div>
+            ? 'Opening a session does not approve a request.'
+            : failed
+              ? 'Starting again could repeat work already done.'
+              : 'Turn on step reporting to follow each action.'
+      }
+      action={action && <span className="max-md:hidden">{action}</span>}
+    />
   );
+  const facts = [
+    ['Subject', row?.subject],
+    ['Started by', row?.trigger && wording(row.trigger.replaceAll('.', '_'))],
+    ['Delivery', row?.delivery && wording(row.delivery)],
+    ['Evidence', pending ? 'Delivery only' : provider ? 'Provider run status' : 'Workflow reports'],
+    ['Started', row && new Date(row.at).toLocaleString()],
+  ] as const;
+  const original = r?.link && r.session_url && r.link !== r.session_url ? r.link : undefined;
   return (
     <>
       {header}
-      <article className="auto-detail" aria-label="Automation run">
-        {(q.isError || meta.isError) && (
-          <p role="alert">Some details are unavailable. Check for updates to try again.</p>
-        )}
-        <div className="auto-desktop">
-          {back}　 /　{executor}
-        </div>
-        <header>
-          <div>
-            <div className="auto-mobile">
-              <Executor name={executor} />
-              <RunState state={state} row={row} />
-            </div>
-            <h1>
-              {name}
-              <span className="auto-desktop">
-                <RunState state={state} row={row} />
+      <ScrollPage>
+        <article aria-label="Automation run">
+          <DetailHero
+            lead={
+              <span className="flex size-14 items-center justify-center rounded-sheet border border-rule">
+                <ExecutorIcon name={executor} size={26} />
               </span>
-            </h1>
-            <p>
-              {row && (
-                <span className="auto-mobile">
-                  {row.subject ? row.subject + ' · ' : ''}
-                  {new Date(row.at).toLocaleString()}
-                </span>
-              )}
-              <span className="auto-desktop">{message}</span>
-            </p>
-          </div>
-          <div className="auto-desktop">{external}</div>
-        </header>
-        {r?.executions && r.executions.length > 1 && (
-          <nav>
-            Executions{' '}
-            {r.executions.map((e) => (
-              <Link
-                key={e.id}
-                aria-current={e.id === id ? 'page' : undefined}
-                to="/automations"
-                search={{ ...search, run: e.id }}
-              >
-                {e.latest ? 'Latest · ' : ''}
-                {new Date(e.at).toLocaleString()} · {wording(e.state)}
-              </Link>
-            ))}
-          </nav>
-        )}
-        <div className="auto-columns">
-          <section>
-            <div className="auto-mobile">{notice}</div>
-            <h2>
-              What happened <small>{Intl.DateTimeFormat().resolvedOptions().timeZone} time</small>
-            </h2>
-            <ol>
-              {row?.delivery && (
-                <Step
-                  at={row.received_at}
-                  status={received ? 'completed' : row.delivery}
-                  title={
-                    received
-                      ? `Event received by ${executor}`
-                      : `Delivery · ${wording(row.delivery)}`
-                  }
-                  note="Datum delivery record"
-                />
-              )}
-              {pending && (
-                <Step
-                  at={null}
-                  status="unknown"
-                  title="Outcome unknown"
-                  note="No report has arrived for this delivery."
-                />
-              )}
-              {r?.updates.map((u) => {
-                const note =
-                  (u.source === 'provider' ? `Run status from ${executor}` : wording(u.source)) +
-                  (u.tool ? ` · ${u.tool}` : '') +
-                  (u.duration !== undefined ? ` · ${u.duration} ms` : '');
-                return u.steps.length ? (
-                  u.steps.map((s) => (
-                    <Step
-                      key={[u.at, u.source, u.sequence, s.key, s.attempt].join(':')}
-                      at={u.at}
-                      title={
-                        (r.plan.find((p) => p.key === s.key)?.label ?? wording(s.key)) +
-                        ' · ' +
-                        wording(s.state) +
-                        (s.reason ? ` ${wording(s.reason)}` : '')
-                      }
-                      status={s.state}
-                      note={note}
-                    />
-                  ))
-                ) : (
+            }
+            name={name}
+            status={<RunState state={state} row={row} />}
+            meta={
+              phone && row
+                ? [row.subject, new Date(row.at).toLocaleString()].filter(Boolean).join(' · ')
+                : message
+            }
+            {...(external ? { end: <span className="max-md:hidden">{external}</span> } : {})}
+          />
+          {(q.isError || meta.isError) && (
+            <LoadError what="some run details" onRetry={refresh} className="px-4 pb-4 md:px-6" />
+          )}
+          {r?.executions && r.executions.length > 1 && (
+            <nav aria-label="Executions" className="flex flex-wrap gap-2 px-4 pb-4 md:px-6">
+              {r.executions.map((e) => (
+                <Link
+                  key={e.id}
+                  aria-current={e.id === id ? 'page' : undefined}
+                  className={cx(controlClass(), e.id === id && 'bg-wash font-semibold')}
+                  to="/automations"
+                  search={{ ...search, run: e.id }}
+                >
+                  {e.latest ? 'Latest · ' : ''}
+                  {new Date(e.at).toLocaleString()} · {wording(e.state)}
+                </Link>
+              ))}
+            </nav>
+          )}
+          <div className="grid items-start gap-8 px-4 pt-2 pb-8 md:px-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+            <section className="flex min-w-0 flex-col gap-5">
+              {notice}
+              <SectionHeading
+                title="What happened"
+                count={`${Intl.DateTimeFormat().resolvedOptions().timeZone} time`}
+                action={<Control onClick={refresh}>Check for updates</Control>}
+              />
+              <ol>
+                {row?.delivery && (
                   <Step
-                    key={u.source + u.sequence + u.at}
-                    status={u.state}
-                    at={u.at}
-                    title={wording(u.state)}
-                    note={note}
+                    at={row.received_at}
+                    status={received ? 'completed' : row.delivery}
+                    title={
+                      received
+                        ? `Event received by ${executor}`
+                        : `Delivery · ${wording(row.delivery)}`
+                    }
+                    note="Datum delivery record"
                   />
-                );
-              })}
-              {r?.plan
-                ?.filter(
-                  (p) => !provider && !r.updates.some((u) => u.steps.some((s) => s.key === p.key)),
-                )
-                .map((s) => (
+                )}
+                {pending && (
                   <Step
-                    key={s.key}
-                    title={s.label}
                     at={null}
                     status="unknown"
-                    note="No step report"
+                    title="Outcome unknown"
+                    note="No report has arrived for this delivery."
                   />
+                )}
+                {r?.updates.map((u) => {
+                  const note =
+                    (u.source === 'provider' ? `Run status from ${executor}` : wording(u.source)) +
+                    (u.tool ? ` · ${u.tool}` : '') +
+                    (u.duration !== undefined ? ` · ${u.duration} ms` : '');
+                  return u.steps.length ? (
+                    u.steps.map((s) => (
+                      <Step
+                        key={[u.at, u.source, u.sequence, s.key, s.attempt].join(':')}
+                        at={u.at}
+                        title={
+                          (r.plan.find((p) => p.key === s.key)?.label ?? wording(s.key)) +
+                          ' · ' +
+                          wording(s.state) +
+                          (s.reason ? ` · ${wording(s.reason)}` : '')
+                        }
+                        status={s.state}
+                        note={note}
+                      />
+                    ))
+                  ) : (
+                    <Step
+                      key={u.source + u.sequence + u.at}
+                      status={u.state}
+                      at={u.at}
+                      title={wording(u.state)}
+                      note={note}
+                    />
+                  );
+                })}
+                {r?.plan
+                  ?.filter(
+                    (p) =>
+                      !provider && !r.updates.some((u) => u.steps.some((s) => s.key === p.key)),
+                  )
+                  .map((s) => (
+                    <Step
+                      key={s.key}
+                      title={s.label}
+                      at={null}
+                      status="unknown"
+                      note="No step report"
+                    />
+                  ))}
+              </ol>
+              {!!r?.actions?.length && (
+                <>
+                  <SectionHeading title="Member actions" />
+                  <ul className="flex flex-col gap-2 text-base">
+                    {r.actions.map((a) => (
+                      <li key={a.id}>
+                        {wording(a.kind)} · {wording(a.state)} · {wording(a.evidence)}{' '}
+                        <span className="text-muted">
+                          · {new Date(a.at).toLocaleString()} {a.receipts.map(wording).join(' · ')}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {r.more_actions && (
+                    <p className="text-fine text-muted">Showing the latest 20 actions.</p>
+                  )}
+                </>
+              )}
+            </section>
+            <aside>
+              <Card
+                heading={
+                  <SectionHeading level="card" as="h2" title={<Executor name={executor} />} />
+                }
+                {...(receipt || original
+                  ? {
+                      footer: (
+                        <>
+                          {receipt && (
+                            <Link className={textLink} to="/outbox" search={{ delivery: receipt }}>
+                              View Outbox receipt →
+                            </Link>
+                          )}
+                          {original && (
+                            <a
+                              className={textLink}
+                              href={original}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open original run ↗
+                            </a>
+                          )}
+                        </>
+                      ),
+                    }
+                  : {})}
+              >
+                {facts.map(([label, value]) => (
+                  <PropertyRow key={label} label={label}>
+                    {value}
+                  </PropertyRow>
                 ))}
-            </ol>
-            <div className="auto-desktop">{notice}</div>
-            {!!r?.actions?.length && (
-              <>
-                <h2>Member actions</h2>
-                {r.actions.map((a) => (
-                  <p key={a.id}>
-                    {wording(a.kind)} · {wording(a.state)} · {wording(a.evidence)} ·{' '}
-                    {new Date(a.at).toLocaleString()} {a.receipts.map(wording).join(' · ')}
-                  </p>
-                ))}
-                {r.more_actions && <small>Showing the latest 20 actions.</small>}
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                void meta.refetch();
-                if (!pending) void q.refetch();
-              }}
-            >
-              Check for updates
-            </button>
-          </section>
-          <aside>
-            <h2>
-              <Executor name={executor} />
-            </h2>
-            <dl>
-              {[
-                ['Subject', row?.subject],
-                ['Started by', row?.trigger?.replaceAll('.', ' ')],
-                ['Delivery', row?.delivery && wording(row.delivery)],
-                [
-                  'Evidence',
-                  pending ? 'Delivery only' : provider ? 'Provider run status' : 'Workflow reports',
-                ],
-                ['Started', row && new Date(row.at).toLocaleString()],
-              ].map(([k, v]) => (
-                <div key={k}>
-                  <dt>{k}</dt>
-                  <dd>{v || '—'}</dd>
-                </div>
-              ))}
-            </dl>
-            {receiptLink}
-            {r?.link && r.session_url && r.link !== r.session_url && (
-              <p>
-                <a href={r.link} target="_blank" rel="noreferrer">
-                  Open original run ↗
-                </a>
-              </p>
-            )}
-          </aside>
-        </div>
-      </article>
+              </Card>
+            </aside>
+          </div>
+        </article>
+      </ScrollPage>
       {(external || action) && (
         <MobileActionBar>
-          <div className="auto-actions">
-            {external}
-            {action}
-          </div>
+          {external}
+          {action}
         </MobileActionBar>
       )}
     </>
   );
 }
+/** One report in the run's timeline. The mark says how it went; the words stay ink. */
 function Step({
   title,
   note,
@@ -409,21 +448,41 @@ function Step({
   at: string | null;
 }) {
   return (
-    <li data-state={status}>
-      <i aria-hidden="true">
-        {status === 'completed'
-          ? '✓'
-          : status === 'failed'
-            ? '×'
-            : status === 'waiting'
-              ? 'Ⅱ'
-              : '–'}
-      </i>
-      <div>
-        <b>{title}</b>
-        <p>{note}</p>
+    <li className="group/step relative flex gap-3 pb-5 last:pb-0">
+      <span
+        aria-hidden="true"
+        className="absolute top-6 bottom-0 left-[11px] w-px bg-rule group-last/step:hidden"
+      />
+      <span
+        aria-hidden="true"
+        className={cx(
+          'flex size-6 shrink-0 items-center justify-center rounded-full bg-wash',
+          status === 'completed'
+            ? 'text-healthy'
+            : status === 'failed' || status === 'waiting'
+              ? 'text-ink'
+              : 'text-muted',
+        )}
+      >
+        {status === 'completed' ? (
+          <TickIcon />
+        ) : status === 'failed' ? (
+          <CrossIcon />
+        ) : status === 'waiting' ? (
+          'Ⅱ'
+        ) : (
+          '–'
+        )}
+      </span>
+      <div className="flex min-w-0 grow flex-col gap-0.5 pt-0.5">
+        <b className="text-row font-medium text-ink">{title}</b>
+        <p className="text-fine text-muted">{note}</p>
       </div>
-      <time dateTime={at ?? undefined} title={at ? new Date(at).toLocaleString() : undefined}>
+      <time
+        className="shrink-0 pt-0.5 text-fine tabular-nums text-muted"
+        dateTime={at ?? undefined}
+        title={at ? new Date(at).toLocaleString() : undefined}
+      >
         {at ? clock(at) : '—'}
       </time>
     </li>

@@ -258,7 +258,8 @@ async function open(page: Page, path: string, empty = false) {
         },
       });
     }
-    if (/^\/(auth|oauth|v1)\//.test(u.pathname)) return route.fulfill({ json: data[u.pathname] ?? {} });
+    if (/^\/(auth|oauth|v1)\//.test(u.pathname))
+      return route.fulfill({ json: data[u.pathname] ?? {} });
     return route.continue();
   });
   await page.goto(new URL(path, server.resolvedUrls?.local[0]).href);
@@ -304,7 +305,7 @@ test('Choose, configure, preview and review on mobile', async ({ page }) => {
   const example = page.getByText('Do newcomers become regulars?');
   await expect(example).toBeVisible();
   await snap(page, '02-templates');
-  await page.getByText('Start from scratch').click();
+  await page.getByRole('button', { name: 'Create a custom outcome' }).click();
   await expect(page.getByLabel('Start event')).toHaveText(/Choose a starting event/);
   await expect(page.getByLabel('Success')).toHaveValue('');
   await snap(page, 'custom-blank');
@@ -330,7 +331,7 @@ test('Choose, configure, preview and review on mobile', async ({ page }) => {
 });
 test('Automation history and mobile list', async ({ page }) => {
   await open(page, 'automations');
-  await expect(page.locator('a.automation-row')).toHaveCount(4);
+  await expect(page.locator('a[data-row-link]')).toHaveCount(4);
   await snap(page, 'automations');
   await page.setViewportSize(phone);
   await snap(page, 'automations-mobile');
@@ -340,7 +341,7 @@ for (const [i, r] of runs.entries())
     await open(page, 'automations');
     await page.getByText(r.name).click();
     await expect(page.getByText('View Outbox receipt →')).toBeVisible();
-    await expect(page.locator('.auto-detail aside').getByText(r.subject ?? '')).toBeVisible();
+    await expect(page.locator('article aside').getByText(r.subject ?? '')).toBeVisible();
     await snap(page, `run-${r.state}`);
     if (!i) {
       await page.setViewportSize(phone);

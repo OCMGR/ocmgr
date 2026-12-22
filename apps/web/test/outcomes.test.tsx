@@ -79,10 +79,10 @@ it('sets up a custom segment goal and previews without creating or sending', asy
   const { user } = mountAt('/outcomes');
   await screen.findByText('3 of 10');
   await user.click(screen.getByRole('button', { name: /Track an outcome/ }));
-  await user.click(screen.getByText('Start from scratch'));
+  await user.click(screen.getByRole('button', { name: 'Create a custom outcome' }));
   expect(screen.getByRole('button', { name: 'Start tracking' })).toBeDisabled();
-  await user.click(screen.getByLabelText('Start event'));
-  await user.click(screen.getByRole('button', { name: /First contribution/ }));
+  await user.click(screen.getByRole('button', { name: /Start event/ }));
+  await user.click(screen.getByRole('menuitemradio', { name: /First contribution/ }));
   await user.selectOptions(screen.getByLabelText('Success'), 'segment');
   await user.selectOptions(screen.getByLabelText('Target segment'), id);
   expect(await screen.findByText('Estimate only.')).toBeVisible();

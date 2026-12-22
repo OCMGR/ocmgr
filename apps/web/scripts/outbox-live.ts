@@ -89,7 +89,7 @@ export async function outboxBrowser(request: BrowserRequest) {
     const status = page.getByLabel('Run status');
     await status.selectOption(state);
     await page.getByLabel('Origin', { exact: true }).selectOption('datum');
-    const executor = page.getByLabel('Executor', { exact: true });
+    const executor = page.getByLabel('Runs in', { exact: true });
     await executor.fill(agent);
     await executor.press('Enter');
     await page.waitForURL(
@@ -98,7 +98,7 @@ export async function outboxBrowser(request: BrowserRequest) {
         url.searchParams.get('state') === state &&
         url.searchParams.get('origin') === 'datum',
     );
-    const rows = page.locator('a.automation-row');
+    const rows = page.getByRole('row').filter({ has: page.locator('a[data-row-link]') });
     await rows.first().waitFor();
     const labels = await rows.allInnerTexts();
     for (const text of labels) {
@@ -158,7 +158,7 @@ export async function outboxBrowser(request: BrowserRequest) {
             steps.map((step) => step.trim()),
             [
               'Run agent · Running',
-              'Run agent · Waiting Approval requested',
+              'Run agent · Waiting · Approval requested',
               'Run agent · Running',
               'Run agent · Completed',
             ],
