@@ -6574,6 +6574,75 @@
             "registration": "registerEvents"
           },
           {
+            "name": "link",
+            "description": "Allow or stop links to the address an agent reported",
+            "options": [
+              {
+                "flags": "--input <json>",
+                "description": "JSON object matching the REST or MCP input"
+              },
+              {
+                "flags": "--id <uuid>",
+                "description": "Record identifier"
+              },
+              {
+                "flags": "--limit <n>",
+                "description": "Page size"
+              },
+              {
+                "flags": "--cursor <cursor>",
+                "description": "Next page"
+              }
+            ],
+            "registration": "registerEvents"
+          },
+          {
+            "name": "addresses",
+            "description": "List the agent addresses an owner allowed or declined for run links",
+            "options": [
+              {
+                "flags": "--input <json>",
+                "description": "JSON object matching the REST or MCP input"
+              },
+              {
+                "flags": "--id <uuid>",
+                "description": "Record identifier"
+              },
+              {
+                "flags": "--limit <n>",
+                "description": "Page size"
+              },
+              {
+                "flags": "--cursor <cursor>",
+                "description": "Next page"
+              }
+            ],
+            "registration": "registerEvents"
+          },
+          {
+            "name": "address",
+            "description": "Withdraw or restore run links to an agent address",
+            "options": [
+              {
+                "flags": "--input <json>",
+                "description": "JSON object matching the REST or MCP input"
+              },
+              {
+                "flags": "--id <uuid>",
+                "description": "Record identifier"
+              },
+              {
+                "flags": "--limit <n>",
+                "description": "Page size"
+              },
+              {
+                "flags": "--cursor <cursor>",
+                "description": "Next page"
+              }
+            ],
+            "registration": "registerEvents"
+          },
+          {
             "name": "show",
             "description": "Inspect observed and reported workflow steps",
             "options": [

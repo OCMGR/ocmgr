@@ -6,7 +6,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
-import { agentSessionHref, originalRunHref, webHref } from '../lib/href.js';
+import { agentSessionHref } from '../lib/href.js';
 import { Callout } from '../ui/Callout.js';
 import { Field, Select, Textarea, TextInput } from '../ui/Field.js';
 import { ErrorLine } from '../ui/FormMessage.js';
@@ -38,6 +38,7 @@ import { useRowLinks } from '../ui/useRowLinks.js';
 import { useWidth } from '../ui/useWidth.js';
 import { NotificationSettings } from './NotificationSettings.js';
 import { ReviewAccess } from './ProtectedActions.js';
+import { RunLink, runsKey } from './run-link.js';
 
 type Item = Json200<'get_attention_item'>['item'];
 type Query = NonNullable<operations['list_attention_items']['parameters']['query']>;
@@ -475,12 +476,14 @@ export function Workflow({ id }: { id: string }) {
 export function useWorkflowRun(id: string | null) {
   const workspace = useSession().data?.activeWorkspaceId;
   return useQuery({
-    queryKey: ['attention', workspace, 'run', id],
+    queryKey: [...runsKey(workspace), id],
     enabled: id !== null,
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET('/v1/workflow-runs/{id}', { signal, params: { path: { id: id ?? '' } } }),
+      ),
     refetchInterval: (q) =>
       ['waiting', 'running'].includes(q.state.data?.state ?? '') ? 30000 : false,
-    queryFn: async () =>
-      unwrap(await api.GET('/v1/workflow-runs/{id}', { params: { path: { id: id ?? '' } } })),
   });
 }
 function Run({ initial }: { initial: string }) {
@@ -490,9 +493,6 @@ function Run({ initial }: { initial: string }) {
     return <p className="text-muted">{q.isError ? 'Run unavailable' : 'Checking workflow…'}</p>;
   const r = q.data;
   const session = agentSessionHref(r.session_url);
-  // The server builds n8n execution links from the workspace's own webhook host, so
-  // any explicit web address is kept as a link, as before; other schemes are not.
-  const original = originalRunHref(r.link) ?? webHref(r.link);
   return (
     <section className={panelStack}>
       <SectionHeading level="card" title={`${r.name} · ${wording(r.state)}`} />
@@ -501,6 +501,7 @@ function Run({ initial }: { initial: string }) {
           Delivery receipt →
         </Link>
       )}
+      <RunLink run={r} manage />
       {session ? (
         <a className={textLink} target="_blank" rel="noopener noreferrer" href={session}>
           {session.startsWith('https://chatgpt.com/')
@@ -564,13 +565,6 @@ function Run({ initial }: { initial: string }) {
           ))}
           {r.more_actions && <small className={fine}>Showing the latest 20 actions.</small>}
         </>
-      ) : null}
-      {original ? (
-        <a className={textLink} href={original} target="_blank" rel="noopener noreferrer">
-          Open original run ↗
-        </a>
-      ) : r.link ? (
-        <p className="text-muted">{r.link}</p>
       ) : null}
       <Control className="self-start" onClick={() => void q.refetch()}>
         Check for updates

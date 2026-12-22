@@ -240,7 +240,8 @@ export class Gateways {
         bind: 'loopback',
         port: 19896,
         auth: { mode: 'token', token: this.env.OPENCLAW_GATEWAY_TOKEN },
-        controlUi: { enabled: false },
+        publicOrigin: 'https://claw.example.com',
+        controlUi: { enabled: true },
       },
       logging: { file: join(this.dir, 'claw-runtime.log'), level: 'debug' },
       agents: {

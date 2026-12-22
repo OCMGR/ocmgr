@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useSearch } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { api, type Json200, unwrap } from '../api/client.js';
 import { retryDelivery, useEventTopics } from '../api/destinations.js';
@@ -12,7 +12,7 @@ import { activeWorkspace, useConnectors, useSession } from '../api/session.js';
 import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
-import { agentSessionHref, webHref, zapHistory } from '../lib/href.js';
+import { agentSessionHref, zapHistory } from '../lib/href.js';
 import { byDay, clock, zone, zoneName } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { CopyButton } from '../ui/Copy.js';
@@ -69,6 +69,7 @@ import {
   SkippedDeliveries,
   sinkAcceptsRetry,
 } from './OutboxHistory.js';
+import { RunLink, runsKey } from './run-link.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
 
 type Delivery = Json200<'list_outbox_deliveries'>['deliveries'][number];
@@ -78,7 +79,7 @@ type Target = {
   purpose?: string | null | undefined;
   /** Where the destination lives in its own app. */
   page?: { href: string; label: string } | undefined;
-  /** What to call a link to the exact run, for an app whose runs carry one. */
+  /** What to call a link to the exact run, for an app whose runs can carry one. */
   runLabel?: string | undefined;
   icon: ReactNode;
 };
@@ -424,6 +425,7 @@ function Deliveries({
     targets.set(s.id, {
       name,
       purpose: s.purpose || s.triggerLabel,
+      runLabel: 'Open original run ↗',
       icon: /chatgpt|openai/i.test(name) ? (
         logo(openaiLogo)
       ) : /claude/i.test(name) ? (
@@ -434,7 +436,11 @@ function Deliveries({
     });
   }
   const target = (row: Delivery): Target =>
-    targets.get(row.destinationId) ?? { name: row.destinationId, icon: <DestinationsIcon /> };
+    targets.get(row.destinationId) ?? {
+      name: row.destinationId,
+      runLabel: 'Open original run ↗',
+      icon: <DestinationsIcon />,
+    };
   const params = {
     ...query,
     ...range,
@@ -1109,7 +1115,14 @@ function Receipt({
   });
   const session = agentSessionHref(row.sessionUrl);
   const run = useWorkflowRun(target.runLabel && row.runId ? row.runId : null);
-  const execution = webHref(run.data?.link);
+  // A refreshed receipt can be ahead of the run kept for its details page.
+  const workspace = useSession().data?.activeWorkspaceId;
+  useEffect(() => {
+    if (!row.runId || !row.workflow) return;
+    const queryKey = [...runsKey(workspace), row.runId];
+    const kept = cache.getQueryData<{ state: string }>(queryKey);
+    if (kept && kept.state !== row.workflow) void cache.invalidateQueries({ queryKey });
+  }, [cache, workspace, row.runId, row.workflow]);
   const received = row.status === 'received';
   const note = received
     ? row.runId
@@ -1210,13 +1223,7 @@ function Receipt({
           ) : row.sessionUrl ? (
             <p className="text-muted">Session link unavailable.</p>
           ) : null}
-          {target.runLabel && execution ? (
-            <a className={textLink} target="_blank" rel="noopener noreferrer" href={execution}>
-              {target.runLabel}
-            </a>
-          ) : target.runLabel && run.data?.link ? (
-            <p className="text-muted">{run.data.link}</p>
-          ) : null}
+          {target.runLabel && run.data && <RunLink run={run.data} label={target.runLabel} />}
         </div>
         <p className="text-muted">{note}</p>
       </div>

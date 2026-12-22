@@ -164,3 +164,108 @@ describe('agent input guidance', () => {
     }
   });
 });
+
+describe('OpenClaw and Hermes run links', () => {
+  const input = tool('start_workflow_run').input;
+  const decision = tool('decide_run_link');
+  const report = {
+    delivery: 'mcp.delivery',
+    subscription: 'sub_test',
+    reporting_host: 'OpenClaw',
+    update: {
+      update_id: 'done',
+      sequence: 1,
+      state: 'completed',
+      steps: [{ key: 'execution', state: 'completed' }],
+    },
+  };
+  const host = { address: 'https://gateway.example.com', job: 'welcome', run: 'event:1' };
+  const hermes = { ...report, reporting_host: 'Hermes' };
+  const chat = { address: host.address, session: '20261222_010203_ab12cd' };
+
+  it('drops malformed link metadata without relaxing the report or approval schemas', () => {
+    const expected = input.parse(report);
+    const expectedChat = input.parse(hermes);
+    for (const address of [
+      'javascript:alert(1)',
+      'http://gateway.example.com',
+      'https://good.com@evil.com',
+      'https://user:secret@gateway.example.com',
+      'https://evil.com\\.good.com',
+      'https://GATEWAY.example.com',
+      'https://bücher.example',
+      'https://%67ateway.example.com',
+      'https://gateway.example.com:443',
+      'https://gateway.example.com:65536',
+      'https://gateway.example.com:8443:443',
+      'https://xn--a.example',
+      'https://xn--lsa.example',
+      'https://[::1]:65536',
+      'https://gateway.example.com/',
+      'https://gateway.example.com?next=https://evil.example',
+      'https://gateway.example.com/#x',
+      'https://gateway.example.com/a/../b',
+      'https://gateway.example.com/a%2fb',
+    ]) {
+      expect(input.parse({ ...report, host_run: { ...host, address } })).toEqual(expected);
+      expect(input.parse({ ...hermes, host_run: { ...chat, address } })).toEqual(expectedChat);
+      expect(decision.input.safeParse({ id, address, allowed: true }).success).toBe(false);
+    }
+    for (const host_run of [
+      null,
+      'bad',
+      {},
+      { ...host, job: 'two words' },
+      { ...host, run: 'x'.repeat(201) },
+      { ...host, extra: true },
+    ])
+      expect(input.parse({ ...report, host_run })).toEqual(expected);
+    expect(input.safeParse({ ...report, host_run: null, update: {} }).success).toBe(false);
+    for (const session of [null, 123, '', 'two words', 'x'.repeat(201)])
+      expect(input.parse({ ...hermes, host_run: { ...chat, session } })).toEqual(expectedChat);
+  });
+
+  it('keeps canonical addresses identical for reporting and approval', () => {
+    for (const address of [
+      host.address,
+      'https://xn--bcher-kva.example:8443/ui',
+      'https://[2606:4700:4700::1111]',
+      'https://hermes.example:65535/ui',
+    ]) {
+      const host_run = { ...host, address };
+      expect(input.parse({ ...report, host_run })).toMatchObject({ host_run });
+      const session = { ...chat, address };
+      expect(input.parse({ ...hermes, host_run: session })).toMatchObject({ host_run: session });
+      expect(decision.input.parse({ id, address, allowed: true })).toMatchObject({ address });
+    }
+  });
+
+  it.each([
+    [decision.name, { id, address: host.address, allowed: true }],
+    ['list_run_link_addresses', {}],
+    ['update_run_link_address', { id, allowed: true }],
+  ] as const)('%s refuses agents before database access', async (name, args) => {
+    for (const actor of [
+      { type: 'operator', id },
+      { type: 'user', id },
+      { type: 'api', id },
+    ] as const) {
+      await expect(
+        tool(name).handler(
+          {
+            workspaceId: id,
+            actor,
+            surface: actor.type === 'user' ? 'web' : 'cli',
+            agentChannel: true,
+            adminEnabled: true,
+            writeEnabled: true,
+            run: async () => {
+              throw new Error('Unexpected database access');
+            },
+          },
+          args,
+        ),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    }
+  });
+});
