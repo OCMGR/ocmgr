@@ -45,6 +45,22 @@ beforeEach(() => {
   );
 });
 
+it.each([
+  ['', /^Members/],
+  ['&tab=history', /^Movement/],
+  ['&tab=activity&team=only', /^Activity/],
+  ['&tab=notes&team=true', /^Notes/],
+])('marks only the current segment tab for /segments?open=seg-1%s', async (search, label) => {
+  server.use(
+    http.get('/v1/activity/tone-summary', () =>
+      HttpResponse.json({ threads: 0, by_label: {}, unclear: 0, negative_threads: [] }),
+    ),
+  );
+  mountAt(`/segments?open=seg-1${search}`);
+  const nav = await screen.findByRole('navigation', { name: 'Segment sections' });
+  expect(within(nav).getByRole('link', { current: 'page' })).toHaveAccessibleName(label);
+});
+
 describe('approved segments list', () => {
   it('opens Team only for a distributed staff condition but not a mixed OR', async () => {
     const staff = { field: 'contact.is_team', op: 'is', value: true };

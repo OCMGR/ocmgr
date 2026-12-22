@@ -64,6 +64,7 @@ import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { DETAIL_TABS, grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { StatusWord } from '../ui/StatusWord.js';
+import { tabClass } from '../ui/Tabs.js';
 import { Tooltip } from '../ui/Tooltip.js';
 import { usePopover } from '../ui/usePopover.js';
 import { BettermodeSettings } from './BettermodeSettings.js';
@@ -713,16 +714,12 @@ function ConnectionScreen({
           {tabs.map((t) => (
             <Link
               key={t}
+              activeOptions={{ exact: true, includeSearch: true }}
               aria-current={tab === t ? 'page' : undefined}
               to={path}
               params={{ id }}
               search={t === 'overview' ? {} : { tab: t }}
-              className={cx(
-                'flex h-full items-center border-b-2 text-base',
-                tab === t
-                  ? 'border-ink font-semibold text-ink'
-                  : 'border-transparent text-muted hover:text-ink',
-              )}
+              className={tabClass(tab === t)}
             >
               {
                 { overview: 'Overview', runs: 'Runs', intake: 'Intake log', settings: 'Settings' }[

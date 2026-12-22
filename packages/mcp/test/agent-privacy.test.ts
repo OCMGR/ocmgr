@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { agentTextScrubber } from '@ocmgr/core';
 import { schema } from '@ocmgr/db';
-import { recomputeProfiles, setAgentPrivacyMode, valueNorm } from '@ocmgr/engine';
+import { mergeMembers, recomputeProfiles, setAgentPrivacyMode, valueNorm } from '@ocmgr/engine';
 import { agentGraph, setEventsIncludePersonalData } from '@ocmgr/events';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,6 +15,7 @@ import {
 } from '../../db/test/harness.js';
 import { invokeTool } from '../src/agent-privacy.js';
 import { directContext, ToolAccessError } from '../src/context.js';
+import { list_outbox_deliveries } from '../src/tools/events.js';
 import { exploreDispatch } from '../src/tools/explore.js';
 import { TOOLS_BY_NAME } from '../src/tools/index.js';
 
@@ -112,6 +114,43 @@ describe.skipIf(databaseUrl() === null)('agent privacy tool boundary', () => {
     });
     return { ws, id: person.memberId };
   }
+  it('hides Outbox subject names from an agent channel in a web session', async () => {
+    const { ws, id } = await fixture();
+    const eventId = randomUUID();
+    const stored = await t.db.tenant(ws, async (tx) => {
+      await setAgentPrivacyMode(tx, 'pseudonymous');
+      const connectionId = await seedConnection(tx);
+      const alias = await seedIdentity(tx, connectionId);
+      const sinkId = randomUUID();
+      await tx.insert(schema.sinks).values({
+        id: sinkId,
+        name: 'Contacts',
+        kind: 'crm',
+        mapping: 'hubspot',
+        connectionId,
+      });
+      await tx.insert(schema.sinkDeliveries).values({
+        sinkId,
+        eventId,
+        memberId: alias.memberId,
+        status: 'sent',
+        sentAt: new Date(),
+        attempts: 1,
+      });
+      const merged = await mergeMembers(tx, { memberId: id, otherMemberId: alias.memberId });
+      expect(merged.memberId).toBe(id);
+      return alias.memberId;
+    });
+    const web = { ...context(ws, false), surface: 'web' as const };
+    const args = { eventId };
+    const direct = await invokeTool(list_outbox_deliveries, web, args);
+    expect(direct.deliveries).toMatchObject([{ subject: 'Ada Example' }]);
+    expect(JSON.stringify(direct)).not.toContain(stored);
+    expect(JSON.stringify(direct)).not.toContain(id);
+    const agent = await invokeTool(list_outbox_deliveries, { ...web, agentChannel: true }, args);
+    expect(agent.deliveries).toMatchObject([{ subject: null }]);
+    expect(JSON.stringify(agent)).not.toContain('Ada Example');
+  });
   it('standard returns equal results on agent and non-agent contexts over populated data', async () => {
     const { ws, id } = await fixture();
     for (const [name, args] of [
