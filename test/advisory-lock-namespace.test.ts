@@ -158,6 +158,7 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       'packages/engine/src/sinks/selection.ts',
       'packages/engine/src/usage-alerts.ts',
       'packages/engine/src/workflow.ts',
+      'packages/engine/src/workflow.ts',
       'packages/events/src/held.ts',
       'packages/events/src/mcp-subscriptions.ts',
       'packages/events/src/mcp-subscriptions.ts',
@@ -260,6 +261,8 @@ describe('pg_advisory_xact_lock takes a classid of its own', () => {
       '20260918',
       // Serialise workflow revisions for a single subscription.
       '20261219',
+      // Two owners' first decisions on one agent address, which has no row to lock yet.
+      '20261222',
       // Held destination decisions and remote filter/enable are one serialized operation.
       '20261209',
       '20261016',

@@ -485,7 +485,7 @@ async function saveLinkDecision(
   // A row lock cannot serialize the first two decisions on a new address.
   // Read the prior state for the audit only after the previous writer commits.
   await tx.execute(
-    sql`select pg_advisory_xact_lock(20261219,hashtext(${`${tx.workspaceId}:run-link:${key.agent}:${key.address}`}))`,
+    sql`select pg_advisory_xact_lock(20261222,hashtext(${`${tx.workspaceId}:run-link:${key.agent}:${key.address}`}))`,
   );
   const change = { allowed, decidedBy: a.principal, decidedAt: new Date() };
   const [prior] = await tx
