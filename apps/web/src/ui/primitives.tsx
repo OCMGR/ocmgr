@@ -782,33 +782,45 @@ export function MoreMenu({
   );
 }
 
-/** One row in a `Menu`, with a tick when it is the current choice. */
+/**
+ * One row in a `Menu`. A choice passes `selected` and gets a tick after its
+ * label; an action leaves it out. The tick sits on the right so every label
+ * starts at the same edge, whether or not anything is picked. A count goes in
+ * `trailing`, which stays at the row's right edge.
+ */
 export function MenuItem({
   children,
-  selected = false,
+  selected,
+  trailing,
   onClick,
 }: {
   children: ReactNode;
   selected?: boolean;
+  trailing?: ReactNode;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       role="menuitemradio"
-      aria-checked={selected}
+      aria-checked={selected ?? false}
       onClick={onClick}
       className={cx(
-        'flex items-center gap-2 px-3 py-1.5 text-left text-base hover:bg-wash',
+        'flex items-center gap-2 px-3 py-[7px] text-left text-base hover:bg-wash',
         selected ? 'font-semibold text-ink' : 'text-muted',
       )}
     >
-      <span className="w-3.5 shrink-0 text-accent">
-        <span className="icon-swap" data-shown={selected}>
-          <TickIcon />
+      <span className="min-w-0 grow">{children}</span>
+      {selected !== undefined && (
+        <span className="flex w-3.5 shrink-0 text-accent">
+          <span className="icon-swap" data-shown={selected}>
+            <TickIcon />
+          </span>
         </span>
-      </span>
-      <span className="grow">{children}</span>
+      )}
+      {trailing != null && trailing !== false && (
+        <span className="shrink-0 font-normal text-muted">{trailing}</span>
+      )}
     </button>
   );
 }
