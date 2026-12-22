@@ -181,18 +181,7 @@ function Frame() {
             {/* Reset by the full location: a section that throws must
               not follow you to the next one. */}
             <Boundary resetKey={locationKey}>
-              {/* Unmount the previous screen immediately on a path change,
-                  including any temporarily revealed profile fields. */}
-              <Suspense
-                key={path}
-                fallback={
-                  <div role="status" className="p-6 text-muted">
-                    Loading…
-                  </div>
-                }
-              >
-                <Outlet />
-              </Suspense>
+              <Outlet />
             </Boundary>
           </main>
           <MobileBars />
@@ -216,8 +205,24 @@ function Frame() {
 
 // Keep the shell, authentication and Home ready at startup. Defer secondary
 // screens and share the same stale-deployment reload guard as the entry point.
+// Each screen has its own boundary, so a route change drops the previous screen,
+// including any revealed profile fields, while the next one downloads. A
+// boundary keyed by pathname in the frame remounts the outgoing screen instead.
 function screen(load: () => Promise<ComponentType>) {
-  return lazy(async () => ({ default: await importRouteChunk(load) }));
+  const Loaded = lazy(async () => ({ default: await importRouteChunk(load) }));
+  return function Screen() {
+    return (
+      <Suspense
+        fallback={
+          <div role="status" className="p-6 text-muted">
+            Loading…
+          </div>
+        }
+      >
+        <Loaded />
+      </Suspense>
+    );
+  };
 }
 
 const rootRoute = createRootRoute({ component: Frame });
