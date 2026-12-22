@@ -4,6 +4,7 @@ import {
   type ReactElement,
   type ReactNode,
   type Ref,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -29,6 +30,12 @@ export interface TooltipProps {
   placement?: Placement;
   mark?: 'auto' | 'text' | 'none';
   disabledReason?: boolean;
+  /**
+   * The list this row is picked from. People move across a list to choose, not
+   * to read, so its explanations wait longer, never follow on from one row to
+   * the next, and open beside the list rather than over its rows.
+   */
+  list?: RefObject<HTMLElement | null>;
   children: ReactElement | string;
 }
 
@@ -39,6 +46,7 @@ export function tooltipOwnsKey(event: KeyboardEvent): boolean {
   return current !== undefined && (ownsKey?.(event) ?? false);
 }
 let lastClosed = -Infinity;
+const LIST_DELAY = 700;
 let mounted = 0;
 const interactive =
   'button, a[href], input, select, textarea, [role="button"], [role="switch"], [role="menuitem"], [role="radio"], [role="tab"]';
@@ -54,6 +62,7 @@ export function Tooltip({
   placement = 'top',
   mark = 'auto',
   disabledReason = false,
+  list,
   children,
 }: TooltipProps) {
   const id = useId();
@@ -155,6 +164,24 @@ export function Tooltip({
         close();
         return;
       }
+      const around = list?.current?.getBoundingClientRect();
+      if (around) {
+        const right = around.right + 8;
+        const left = around.left - b.width - 8;
+        const beside = right + b.width + 8 <= w ? right : left >= 8 ? left : undefined;
+        const above = around.top - b.height - 8;
+        const top =
+          beside !== undefined
+            ? t.top + (t.height - b.height) / 2
+            : above >= 8
+              ? above
+              : around.bottom + 8;
+        setPosition({
+          left: Math.max(8, Math.min(beside ?? t.left, w - b.width - 8)),
+          top: Math.max(8, Math.min(top, h - b.height - 8)),
+        });
+        return;
+      }
       let side = placement.split('-')[0];
       if (side === 'top' && t.top - b.height - 8 < 8) side = 'bottom';
       else if (side === 'bottom' && t.bottom + b.height + 8 > h - 8) side = 'top';
@@ -183,7 +210,7 @@ export function Tooltip({
       document.removeEventListener('scroll', reposition, true);
       observer.disconnect();
     };
-  }, [open, placement, close]);
+  }, [open, placement, close, list]);
 
   useEffect(() => {
     if (!open) return;
@@ -274,7 +301,10 @@ export function Tooltip({
           touched.current = false;
           clearTimeout(closing.current);
           if (!dismissed.current)
-            opening.current = setTimeout(show, Date.now() - lastClosed < 300 ? 0 : 300);
+            opening.current = setTimeout(
+              show,
+              list ? LIST_DELAY : Date.now() - lastClosed < 300 ? 0 : 300,
+            );
         },
         onPointerLeave: (event) => {
           original.onPointerLeave?.(event);

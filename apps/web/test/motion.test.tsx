@@ -166,7 +166,9 @@ describe('the motion rule', () => {
             <MenuItem selected onClick={() => {}}>
               Name
             </MenuItem>
-            <MenuItem onClick={() => {}}>Date</MenuItem>
+            <MenuItem selected={false} onClick={() => {}}>
+              Date
+            </MenuItem>
           </>
         )}
       </Menu>,

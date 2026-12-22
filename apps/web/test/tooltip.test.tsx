@@ -72,6 +72,46 @@ describe('Tooltip', () => {
     advance(0);
     expect(screen.getByRole('tooltip')).toHaveTextContent('Second');
   });
+  it('waits for a pause on every row of a pick list and opens beside the list', () => {
+    const list = createRef<HTMLDivElement>();
+    render(
+      <div ref={list}>
+        <Tooltip content="First" list={list}>
+          <button type="button">One</button>
+        </Tooltip>
+        <Tooltip content="Second" list={list}>
+          <button type="button">Two</button>
+        </Tooltip>
+      </div>,
+    );
+    const box = (left: number, top: number, width: number, height: number) =>
+      new DOMRect(left, top, width, height);
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+    rect.mockImplementation(function (this: Element) {
+      if (this === list.current) return box(100, 100, 300, 60);
+      return this.tagName === 'BUTTON' ? box(100, 130, 300, 30) : box(0, 0, 200, 50);
+    });
+    const one = screen.getByRole('button', { name: 'One' });
+    const two = screen.getByRole('button', { name: 'Two' });
+    fireEvent.pointerEnter(one);
+    advance(699);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    advance(1);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('First');
+    expect(screen.getByRole('tooltip')).toHaveStyle({ left: '408px', top: '120px' });
+    fireEvent.pointerLeave(one);
+    advance(100);
+    fireEvent.pointerEnter(two);
+    advance(699);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    advance(1);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Second');
+    fireEvent.pointerLeave(two);
+    advance(100);
+    keyboardFocus(one);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('First');
+    rect.mockRestore();
+  });
   it('opens on keyboard focus, preserves child handlers and refs, and only opens one', () => {
     const focus = vi.fn();
     const ref = createRef<HTMLButtonElement>();

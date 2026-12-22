@@ -1929,6 +1929,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
   const connections = useConnections();
   const owner = activeWorkspace(session.data)?.role === 'owner';
   const [dialog, setDialog] = useState<'slack' | 'crm' | 'notify' | null>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const all = connections.data?.connections ?? [];
   const slack = all.filter(isMessagingConnection);
   const crm = all.filter(
@@ -1949,7 +1950,12 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
     docs: string,
     close: () => void,
   ) => (
-    <Tooltip content={reason(kind) ?? tip} docsHref={docs} disabledReason={!!reason(kind)}>
+    <Tooltip
+      content={reason(kind) ?? tip}
+      docsHref={docs}
+      disabledReason={!!reason(kind)}
+      list={menu}
+    >
       <button
         type="button"
         role="menuitem"
@@ -1996,7 +2002,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
         triggerClassName="pressable inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-base font-semibold text-on-accent"
       >
         {(close) => (
-          <div className="w-[288px] p-1.5">
+          <div ref={menu} className="w-[288px] p-1.5">
             {item(
               'slack',
               `Post entries to ${messagingLabel(slack)}`,
@@ -2013,6 +2019,7 @@ function UseSegment({ status, exportHref }: { status: SegmentStatus; exportHref:
             )}
             <Tooltip
               content={`Downloads a CSV of the people in this view, including their email addresses.`}
+              list={menu}
             >
               <a role="menuitem" href={exportHref} className={menuItem} onClick={close}>
                 Export

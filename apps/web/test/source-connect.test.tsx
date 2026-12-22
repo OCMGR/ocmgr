@@ -55,8 +55,11 @@ it('connects a write-only kind under Destinations, from an old source link too',
 it('uses readable categories and narrows the grid without losing other connectors', async () => {
   const { user } = mountAt('/sources/connect');
   const crm = await screen.findByRole('button', { name: /^CRM / });
+  const tile = () => screen.getByRole('heading', { name: 'HubSpot' }).closest('a')?.className;
+  const size = tile();
   expect(screen.queryByText(/crm-warehouse/i)).toBeNull();
   await user.click(crm);
+  expect(tile()).toBe(size);
   expect(crm).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('heading', { name: 'HubSpot' })).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'Slack' })).toBeNull();

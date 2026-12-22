@@ -47,6 +47,7 @@ import {
   wireDepth,
 } from '../lib/segment-filter.js';
 import { inputClass, SearchInput } from '../ui/Field.js';
+import { InlineMarkdown } from '../ui/InlineMarkdown.js';
 import { Segmented } from '../ui/LogTable.js';
 import { ChevronDown, Control, cx, Tag } from '../ui/primitives.js';
 import { usePhone } from '../ui/Shell.js';
@@ -1335,8 +1336,8 @@ export function FieldPicker({
                     {rows.map((f) => (
                       <Tooltip
                         key={f.id}
-                        content={f.description ?? f.label}
-                        docsHref={docsUrl('segments')}
+                        content={<InlineMarkdown>{f.description ?? f.label}</InlineMarkdown>}
+                        list={panel}
                       >
                         <button
                           type="button"
@@ -1370,6 +1371,14 @@ export function FieldPicker({
                 );
               })}
             </div>
+            <a
+              href={docsUrl('segments')}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="self-start text-fine font-medium text-accent-text hover:underline"
+            >
+              About filter conditions →<span className="sr-only"> (opens in a new tab)</span>
+            </a>
           </div>,
           document.body,
         )}
