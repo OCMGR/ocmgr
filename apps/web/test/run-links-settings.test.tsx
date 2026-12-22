@@ -45,13 +45,17 @@ it('lets an owner stop and restore links to an address with no run to open', asy
   expect(section.getByText('Allowed')).toBeVisible();
   expect(section.getByText('Off')).toBeVisible();
 
-  await user.click(section.getByRole('button', { name: 'Stop linking to gateway.example.com' }));
-  await section.findByRole('button', { name: 'Allow links to gateway.example.com' });
+  await user.click(
+    section.getByRole('button', { name: 'Stop linking to OpenClaw at gateway.example.com' }),
+  );
+  await section.findByRole('button', { name: 'Allow links to OpenClaw at gateway.example.com' });
   expect(change).toHaveBeenCalledTimes(1);
   expect(section.queryByText('Allowed')).toBeNull();
 
-  await user.click(section.getByRole('button', { name: 'Allow links to old.example.com:8443' }));
-  await section.findByRole('button', { name: 'Stop linking to old.example.com:8443' });
+  await user.click(
+    section.getByRole('button', { name: 'Allow links to OpenClaw at old.example.com:8443' }),
+  );
+  await section.findByRole('button', { name: 'Stop linking to OpenClaw at old.example.com:8443' });
   // The API now lists the other address first. The rows must not swap.
   expect(hosts()).toEqual(['gateway.example.com', 'old.example.com:8443']);
 });
@@ -65,7 +69,7 @@ it('says when a change was not saved and keeps the old state', async () => {
     ),
   );
   const { user } = mountAt('/settings?section=access');
-  const stop = await screen.findByRole('button', { name: /Stop linking to gateway/ });
+  const stop = await screen.findByRole('button', { name: /Stop linking to OpenClaw at gateway/ });
   await user.click(stop);
   expect(await screen.findByText('Not saved.')).toBeVisible();
   await waitFor(() => expect(stop).toBeEnabled());

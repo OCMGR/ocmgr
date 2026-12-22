@@ -76,7 +76,8 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
                 <StatusWord family="delivery" state={row.allowed ? 'allowed' : 'off'} />
                 <Control
                   className="justify-self-end whitespace-nowrap"
-                  aria-label={`${action} to ${host}`}
+                  // Two agents can share an address.
+                  aria-label={`${action} to ${row.agent} at ${host}`}
                   disabled={change.isPending}
                   onClick={() => change.mutate({ id: row.id, allowed: !row.allowed })}
                 >
