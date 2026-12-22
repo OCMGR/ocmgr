@@ -930,6 +930,51 @@ it('opens a run from its receipt without asking for it again', async () => {
 });
 
 it.each([
+  ['an agent that links its runs', 'OpenClaw', receipt.destinationId],
+  ['an agent with its own session link', 'Claude', 'claude'],
+])('shows a run as its refreshed receipt does, for %s', async (_label, agent, destinationId) => {
+  const id = '018f0000-0000-7000-8000-000000000106';
+  let state = 'waiting';
+  setAuth({ workflows: true });
+  server.use(
+    http.get('/v1/automations', () => HttpResponse.json({ runs: [], nextCursor: null })),
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [{ id: 'claude', type: 'claude_routine', target: 'x', config: {} }],
+      }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, state, name: 'Welcome', agent, plan: [], updates: [] }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({
+        deliveries: [{ ...receipt, destinationId, runId: id, workflow: state }],
+      }),
+    ),
+  );
+  const { user, queryClient, router } = mountAt('/outbox');
+  await screen.findByRole('row', { name: /Priya/ });
+  // The app keeps a read for ten seconds. These tests otherwise keep nothing.
+  const { queries, ...rest } = queryClient.getDefaultOptions();
+  const keep = { gcTime: 60_000, staleTime: 10_000 };
+  queryClient.setDefaultOptions({ ...rest, queries: { ...queries, ...keep } });
+  await user.click(screen.getByRole('row', { name: /Priya/ }));
+  await user.click(await screen.findByRole('link', { name: /View run · Waiting/ }));
+  const run = await screen.findByRole('article', { name: 'Automation run' });
+  expect(await within(run).findByText('Waiting')).toBeVisible();
+  await router.navigate({ to: '/outbox' });
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
+  await screen.findByRole('link', { name: /View run · Waiting/ });
+
+  state = 'completed';
+  await user.click(screen.getByLabelText('Refresh deliveries'));
+  await user.click(await screen.findByRole('link', { name: /View run · Completed/ }));
+  const now = await screen.findByRole('article', { name: 'Automation run' });
+  expect(await within(now).findByText('Completed')).toBeVisible();
+});
+
+it.each([
   ['member.tagged', 'Member tagged'],
   ['segment.member_entered', 'Segment member entered'],
   ['organisation.created', 'Organization created'],

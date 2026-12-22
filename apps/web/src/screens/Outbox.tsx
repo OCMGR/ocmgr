@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useSearch } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { api, type Json200, unwrap } from '../api/client.js';
 import { retryDelivery, useEventTopics } from '../api/destinations.js';
@@ -66,7 +66,7 @@ import {
   SkippedDeliveries,
   sinkAcceptsRetry,
 } from './OutboxHistory.js';
-import { RunLink } from './run-link.js';
+import { RunLink, runsKey } from './run-link.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
 
 type Delivery = Json200<'list_outbox_deliveries'>['deliveries'][number];
@@ -1088,6 +1088,14 @@ function Receipt({
   });
   const session = agentSessionHref(row.sessionUrl);
   const run = useWorkflowRun(target.runLabel && row.runId ? row.runId : null);
+  // A refreshed receipt can be ahead of the run kept for its details page.
+  const workspace = useSession().data?.activeWorkspaceId;
+  useEffect(() => {
+    if (!row.runId || !row.workflow) return;
+    const queryKey = [...runsKey(workspace), row.runId];
+    const kept = cache.getQueryData<{ state: string }>(queryKey);
+    if (kept && kept.state !== row.workflow) void cache.invalidateQueries({ queryKey });
+  }, [cache, workspace, row.runId, row.workflow]);
   const received = row.status === 'received';
   const note = received
     ? row.runId
