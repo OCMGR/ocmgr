@@ -11,7 +11,7 @@ const formControls = 'input,select,textarea,button';
  * row — a toggle switch in an actions cell, say — keeps its keys.
  */
 const keepsArrows = `${controls},[role="menuitem"]`;
-const walksRows = 'a[data-row-link],input[type="checkbox"][data-row-select]';
+const walksRows = '[data-row-link],input[type="checkbox"][data-row-select]';
 
 /**
  * Whether everything a cell shows is a form control — the checkbox cell, an
@@ -20,6 +20,8 @@ const walksRows = 'a[data-row-link],input[type="checkbox"][data-row-select]';
  * row's.
  */
 function controlOnly(cell: Element): boolean {
+  // The cell with the row's own link or button is the row's, whatever it holds.
+  if (cell.querySelector('[data-row-link]')) return false;
   if (!cell.querySelector(formControls)) return false;
   const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -41,7 +43,11 @@ function selectingIn(row: Element): boolean {
 /**
  * Delegate to the row's real anchor, leaving controls and text selection alone.
  *
- * A row opens something when it has an `a[data-row-link]`; a click anywhere
+ * A row that opens its detail beside the list, without a new address, puts
+ * `data-row-link` on a button instead of a link. Everything below holds for
+ * both.
+ *
+ * A row opens something when it has a `[data-row-link]`; a click anywhere
  * else on it is replayed on that anchor, so ⌘-click and middle-click keep
  * meaning what they mean on a link. Three things are not a row click: a click
  * on (or inside) a control, a click in the padding of a cell that holds
@@ -67,7 +73,7 @@ export function useRowLinks() {
       const cell = event.target.closest('td,th');
       if (cell && controlOnly(cell)) return;
       if (selectingIn(row)) return;
-      const link = row.querySelector<HTMLAnchorElement>('a[data-row-link]');
+      const link = row.querySelector<HTMLElement>('[data-row-link]');
       if (!link) return;
       link.dispatchEvent(
         new MouseEvent('click', {
@@ -86,7 +92,7 @@ export function useRowLinks() {
       if (!event.target.matches(walksRows) && event.target.closest(keepsArrows)) return;
       const row = event.target.closest('tr');
       if (!row || !body.contains(row)) return;
-      const links = [...body.querySelectorAll<HTMLAnchorElement>('a[data-row-link]')];
+      const links = [...body.querySelectorAll<HTMLElement>('[data-row-link]')];
       const at = links.findIndex((link) => row.contains(link));
       if (at === -1) return;
       const next =

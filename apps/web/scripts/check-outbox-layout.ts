@@ -68,16 +68,17 @@ try {
     route.fulfill({ json: responses[new URL(route.request().url()).pathname] ?? {} }),
   );
   await page.goto(`${server.resolvedUrls?.local[0]}outbox`);
-  const list = page.locator('.ob-scroll');
+  const list = page.getByRole('table', { name: 'Deliveries' });
   const description = list.getByText(purpose);
   const destination = list.getByText(destinationName);
   await description.waitFor();
   await destination.waitFor();
   await page.evaluate(() => document.fonts.ready);
   async function checkWidth() {
+    // The table sits in the box that scrolls.
     const { content, available } = await list.evaluate((el) => ({
       content: el.scrollWidth,
-      available: el.clientWidth,
+      available: el.parentElement?.clientWidth ?? 0,
     }));
     assert(content <= available, `Deliveries overflow (${content}px in ${available}px)`);
   }
@@ -90,19 +91,22 @@ try {
     'A long purpose must leave room for the app name',
   );
   const attempts = await list
-    .locator('.ob-count')
+    .locator('tr > :nth-child(6)')
     .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left));
   assert.equal(attempts.length, 3);
   assert(
     attempts.every((x) => x === attempts[0]),
     'Attempt counts must align with the header',
   );
+  await page.getByRole('button', { name: 'Filter' }).click();
   await page.getByLabel('Row spacing').selectOption('Comfortable');
   await checkWidth();
   await app.click();
   await page.getByLabel('Receipt').getByText(purpose).waitFor();
   await checkWidth();
-  const logos = page.locator('.ob-app img, .ob-receipt h2 img');
+  const logos = page.locator(
+    'table[aria-label="Deliveries"] img, aside[aria-label="Receipt"] h2 img',
+  );
   for (const colorScheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme });
     const filters = await logos.evaluateAll((images) =>

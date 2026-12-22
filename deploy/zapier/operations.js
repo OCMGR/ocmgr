@@ -354,6 +354,7 @@ async function segmentTargetId(z, bundle) {
 const creates = {
   report_workflow_progress: reportAction(false),
   finish_workflow: reportAction(true),
+  report_community_action: communityAction(),
   add_contact: action(
     'add_contact',
     'Add or Update Contact From Third Party Signal',
@@ -544,7 +545,7 @@ function dropdown(
     },
   };
 }
-function callback(z, b, body) {
+function automationRoute(z, b) {
   const subscription = b.authData.automationRoute;
   if (!subscription)
     throw new z.errors.Error(
@@ -552,6 +553,10 @@ function callback(z, b, body) {
       'MissingRoute',
       400,
     );
+  return subscription;
+}
+function callback(z, b, body) {
+  const subscription = automationRoute(z, b);
   return request(z, b, '/v1/automations/callback', {
     method: 'POST',
     body: { ...body, subscription },
@@ -612,6 +617,94 @@ function reportAction(final) {
         return { id: data.run_id, state };
       },
       sample: { id: 'sample_run', state: 'completed' },
+      outputFields: [field('id', 'Run ID'), field('state', 'Result')],
+    },
+  };
+}
+function communityAction() {
+  const sample = { id: 'sample_action', run_id: 'sample_run', kind: 'welcome', state: 'succeeded' };
+  return {
+    key: 'report_community_action',
+    noun: 'Community Action',
+    display: {
+      label: 'Report Community Action',
+      description: 'Records a member action on a paired Datum run. This step sends no messages.',
+    },
+    operation: {
+      inputFields: [
+        field('run_id', 'Run ID from Report Workflow Progress', { required: true }),
+        field('member_ref', 'Member reference from New Datum Event', { required: true }),
+        field('kind', 'Action type', {
+          required: true,
+          choices: [
+            'invitation',
+            'thanks',
+            'welcome',
+            'resource',
+            'shortlist',
+            'team_card',
+            'profile_sync',
+            'contact',
+            'decision',
+          ],
+        }),
+        field('state', 'Action result', {
+          required: true,
+          choices: [
+            'proposed',
+            'approved',
+            'declined',
+            'attempted',
+            'succeeded',
+            'failed',
+            'unknown',
+          ],
+        }),
+        field('action_key', 'Action key', {
+          required: true,
+          helpText:
+            'Name this action within the run, for example welcome_email. Keep it the same for updates and retries. Use a different name for a second action.',
+        }),
+        field('update_key', 'Update key', {
+          helpText:
+            'Defaults to the action result. For another attempt with the same result, give the update a new key. Reuse it on retries.',
+        }),
+      ],
+      perform: async (z, b) => {
+        automationRoute(z, b);
+        const { run_id, member_ref, kind, state, action_key, update_key } = b.inputData;
+        // Only the complete inert sample may bypass the API. A mixed mapping
+        // should fail visibly rather than silently losing a live report.
+        if (run_id === sample.run_id && member_ref === sampleEvent.member_ref)
+          return { ...sample, kind, state };
+        const member = /^\{\{datum:([^{}]+)\}\}$/.exec(member_ref)?.[1] ?? member_ref;
+        if (!UUID.test(run_id) || !UUID.test(member) || !action_key?.trim())
+          throw new z.errors.Error(
+            'Map Run ID and Member reference from the same workflow run and enter an action key.',
+            'InvalidAction',
+            400,
+          );
+        // Scope the operation to a run. Only the update identity changes
+        // when the same action progresses from attempted to succeeded.
+        const operation_key = createHash('sha256')
+          .update(JSON.stringify(['zapier', run_id.toLowerCase(), action_key.trim()]))
+          .digest('hex');
+        const update_id = createHash('sha256')
+          .update(JSON.stringify([operation_key, update_key?.trim() || state]))
+          .digest('hex');
+        const data = await request(z, b, '/v1/community-actions', {
+          method: 'POST',
+          body: { run_id, member_id: member, kind, state, operation_key, update_id },
+        });
+        return { id: data.id, run_id: data.run_id, kind: data.kind, state: data.state };
+      },
+      sample,
+      outputFields: [
+        field('id', 'Action ID'),
+        field('run_id', 'Run ID'),
+        field('kind', 'Action type'),
+        field('state', 'Action result'),
+      ],
     },
   };
 }
@@ -762,13 +855,13 @@ const authentication = {
     field('automationRoute', 'Automation destination ID', {
       required: false,
       helpText:
-        'For New Datum Event and progress actions only. Use a separate connection with the paired report-only key. Leave blank for member actions.',
+        'Use a separate connection with a paired report-only key for New Datum Event, workflow progress and Report Community Action. Leave blank for contact operations.',
     }),
     field('apiKey', 'API Key', {
       required: true,
       type: 'password',
       helpText:
-        'Create a workspace API key with read and write access in OCMGR under Settings → Access → Create API key. See [connection instructions](https://ocmgr.com/docs/events/zapier).',
+        'In Settings → Access, choose Workflow reports only for a paired automation or read and write access for contact operations. See [connection instructions](https://ocmgr.com/docs/events/zapier).',
     }),
   ],
   /*

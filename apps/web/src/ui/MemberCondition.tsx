@@ -22,6 +22,7 @@ export function MemberCondition({
   saved,
   placeholder = 'Search members',
   disabled,
+  boxed = false,
   onChange,
 }: {
   value: string;
@@ -29,6 +30,8 @@ export function MemberCondition({
   /** What the empty box says, e.g. "All members" where empty means no filter. */
   placeholder?: string;
   disabled: boolean;
+  /** In a toolbar the box has the outline its neighbours have; in a sentence it has none. */
+  boxed?: boolean;
   onChange: (id: string) => void;
 }) {
   // null while the box shows the chosen member rather than a search.
@@ -82,7 +85,13 @@ export function MemberCondition({
     close();
   };
   return (
-    <span className="inline-flex min-w-0 items-center gap-1">
+    <span
+      className={cx(
+        'inline-flex min-w-0 items-center gap-1',
+        boxed &&
+          'h-control rounded-control border border-input-rule bg-ground px-2.5 focus-within:border-accent',
+      )}
+    >
       <input
         ref={input}
         type="text"
@@ -96,7 +105,10 @@ export function MemberCondition({
         placeholder={placeholder}
         value={query ?? chosen}
         disabled={disabled}
-        className="w-40 min-w-0 bg-transparent text-base text-ink"
+        className={cx(
+          'w-40 min-w-0 bg-transparent text-base text-ink',
+          boxed && 'outline-none placeholder:text-muted',
+        )}
         onFocus={(e) => e.currentTarget.select()}
         onBlur={close}
         onChange={(e) => {

@@ -294,6 +294,18 @@ it('keeps export explanations in documented tooltips and provides connect and pi
   );
 });
 
+/** theme.css puts a direct `h3` in the left lane, and everything else in the right one. */
+it.each([
+  ['/sources/c1', ['Last recorded check', 'Latest import']],
+  ['/sources/c1?tab=settings', ['Connection', 'Last recorded check']],
+])('keeps the section headings of %s beside their content', async (path, titles) => {
+  mountAt(path);
+  for (const title of titles) {
+    const heading = await screen.findByRole('heading', { name: title, level: 3 });
+    expect(heading.parentElement).toBe(screen.getByRole('region', { name: title }));
+  }
+});
+
 it('lets an owner repair Slack webhook authentication without replacing its OAuth token', async () => {
   let patch: unknown;
   server.use(

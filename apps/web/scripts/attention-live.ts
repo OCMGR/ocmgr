@@ -55,7 +55,7 @@ export async function attentionBrowser(
     await notify('opened', ['CTEAM']);
     await home(desktop, 1, 0, 0);
     await desktop.getByRole('link', { name: 'View all 1 →' }).click();
-    await desktop.locator('a.work-grid').filter({ hasText: 'Contacts' }).click();
+    await desktop.getByRole('row', { name: /Contacts/ }).click();
     const panel = desktop.getByRole('dialog');
     await panel.getByLabel('Assign to', { exact: true }).selectOption(teammate);
     await panel.getByText('In progress', { exact: true }).waitFor();
@@ -63,7 +63,7 @@ export async function attentionBrowser(
     await home(phone, 1, 0, 1);
     await phone.getByRole('link', { name: 'View all 1 →' }).click();
     await phone.getByRole('button', { name: /Assigned to me 1/ }).click();
-    await phone.locator('a.work-grid').filter({ hasText: 'Contacts' }).click();
+    await phone.getByRole('row', { name: /Contacts/ }).click();
     const mobile = phone.getByRole('dialog');
     await mobile.getByLabel('Comment', { exact: true }).waitFor();
     assert.equal(await mobile.getByLabel('Assign to', { exact: true }).count(), 0);
@@ -88,7 +88,7 @@ export async function attentionBrowser(
     await home(phone, 0, 0, 0);
     await desktop.goto(`${origin}/attention`);
     await desktop.getByRole('button', { name: /View resolved items/ }).click();
-    await desktop.locator('a.work-grid').filter({ hasText: 'Contacts' }).click();
+    await desktop.getByRole('row', { name: /Contacts/ }).click();
     await panel.getByRole('button', { name: 'Reopen issue' }).click();
     await panel.getByText('Reopened', { exact: true }).waitFor();
     await notify('reopened', ['CTEAM', 'DREVIEW']);

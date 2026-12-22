@@ -42,7 +42,7 @@ function client(response) {
 test('official SDK validates the app and all actions, trigger and search', () => {
   const errors = validateApp(app);
   assert.equal(errors.length, 0, JSON.stringify(errors));
-  assert.equal(Object.keys(app.creates).length, 9);
+  assert.equal(Object.keys(app.creates).length, 10);
   assert.equal(Object.keys(app.searches).length, 1);
   assert.equal(app.triggers.new_datum_event.operation.type, 'hook');
   assert.equal(Object.values(app.triggers).filter((t) => t.display.hidden).length, 4);

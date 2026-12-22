@@ -356,6 +356,7 @@ Dec 2026) for tabs, fields, tables, cards, states and page structure.
 | Two to four choices with a sentence each | `RadioCard` (`ui/RadioCard.tsx`) | |
 | A section's heading | `SectionHeading` (`ui/SectionHeading.tsx`) | A one-off `<h2>` size |
 | Facts that belong together | `Card`, `PropertyRow` (`ui/Card.tsx`) | Rules between rows |
+| Facts read one under another, in full | `FactList`, `FactRow` (`ui/Facts.tsx`) | A `<dl>` with its own grid |
 | Rows of things | `Table` and its parts (`ui/Table.tsx`) | A raw `<table>` |
 | Something to act on now | `Callout` (`ui/Callout.tsx`) | A paragraph in a box |
 | A part that didn't load | `LoadError` (`ui/LoadError.tsx`) | A new sentence or style |
@@ -394,7 +395,17 @@ with an arrow. Rows are `h-row` with `border-rule` between them and
 muted line. The two anchors follow rule 5, every cell follows rule 9, and the
 footer follows rule 6. A table never scrolls sideways at 1280px: give one
 column no width so it takes the slack, and keep the fixed lanes under the
-rest.
+rest. A click anywhere in a row does what its `[data-row-link]` does: a link to
+a page, or a button that opens a panel (`useRowLinks`). `TableMessage` holds
+what the table says while it loads, when it fails and when it is empty. On a
+phone a table has two lanes, a name over muted lines and a status over a time;
+`PhoneTableHead` names them for a screen reader. When a panel beside the table
+narrows it, drop columns with `useWidth` rather than with a CSS class: a day
+heading or a footer still counts a column that CSS hides.
+A fact whose column goes moves into the muted line under the name. A read that
+fails never clears rows already on screen: `TableLoadError` goes above them for
+a refresh and below them for a next page. Filters folded away on a phone stay in
+view as `FilterChip`s.
 
 **Toolbar** (`Toolbar`). `min-h-toolbar`, under the page header. Views or a segmented
 control on the left, then filters; search, sort and columns on the right.
@@ -415,6 +426,11 @@ in one bordered `rounded-sheet` row (rule 6). Each has a 12px muted label above
 a 20px semibold value with an optional muted note beside it. The member profile,
 an organization, Settings → Usage and the destinations status all use it. Use
 it wherever a screen would otherwise list numbers in sentences.
+
+**Fact list** (`FactList` and `FactRow` in `ui/Facts.tsx`). A muted label in a
+116px lane with its value beside it, 10px between rows. The value wraps, because
+a cut ID or address is no use. A row with no value is left out. For a receipt
+or an attempt; a card uses `PropertyRow`.
 
 **Log table** (`ui/LogTable.tsx`). A source's runs, a push source's intake log
 and a destination's delivery attempts share one shape: time first (a log is
@@ -462,7 +478,8 @@ person can fill it, show a clickable "Add…" in muted, so it meets 4.5:1 contra
 three sides. A dot, a 13px medium title, a muted detail line and one pink
 link on the right. Use `accent` (pink wash) for something pink owns,
 `neutral` (panel) for information and `attention` (panel, danger dot) for
-a source or destination that needs fixing. One per screen.
+a source or destination that needs fixing. One per screen. On a phone the
+detail line wraps and a wide action goes under the words.
 
 **Tabs** (`TabBar`, `Tab`, `tabClass`). 42px row, 20px apart, 13px labels; the
 current one ink and semibold on a 2px ink underline, the rest muted; a count

@@ -31,7 +31,14 @@ export function SectionHeading({
 }) {
   const big = level === 'section';
   return (
-    <div className={cx('flex items-start justify-between gap-4', className)}>
+    <div
+      className={cx(
+        'flex justify-between gap-4',
+        // One line of text sits level with its button; a sentence keeps the button at the top.
+        description === undefined ? 'items-center' : 'items-start',
+        className,
+      )}
+    >
       <div className={cx('flex min-w-0 flex-col', big ? 'gap-1' : 'gap-0.5')}>
         <div className="flex items-baseline gap-1.5">
           <As id={id} className={cx('font-semibold text-ink', big ? 'text-section' : 'text-base')}>
