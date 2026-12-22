@@ -18,7 +18,9 @@ import { useSegments } from '../../api/segments.js';
 import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { isMessagingConnection, provider } from '../../lib/messaging.js';
+import { Checkbox } from '../../ui/Checkbox.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { Select } from '../../ui/Field.js';
 import { EXPORT_SELECTED_LIMIT, type MemberSelection } from '../../ui/MemberBulk.js';
 import {
   Menu,
@@ -322,9 +324,8 @@ export function MembersBulk({
             target="Your direct messages"
           />
           {choices.length > 1 && (
-            <select
-              aria-label="Messaging connection"
-              className="rounded-control border border-rule bg-ground p-2 text-base text-ink"
+            <Select
+              label="Messaging connection"
               value={slack?.id}
               onChange={(e) => setChosen(e.target.value)}
             >
@@ -333,7 +334,7 @@ export function MembersBulk({
                   {provider(c)} · {c.name}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
         </Confirm>
       )}
@@ -361,10 +362,12 @@ function TagMenu({ onPick }: { onPick: (tag: string, remove: boolean) => void })
     >
       {(close) => (
         <>
-          <label className="flex items-center gap-2 px-3 py-1.5 text-fine text-muted">
-            <input type="checkbox" checked={remove} onChange={(e) => setRemove(e.target.checked)} />
-            Take the tag off instead
-          </label>
+          <Checkbox
+            className="px-3 py-1.5"
+            label="Take the tag off instead"
+            checked={remove}
+            onChange={(e) => setRemove(e.target.checked)}
+          />
           <form
             className="px-2 pb-1"
             onSubmit={(event) => {

@@ -59,7 +59,9 @@ it('names a select and a textarea and keeps them native', async () => {
       <Textarea aria-label="What it is for" />
     </>,
   );
-  expect(screen.getByRole('combobox', { name: 'Source' })).toHaveValue('slack');
+  const source = screen.getByRole('combobox', { name: 'Source' });
+  expect(source).toHaveValue('slack');
+  expect(source).toHaveClass('cursor-pointer', 'disabled:cursor-not-allowed');
   expect(screen.getByRole('textbox', { name: 'What it is for' })).toHaveAttribute('rows', '3');
 });
 

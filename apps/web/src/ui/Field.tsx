@@ -130,7 +130,10 @@ export function Select({
         {...props}
         ref={ref}
         aria-label={label ?? props['aria-label']}
-        className={cx(inputClass, 'w-full min-w-0 cursor-pointer appearance-none truncate pr-7')}
+        className={cx(
+          inputClass,
+          'w-full min-w-0 cursor-pointer appearance-none truncate pr-7 disabled:cursor-not-allowed',
+        )}
       >
         {children}
       </select>
