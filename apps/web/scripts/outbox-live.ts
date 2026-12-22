@@ -147,9 +147,13 @@ export async function outboxBrowser(request: BrowserRequest) {
             .locator('.ob-receipt')
             .getByRole('link', { name: /View run/ })
             .click();
-          const panel = page.getByRole('dialog', { name: 'Automation run' });
-          await panel.getByText('Welcome Hermes · Completed').waitFor();
-          const steps = await panel.locator('.work-panel p').allInnerTexts();
+          const panel = page.getByRole('article', { name: 'Automation run' });
+          await panel.getByRole('heading', { name: /Welcome Hermes/ }).waitFor();
+          await panel.getByText('Run agent · Completed', { exact: true }).waitFor();
+          const steps = await panel
+            .locator('ol li b')
+            .filter({ hasText: /^Run agent ·/ })
+            .allInnerTexts();
           assert.deepEqual(
             steps.map((step) => step.trim()),
             [

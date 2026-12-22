@@ -1,4 +1,5 @@
 // Visual fixtures only. The database suites cover permissions, matching and timing.
+import { readFile } from 'node:fs/promises';
 import { expect, type Page, test } from 'playwright/test';
 import { type PreviewServer, preview } from 'vite';
 
@@ -246,6 +247,15 @@ async function open(page: Page, path: string, empty = false) {
   await page.route('**/*', (route) => {
     const u = new URL(route.request().url());
     if (u.hostname !== '127.0.0.1') return route.abort();
+    if (u.pathname === `/v1/outcomes/${id(1)}` && u.searchParams.has('cursor')) {
+      return route.fulfill({
+        json: {
+          ...(data[u.pathname] as object),
+          entries: [{ ...entries[0], id: id(501), name: '=Last, "example"' }],
+          next: null,
+        },
+      });
+    }
     if (/^\/(auth|v1)\//.test(u.pathname)) return route.fulfill({ json: data[u.pathname] ?? {} });
     return route.continue();
   });
@@ -269,6 +279,22 @@ test('Outcomes overview and evidence', async ({ page }) => {
   await link.click();
   await expect(page.getByText('Met before report', { exact: true }).last()).toBeVisible();
   await snap(page, '06-results');
+  await page.getByLabel('Result', { exact: true }).selectOption('measured');
+  await page.getByRole('button', { name: 'Next →' }).click();
+  await expect(page.getByText('=Last, "example"')).toBeVisible();
+  const pages: (string | null)[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.searchParams.get('limit') === '100' && url.searchParams.get('measured') === 'yes')
+      pages.push(url.searchParams.get('cursor'));
+  });
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const file = await downloading;
+  expect(pages).toEqual([null, id(500)]);
+  const csv = await readFile(await file.path(), 'utf8');
+  expect(csv).toContain('"Ada Chen"');
+  expect(csv).toContain(`"'=Last, ""example"""`);
 });
 test('Choose, configure, preview and review on mobile', async ({ page }) => {
   await open(page, 'outcomes');
