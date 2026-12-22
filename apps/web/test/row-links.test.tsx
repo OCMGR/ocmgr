@@ -81,9 +81,9 @@ for (const [path, name, destination] of [
 
     // Text selected somewhere else on the page says nothing about this row.
     selection.removeAllRanges();
-    const caption = row.closest('table')?.querySelector('caption') as HTMLElement;
+    const head = row.closest('table')?.tHead as HTMLElement;
     const elsewhere = document.createRange();
-    elsewhere.selectNodeContents(caption);
+    elsewhere.selectNodeContents(head);
     selection.addRange(elsewhere);
     expect(selection.toString()).not.toBe('');
     fireEvent.click(row.cells[row.cells.length - 1] as HTMLTableCellElement);
@@ -105,6 +105,22 @@ it('opens a segment from outside its name', async () => {
     // An existing segment opens on its Members tab, so the link names no tab.
     expect(router.state.location.search).toEqual({ open: 'seg-2' }),
   );
+});
+
+it('walks source links in both directions across health groups', async () => {
+  const { user } = mountAt('/sources');
+  const table = await screen.findByRole('table', { name: 'Connected sources and their health' });
+  const [attention, others] = await within(table).findAllByRole('rowheader');
+  const first = attention?.closest('tbody');
+  const second = others?.closest('tbody');
+  expect(first).not.toBe(second);
+  const lastAttention = first?.querySelector<HTMLAnchorElement>('tr:last-child a[data-row-link]');
+  const next = second?.querySelector<HTMLAnchorElement>('a[data-row-link]');
+  lastAttention?.focus();
+  await user.keyboard('{ArrowDown}');
+  expect(next).toHaveFocus();
+  await user.keyboard('{ArrowUp}');
+  expect(lastAttention).toHaveFocus();
 });
 
 it('opens a source from anywhere on its row, through the name’s own link', async () => {
