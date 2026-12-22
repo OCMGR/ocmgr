@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
@@ -231,6 +232,16 @@ export async function configureReporting(
     (old.plan.executor || old.plan.webhook_key || old.plan.link || old.plan.allow_trace_links)
   )
     return forbidden('An owner manages this workflow.');
+  // Agents save the plan they already have, sometimes between receiving an event
+  // and starting its run. A new revision would strand that event (see binding).
+  if (
+    old &&
+    old.enabled === q.enabled &&
+    old.principal === sub.principal &&
+    old.clientId === sub.client_id &&
+    isDeepStrictEqual(old.plan, q.plan)
+  )
+    return { revision: old.revision, enabled: old.enabled };
   const revision = (old?.revision ?? 0) + 1;
   await tx.insert(definitions).values({
     subscriptionId: q.id,

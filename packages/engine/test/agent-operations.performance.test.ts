@@ -923,6 +923,36 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     );
     return { ws, actor, tenant, sub, id };
   }
+  it('starts a received event after the same plan is saved again, but not after it changes', async () => {
+    const { ws, actor, tenant, sub } = await testSubscription();
+    const steps = [{ key: 'review', label: 'Review', optional: false }];
+    const saved = { id: sub, enabled: true, plan: { name: 'Updates', steps } };
+    const save = (q: Parameters<typeof configureReporting>[2]) =>
+      t.db.tenant(ws, (tx) => configureReporting(tx, actor, q));
+    const receive = async () => {
+      const event = randomUUID();
+      const delivery = mcpLiveEventId(ws, event, tenant, sub);
+      await t.db.tenant(ws, (tx) => reportingReference(tx, tenant, sub, event, delivery));
+      return () =>
+        t.db.tenant(ws, (tx) =>
+          startRun(tx, actor, { delivery, subscription: sub, execution_key: 'initial' }),
+        );
+    };
+    expect(await save(saved)).toEqual({ revision: 1, enabled: true });
+    const start = await receive();
+    expect(await save({ ...saved, plan: { steps, name: 'Updates' } })).toEqual({
+      revision: 1,
+      enabled: true,
+    });
+    expect(await start()).toMatchObject({ name: 'Updates' });
+    const superseded = await receive();
+    expect(await save({ ...saved, plan: { name: 'Renamed', steps } })).toMatchObject({
+      revision: 2,
+    });
+    await expect(superseded()).rejects.toThrow('Item unavailable.');
+    expect(await save({ ...saved, enabled: false })).toMatchObject({ revision: 3 });
+    expect(await save(saved)).toMatchObject({ revision: 4 });
+  });
   it('bounds recovery queries for a full workflow update and closes only matching steps', async () => {
     const { ws, actor, tenant, sub } = await testSubscription();
     const event = randomUUID();
