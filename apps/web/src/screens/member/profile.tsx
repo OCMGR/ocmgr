@@ -9,7 +9,8 @@ import { PEOPLE_CHANGED } from '../../api/queries/shared.js';
 import { invalidate, useSetCustomField } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { profileText } from '../../lib/href.js';
-import { Control, Lane } from '../../ui/primitives.js';
+import { inputClass, Select } from '../../ui/Field.js';
+import { Control, cx, Lane } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { WriteAccess } from '../../ui/WriteAccess.js';
@@ -388,7 +389,7 @@ function CustomFieldRow({
               disabled={setField.isPending}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              className="min-w-0 grow rounded-control border border-input-rule bg-ground px-2 py-[3px] text-fine text-ink outline-none focus:border-accent"
+              className={cx(inputClass, 'w-full')}
             />
             {problem !== undefined && (
               <span id={problemId} role="alert" className="text-cap text-ink">
@@ -520,8 +521,8 @@ function CorrectValue({
       }}
     >
       {fields.length > 1 && (
-        <select
-          aria-label="Field to correct"
+        <Select
+          label="Field to correct"
           disabled={mutation.isPending}
           value={target}
           onChange={(e) => {
@@ -535,14 +536,14 @@ function CorrectValue({
               {f.replaceAll('_', ' ')}
             </option>
           ))}
-        </select>
+        </Select>
       )}
       <input
         aria-label={`New ${field}`}
         disabled={mutation.isPending}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        className="h-8 min-w-0 grow rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink outline-none focus:border-accent"
+        className={cx(inputClass, 'min-w-0 grow')}
       />
       <Control type="submit" disabled={!draft.trim() || mutation.isPending}>
         Save correction

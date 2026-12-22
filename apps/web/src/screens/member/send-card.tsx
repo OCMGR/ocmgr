@@ -5,6 +5,7 @@ import { activeWorkspace, useSession } from '../../api/session.js';
 import { docsUrl } from '../../lib/docs.js';
 import { webHref } from '../../lib/href.js';
 import { messagingLabel } from '../../lib/messaging.js';
+import { Field, inputClass, Select } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
@@ -204,16 +205,15 @@ export function SendCard({
                 help="Cards can go to a channel or your own team; never to community members."
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
-              <label className="flex flex-col gap-1.5">
-                <span className="text-base text-muted">A line of your own (optional)</span>
+              <Field label="A line of your own (optional)">
                 <input
                   disabled={busy}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="worth a reply"
-                  className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
+                  className={inputClass}
                 />
-              </label>
+              </Field>
             </>
           )}
 
@@ -331,17 +331,17 @@ export function AgentPane({
         </p>
       ) : (
         <>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-base text-muted">
+          <Field
+            label={
               <Tooltip content={AGENT_HELP[subject]} docsHref={docsUrl('routing/send-to-agent')}>
                 Agent
               </Tooltip>
-            </span>
-            <select
+            }
+          >
+            <Select
               disabled={busy || loading}
               value={destinationId}
               onChange={(e) => setChosen(e.target.value)}
-              className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
             >
               {loading && <option value="">Loading agents…</option>}
               {routines.length > 0 && (
@@ -362,19 +362,18 @@ export function AgentPane({
                   ))}
                 </optgroup>
               )}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-base text-muted">What should it do? (optional)</span>
+            </Select>
+          </Field>
+          <Field label="What should it do? (optional)">
             <input
               disabled={busy}
               value={note}
               maxLength={500}
               onChange={(e) => setNote(e.target.value)}
               placeholder={AGENT_PLACEHOLDER[subject]}
-              className="rounded-control border border-rule bg-ground px-3 py-2 text-base text-ink outline-none focus:border-accent"
+              className={inputClass}
             />
-          </label>
+          </Field>
         </>
       )}
 

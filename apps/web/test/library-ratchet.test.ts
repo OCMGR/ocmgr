@@ -16,11 +16,11 @@ const src = join(dirname(fileURLToPath(import.meta.url)), '../src');
 
 /** Pattern, the component that replaces it, and how many screens may still hold. */
 const CEILINGS: { pattern: RegExp; use: string; ceiling: number }[] = [
-  { pattern: /<select\b/g, use: 'Select (ui/Field.tsx)', ceiling: 110 },
-  { pattern: /<table\b/g, use: 'Table (ui/Table.tsx)', ceiling: 13 },
-  { pattern: /<details\b/g, use: 'Disclosure (ui/Disclosure.tsx)', ceiling: 32 },
-  { pattern: /type=\{?["']checkbox["']\}?/g, use: 'Checkbox (ui/Checkbox.tsx)', ceiling: 53 },
-  { pattern: /<textarea\b/g, use: 'Textarea (ui/Field.tsx)', ceiling: 21 },
+  { pattern: /<select\b/g, use: 'Select (ui/Field.tsx)', ceiling: 103 },
+  { pattern: /<table\b/g, use: 'Table (ui/Table.tsx)', ceiling: 11 },
+  { pattern: /<details\b/g, use: 'Disclosure (ui/Disclosure.tsx)', ceiling: 28 },
+  { pattern: /type=\{?["']checkbox["']\}?/g, use: 'Checkbox (ui/Checkbox.tsx)', ceiling: 49 },
+  { pattern: /<textarea\b/g, use: 'Textarea (ui/Field.tsx)', ceiling: 15 },
   { pattern: /border-b-2/g, use: 'TabBar, Tab or tabClass (ui/Tabs.tsx)', ceiling: 2 },
 ];
 

@@ -15,6 +15,7 @@ export function DetailHero({
   status,
   meta,
   end,
+  gutter = true,
   className,
 }: {
   /** Use h1 only when there is no PageHeader heading. */
@@ -25,13 +26,15 @@ export function DetailHero({
   /** One line. It is cut, never wrapped. */
   meta?: ReactNode;
   end?: ReactNode;
+  /** Set to false inside a parent that already supplies the page gutter. */
+  gutter?: boolean;
   className?: string;
 }) {
   return (
     <div
       className={cx(
-        'flex items-center gap-4 px-4 pt-5 pb-4 md:px-6 md:pt-6 md:pb-5',
-        'max-md:flex-wrap',
+        'flex items-center gap-4 max-md:flex-wrap',
+        gutter && 'px-4 pt-5 pb-4 md:px-6 md:pt-6 md:pb-5',
         className,
       )}
     >
@@ -49,7 +52,11 @@ export function DetailHero({
           </p>
         )}
       </div>
-      {end !== undefined && <div className="flex shrink-0 items-center gap-2">{end}</div>}
+      {end !== undefined && (
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2 md:max-w-[50%] md:justify-end">
+          {end}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { api, unwrap } from '../../api/client.js';
+import { Field, inputClass } from '../../ui/Field.js';
 import { Control } from '../../ui/primitives.js';
 
 export function AddActivity({ memberId }: { memberId: string }) {
@@ -86,8 +87,7 @@ export function AddActivity({ memberId }: { memberId: string }) {
             });
           }}
         >
-          <label className="text-fine text-muted">
-            Type
+          <Field label="Type">
             <input
               disabled={mutation.isPending}
               aria-label="Activity type"
@@ -97,11 +97,10 @@ export function AddActivity({ memberId }: { memberId: string }) {
               value={type}
               placeholder="talk"
               onChange={(e) => setType(e.target.value)}
-              className="block rounded-control border border-rule bg-panel px-2 text-ink"
+              className={inputClass}
             />
-          </label>
-          <label className="text-fine text-muted">
-            Title
+          </Field>
+          <Field label="Title">
             <input
               disabled={mutation.isPending}
               aria-label="Activity title"
@@ -109,31 +108,29 @@ export function AddActivity({ memberId }: { memberId: string }) {
               maxLength={200}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="block rounded-control border border-rule bg-panel px-2 text-ink"
+              className={inputClass}
             />
-          </label>
-          <label className="text-fine text-muted">
-            Reference
+          </Field>
+          <Field label="Reference">
             <input
               disabled={mutation.isPending}
               aria-label="Activity reference"
               type="url"
               value={ref}
               onChange={(e) => setRef(e.target.value)}
-              className="block rounded-control border border-rule bg-panel px-2 text-ink"
+              className={inputClass}
             />
-          </label>
-          <label className="text-fine text-muted">
-            Date
+          </Field>
+          <Field label="Date">
             <input
               disabled={mutation.isPending}
               aria-label="Activity date"
               type="datetime-local"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="block rounded-control border border-rule bg-panel px-2 text-ink"
+              className={inputClass}
             />
-          </label>
+          </Field>
           <Control type="submit" disabled={!type.trim() || !title.trim() || mutation.isPending}>
             Add activity
           </Control>

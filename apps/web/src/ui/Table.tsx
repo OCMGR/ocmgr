@@ -36,7 +36,13 @@ export function Table({
   );
   if (!framed) return table;
   return (
-    <div className={cx('overflow-clip rounded-sheet border border-rule', frameClassName)}>
+    <div
+      className={cx(
+        // The frame closes the box, so the last row draws no line of its own.
+        'overflow-clip rounded-sheet border border-rule [&_tbody:last-child>tr:last-child]:border-b-0',
+        frameClassName,
+      )}
+    >
       {table}
     </div>
   );
