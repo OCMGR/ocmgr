@@ -49,3 +49,21 @@ it('cancels an active retry wait without waiting for Retry-After to elapse', asy
     vi.useRealTimers();
   }
 });
+
+it('honours a Retry-After HTTP date on queued requests', async () => {
+  const now = Date.parse('2026-12-21T12:00:00Z');
+  const client = new GitHubClient({
+    token: 'fixture',
+    now: () => now,
+    deferRateLimits: true,
+    fetch: async () =>
+      Response.json(
+        {},
+        {
+          status: 429,
+          headers: { 'retry-after': new Date(now + 180_000).toUTCString() },
+        },
+      ),
+  });
+  await expect(client.request('GET /user')).rejects.toMatchObject({ retryAfterSeconds: 180 });
+});

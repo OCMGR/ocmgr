@@ -1,9 +1,9 @@
-import { schema, type TenantDb, type TenantTx, usageWorkspaces } from '@ocmgr/db';
+import { lockWorkspace, schema, type TenantDb, type TenantTx, usageWorkspaces } from '@ocmgr/db';
 import { visibleWorkflowItem } from '@ocmgr/events';
 import { defineSystemJob } from '@ocmgr/jobs';
 import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { openAttention, recoverAttention } from './attention.js';
+import { openDeliveryIssues, recoverAttention } from './attention.js';
 import { confirmContact } from './community-actions.js';
 import { failureIdentity } from './errors.js';
 import { preferencesInput } from './notifications.js';
@@ -15,6 +15,8 @@ import { claimSources, projectSources, type SourceReader } from './source-attent
 
 const signals = schema.attentionSignals;
 export async function projectAttention(tx: TenantTx) {
+  // Receipt projection resolves subjects. Take the fence before locking signals.
+  await lockWorkspace(tx, 'shared');
   // If a process dies while posting, the provider may already have accepted
   // the notification. Keep an explicit unknown outcome and never blind-retry.
   await tx.execute(
@@ -23,7 +25,15 @@ export async function projectAttention(tx: TenantTx) {
   const expired = await tx.execute<{ id: string }>(
     sql`update gateway_policy_requests set state='expired',decided_at=now() where id in(select id from gateway_policy_requests where state='pending' and expires_at<=now() limit 100 for update skip locked) returning id`,
   );
-  for (const r of expired.rows) await recoverAttention(tx, sql`operation=${r.id}`, 'expired');
+  if (expired.rows.length)
+    await recoverAttention(
+      tx,
+      inArray(
+        sql`operation`,
+        expired.rows.map((r) => r.id),
+      ),
+      'expired',
+    );
   const changes = await tx
     .select()
     .from(signals)
@@ -42,29 +52,57 @@ export async function projectAttention(tx: TenantTx) {
       tx,
       receipts.map((s) => s.delivery),
     );
-    await tx
-      .update(signals)
-      .set({ pending: false })
+  }
+  const issues = changes.filter((s) => s.source !== 'crm_receipt' && s.source !== 'sync_receipt');
+  const failures = issues.filter(
+    (s) => s.source === 'routine' && s.state === 'open' && s.reason === 'failed',
+  );
+  if (failures.length) {
+    const routines = schema.routineDeliveries;
+    const unknown = await tx
+      .select({ id: routines.id })
+      .from(routines)
       .where(
-        inArray(
-          signals.id,
-          receipts.map((s) => s.id),
+        and(
+          inArray(
+            routines.id,
+            failures.map((s) => s.delivery),
+          ),
+          eq(routines.errorCode, 'outcome_unknown'),
         ),
       );
+    const uncertain = new Set(unknown.map((r) => r.id));
+    for (const s of failures) if (uncertain.has(s.delivery)) s.reason = 'uncertain';
   }
-  for (const s of changes) {
-    if (s.source === 'crm_receipt' || s.source === 'sync_receipt') continue;
-    if (s.source === 'routine' && s.state === 'open' && s.reason === 'failed') {
-      const unknown = await tx.execute(
-        sql`select 1 from routine_deliveries where id=${s.delivery} and error_code='outcome_unknown'`,
-      );
-      if (unknown.rows.length) s.reason = 'uncertain';
+
+  // Only combine adjacent changes. An intervening recovery can close an
+  // episode, and a revised failure must retire its previous occurrence first.
+  for (let i = 0; i < issues.length; ) {
+    const s = issues[i++];
+    if (!s) break;
+    const batch = [s];
+    while (i < issues.length) {
+      const next = issues[i];
+      if (!next || next.source !== s.source || next.state !== s.state) break;
+      if (
+        s.state === 'open' &&
+        (s.revision > 1 ||
+          next.revision > 1 ||
+          s.reason === 'uncertain' ||
+          next.reason !== s.reason ||
+          next.service !== s.service)
+      )
+        break;
+      batch.push(next);
+      i++;
     }
-    const operation = `${s.source}:${s.delivery}:${s.revision}`;
     if (s.state !== 'open' || s.revision > 1)
       await recoverAttention(
         tx,
-        sql`delivery_id=${s.delivery} and split_part(operation,':',1)=${s.source}`,
+        sql`${inArray(
+          sql`delivery_id`,
+          batch.map((b) => b.delivery),
+        )} and split_part(operation,':',1)=${s.source}`,
       );
     if (s.state === 'open') {
       let principal = 'workspace',
@@ -86,7 +124,7 @@ export async function projectAttention(tx: TenantTx) {
           .where(eq(schema.sinks.id, s.service));
         service = sink?.name ?? 'Sink';
       }
-      await openAttention(
+      await openDeliveryIssues(
         tx,
         {
           source: s.source,
@@ -96,11 +134,23 @@ export async function projectAttention(tx: TenantTx) {
           service,
           reason: s.reason,
         },
-        { operation, deliveryId: s.delivery },
+        batch.map((b) => ({
+          operation: `${b.source}:${b.delivery}:${b.revision}`,
+          deliveryId: b.delivery,
+        })),
       );
     }
-    await tx.update(signals).set({ pending: false }).where(eq(signals.id, s.id));
   }
+  if (changes.length)
+    await tx
+      .update(signals)
+      .set({ pending: false })
+      .where(
+        inArray(
+          signals.id,
+          changes.map((s) => s.id),
+        ),
+      );
   return changes.length;
 }
 

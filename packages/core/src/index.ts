@@ -36,6 +36,7 @@ export {
   DeliveryStats,
   DeliveryWindowDays,
   emptyDeliveryStats,
+  HELD_UNTIL_ACTIVE_ISO,
   sortDeliveryReasons,
 } from './delivery-stats.js';
 export * from './email-masking.js';
@@ -69,6 +70,7 @@ export { describeCondition, describeDefinition, describeFilter } from './segment
 export * from './segment-filter.js';
 export * from './sso-routing.js';
 export * from './survivorship.js';
+export * from './text-prefix.js';
 export * from './tone-confidence.js';
 export * from './transient-body.js';
 export * from './trusted-issuer.js';

@@ -60,7 +60,7 @@ Signed-in owners can choose **Allow links** on the receipt or the run, or use `P
 Local operators can use `ocmgr events run link`. Both stdio and hosted MCP refuse `decide_run_link`, even with admin access.
 The decision covers every run for that host at that exact address, from any connection in the workspace, until an owner changes it. It is audited.
 Hermes and OpenClaw need separate approval even if they share an address.
-Owners can list and change decisions at any time, even after the runs expire: `GET /v1/run-link-addresses` and `PATCH /v1/run-link-addresses/{id}`, or `ocmgr events run addresses` and `ocmgr events run address`.
+Owners can list and change decisions at any time, even after the runs expire, in **Settings → Access → Run links**. They can also use `GET /v1/run-link-addresses` and `PATCH /v1/run-link-addresses/{id}`, or `ocmgr events run addresses` and `ocmgr events run address`.
 MCP refuses `list_run_link_addresses` and `update_run_link_address` as well.
 Datum ignores malformed `host_run` metadata and still records an otherwise valid report.
 

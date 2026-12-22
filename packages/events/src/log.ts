@@ -14,7 +14,6 @@
  */
 import {
   eventFilter,
-  postgresMicrosecondBound,
   preciseIsoTimestamp,
   type SegmentDefinition,
   segmentDefinitionTree,
@@ -39,6 +38,7 @@ import { z } from 'zod';
 import { recordingActor } from './actor.js';
 import { automaticDeliveryEligible, eventsDeliverySince } from './availability.js';
 import { ORGANISATION_IDENTITY_TOPICS, parsePayload, SPEC_VERSION, TOPICS } from './catalogue.js';
+import { eventCutoff } from './event-cutoff.js';
 import { lockPublicationBodies } from './publication-locks.js';
 import { publicationTimestamp } from './publish-stamp.js';
 
@@ -374,13 +374,6 @@ export class InvalidEventCursorError extends Error {
 const ListSince = z.object({
   since: z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'not an ISO 8601 instant'),
 });
-
-function eventCutoff(value: string, rounding: 'ceil' | 'floor'): string {
-  return postgresMicrosecondBound(
-    preciseIsoTimestamp(value, new Date(value).toISOString()),
-    rounding,
-  );
-}
 
 type EventRow = typeof outboundEvents.$inferSelect & { seq: string; cursorAt: string };
 

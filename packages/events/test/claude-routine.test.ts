@@ -235,3 +235,13 @@ it('pseudonymous routine text names only a member reference, even with personal 
   expect(text).toContain(`Who: Member aaaa (${memberRef(id)})`);
   expect(text).not.toMatch(/Ada Example|ada@example.com|7700 900123/);
 });
+
+it('clips routine names and activity titles without leaving half an emoji', () => {
+  const text = routineMemberText('m-1', true, '', `${'x'.repeat(159)}🎉`, undefined, {
+    id: 'a-1',
+    type: 'issue_opened',
+    title: `${'y'.repeat(298)}🎉!`,
+  });
+  expect(text).toContain(`Title: ${'y'.repeat(298)}…`);
+  expect(Buffer.from(text).toString()).toBe(text);
+});

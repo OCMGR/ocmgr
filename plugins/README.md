@@ -148,7 +148,8 @@ Your choice has no end date. It also covers new jobs and other connections in th
 To stop the links, open a run in **Automations** and choose **Stop linking**.
 At a terminal, use `ocmgr events run link --input '{"id":"…","address":"https://gateway.example.com","allowed":true}'`.
 
-Datum keeps your choice after the runs expire. To change it without a run:
+Datum keeps your choice after the runs expire. To change it without a run, open **Settings → Access** and find the address in **Run links**.
+At a terminal:
 
 1. Run `ocmgr events run addresses --json` and copy the `id` of the address.
 2. Run `ocmgr events run address --id … --input '{"allowed":false}'`.

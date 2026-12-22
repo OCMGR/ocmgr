@@ -51,7 +51,7 @@
  */
 import type { SinkMapping } from '@ocmgr/connector-catalogue';
 import type { ConnectorContext } from '@ocmgr/core';
-import { ConnectorRateLimitError, PieceCredentialError } from '@ocmgr/core';
+import { ConnectorRateLimitError, PieceCredentialError, textPrefix } from '@ocmgr/core';
 import type { PieceMapping } from './catalogue.js';
 import {
   callPiece,
@@ -611,7 +611,7 @@ async function provisionSpreadsheet(
   input: SheetInvocation,
 ): Promise<Outcome> {
   const tabs = sheetTabs(ctx.config);
-  const title = (input.title ?? 'Datum community').slice(0, 100);
+  const title = textPrefix(input.title ?? 'Datum community', 100);
   try {
     const outcome = await callPiece(
       input.piece,

@@ -1,8 +1,8 @@
-import { anyEstimateDisproved, type TenantTx } from '@ocmgr/db';
+import { anyEstimateDisproved, schema, type TenantTx } from '@ocmgr/db';
 import { sql } from 'drizzle-orm';
 import { RoutingRuleNotFoundError } from '../errors.js';
 import { parseInstantBound } from '../instant.js';
-import { memberAliasIds, resolveMemberId } from '../member-resolution.js';
+import { memberAliasIds, resolveMemberId, resolveMemberIds } from '../member-resolution.js';
 import { DeliveryFilterValidation } from '../query-enums.js';
 
 import { clampLimit, decodeCursor, encodeCursor } from '../query-helpers.js';
@@ -159,7 +159,10 @@ export async function destinationsForMember(
 }
 
 /**
- * Which of these people have a card in a channel worth editing?
+ * Return the stored owner ids to relabel. A segment card keeps its original
+ * id through merges and splits. Each job edits only that id's cards and
+ * renders the current holder, so each card gets one edit and each owner
+ * keeps the full allowance of fifty cards.
  *
  * Asked *before* a job is enqueued, not inside it. A `match --all` can merge
  * ten thousand people and a workspace routes a handful of them; one query
@@ -173,22 +176,42 @@ export async function membersWithRecentCards(
   memberIds: readonly string[],
   since: Date = new Date(Date.now() - RELABEL_WINDOW_DAYS * 86_400_000),
 ): Promise<string[]> {
-  const ids = [...new Set(memberIds.filter((id) => UUID.test(id)))];
+  const ids = [...new Set(memberIds.filter((id) => UUID.test(id)).map((id) => id.toLowerCase()))];
   if (ids.length === 0) return [];
   const source = await relabelFrom(tx);
+  const wanted = sql.join(
+    ids.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
+  // A tombstone resolves to whoever holds its anchor account. SQL cannot
+  // rule out a legacy tombstone without an anchor.
   const rows = (
     await tx.execute<{ member_id: string }>(sql`
       select distinct coalesce(d.member_id, i.member_id) as member_id
       ${source}
       where d.status = 'sent' and d.posted_connection_id is not null and d.slack_ts is not null
         and d.posted_at >= ${since.toISOString()}::timestamptz
-        and coalesce(d.member_id, i.member_id) in (${sql.join(
-          ids.map((id) => sql`${id}::uuid`),
-          sql`, `,
-        )})
+        and (coalesce(d.member_id, i.member_id) in (${wanted})
+          or exists (select 1 from ${schema.members} m
+            where m.workspace_id = d.workspace_id and m.id = d.member_id and m.status <> 'active'
+              and (m.anchor_identity_id is null or m.merged_into in (${wanted})
+                or exists (select 1 from ${identities} anchor
+                  where anchor.workspace_id = m.workspace_id and anchor.id = m.anchor_identity_id
+                    and anchor.member_id in (${wanted})))))
     `)
   ).rows;
-  return rows.map((r) => r.member_id);
+  const asked = new Set(ids);
+  const found = new Set<string>();
+  const stale: string[] = [];
+  for (const { member_id: id } of rows) {
+    if (asked.has(id)) found.add(id);
+    else stale.push(id);
+  }
+  if (stale.length > 0) {
+    for (const [id, holder] of await resolveMemberIds(tx, stale, 'omit'))
+      if (asked.has(holder)) found.add(id);
+  }
+  return [...found];
 }
 
 /**

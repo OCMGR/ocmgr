@@ -21,6 +21,7 @@ import {
   type DestinationView,
   destinationPresentation,
 } from './destinations.js';
+import { eventCutoff } from './event-cutoff.js';
 
 const destinations = schema.routineDestinations;
 const deliveries = schema.routineDeliveries;
@@ -458,7 +459,7 @@ export async function routineAttempts(tx: TenantTx, query: AttemptQuery) {
         query.eventId ? eq(deliveries.eventId, query.eventId) : undefined,
         query.status ? eq(deliveries.status, query.status) : undefined,
         query.since
-          ? sql`coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt}) >= ${query.since}::timestamptz`
+          ? sql`coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt}) >= ${eventCutoff(query.since, 'ceil')}::timestamptz`
           : undefined,
         query.cursor
           ? sql`(coalesce(${deliveries.lastAttemptAt}, ${deliveries.createdAt}), ${deliveries.id}) < (select coalesce(last_attempt_at, created_at), id from routine_deliveries where id = ${query.cursor})`

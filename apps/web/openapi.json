@@ -73094,6 +73094,10 @@
                           },
                           "highVolume": {
                             "type": "boolean"
+                          },
+                          "reporting": {
+                            "type": "boolean",
+                            "description": "Whether an enabled workflow reporting plan is saved. Without one, deliveries never appear in Automations."
                           }
                         },
                         "required": [
@@ -73112,7 +73116,8 @@
                           "createdAt",
                           "recommended",
                           "eventsLast7Days",
-                          "highVolume"
+                          "highVolume",
+                          "reporting"
                         ]
                       }
                     },

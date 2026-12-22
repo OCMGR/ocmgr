@@ -76,6 +76,41 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
       { channel: 'sink', status: 'saved' },
     ]);
   });
+  it('distinguishes sink holds from scheduled retries in receipts and attention filters', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const scope = { workspace, agents: [], reader: owner };
+    const sink = randomUUID();
+    const member = randomUUID();
+    const connection = await t.db.tenant(workspace, (tx) => seedConnection(tx));
+    await t.superuser.query(
+      `insert into sinks(id,workspace_id,name,kind,mapping,connection_id) values ($1,$2,'Contacts','crm','hubspot',$3)`,
+      [sink, workspace, connection],
+    );
+    await t.superuser.query('insert into members(id,workspace_id) values($1,$2)', [
+      member,
+      workspace,
+    ]);
+    const retry = new Date(Date.now() + 60000).toISOString();
+    await t.superuser.query(
+      `insert into sink_deliveries(workspace_id,sink_id,event_id,member_id,status,next_attempt_at,last_error) values
+       ($1,$2,$3,$4,'pending','9999-12-31T00:00:00Z','The sink connection changed; run sink verify again.'),
+       ($1,$2,$5,$4,'pending',$6,'Vendor busy')`,
+      [workspace, sink, randomUUID(), member, randomUUID(), retry],
+    );
+    for (const filter of [
+      { status: 'held' },
+      { attention: 'delivery' },
+      { attention: 'any' },
+      { status: 'attention' },
+    ] as const) {
+      const page = await t.db.tenant(workspace, (tx) => listOutbox(tx, filter, scope));
+      expect(page.deliveries).toMatchObject([{ status: 'held', nextAttemptAt: null }]);
+    }
+    const waiting = await t.db.tenant(workspace, (tx) =>
+      listOutbox(tx, { status: 'waiting' }, scope),
+    );
+    expect(waiting.deliveries).toMatchObject([{ status: 'waiting', nextAttemptAt: retry }]);
+  });
   it('groups successes across pages, isolates subscriptions and never exposes a callback body', async () => {
     const workspace = await seedWorkspace(t.system);
     const tenant = mcpTenantId(workspace, 'user:one');
@@ -156,6 +191,25 @@ describe.skipIf(databaseUrl() === null)('Outbox', () => {
         ])
       ).rows,
     ).toEqual([]);
+  });
+  it('keeps the full precision of both ends of an implicit seven-day window', async () => {
+    const workspace = await seedWorkspace(t.system);
+    const scope = { workspace, agents: [], reader: owner };
+    await t.db.tenant(workspace, async (tx) => {
+      await tx.execute(sql`
+        insert into outbox_deliveries(tenant,destination_id,event_key,transport_id,first_at,last_at,state)
+        select ${workspace}, 'des_date', label, label, stamp, stamp, 'received'
+        from (values
+          ('before', '2024-01-01T00:00:00.123456Z'::timestamptz),
+          ('first', '2024-01-01T00:00:00.123457Z'::timestamptz),
+          ('last', '2024-01-08T00:00:00.123456Z'::timestamptz),
+          ('after', '2024-01-08T00:00:00.123457Z'::timestamptz)
+        ) rows(label, stamp)
+      `);
+      const until = '2024-01-08T01:00:00.1234561+01:00';
+      const page = await listOutbox(tx, { until }, scope);
+      expect(page.deliveries.map((d) => d.eventId)).toEqual(['last', 'first']);
+    });
   });
   it('refuses unknown filters and unbounded windows, and reads older history with until alone', async () => {
     expect(OutboxQuery.safeParse({ destination: 'typo' }).success).toBe(false);

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { type Actor, RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
-import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction } from './action-access.js';
 import { openAttention, recoverAttention } from './attention.js';
@@ -685,6 +685,49 @@ export async function startRun(
   }
   return initial ? reportProgress(tx, a, { ...initial, run_id: id }) : showRun(tx, a, id);
 }
+function needsInput(step: z.infer<typeof transition>) {
+  return (
+    step.state === 'waiting' && ['approval_required', 'input_required'].includes(step.reason ?? '')
+  );
+}
+
+// Step keys are unique in each validated update. A request is local to the
+// run. A primary report can also clear a previous execution's failure on this
+// dispatch, while an executor may only clear its own exact operations.
+async function recoverSteps(
+  tx: TenantTx,
+  changes: z.infer<typeof transition>[],
+  run: string,
+  dispatch?: string,
+) {
+  const decided = changes.filter((s) => !needsInput(s)).map((s) => s.key);
+  const completed = changes
+    .filter((s) => s.state === 'completed' || s.state === 'skipped')
+    .map((s) => s.key);
+  const stepKey = sql`split_part(operation,':',2)`;
+  if (decided.length)
+    await recoverAttention(
+      tx,
+      dispatch
+        ? sql`run_id=${run} and ${inArray(stepKey, decided)} and operation like '%:request'`
+        : sql`run_id=${run} and ${inArray(
+            sql`operation`,
+            decided.map((k) => `${run}:${k}:executor:request`),
+          )}`,
+      'decided',
+    );
+  if (completed.length)
+    await recoverAttention(
+      tx,
+      dispatch
+        ? sql`dispatch_id=${dispatch} and ${inArray(stepKey, completed)} and operation like '%:failure'`
+        : sql`run_id=${run} and ${inArray(
+            sql`operation`,
+            completed.map((k) => `${run}:${k}:executor:failure`),
+          )}`,
+    );
+}
+
 export async function reportProgress(
   tx: TenantTx,
   a: OperationsAccess,
@@ -770,22 +813,10 @@ export async function reportProgress(
       .update(dispatches)
       .set({ state: q.state, updatedAt: new Date() })
       .where(eq(dispatches.id, d.id));
+  await recoverSteps(tx, q.steps, r.id, d.id);
   for (const step of q.steps) {
-    const needs =
-      step.state === 'waiting' &&
-      ['approval_required', 'input_required'].includes(step.reason ?? '');
+    const needs = needsInput(step);
     const prefix = `${r.id}:${step.key}:${step.attempt}:`;
-    if (!needs)
-      await recoverAttention(
-        tx,
-        sql`run_id=${r.id} and split_part(operation,':',2)=${step.key} and operation like '%:request'`,
-        'decided',
-      );
-    if (['completed', 'skipped'].includes(step.state))
-      await recoverAttention(
-        tx,
-        sql`dispatch_id=${d.id} and split_part(operation,':',2)=${step.key} and operation like '%:failure'`,
-      );
     if (needs || step.state === 'failed')
       await openAttention(
         tx,
@@ -919,14 +950,10 @@ async function delegatedProgress(
       }),
     trace ? { links: [trace] } : {},
   );
+  await recoverSteps(tx, q.steps, r.id);
   for (const s of q.steps) {
     const key = `${r.id}:${s.key}:executor`;
-    const needs =
-      s.state === 'waiting' && ['approval_required', 'input_required'].includes(s.reason ?? '');
-    if (!needs)
-      await recoverAttention(tx, sql`run_id=${r.id} and operation=${`${key}:request`}`, 'decided');
-    if (['completed', 'skipped'].includes(s.state))
-      await recoverAttention(tx, sql`run_id=${r.id} and operation=${`${key}:failure`}`);
+    const needs = needsInput(s);
     if (needs || s.state === 'failed')
       await openAttention(
         tx,
