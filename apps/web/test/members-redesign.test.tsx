@@ -59,10 +59,10 @@ describe('Members redesign views and scope', () => {
     server.use(http.get('/v1/connections', () => HttpResponse.json({ connections })));
     const { user, router } = mountAt('/members');
     await user.click(await screen.findByRole('button', { name: 'Filter' }));
-    await user.click(screen.getByRole('menuitemradio', { name: 'Source' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Source' }));
     await user.click(screen.getByRole('button', { name: 'Source' }));
     await user.click(await screen.findByRole('button', { name: 'Show more sources' }));
-    await user.click(screen.getByRole('menuitemradio', { name: /GitHub project 39/ }));
+    await user.click(screen.getByRole('menuitem', { name: /GitHub project 39/ }));
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({ connection: 'connection-39' }),
     );
@@ -94,9 +94,9 @@ describe('Members redesign views and scope', () => {
       );
       const { user, router } = mountAt(`/members?team=${team}`);
       await user.click(await screen.findByRole('button', { name: 'Filter' }));
-      await user.click(screen.getByRole('menuitemradio', { name: 'Organization' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Organization' }));
       await user.click(screen.getByRole('button', { name: 'Organization' }));
-      await user.click(await screen.findByRole('menuitemradio', { name: /Staff company/ }));
+      await user.click(await screen.findByRole('menuitem', { name: /Staff company/ }));
       await waitFor(() =>
         expect(router.state.location.search.organisation).toBe('domain:staff.test'),
       );
@@ -106,9 +106,9 @@ describe('Members redesign views and scope', () => {
   it.each(['true', 'only'])('omits community source counts in team scope %s', async (team) => {
     const { user } = mountAt(`/members?team=${team}`);
     await user.click(await screen.findByRole('button', { name: 'Filter' }));
-    await user.click(screen.getByRole('menuitemradio', { name: 'Source' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Source' }));
     await user.click(screen.getByRole('button', { name: 'Source' }));
-    expect(await screen.findByRole('menuitemradio', { name: 'GitHub' })).toBeVisible();
+    expect(await screen.findByRole('menuitem', { name: 'GitHub' })).toBeVisible();
   });
 
   it('lets a tag search reach the exact name after a page of substring matches', async () => {
@@ -128,14 +128,14 @@ describe('Members redesign views and scope', () => {
     );
     const { user, router } = mountAt('/members');
     await user.click(await screen.findByRole('button', { name: 'Filter' }));
-    await user.click(screen.getByRole('menuitemradio', { name: 'Tag' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Tag' }));
     await user.click(screen.getByRole('button', { name: 'Tag' }));
     fireEvent.change(screen.getByRole('searchbox', { name: 'Find tag' }), {
       target: { value: 'speaker' },
     });
     await user.click(await screen.findByRole('button', { name: 'Show more tags' }));
     await user.click(
-      await within(screen.getByRole('menu')).findByRole('menuitemradio', { name: 'Speaker' }),
+      await within(screen.getByRole('menu')).findByRole('menuitem', { name: 'Speaker' }),
     );
     await waitFor(() => expect(router.state.location.search).toMatchObject({ tag: 'Speaker' }));
   });
@@ -376,9 +376,7 @@ describe('Members redesign bulk actions', () => {
     const href = within(bar).getByRole('link', { name: 'Export' }).getAttribute('href') ?? '';
     expect(new URL(href, 'http://test').searchParams.get('member_ids')).toBe('mem-1,mem-2');
     await user.click(within(bar).getByRole('button', { name: 'Tag' }));
-    await user.click(
-      within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'champion' }),
-    );
+    await user.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'champion' }));
     await waitFor(() => expect(posts('/v1/tags/champion/members')).toHaveLength(1));
     expect(bodyOf(posts('/v1/tags/champion/members')[0])).toEqual({
       member_ids: ['mem-1', 'mem-2'],
@@ -387,12 +385,12 @@ describe('Members redesign bulk actions', () => {
     bar = await selectAll();
     await user.click(within(bar).getByRole('button', { name: 'Tag' }));
     await user.type(screen.getByRole('textbox', { name: 'New tag' }), 'new-label');
-    await user.click(screen.getByRole('menuitemradio', { name: 'Create tag “new-label”' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Create tag “new-label”' }));
     await waitFor(() => expect(posts('/v1/tags/new-label/members')).toHaveLength(1));
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Bulk actions' })).toBeNull());
     bar = await selectAll();
     await user.click(within(bar).getByRole('button', { name: 'Add to segment' }));
-    await user.click(screen.getByRole('menuitemradio', { name: 'Champions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Champions' }));
     await waitFor(() => expect(posts('/v1/segments/seg-1/members')).toHaveLength(1));
     expect(bodyOf(posts('/v1/segments/seg-1/members')[0])).toEqual({
       member_ids: ['mem-1', 'mem-2'],
@@ -518,7 +516,7 @@ describe('Members redesign bulk actions', () => {
     const { user } = mountAt('/members');
     const bar = await selectAll();
     await user.click(within(bar).getByRole('button', { name: 'Tag' }));
-    await user.click(screen.getByRole('menuitemradio', { name: 'champion' }));
+    await user.click(screen.getByRole('menuitem', { name: 'champion' }));
     expect(await screen.findByText('Tag could not be applied')).toBeVisible();
     expect(screen.getByRole('checkbox', { name: 'Select Person 1' })).toBeChecked();
     expect(within(bar).getByRole('button', { name: 'Tag' })).toBeEnabled();

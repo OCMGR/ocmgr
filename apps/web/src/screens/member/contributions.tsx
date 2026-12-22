@@ -10,6 +10,7 @@ import { activityHref, webHref } from '../../lib/href.js';
 import { sourceName } from '../../lib/language.js';
 import { deliveryLabel } from '../../lib/messaging.js';
 import { ViaTag } from '../../ui/LinkVia.js';
+import { Segmented } from '../../ui/LogTable.js';
 import { cx } from '../../ui/primitives.js';
 import { usePhone } from '../../ui/Shell.js';
 import { Tooltip } from '../../ui/Tooltip.js';
@@ -19,7 +20,6 @@ import { Glance } from './glance.js';
 import { LinkClicks } from './link-clicks.js';
 import { AddActivity } from './manual-activity.js';
 import { Retry, Skeleton, SourceGlyph, textAction } from './parts.js';
-import '../outbox.css';
 
 // Compact labels for the fixed member-history lane; the full feed keeps its sentences.
 const HISTORY_VERBS: Record<string, string> = {
@@ -56,6 +56,13 @@ export const monthYear = (value: string) =>
  * rail on an ordinary profile.
  */
 const HISTORY_PAGE = 25;
+type HistoryTab = 'all' | 'contributions' | 'events' | 'actions';
+const HISTORY_TABS: { value: HistoryTab; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'contributions', label: 'Contributions' },
+  { value: 'events', label: 'Milestones & events' },
+  { value: 'actions', label: 'Actions' },
+];
 export function Contributions({
   member,
   source,
@@ -65,7 +72,7 @@ export function Contributions({
 }) {
   const phone = usePhone();
   const enabled = useSession().data?.workflows;
-  const [tab, setTab] = useState('All');
+  const [tab, setTab] = useState<HistoryTab>('all');
   const navigate = useNavigate();
   const query = useActivityFeed({ memberId: member.memberId, source });
   const [visible, setVisible] = useState(HISTORY_PAGE);
@@ -128,7 +135,7 @@ export function Contributions({
                 )}
                 onClick={() => {
                   setVisible(HISTORY_PAGE);
-                  if (enabled) setTab('Contributions');
+                  if (enabled) setTab('contributions');
                   void navigate({
                     from: '/members/$id',
                     to: '/members/$id',
@@ -153,19 +160,23 @@ export function Contributions({
         <Glance key={member.memberId} member={member} source={source} />
       )}
       {enabled && (
-        <div className="ob-tabs">
-          {['All', 'Contributions', 'Actions'].map((t) => (
-            <button type="button" key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-              {t}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="History type"
+          options={HISTORY_TABS}
+          value={tab}
+          onChange={setTab}
+          className="max-w-full overflow-x-auto"
+        />
       )}
-      {enabled && tab === 'All' && !member.erasedAt && (
-        <MemberHistory key={member.memberId} member={member.memberId} />
+      {enabled && (tab === 'all' || tab === 'events') && !member.erasedAt && (
+        <MemberHistory
+          key={member.memberId + tab}
+          member={member.memberId}
+          {...(tab === 'events' ? { record: 'member_event' } : {})}
+        />
       )}
-      {enabled && tab === 'Actions' && !member.erasedAt && <Actions member={member.memberId} />}
-      {(!enabled || tab === 'Contributions' || !!member.erasedAt) && (
+      {enabled && tab === 'actions' && !member.erasedAt && <Actions member={member.memberId} />}
+      {(!enabled || tab === 'contributions' || !!member.erasedAt) && (
         <>
           <div className="hidden flex-wrap items-start gap-3 md:flex">
             <AddActivity memberId={member.memberId} />

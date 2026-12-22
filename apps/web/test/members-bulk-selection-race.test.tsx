@@ -61,7 +61,7 @@ it.each(['tag reselect', 'tag filter return', 'cards filter return'] as const)(
     try {
       if (mode.startsWith('tag')) {
         await user.click(within(bar).getByRole('button', { name: 'Tag' }));
-        await user.click(screen.getByRole('menuitemradio', { name: 'champion' }));
+        await user.click(screen.getByRole('menuitem', { name: 'champion' }));
       } else {
         expect(bar.closest('.mobile-bottom-bar')).toBeNull();
         await user.click(within(bar).getByRole('button', { name: 'Notify me' }));

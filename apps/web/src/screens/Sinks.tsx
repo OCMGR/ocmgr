@@ -64,7 +64,7 @@ import { Confirm } from '../ui/Confirm.js';
 import { inputClass } from '../ui/Field.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Control, cx, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
+import { Control, cx, moveInMenu, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { grouped } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
@@ -152,18 +152,7 @@ export function ActionMenu({
                 trigger.current?.focus();
                 return;
               }
-              const items = Array.from(
-                menu.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [],
-              );
-              const index = items.indexOf(document.activeElement as HTMLButtonElement);
-              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault();
-                const step = e.key === 'ArrowDown' ? 1 : -1;
-                items[(index + step + items.length) % items.length]?.focus();
-              } else if (e.key === 'Home' || e.key === 'End') {
-                e.preventDefault();
-                items[e.key === 'Home' ? 0 : items.length - 1]?.focus();
-              }
+              moveInMenu(e, menu.current);
             }}
             style={{ ...position, '--popover-origin': 'top right' } as CSSProperties}
             className="popover-enter floating fixed z-40 max-md:overflow-y-auto flex min-w-[200px] flex-col rounded-panel bg-ground py-1"

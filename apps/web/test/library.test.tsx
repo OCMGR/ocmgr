@@ -292,7 +292,11 @@ it('starts every menu label at the same edge, with the tick before a trailing co
     </Menu>,
   );
   await userEvent.click(screen.getByRole('button', { name: 'Saved segments' }));
-  const rows = within(screen.getByRole('menu')).getAllByRole('menuitemradio');
+  const menu = within(screen.getByRole('menu'));
+  // Choices say whether they are picked. An action isn't a choice.
+  const action = menu.getByRole('menuitem', { name: 'New segment' });
+  expect(action).not.toHaveAttribute('aria-checked');
+  const rows = [...menu.getAllByRole('menuitemradio'), action];
   expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual([
     'Champions',
     'Newcomers',
