@@ -1,0 +1,113 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { mountAt } from './render.js';
+import { reset, server, setAuth } from './server.js';
+
+beforeEach(reset);
+const row = (id: string, address: string, allowed: boolean) => ({
+  id,
+  agent: 'OpenClaw',
+  address,
+  allowed,
+  decided_at: '2026-12-21T12:00:00Z',
+});
+function fixture(rows: ReturnType<typeof row>[]) {
+  let current = rows;
+  const read = vi.fn(() =>
+    HttpResponse.json({
+      // The API puts allowed addresses first.
+      addresses: [...current].sort((a, b) => Number(b.allowed) - Number(a.allowed)),
+    }),
+  );
+  const change = vi.fn(async ({ request, params }) => {
+    const { allowed } = (await request.json()) as { allowed: boolean };
+    current = current.map((r) => (r.id === params.id ? { ...r, allowed } : r));
+    return HttpResponse.json(current.find((r) => r.id === params.id));
+  });
+  server.use(
+    http.get('/v1/run-link-addresses', read),
+    http.patch('/v1/run-link-addresses/:id', change),
+  );
+  return { read, change };
+}
+
+it('lets an owner stop and restore links to an address with no run to open', async () => {
+  setAuth({ workflows: true });
+  const { change } = fixture([
+    row('a1', 'https://gateway.example.com', true),
+    row('a2', 'https://old.example.com:8443', false),
+  ]);
+  const { user } = mountAt('/settings?section=access');
+  const section = within(await screen.findByRole('region', { name: 'Run links' }));
+  const hosts = () => section.getAllByText(/example\.com/).map((node) => node.textContent);
+  expect(hosts()).toEqual(['gateway.example.com', 'old.example.com:8443']);
+  expect(section.getByText('Allowed')).toBeVisible();
+  expect(section.getByText('Off')).toBeVisible();
+
+  await user.click(section.getByRole('button', { name: 'Stop linking to gateway.example.com' }));
+  await section.findByRole('button', { name: 'Allow links to gateway.example.com' });
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(section.queryByText('Allowed')).toBeNull();
+
+  await user.click(section.getByRole('button', { name: 'Allow links to old.example.com:8443' }));
+  await section.findByRole('button', { name: 'Stop linking to old.example.com:8443' });
+  // The API now lists the other address first. The rows must not swap.
+  expect(hosts()).toEqual(['gateway.example.com', 'old.example.com:8443']);
+});
+
+it('says when a change was not saved and keeps the old state', async () => {
+  setAuth({ workflows: true });
+  fixture([row('a1', 'https://gateway.example.com', true)]);
+  server.use(
+    http.patch('/v1/run-link-addresses/:id', () =>
+      HttpResponse.json({ error: { code: 'INTERNAL', message: 'Not saved.' } }, { status: 500 }),
+    ),
+  );
+  const { user } = mountAt('/settings?section=access');
+  const stop = await screen.findByRole('button', { name: /Stop linking to gateway/ });
+  await user.click(stop);
+  expect(await screen.findByText('Not saved.')).toBeVisible();
+  await waitFor(() => expect(stop).toBeEnabled());
+  expect(screen.getByText('Allowed')).toBeVisible();
+});
+
+it('offers a retry when the list does not load', async () => {
+  setAuth({ workflows: true });
+  fixture([row('a1', 'https://gateway.example.com', true)]);
+  let broken = true;
+  server.use(
+    http.get('/v1/run-link-addresses', () =>
+      broken
+        ? HttpResponse.json({ error: { code: 'INTERNAL', message: 'No.' } }, { status: 500 })
+        : undefined,
+    ),
+  );
+  const { user } = mountAt('/settings?section=access');
+  const section = within(await screen.findByRole('region', { name: 'Run links' }));
+  expect(section.getByText('Couldn’t load run links.')).toBeVisible();
+  broken = false;
+  await user.click(section.getByRole('button', { name: 'Try again' }));
+  expect(await section.findByText('gateway.example.com')).toBeVisible();
+});
+
+it('shows nothing before the first decision', async () => {
+  setAuth({ workflows: true });
+  const { read } = fixture([]);
+  mountAt('/settings?section=access');
+  await waitFor(() => expect(read).toHaveBeenCalled());
+  expect(await screen.findByRole('heading', { name: 'Agents & connectors' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Run links' })).toBeNull();
+});
+
+it.each([
+  ['a member', { workflows: true, role: 'member' as const }],
+  ['an instance with workflows off', { workflows: false }],
+])('does not ask for the list for %s', async (_, auth) => {
+  setAuth(auth);
+  const { read } = fixture([row('a1', 'https://gateway.example.com', true)]);
+  mountAt('/settings?section=access');
+  expect(await screen.findByRole('heading', { name: 'Agents & connectors' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Run links' })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+});
