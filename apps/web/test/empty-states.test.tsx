@@ -368,8 +368,8 @@ it.each([
     ),
   );
   mountAt(`/automations?${param}=${id}`);
-  await screen.findByText(/No matching runs/);
-  const detail = screen.getByRole('dialog', { name: title });
+  if (param === 'item') await screen.findByText(/No matching runs/);
+  const detail = await screen.findByRole(param === 'run' ? 'article' : 'dialog', { name: title });
   expect(await within(detail).findByText(/Greeting/)).toBeVisible();
   expect(screen.queryByTestId('automations-empty')).toBeNull();
 });

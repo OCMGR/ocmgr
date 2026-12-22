@@ -27,6 +27,8 @@ export const operationBindings = [
         id: c.req.param('id'),
         days: int(c, 'days'),
         revision: int(c, 'revision'),
+        measured: str(c, 'measured'),
+        timing: str(c, 'timing'),
         state: str(c, 'state'),
         member: str(c, 'member'),
         cursor: str(c, 'cursor'),
@@ -128,6 +130,7 @@ export const operationBindings = [
     path: '/automations',
     input: (c) =>
       only({
+        id: str(c, 'id'),
         workflow_id: str(c, 'workflow_id'),
         workflow: str(c, 'workflow'),
         executor: str(c, 'executor'),

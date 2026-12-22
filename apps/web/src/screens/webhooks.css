@@ -23,7 +23,6 @@
 }
 .oc p,
 .oc small,
-.oc-bar,
 .oc time {
   color: var(--color-muted);
   font-size: 13px;
@@ -67,7 +66,6 @@
 }
 .oc-line,
 .oc-row,
-.oc-hero,
 .oc-note,
 .oc-topic,
 .oc-tabs {
@@ -78,9 +76,6 @@
 }
 .oc-line {
   margin: 14px 0;
-}
-.oc-toolbar {
-  margin-top: 0;
 }
 .oc-tabs {
   background: var(--color-wash);
@@ -100,55 +95,10 @@
   box-shadow: 0 1px 3px #0002;
 }
 .oc-row,
-.oc-hero,
 .oc-note {
   justify-content: space-between;
   border-bottom: 1px solid var(--color-rule);
   padding: 15px 0;
-}
-.oc-hero {
-  border-top: 1px solid var(--color-rule);
-  margin: 20px 0;
-  padding: 36px 0;
-  gap: 24px;
-}
-.oc-hero > div:first-child,
-.oc-comparison {
-  flex: 1 1 330px;
-  min-width: 0;
-}
-.oc-hero h2 {
-  font-size: 20px;
-}
-.oc-hero p {
-  font-size: 18px;
-  color: inherit;
-  margin: 12px 0;
-}
-.oc-comparison strong {
-  font-size: 28px;
-  letter-spacing: -0.04em;
-  font-weight: 600;
-}
-.oc-bar {
-  display: grid;
-  grid-template-columns: 80px 1fr 38px 65px;
-  gap: 10px;
-  align-items: center;
-  margin-top: 10px;
-}
-.oc-bar > div {
-  background: var(--color-wash);
-  border-radius: 3px;
-  overflow: hidden;
-}
-.oc-bar > div > div {
-  height: 13px;
-  background: var(--color-accent);
-}
-.oc-bar:last-child > div > div {
-  background: var(--color-muted);
-  opacity: 0.5;
 }
 .oc-note {
   background: var(--color-wash);
@@ -173,7 +123,6 @@
 .oc-row p {
   margin: 2px 0;
 }
-.oc-cards,
 .oc-build {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -245,17 +194,12 @@
   .oc-inner {
     padding: 16px;
   }
-  .oc-build,
-  .oc-cards {
+  .oc-build {
     grid-template-columns: minmax(0, 1fr);
     gap: 15px;
   }
   .oc-build aside {
     position: static;
-  }
-  .oc-hero {
-    padding: 20px 0;
-    gap: 10px;
   }
   .oc-line {
     gap: 8px;

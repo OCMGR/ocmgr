@@ -14706,6 +14706,42 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "breakdown": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "reason": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "reason",
+                          "count"
+                        ]
+                      }
+                    },
+                    "examples": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "reason": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "reason",
+                          "name"
+                        ]
+                      }
+                    },
                     "candidates": {
                       "type": [
                         "number",
@@ -14825,6 +14861,32 @@
             },
             "required": false,
             "name": "member",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "after",
+                "before",
+                "same",
+                "unreported",
+                "reported"
+              ]
+            },
+            "required": false,
+            "name": "timing",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "yes"
+              ]
+            },
+            "required": false,
+            "name": "measured",
             "in": "query"
           },
           {
@@ -15052,6 +15114,18 @@
                         },
                         "before": {
                           "type": "number"
+                        },
+                        "afterReport": {
+                          "type": "number"
+                        },
+                        "beforeReport": {
+                          "type": "number"
+                        },
+                        "sameTime": {
+                          "type": "number"
+                        },
+                        "withoutReport": {
+                          "type": "number"
                         }
                       },
                       "required": [
@@ -15061,7 +15135,11 @@
                         "incomplete",
                         "excluded",
                         "acted",
-                        "before"
+                        "before",
+                        "afterReport",
+                        "beforeReport",
+                        "sameTime",
+                        "withoutReport"
                       ]
                     },
                     "previous": {
@@ -15087,6 +15165,18 @@
                         },
                         "before": {
                           "type": "number"
+                        },
+                        "afterReport": {
+                          "type": "number"
+                        },
+                        "beforeReport": {
+                          "type": "number"
+                        },
+                        "sameTime": {
+                          "type": "number"
+                        },
+                        "withoutReport": {
+                          "type": "number"
                         }
                       },
                       "required": [
@@ -15096,7 +15186,11 @@
                         "incomplete",
                         "excluded",
                         "acted",
-                        "before"
+                        "before",
+                        "afterReport",
+                        "beforeReport",
+                        "sameTime",
+                        "withoutReport"
                       ]
                     },
                     "entries": {
@@ -15149,6 +15243,9 @@
                               "null"
                             ]
                           },
+                          "timing": {
+                            "type": "string"
+                          },
                           "memberRef": {
                             "type": "string",
                             "pattern": "^\\{\\{datum:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\.(email|email_sha256|email_md5|name|first_name|last_name|company|title|(?:handle|external_id)\\.[a-z][a-z0-9_-]{0,63}|custom\\.[a-zA-Z0-9_-]{1,128}))?\\}\\}$(?![\\s\\S])/i"
@@ -15173,7 +15270,8 @@
                           "reason",
                           "observed",
                           "action",
-                          "actionAt"
+                          "actionAt",
+                          "timing"
                         ]
                       }
                     },
@@ -18461,6 +18559,15 @@
           {
             "schema": {
               "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "id",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "maxLength": 600
             },
             "required": false,
@@ -18634,6 +18741,55 @@
                               "null"
                             ]
                           },
+                          "subject": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "trigger": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "delivery": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "received_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "reason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "attention": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "kind": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "kind"
+                            ]
+                          },
                           "receipt": {
                             "type": [
                               "string",
@@ -18659,6 +18815,12 @@
                           "evidence",
                           "revision",
                           "step",
+                          "subject",
+                          "trigger",
+                          "delivery",
+                          "received_at",
+                          "reason",
+                          "attention",
                           "receipt",
                           "session_url"
                         ]

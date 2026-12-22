@@ -1,6 +1,6 @@
 import { RequestRefusedError } from '@ocmgr/core';
 import { lockWorkspace, schema, type TenantTx } from '@ocmgr/db';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { visibleAction as visible } from './action-access.js';
 import {
@@ -15,6 +15,7 @@ import { resolveMemberId, resolveMemberIds } from './member-resolution.js';
 import {
   checkOperations,
   conflict,
+  forbidden,
   type OperationsAccess,
   operationKey,
   pageInput,
@@ -346,30 +347,33 @@ export async function reportAction(
   tx: TenantTx,
   a: OperationsAccess,
   q: z.infer<typeof actionInput>,
+  reportOnly = false,
 ) {
   checkOperations();
+  if (reportOnly && (!q.run_id || q.parent_id))
+    return forbidden('A workflow reporter needs its own run and cannot link a parent action.');
   await lockWorkspace(tx, 'shared');
-  const member = await resolveMemberId(tx, q.member_id);
-  await erasedGuard(tx, [member]);
   let sourceSubscriptionId: string | null = null;
+  let recipients: (string | null)[] = [];
   if (q.run_id) {
-    const { d } = await workflowAccess(tx, a, q.run_id, true);
+    const { d, definition } = await workflowAccess(tx, a, q.run_id, true);
+    if (reportOnly && (!definition.webhook_key || a.principal !== `api:${definition.webhook_key}`))
+      return unavailable();
     sourceSubscriptionId = d.destinationId;
     const named = await tx.execute<{
       member: string | null;
     }>(sql`select payload->>'member_id' as member from outbound_events where id::text=${d.eventKey} and redacted_at is null
  union all select member_id::text from routine_deliveries where ${d.tenant === 'routine'} and id=${d.transportId} and destination_id=${d.destinationId}
  union all select member_id::text from agent_member_sends where id::text=${d.eventKey} and subscription_id=${d.destinationId}`);
-    // The run names the member as it was when the event left.
-    if (
-      !(await heldBy(
-        tx,
-        named.rows.map((r) => r.member),
-        member,
-      ))
-    )
+    recipients = named.rows.map((r) => r.member);
+    // A paired key can echo the delivered reference, never probe another
+    // member or discover which other ids now resolve to the same person.
+    if (reportOnly && !recipients.some((id) => id?.toLowerCase() === q.member_id.toLowerCase()))
       return unavailable();
   }
+  const member = await resolveMemberId(tx, q.member_id);
+  await erasedGuard(tx, [member]);
+  if (q.run_id && !(await heldBy(tx, recipients, member))) return unavailable();
   // A handed-over parent can still be named by an exact retry of its child.
   // In that case we may look up the operation but must never create one.
   const parentMatches =
@@ -405,12 +409,32 @@ export async function reportAction(
         eq(actions.principal, a.principal),
         eq(actions.clientId, a.client),
         eq(actions.operationKey, q.operation_key),
-        visible(a),
+        // A paired webhook has no general action visibility. Match only the
+        // operation on the dispatch just authorised, including on retries.
+        reportOnly
+          ? and(
+              eq(actions.runId, q.run_id ?? unavailable()),
+              eq(actions.sourceSubscriptionId, sourceSubscriptionId ?? unavailable()),
+              isNull(actions.parentId),
+              isNotNull(subjects.memberId),
+            )
+          : visible(a),
       ),
     )
     .for('update');
   if (!row) return unavailable();
   const r = row.action;
+  // Acknowledge the submitted update without reading back names, resolved
+  // identities, later state changes or evidence from other sources.
+  const acknowledge = () =>
+    reportOnly
+      ? actionDetail.parse({
+          ...project({ ...row, member: q.member_id }),
+          state: q.state,
+          evidence: 'reported',
+          history: [],
+        })
+      : readAction(tx, a, r.id);
   const sameAction =
     r.kind === q.kind &&
     r.runId === (q.run_id?.toLowerCase() ?? null) &&
@@ -428,7 +452,7 @@ export async function reportAction(
   // The original caller can repeat an update after an unmerge handed the
   // recorded id to somebody else. Only today's holder can add evidence.
   if (sameAction && row.member === q.member_id.toLowerCase() && prior?.state === q.state)
-    return readAction(tx, a, r.id);
+    return acknowledge();
   if (!parentMatches) return unavailable();
   if (!sameAction || !(await heldBy(tx, [await recordedFor(tx, row)], member)))
     return conflict('Operation already belongs to another action.');
@@ -446,7 +470,7 @@ export async function reportAction(
     if (!fresh && r.evidence === 'reported')
       await tx.update(actions).set({ state: q.state }).where(eq(actions.id, r.id));
   }
-  return readAction(tx, a, r.id);
+  return acknowledge();
 }
 
 // Seek both streams at the same microsecond boundary. The discriminator breaks

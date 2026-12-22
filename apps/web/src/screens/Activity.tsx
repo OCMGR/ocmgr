@@ -35,7 +35,7 @@ import { memberTotalLabel } from '../lib/member-total.js';
 import { deliveryLabel, messageLink, messagingLabel, receiptProvider } from '../lib/messaging.js';
 import { activityRoutingDraft } from '../lib/routing-draft.js';
 import { uniformSource } from '../lib/routing-sources.js';
-import { ago, dayKey, localMidnight } from '../lib/since.js';
+import { ago, dayKey, localDate, localMidnight } from '../lib/since.js';
 import { uiErrorText } from '../lib/ui-error-text.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
@@ -312,9 +312,6 @@ type ActivitySearch = {
   to?: string | undefined;
   connection?: string | undefined;
 };
-function localDate(at: Date) {
-  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
-}
 function ActivityList({
   search,
   onChange,

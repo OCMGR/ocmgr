@@ -32,6 +32,27 @@ After each important action add **Report Workflow Progress**, mapping Delivery I
 
 Keep the current fire URL, token, schedule and topic filters. In the destination detail, open Claude workflow reporting, choose a report-only key and name the steps. Save the plan, enable the reporter in Claude and paste the instructions into the routine. Use the subscription and delivery from the appended reference exactly. Open the linked session to review approval requests. The fire token cannot read progress. Check session history after an uncertain send because a second fire starts a new session.
 
+## Report a member action
+
+After a workflow performs a member action, send a separate `POST /v1/community-actions` with the same primary reporting credential. Use the `run_id` from the n8n claim or the first Zapier checkpoint (the ID output of Report Workflow Progress). Zapier 0.2.0 has no built-in member action reporting step. For other paired webhooks use the ID returned by `POST /v1/workflow-runs`.
+
+Map `member_id` to the UUID from the delivered event. If `member_ref` is wrapped in `{{datum:…}}`, use just the UUID inside. For example, replace both UUIDs below and include the run ID in the operation key.
+
+```json
+{
+  "run_id": "b1d4cf56-4c90-477d-aa6f-87da13ad4657",
+  "member_id": "10c74ebd-0ab0-4964-8518-1dc279188d36",
+  "kind": "welcome",
+  "state": "succeeded",
+  "operation_key": "welcome_b1d4cf56-4c90-477d-aa6f-87da13ad4657",
+  "update_id": "sent"
+}
+```
+
+Keep both keys stable on retry. For a later state change reuse the operation key and choose a new update ID. A report-only key receives an acknowledgement with empty history. It cannot read members or actions, link a parent action or report without its own current run. A step executor cannot report actions on behalf of the primary workflow.
+
+In Automations, open the run to check the reported action. In [Outcomes](outcomes.md), choose the same workflow and action kind to track whether a successful report came before the goal. The workflow's report alone cannot verify delivery or establish causation.
+
 ## Interfaces
 
 | REST | CLI | MCP |
@@ -42,6 +63,7 @@ Keep the current fire URL, token, schedule and topic filters. In the destination
 | POST /v1/workflow-runs | ocmgr events run start | start_workflow_run |
 | POST /v1/workflow-runs/{run_id}/updates | ocmgr events run report | report_workflow_progress |
 | POST /v1/automations/callback | ocmgr automations callback | automation_callback |
+| POST /v1/community-actions | ocmgr actions report | report_community_action |
 | GET /v1/automations | ocmgr automations list | list_automations |
 | GET /v1/workflow-runs/{id} | ocmgr events run show | get_workflow_run |
 
