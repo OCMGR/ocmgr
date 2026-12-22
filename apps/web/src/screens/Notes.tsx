@@ -148,7 +148,9 @@ export function Notes({
         ) : (
           <p className="text-base text-muted">Loading notes…</p>
         ))}
-      {notes.isError && <LoadError what="notes" onRetry={() => void notes.refetch()} />}
+      {notes.isError && (
+        <LoadError what="notes" reason={notes.error.message} onRetry={() => void notes.refetch()} />
+      )}
       {notes.data?.pages[0]?.notes.length === 0 && (
         <p className="text-base text-muted">No notes yet.</p>
       )}

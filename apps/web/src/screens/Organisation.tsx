@@ -902,11 +902,12 @@ function KeyPeople({
                     </CellAnchor>
                   </Link>
                 </Td>
-                <Td kind="meta" className="max-md:hidden">
-                  {championTag && <Tag>{championTag}</Tag>} {rank >= 0 && `#${rank + 1} active`}
+                <Td kind="meta" wrap className="max-md:hidden">
+                  {championTag && <Tag>{championTag}</Tag>}{' '}
+                  {rank >= 0 && <span className="whitespace-nowrap">#{rank + 1} active</span>}
                 </Td>
-                <Td className="max-md:hidden">
-                  <span className="flex gap-1">
+                <Td wrap className="max-md:hidden">
+                  <span className="flex flex-wrap gap-1">
                     {sources.slice(0, 2).map((s) => (
                       <SourceChip key={s} kind={s}>
                         {sourceName(s)}

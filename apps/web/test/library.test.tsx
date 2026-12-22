@@ -228,6 +228,30 @@ it('says what failed in the same words everywhere, with Try again', async () => 
   expect(retry).toHaveBeenCalled();
 });
 
+it('adds the server’s own reason to a failed load when given one', () => {
+  render(<LoadError what="notes" reason="You need read access." />);
+  expect(screen.getByRole('alert').textContent).toBe('Couldn’t load notes. You need read access.');
+});
+
+it('wraps what a cut would hide: hero facts, and cells of chips', () => {
+  render(
+    <>
+      <DetailHero name="Acme" meta={<span>acme.com · ~4,200 employees</span>} />
+      <Table label="Key people">
+        <TableBody>
+          <TableRow>
+            <Td>Priya</Td>
+            <Td wrap>champion #1 active</Td>
+          </TableRow>
+        </TableBody>
+      </Table>
+    </>,
+  );
+  expect(screen.getByText(/employees/).closest('.truncate')).toBeNull();
+  expect(screen.getByRole('cell', { name: 'Priya' })).toHaveClass('truncate');
+  expect(screen.getByRole('cell', { name: 'champion #1 active' })).toHaveClass('whitespace-normal');
+});
+
 it('folds optional settings away until asked', async () => {
   render(
     <Disclosure title="Connection settings" meta="Slack">

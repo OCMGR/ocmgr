@@ -190,7 +190,9 @@ export function MemberNotes({
         </form>
       )}
       {notes.isPending && <p className="text-base text-muted">Loading notes…</p>}
-      {notes.isError && <LoadError what="notes" onRetry={() => void notes.refetch()} />}
+      {notes.isError && (
+        <LoadError what="notes" reason={notes.error.message} onRetry={() => void notes.refetch()} />
+      )}
       {!canWrite && entries?.length === 0 && <p className="text-cell text-muted">No notes yet.</p>}
       {entries?.map((note) => (
         <NoteCard

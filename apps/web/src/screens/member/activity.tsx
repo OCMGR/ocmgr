@@ -106,7 +106,13 @@ export function ActivityTab({ memberId }: { memberId: string }) {
         </label>
       </div>
       {query.isPending && <p className="text-base text-muted">Reading…</p>}
-      {query.isError && <LoadError what="activity" onRetry={() => void query.refetch()} />}
+      {query.isError && (
+        <LoadError
+          what="activity"
+          reason={query.error.message}
+          onRetry={() => void query.refetch()}
+        />
+      )}
       {/* A failed read is said above; it is no evidence of an empty history. */}
       {!query.isPending && !query.isError && shown.length === 0 && (
         <p className="text-base text-muted">Nothing recorded yet.</p>
