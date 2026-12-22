@@ -358,7 +358,7 @@ export const report_community_action = defineTool({
       ctx.surface === 'web' && !ctx.agentChannel,
     );
 
-    return ctx.run((tx) => reportAction(tx, a, q));
+    return ctx.run((tx) => reportAction(tx, a, q, ctx.workflowReportOnly));
   },
 });
 export const list_attention_items = defineTool({
