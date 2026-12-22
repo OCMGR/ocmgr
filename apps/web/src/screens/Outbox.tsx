@@ -1002,7 +1002,7 @@ function Receipt({
       ) : row.sessionUrl ? (
         <p>Session link unavailable.</p>
       ) : null}
-      {target.runLabel && execution && (
+      {target.runLabel && execution ? (
         <a
           className="block w-fit text-accent-text"
           target="_blank"
@@ -1011,7 +1011,9 @@ function Receipt({
         >
           {target.runLabel}
         </a>
-      )}
+      ) : target.runLabel && run.data?.link ? (
+        <p>{run.data.link}</p>
+      ) : null}
       <Result status={row.status} />
       <p>{note}</p>
       <dl>
