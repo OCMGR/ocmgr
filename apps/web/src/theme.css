@@ -881,7 +881,24 @@ select:not([multiple]):not(.appearance-none):disabled {
 }
 .routing-slack-grid {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 204px 120px 132px 32px;
+  grid-template-columns: minmax(0, 1fr) 200px 120px 110px 96px;
+  padding-inline: 16px;
+}
+/* These rows also appear in Destinations, outside the Routing table. */
+.routing-list .routing-agent-grid {
+  padding-inline: 16px;
+}
+.routing-list .routing-agent-grid.routing-column-headings {
+  border-bottom: 0;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  background: var(--color-panel);
+}
+.routing-list .routing-agent-row {
+  border-block-width: 1px 0;
+}
+.routing-list .routing-agent-row > summary {
+  min-height: 68px;
+  padding-block: 12px;
 }
 .routing-agent-row[open] > summary {
   background: var(--color-accent-wash);
@@ -906,22 +923,43 @@ select:not([multiple]):not(.appearance-none):disabled {
     grid-column: 1 / 3;
     text-align: left;
   }
-  .routing-slack-grid {
-    grid-template-columns: 44px minmax(0, 1fr) 32px;
-    gap: 12px 0;
+  .routing-list > .routing-agent-row:first-of-type {
+    border-top: 0;
   }
-  .routing-slack-grid > :last-child {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .routing-slack-grid .routing-destination,
-  .routing-slack-grid .routing-deliveries,
-  .routing-slack-grid .routing-last {
-    grid-column: 2;
-    text-align: left;
-  }
-  .routing-column-headings {
+  .routing-agent-grid.routing-column-headings {
     display: none;
+  }
+  .routing-slack-grid {
+    grid-template-columns: minmax(0, 1fr) 166px 104px 84px 86px;
+    padding-inline: 12px;
+  }
+}
+@media (min-width: 768px) {
+  @container (max-width: 659px) {
+    .routing-slack-grid.routing-column-headings {
+      display: none;
+    }
+    .routing-slack-grid {
+      grid-template-columns: minmax(0, 1fr) 112px 96px;
+      row-gap: 8px;
+    }
+    .routing-column-headings + .routing-phone-row {
+      border-top: 0;
+    }
+    .routing-slack-grid .routing-destination {
+      grid-column: 1;
+      grid-row: 2;
+      gap: 12px;
+      padding-left: 16px;
+    }
+    .routing-slack-grid .routing-last {
+      grid-column: 2;
+      grid-row: 2;
+    }
+    .routing-actions {
+      grid-column: 3;
+      grid-row: 1 / 3;
+    }
   }
 }
 

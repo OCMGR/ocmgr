@@ -512,9 +512,12 @@ describe('Settings → Routing', () => {
     expect(everything).toHaveTextContent('Everything → #firehose');
     const row = everything.closest<HTMLElement>('.routing-slack-grid');
     if (!row) throw new Error('Missing Slack rule row');
-    const slack = within(row).getByText('Slack');
-    expect(slack).toBeVisible();
-    expect(slack.parentElement).toHaveTextContent('Slack · Any activity');
+    const trigger = within(row).getByText(/Any activity/);
+    expect(within(trigger).getByText('Slack')).toBeVisible();
+    expect(trigger).toHaveTextContent('Slack · Any activity');
+    const destination = within(row).getByText('#firehose').parentElement;
+    if (!destination) throw new Error('Missing #firehose destination');
+    expect(await within(destination).findByText('Slack')).toBeVisible();
     expect(everything).toHaveAccessibleDescription(
       'When someone in the community does anything on Slack',
     );

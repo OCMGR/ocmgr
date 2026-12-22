@@ -22,7 +22,13 @@ import { message } from './shared.js';
 type Routine = Destinations['destinations'][number];
 
 /** Rules describe the reaction. Outbox shows delivery history. */
-export function AgentRules({ owner, navigation }: { owner: boolean; navigation: ReactNode }) {
+export function AgentRules({
+  owner,
+  header,
+}: {
+  owner: boolean;
+  header: (action: ReactNode) => ReactNode;
+}) {
   const destinations = useDestinations();
   const search = useSearch({ from: '/settings' });
   const subscriptions = useEventSubscriptions();
@@ -40,7 +46,10 @@ export function AgentRules({ owner, navigation }: { owner: boolean; navigation: 
     void cache.invalidateQueries({ queryKey: ['destinations'] });
     void cache.invalidateQueries({ queryKey: ['destination'] });
   };
+  // Keep the subscription filter and its reset link even after the last result disappears.
+  const filtered = search.agent || search.grant || search.subscription || search.subscriber;
   const empty =
+    !filtered &&
     destinations.isSuccess &&
     subscriptions.isSuccess &&
     routines.length === 0 &&
@@ -51,16 +60,19 @@ export function AgentRules({ owner, navigation }: { owner: boolean; navigation: 
         subscriptions.data.subscriptions.filter((s) => s.active).length
       : undefined;
   return (
-    <section aria-label="Agent rules" className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-section font-semibold">Routing</h2>
-        {owner && (
-          <Control variant="accent" disabled={editing !== null} onClick={() => setEditing('new')}>
+    <section aria-label="Agent rules" className="plumbing-settings-page flex flex-col gap-6">
+      {header(
+        owner && (
+          <Control
+            variant="accent"
+            className="shrink-0 max-md:rounded-full"
+            disabled={editing !== null}
+            onClick={() => setEditing('new')}
+          >
             Add Claude routine
           </Control>
-        )}
-      </div>
-      {navigation}
+        ),
+      )}
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 text-cell">
         <span className="flex items-center gap-2 text-muted">
           {activeCount !== undefined && (
@@ -79,7 +91,7 @@ export function AgentRules({ owner, navigation }: { owner: boolean; navigation: 
         </Link>
       </div>
       {empty && (
-        <p className="text-base text-muted">
+        <p className="rounded-sheet border border-rule p-4 text-base text-muted">
           No agent rules yet.{' '}
           {owner ? 'Add a Claude routine, or ask' : 'Ask an owner to add a Claude routine, or ask'}{' '}
           ChatGPT to watch for something, such as when someone joins Champions.
@@ -107,26 +119,28 @@ export function AgentRules({ owner, navigation }: { owner: boolean; navigation: 
           </Link>
         </p>
       )}
-      <div className="routing-list">
-        <AgentRuleHeadings />
-        {!search.agent &&
-          !search.grant &&
-          routines.map((routine) => (
-            <RoutineRule
-              key={routine.id}
-              routine={routine}
-              owner={owner}
-              labels={labels}
-              triggers={triggers.data?.events ?? []}
-              editing={editing === routine.id}
-              editorOpen={editing !== null}
-              onEdit={() => setEditing(routine.id)}
-              onClose={() => setEditing(null)}
-              onSaved={saved}
-            />
-          ))}
-        <EventSubscriptions owner={owner} embedded />
-      </div>
+      {!empty && (
+        <div className="routing-list rounded-sheet border border-rule">
+          <AgentRuleHeadings />
+          {!search.agent &&
+            !search.grant &&
+            routines.map((routine) => (
+              <RoutineRule
+                key={routine.id}
+                routine={routine}
+                owner={owner}
+                labels={labels}
+                triggers={triggers.data?.events ?? []}
+                editing={editing === routine.id}
+                editorOpen={editing !== null}
+                onEdit={() => setEditing(routine.id)}
+                onClose={() => setEditing(null)}
+                onSaved={saved}
+              />
+            ))}
+          <EventSubscriptions owner={owner} embedded />
+        </div>
+      )}
       <div className="flex flex-wrap justify-between gap-3 text-fine">
         <span className="text-muted">Add or change subscriptions in your agent.</span>
         <a
