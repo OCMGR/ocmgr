@@ -46,6 +46,7 @@ import {
   SlackTargetPicker,
 } from '../../ui/SlackTargetPicker.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
+import { StatusDot } from '../../ui/StatusDot.js';
 import { TabBar, TabCount, tabClass } from '../../ui/Tabs.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip, tooltipOwnsKey } from '../../ui/Tooltip.js';
@@ -1294,7 +1295,7 @@ function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; p
             {connectionLabel(r)}
           </span>
           <span className="flex items-center gap-1.5 text-muted">
-            <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-healthy" />
+            <StatusDot tone="healthy" />
             Connected
           </span>
         </div>
