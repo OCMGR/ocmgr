@@ -179,13 +179,14 @@ class Reporting(unittest.TestCase):
 
     def test_invalid_webapp_settings_keep_the_whole_turn(self):
         for n, address in enumerate((None, 42, "https://hermes.example:65536",
-                                     "https://hermes.example:8443:443", "https://xn--a.example")):
+                                     "https://hermes.example:8443:443", "https://xn--a.example",
+                                     "https://xn--lsa.example")):
             with self.subTest(address=address):
                 self.webapp.public_url = address
                 self.inbound(n)
                 self.begin(n)
                 self.finish(n, completed=True)
-                reports = self.reports()[-2:]
+                reports = self.reports()[2 * n:]
                 self.assertEqual([r["update"]["state"] for r in reports], ["running", "completed"])
                 self.assertFalse(any("host_run" in r for r in reports))
 

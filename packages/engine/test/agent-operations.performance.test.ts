@@ -892,7 +892,10 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
       });
     await configure('Hermes');
     const session = { session: '20261222_010203_ab12cd' };
-    for (const ids of [{ job: 'a', run: 'b' }, { ...session, job: 'a' }]) {
+    for (const ids of [
+      { job: 'a', run: 'b' },
+      { ...session, job: 'a' },
+    ]) {
       const report = await send('Hermes', ids);
       expect(report.state).toBe('completed');
       const run = await t.db.tenant(ws, (tx) => showRun(tx, owner, report.id));

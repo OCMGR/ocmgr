@@ -37,14 +37,15 @@ def host_run(session_id):
     except Exception:
         # An older Hermes has no Webapp. Its settings are not a public contract.
         return None
-    if not isinstance(address, str) or len(address) > 304 or not isinstance(session_id, str):
+    if not isinstance(address, str) or not isinstance(session_id, str):
+        return None
+    if len(address) > 300 + len(":443"):
         return None
     match = _ADDRESS.fullmatch(address)
     if not match or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", session_id):
         return None
-    try:
-        match["host"].encode("ascii").decode("idna")
-    except UnicodeError:
+    # Python's IDNA codec accepts some labels the gateway URL parser rejects.
+    if any(label.startswith("xn--") for label in match["host"].split(".")):
         return None
     if match["port"] and int(match["port"]) > 65535:
         return None

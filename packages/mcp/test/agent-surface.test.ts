@@ -199,6 +199,7 @@ describe('OpenClaw and Hermes run links', () => {
       'https://gateway.example.com:65536',
       'https://gateway.example.com:8443:443',
       'https://xn--a.example',
+      'https://xn--lsa.example',
       'https://[::1]:65536',
       'https://gateway.example.com/',
       'https://gateway.example.com?next=https://evil.example',

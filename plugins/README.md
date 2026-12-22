@@ -80,8 +80,10 @@ The plugin reads the address from the profile's configuration. You do not enter 
 2. Restart the gateway and trigger a new test event.
 3. Sign in to Datum as an owner. Open the receipt in **Outbox** and choose **Allow links**.
 
-You choose once for each address, and you can [stop the links later](#link-runs-back-to-openclaw).
+You choose once for each Hermes address, and you can [stop the links later](#link-runs-back-to-openclaw).
+If OpenClaw shares the address, it needs separate approval.
 If the Webapp is off, or has no HTTPS public address, the plugin sends no address and no link appears.
+Use a lowercase ASCII hostname. The Hermes plugin skips IP literals and internationalised names, including `xn--` labels. It still reports progress.
 The older Hermes dashboard has a different address and gets no link.
 A reader still needs their own access to Hermes. Hermes can open its home page after a sign-in. Open the link again to see the chat.
 
@@ -141,7 +143,7 @@ The plugin reads the address from your OpenClaw configuration. You do not enter 
 2. Restart the gateway and trigger a new test event.
 3. Sign in to Datum as an owner. Open the receipt in **Outbox** and choose **Allow links**.
 
-You choose once for each address. Your choice applies to every run from that address.
+You choose once for each address. Your choice applies to every OpenClaw run from that address.
 To stop the links, open a run in **Automations** and choose **Stop linking**.
 At a terminal, use `ocmgr events run link --input '{"id":"…","address":"https://gateway.example.com","allowed":true}'`.
 If `gateway.publicOrigin` is not set, or the Control UI is off, the plugin sends no address and no link appears.
