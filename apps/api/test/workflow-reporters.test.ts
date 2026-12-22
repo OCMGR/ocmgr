@@ -297,7 +297,12 @@ describe.skipIf(!databaseUrl())('Scoped workflow reporters', () => {
       const input = {
         subscription: 'des_welcome',
         delivery: `webhook.${ws}.${event}.des_welcome`,
+        // Some agent clients fill optional fields instead of leaving them out.
+        execution_key: null,
+        previous_run: '',
+        reporting_host: null,
         update: {
+          external_id: '',
           sequence: 1,
           state: 'running',
           steps: [],

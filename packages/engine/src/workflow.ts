@@ -52,50 +52,63 @@ export const reportingInput = z.strictObject({
   plan,
 });
 export const reportingOutput = z.object({ revision: z.number(), enabled: z.boolean() });
+// Some agent clients, ChatGPT among them, fill every optional field instead of
+// leaving it out. Read null, an empty string or the nil UUID as "not supplied".
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+const blankAsMissing = (value: unknown) =>
+  value === null || value === '' || value === NIL_UUID ? undefined : value;
+const omittable = <T extends z.ZodType>(schema: T) =>
+  z.preprocess(blankAsMissing, schema.optional()).optional();
 const state = z.enum(['running', 'waiting', 'failed', 'completed', 'skipped']);
+const reason = z.enum([
+  'approval_required',
+  'input_required',
+  'connection',
+  'rejected',
+  'timeout',
+  'blocked',
+  'unknown',
+]);
 const transition = z.strictObject({
   key: operationKey,
   attempt: z.int().min(1).max(100).default(1),
   state,
-  reason: z
-    .enum([
-      'approval_required',
-      'input_required',
-      'connection',
-      'rejected',
-      'timeout',
-      'blocked',
-      'unknown',
-    ])
-    .optional(),
+  reason: omittable(reason).describe(
+    'Only for a waiting, failed or skipped step. Otherwise leave out.',
+  ),
 });
+const recordedTransition = transition.extend({ reason: reason.optional() });
 const update = z.strictObject({
   update_id: operationKey,
   sequence: z.int().positive(),
   state,
   steps: z.array(transition).max(20),
-  external_id: operationKey.optional(),
-  request_handoff: z.boolean().optional(),
-  traceparent: z
-    .string()
-    .max(55)
-    .refine((s) => !!linkFrom(s), 'Invalid W3C trace context.')
-    .optional(),
+  external_id: omittable(operationKey).describe('Your own run ID, if you have one.'),
+  request_handoff: omittable(z.boolean()),
+  traceparent: omittable(
+    z
+      .string()
+      .max(55)
+      .refine((s) => !!linkFrom(s), 'Invalid W3C trace context.'),
+  ),
 });
 export const runInput = z.strictObject({
-  delivery: z.string().min(1).max(512),
-  subscription: z.string().max(256),
-  execution_key: operationKey.default('initial'),
-  previous_run: z.uuid().optional(),
-  reporting_host: z
-    .enum(['Hermes', 'OpenClaw'])
-    .optional()
-    .describe(
-      'For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.',
-    ),
-  update: update.optional(),
+  delivery: z.string().min(1).max(512).describe('The full eventId of the event you received.'),
+  subscription: z.string().max(256).describe('The subscription ID that received the event.'),
+  execution_key: z
+    .preprocess(blankAsMissing, operationKey.default('initial'))
+    .describe('Leave out for the first run. Use a new key only to run the same event again.'),
+  previous_run: omittable(z.uuid()).describe(
+    'Leave out for the first run. To run the same event again, give the ID of its latest run.',
+  ),
+  reporting_host: omittable(z.enum(['Hermes', 'OpenClaw'])).describe(
+    'Leave out unless you are the Datum plugin in Hermes or OpenClaw. For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.',
+  ),
+  update: omittable(update).describe(
+    'Optional first report. Leave out to report later with report_workflow_progress.',
+  ),
 });
-export const progressInput = update.extend({ run_id: z.uuid(), handoff_id: z.uuid().optional() });
+export const progressInput = update.extend({ run_id: z.uuid(), handoff_id: omittable(z.uuid()) });
 export const runOutput = z.object({
   id: z.uuid(),
   state: z.string(),
@@ -130,7 +143,7 @@ export const runOutput = z.object({
       sequence: z.number(),
       at: z.string(),
       state: z.string(),
-      steps: z.array(transition),
+      steps: z.array(recordedTransition),
     }),
   ),
 });
@@ -393,13 +406,13 @@ export async function showRun(tx: TenantTx, a: OperationsAccess, id: string) {
 // The host is a precondition, not a credential. binding() still authenticates it.
 function hostUpdate(q: z.infer<typeof runInput>, definition: z.infer<typeof plan>) {
   const { reporting_host: host, update: observed } = q;
-  if (!host) return observed;
+  // The host only vouches for a supplied update, so alone it changes nothing.
+  if (!host || !observed) return observed;
   const keys = definition.steps
     .map((step) => step.key)
     .sort()
     .join(',');
   if (
-    !observed ||
     definition.agent !== host ||
     !q.subscription.startsWith('sub_') ||
     definition.executor ||
