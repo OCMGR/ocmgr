@@ -60,7 +60,7 @@ export async function redeliverGitHubFailures(options: {
       throw new GitHubAppError('GitHub hook delivery request could not be completed.');
     }
     if (!response.ok) {
-      await response.body?.cancel();
+      void response.body?.cancel().catch(() => undefined);
       throw new GitHubAppError(`GitHub hook delivery request failed (${response.status}).`);
     }
     return response;
@@ -134,7 +134,7 @@ export async function redeliverGitHubFailures(options: {
       if (!options.dryRun) {
         try {
           const accepted = await request(`/app/hook/deliveries/${delivery.id}/attempts`, 'POST');
-          await accepted.body?.cancel();
+          void accepted.body?.cancel().catch(() => undefined);
           result.requested++;
         } catch {
           // The outcome may be uncertain. The durable intent prevents a repeat.

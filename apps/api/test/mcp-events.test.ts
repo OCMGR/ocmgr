@@ -506,6 +506,32 @@ describe.skipIf(databaseUrl() === null)('hosted MCP Events', () => {
     expect(response.subscriptions[0]).toMatchObject({ mine: false, active: true });
     expect(JSON.stringify(response)).not.toContain(params.delivery.url);
   });
+  it('says whether the newest reporting plan is enabled', async () => {
+    const reporting = async () =>
+      (
+        await h.json<{ subscriptions: { reporting: boolean }[] }>('/v1/events/subscriptions', {
+          token: h.adminToken,
+        })
+      ).subscriptions.map((s) => s.reporting);
+    const save = (revision: number, enabled: boolean) =>
+      h.t.db.tenant(h.workspaceId, async (tx) => {
+        const [row] = await tx.select().from(schema.mcpSubscriptions);
+        if (!row) throw new Error('Missing subscription');
+        await tx.insert(schema.workflowDefinitions).values({
+          subscriptionId: row.id,
+          principal: row.principal,
+          clientId: row.clientId ?? '',
+          revision,
+          enabled,
+          plan: { name: 'Welcome', steps: [] },
+        });
+      });
+    expect(await reporting()).toEqual([false]);
+    await save(1, true);
+    expect(await reporting()).toEqual([true]);
+    await save(2, false);
+    expect(await reporting()).toEqual([false]);
+  });
   it('finds an old success without paging the rest of the tenant history', async () => {
     const [subscription] = await h.t.db.tenant(h.workspaceId, (tx) =>
       tx.select().from(schema.mcpSubscriptions),

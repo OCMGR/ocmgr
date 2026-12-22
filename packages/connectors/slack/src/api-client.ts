@@ -16,7 +16,7 @@
  * on `missing_scope`, `not_in_channel` and friends rather than on a message.
  */
 import { setTimeout as sleepTimer } from 'node:timers/promises';
-import { ConnectorRateLimitError } from '@ocmgr/core';
+import { ConnectorRateLimitError, connectorRetryAfterMs } from '@ocmgr/core';
 import {
   fetchForKind,
   ResponseBodyLimitError,
@@ -226,7 +226,7 @@ export class SlackClient {
         // Start releasing the response before waiting, handing off, or throwing.
         // Cancellation itself must not stall retries or replace the HTTP error.
         void res.body?.cancel().catch(() => undefined);
-        const wait = retryAfterMs(res.headers) ?? RATE_LIMIT_FALLBACK_MS;
+        const wait = retryAfterMs(res.headers, this.now()) ?? RATE_LIMIT_FALLBACK_MS;
         this.stats.rateLimited += 1;
         if (this.options.deferRateLimits) throw new ConnectorRateLimitError(wait / 1000);
         if (attempt >= this.maxRetries) {
@@ -270,7 +270,7 @@ export class SlackClient {
       }
       // Slack also signals a rate limit with a 200 and `error: ratelimited`.
       if (json.ok !== true && json.error === 'ratelimited') {
-        const wait = retryAfterMs(res.headers) ?? RATE_LIMIT_FALLBACK_MS;
+        const wait = retryAfterMs(res.headers, this.now()) ?? RATE_LIMIT_FALLBACK_MS;
         this.stats.rateLimited += 1;
         if (this.options.deferRateLimits) throw new ConnectorRateLimitError(wait / 1000);
         if (attempt >= this.maxRetries)
@@ -355,12 +355,8 @@ export class SlackClient {
 }
 
 /** `Retry-After` in milliseconds, or `null` when the header is missing or junk. */
-export function retryAfterMs(headers: Headers): number | null {
-  const raw = headers.get('retry-after');
-  if (raw === null) return null;
-  const seconds = Number.parseInt(raw, 10);
-  if (!Number.isFinite(seconds) || seconds < 0) return null;
-  return seconds * 1000;
+export function retryAfterMs(headers: Headers, now = Date.now()): number | null {
+  return connectorRetryAfterMs(headers.get('retry-after'), now);
 }
 
 function knownScopeList(value: unknown): string | undefined {

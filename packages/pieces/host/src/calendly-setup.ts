@@ -36,7 +36,7 @@ export async function resolveCalendlySetup(
     );
   }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
+    void response.body?.cancel().catch(() => undefined);
     throw new PieceCredentialError(accountLookupFailure('piece:calendly', response.status));
   }
   try {

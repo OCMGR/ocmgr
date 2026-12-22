@@ -1,6 +1,12 @@
 import { schema, type TenantTx } from '@ocmgr/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import { journal, openAttention, recoverAttention } from './attention.js';
+import {
+  journal,
+  type NewSourceIssue,
+  openAttention,
+  openSourceIssues,
+  recoverAttention,
+} from './attention.js';
 import { NOT_ZERO_PAGE_CLOSE } from './runs.js';
 import {
   type ConnectionHealthDescriptor,
@@ -90,6 +96,7 @@ export async function projectSources(
  join issue_occurrences o on o.item_id=i.id and i.episode=o.episode
  where i.source='source_connection' and split_part(i.source_key,':',1)=any(${sql.param(ids)}::text[])`);
   const prior = new Map(previous.rows.map((r) => [r.source_key, r]));
+  const newIssues: NewSourceIssue[] = [];
   for (const c of views) {
     const f = byId.get(c.id);
     if (!f || c.internal || c.direction === 'sink' || (c.connector ?? c.kind) === 'judgment')
@@ -146,12 +153,21 @@ export async function projectSources(
           return;
         }
         const operation = `source:${key}:${(old?.episode ?? 0) + 1}:${proof ?? ''}`;
+        if (!old) {
+          newIssues.push({
+            key,
+            reason: failed,
+            service: c.kind,
+            silent: initial.has(c.id),
+            operation,
+          });
+          return;
+        }
         await openAttention(
           tx,
           {
             source: 'source_connection',
             key,
-            silent: initial.has(c.id) && !old,
             principal: 'workspace',
             client: '',
             reason: failed,
@@ -252,6 +268,7 @@ export async function projectSources(
       f.intake ?? undefined,
     );
   }
+  await openSourceIssues(tx, newIssues);
   await tx.execute(sql`insert into attention_signals(source,delivery,service,reason,state,pending)
  select 'source_dirty',id::text,id::text,'checked','recovered',false from unnest(${keys}) x(id) on conflict(workspace_id,source,delivery) do nothing`);
   await tx.execute(

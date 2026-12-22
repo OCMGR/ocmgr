@@ -5,6 +5,7 @@ import { fillDeliveryMemberNames } from '@ocmgr/events';
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { attentionVisibility } from './attention.js';
+import { parseInstantBound } from './instant.js';
 import { resolveMemberIds } from './member-resolution.js';
 import { checkOperations, type OperationsAccess, pageInput } from './operations-access.js';
 
@@ -85,8 +86,9 @@ export async function listAutomations(
     if (q.workflow_id) checks.push(sql`workflow_id=${q.workflow_id}`);
     if (q.workflow) checks.push(sql`name=${q.workflow}`);
     if (q.executor) checks.push(sql`executor=${q.executor}`);
-    if (q.since) checks.push(sql`stamp>=${q.since}::timestamptz`);
-    if (q.until) checks.push(sql`stamp<${q.until}::timestamptz`);
+    if (q.since) checks.push(sql`stamp>=${parseInstantBound('since', q.since)}::timestamptz`);
+    if (q.until)
+      checks.push(sql`stamp<${parseInstantBound('since', q.until, 'until')}::timestamptz`);
     if (after)
       checks.push(
         t === after[2]

@@ -214,6 +214,8 @@ async function open(page: Page, path: string, empty = false) {
     '/v1/connections': { connections: [] },
     '/v1/sinks': { sinks: [] },
     '/v1/destinations': { destinations: [] },
+    '/v1/events/subscriptions': { subscriptions: [] },
+    '/oauth/connectors': { connectors: [] },
     '/v1/stats': { members: { community: 18402, active: 2 }, review: { open: 0 } },
     '/v1/attention/summary': { issues: 1, requests: 1, mine: 0, items: [], asOf: now },
     '/v1/outcomes': options,
@@ -256,7 +258,7 @@ async function open(page: Page, path: string, empty = false) {
         },
       });
     }
-    if (/^\/(auth|v1)\//.test(u.pathname)) return route.fulfill({ json: data[u.pathname] ?? {} });
+    if (/^\/(auth|oauth|v1)\//.test(u.pathname)) return route.fulfill({ json: data[u.pathname] ?? {} });
     return route.continue();
   });
   await page.goto(new URL(path, server.resolvedUrls?.local[0]).href);

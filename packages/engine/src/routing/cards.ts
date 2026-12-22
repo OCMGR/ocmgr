@@ -213,6 +213,31 @@ export async function releaseMemberCard(
 }
 
 /**
+ * Re-point a claim at the member the card is actually about.
+ *
+ * The claim and the card are read in separate transactions, with credential
+ * and network waits between them, so a split can commit in between and move
+ * the requested account to somebody else. Called inside the transaction that
+ * prepares the card, under the same graph fence, so the card, the cooldown
+ * and the record all name one member and no lock is held across the post.
+ * Refused with the usual cooldown error when that member's minute is taken;
+ * the transaction then rolls back and the original claim is still the one to
+ * give back.
+ */
+async function moveMemberCardClaim(
+  tx: TenantTx,
+  claim: MemberCardClaim,
+  memberId: string,
+  clock: () => Date,
+): Promise<MemberCardClaim> {
+  if (memberId === claim.memberId) return claim;
+  // The wait for credentials or a posting slot may have taken the whole minute.
+  const now = clock();
+  await releaseMemberCard(tx, claim, now);
+  return claimMemberCard(tx, memberId, now);
+}
+
+/**
  * The card for one member, with no delivery and no rule behind it.
  *
  * A member introduction leads with the profile. A selected contribution
@@ -433,7 +458,8 @@ async function sendMemberCardOnce(
       );
     }
   }
-  const now = (options.now ?? (() => new Date()))();
+  const clock = options.now ?? (() => new Date());
+  const now = clock();
   if (input.dryRun) {
     const preview = await previewTransaction(run, async (tx) => {
       const claimed = await claimMemberCard(tx, input.memberId, now);
@@ -462,7 +488,7 @@ async function sendMemberCardOnce(
   }
   // The cooldown, in its own short transaction: a bad destination is refused
   // above without spending anybody's minute.
-  const claim = await run(async (tx) => {
+  let claim = await run(async (tx) => {
     const claim = await claimMemberCard(tx, input.memberId, now);
     if (binding) await checkTeamCard(tx, binding.access, binding.id, claim.memberId);
     if (input.activityId !== undefined) {
@@ -519,10 +545,13 @@ async function sendMemberCardOnce(
    */
   const worthRetryingAtOnce = (err: unknown): boolean =>
     !(err instanceof MessageDeliveryError) || !err.retryable;
+  const possibleClaims = new Set([claim]);
   const giveBack = async (): Promise<void> => {
     if (posted) return;
     try {
-      await run((tx) => releaseMemberCard(tx, claim, now));
+      await run(async (tx) => {
+        for (const held of possibleClaims) await releaseMemberCard(tx, held, held.claimedAt);
+      });
     } catch {
       // A cooldown that outlives its send is a minute's wait, not a fault
       // worth replacing the caller's own error with.
@@ -560,20 +589,27 @@ async function sendMemberCardOnce(
             .channelId
         : (channelId as string);
     await options.pacer?.pace(conversation);
-    let sentMemberId = claim.memberId;
-    const result = await postPrepared(poster.poster, conversation, () =>
-      run(async (tx) => {
+    const result = await postPrepared(poster.poster, conversation, async () => {
+      const prepared = await run(async (tx) => {
         const subject = await loadMemberCard(tx, input.memberId, {
           footer,
           ...(input.activityId !== undefined ? { activityId: input.activityId } : {}),
           ...(options.publicUrl !== undefined ? { publicUrl: options.publicUrl } : {}),
         });
         if (userId !== undefined) await assertDmDestinationIsTeam(tx, input.connectionId, userId);
-        sentMemberId = subject.member.id;
-        if (binding) await checkTeamCard(tx, binding.access, binding.id, sentMemberId);
-        return buildRoutingMessage(subject);
-      }),
-    );
+        if (binding) await checkTeamCard(tx, binding.access, binding.id, subject.member.id);
+        // A split since the claim may have moved the account: charge the
+        // minute to the member this card is about, under this fence.
+        const moved = await moveMemberCardClaim(tx, claim, subject.member.id, clock);
+        // A commit can lose its acknowledgement. Remember the claim now so
+        // giveBack can release it even if run throws. A rollback leaves no match.
+        possibleClaims.add(moved);
+        return { message: buildRoutingMessage(subject), claim: moved };
+      });
+      claim = prepared.claim;
+      return prepared.message;
+    });
+    const sentMemberId = claim.memberId;
     // Slack has it. Whatever happens below, the minute has been spent on a
     // card somebody can see.
     posted = true;
@@ -662,7 +698,9 @@ async function sendMemberCardOnce(
     if (
       err instanceof RoutingDestinationNotTeamError ||
       err instanceof MemberErasedError ||
-      err instanceof RequestRefusedError
+      err instanceof RequestRefusedError ||
+      // The account moved to somebody whose card went out within the minute.
+      err instanceof RoutingTestCooldownError
     )
       throw err;
     return {

@@ -16,6 +16,19 @@ export function daysAgo(days: number, now: number = Date.now()): string {
   return at.toISOString();
 }
 
+// Interpret date filters in the same time zone as the displayed timestamps.
+export function localDate(at: Date) {
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+}
+
+/** Convert a date input to the start of that local day or the following one.
+ * Calendar days can be shorter or longer than 24 hours at a clock change. */
+export function localMidnight(day: string, next = false): string {
+  const at = new Date(`${day}T00:00:00`);
+  if (next) at.setHours(24, 0, 0, 0);
+  return at.toISOString();
+}
+
 /** The 90-day window the review detail and the member page both read. */
 export const NINETY_DAYS = 90;
 

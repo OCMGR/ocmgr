@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { schema } from '@ocmgr/db';
+import { createDb, schema } from '@ocmgr/db';
 import type { EventsClient, PublishInput } from '@ocmgr/events';
 import { recordEvent } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
@@ -30,6 +30,7 @@ import {
   signalSubject,
   webhookInput,
 } from '../src/signal-webhooks.js';
+import { measurePool } from './measure-pool.js';
 
 describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
   let t: TestDatabase;
@@ -121,6 +122,68 @@ describe.skipIf(databaseUrl() === null)('outcome measurement', () => {
         outcomeReport(tx, { id: p.id, limit: 1 }, true),
       ),
     ).rejects.toThrow();
+  });
+  it('shares activity and first-contribution work across plans while preserving their filters', async () => {
+    const ws = await seedWorkspace(t.system);
+    const activities = await t.db.tenant(ws, async (tx) => {
+      const connectionId = await seedConnection(tx);
+      const m = await seedIdentity(tx, connectionId);
+      await tx.execute(sql`insert into outcome_plans(name,request_key,state,since,definition)
+        select 'Plan '||n, n::text, case when n=13 then 'paused' else 'active' end,
+          case when n=10 then '2026-01-02T00:00:00Z' else '2026-01-01T00:00:00Z' end::timestamptz,
+          '{"goal":"contribution","audience":[],"hours":24,"once":true}'::jsonb ||
+          case when n<=6 then '{"start":"first"}'::jsonb
+               when n=11 then '{"start":"activity","startActivity":"reaction"}'::jsonb
+               when n=12 then '{"start":"activity","startActivity":"message","startSource":"slack"}'::jsonb
+               else '{"start":"activity","startActivity":"message","startSource":"github"}'::jsonb end
+        from generate_series(1,13) n`);
+      // Input order must not decide which event consumes a once-only plan.
+      // Plan 10 starts at the later event, so the earlier one cannot enrol it.
+      const ids = [];
+      for (const day of ['2026-01-02', '2026-01-01']) {
+        const [a] = await tx
+          .insert(schema.activityEvents)
+          .values({
+            connectionId,
+            identityId: m.id,
+            externalId: day,
+            type: 'message',
+            occurredAt: new Date(day),
+          })
+          .returning();
+        if (!a) throw Error('Missing activity');
+        ids.push(a.id);
+        await recordEvent(tx, {
+          topic: 'activity.created',
+          data: {
+            member_id: m.memberId,
+            identity_id: m.id,
+            activity_id: a.id,
+            connection_id: connectionId,
+            source: 'github',
+            type: 'message',
+            ref: null,
+            activity_at: a.occurredAt.toISOString(),
+          },
+        });
+      }
+      return ids;
+    });
+    const meter = measurePool(t.pool);
+    await createDb(meter.pool).tenant(ws, (tx) => enrolActivities(tx, activities));
+    const enrolled = await t.db.tenant(ws, (tx) =>
+      tx.execute(sql`select request_key::int n, c.activity_id
+      from outcome_cases c join outcome_plans p on p.id=c.plan_id order by n`),
+    );
+    expect(enrolled.rows).toEqual(
+      Array.from({ length: 10 }, (_, i) => ({
+        n: i + 1,
+        activity_id: activities[i === 9 ? 0 : 1],
+      })),
+    );
+    expect(
+      meter.statements.filter((q) => q.text.includes('enrol_outcome_for_holder')),
+    ).toHaveLength(2);
   });
   it('freezes tag eligibility at entry and preserves the cohort across a pause', async () => {
     const ws = await seedWorkspace(t.system);

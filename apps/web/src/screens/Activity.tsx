@@ -31,12 +31,11 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
 import { activityHref } from '../lib/href.js';
 import { sourceName } from '../lib/language.js';
-import { localDate, midnight } from '../lib/local-date.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { deliveryLabel, messageLink, messagingLabel, receiptProvider } from '../lib/messaging.js';
 import { activityRoutingDraft } from '../lib/routing-draft.js';
 import { uniformSource } from '../lib/routing-sources.js';
-import { ago, dayKey } from '../lib/since.js';
+import { ago, dayKey, localDate, localMidnight } from '../lib/since.js';
 import { uiErrorText } from '../lib/ui-error-text.js';
 import { SearchInput } from '../ui/Field.js';
 import { ViaTag } from '../ui/LinkVia.js';
@@ -344,8 +343,8 @@ function ActivityList({
     excludeActivityTags: search.exclude_activity_tag ? [search.exclude_activity_tag] : undefined,
   };
   const range = {
-    since: search.since ? midnight(search.since) : undefined,
-    until: search.until ? midnight(search.until, true) : undefined,
+    since: search.since ? localMidnight(search.since) : undefined,
+    until: search.until ? localMidnight(search.until, true) : undefined,
   };
   const replyFilter: FeedFilter = {
     ...base,
@@ -382,13 +381,13 @@ function ActivityList({
         : {
             ...base,
             ...range,
-            since: range.since ?? midnight(windowStart),
+            since: range.since ?? localMidnight(windowStart),
             sort: search.sort,
             firstContribution: search.first,
           };
   const query = useActivityFeed(filter, view !== 'presence' && view !== 'threads');
   const totalWindow = useActivityCount(
-    { ...base, since: midnight(windowStart) },
+    { ...base, since: localMidnight(windowStart) },
     view !== 'presence',
   );
   const older = useActivityCount(

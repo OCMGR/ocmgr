@@ -12,6 +12,7 @@ import {
 import { useSegments } from '../../api/segments.js';
 import { useSession } from '../../api/session.js';
 import { isMessagingConnection } from '../../lib/messaging.js';
+import type { routingDraftSearch } from '../../lib/routing-draft.js';
 import { defaultRoutingSource } from '../../lib/routing-sources.js';
 import { useToast } from '../../ui/Toast.js';
 
@@ -73,8 +74,8 @@ const blank = (): Draft => ({
   connectionId: '',
 });
 
-const useSettingsSearch = () => useSearch({ from: '/settings' });
-type Search = ReturnType<typeof useSettingsSearch>;
+type Search = ReturnType<typeof routingDraftSearch> & { rule?: 'new' };
+const useSettingsSearch = (): Search => useSearch({ from: '/settings' });
 
 /**
  * The draft the Activity feed hands over: its filters, and whether it was

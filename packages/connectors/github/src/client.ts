@@ -11,7 +11,7 @@
  * never wait or touch the network; `signal` aborts a sleep as well as a request.
  */
 import { setTimeout as sleepTimer } from 'node:timers/promises';
-import { ConnectorRateLimitError } from '@ocmgr/core';
+import { ConnectorRateLimitError, connectorRetryAfterMs } from '@ocmgr/core';
 import { fetchForKind, ResponseBodyLimitError, readBytesBounded } from '@ocmgr/egress';
 import { Octokit } from '@octokit/core';
 import { RequestError } from '@octokit/request-error';
@@ -186,8 +186,8 @@ export class GitHubClient {
   private retryWait(err: RequestError, attempt: number): number | null {
     const headers: Headers = err.response?.headers ?? {};
     if (err.status === 429 || (err.status === 403 && isRateLimited(headers, err.message))) {
-      const retryAfter = toNumber(headers['retry-after']);
-      if (retryAfter !== null) return retryAfter * 1000;
+      const retryAfter = connectorRetryAfterMs(headers['retry-after'], this.now());
+      if (retryAfter !== null) return retryAfter;
       if (toNumber(headers['x-ratelimit-remaining']) === 0) {
         return resetWaitMs(headers, this.now()) ?? SECONDARY_LIMIT_WAIT_MS;
       }

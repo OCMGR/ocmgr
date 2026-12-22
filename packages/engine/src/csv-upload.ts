@@ -11,8 +11,11 @@ import {
   type ActivityEvent,
   type Actor,
   CSV_UPLOAD_BATCH_TOO_LARGE,
+  CSV_UPLOAD_MAX_BATCH_BYTES,
   CsvColumnPlan,
+  CsvUploadFile,
   CsvUploadHeaders,
+  CsvUploadRow,
   type IdentityFragment,
   type LabelAssertion,
   WebhookResult,
@@ -29,7 +32,6 @@ import { reviewSavepoint } from './review-decide.js';
 import { storable } from './slack-export-upload.js';
 
 export const CSV_UPLOAD_ROWS = 1000;
-const MAX_BATCH_BYTES = 768 * 1024;
 
 export const CsvUploadBatch = z.strictObject({
   dry_run: z
@@ -46,15 +48,12 @@ export const CsvUploadBatch = z.strictObject({
     .describe(
       'When the file was read: the same for every batch of it. Must not be in the future (up to five minutes of clock skew is tolerated).',
     ),
-  file: z
-    .string()
-    .min(1)
-    .max(255)
-    .regex(/^[^/\\]+$/)
-    .describe("The file's name, without a folder. It selects the connection's columns plan."),
+  file: CsvUploadFile.describe(
+    "The file's name, without a folder. It selects the connection's columns plan.",
+  ),
   headers: CsvUploadHeaders.describe('The header row, in file order.'),
   rows: z
-    .array(z.array(z.string().max(100_000)).max(512))
+    .array(CsvUploadRow)
     .min(1)
     .max(CSV_UPLOAD_ROWS)
     .describe(`Up to ${CSV_UPLOAD_ROWS} data rows, each in header order.`),
@@ -92,7 +91,7 @@ export async function importCsvBatch(
   importRoot?: string,
 ): Promise<z.infer<typeof CsvUploadReceipt>> {
   const input = CsvUploadBatch.parse(raw);
-  if (Buffer.byteLength(JSON.stringify(input)) > MAX_BATCH_BYTES)
+  if (Buffer.byteLength(JSON.stringify(input)) > CSV_UPLOAD_MAX_BATCH_BYTES)
     throw new RequestRefusedError(
       'USAGE',
       'Split the file into batches smaller than 768 KiB.',

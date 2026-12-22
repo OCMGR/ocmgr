@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
-import { localDate, midnight } from '../lib/local-date.js';
+import { localDate, localMidnight } from '../lib/since.js';
 import { Control } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { ActionDrawer, Actions } from './Actions.js';
@@ -88,8 +88,8 @@ export function Automations() {
     ...(filters.origin ? { origin: filters.origin as NonNullable<Filter['origin']> } : {}),
     ...(filters.workflow ? { workflow: filters.workflow } : {}),
     ...(filters.executor ? { executor: filters.executor } : {}),
-    ...(filters.since ? { since: midnight(filters.since) } : {}),
-    ...(filters.until ? { until: midnight(filters.until, true) } : {}),
+    ...(filters.since ? { since: localMidnight(filters.since) } : {}),
+    ...(filters.until ? { until: localMidnight(filters.until, true) } : {}),
   };
   const results = useInfiniteQuery({
     queryKey: ['automations', session?.activeWorkspaceId, session?.user?.id, params],

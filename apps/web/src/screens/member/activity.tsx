@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { type SourceKind, useActivityFeed, useStats } from '../../api/queries.js';
 import { activityHref, displayUrl } from '../../lib/href.js';
 import { dayMonthYear, sourceName } from '../../lib/language.js';
+import { localMidnight } from '../../lib/since.js';
 import { ViaTag } from '../../ui/LinkVia.js';
 import { Control, cx, FilterChip, Lane, Menu, MenuItem, Panel } from '../../ui/primitives.js';
 import { SourceIcon } from '../../ui/SourceIcon.js';
@@ -18,7 +19,7 @@ export function ActivityTab({ memberId }: { memberId: string }) {
     memberId,
     source,
     type,
-    since: since ? new Date(`${since}T00:00:00`).toISOString() : undefined,
+    since: since ? localMidnight(since) : undefined,
   });
   const shown = query.data?.pages.flatMap((p) => p.events) ?? [];
   const sources = Object.keys(stats.data?.identities.bySource ?? {}) as SourceKind[];
