@@ -230,4 +230,15 @@ describe('Reports community pulse', () => {
     act(() => release?.());
     await waitFor(() => expect(figures).toHaveAttribute('aria-busy', 'false'));
   });
+
+  it('shows large figures and the change in full', async () => {
+    const pulse = { ...sample(), activeMembers: 1284302, events: 9217000, previousEvents: 8450000 };
+    server.use(http.get('/v1/stats', () => HttpResponse.json({ ...STATS, pulse })));
+    mountAt('/reports');
+    const figures = within(await screen.findByLabelText('Community figures', { selector: 'dl' }));
+    expect(await figures.findByText('1,284,302')).toBeVisible();
+    expect(figures.getByText('9,217,000')).toBeVisible();
+    // The change goes under its number when both do not fit on one line.
+    expect(figures.getByText('+9% vs previous 28 days').parentElement).toHaveClass('flex-wrap');
+  });
 });

@@ -12,13 +12,31 @@ export function FactStrip({
   children,
   columns = 4,
   phoneColumns = 2,
+  stack = false,
 }: {
   label: string;
   children: ReactNode;
   /** `auto` shares the row between however many facts there are. */
   columns?: 2 | 3 | 4 | 'auto';
   phoneColumns?: 2 | 3;
+  /**
+   * For a strip in a pane that can be narrow in a wide window. Under 480px of
+   * its own width, each fact is a row: the label, then its number. Under
+   * 240px the number goes below its label.
+   */
+  stack?: boolean;
 }) {
+  if (stack)
+    return (
+      <div className="@container">
+        <dl
+          aria-label={label}
+          className="grid divide-y divide-rule rounded-sheet border border-rule @[480px]:auto-cols-fr @[480px]:grid-flow-col @[480px]:divide-x @[480px]:divide-y-0 @[240px]:@max-[480px]:[&>div]:flex-row @[240px]:@max-[480px]:[&>div]:items-baseline @[240px]:@max-[480px]:[&>div]:justify-between @[240px]:@max-[480px]:[&_dd]:justify-end @[240px]:@max-[480px]:[&_dt]:shrink-0"
+        >
+          {children}
+        </dl>
+      </div>
+    );
   return (
     <dl
       aria-label={label}
@@ -51,11 +69,11 @@ export function Fact({
   return (
     <div className="flex min-w-0 flex-col gap-1 px-4 py-3">
       <dt className="truncate text-fine text-muted">{label}</dt>
-      <dd className="flex min-w-0 items-baseline gap-2">
+      {/* A note that does not fit beside its number goes under it. */}
+      <dd className="flex min-w-0 flex-wrap items-baseline gap-x-2">
         <span
           className={cx(
-            // The note gives way first: a cut number is a wrong number.
-            'max-w-full shrink-0 truncate text-fact font-semibold tabular-nums',
+            'max-w-full shrink-0 break-words text-fact font-semibold tabular-nums',
             positive ? 'text-healthy' : 'text-ink',
           )}
         >

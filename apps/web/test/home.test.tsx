@@ -331,7 +331,11 @@ describe('Home digest', () => {
       ),
     );
     const { user } = mountAt('/');
-    expect(await screen.findByRole('alert')).toHaveTextContent('Database unavailable');
+    // What the server said, and what to do about it.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn’t load this period’s numbers. Database unavailable. The database isn't answering. Try again in a moment.",
+    );
+    expect(screen.getByText('About these periods')).toBeInTheDocument();
     expect(screen.queryByText('Nothing needs you this week')).toBeNull();
     fail = false;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
@@ -340,6 +344,34 @@ describe('Home digest', () => {
         '412',
       ),
     ).toBeVisible();
+  });
+
+  it('keeps the server’s message and the way in when the session has ended', async () => {
+    server.use(
+      http.get('/v1/digest', () =>
+        HttpResponse.json(
+          { error: { code: 'UNAUTHENTICATED', message: 'This session has expired' } },
+          { status: 401 },
+        ),
+      ),
+    );
+    mountAt('/');
+    expect(await screen.findByRole('alert')).toHaveTextContent('This session has expired');
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/');
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('explains the periods beside the switch in a workspace with no data', async () => {
+    server.use(http.get('/v1/connections', () => HttpResponse.json({ connections: [] })));
+    const { user } = mountAt('/');
+    await screen.findByRole('link', { name: 'Connect source →' });
+    await user.hover(screen.getByText('About these periods'));
+    const explanation = await screen.findByRole('dialog', { name: 'About these periods' });
+    expect(explanation).toHaveTextContent('Closed UTC periods');
+    expect(within(explanation).getByRole('link', { name: /Learn more/ })).toHaveAttribute(
+      'href',
+      expect.stringContaining('how-the-community-did'),
+    );
   });
 
   it('handles caught-up, absent thread sources and partial failures without inventing zeros', async () => {
@@ -519,4 +551,46 @@ it('keeps pinned segments readable on a narrow screen', async () => {
   // it is not a "community members" headline.
   expect(within(section).getByText(/^(people|person) in it$/)).toBeVisible();
   expect(within(section).queryByText(/community members/)).toBeNull();
+});
+
+it('gives pinned segment counts their full width on a phone', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: media === '(max-width: 767px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  try {
+    const {
+      filterCount: _count,
+      evaluatedAt: _at,
+      ...segment
+    } = SEGMENTS[0] as (typeof SEGMENTS)[0];
+    server.use(
+      http.get('/v1/segments', () =>
+        HttpResponse.json({
+          segments: [
+            {
+              ...segment,
+              name: 'Champions',
+              pinned: true,
+              memberCount: 1284302,
+              enteredLast7d: 12480,
+              leftLast7d: 7,
+            },
+          ],
+          total: 1,
+          limit: 100,
+        }),
+      ),
+    );
+    mountAt('/');
+    const section = await screen.findByRole('region', { name: 'Pinned segments' });
+    const row = within(section).getByRole('row', { name: /Champions/ });
+    expect(within(row).getAllByRole('cell')).toHaveLength(2);
+    expect(row).toHaveTextContent('+12,480 entered · −7 left');
+    expect(row).toHaveTextContent('1,284,302');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

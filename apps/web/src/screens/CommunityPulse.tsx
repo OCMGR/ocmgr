@@ -80,9 +80,7 @@ export function CommunityPulse() {
             title="Your community, right now"
             description={
               since
-                ? change === undefined
-                  ? `Community activity in the last ${since}`
-                  : `Activity in the last ${since}, against the ${since} before`
+                ? `Community activity in the last ${since}`
                 : 'Finding your community’s activity window…'
             }
           />
@@ -135,7 +133,7 @@ export function CommunityPulse() {
           )}
           aria-busy={query.isPending || stale}
         >
-          <FactStrip label="Community figures" columns={3} phoneColumns={3}>
+          <FactStrip label="Community figures" stack>
             <Fact label="Active members" value={pulse ? grouped(pulse.activeMembers) : '—'} />
             {/*
              * The note compares the numbers with the previous window. With no
@@ -144,7 +142,9 @@ export function CommunityPulse() {
             <Fact
               label="Events"
               value={pulse ? grouped(pulse.events) : '—'}
-              {...(change === undefined ? {} : { note: `${change > 0 ? '+' : ''}${change}%` })}
+              {...(change === undefined
+                ? {}
+                : { note: `${change > 0 ? '+' : ''}${change}% vs previous ${since}` })}
             />
             <Fact label="Countries" value={pulse ? grouped(pulse.countries) : '—'} />
           </FactStrip>

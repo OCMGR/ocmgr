@@ -93,8 +93,14 @@ it('displays an inert image, retains table rows, and rerenders palettes with URL
   const { user, unmount } = mountAt('/reports?open=a1000000-0000-4000-8000-000000000001');
   const image = await screen.findByRole('img', { name: report.name });
   expect(image.getAttribute('src')).toMatch(/^blob:chart-/);
-  expect(document.querySelector('.report-chart svg')).toBeNull();
+  // The chart is an image, never SVG in our own page.
+  const chart = screen.getByRole('region', { name: report.name });
+  expect(chart).toContainElement(image);
+  expect(chart.querySelector('svg')).toBeNull();
   expect(await screen.findByRole('cell', { name: '42' })).toBeVisible();
+  expect(screen.getByLabelText('Chart colors')).toHaveAccessibleDescription(
+    'Chart colors apply to the series or to a numeric color scale.',
+  );
   await user.selectOptions(screen.getByLabelText('Chart colors'), 'diverging');
   await waitFor(() =>
     expect(requests.at(-1)).toMatchObject({ format: 'svg', palette: 'diverging' }),
@@ -240,3 +246,43 @@ it.each([
     expect(embed).not.toHaveBeenCalled();
   },
 );
+
+const run = (rows: Record<string, unknown>[]) =>
+  server.use(
+    http.get('/v1/reports', () =>
+      HttpResponse.json({ reports: [{ ...report, chart: null, chart_type: 'Table' }] }),
+    ),
+    http.post('/v1/reports/:id/run', () =>
+      HttpResponse.json({
+        report: { ...report, chart: null },
+        format: 'json',
+        rows,
+        columns: [
+          { name: 'channel', type: '25' },
+          { name: 'members', type: '23' },
+        ],
+        duration_ms: 1,
+        truncated: false,
+      }),
+    ),
+  );
+
+it('shows the whole of a long text value, and keeps a number on one line', async () => {
+  const channel = 'Questions about self-hosting, upgrades and moving from another community tool';
+  run([{ channel, members: 1284302 }]);
+  mountAt(`/reports?open=${report.id}`);
+  const cell = await screen.findByRole('cell', { name: channel });
+  expect(cell).toHaveClass('whitespace-normal');
+  expect(cell).not.toHaveClass('truncate');
+  expect(screen.getByRole('cell', { name: '1284302' })).toHaveClass('whitespace-nowrap');
+});
+
+it('names the columns of a result with no rows', async () => {
+  run([]);
+  mountAt(`/reports?open=${report.id}`);
+  expect(await screen.findByText('No rows for this range')).toBeVisible();
+  expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
+    'channel',
+    'members',
+  ]);
+});

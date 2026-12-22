@@ -172,3 +172,107 @@ it('names each folded filter on a phone and takes it off', async () => {
     expect(seen.at(-1)?.has('workflow')).toBe(false);
   });
 });
+
+const delivery = {
+  id: 'd1',
+  destinationId: 'dest-1',
+  topic: 'member.created',
+  subject: 'Ada Lovelace',
+  createdAt: at,
+  updatedAt: at,
+  status: 'received',
+  channel: 'webhook',
+  attempts: 1,
+};
+const event = {
+  id: 'e1',
+  topic: 'member.created',
+  occurredAt: at,
+  status: 'published',
+  payload: {},
+};
+
+/** Three lists that show one page at a time, and the words each one uses. */
+const paged = [
+  {
+    path: '/outbox',
+    url: '/v1/events/outbox',
+    body: (id: string, nextCursor: string | null) => ({
+      deliveries: [{ ...delivery, id, subject: `Subject ${id}` }],
+      nextCursor,
+      remoteThrough: at,
+    }),
+    text: (id: string) => `Subject ${id}`,
+    older: 'Older deliveries',
+    newer: 'Newer',
+    failed: 'Couldn’t load older deliveries.',
+  },
+  {
+    path: '/outbox?view=events',
+    url: '/v1/events',
+    body: (id: string, nextCursor: string | null) => ({
+      events: [{ ...event, id, topic: id === 'one' ? 'member.created' : 'member.merged' }],
+      nextCursor,
+    }),
+    text: (id: string) => (id === 'one' ? /created|joined|added|new/i : /merge/i),
+    older: 'Older events',
+    newer: 'Newer',
+    failed: 'Couldn’t load older events.',
+  },
+  {
+    path: '/attention',
+    url: '/v1/attention',
+    body: (id: string, nextCursor: string | null) => ({
+      items: [{ ...issue, id, service: `Service ${id}` }],
+      nextCursor,
+    }),
+    text: (id: string) => `Service ${id}`,
+    older: 'Next',
+    newer: 'Previous',
+    failed: 'Couldn’t load the next page.',
+  },
+];
+
+it.each(paged)('keeps the page on screen when an older one fails: $path', async (list) => {
+  let failing = true;
+  server.use(
+    http.get(list.url, ({ request }) => {
+      if (!new URL(request.url).searchParams.get('cursor'))
+        return HttpResponse.json(list.body('one', 'more'));
+      return failing ? broken() : HttpResponse.json(list.body('two', null));
+    }),
+  );
+  const { user } = mountAt(list.path);
+  const row = (id: string) => ({
+    name: typeof list.text(id) === 'string' ? new RegExp(String(list.text(id))) : list.text(id),
+  });
+  await user.click(await screen.findByRole('button', { name: list.older }));
+  expect(await screen.findByText(list.failed)).toBeVisible();
+  expect(screen.getByRole('row', row('one'))).toBeVisible();
+  // The page on screen is still the first one, so there is nothing newer.
+  expect(screen.queryByRole('button', { name: list.newer })).toBeNull();
+  // Both ways to ask again ask for the page that failed.
+  await user.click(screen.getByRole('button', { name: list.older }));
+  expect(await screen.findByText(list.failed)).toBeVisible();
+  failing = false;
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('row', row('two'))).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  await user.click(screen.getByRole('button', { name: list.newer }));
+  expect(await screen.findByRole('row', row('one'))).toBeVisible();
+});
+
+it('does not show one filter’s rows in place of another’s', async () => {
+  server.use(
+    http.get('/v1/attention', ({ request }) =>
+      new URL(request.url).searchParams.get('kind')
+        ? broken()
+        : HttpResponse.json({ items: [issue], nextCursor: null }),
+    ),
+  );
+  const { user } = mountAt('/attention');
+  await screen.findByRole('row', { name: /HubSpot/ });
+  await user.click(screen.getByRole('button', { name: /^Requests/ }));
+  expect(await screen.findByText('Couldn’t load issues and requests.')).toBeVisible();
+  expect(screen.queryByRole('row', { name: /HubSpot/ })).toBeNull();
+});

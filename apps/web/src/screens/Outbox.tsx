@@ -53,6 +53,7 @@ import {
   Th,
 } from '../ui/Table.js';
 import { Toolbar } from '../ui/Toolbar.js';
+import { usePages, useShownPage } from '../ui/usePages.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { useWidth } from '../ui/useWidth.js';
 
@@ -178,29 +179,34 @@ function Outcome({ d }: { d: Delivery }) {
   );
 }
 
-function usePages() {
-  const [pages, setPages] = useState<string[]>([]);
-  return {
-    cursor: pages.at(-1),
-    reset: () => setPages([]),
-    footer: (colSpan: number, older: string, next?: string) => (
-      <TableFooter
-        colSpan={colSpan}
-        action={
-          (pages.length > 0 || next) && (
-            <span className="flex items-center gap-2">
-              {pages.length > 0 && (
-                <Control onClick={() => setPages(pages.slice(0, -1))}>Newer</Control>
-              )}
-              {next && <Control onClick={() => setPages([...pages, next])}>{older}</Control>}
-            </span>
-          )
-        }
-      >
-        Times shown in {zoneName()}
-      </TableFooter>
-    ),
-  };
+/** What is loaded and the way to newer and older pages, under a list. */
+function PageFooter({
+  colSpan,
+  older,
+  next,
+  shown,
+}: {
+  colSpan: number;
+  older: string;
+  next: string | null | undefined;
+  shown: { pages: string[]; go: (pages: string[]) => void };
+}) {
+  const { pages, go } = shown;
+  return (
+    <TableFooter
+      colSpan={colSpan}
+      action={
+        (pages.length > 0 || next) && (
+          <span className="flex items-center gap-2">
+            {pages.length > 0 && <Control onClick={() => go(pages.slice(0, -1))}>Newer</Control>}
+            {next && <Control onClick={() => go([...pages, next])}>{older}</Control>}
+          </span>
+        )
+      }
+    >
+      Times shown in {zoneName()}
+    </TableFooter>
+  );
 }
 export function Outbox() {
   const search = useSearch({ from: '/outbox' });
@@ -336,7 +342,8 @@ function Deliveries({
   const search = useSearch({ from: '/outbox' });
   const pages = usePages();
 
-  const enabled = useSession().data?.workflows;
+  const session = useSession().data;
+  const enabled = session?.workflows;
 
   const [comfortable, setComfortable] = useState(false);
   const [more, setMore] = useState(false);
@@ -441,9 +448,14 @@ function Deliveries({
     retry: false,
     queryFn: async () => unwrap(await api.GET('/v1/events/outbox', { params: { query: params } })),
   });
+  const page = useShownPage(
+    JSON.stringify([session?.activeWorkspaceId, query, range]),
+    pages,
+    list,
+  );
   // Pin the list while reading. A new delivery or a change to the active
   // filter (e.g. a request being answered) must not evict an open receipt.
-  const original = list.data?.deliveries.find((d) => d.id === selected);
+  const original = page.data?.deliveries.find((d) => d.id === selected);
   const receipt = useQuery({
     queryKey: ['outbox', 'receipt', selected, since],
     enabled: isPending(original),
@@ -462,7 +474,7 @@ function Deliveries({
       isPending(state.data === undefined ? original : state.data) ? 10000 : false,
   });
   const active = original && receipt.data !== undefined ? receipt.data : original;
-  const rows = (list.data?.deliveries ?? []).map((d) =>
+  const rows = (page.data?.deliveries ?? []).map((d) =>
     active && d.id === active.id ? active : d,
   );
   // The columns that go first when an open receipt or a small window narrows the list.
@@ -475,7 +487,7 @@ function Deliveries({
     if (receipt.data !== undefined) void list.refetch();
   }
   const attention = query.attention === 'delivery';
-  const through = list.data?.remoteThrough;
+  const through = page.data?.remoteThrough;
   const lagging =
     (destinations.data?.configured ||
       !!subscriptions.data?.subscriptions.length ||
@@ -879,9 +891,15 @@ function Deliveries({
         <div
           ref={listBox}
           className="contain-inline-size min-w-0 grow overflow-y-auto overscroll-contain"
-          key={JSON.stringify(params)}
+          // A new page starts at the top. One that failed leaves the reader where they were.
+          key={JSON.stringify([query, range, page.pages])}
+          aria-busy={page.waiting}
         >
-          <Table label="Deliveries" ref={rowLinks} className={phoneGutter}>
+          <Table
+            label="Deliveries"
+            ref={rowLinks}
+            className={cx(phoneGutter, page.waiting && 'opacity-55')}
+          >
             {phone ? (
               <PhoneTableHead first="Event and destination" second="Result and time" />
             ) : (
@@ -896,10 +914,10 @@ function Deliveries({
                 {wide && <Th width="w-[110px]">{enabled ? 'Workflow' : 'Attempts'}</Th>}
               </TableHead>
             )}
-            {list.isError && !!rows.length && (
+            {list.isError && !!rows.length && page.failed !== 'older' && (
               <TableLoadError
                 colSpan={columns}
-                what="the latest deliveries"
+                what={page.failed ? 'newer deliveries' : 'the latest deliveries'}
                 onRetry={() => void list.refetch()}
               />
             )}
@@ -1013,7 +1031,19 @@ function Deliveries({
                 </TableBody>
               ))
             )}
-            {pages.footer(columns, 'Older deliveries', list.data?.nextCursor)}
+            {page.failed === 'older' && !!rows.length && (
+              <TableLoadError
+                colSpan={columns}
+                what="older deliveries"
+                onRetry={() => void list.refetch()}
+              />
+            )}
+            <PageFooter
+              colSpan={columns}
+              older="Older deliveries"
+              next={page.data?.nextCursor}
+              shown={page}
+            />
           </Table>
         </div>
         {detail &&
@@ -1335,7 +1365,9 @@ function History({ phone }: { phone: boolean }) {
       ? { topic: topic as NonNullable<Parameters<typeof useDeliveryEvents>[0]['topic']> }
       : {}),
   });
-  const rows = log.data?.events ?? [];
+  const workspace = useSession().data?.activeWorkspaceId;
+  const page = useShownPage(JSON.stringify([workspace, topic]), pages, log);
+  const rows = page.data?.events ?? [];
   const columns = phone ? 2 : 4;
   const receipts = (e: (typeof rows)[number]) =>
     e.deliverySummary?.count
@@ -1367,7 +1399,12 @@ function History({ phone }: { phone: boolean }) {
         </span>
       </Toolbar>
       <ScrollPage>
-        <Table label="Trigger history" ref={rowLinks} className={phoneGutter}>
+        <Table
+          label="Trigger history"
+          ref={rowLinks}
+          aria-busy={page.waiting}
+          className={cx(phoneGutter, page.waiting && 'opacity-55')}
+        >
           {phone ? (
             <PhoneTableHead first="Event" second="Receipts and time" />
           ) : (
@@ -1380,10 +1417,10 @@ function History({ phone }: { phone: boolean }) {
               <Th width="w-[140px]">Receipts</Th>
             </TableHead>
           )}
-          {log.isError && !!rows.length && (
+          {log.isError && !!rows.length && page.failed !== 'older' && (
             <TableLoadError
               colSpan={columns}
-              what="the latest events"
+              what={page.failed ? 'newer events' : 'the latest events'}
               onRetry={() => void log.refetch()}
             />
           )}
@@ -1435,7 +1472,19 @@ function History({ phone }: { phone: boolean }) {
               </TableBody>
             ))
           )}
-          {pages.footer(columns, 'Older events', log.data?.nextCursor)}
+          {page.failed === 'older' && !!rows.length && (
+            <TableLoadError
+              colSpan={columns}
+              what="older events"
+              onRetry={() => void log.refetch()}
+            />
+          )}
+          <PageFooter
+            colSpan={columns}
+            older="Older events"
+            next={page.data?.nextCursor}
+            shown={page}
+          />
         </Table>
       </ScrollPage>
     </>

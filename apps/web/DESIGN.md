@@ -406,10 +406,13 @@ narrows it, drop columns with `useWidth` rather than with a CSS class: a day
 heading or a footer still counts a column that CSS hides.
 A fact whose column goes moves into the muted line under the name. A read that
 fails never clears rows already on screen: `TableLoadError` goes above them for
-a refresh and below them for a next page. Filters folded away on a phone stay in
+a refresh and below them for a next page. A list that shows one page at a time
+uses `usePages` and `useShownPage`, which keep the last good page until the one
+asked for arrives. Filters folded away on a phone stay in
 view as `FilterChip`s. A table whose columns come from a query (a report) uses
 `columns="content"`, which sizes each column to its values and may scroll
-sideways. `Td kind="negative"` is for a number that went down.
+sideways. Its text cells take `wrap`, because a cut value can't be read on a
+touchscreen, and its headings show with no rows too. `Td kind="negative"` is for a number that went down.
 
 **Toolbar** (`Toolbar`). `min-h-toolbar`, under the page header. Views or a segmented
 control on the left, then filters; search, sort and columns on the right.
@@ -429,7 +432,9 @@ groups them 28px apart under a 12px muted group label ("When", "Post to").
 in one bordered `rounded-sheet` row (rule 6). Each has a 12px muted label above
 a 20px semibold value with an optional muted note beside it. The member profile,
 an organization, Settings → Usage and the destinations status all use it. Use
-it wherever a screen would otherwise list numbers in sentences.
+it wherever a screen would otherwise list numbers in sentences. A number is
+never cut: a note that doesn't fit beside it goes under it, and `stack` turns
+the strip into rows in a narrow pane.
 
 **Fact list** (`FactList` and `FactRow` in `ui/Facts.tsx`). A muted label in a
 116px lane with its value beside it, 10px between rows. The value wraps, because

@@ -1,6 +1,6 @@
 import type { ChartPalette } from '@ocmgr/chart-theme';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { WorkspaceMember } from '../api/auth.js';
 import { useCanWrite } from '../api/permissions.js';
 import {
@@ -41,7 +41,7 @@ import {
 import { rowCount, SavedReportChart } from '../ui/SavedReportChart.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
-import { Table, TableBody, TableHead, TableRow, Td, Th } from '../ui/Table.js';
+import { Table, TableBody, TableHead, TableMessage, TableRow, Td, Th } from '../ui/Table.js';
 import { useToast } from '../ui/Toast.js';
 import { CommunityPulse } from './CommunityPulse.js';
 import { useShareLink } from './Links.js';
@@ -608,6 +608,7 @@ function ReportDetail({
   const [unfinished, setUnfinished] = useState<Record<string, string>>({});
   const incomplete = Object.keys(unfinished).length > 0;
   const theme = useChartTheme();
+  const colorsHint = useId();
   const [palette, setPalette] = useState<ChartPalette>('categorical');
   const result = useReportRun(report.id, params, {
     format: report.chart ? 'svg' : 'json',
@@ -834,6 +835,7 @@ function ReportDetail({
           {hasColorScale(report.chart) && (
             <Field label="Chart colors">
               <Select
+                aria-describedby={colorsHint}
                 disabled={save.isPending}
                 value={palette}
                 onChange={(e) => setPalette(e.target.value as ChartPalette)}
@@ -854,7 +856,12 @@ function ReportDetail({
             {report.default_key &&
               dateKeys.has('1') &&
               dateKeys.has('2') &&
-              'Leave a date empty to use the report’s default range. The end date is excluded.'}
+              'Leave a date empty to use the report’s default range. The end date is excluded. '}
+            {hasColorScale(report.chart) && (
+              <span id={colorsHint}>
+                Chart colors apply to the series or to a numeric color scale.
+              </span>
+            )}
           </span>
           <span>
             {result.isFetching
@@ -879,7 +886,7 @@ function ReportDetail({
           Truncated at 10,000 rows · CSV exports these rows. Narrow the range for a complete result.
         </p>
       )}
-      {result.data && result.data.rows.length > 0 && <ReportTable result={result.data} />}
+      {result.data && <ReportTable result={result.data} />}
       <Disclosure
         ref={disclosure}
         title="SQL"
@@ -937,6 +944,9 @@ export function ReportTable({ result }: { result: ReportRun }) {
             </Th>
           ))}
         </TableHead>
+        {!rows.length && (
+          <TableMessage colSpan={result.columns.length}>No rows in this result.</TableMessage>
+        )}
         <TableBody>
           {rows.slice(current * 100, (current + 1) * 100).map(({ row, key }) => (
             <TableRow key={key} density="compact">
@@ -950,8 +960,14 @@ export function ReportTable({ result }: { result: ReportRun }) {
                     key={c.name}
                     kind={numeric && Number(v) < 0 ? 'negative' : 'value'}
                     align={numeric ? 'right' : 'left'}
-                    title={text.length > 40 ? text : undefined}
-                    className={cx('max-w-[400px] tabular-nums', reportCell)}
+                    // A long value wraps: a cut one can't be read on a touchscreen.
+                    wrap={!numeric}
+                    className={cx(
+                      'max-w-[400px] tabular-nums [overflow-wrap:break-word]',
+                      numeric && 'whitespace-nowrap',
+                      text.length > 40 && 'min-w-[240px]',
+                      reportCell,
+                    )}
                   >
                     {text}
                   </Td>
