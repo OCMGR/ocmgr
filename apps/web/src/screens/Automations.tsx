@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
+import { localDate, midnight } from '../lib/local-date.js';
 import { Control } from '../ui/primitives.js';
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { ActionDrawer, Actions } from './Actions.js';
@@ -70,10 +71,12 @@ export function Automations() {
   const phone = usePhone();
   const [expanded, expand] = useState(false);
   const more = expanded;
-  const presets = [7, 14, 30, 90].map((days) => ({
-    days,
-    since: new Date(Date.now() - 86400000 * (days - 1)).toISOString().slice(0, 10),
-  }));
+  const today = new Date();
+  const presets = [7, 14, 30, 90].map((days) => {
+    const start = new Date(today);
+    start.setDate(start.getDate() - days + 1);
+    return { days, since: localDate(start) };
+  });
   const range = filters.until
     ? 'custom'
     : (presets.find((p) => p.since === filters.since)?.since ?? (filters.since ? 'custom' : ''));
@@ -85,10 +88,8 @@ export function Automations() {
     ...(filters.origin ? { origin: filters.origin as NonNullable<Filter['origin']> } : {}),
     ...(filters.workflow ? { workflow: filters.workflow } : {}),
     ...(filters.executor ? { executor: filters.executor } : {}),
-    ...(filters.since ? { since: new Date(filters.since).toISOString() } : {}),
-    ...(filters.until
-      ? { until: new Date(Date.parse(filters.until) + 86400000).toISOString() }
-      : {}),
+    ...(filters.since ? { since: midnight(filters.since) } : {}),
+    ...(filters.until ? { until: midnight(filters.until, true) } : {}),
   };
   const results = useInfiniteQuery({
     queryKey: ['automations', session?.activeWorkspaceId, session?.user?.id, params],

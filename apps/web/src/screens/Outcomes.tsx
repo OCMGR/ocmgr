@@ -602,7 +602,7 @@ function Results({
                 <option value="before">Met before report</option>
                 <option value="same">Same time</option>
                 <option value="unreported">No report</option>
-                <option value="reported">Reported, goal unmet</option>
+                <option value="reported">Reported, goal not observed</option>
               </select>
             )}
             <select

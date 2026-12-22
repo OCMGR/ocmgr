@@ -31,6 +31,7 @@ import { activeWorkspace, useSession } from '../api/session.js';
 import { docsUrl } from '../lib/docs.js';
 import { activityHref } from '../lib/href.js';
 import { sourceName } from '../lib/language.js';
+import { localDate, midnight } from '../lib/local-date.js';
 import { memberTotalLabel } from '../lib/member-total.js';
 import { deliveryLabel, messageLink, messagingLabel, receiptProvider } from '../lib/messaging.js';
 import { activityRoutingDraft } from '../lib/routing-draft.js';
@@ -309,14 +310,6 @@ type ActivitySearch = {
   to?: string | undefined;
   connection?: string | undefined;
 };
-function localDate(at: Date) {
-  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
-}
-function midnight(day: string, next = false) {
-  const at = new Date(`${day}T00:00:00`);
-  if (next) at.setDate(at.getDate() + 1);
-  return at.toISOString();
-}
 function ActivityList({
   search,
   onChange,

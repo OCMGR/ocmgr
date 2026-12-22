@@ -351,3 +351,14 @@ test('Automation empty state', async ({ page }) => {
   await expect(page.getByTestId('automations-empty')).toBeVisible();
   await snap(page, 'automations-empty');
 });
+
+test.describe('Local run periods', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' });
+  test('includes the entire spring clock-change day', async ({ page }) => {
+    const request = page.waitForRequest((r) => new URL(r.url()).pathname === '/v1/automations');
+    await open(page, 'automations?since=2026-03-08&until=2026-03-08');
+    const params = new URL((await request).url()).searchParams;
+    expect(params.get('since')).toBe('2026-03-08T08:00:00.000Z');
+    expect(params.get('until')).toBe('2026-03-09T07:00:00.000Z');
+  });
+});
