@@ -13,6 +13,7 @@ import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { useCopyText } from '../lib/clipboard.js';
+import { agentSessionHref, zapHistory } from '../lib/href.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Overlay } from '../ui/Overlay.js';
 import {
@@ -26,7 +27,7 @@ import {
 import { PageHeader, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 
-import { useWorkflowRun, wording } from './Attention.js';
+import { wording } from './Attention.js';
 import { OutboxEmpty } from './empty-states.js';
 import {
   attemptOutcome,
@@ -46,8 +47,6 @@ type Target = {
   purpose?: string | null | undefined;
   /** Where the destination lives in its own app. */
   page?: { href: string; label: string } | undefined;
-  /** What to call a link to the exact run, for an app whose runs carry one. */
-  runLabel?: string | undefined;
   icon: ReactNode;
 };
 const labels: Record<Delivery['status'], string> = {
@@ -369,15 +368,14 @@ function Deliveries({
             ? {
                 name: d.type === 'n8n' ? 'n8n' : 'Zapier',
                 purpose: d.config.workflow,
-                // Zapier publishes no address for a single run, so its history is the closest page.
-                ...(d.type === 'n8n'
-                  ? { runLabel: 'Open this execution in n8n ↗' }
-                  : {
-                      page: {
-                        href: 'https://zapier.com/app/history',
+                // n8n execution hosts come from the webhook. Keep the in-app run link.
+                page:
+                  d.type === 'zapier'
+                    ? {
+                        href: zapHistory,
                         label: 'Open Zap history in Zapier ↗',
-                      },
-                    }),
+                      }
+                    : undefined,
                 icon: <DestinationsIcon />,
               }
             : { name: d.target ?? d.type, icon: <DestinationsIcon /> },
@@ -923,7 +921,7 @@ function Receipt({
     },
     onError: () => setConfirm(false),
   });
-  const run = useWorkflowRun(target.runLabel && row.runId ? row.runId : null);
+  const session = agentSessionHref(row.sessionUrl);
   const received = row.status === 'received';
   const note = received
     ? row.runId
@@ -982,34 +980,26 @@ function Receipt({
         </Link>
       )}
       {row.runId ? (
-        <Link className="text-accent" to="/automations" search={{ run: row.runId }}>
+        <Link className="text-accent-text" to="/automations" search={{ run: row.runId }}>
           View run · {wording(row.workflow ?? 'running')} →
         </Link>
       ) : row.workflow === 'no_update' ? (
         <p>No update from the agent yet. The receipt only confirms delivery.</p>
       ) : null}
-      {row.sessionUrl && (
+      {session ? (
         <a
-          className="block w-fit text-accent"
+          className="block w-fit text-accent-text"
           target="_blank"
-          rel="noreferrer"
-          href={row.sessionUrl}
+          rel="noopener noreferrer"
+          href={session}
         >
-          {row.sessionUrl.startsWith('https://chatgpt.com/')
+          {session.startsWith('https://chatgpt.com/')
             ? 'Open conversation in ChatGPT ↗'
             : 'Open this session in Claude ↗'}
         </a>
-      )}
-      {target.runLabel && run.data?.link && (
-        <a
-          className="block w-fit text-accent"
-          target="_blank"
-          rel="noreferrer"
-          href={run.data.link}
-        >
-          {target.runLabel}
-        </a>
-      )}
+      ) : row.sessionUrl ? (
+        <p>Session link unavailable.</p>
+      ) : null}
       <Result status={row.status} />
       <p>{note}</p>
       <dl>
@@ -1028,9 +1018,9 @@ function Receipt({
               {target.purpose}
               {target.page && (
                 <a
-                  className="block text-accent"
+                  className="block w-fit text-accent-text"
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   href={target.page.href}
                 >
                   {target.page.label}

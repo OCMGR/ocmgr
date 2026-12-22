@@ -1,7 +1,12 @@
 type Routine = { target: string | null; config?: Record<string, string> };
 
-const triggerOf = (routine: Routine) =>
-  routine.target?.match(/\/routines\/(trig_[A-Za-z0-9_-]+)\/fire$/)?.[1];
+// Match the full RoutineUrl contract. Only URL-unreserved characters enter the path.
+function triggerOf({ target }: Routine) {
+  if (typeof target !== 'string' || target.length > 500) return undefined;
+  return target.match(
+    /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/(trig_[A-Za-z0-9_-]+)\/fire$/,
+  )?.[1];
+}
 
 /** What a routine is called: the first line of its own instructions, else its trigger. */
 export function routineLabel(routine: Routine) {

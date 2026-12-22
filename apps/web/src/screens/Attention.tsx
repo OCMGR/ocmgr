@@ -6,6 +6,7 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { useWorkspaceUsers } from '../api/two-factor.js';
+import { agentSessionHref, originalRunHref, webHref } from '../lib/href.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
 import { PageHeader } from '../ui/Shell.js';
@@ -344,23 +345,22 @@ export function Attention() {
 export function Workflow({ id }: { id: string }) {
   return <Run key={id} initial={id} />;
 }
-/** One automation run. `null` asks for nothing. */
-export function useWorkflowRun(id: string | null) {
+function Run({ initial }: { initial: string }) {
+  const [id, select] = useState(initial);
   const workspace = useSession().data?.activeWorkspaceId;
-  return useQuery({
+  const q = useQuery({
     queryKey: ['attention', workspace, 'run', id],
-    enabled: id !== null,
     refetchInterval: (q) =>
       ['waiting', 'running'].includes(q.state.data?.state ?? '') ? 30000 : false,
     queryFn: async () =>
-      unwrap(await api.GET('/v1/workflow-runs/{id}', { params: { path: { id: id ?? '' } } })),
+      unwrap(await api.GET('/v1/workflow-runs/{id}', { params: { path: { id } } })),
   });
-}
-function Run({ initial }: { initial: string }) {
-  const [id, select] = useState(initial);
-  const q = useWorkflowRun(id);
   if (!q.data) return <p>{q.isError ? 'Run unavailable' : 'Checking workflow…'}</p>;
   const r = q.data;
+  const session = agentSessionHref(r.session_url);
+  // The server builds n8n execution links from the workspace's own webhook host, so
+  // any explicit web address is kept as a link, as before; other schemes are not.
+  const original = originalRunHref(r.link) ?? webHref(r.link);
   return (
     <section className="work-panel">
       <strong>
@@ -371,13 +371,15 @@ function Run({ initial }: { initial: string }) {
           Delivery receipt →
         </Link>
       )}
-      {r.session_url && (
-        <a className="text-accent" target="_blank" rel="noreferrer" href={r.session_url}>
-          {r.session_url.startsWith('https://chatgpt.com/')
+      {session ? (
+        <a className="text-accent-text" target="_blank" rel="noopener noreferrer" href={session}>
+          {session.startsWith('https://chatgpt.com/')
             ? 'Open conversation in ChatGPT ↗'
             : 'Open session in Claude ↗'}
         </a>
-      )}
+      ) : r.session_url ? (
+        <p>Session link unavailable.</p>
+      ) : null}
       {r.executions && r.executions.length > 1 && (
         <label>
           Execution
@@ -434,11 +436,13 @@ function Run({ initial }: { initial: string }) {
           {r.more_actions && <small>Showing the latest 20 actions.</small>}
         </>
       ) : null}
-      {r.link && (
-        <a href={r.link} target="_blank" rel="noreferrer">
+      {original ? (
+        <a href={original} target="_blank" rel="noopener noreferrer">
           Open original run ↗
         </a>
-      )}
+      ) : r.link ? (
+        <p>{r.link}</p>
+      ) : null}
       <Control onClick={() => void q.refetch()}>Check for updates</Control>
     </section>
   );
