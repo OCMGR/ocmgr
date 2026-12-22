@@ -34,6 +34,7 @@ import {
   Control,
   CrossIcon,
   cx,
+  MoreIcon,
   SWITCH_KNOB,
   SWITCH_TRACK,
 } from '../../ui/primitives.js';
@@ -386,7 +387,7 @@ export function Routing({
   const search = useSearch({ from: '/settings' });
   const agentDestinations = useDestinations();
   const subscriptions = useEventSubscriptions();
-  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(phone);
   const agentsShown =
     !isOwner ||
     (search.rule !== 'new' &&
@@ -405,7 +406,20 @@ export function Routing({
       ? agentDestinations.data.destinations.filter((d) => d.type === 'claude_routine').length +
         subscriptions.data.subscriptions.length
       : undefined;
-  const providers = messagingLabel(state.destinations);
+  const readiness = rules.data?.readiness ?? state.destinations.map(connectionReadiness);
+  const kinds = new Set(readiness.map(messagingKind));
+  const providers =
+    kinds.size === 2 || rules.data?.readiness?.length === 0
+      ? 'Slack or Teams'
+      : kinds.has('teams')
+        ? 'Teams'
+        : 'Slack';
+  const messagingTab =
+    kinds.size === 2
+      ? 'Slack & Teams'
+      : rules.data?.readiness?.length === 0
+        ? 'Messaging'
+        : providers;
   const tabs = (
     <TabBar label="Routing views">
       {isOwner && (
@@ -416,7 +430,7 @@ export function Routing({
           aria-current={!agentsShown ? 'page' : undefined}
           className={tabClass(!agentsShown)}
         >
-          {providers} rules <TabCount>{rules.data?.rules.length ?? '—'}</TabCount>
+          {messagingTab} rules <TabCount>{rules.data?.rules.length ?? '—'}</TabCount>
         </Link>
       )}
       <Link
@@ -510,11 +524,10 @@ export function Routing({
     },
     onError: (err) => toast({ message: message(err) }),
   });
-  const readiness = rules.data?.readiness ?? state.destinations.map(connectionReadiness);
-  const missing = readiness.some((r) => r.checkedAt !== null && (!r.canPost || !r.canDm));
   const primaryId = readiness.find(
     (r) => r.checkedAt !== null && (!r.canPost || !r.canDm),
   )?.connectionId;
+  const missing = primaryId !== undefined;
   const toggle = (rule: RoutingRule) =>
     update.mutate(
       { id: rule.id, enabled: !rule.enabled },
@@ -527,7 +540,33 @@ export function Routing({
       },
     );
 
-  if (agentsShown) return <AgentRules owner={isOwner} navigation={tabs} />;
+  const header = (action: ReactNode) => (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1">
+        <h2 className="text-title-m font-semibold md:text-section md:tracking-normal">
+          <Tooltip
+            content={
+              agentsShown
+                ? 'Run routines and notify subscribed agents.'
+                : `Post community activity to ${providers} as it happens.`
+            }
+            docsHref={agentsShown ? docsUrl('agents/mcp-events') : docsUrl('routing', 'configure')}
+          >
+            Routing
+          </Tooltip>
+        </h2>
+        <p className="col-start-1 row-start-2 text-base text-muted max-md:col-span-2">
+          {isOwner
+            ? 'Choose which community activity reaches your team and agents.'
+            : 'See which community events your agents receive.'}
+        </p>
+        {action && <div className="col-start-2 row-start-1 md:row-span-2">{action}</div>}
+      </div>
+      {tabs}
+    </div>
+  );
+
+  if (agentsShown) return <AgentRules owner={isOwner} header={header} />;
 
   const busy = update.isPending || remove.isPending || test.isPending;
   const sendTest = (rule: RoutingRule) => {
@@ -543,21 +582,72 @@ export function Routing({
       .catch((err: unknown) => toast({ message: message(err) }));
   };
   const all = rules.data?.rules ?? [];
+  const windowDays = all[0]?.deliveryStats?.windowDays;
+  const sharedWindow =
+    windowDays !== undefined && all.every((rule) => rule.deliveryStats?.windowDays === windowDays);
+
+  // Put the fix before the rules when posting is blocked or setup is incomplete.
+  const setupFirst =
+    !readiness.length || readiness.some((r) => !r.checkedAt) || missing || connectionQuery?.isError;
+  const connectionsPanel = (
+    <section aria-label="Connections" className={cx('flex flex-col gap-3', !setupFirst && 'mt-2')}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-section font-semibold">Connections</h3>
+          {!readiness.length && !connectionQuery?.isPending && !connectionQuery?.isError && (
+            <p className="mt-1 text-base text-muted">
+              Connect a service to start sending messages.
+            </p>
+          )}
+        </div>
+        {!connectionQuery?.isPending && !connectionQuery?.isError && (
+          <div className="flex flex-wrap gap-2">
+            {(['slack', 'teams'] as const).map((kind) =>
+              kinds.has(kind) ? null : (
+                <Link
+                  key={kind}
+                  to="/sources/connect/$kind"
+                  params={{ kind }}
+                  className={cx(
+                    'pressable rounded-control px-2.5 py-[7px] text-base',
+                    !readiness.length && kind === 'slack'
+                      ? 'bg-accent font-semibold text-on-accent'
+                      : 'border border-rule hover:bg-wash',
+                  )}
+                >
+                  Connect {kind === 'slack' ? 'Slack' : 'Microsoft Teams'}
+                </Link>
+              ),
+            )}
+          </div>
+        )}
+      </div>
+      {connectionQuery?.isPending ? (
+        <LoadingRows label="Checking messaging connections" rows={1} />
+      ) : connectionQuery?.isError ? (
+        <div className="flex items-center gap-3 text-cell">
+          Couldn't check messaging connections.{' '}
+          <Control onClick={() => void connectionQuery.refetch()}>Retry</Control>
+        </div>
+      ) : (
+        readiness.length > 0 && (
+          <div className="flex flex-col divide-y divide-rule rounded-sheet border border-rule">
+            {readiness.map((r) => (
+              <MessagingReadiness
+                key={r.connectionId}
+                readiness={r}
+                primary={primaryId === r.connectionId}
+              />
+            ))}
+          </div>
+        )
+      )}
+    </section>
+  );
 
   return (
     <section className="plumbing-settings-page flex flex-col gap-6">
-      <div className="flex items-end justify-between gap-6">
-        <div>
-          <h2 className="text-title-m font-semibold md:text-section md:tracking-normal">
-            <Tooltip
-              content={`Post community activity to ${providers} as it happens.`}
-              docsHref={docsUrl('routing', 'configure')}
-            >
-              Routing
-            </Tooltip>
-          </h2>
-          <p className="mt-1 text-base text-muted md:hidden">Cards your team gets in {providers}</p>
-        </div>
+      {header(
         <Tooltip
           content="DMs go to your team only."
           docsHref={docsUrl('routing', 'direct-messages-go-to-your-team-only')}
@@ -567,95 +657,48 @@ export function Routing({
             className="shrink-0 max-md:rounded-full"
             onClick={() => openCreate()}
           >
-            {phone ? '+ New rule' : 'New rule'}
+            New rule
           </Control>
-        </Tooltip>
-      </div>
-
-      {tabs}
-
-      {connectionQuery?.isPending ? (
-        <LoadingRows label="Checking messaging connections" rows={1} />
-      ) : connectionQuery?.isError ? (
-        <div className="flex items-center gap-3 text-cell">
-          Couldn't check messaging connections.{' '}
-          <Control onClick={() => void connectionQuery.refetch()}>Retry</Control>
-        </div>
-      ) : readiness.length === 0 ? (
-        <div className="flex items-center justify-between rounded-panel border border-rule p-4 text-cell">
-          <span className="text-muted">No Slack or Teams connection can post yet</span>
-          <Link
-            to="/sources/connect/$kind"
-            params={{ kind: 'slack' }}
-            className="pressable rounded-control bg-accent px-3 py-2 font-semibold text-on-accent"
-          >
-            Connect Slack
-          </Link>
-          <Link to="/sources/connect/$kind" params={{ kind: 'teams' }} className="text-accent-text">
-            Connect Microsoft Teams
-          </Link>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {!state.destinations.some((c) => provider(c) === 'Teams') && (
-            <Link
-              to="/sources/connect/$kind"
-              params={{ kind: 'teams' }}
-              className="text-accent-text"
-            >
-              Connect Microsoft Teams
-            </Link>
-          )}
-          {!state.destinations.some((c) => c.kind === 'slack') && (
-            <Link
-              to="/sources/connect/$kind"
-              params={{ kind: 'slack' }}
-              className="text-accent-text"
-            >
-              Connect Slack
-            </Link>
-          )}
-          {readiness.map((r) => (
-            <MessagingReadiness
-              key={r.connectionId}
-              readiness={r}
-              primary={primaryId === r.connectionId}
-            />
-          ))}
-        </div>
+        </Tooltip>,
       )}
-
-      <div className="routing-list max-md:flex max-md:flex-col max-md:gap-3">
-        <div
-          aria-hidden="true"
-          className="routing-slack-grid routing-column-headings h-thead items-center border-b border-rule text-fine text-muted"
-        >
-          <span className="col-span-2">Rule</span>
-          <span>Send to</span>
-          <span className="text-right">Deliveries · 7d</span>
-          <span className="text-right">Last sent</span>
-          <span />
-        </div>
+      {setupFirst && connectionsPanel}
+      <div className="routing-list flex flex-col max-md:gap-3 md:rounded-sheet md:border md:border-rule">
+        {!phone && all.length > 0 && (
+          <div
+            aria-hidden="true"
+            className="routing-slack-grid routing-column-headings h-thead items-center rounded-t-sheet bg-panel text-fine text-muted"
+          >
+            <span>Rule</span>
+            <span className="pl-8">Send to</span>
+            <span className="text-right">
+              {sharedWindow ? `Deliveries · ${windowDays}d` : 'Deliveries'}
+            </span>
+            <span className="text-right">Last sent</span>
+            <span />
+          </div>
+        )}
         {rules.isPending ? (
           <LoadingRows label="Loading rules" rows={3} />
         ) : rules.isError ? (
-          <div className="flex items-center gap-3 py-4 text-cell">
+          <div className="flex items-center gap-3 p-4 text-cell">
             Couldn't load rules. <Control onClick={() => void rules.refetch()}>Retry</Control>
           </div>
         ) : all.length === 0 ? (
-          <p className="py-4 text-cell text-muted">No rules yet.</p>
+          <p className="p-4 text-cell text-muted max-md:rounded-sheet max-md:border max-md:border-rule">
+            No rules yet.
+          </p>
         ) : (
-          all.map((rule, index) => {
+          all.map((rule) => {
             const ready = readiness.find((r) => r.connectionId === rule.destination.connectionId);
             const blocked =
               ready?.checkedAt != null &&
               (!ready.canPost || (rule.destination.kind === 'user' && !ready.canDm));
             return (
               <RuleRow
-                service={ready?.auth === 'oauth2' ? 'Teams' : 'Slack'}
+                readiness={ready}
+                sharedWindow={sharedWindow}
                 key={rule.id}
                 rule={rule}
-                last={index === all.length - 1}
                 busy={busy}
                 blocked={blocked || rule.state === 'paused'}
                 postingHeld={ready?.checkedAt != null && !ready.canPost}
@@ -669,27 +712,25 @@ export function Routing({
             );
           })
         )}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 text-fine">
-        <span className="text-muted">
-          {rules.data
-            ? `${all.filter((r) => r.enabled).length} enabled · Team excluded by default`
-            : '—'}
-        </span>
         {all.length > 0 && (
-          <button
-            type="button"
-            aria-expanded={templatesOpen}
-            onClick={() => setTemplatesOpen(!templatesOpen)}
-            className="text-accent-text"
-          >
-            Browse templates →
-          </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-fine md:min-h-11 md:rounded-b-sheet md:border-t md:border-rule md:bg-panel md:px-4">
+            <span className="text-muted">
+              {all.filter((r) => r.enabled).length} enabled · Team excluded by default
+            </span>
+            <button
+              type="button"
+              aria-expanded={templatesOpen}
+              onClick={() => setTemplatesOpen(!templatesOpen)}
+              className="py-2 font-medium text-accent-text hover:underline"
+            >
+              {templatesOpen ? 'Hide templates' : 'Browse templates →'}
+            </button>
+          </div>
         )}
       </div>
-      {(phone || templatesOpen || (rules.isSuccess && all.length === 0)) && (
+      {(templatesOpen || (rules.isSuccess && all.length === 0)) && (
         <div className="flex flex-col gap-2.5">
-          {phone && <h3 className="text-section-m font-semibold">Start from a template</h3>}
+          <h3 className="text-section-m font-semibold md:text-section">Start from a template</h3>
           <div className="flex flex-col gap-0 md:flex-row md:flex-wrap md:gap-2">
             {ROUTING_RULE_TEMPLATES.filter(
               (template) => template.id !== 'champions-entered' || state.session.data?.user,
@@ -732,6 +773,7 @@ export function Routing({
           </div>
         </div>
       )}
+      {!setupFirst && connectionsPanel}
       {sampleRule && (
         <Confirm
           title="Send a sample card?"
@@ -813,7 +855,8 @@ export function Routing({
 // ---------------------------------------------------------------------------
 
 export function RuleRow({
-  service = 'Slack',
+  readiness,
+  sharedWindow,
   rule,
   busy,
   blocked = false,
@@ -826,8 +869,8 @@ export function RuleRow({
   onSkipped,
 }: {
   rule: RoutingRule;
-  service?: 'Slack' | 'Teams';
-  last: boolean;
+  readiness: Readiness | undefined;
+  sharedWindow: boolean;
   busy: boolean;
   blocked?: boolean;
   postingHeld?: boolean;
@@ -839,6 +882,14 @@ export function RuleRow({
   onSkipped?: () => void;
 }) {
   const phone = usePhone();
+  const name = readableRuleName(rule.name);
+
+  const service = readiness
+    ? messagingKind(readiness) === 'teams'
+      ? 'Teams'
+      : 'Slack'
+    : 'messaging';
+  const connection = readiness ? connectionLabel(readiness) : rule.destination.connectionName;
   const stats = rule.deliveryStats;
   const counts = stats?.counts;
   const sent = counts?.delivered ?? rule.deliveries.sent;
@@ -865,193 +916,206 @@ export function RuleRow({
   return (
     <div
       className={cx(
-        'routing-phone-row routing-slack-grid min-h-row items-center border-b border-rule py-2',
+        'routing-phone-row routing-slack-grid min-h-[68px] items-center border-rule py-3 md:border-t md:hover:bg-panel',
         skipped > 0 && !recovered && 'max-md:bg-accent-wash',
       )}
     >
-      <div className="w-11 shrink-0">
-        <Tooltip
-          content={
-            blocked
-              ? `Can't be switched on until ${service} grants the missing permission.`
-              : rule.enabled
-                ? 'Stop posting matching cards.'
-                : 'Start posting matching cards.'
-          }
-          docsHref={docsUrl('routing', 'configure')}
-          disabledReason={toggleDisabled}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={rule.enabled}
-            aria-label={readableRuleName(rule.name)}
-            disabled={toggleDisabled}
-            onClick={onToggle}
-            className={cx(SWITCH_TRACK(rule.enabled), rule.enabled && 'bg-accent!')}
-          >
-            <span className={SWITCH_KNOB} />
-          </button>
-        </Tooltip>
-      </div>
-      <div className="min-w-0 grow space-y-0.5">
-        <div className={cx('text-row', draft && 'text-muted')}>
-          <button
-            type="button"
-            aria-label={`Edit ${readableRuleName(rule.name)}`}
-            aria-describedby={descriptionId}
-            onClick={onEdit}
-            className="text-left hover:underline"
-            title={ruleSentence(rule)}
-          >
-            {phone ? (
-              <span className="text-ink">
-                {ruleSentenceParts(rule).map((part, index) =>
-                  part.emphasis ? (
-                    <strong key={String(index)} className="font-semibold">
-                      {part.text}
-                    </strong>
-                  ) : (
-                    <span key={String(index)}>{part.text}</span>
-                  ),
-                )}
-                {' → '}
-                <strong className="font-semibold">{destinationLabel(rule)}</strong>
-              </span>
-            ) : (
-              <span className="font-medium text-ink">{readableRuleName(rule.name)}</span>
-            )}
-          </button>
-          <span id={descriptionId} className="sr-only">
-            {ruleSentence(rule)}
-          </span>
-          {draft && (
-            <span className="ml-1.5 rounded-chip bg-wash px-1.5 text-fine text-muted">draft</span>
-          )}
-        </div>
-        <div className="hidden md:flex flex-wrap items-center gap-1.5 text-fine text-muted">
-          {blocked && rule.enabled ? (
-            <Tooltip
-              content={
-                postingHeld
-                  ? 'Matching cards are held, not lost; those from the last 24 h post when permission is back.'
-                  : rule.destination.kind === 'user'
-                    ? 'Skipped DM cards are not replayed when permission returns. Grant permission to send future cards.'
-                    : 'Grant permission to send future cards.'
-              }
-              docsHref={docsUrl('routing', 'see-what-it-delivered')}
-            >
-              <span className="text-danger">
-                <span aria-hidden="true">● </span>Paused: needs {service} permission
-              </span>
-            </Tooltip>
-          ) : !rule.enabled ? (
-            <span>Disabled · </span>
-          ) : null}
-          <span>
-            <span>{rule.source ? sourceName(rule.source) : 'All sources'}</span> ·{' '}
-            {rule.filter.needs_reply
-              ? `No reply after ${rule.filter.needs_reply.after_hours} h`
-              : rule.segment
-                ? `${rule.eventTypes.includes('segment.entered') && rule.eventTypes.includes('segment.left') ? 'Joins or leaves' : rule.eventTypes.includes('segment.left') ? 'Leaves' : 'Joins'} ${rule.segment.name}`
-                : rule.eventTypes.length
-                  ? rule.eventTypes.map(eventVerb).join(', ')
-                  : 'Any activity'}
-          </span>
-          {ruleFilterSummary(rule).map((filter) => (
-            <span key={filter.key}>
-              · <span>{filter.text}</span>
-            </span>
-          ))}
-          {rule.filter.not_team === false && <span>· Includes team</span>}
-          {draft && blocked && (
-            <span>
-              · needs {service} permission{rule.destination.kind === 'user' ? ' to DM' : ''}
-            </span>
-          )}
-        </div>
-        {phone && (
-          <p className="pt-2 text-fine text-muted">
-            {stats?.lastDeliveredAt
-              ? `Last posted ${ago(stats.lastDeliveredAt)}`
-              : 'Not posted yet'}{' '}
-            · {grouped(sent)} {stats ? `in ${stats.windowDays} days` : 'all time'}
-          </p>
-        )}
-        {phone && recovered && skipped > 0 && (
-          <button type="button" onClick={onSkipped} className="pt-2 text-fine text-muted underline">
-            {grouped(skipped)} skipped
-          </button>
-        )}
-        {phone && (blocked || (!recovered && (skipped > 0 || failed > 0))) && (
-          <div className="flex items-start justify-between gap-2 pt-2 text-fine">
-            <span className="text-danger">
-              {!recovered && skipped > 0
-                ? `${grouped(skipped)} skipped`
-                : !recovered && failed > 0
-                  ? `${grouped(failed)} failed`
-                  : `Needs ${service} permission`}
-              {reason ? ` · ${plainFailure(reason).text}` : ''}
-            </span>
+      <div className="flex min-w-0 items-center gap-3 md:pr-3">
+        {!phone && <RoutingIconTile kind={rule.source ?? 'all'} />}
+        <div className="min-w-0 grow space-y-[3px]">
+          <div className="flex items-center gap-1.5 text-row">
             <button
               type="button"
-              className="shrink-0 text-accent-text"
-              onClick={
-                reason?.startsWith('not_in_channel') &&
-                rule.destination.kind === 'channel' &&
-                rule.destination.channelId?.startsWith('C') &&
-                onJoin
-                  ? onJoin
-                  : onEdit
-              }
+              aria-label={`Edit ${name}`}
+              aria-describedby={descriptionId}
+              onClick={onEdit}
+              className="min-w-0 text-left hover:underline"
+              title={`${name} — ${ruleSentence(rule)}`}
             >
-              Fix
-            </button>
-          </div>
-        )}
-        {!phone && reason && (
-          <div className="flex flex-wrap gap-2 text-fine">
-            <Tooltip
-              content={plainFailure(reason).text}
-              docsHref={docsUrl('routing', 'see-what-it-delivered')}
-            >
-              <span className="font-mono">
-                {bucket
-                  ? `skipped: ${bucket.reason} (${bucket.count})`
-                  : !stats && skipped > 0
-                    ? `skipped: ${reasonCode} (${skipped})`
-                    : `Last failure: ${reasonCode}`}
-              </span>
-            </Tooltip>
-            {reason.startsWith('not_in_channel') &&
-              rule.destination.kind === 'channel' &&
-              rule.destination.channelId?.startsWith('C') &&
-              onJoin && (
-                <button type="button" onClick={onJoin} className="text-accent-text">
-                  Let the app join {destinationLabel(rule)} →
-                </button>
+              <span className="block truncate font-medium">{name}</span>
+              {phone && (
+                <span className="mt-1 block text-cell text-muted [overflow-wrap:anywhere]">
+                  {ruleSentenceParts(rule).map((part, index) =>
+                    part.emphasis ? (
+                      <strong key={String(index)} className="font-medium text-ink">
+                        {part.text}
+                      </strong>
+                    ) : (
+                      <span key={String(index)}>{part.text}</span>
+                    ),
+                  )}
+                  <span className="mt-1 block">
+                    → <strong className="font-medium text-ink">{destinationLabel(rule)}</strong>
+                    {connection && ` · ${connection}`}
+                  </span>
+                </span>
               )}
-            {reasons.length > (bucket ? 1 : 0) && (
-              <button type="button" onClick={onSkipped} className="text-accent-text">
-                +{reasons.length - (bucket ? 1 : 0)} more
-              </button>
+            </button>
+            <span id={descriptionId} className="sr-only">
+              {ruleSentence(rule)}
+              {phone &&
+                `. Send to ${destinationLabel(rule)}${connection ? ` · ${connection}` : ''}`}
+            </span>
+            {draft && (
+              <span className="shrink-0 self-start rounded-chip bg-wash px-1.5 text-fine text-muted">
+                Draft
+              </span>
             )}
           </div>
-        )}
+          <div className="hidden md:flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-fine text-muted [overflow-wrap:anywhere]">
+            {blocked && rule.enabled ? (
+              <Tooltip
+                content={
+                  postingHeld
+                    ? 'Matching cards are held, not lost; those from the last 24 h post when permission is back.'
+                    : rule.destination.kind === 'user'
+                      ? 'Skipped DM cards are not replayed when permission returns. Grant permission to send future cards.'
+                      : 'Grant permission to send future cards.'
+                }
+                docsHref={docsUrl('routing', 'see-what-it-delivered')}
+              >
+                <span className="text-danger">
+                  <span aria-hidden="true">● </span>Paused: needs {service} permission
+                </span>
+              </Tooltip>
+            ) : !rule.enabled && !draft ? (
+              <span>Disabled · </span>
+            ) : null}
+            <span className="min-w-0 truncate" title={ruleSentence(rule)}>
+              <span>{rule.source ? sourceName(rule.source) : 'All sources'}</span> ·{' '}
+              {rule.filter.needs_reply
+                ? `No reply after ${rule.filter.needs_reply.after_hours} h`
+                : rule.segment
+                  ? `${rule.eventTypes.includes('segment.entered') && rule.eventTypes.includes('segment.left') ? 'Joins or leaves' : rule.eventTypes.includes('segment.left') ? 'Leaves' : 'Joins'} ${rule.segment.name}`
+                  : rule.eventTypes.length
+                    ? rule.eventTypes.map(eventVerb).join(', ')
+                    : 'Any activity'}
+            </span>
+            {ruleFilterSummary(rule).map((filter) => (
+              <span key={filter.key}>
+                · <span>{filter.text}</span>
+              </span>
+            ))}
+            {rule.filter.not_team === false && <span>· Includes team</span>}
+            {draft && blocked && (
+              <span>
+                · needs {service} permission{rule.destination.kind === 'user' ? ' to DM' : ''}
+              </span>
+            )}
+          </div>
+          {phone && (
+            <p className="pt-2 text-fine text-muted">
+              {stats?.lastDeliveredAt
+                ? `Last posted ${ago(stats.lastDeliveredAt)}`
+                : 'Not posted yet'}{' '}
+              · {grouped(sent)} {stats ? `in ${stats.windowDays} days` : 'all time'}
+            </p>
+          )}
+          {phone && held > 0 && <p className="text-fine text-muted">{grouped(held)} held</p>}
+          {phone && recovered && skipped > 0 && (
+            <button
+              type="button"
+              onClick={onSkipped}
+              className="pt-2 text-fine text-muted underline"
+            >
+              {grouped(skipped)} skipped
+            </button>
+          )}
+          {phone && (blocked || (!recovered && (skipped > 0 || failed > 0))) && (
+            <div className="flex items-start justify-between gap-2 pt-2 text-fine">
+              <span className="text-danger [overflow-wrap:anywhere]">
+                {!recovered && skipped > 0
+                  ? `${grouped(skipped)} skipped`
+                  : !recovered && failed > 0
+                    ? `${grouped(failed)} failed`
+                    : `Needs ${service} permission`}
+                {reason ? ` · ${plainFailure(reason).text}` : ''}
+              </span>
+              <button
+                type="button"
+                className="shrink-0 text-accent-text"
+                onClick={
+                  reason?.startsWith('not_in_channel') &&
+                  rule.destination.kind === 'channel' &&
+                  rule.destination.channelId?.startsWith('C') &&
+                  onJoin
+                    ? onJoin
+                    : onEdit
+                }
+              >
+                Fix
+              </button>
+            </div>
+          )}
+          {!phone && reason && (
+            <div className="flex flex-wrap gap-2 text-fine [overflow-wrap:anywhere]">
+              <Tooltip
+                content={plainFailure(reason).text}
+                docsHref={docsUrl('routing', 'see-what-it-delivered')}
+              >
+                <span className="font-mono">
+                  {bucket
+                    ? `skipped: ${bucket.reason} (${grouped(bucket.count)})`
+                    : !stats && skipped > 0
+                      ? `skipped: ${reasonCode} (${grouped(skipped)})`
+                      : `Last failure: ${reasonCode}`}
+                </span>
+              </Tooltip>
+              {reason.startsWith('not_in_channel') &&
+                rule.destination.kind === 'channel' &&
+                rule.destination.channelId?.startsWith('C') &&
+                onJoin && (
+                  <button type="button" onClick={onJoin} className="text-left text-accent-text">
+                    Let the app join {destinationLabel(rule)} →
+                  </button>
+                )}
+              {reasons.length > (bucket ? 1 : 0) && (
+                <button type="button" onClick={onSkipped} className="text-accent-text">
+                  +{reasons.length - (bucket ? 1 : 0)} more
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
-      <div className="routing-destination min-w-0 pr-3 text-cell" title={destinationLabel(rule)}>
-        {destinationLabel(rule)}
+      <div className="routing-destination flex min-w-0 items-center gap-4 text-cell">
+        <svg
+          aria-hidden="true"
+          className="shrink-0 text-muted"
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M2 8h11m-4-4 4 4-4 4" />
+        </svg>
+        <div className="min-w-0">
+          <div className="truncate font-medium" title={destinationLabel(rule)}>
+            {destinationLabel(rule)}
+          </div>
+          {connection && (
+            <div className="mt-[3px] truncate text-fine text-muted" title={connection}>
+              {connection}
+            </div>
+          )}
+        </div>
       </div>
-      <div className="routing-deliveries text-right text-cell">
-        <div>{grouped(sent)} sent</div>
+      <div className="routing-deliveries text-right text-cell tabular-nums">
+        <div className="text-row font-semibold">{grouped(sent)} sent</div>
         {skipped > 0 && (
           <button type="button" onClick={onSkipped} className="mt-1 text-fine text-muted underline">
             {grouped(skipped)} skipped
           </button>
         )}
-        {held > 0 && <div className="text-fine text-muted">{held} held</div>}
-        {failed > 0 && <div className="text-fine text-danger">{failed} failed</div>}
-        {!stats && <div className="text-fine text-muted">all time</div>}
+        {held > 0 && <div className="text-fine text-muted">{grouped(held)} held</div>}
+        {failed > 0 && <div className="text-fine text-danger">{grouped(failed)} failed</div>}
+        <div className={cx('text-fine text-muted', sharedWindow && '@min-[660px]:sr-only')}>
+          {stats ? `Last ${stats.windowDays} days` : 'all time'}
+        </div>
       </div>
       <div
         className="routing-last text-right text-cell text-muted"
@@ -1066,38 +1130,65 @@ export function RuleRow({
       >
         {stats?.lastDeliveredAt ? ago(stats.lastDeliveredAt) : stats ? 'Not yet' : '—'}
       </div>
-      <RowMenu label={`More actions for ${readableRuleName(rule.name)}`}>
-        {(close) => (
-          <>
-            <RowMenuItem
-              onClick={() => {
-                close();
-                onEdit();
-              }}
+      <div className="routing-actions flex items-center justify-end gap-2">
+        <div className="flex justify-center">
+          <Tooltip
+            content={
+              blocked
+                ? `Check ${service} permissions before switching on.`
+                : rule.enabled
+                  ? 'Stop posting matching cards.'
+                  : 'Start posting matching cards.'
+            }
+            docsHref={docsUrl('routing', 'configure')}
+            disabledReason={toggleDisabled}
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={rule.enabled}
+              aria-label={name}
+              disabled={toggleDisabled}
+              onClick={onToggle}
+              className={SWITCH_TRACK(rule.enabled)}
             >
-              Edit
-            </RowMenuItem>
-            <RowMenuItem
-              disabled={busy || blocked}
-              onClick={() => {
-                close();
-                onTest();
-              }}
-            >
-              Send a test message
-            </RowMenuItem>
-            <RowMenuItem
-              disabled={busy}
-              onClick={() => {
-                close();
-                onDelete();
-              }}
-            >
-              Archive
-            </RowMenuItem>
-          </>
-        )}
-      </RowMenu>
+              <span className={SWITCH_KNOB} />
+            </button>
+          </Tooltip>
+        </div>
+        <RowMenu label={`More actions for ${name}`}>
+          {(close) => (
+            <>
+              <RowMenuItem
+                onClick={() => {
+                  close();
+                  onEdit();
+                }}
+              >
+                Edit
+              </RowMenuItem>
+              <RowMenuItem
+                disabled={busy || blocked}
+                onClick={() => {
+                  close();
+                  onTest();
+                }}
+              >
+                Send a test message
+              </RowMenuItem>
+              <RowMenuItem
+                disabled={busy}
+                onClick={() => {
+                  close();
+                  onDelete();
+                }}
+              >
+                Archive
+              </RowMenuItem>
+            </>
+          )}
+        </RowMenu>
+      </div>
     </div>
   );
 }
@@ -1128,9 +1219,27 @@ function connectionReadiness(c: Connection): Readiness {
     ruleCount: 0,
   };
 }
+function RoutingIconTile({ kind }: { kind: string }) {
+  return (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-wash">
+      <SourceIcon decorative kind={kind} size={18} />
+    </span>
+  );
+}
+
+function messagingKind(r: Readiness) {
+  return r.auth === 'oauth2' ? 'teams' : 'slack';
+}
+
+function connectionLabel(r: Readiness) {
+  const service = sourceName(messagingKind(r));
+  const named = messagingKind(r) === 'teams' ? /\bteams\b/i : /\bslack\b/i;
+  return named.test(r.name) ? r.name : `${service} · ${r.name}`;
+}
+
 function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; primary: boolean }) {
   const cache = useQueryClient();
-  const teams = r.auth === 'oauth2';
+  const teams = messagingKind(r) === 'teams';
   const service = teams ? 'Teams' : 'Slack';
   const [url, setUrl] = useState<string>();
   const toast = useToast();
@@ -1178,16 +1287,18 @@ function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; p
   const unhealthy = known && (!r.canPost || !r.canDm);
   if (known && !unhealthy)
     return (
-      <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 text-cell">
-        <div className="flex items-center gap-2.5">
-          <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-healthy" />
-          <strong>
-            {teams ? 'Teams · ' : ''}
-            {r.name}
-          </strong>
-          <span className="text-muted">Connected</span>
+      <div className="flex min-h-16 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 text-cell">
+        <div className="flex min-w-0 items-center gap-3">
+          <RoutingIconTile kind={messagingKind(r)} />
+          <span className="truncate text-row font-medium" title={connectionLabel(r)}>
+            {connectionLabel(r)}
+          </span>
+          <span className="flex items-center gap-1.5 text-muted">
+            <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-healthy" />
+            Connected
+          </span>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-4 max-md:w-full max-md:justify-between">
           <span className="text-fine text-muted">Checked {ago(r.checkedAt ?? undefined)}</span>
           <Link
             to="/sources/$id"
@@ -1201,66 +1312,58 @@ function MessagingReadiness({ readiness: r, primary }: { readiness: Readiness; p
       </div>
     );
   return (
-    <div
-      className={cx(
-        'flex items-center justify-between gap-4 text-cell',
-        unhealthy || !known ? 'rounded-panel border border-rule px-4 py-3' : 'text-muted',
-      )}
-    >
-      <div className="space-y-1">
-        <div>
-          {unhealthy && (
-            <span className="mr-1.5 text-danger" aria-hidden="true">
-              ●
-            </span>
-          )}
-          <SourceIcon decorative kind={teams ? 'teams' : 'slack'} name={`${service} · ${r.name}`} />{' '}
-          <strong>
-            {service} · {r.name}:{' '}
-          </strong>
-          {!known ? (
-            'not checked yet'
-          ) : (
-            <>
-              <span className={!r.canPost ? 'text-danger' : undefined}>
-                {r.canPost
-                  ? 'can post ✓'
-                  : r.lostAt?.chatWrite
-                    ? `can't post since ${ago(r.lostAt.chatWrite)}`
-                    : "can't post"}
+    <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3 text-cell">
+      <div className="flex min-w-0 items-center gap-3">
+        <RoutingIconTile kind={messagingKind(r)} />
+        <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+          <div>
+            {unhealthy && (
+              <span className="mr-1.5 text-danger" aria-hidden="true">
+                ●
               </span>
-              {!r.canPost && (
-                <>
-                  {' '}
-                  (
-                  <span className="font-mono text-fine">
-                    {teams ? 'ChannelMessage.Send' : 'chat:write'}
-                  </span>{' '}
-                  {r.lostAt?.chatWrite ? 'was removed' : 'not granted'})
-                </>
-              )}
-            </>
+            )}
+            <strong className="font-medium">{connectionLabel(r)} · </strong>
+            {!known ? (
+              'not checked yet'
+            ) : (
+              <>
+                <span className={!r.canPost ? 'text-danger' : undefined}>
+                  {r.canPost
+                    ? 'can post ✓'
+                    : r.lostAt?.chatWrite
+                      ? `can't post since ${ago(r.lostAt.chatWrite)}`
+                      : "can't post"}
+                </span>
+                {!r.canPost && (
+                  <>
+                    {' '}
+                    (
+                    <span className="font-mono text-fine">
+                      {teams ? 'ChannelMessage.Send' : 'chat:write'}
+                    </span>{' '}
+                    {r.lostAt?.chatWrite ? 'was removed' : 'not granted'})
+                  </>
+                )}
+              </>
+            )}
+          </div>
+          {unhealthy && (
+            <p className="text-fine text-muted">
+              Can read members {r.canReadMembers ? '✓' : '✗'} ·{' '}
+              <Tooltip
+                content={
+                  teams
+                    ? 'DMs need Chat.ReadWrite and a synced team roster.'
+                    : 'Rules can post to channels; DMs to your team need im:write too.'
+                }
+                docsHref={docsUrl('routing', 'configure')}
+              >
+                <span>can DM your team {r.canDm ? '✓' : '✗'}</span>
+              </Tooltip>
+              {!r.lostAt?.chatWrite && ` · checked ${ago(r.checkedAt ?? undefined)}`}
+            </p>
           )}
-          {known &&
-            !unhealthy &&
-            ` · can DM your team ✓ · checked ${ago(r.checkedAt ?? undefined)}`}
         </div>
-        {unhealthy && (
-          <p className="pl-3 text-fine text-muted">
-            Can read members {r.canReadMembers ? '✓' : '✗'} ·{' '}
-            <Tooltip
-              content={
-                teams
-                  ? 'DMs need Chat.ReadWrite and a synced team roster.'
-                  : 'Rules can post to channels; DMs to your team need im:write too.'
-              }
-              docsHref={docsUrl('routing', 'configure')}
-            >
-              <span>can DM your team {r.canDm ? '✓' : '✗'}</span>
-            </Tooltip>
-            {!r.lostAt?.chatWrite && ` · checked ${ago(r.checkedAt ?? undefined)}`}
-          </p>
-        )}
       </div>
       {!known ? (
         <Control disabled={verify.isPending} onClick={() => verify.mutate()}>
@@ -1394,9 +1497,9 @@ function RowMenu({
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={toggle}
-          className="flex h-7 min-h-0! w-7 items-center justify-center rounded-control text-muted hover:bg-wash hover:text-ink"
+          className="flex size-8 min-h-0! max-md:size-11 items-center justify-center rounded-control text-muted hover:bg-wash hover:text-ink"
         >
-          ···
+          <MoreIcon />
         </button>
       )}
     >
