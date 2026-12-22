@@ -499,6 +499,7 @@ it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap 
   await user.click(screen.getByRole('button', { name: /Ada.*Welcome/ }));
   const direct = await screen.findByRole('link', { name: /Open this execution in n8n/ });
   expect(direct).toHaveAttribute('href', execution);
+  expect(direct).toHaveAttribute('target', '_blank');
   expect(direct).toHaveAttribute('rel', 'noopener noreferrer');
   const view = screen.getByRole('link', { name: /View run/ });
   expect(view).toHaveAttribute('href', `/automations?run=${run}`);
@@ -506,7 +507,37 @@ it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap 
   const panel = within(await screen.findByRole('dialog', { name: 'Automation run' }));
   const original = await panel.findByRole('link', { name: /Open original run/ });
   expect(original).toHaveAttribute('href', execution);
+  expect(original).toHaveAttribute('target', '_blank');
   expect(original).toHaveAttribute('rel', 'noopener noreferrer');
+});
+
+it('shows a rejected n8n execution link as text and keeps the in-app run link', async () => {
+  setAuth({ workflows: true });
+  const runId = '00000000-0000-4000-8000-000000000002';
+  const link = 'javascript:alert(1)';
+  server.use(
+    http.get('/v1/destinations', () =>
+      HttpResponse.json({
+        configured: true,
+        destinations: [{ id: 'n', type: 'n8n', config: { workflow: 'Welcome' } }],
+      }),
+    ),
+    http.get('/v1/events/outbox', () =>
+      HttpResponse.json({ deliveries: [{ ...receipt, destinationId: 'n', runId }] }),
+    ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id: runId, state: 'completed', link }),
+    ),
+  );
+  const { user } = mountAt('/outbox');
+  await user.click(await screen.findByRole('button', { name: /Priya.*Welcome/ }));
+  const panel = within(screen.getByRole('complementary', { name: 'Receipt' }));
+  expect((await panel.findByText(link)).closest('a')).toBeNull();
+  expect(panel.queryByRole('link', { name: /in n8n/ })).toBeNull();
+  expect(panel.getByRole('link', { name: /View run/ })).toHaveAttribute(
+    'href',
+    `/automations?run=${runId}`,
+  );
 });
 
 it('links a ChatGPT conversation from its receipt and automation run', async () => {

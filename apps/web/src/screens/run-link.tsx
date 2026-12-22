@@ -56,7 +56,7 @@ export function RunLink({
       {run.agent === 'OpenClaw' ? 'Open this run in OpenClaw ↗' : label}
     </a>
   ) : (
-    manage && run.link && <p>{run.link}</p>
+    run.link && <p>{run.link}</p>
   );
   const failed = decide.isError && (
     <span role="alert" className="text-fine text-ink">
