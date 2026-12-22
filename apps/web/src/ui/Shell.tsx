@@ -38,6 +38,7 @@ import {
   LinksIcon,
   MembersIcon,
   MoreIcon,
+  moveInMenu,
   NetworkIcon,
   OrgsIcon,
   PersonIcon,
@@ -680,6 +681,8 @@ function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
             style={position}
             className="popover-enter floating fixed z-40 max-md:overflow-y-auto flex min-w-[264px] flex-col rounded-panel bg-panel p-1.5"
             role="menu"
+            tabIndex={-1}
+            onKeyDown={(e) => moveInMenu(e, menu.current)}
           >
             {all.map((w) => (
               <button

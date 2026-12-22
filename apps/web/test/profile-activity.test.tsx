@@ -61,12 +61,12 @@ it('pages 450 events without missing or duplicating any, with source, type and s
   expect(requests.map((p) => p.get('cursor'))).toEqual([null, '200', '400']);
   expect(requests.every((p) => p.get('member_id') === 'mem-1')).toBe(true);
   await user.click(screen.getByRole('button', { name: 'Source' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'GitHub' }));
+  await user.click(screen.getByRole('menuitem', { name: 'GitHub' }));
   await waitFor(() => expect(requests.at(-1)?.get('source')).toBe('github'));
   expect(requests.at(-1)?.has('cursor')).toBe(false);
   await waitFor(() => expect(screen.getAllByText(/^Contribution \d+$/)).toHaveLength(1));
   await user.click(screen.getByRole('button', { name: 'Type' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Left a comment' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Left a comment' }));
   fireEvent.change(screen.getByLabelText('Since'), { target: { value: '2026-09-01' } });
   await waitFor(() => expect(requests.at(-1)?.get('type')).toBe('comment'));
   await waitFor(() =>

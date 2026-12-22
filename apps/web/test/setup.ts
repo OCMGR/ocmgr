@@ -71,13 +71,16 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
  * Explicit, because `globals` is off: Testing Library only registers its own
  * auto-cleanup when it can see a global `afterEach`. Without this every test
  * leaves its tree in the document and the second one finds two of everything.
+ *
+ * One hook, because the order matters and separate hooks run last to first. The
+ * signed-in session is module state, so `reset` puts the owner back after a
+ * test that signs out, changes role or switches workspace. With the screen
+ * still mounted, a refetch would then load it as an owner and leave its
+ * requests in the next test's `recorded`.
  */
-afterEach(cleanup);
-afterEach(() => server.resetHandlers());
-/*
- * The signed-in session is module state, and a test that signs out or switches
- * workspace leaves it changed. Resetting it here rather than in each file is
- * what stops one test's sign-out rendering the next one's sign-in page.
- */
-afterEach(reset);
+afterEach(() => {
+  cleanup();
+  server.resetHandlers();
+  reset();
+});
 afterAll(() => server.close());

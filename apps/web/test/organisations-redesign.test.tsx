@@ -373,7 +373,7 @@ it('loads subsequent pages and opens excluded companies from the scope menu', as
   expect(await screen.findByText('Beta')).toBeVisible();
   expect(screen.getByText('2 of 2 loaded')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Community' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Excluded organizations' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Excluded organizations' }));
   expect(await screen.findByRole('link', { name: 'Excluded Company' })).toHaveAttribute(
     'href',
     '/organisations/domain%3Aexcluded.com',

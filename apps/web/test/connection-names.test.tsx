@@ -131,16 +131,16 @@ describe('the Members screen', () => {
     const { router, user } = mountAt('/members');
     await screen.findByText('Priya Raghunathan');
     await user.click(screen.getByRole('button', { name: 'Filter' }));
-    await user.click(screen.getByRole('menuitemradio', { name: 'Source' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Source' }));
     await user.click(screen.getByRole('button', { name: 'Source' }));
-    const options = (await screen.findAllByRole('menuitemradio')).map((o) => o.textContent ?? '');
+    const options = (await screen.findAllByRole('menuitem')).map((o) => o.textContent ?? '');
     // The kind, then each of its connections by name, with its accounts.
     expect(options[0]).toMatch(/Slack.*8,004/);
     expect(options[1]).toMatch(/Push API.*33/);
     expect(options[2]).toMatch(/Product sign-ups \(webhook\).*20 accounts/);
     expect(options[3]).toMatch(/Meetup RSVPs \(webhook\).*13 accounts/);
 
-    await user.click(screen.getByRole('menuitemradio', { name: /Meetup RSVPs/ }));
+    await user.click(screen.getByRole('menuitem', { name: /Meetup RSVPs/ }));
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({ connection: 'c-meetup' }),
     );

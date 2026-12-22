@@ -197,6 +197,36 @@ it('surfaces a workflow failure while preserving the successful receipt and with
   expect(screen.queryByText('Retry delivery')).toBeNull();
 });
 
+it('narrows a member’s history with one row of choices', async () => {
+  setAuth({ workflows: true });
+  const types: (string | null)[] = [];
+  server.use(
+    http.get('/v1/members/:id/timeline', ({ request }) => {
+      types.push(new URL(request.url).searchParams.get('record_type'));
+      return HttpResponse.json({ items: [], nextCursor: null });
+    }),
+    http.get('/v1/community-actions', () => HttpResponse.json({ actions: [], nextCursor: null })),
+  );
+  const { user } = mountAt('/members/mem-1');
+  const choices = within(await screen.findByRole('group', { name: 'History type' }));
+  expect(choices.getAllByRole('button').map((b) => b.textContent)).toEqual([
+    'All',
+    'Contributions',
+    'Milestones & events',
+    'Actions',
+  ]);
+  expect(await screen.findByText('No visible contributions or actions.')).toBeVisible();
+  // Nothing below repeats the choice.
+  expect(screen.getAllByRole('button', { name: 'Milestones & events' })).toHaveLength(1);
+  await user.click(choices.getByRole('button', { name: 'Milestones & events' }));
+  expect(await screen.findByText('No milestones or events.')).toBeVisible();
+  expect(types).toEqual([null, 'member_event']);
+  await user.click(choices.getByRole('button', { name: 'Actions' }));
+  expect(await screen.findByText('No recorded actions in this view.')).toBeVisible();
+  await user.click(choices.getByRole('button', { name: 'Contributions' }));
+  expect(await screen.findByRole('link', { name: 'Activity filters' })).toBeInTheDocument();
+});
+
 it('switches automation views and filters actions by the member chosen with the keyboard', async () => {
   setAuth({ workflows: true });
   const filters: (string | null)[] = [];

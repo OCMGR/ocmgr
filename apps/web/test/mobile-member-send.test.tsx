@@ -24,7 +24,7 @@ it('offers Send to… on a phone, from the member actions menu', async () => {
   const { user } = mountAt('/members/mem-1');
   await user.click(await screen.findByRole('button', { name: 'Member actions' }));
   const menu = await screen.findByRole('menu');
-  await user.click(within(menu).getByRole('menuitemradio', { name: 'Send to…' }));
+  await user.click(within(menu).getByRole('menuitem', { name: 'Send to…' }));
   expect(await screen.findByRole('dialog', { name: /^Send / })).toBeInTheDocument();
 });
 
@@ -35,7 +35,7 @@ it('restores keyboard focus and clears the send draft on close and member naviga
   await user.keyboard('{Enter}');
   await user.tab(); // Add tag
   await user.tab(); // Send to…
-  expect(screen.getByRole('menuitemradio', { name: 'Send to…' })).toHaveFocus();
+  expect(screen.getByRole('menuitem', { name: 'Send to…' })).toHaveFocus();
   await user.keyboard('{Enter}');
   const dialog = await screen.findByRole('dialog', { name: /^Send / });
   expect(screen.queryByRole('menu')).toBeNull();
@@ -44,14 +44,14 @@ it('restores keyboard focus and clears the send draft on close and member naviga
   await user.keyboard('{Escape}');
   expect(trigger).toHaveFocus();
   await user.click(trigger);
-  await user.click(screen.getByRole('menuitemradio', { name: 'Send to…' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Send to…' }));
   const note = screen.getByRole('textbox', { name: 'A line of your own (optional)' });
   expect(note).toHaveValue('');
   await user.type(note, 'Do not carry this forward');
   await act(() => router.navigate({ to: '/members/$id', params: { id: 'mem-2' } }));
   expect(screen.queryByRole('dialog', { name: /^Send / })).toBeNull();
   await user.click(await screen.findByRole('button', { name: 'Member actions' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Send to…' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Send to…' }));
   expect(screen.getByRole('textbox', { name: 'A line of your own (optional)' })).toHaveValue('');
 });
 
@@ -76,7 +76,7 @@ it('uses selectable colleagues and preserves a refused card send without reporti
   );
   const { user } = mountAt('/members/mem-1');
   await user.click(await screen.findByRole('button', { name: 'Member actions' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Send to…' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Send to…' }));
   const dialog = screen.getByRole('dialog', { name: /^Send / });
   await user.click(within(dialog).getByRole('button', { name: 'To a colleague' }));
   const picker = within(dialog).getByRole('combobox', { name: 'Person' });

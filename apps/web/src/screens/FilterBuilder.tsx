@@ -1265,10 +1265,7 @@ export function FieldPicker({
   const descriptions = useRef<HTMLDivElement>(null);
   const position = usePopover(open, trigger, panel, () => setOpen(false));
   const width = Math.min(PICKER_WIDTH, window.innerWidth - 16);
-  // `usePopover` measures the panel while it is still scaling in, so slightly
-  // too narrow. The width is known here, so keep the whole panel on screen.
-  const left = Math.max(8, Math.min(position.left, window.innerWidth - width - 8));
-  const beside = roomBeside({ left, right: left + width });
+  const beside = roomBeside({ left: position.left, right: position.left + width });
 
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1302,7 +1299,7 @@ export function FieldPicker({
             ref={panel}
             role="dialog"
             aria-label="Choose a condition"
-            style={{ ...position, left, width }}
+            style={{ ...position, width }}
             className="popover-enter floating fixed z-40 flex flex-col gap-2 rounded-panel bg-ground p-3"
           >
             <div className="flex items-center gap-2">
@@ -1386,16 +1383,16 @@ export function FieldPicker({
               })}
             </div>
             {/*
-             * With no room beside the picker, descriptions show here. The space
-             * for the longest one is kept, so the options never move or shrink.
-             * Touch doesn't open descriptions, so it needs no space.
+             * With no room beside the picker, descriptions show here. The height
+             * is fixed and a long one scrolls, so the options never move.
+             * A phone has no pointer to open one, so it keeps no space.
              */}
             <div
               ref={descriptions}
               className={cx(
                 'shrink-0',
                 !beside &&
-                  'pointer-fine:min-h-15 pointer-fine:border-t pointer-fine:border-rule pointer-fine:max-md:min-h-23',
+                  'h-16 overflow-y-auto border-t border-rule max-md:h-20 max-md:pointer-coarse:h-auto max-md:pointer-coarse:border-0',
               )}
             />
             <a

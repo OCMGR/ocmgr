@@ -47,11 +47,11 @@ it('shows organization metadata and real change, and changes the sort through a 
 it('opens the existing alias and exclude flows from the accessible organization menu', async () => {
   const { user } = mountAt('/organisations');
   await user.click(await screen.findByRole('button', { name: 'Actions for Lattice' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Alias' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Alias' }));
   expect(await screen.findByRole('dialog', { name: 'Alias to Lattice' })).toBeVisible();
   await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: 'Organization actions' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Not an organization…' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Not an organization…' }));
   expect(await screen.findByRole('dialog', { name: 'Not an organization?' })).toHaveTextContent(
     '14 people keep their profiles',
   );
@@ -84,7 +84,7 @@ it('reveals row actions with a horizontal pointer drag without navigating, and c
   fireEvent.pointerCancel(surface);
   fireEvent.pointerDown(menu, { button: 0 });
   fireEvent.click(menu);
-  expect(await screen.findByRole('menuitemradio', { name: 'Alias' })).toBeVisible();
+  expect(await screen.findByRole('menuitem', { name: 'Alias' })).toBeVisible();
   expect(surface.style.getPropertyValue('--swipe-offset')).toBe('0px');
 });
 
@@ -157,7 +157,7 @@ it('switches tag counts by kind, and the row menu opens the existing editor', as
   await user.click(await screen.findByRole('button', { name: 'Companies 2' }));
   expect(screen.getByRole('link', { name: '12 organizations tagged champion' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Actions for tag champion' }));
-  await user.click(screen.getByRole('menuitemradio', { name: 'Edit' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
   expect(await screen.findByRole('textbox', { name: 'Tag name' })).toHaveValue('champion');
 });
 
