@@ -34,6 +34,8 @@ import { Overlay } from '../ui/Overlay.js';
 import { Avatar, Control, cx, FilterToggle, Menu, MenuItem } from '../ui/primitives.js';
 import { Scope } from '../ui/Scope.js';
 import { grouped } from '../ui/Shell.js';
+import { Skeleton } from '../ui/Skeleton.js';
+import { StatusDot } from '../ui/StatusDot.js';
 import { Tooltip } from '../ui/Tooltip.js';
 
 const DAY_MS = 86_400_000;
@@ -406,7 +408,7 @@ function MemberPresence({
               SKELETON_ROWS.map((row) => (
                 <tr key={row} className="h-row-compact border-b border-rule/60">
                   <td colSpan={onActivity ? 5 : 4}>
-                    <span className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
+                    <Skeleton className="h-3.5 w-64" />
                   </td>
                 </tr>
               ))}
@@ -911,7 +913,7 @@ function WorkspacePresence({
                       SKELETON_ROWS.map((key) => (
                         <tr key={key} className="h-row-compact border-b border-rule">
                           <td colSpan={6}>
-                            <span className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
+                            <Skeleton className="h-3.5 w-64" />
                           </td>
                         </tr>
                       ))}
@@ -1056,7 +1058,7 @@ function PresenceStat({
         )}
       </span>
       {value === undefined ? (
-        <span className="my-1 block h-7 w-14 animate-pulse rounded bg-wash" />
+        <Skeleton className="my-1 h-7 w-14" />
       ) : (
         <span
           className={cx(
@@ -1171,7 +1173,7 @@ function PresenceCohort({
       {loading &&
         SKELETON_ROWS.slice(0, 5).map((key) => (
           <div key={key} className="flex h-8 items-center border-b border-rule/60">
-            <span className="h-3.5 w-40 animate-pulse rounded bg-wash" />
+            <Skeleton className="h-3.5 w-40" />
           </div>
         ))}
       {error && (
@@ -1264,10 +1266,7 @@ function PresenceDay({
   const rows = query.data?.pages.flatMap((p) => p.days) ?? [];
   return (
     <Overlay title={`People present · ${shortDay(day)}`} onClose={onClose}>
-      {query.isPending &&
-        SKELETON_ROWS.map((key) => (
-          <span key={key} className="block h-3.5 w-64 animate-pulse rounded bg-wash" />
-        ))}
+      {query.isPending && SKELETON_ROWS.map((key) => <Skeleton key={key} className="h-3.5 w-64" />)}
       {query.isError && (
         <p role="alert">
           Presence is unavailable right now.{' '}
@@ -1307,7 +1306,7 @@ function Stat({ label, value }: { label: string; value: string | undefined }) {
     <div className="flex flex-col gap-0.5">
       <span className="text-fine text-muted">{label}</span>
       {value === undefined ? (
-        <span className="my-1 block h-[26px] w-14 animate-pulse rounded bg-wash" />
+        <Skeleton className="my-1 h-[26px] w-14" />
       ) : (
         <span className="text-[28px] leading-[34px] font-semibold tracking-[-0.02em] text-ink tabular-nums">
           {value}
@@ -1337,10 +1336,7 @@ function SourceStatus({ source, label }: { source: Answer['sources'][number]; la
       : `${verb} at ${collectedAt(source.lastSuccessAt)}${stale ? ' · stale' : ''}`;
   return (
     <li className="flex items-center gap-2 text-fine text-muted">
-      <span
-        aria-hidden="true"
-        className={cx('size-1.5 shrink-0 rounded-full', healthy ? 'bg-healthy' : 'bg-faint')}
-      />
+      <StatusDot tone={healthy ? 'healthy' : 'quiet'} />
       <span>
         {label} · {when}
       </span>
@@ -1545,9 +1541,9 @@ export function PresenceChart({
       {loading ? (
         <div className="flex h-35 items-end gap-3 border-b border-rule" aria-hidden="true">
           {GHOST_BARS.map(([key, height]) => (
-            <span
+            <Skeleton
               key={key}
-              className="grow basis-0 animate-pulse rounded-t-xs bg-wash"
+              className="grow basis-0 rounded-b-none!"
               style={{ height: `${height}%` }}
             />
           ))}

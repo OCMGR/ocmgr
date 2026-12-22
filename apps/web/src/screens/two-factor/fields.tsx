@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { AuthError, sendMagicLink } from '../../api/auth.js';
-import { useCopyText } from '../../lib/clipboard.js';
+import { Checkbox } from '../../ui/Checkbox.js';
+import { CopyButton } from '../../ui/Copy.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { Control } from '../../ui/primitives.js';
 import styles from '../SignIn.module.css';
 
@@ -68,7 +70,6 @@ export function BackupCodes({
   required?: boolean;
 }) {
   const [saved, setSaved] = useState(false);
-  const copy = useCopyText();
   const text = codes.join('\n');
   const download = () => {
     const url = URL.createObjectURL(
@@ -93,19 +94,18 @@ export function BackupCodes({
       </ol>
       <div className="flex flex-wrap items-center gap-2">
         <Control onClick={download}>Download</Control>
-        <Control onClick={() => void copy(text, 'Could not copy. Download the codes instead.')}>
-          Copy
-        </Control>
+        <CopyButton
+          value={text}
+          label="Copy codes"
+          failed="Could not copy. Download the codes instead."
+        />
         <span className="text-fine text-muted">Each code works once.</span>
       </div>
-      <label className="flex items-center gap-2 text-base">
-        <input
-          type="checkbox"
-          checked={saved}
-          onChange={(event) => setSaved(event.target.checked)}
-        />
-        I've saved my backup codes
-      </label>
+      <Checkbox
+        label="I've saved my backup codes"
+        checked={saved}
+        onChange={(event) => setSaved(event.target.checked)}
+      />
       <Control className={styles.factorPrimary} variant="accent" disabled={!saved} onClick={onDone}>
         {required ? 'Continue to Datum →' : 'Done'}
       </Control>
@@ -128,7 +128,7 @@ export function FactorError({
   if (!error) return null;
   return (
     <div className="flex flex-col gap-2 text-base">
-      <p role="alert">{error instanceof Error ? error.message : 'Please try again.'}</p>
+      <ErrorLine>{error instanceof Error ? error.message : 'Please try again.'}</ErrorLine>
       {error instanceof AuthError && error.code === 'FRESH_SESSION_REQUIRED' && (
         <>
           <Control
@@ -147,7 +147,7 @@ export function FactorError({
           >
             {sent ? 'Check your inbox' : sending ? 'Sending…' : 'Send a fresh sign-in link'}
           </Control>
-          {failure && <p role="alert">{failure}</p>}
+          {failure && <ErrorLine>{failure}</ErrorLine>}
         </>
       )}
     </div>

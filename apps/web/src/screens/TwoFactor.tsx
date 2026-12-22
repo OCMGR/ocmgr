@@ -11,7 +11,9 @@ import {
 } from '../api/passkeys.js';
 import { useSession, useSignOut } from '../api/session.js';
 import { localCallback } from '../api/two-factor.js';
-import { inputClass } from '../ui/Field.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { ToastHost } from '../ui/Toast.js';
 import styles from './SignIn.module.css';
 import { BackupCodes, CodeInput, FactorError } from './two-factor/fields.js';
@@ -118,9 +120,8 @@ export function TwoFactorChallenge() {
             {backup ? 'Backup code' : 'Authenticator code'}
           </label>
           {backup ? (
-            <input
+            <TextInput
               id="backup-code"
-              className={inputClass}
               autoComplete="off"
               value={code}
               onChange={(event) => setCode(event.target.value)}
@@ -129,15 +130,12 @@ export function TwoFactorChallenge() {
             <CodeInput value={code} onChange={setCode} />
           )}
         </div>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={trust}
-            onChange={(event) => setTrust(event.target.checked)}
-          />
-          Trust this device for 30 days
-        </label>
-        {error && <p role="alert">{error}</p>}
+        <Checkbox
+          label="Trust this device for 30 days"
+          checked={trust}
+          onChange={(event) => setTrust(event.target.checked)}
+        />
+        {error && <ErrorLine>{error}</ErrorLine>}
         <button
           type="submit"
           className={styles.submit}

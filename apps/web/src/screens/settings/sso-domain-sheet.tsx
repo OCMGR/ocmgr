@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { type SsoDomain, useAddSsoDomain, useVerifySsoDomain } from '../../api/sso.js';
+import { CopyField } from '../../ui/Copy.js';
 import { Field, inputClass } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control, cx } from '../../ui/primitives.js';
+import { ResultDot } from '../../ui/StatusDot.js';
 import { message } from './shared.js';
-import { CopyField, SsoStatus, SsoSteps } from './sso-shared.js';
+import { SsoSteps } from './sso-shared.js';
 
 export function SsoDomainSheet({
   initial,
@@ -88,7 +90,7 @@ export function SsoDomainSheet({
             </div>
             {verified ? (
               <div className="rounded-sheet border border-rule p-4">
-                <SsoStatus on>Verified</SsoStatus>
+                <ResultDot tone="healthy">Verified</ResultDot>
                 <p className="mt-2 text-fine text-muted">
                   You can now use {current.domain} for single sign-on.
                 </p>

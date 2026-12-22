@@ -6,7 +6,7 @@ import { routineLabel } from '../../lib/claude-routine.js';
 import { docsUrl } from '../../lib/docs.js';
 import { agentSessionHref } from '../../lib/href.js';
 import { messagingLabel } from '../../lib/messaging.js';
-import { Field, inputClass, Select } from '../../ui/Field.js';
+import { Field, Select, TextInput } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { SlackTargetPicker } from '../../ui/SlackTargetPicker.js';
@@ -207,12 +207,11 @@ export function SendCard({
                 docsHref={docsUrl('routing/member-card', 'who-you-can-send-to')}
               />
               <Field label="A line of your own (optional)">
-                <input
+                <TextInput
                   disabled={busy}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="worth a reply"
-                  className={inputClass}
                 />
               </Field>
             </>
@@ -357,13 +356,12 @@ export function AgentPane({
             </Select>
           </Field>
           <Field label="What should it do? (optional)">
-            <input
+            <TextInput
               disabled={busy}
               value={note}
               maxLength={500}
               onChange={(e) => setNote(e.target.value)}
               placeholder={AGENT_PLACEHOLDER[subject]}
-              className={inputClass}
             />
           </Field>
         </>

@@ -17,14 +17,15 @@ import {
 import { useCanWrite } from '../api/permissions.js';
 import { useSegments } from '../api/segments.js';
 import { webHref } from '../lib/href.js';
+import { ActionMenu } from '../ui/ActionMenu.js';
+import { useCopy } from '../ui/Copy.js';
 import { Select, Textarea } from '../ui/Field.js';
 import { Control, CopyIcon } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
 import { useToast } from '../ui/Toast.js';
 import { LinkDialog } from './LinkDialog.js';
-import { ChannelChip, Monogram, QrDialog, QrPanel, useCopyLink, useShareLink } from './Links.js';
-import { RowMenu } from './Sinks.js';
+import { ChannelChip, Monogram, QrDialog, QrPanel, useShareLink } from './Links.js';
 
 export function LinkDetail() {
   const { id } = useParams({ from: '/links/$id' });
@@ -45,7 +46,7 @@ function LinkScreen({ id }: { id: string }) {
         title={link.data ? bare(link.data.url) : '…'}
         phoneActions={
           canWrite && link.data ? (
-            <RowMenu
+            <ActionMenu
               name="Link"
               items={[
                 { label: 'Duplicate', onSelect: () => setDuplicating(true) },
@@ -100,7 +101,7 @@ function LinkScreen({ id }: { id: string }) {
 
 function Body({ link }: { link: TrackedLink }) {
   const canWrite = useCanWrite();
-  const copy = useCopyLink();
+  const copy = useCopy();
   const share = useShareLink();
   const phone = usePhone();
   const [qr, setQr] = useState(false);

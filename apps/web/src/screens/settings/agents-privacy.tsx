@@ -23,14 +23,10 @@ import { isShownSource } from '../../lib/source-health.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Control, cx, More, Panel, Tag } from '../../ui/primitives.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
+import { StatusDot } from '../../ui/StatusDot.js';
+import { Tile } from '../../ui/Tile.js';
 import { useToast } from '../../ui/Toast.js';
-import {
-  GatewayTile,
-  gatewayStatus,
-  gatewayType,
-  needsSignIn,
-  useStartSignIn,
-} from './gateway-helpers.js';
+import { gatewayStatus, gatewayType, needsSignIn, useStartSignIn } from './gateway-helpers.js';
 import { GatewaySheet } from './gateway-sheet.js';
 import { message } from './shared.js';
 
@@ -313,7 +309,7 @@ function Gateways({ isOwner }: { isOwner: boolean }) {
                 className={cx('gateway-row', index < list.length - 1 && 'border-b border-rule')}
               >
                 <span className="flex min-w-0 items-center gap-3">
-                  <GatewayTile name={g.display_name} />
+                  <Tile name={g.display_name} />
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <button
                       type="button"
@@ -349,10 +345,7 @@ function Gateways({ isOwner }: { isOwner: boolean }) {
                   )}
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 text-base whitespace-nowrap text-ink">
-                  <span
-                    aria-hidden="true"
-                    className={cx('size-1.5 shrink-0 rounded-full', status.dot)}
-                  />
+                  <StatusDot tone={status.dot} />
                   {status.word}
                   {needsSignIn(g) && (
                     <>
@@ -403,7 +396,7 @@ function GatewaysEmpty({ onAdd }: { onAdd: () => void }) {
         </span>
         <span className="text-muted">→</span>
         <span className="inline-flex items-center gap-1.5 rounded-control border border-rule bg-ground px-2.5 py-1 text-fine text-ink">
-          <span className="size-1.5 rounded-full bg-healthy" />
+          <StatusDot tone="healthy" />
           Email, only if allowed
         </span>
       </div>

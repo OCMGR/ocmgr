@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChartLoading, ChartMessage } from './ChartFrame.js';
+import { Skeleton } from './Skeleton.js';
 
 export const rowCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'row' : 'rows'}`;
 
@@ -52,10 +53,10 @@ export function SavedReportChart({
           <div
             role="status"
             aria-label="Loading chart"
-            className={
-              card ? 'h-16 w-full animate-pulse bg-wash' : 'h-full w-full animate-pulse bg-wash'
-            }
-          />
+            className={card ? 'h-16 w-full' : 'size-full'}
+          >
+            <Skeleton className="size-full" />
+          </div>
         ) : rows === 0 ? (
           <p className="text-fine text-muted">No rows for this range</p>
         ) : !hasChart ? (

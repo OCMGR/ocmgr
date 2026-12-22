@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { api, type OrganisationDetail, unwrap } from '../api/client.js';
 import { useCanWrite } from '../api/permissions.js';
 import { Checkbox } from '../ui/Checkbox.js';
-import { inputClass } from '../ui/Field.js';
+import { TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 
@@ -85,19 +86,17 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
             mutation.mutate({ field, value: value.trim() === '' ? null : value, share: both });
           }}
         >
-          <input
+          <TextInput
             aria-label="Organization field"
             placeholder="Field key"
             value={field}
             onChange={(e) => setField(e.target.value)}
-            className={inputClass}
           />
-          <input
+          <TextInput
             aria-label="Organization field value"
             placeholder="Value"
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            className={inputClass}
           />
           <Checkbox
             checked={both}
@@ -109,7 +108,7 @@ export function OrganisationCustomFields({ organisation }: { organisation: Organ
           </Control>
         </form>
       )}
-      {mutation.isError && <p role="alert">{mutation.error.message}</p>}
+      <ErrorLine>{mutation.error?.message}</ErrorLine>
     </section>
   );
 }

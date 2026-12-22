@@ -52,6 +52,7 @@ import {
   TagIcon,
   TickIcon,
 } from './primitives.js';
+import { StatusDot } from './StatusDot.js';
 import { Tooltip } from './Tooltip.js';
 import { UserAvatar } from './UserAvatar.js';
 import { usePopover } from './usePopover.js';
@@ -937,15 +938,7 @@ function DestinationsHealth() {
                 ? 'A destination has failed deliveries.'
                 : `${count} ${count === 1 ? 'destination' : 'destinations'} active.`
       }
-      icon={
-        <span
-          aria-hidden="true"
-          className={cx(
-            'inline-block size-1.5 shrink-0 rounded-full',
-            !known || !count ? 'bg-faint' : failing ? 'bg-danger' : 'bg-healthy',
-          )}
-        />
-      }
+      icon={<StatusDot tone={!known || !count ? 'quiet' : failing ? 'danger' : 'healthy'} />}
     />
   );
 }
@@ -992,18 +985,16 @@ function SourcesHealth() {
                 : 'Sources paused, waiting or without recent data.'
       }
       icon={
-        <span
-          className={cx(
-            'inline-block size-1.5 shrink-0 rounded-full',
+        <StatusDot
+          tone={
             isPending || isError
-              ? 'bg-faint'
+              ? 'quiet'
               : unhappy.length > 0
-                ? 'bg-danger'
+                ? 'danger'
                 : healthy
-                  ? 'bg-healthy'
-                  : 'bg-faint',
-          )}
-          aria-hidden="true"
+                  ? 'healthy'
+                  : 'quiet'
+          }
         />
       }
     />

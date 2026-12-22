@@ -7,6 +7,7 @@ import { dayMonthYear } from '../../lib/language.js';
 import { mentionLabel } from '../../lib/mention-label.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Field, Select, Textarea } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { LoadError } from '../../ui/LoadError.js';
 import { Control } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
@@ -179,11 +180,7 @@ export function MemberNotes({
               ))}
             </Select>
           </Field>
-          {add.isError && (
-            <p role="alert" className="text-base text-ink">
-              {add.error.message}
-            </p>
-          )}
+          <ErrorLine>{add.error?.message}</ErrorLine>
           <Control className="self-end" type="submit" disabled={!body.trim() || add.isPending}>
             {add.isPending ? 'Saving…' : 'Save note'}
           </Control>
@@ -330,7 +327,7 @@ function NoteCard({
         </p>
       )}
       {(save.error || remove.error) && (
-        <p role="alert">{save.error?.message ?? remove.error?.message}</p>
+        <ErrorLine>{save.error?.message ?? remove.error?.message}</ErrorLine>
       )}
       {deleting && (
         <Confirm

@@ -7,9 +7,9 @@
 import type { ReactNode } from 'react';
 import openaiLogo from '../assets/agents/openai.svg';
 import { PictureCard } from '../ui/EmptyState.js';
-import { ResultDot } from '../ui/LogTable.js';
 import { Avatar, cx, QrIcon, Tag } from '../ui/primitives.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+import { ResultDot } from '../ui/StatusDot.js';
 
 const Dot = ({ className }: { className: string }) => (
   <span className={cx('inline-block size-1.5 shrink-0 rounded-full', className)} />

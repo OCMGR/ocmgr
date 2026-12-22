@@ -184,7 +184,7 @@ it('shows an erased member as erased, with nothing to add and no account id', as
     .mockReturnValue(undefined as unknown as Clipboard);
   try {
     await user.click(screen.getByRole('button', { name: 'Copy id' }));
-    expect(await screen.findByText("Couldn't copy the id.")).toBeVisible();
+    expect(await screen.findByText("Couldn't copy the member ID.")).toBeVisible();
   } finally {
     clipboard.mockRestore();
   }

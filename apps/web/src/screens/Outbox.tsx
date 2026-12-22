@@ -12,15 +12,16 @@ import { activeWorkspace, useConnectors, useSession } from '../api/session.js';
 import claudeLogo from '../assets/agents/claude.svg';
 import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
-import { useCopyText } from '../lib/clipboard.js';
 import { agentSessionHref, webHref, zapHistory } from '../lib/href.js';
 import { byDay, clock, zone, zoneName } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
+import { CopyButton } from '../ui/Copy.js';
 import { Disclosure } from '../ui/Disclosure.js';
 import { FactList, FactRow } from '../ui/Facts.js';
 import { SearchInput, Select } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
-import { ResultDot, type ResultTone, Segmented } from '../ui/LogTable.js';
+import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import {
   Control,
@@ -37,6 +38,8 @@ import {
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+import type { DotTone } from '../ui/StatusDot.js';
+import { ResultDot } from '../ui/StatusDot.js';
 import {
   CellAnchor,
   GroupHead,
@@ -56,7 +59,6 @@ import { Toolbar } from '../ui/Toolbar.js';
 import { usePages, useShownPage } from '../ui/usePages.js';
 import { useRowLinks } from '../ui/useRowLinks.js';
 import { useWidth } from '../ui/useWidth.js';
-
 import { useWorkflowRun, wording } from './Attention.js';
 import { OutboxEmpty } from './empty-states.js';
 import {
@@ -105,7 +107,7 @@ const channels: Record<NonNullable<Query['channel']>, string> = {
 };
 const rangeLabel = (days: number) => (days === 1 ? '24 hours' : `${days} days`);
 /** The mark beside each status. The words stay ink (DESIGN.md, the colour rule). */
-const tones: Record<Delivery['status'], ResultTone> = {
+const tones: Record<Delivery['status'], DotTone> = {
   received: 'healthy',
   saved: 'healthy',
   held: 'waiting',
@@ -146,14 +148,14 @@ function isPending(row: Delivery | undefined | null) {
   );
 }
 
-const outcomes: Record<string, [string, ResultTone]> = {
+const outcomes: Record<string, [string, DotTone]> = {
   check_outcome: ['Check outcome', 'attention'],
   blocked: ['Blocked', 'attention'],
   workflow_failed: ['Workflow failed', 'attention'],
   needs_input: ['Needs input', 'attention'],
 };
 /** What the row says happened: the workflow's result when it has one, else the receipt. */
-function outcome(d: Delivery): [string, ResultTone] {
+function outcome(d: Delivery): [string, DotTone] {
   if (d.result && d.workflow)
     return (
       outcomes[d.result] ??
@@ -1073,7 +1075,6 @@ function Receipt({
   close: () => void;
 }) {
   const cache = useQueryClient();
-  const copy = useCopyText();
   const [confirm, setConfirm] = useState(false);
   const [open, setOpen] = useState(false);
   const attempts = useQuery({
@@ -1311,7 +1312,7 @@ function Receipt({
         </Disclosure>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <Control onClick={() => copy(text, 'Could not copy receipt.')}>Copy receipt</Control>
+        <CopyButton value={text}>Copy receipt</CopyButton>
         {canRetry && !retry.isSuccess && (
           <Control onClick={() => setConfirm(true)}>Retry delivery</Control>
         )}
@@ -1330,7 +1331,7 @@ function Receipt({
           Destination settings
         </Link>
       </div>
-      {retry.isError && <p role="alert">{retry.error.message}</p>}
+      <ErrorLine>{retry.error?.message}</ErrorLine>
       {retry.isSuccess && <p role="status">Retry requested. Refresh to check for a new receipt.</p>}
       {canRetry && confirm && (
         <Confirm

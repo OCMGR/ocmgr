@@ -12,6 +12,7 @@ import {
 } from '../../lib/language.js';
 import { ago } from '../../lib/since.js';
 import { Disclosure } from '../../ui/Disclosure.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { Avatar, Control, Panel, Pill } from '../../ui/primitives.js';
 import { SectionHeading } from '../../ui/SectionHeading.js';
 import { Tooltip } from '../../ui/Tooltip.js';
@@ -233,9 +234,9 @@ export function AccountsTab({
         <SectionHeading title="Why these are one person" />
         {explainPending && <p className="text-base text-muted">Reading the links…</p>}
         {explainError != null && (
-          <p role="alert" className="text-base text-ink">
+          <ErrorLine>
             Could not read the links holding this member together: {explainError.message}
-          </p>
+          </ErrorLine>
         )}
         {!explainPending && explainError == null && open.length === 0 && (
           <Tooltip

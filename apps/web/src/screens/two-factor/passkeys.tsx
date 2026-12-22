@@ -8,7 +8,7 @@ import {
   removePasskey,
   renamePasskey,
 } from '../../api/passkeys.js';
-import { inputClass } from '../../ui/Field.js';
+import { TextInput } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { FactorError } from './fields.js';
@@ -150,9 +150,8 @@ export function Passkeys({
           >
             <FactorError error={error} email={email} callback="/account" />
             <label htmlFor="passkey-name">Name</label>
-            <input
+            <TextInput
               id="passkey-name"
-              className={inputClass}
               value={name}
               maxLength={100}
               onChange={(event) => setName(event.target.value)}

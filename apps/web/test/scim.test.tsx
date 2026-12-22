@@ -162,11 +162,7 @@ describe('Provisioning (SCIM)', () => {
     const band = screen.getByText('SCIM base URL').parentElement?.parentElement;
     expect(band).toHaveClass('bg-panel', 'px-4', 'py-3.5', 'flex', 'flex-col', 'gap-3.5');
     expect(band).toContainElement(masked);
-    expect(screen.getByRole('button', { name: 'Copy' })).toHaveClass(
-      'text-muted',
-      'hover:text-ink',
-    );
-    expect(screen.getByRole('button', { name: 'Copy' })).not.toHaveClass('underline');
+    expect(screen.getByRole('button', { name: 'Copy SCIM base URL' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Revoke token oken' })).not.toHaveClass('underline');
     expect(screen.getByText(/^Expires /)).toHaveClass('text-accent');
     expect(

@@ -2,23 +2,23 @@
 import type { Gateway } from '../../api/gateways.js';
 import { useConnectGateway } from '../../api/gateways.js';
 import { connectionHref } from '../../lib/redirect.js';
-import { cx } from '../../ui/primitives.js';
+import type { DotTone } from '../../ui/StatusDot.js';
 import { useToast } from '../../ui/Toast.js';
 import { message } from './shared.js';
 
 export function gatewayStatus(gateway: Pick<Gateway, 'status'>): {
   word: string;
-  dot: string;
+  dot: DotTone;
 } {
   switch (gateway.status) {
     case 'connected':
-      return { word: 'Connected', dot: 'bg-healthy' };
+      return { word: 'Connected', dot: 'healthy' };
     case 'needs_auth':
-      return { word: 'Needs sign-in', dot: 'bg-danger' };
+      return { word: 'Needs sign-in', dot: 'danger' };
     case 'error':
-      return { word: 'Error', dot: 'bg-danger' };
+      return { word: 'Error', dot: 'danger' };
     default:
-      return { word: 'Pending', dot: 'bg-faint' };
+      return { word: 'Pending', dot: 'quiet' };
   }
 }
 
@@ -32,20 +32,6 @@ export function gatewayType(gateway: Pick<Gateway, 'kind' | 'auth_mode'>): strin
 /** Whether the gateway is waiting on an admin to sign in upstream. */
 export const needsSignIn = (gateway: Pick<Gateway, 'auth_mode' | 'status' | 'connected'>) =>
   gateway.auth_mode !== 'none' && !gateway.connected;
-
-export function GatewayTile({ name, size = 'row' }: { name: string; size?: 'row' | 'sheet' }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cx(
-        'grid shrink-0 place-items-center rounded-control bg-wash font-semibold text-ink',
-        size === 'row' ? 'size-8 text-base' : 'size-10 text-row',
-      )}
-    >
-      {name.trim().charAt(0).toUpperCase() || '·'}
-    </span>
-  );
-}
 
 /** Open the upstream sign-in in this tab; the callback lands back on the sheet. */
 export function useStartSignIn() {

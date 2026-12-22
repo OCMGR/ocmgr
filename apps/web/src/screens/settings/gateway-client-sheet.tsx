@@ -10,11 +10,13 @@ import {
   useUpdateGatewayClient,
 } from '../../api/gateway-clients.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { CopyField } from '../../ui/Copy.js';
 import { Field, inputClass } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control, cx } from '../../ui/primitives.js';
+import { ResultDot } from '../../ui/StatusDot.js';
+import { Switch } from '../../ui/Switch.js';
 import { message, samePolicyValues } from './shared.js';
-import { CopyField, SsoStatus } from './sso-shared.js';
 
 export function GatewayClientSheet({
   initial,
@@ -229,7 +231,7 @@ export function GatewayClientSheet({
                 </dd>
                 <dt className="text-fine text-muted">Check</dt>
                 <dd>
-                  <SsoStatus on>Public, reachable</SsoStatus>
+                  <ResultDot tone="healthy">Public, reachable</ResultDot>
                 </dd>
               </dl>
             ) : (
@@ -279,24 +281,13 @@ export function GatewayClientSheet({
             </p>
           )}
         </fieldset>
-        <label className="flex items-center justify-between gap-4">
-          <span>
-            <span className="block text-base">Enable now</span>
-            <span className="mt-1 block text-fine text-muted">
-              The gateway can sign in as soon as you add it.
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="Enable now"
-            aria-checked={enabled}
-            checked={enabled}
-            disabled={busy}
-            onChange={(event) => setEnabled(event.target.checked)}
-            className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-rule after:m-0.5 after:block after:size-4 after:rounded-full after:bg-ground after:transition-transform checked:bg-ink checked:after:translate-x-4 disabled:opacity-50"
-          />
-        </label>
+        <Switch
+          label="Enable now"
+          description="The gateway can sign in as soon as you add it."
+          on={enabled}
+          disabled={busy}
+          onChange={setEnabled}
+        />
         {(error ?? update.error) != null && (
           <p role="alert" className="rounded-sheet bg-panel p-4 text-base text-ink">
             {message(error ?? update.error)}

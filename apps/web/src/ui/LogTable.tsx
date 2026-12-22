@@ -152,27 +152,6 @@ export function LogCell({
   );
 }
 
-export type ResultTone = 'healthy' | 'attention' | 'waiting' | 'quiet';
-
-/** A result: the dot carries the colour, the word stays ink. */
-export function ResultDot({ tone, children }: { tone: ResultTone; children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 text-base text-ink">
-      <span
-        aria-hidden="true"
-        className={cx(
-          'size-1.5 shrink-0 rounded-full',
-          tone === 'healthy' && 'bg-healthy',
-          tone === 'attention' && 'bg-ink',
-          tone === 'waiting' && 'bg-muted',
-          tone === 'quiet' && 'bg-faint',
-        )}
-      />
-      {children}
-    </span>
-  );
-}
-
 /**
  * DESIGN.md's segmented control: a grey track, the chosen segment raised.
  * For a log's filter (All, Failed, …), not for navigation.

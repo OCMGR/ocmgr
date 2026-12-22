@@ -35,6 +35,8 @@ import { dayMonthYear } from '../lib/language.js';
 import { billingHref } from '../lib/redirect.js';
 import { Fact, FactStrip } from '../ui/Facts.js';
 import { FamilyUsage } from '../ui/FamilyUsage.js';
+import { Select } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Control, Panel } from '../ui/primitives.js';
 import { SettingsHeading } from '../ui/SettingsHeading.js';
 import { useToast } from '../ui/Toast.js';
@@ -100,7 +102,7 @@ export function Billing() {
 
   if (billing === undefined || billing.mode === 'off' || settings.isPending) return null;
   if (settings.error && billing.billingWorkspace === undefined)
-    return <p role="alert">{settings.error.message}</p>;
+    return <ErrorLine>{settings.error.message}</ErrorLine>;
   const parent = settings.data?.billingWorkspace ?? billing.billingWorkspace;
   if (parent) return <ChildBilling parent={parent} billing={billing} />;
 
@@ -133,14 +135,14 @@ export function Billing() {
       {isOwner && (billing.status === 'none' || billing.status === 'canceled') && (
         <label>
           Plan{' '}
-          <select
+          <Select
             aria-label="Plan"
             value={tier}
             onChange={(e) => setTier(e.target.value as 'starter' | 'pro')}
           >
             <option value="starter">Starter</option>
             <option value="pro">Pro</option>
-          </select>
+          </Select>
         </label>
       )}
       <Panel>
@@ -242,11 +244,7 @@ function ChildBilling({
             </Tooltip>
           )}
         </div>
-        {switching.error && (
-          <p role="alert" className="text-fine text-ink">
-            {switching.error.message}
-          </p>
-        )}
+        <ErrorLine>{switching.error?.message}</ErrorLine>
         <FactStrip label="Shared plan facts" columns={3}>
           <Fact
             label="Plan"
@@ -264,11 +262,7 @@ function ChildBilling({
           />
         </FactStrip>
       </section>
-      {usage.error && (
-        <p role="alert" className="text-fine text-ink">
-          {usage.error.message}
-        </p>
-      )}
+      <ErrorLine>{usage.error?.message}</ErrorLine>
       <FamilyUsage />
       <Usage />
     </section>

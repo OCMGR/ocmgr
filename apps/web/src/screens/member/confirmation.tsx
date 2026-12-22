@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { docsUrl } from '../../lib/docs.js';
 import { Checkbox } from '../../ui/Checkbox.js';
-import { Field, inputClass } from '../../ui/Field.js';
+import { Field, TextInput } from '../../ui/Field.js';
 import { Overlay } from '../../ui/Overlay.js';
 import { Control } from '../../ui/primitives.js';
 import { Tooltip } from '../../ui/Tooltip.js';
@@ -47,12 +47,7 @@ export function ConfirmDialog({
       {children}
       <p className="font-mono text-base text-ink [overflow-wrap:anywhere]">{confirmation.label}</p>
       <Field label="Reason, stored on the audit row">
-        <input
-          disabled={busy}
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          className={inputClass}
-        />
+        <TextInput disabled={busy} value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
       {!undo && (
         <Checkbox

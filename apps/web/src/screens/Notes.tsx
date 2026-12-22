@@ -7,8 +7,10 @@ import { mentionLabel } from '../lib/mention-label.js';
 import { ago } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
 import { Field, Select, Textarea } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Control } from '../ui/primitives.js';
+import { Skeleton } from '../ui/Skeleton.js';
 import { useToast } from '../ui/Toast.js';
 
 export function Notes({
@@ -142,7 +144,7 @@ export function Notes({
         (compact ? (
           <div aria-label="Loading notes" role="status" className="space-y-3">
             {['a', 'b'].map((id) => (
-              <div key={id} className="h-16 animate-pulse bg-wash" />
+              <Skeleton key={id} className="h-16" />
             ))}
           </div>
         ) : (
@@ -228,11 +230,7 @@ export function Notes({
               ))}
             </Select>
           </Field>
-          {add.isError && (
-            <p role="alert" className="text-base text-ink">
-              {add.error.message}
-            </p>
-          )}
+          <ErrorLine>{add.error?.message}</ErrorLine>
           <Control className="self-end" type="submit" disabled={!body.trim() || add.isPending}>
             {add.isPending ? 'Saving…' : 'Add note'}
           </Control>
@@ -348,7 +346,7 @@ function NoteCard({
         )}
       </div>
       {(save.error || remove.error) && (
-        <p role="alert">{save.error?.message ?? remove.error?.message}</p>
+        <ErrorLine>{save.error?.message ?? remove.error?.message}</ErrorLine>
       )}
       {deleting && (
         <Confirm

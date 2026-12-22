@@ -14,6 +14,7 @@ import { LoadError } from '../ui/LoadError.js';
 import { Avatar, Control, cx, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { grouped, Page } from '../ui/Shell.js';
+import { StatusDot } from '../ui/StatusDot.js';
 import { eventVerb } from './Activity.js';
 
 const ActivityMap = lazy(async () => ({
@@ -296,13 +297,7 @@ export function CommunityPulse() {
               title={
                 <span className="flex items-center gap-2">
                   Recent activity
-                  <span
-                    className={cx(
-                      'size-1.5 rounded-full',
-                      paused || query.isError ? 'bg-muted' : 'bg-healthy',
-                    )}
-                    aria-hidden="true"
-                  />
+                  <StatusDot tone={paused || query.isError ? 'waiting' : 'healthy'} />
                 </span>
               }
               action={

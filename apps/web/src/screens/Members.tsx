@@ -38,7 +38,7 @@ import {
   toFilter,
 } from '../lib/segment-filter.js';
 import { isShownSource } from '../lib/source-health.js';
-import { inputClass, SearchInput } from '../ui/Field.js';
+import { SearchInput, TextInput } from '../ui/Field.js';
 import { useMemberSelection } from '../ui/MemberBulk.js';
 import {
   accountsShown,
@@ -715,7 +715,7 @@ function Picker({
       {(close) => (
         <>
           {onSearch !== undefined && (
-            <input
+            <TextInput
               type="search"
               aria-label={`Find ${label.toLowerCase()}`}
               placeholder="Type to narrow"
@@ -724,7 +724,7 @@ function Picker({
                 setVisible(30);
                 onSearch(e.target.value);
               }}
-              className={cx(inputClass, 'mx-2 mb-1')}
+              className="mx-2 mb-1"
             />
           )}
           {options.length === 0 && (

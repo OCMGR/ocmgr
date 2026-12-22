@@ -21,11 +21,14 @@ import { useConnections } from '../../api/queries.js';
 import { useSession } from '../../api/session.js';
 import { type FieldGroup, fieldGroups, fieldLabel } from '../../lib/gateway-fields.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { CopyButton } from '../../ui/Copy.js';
 import { inputClass } from '../../ui/Field.js';
 import { Segmented } from '../../ui/LogTable.js';
 import { Overlay } from '../../ui/Overlay.js';
-import { ChevronDown, Control, cx, SWITCH_KNOB, SWITCH_TRACK } from '../../ui/primitives.js';
+import { ChevronDown, Control, cx } from '../../ui/primitives.js';
 import { SettingsLeaveGuard } from '../../ui/SettingsLeaveGuard.js';
+import { StatusDot } from '../../ui/StatusDot.js';
+import { Switch } from '../../ui/Switch.js';
 import { Tab as TabButton } from '../../ui/Tabs.js';
 import { useToast } from '../../ui/Toast.js';
 import { ProtectedActions, proposalKey } from '../ProtectedActions.js';
@@ -136,7 +139,7 @@ function Existing({
   return (
     <>
       <p className="-mt-3 flex items-center gap-1.5 text-fine text-muted">
-        <span aria-hidden="true" className={cx('size-1.5 rounded-full', status.dot)} />
+        <StatusDot tone={status.dot} />
         {status.word} · {gatewayType(gateway)}
       </p>
       <fieldset className="m-0 -mx-6 flex h-[42px] shrink-0 items-stretch gap-5 border-0 border-b border-rule px-6 py-0">
@@ -234,29 +237,6 @@ function Section({
       </div>
       {children}
     </section>
-  );
-}
-
-function Switch({
-  label,
-  on,
-  onChange,
-}: {
-  label: string;
-  on: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className={SWITCH_TRACK(on)}
-    >
-      <span aria-hidden="true" className={SWITCH_KNOB} />
-    </button>
   );
 }
 
@@ -491,7 +471,7 @@ function DataAccess({
             title="References inside text"
             description="Also swap references found in free text, such as a note."
           >
-            <Switch label="References inside text" on={embed} onChange={setEmbed} />
+            <Switch aria-label="References inside text" on={embed} onChange={setEmbed} />
           </LimitRow>
           <LimitRow title="Members per call" description="Up to 1,000.">
             <input
@@ -524,7 +504,7 @@ function DataAccess({
             title="Only through act"
             description="Refuse direct tool calls. Reviewed scripts only."
           >
-            <Switch label="Only through act" on={actOnly} onChange={setActOnly} />
+            <Switch aria-label="Only through act" on={actOnly} onChange={setActOnly} />
           </LimitRow>
         </div>
       </Section>
@@ -794,10 +774,7 @@ function PreviewResult({
         role="status"
         className="flex items-center gap-2 rounded-panel bg-wash px-4 py-3 text-base font-medium text-ink"
       >
-        <span
-          aria-hidden="true"
-          className={cx('size-1.5 rounded-full', result.would_call ? 'bg-healthy' : 'bg-ink')}
-        />
+        <StatusDot tone={result.would_call ? 'healthy' : 'attention'} />
         {previewVerdict(result)}
       </p>
       {result.references.length > 0 && (
@@ -824,10 +801,7 @@ function PreviewResult({
               </span>
               <span className="truncate text-base text-ink">{fieldLabel(r.field, names)}</span>
               <span className="flex items-center gap-1.5 text-base whitespace-nowrap text-ink">
-                <span
-                  aria-hidden="true"
-                  className={cx('size-1.5 rounded-full', r.allowed ? 'bg-healthy' : 'bg-ink')}
-                />
+                <StatusDot tone={r.allowed ? 'healthy' : 'attention'} />
                 {r.allowed ? 'Allowed' : 'Not allowed'}
               </span>
               <span className={cx('text-base', r.available ? 'text-ink' : 'text-muted')}>
@@ -983,18 +957,7 @@ function Settings({
             <code className="min-w-0 grow truncate rounded-control border border-rule bg-panel px-2.5 py-[7px] font-mono text-fine text-ink">
               {gateway.gateway_url}
             </code>
-            <Control
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(gateway.gateway_url ?? '');
-                  toast({ message: 'Copied.' });
-                } catch {
-                  toast({ message: 'Could not copy. Select the URL and copy it.', tone: 'error' });
-                }
-              }}
-            >
-              Copy
-            </Control>
+            <CopyButton value={gateway.gateway_url} label="Copy gateway URL" />
           </div>
         </Section>
       )}

@@ -5,9 +5,9 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
 import { byDay, clock, localDate, localMidnight, zone, zoneName } from '../lib/since.js';
-import { inputClass, Select } from '../ui/Field.js';
+import { Select, TextInput } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
-import { Control, controlClass, cx, textLink } from '../ui/primitives.js';
+import { Control, controlClass, textLink } from '../ui/primitives.js';
 import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import {
   CellAnchor,
@@ -252,9 +252,9 @@ export function Automations() {
           </Select>
           {(!phone || expanded) && (
             <>
-              <input
+              <TextInput
                 list="run-workflows"
-                className={cx(inputClass, 'w-[150px]')}
+                className="w-[150px]"
                 key={`workflow${filters.workflow}`}
                 aria-label="Workflow"
                 defaultValue={filters.workflow}
@@ -307,8 +307,8 @@ export function Automations() {
               )}
               {expanded && (
                 <>
-                  <input
-                    className={cx(inputClass, 'w-[140px]')}
+                  <TextInput
+                    className="w-[140px]"
                     key={`executor${filters.executor}`}
                     aria-label="Runs in"
                     defaultValue={filters.executor}
@@ -321,9 +321,8 @@ export function Automations() {
                   {(['since', 'until'] as const).map((k) => (
                     <label key={k} className="flex items-center gap-2 text-fine text-muted">
                       {k === 'since' ? 'From' : 'To'}
-                      <input
+                      <TextInput
                         type="date"
-                        className={inputClass}
                         value={filters[k] ?? ''}
                         onChange={(e) => apply(k, e.target.value)}
                       />

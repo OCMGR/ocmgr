@@ -23,8 +23,7 @@ import { AnalyticsSinkConfig, isMemberWarehouse } from '@ocmgr/connector-catalog
 import { ORGANISATION_FIELDS } from '@ocmgr/core/organisation-filter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { type ReactNode, useState } from 'react';
 import {
   api,
   type Connection,
@@ -60,17 +59,20 @@ import {
   toBuilderRoot,
   toFilter,
 } from '../lib/segment-filter.js';
+import { ActionMenu, type MenuAction } from '../ui/ActionMenu.js';
 import { Confirm } from '../ui/Confirm.js';
 import { inputClass } from '../ui/Field.js';
 import { IntegrationIcon } from '../ui/IntegrationIcon.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Control, cx, moveInMenu, Panel, SWITCH_KNOB, SWITCH_TRACK } from '../ui/primitives.js';
+import { Control, cx, Panel } from '../ui/primitives.js';
 import { SettingsLeaveGuard } from '../ui/SettingsLeaveGuard.js';
 import { grouped } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+import { DotPill, type DotTone } from '../ui/StatusDot.js';
+import { Switch } from '../ui/Switch.js';
+import { Tile } from '../ui/Tile.js';
 import { useToast } from '../ui/Toast.js';
 import { Tooltip } from '../ui/Tooltip.js';
-import { usePopover } from '../ui/usePopover.js';
 import { AuthoriseForSinks } from './AuthoriseForSinks.js';
 import { FilterBuilder, problemsOffTheRows } from './FilterBuilder.js';
 import { HubspotConflictRecovery } from './HubspotConflictRecovery.js';
@@ -83,138 +85,6 @@ const message = (err: unknown): string =>
 // The row layout and menus both kinds of destination share
 // ---------------------------------------------------------------------------
 
-export type MenuAction = {
-  label: string;
-  onSelect: () => void;
-  disabled?: boolean;
-  title?: string;
-  docsHref?: string;
-  /** A small label drawn above this item, to start a group. */
-  heading?: string;
-};
-
-/**
- * A menu of actions, as opposed to `Menu`'s pick-one list: its rows are
- * `menuitem`s with no tick, because nothing in it is a current choice.
- * Arrow keys move between enabled actions; dismissal restores focus except
- * on an outside click. Tab leaves the menu for the trigger's neighbour.
- */
-export function ActionMenu({
-  label,
-  ariaLabel,
-  items,
-  triggerClassName,
-}: {
-  label: ReactNode;
-  ariaLabel?: string;
-  items: MenuAction[];
-  triggerClassName: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const position = usePopover(open, trigger, menu, () => setOpen(false), 'right', 'below', {
-    anchorParent: true,
-    viewport: 'phone',
-  });
-  useEffect(() => {
-    if (open) menu.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
-  }, [open]);
-  return (
-    <div className="relative shrink-0">
-      <button
-        ref={trigger}
-        type="button"
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            setOpen(true);
-          }
-        }}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={ariaLabel}
-        onClick={() => setOpen((o) => !o)}
-        className={triggerClassName}
-      >
-        {label}
-      </button>
-      {open &&
-        createPortal(
-          <div
-            ref={menu}
-            role="menu"
-            onKeyDown={(e) => {
-              if (e.key === 'Tab') {
-                e.stopPropagation();
-                // Let the browser's Tab move from the trigger to its neighbour.
-                setOpen(false);
-                trigger.current?.focus();
-                return;
-              }
-              moveInMenu(e, menu.current);
-            }}
-            style={{ ...position, '--popover-origin': 'top right' } as CSSProperties}
-            className="popover-enter floating fixed z-40 max-md:overflow-y-auto flex min-w-[200px] flex-col rounded-panel bg-ground py-1"
-          >
-            {items.map((item) => {
-              const button = (
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={item.disabled && !item.title}
-                  aria-disabled={item.disabled || undefined}
-                  onClick={() => {
-                    if (item.disabled) return;
-                    setOpen(false);
-                    trigger.current?.focus();
-                    item.onSelect();
-                  }}
-                  className="px-3 py-1.5 text-left text-base text-ink hover:bg-wash disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-transparent"
-                >
-                  {item.label}
-                </button>
-              );
-              return (
-                <div key={item.label} className="flex flex-col">
-                  {item.heading !== undefined && (
-                    <p className="px-3 pt-2 pb-1 text-fine text-muted">{item.heading}</p>
-                  )}
-                  {item.title ? (
-                    <Tooltip
-                      content={item.title}
-                      docsHref={
-                        item.docsHref ?? docsUrl('events/destinations', 'when-delivery-is-off')
-                      }
-                      list={menu}
-                    >
-                      {button}
-                    </Tooltip>
-                  ) : (
-                    button
-                  )}
-                </div>
-              );
-            })}
-          </div>,
-          document.body,
-        )}
-    </div>
-  );
-}
-
-/** The `···` that holds a row's actions. */
-export function RowMenu({ name, items }: { name: string; items: MenuAction[] }) {
-  return (
-    <ActionMenu
-      label="···"
-      ariaLabel={`Actions for ${name}`}
-      items={items}
-      triggerClassName="min-h-0! w-6 rounded-control py-0.5 text-center text-row text-muted hover:bg-wash hover:text-ink"
-    />
-  );
-}
-
 /**
  * A delivery that is failing, in the danger colour: the last-delivery words
  * and the Failing dot. Both files of this screen spend it through here, so
@@ -225,24 +95,16 @@ export const toneText = (tone: 'muted' | 'danger'): string =>
 
 export type RowStatus = 'active' | 'failing' | 'off' | 'unverified' | 'archived';
 
-const STATUS: Record<RowStatus, { label: string; dot: string }> = {
-  active: { label: 'Active', dot: 'bg-healthy' },
-  failing: { label: 'Failing', dot: 'bg-danger' },
-  off: { label: 'Off', dot: 'bg-faint' },
-  unverified: { label: 'Not verified', dot: 'bg-faint' },
-  archived: { label: 'Archived', dot: 'bg-faint' },
+const STATUS: Record<RowStatus, { label: string; tone: DotTone }> = {
+  active: { label: 'Active', tone: 'healthy' },
+  failing: { label: 'Failing', tone: 'danger' },
+  off: { label: 'Off', tone: 'quiet' },
+  unverified: { label: 'Not verified', tone: 'quiet' },
+  archived: { label: 'Archived', tone: 'quiet' },
 };
 
-export function StatusPill({ status }: { status: RowStatus }) {
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-pill border border-rule px-2 py-0.5 text-fine text-ink">
-      <span
-        aria-hidden="true"
-        className={cx('size-1.5 shrink-0 rounded-[3px]', STATUS[status].dot)}
-      />
-      {STATUS[status].label}
-    </span>
-  );
+export function DestinationStatus({ status }: { status: RowStatus }) {
+  return <DotPill tone={STATUS[status].tone}>{STATUS[status].label}</DotPill>;
 }
 
 const glyph = (children: ReactNode) => (
@@ -279,14 +141,6 @@ export const WarehouseIcon = () =>
     </>,
   );
 
-export function IconTile({ children }: { children: ReactNode }) {
-  return (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-wash text-ink">
-      {children}
-    </span>
-  );
-}
-
 /**
  * One destination of either kind: icon, name, a mono line saying what it
  * carries, the last delivery, a status pill and a `···`.
@@ -321,7 +175,7 @@ export function DestinationListRow({
 }) {
   return (
     <div className="relative flex items-center gap-3.5 border-b border-rule px-4 py-3.5 last:border-b-0 hover:bg-panel">
-      <IconTile>{icon}</IconTile>
+      <Tile>{icon}</Tile>
       <div className="flex min-w-0 grow flex-col gap-0.5">
         <Link
           to="/destinations"
@@ -342,7 +196,7 @@ export function DestinationListRow({
         {last}
       </span>
       <span className="flex w-[100px] shrink-0 justify-end">
-        <StatusPill status={status} />
+        <DestinationStatus status={status} />
       </span>
       <span className="flex w-6 shrink-0 justify-center">{menu}</span>
       {children}
@@ -1060,7 +914,7 @@ export function SinkRow({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       onToggle={() => toggle?.onSelect()}
       menu={
         isOwner ? (
-          <RowMenu
+          <ActionMenu
             name={sink.name}
             items={[
               ...actions,
@@ -1371,7 +1225,7 @@ export function DeliveryCard({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2 xl:col-start-5 xl:row-start-1 xl:justify-end">
+        <div className="flex shrink-0 items-center gap-2 max-md:-my-[5px] xl:col-start-5 xl:row-start-1 xl:justify-end">
           <Tooltip
             content={
               disabledReason ??
@@ -1387,24 +1241,19 @@ export function DeliveryCard({
             )}
             disabledReason={disabled}
           >
-            <button
-              type="button"
-              role="switch"
+            <Switch
+              on={enabled}
               aria-label={`Enabled ${name}`}
-              aria-checked={enabled}
               disabled={disabled}
-              onClick={onToggle}
-              className={SWITCH_TRACK(enabled)}
-            >
-              <span className={SWITCH_KNOB} />
-            </button>
+              onChange={onToggle}
+            />
           </Tooltip>
           {menu}
         </div>
       </div>
       {status !== undefined && (
         <div className="flex min-w-0 items-center gap-2 xl:col-start-2 xl:row-start-1 xl:items-start xl:flex-col xl:gap-1">
-          <StatusPill status={status} />
+          <DestinationStatus status={status} />
           {last !== undefined && (
             <span
               className={cx('max-w-full truncate text-fine', toneText(last.tone))}
@@ -1591,7 +1440,7 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
                   <h2 title={sink.name} className="truncate text-hero font-semibold">
                     {sink.name}
                   </h2>
-                  <StatusPill status={summary.status} />
+                  <DestinationStatus status={summary.status} />
                 </div>
                 <p className="truncate text-cell text-muted">
                   {mappingLabel(sink.mapping)}
@@ -1611,19 +1460,19 @@ function SinkDetail({ sink, isOwner }: { sink: Sink; isOwner: boolean }) {
       ) : (
         <Panel className="gap-3 p-4">
           <div className="flex items-center gap-3.5">
-            <IconTile>
+            <Tile>
               <SourceIcon
                 decorative
                 kind={sinkSourceKind(sink.mapping)}
                 name={sink.name}
                 size={20}
               />
-            </IconTile>
+            </Tile>
             <div className="flex min-w-0 grow flex-col gap-0.5">
               <h3 className="truncate text-row leading-5 font-semibold text-ink">{sink.name}</h3>
               <span className="truncate font-mono text-fine text-muted">{sinkSubLine(sink)}</span>
             </div>
-            <StatusPill status={summary.status} />
+            <DestinationStatus status={summary.status} />
           </div>
           <p className={cx('text-fine', toneText(summary.lastTone))}>{summary.last}</p>
           {summary.detail}

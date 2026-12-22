@@ -7,11 +7,14 @@ import { Callout } from '../ui/Callout.js';
 import { Card } from '../ui/Card.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { Select } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
-import { ResultDot, type ResultTone, Segmented } from '../ui/LogTable.js';
+import { Segmented } from '../ui/LogTable.js';
 import { Control, cx } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
+import type { DotTone } from '../ui/StatusDot.js';
+import { ResultDot } from '../ui/StatusDot.js';
 import { StatusWord } from '../ui/StatusWord.js';
 import {
   CellAnchor,
@@ -255,9 +258,7 @@ export function Outcomes() {
           o && (
             <>
               {search.plan && (
-                <p role="alert" className="px-4 pt-4 text-base text-muted md:px-6">
-                  This outcome is unavailable.
-                </p>
+                <ErrorLine className="px-4 pt-4 md:px-6">This outcome is unavailable.</ErrorLine>
               )}
               <Toolbar label="Outcome filters">
                 <Segmented
@@ -499,7 +500,7 @@ function resultLabel(e: Entry, follow: boolean) {
         : 'Met · no report';
 }
 // Incomplete and excluded entries fall back to quiet.
-const tones: Record<string, ResultTone> = {
+const tones: Record<string, DotTone> = {
   met: 'healthy',
   missed: 'attention',
   pending: 'waiting',
@@ -647,9 +648,9 @@ function Results({
         )}
       </Toolbar>
       {error && (
-        <p role="alert" className="px-4 pt-4 text-base text-muted md:px-6">
+        <ErrorLine className="px-4 pt-4 md:px-6">
           Couldn’t export results. Please try again.
-        </p>
+        </ErrorLine>
       )}
       {r.isError && <LoadError what="results" layout="block" onRetry={() => void r.refetch()} />}
       {r.isPending && <p className="px-4 py-6 text-base text-muted md:px-6">Loading results…</p>}

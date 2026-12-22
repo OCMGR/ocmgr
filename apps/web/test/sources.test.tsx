@@ -323,16 +323,16 @@ describe('Sources webhook menu', () => {
     );
     const list = mountAt('/sources');
     await list.user.click(await screen.findByRole('button', { name: 'Actions for No webhooks' }));
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Webhook URL' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Pause' })).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: 'Webhook URL' })).toBeNull();
     list.unmount();
 
     const { user } = mountAt('/sources/c1');
     await user.click(await screen.findByRole('button', { name: 'Actions for No webhooks' }));
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible();
+    expect(screen.getByRole('menuitem', { name: 'Pause' })).toBeVisible();
     // Named from the connector list, so that list has answered.
     await screen.findByRole('link', { name: 'Slack setup guide ↗' });
-    expect(screen.queryByRole('button', { name: 'Webhook URL' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Webhook URL' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Get URL' })).toBeNull();
   });
 
@@ -350,8 +350,8 @@ describe('Sources webhook menu', () => {
       await user.click(
         await screen.findByRole('button', { name: 'Actions for Needs reconnecting' }),
       );
-      expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: 'Pause' })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: 'Resume' })).toBeNull();
     },
   );
 
@@ -361,7 +361,7 @@ describe('Sources webhook menu', () => {
     );
     const owner = mountAt('/sources/c-discourse');
     await owner.user.click(await screen.findByRole('button', { name: 'Actions for Discourse' }));
-    expect(await screen.findByRole('button', { name: 'Webhook URL' })).toBeVisible();
+    expect(await screen.findByRole('menuitem', { name: 'Webhook URL' })).toBeVisible();
     await owner.user.click(screen.getByText('Source details and activity'));
     expect(screen.getByRole('button', { name: 'Get URL' })).toBeVisible();
     owner.unmount();
@@ -376,7 +376,7 @@ describe('Sources webhook menu', () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByRole('button', { name: 'Actions for Discourse' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Webhook URL' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Webhook URL' })).toBeNull();
     await member.user.click(
       within(screen.getByRole('navigation', { name: 'Source sections' })).getByRole('link', {
         name: 'Overview',
@@ -388,7 +388,7 @@ describe('Sources webhook menu', () => {
   it('returns to the source list when its webhook confirmation is cancelled', async () => {
     const { user, router } = mountAt('/sources');
     await user.click(await screen.findByRole('button', { name: 'Actions for Slack' }));
-    await user.click(screen.getByRole('button', { name: 'Webhook URL' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Webhook URL' }));
     const dialog = await screen.findByRole('dialog', { name: 'Prepare a webhook for Slack?' });
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/sources'));
@@ -413,7 +413,7 @@ describe('Sources webhook menu', () => {
     const { router, user } = mountAt('/sources');
     await user.click(await screen.findByRole('button', { name: 'Actions for Discourse' }));
     expect(calls).toEqual([]);
-    await user.click(await screen.findByRole('button', { name: 'Webhook URL' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Webhook URL' }));
     expect(calls).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Prepare webhook' }));
     // The list opens the confirmation on the source page that owns the returned URL.
@@ -453,7 +453,7 @@ describe('Sources webhook menu', () => {
     );
     const { router, user } = mountAt('/sources');
     await user.click(await screen.findByRole('button', { name: 'Actions for Discourse' }));
-    await user.click(await screen.findByRole('button', { name: 'Verify' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Verify' }));
     const notice = await screen.findByRole('alert');
     expect(notice).toHaveTextContent('Check the Discourse forum URL');
     expect(notice).not.toHaveTextContent('Discourse refused the API key');

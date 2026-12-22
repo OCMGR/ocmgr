@@ -9,6 +9,7 @@ import { deliveryLabel, readableRuleName } from '../../lib/messaging.js';
 import { uiErrorText } from '../../lib/ui-error-text.js';
 import { Confirm } from '../../ui/Confirm.js';
 import { Disclosure } from '../../ui/Disclosure.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
 import { LoadError } from '../../ui/LoadError.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
@@ -144,7 +145,7 @@ export function MemberEnrichment({ member }: { member: Member }) {
           onConfirm={() => enrich.mutate()}
         >
           Send this person to {provider?.provider} for one lookup?
-          {enrich.error && <span role="alert">{enrich.error.message}</span>}
+          <ErrorLine as="span">{enrich.error?.message}</ErrorLine>
         </Confirm>
       )}
     </>

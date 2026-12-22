@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { type Report, ReportTagLimitError, useSaveReport } from '../api/reports.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { SearchInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import {
   Control,
   cx,
@@ -306,16 +307,12 @@ export function ReportTagEditor({
         )}
       </fieldset>
       {blocked && (
-        <p role="alert" className="text-base text-ink">
+        <ErrorLine>
           {rejected?.progress}
           {tagLimitMessage(blocked, selection)}
-        </p>
+        </ErrorLine>
       )}
-      {error && !rejected && (
-        <p role="alert" className="text-base text-ink">
-          {error.message}
-        </p>
-      )}
+      {error && !rejected && <ErrorLine>{error.message}</ErrorLine>}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {untagged && chosen.length > 0 && (
           <span className="mr-auto text-base text-muted">

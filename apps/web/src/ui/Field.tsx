@@ -12,13 +12,38 @@ import {
 import { ChevronDown, cx, describedBy, SearchIcon } from './primitives.js';
 
 /**
- * The one text box (DESIGN.md, "Field"): 32px tall, the same
+ * The box `TextInput`, `Select` and `SearchInput` share: 32px tall, the same
  * height as a `Control` so a box and a button share a baseline in a toolbar,
- * 10px of side padding, 13px text and a muted placeholder. A screen adds a
- * width and nothing else.
+ * 10px of side padding, 13px text and a muted placeholder.
  */
 export const inputClass =
   'h-control rounded-control border border-input-rule bg-ground px-2.5 text-base text-ink outline-none placeholder:text-muted focus:border-accent disabled:text-muted';
+
+/**
+ * The one text box (DESIGN.md, "Field"). A screen gives it a width and
+ * nothing else; `mono` is for a value that is copied or compared character by
+ * character, such as a key, a URL or a query. Inside a `Field` it needs no
+ * label of its own.
+ */
+export function TextInput({
+  className,
+  mono = false,
+  ref,
+  ...props
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'className'> & {
+  /** Width and layout only. */
+  className?: string | undefined;
+  mono?: boolean;
+  ref?: Ref<HTMLInputElement> | undefined;
+}) {
+  return (
+    <input
+      {...props}
+      ref={ref}
+      className={cx(inputClass, 'min-w-0', mono && 'font-mono text-fine', className)}
+    />
+  );
+}
 
 const CONTROLS = new Set(['input', 'select', 'textarea']);
 

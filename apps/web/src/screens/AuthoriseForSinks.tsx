@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { api, unwrap } from '../api/client.js';
 import { useConnector } from '../api/sources.js';
 import { providerHref } from '../lib/redirect.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { SetupGuide } from '../ui/OwnAppSteps.js';
 import { Control } from '../ui/primitives.js';
 import { message } from './settings/shared.js';
@@ -46,11 +47,7 @@ export function AuthoriseForSinks({
       <Control disabled={authorise.isPending} onClick={() => authorise.mutate()}>
         {authorise.isPending ? 'Opening HubSpot…' : 'Authorise for sinks'}
       </Control>
-      {authorise.error && (
-        <p role="alert" className="mt-1 text-fine text-ink">
-          {message(authorise.error)}
-        </p>
-      )}
+      {authorise.error && <ErrorLine className="mt-1">{message(authorise.error)}</ErrorLine>}
     </div>
   );
 }

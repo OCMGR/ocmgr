@@ -6,7 +6,8 @@ import { useApiKeys, useSession } from '../api/session.js';
 import { CONTACT_FIELDS } from '../lib/gateway-fields.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { Disclosure } from '../ui/Disclosure.js';
-import { Field, inputClass, Select } from '../ui/Field.js';
+import { Field, Select, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Control, panelStack } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
@@ -125,9 +126,9 @@ export function ReviewAccess({ id, owner }: { id: string; owner: boolean }) {
         </>
       )}
       {save.isError && (
-        <p role="alert">
+        <ErrorLine>
           The request could not be applied. Check for connection or schema changes.
-        </p>
+        </ErrorLine>
       )}
     </div>
   );
@@ -305,7 +306,7 @@ export function ProtectedActions({
             </Control>
           )}
           {send.isError && (
-            <p role="alert">Couldn’t prepare this request. Refresh the action list.</p>
+            <ErrorLine>Couldn’t prepare this request. Refresh the action list.</ErrorLine>
           )}
         </>
       )}
@@ -389,18 +390,13 @@ export function Reporting({
             </p>
           )}
           <Field label="Workflow name">
-            <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
+            <TextInput value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label="Steps, separated by commas">
-            <input
-              className={inputClass}
-              value={steps}
-              onChange={(e) => setSteps(e.target.value)}
-            />
+            <TextInput value={steps} onChange={(e) => setSteps(e.target.value)} />
           </Field>
           <Field label="External run link (optional)">
-            <input
-              className={inputClass}
+            <TextInput
               value={executionLink}
               placeholder="https://example.org/runs/{id}"
               onChange={(e) => setLink(e.target.value)}
@@ -473,7 +469,7 @@ export function Reporting({
                 : 'Reporting disabled.'}
             </p>
           )}
-          {save.isError && <p role="alert">Check the steps and subscription access.</p>}
+          {save.isError && <ErrorLine>Check the steps and subscription access.</ErrorLine>}
         </div>
       </Disclosure>
     </div>

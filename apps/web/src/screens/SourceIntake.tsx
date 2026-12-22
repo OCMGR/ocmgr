@@ -1,9 +1,10 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, unwrap } from '../api/client.js';
-import { LogCell, LogRow, LogTable, ResultDot, Segmented } from '../ui/LogTable.js';
+import { LogCell, LogRow, LogTable, Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
+import { ResultDot } from '../ui/StatusDot.js';
 
 // Matches INBOUND_RETENTION_DAYS in the engine.
 const RETENTION_DAYS = 14;

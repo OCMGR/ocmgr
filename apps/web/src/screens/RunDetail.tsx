@@ -10,11 +10,12 @@ import { Callout } from '../ui/Callout.js';
 import { Card, PropertyRow } from '../ui/Card.js';
 import { DetailHero } from '../ui/DetailHero.js';
 import { LoadError } from '../ui/LoadError.js';
-import { ResultDot, type ResultTone } from '../ui/LogTable.js';
 import { Control, CrossIcon, controlClass, cx, TickIcon, textLink } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { MobileActionBar, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+import type { DotTone } from '../ui/StatusDot.js';
+import { ResultDot } from '../ui/StatusDot.js';
 import { wording } from './Attention.js';
 import type { Run } from './Automations.js';
 
@@ -91,7 +92,7 @@ export function RunState({ state, row }: { state: string; row: Run | undefined }
           : state === 'running'
             ? 'In progress'
             : wording(state);
-  const tone: ResultTone =
+  const tone: DotTone =
     state === 'completed'
       ? 'healthy'
       : state === 'failed' || needs

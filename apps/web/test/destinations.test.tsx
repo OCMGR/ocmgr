@@ -588,9 +588,7 @@ it('blocks every event type until a newly created webhook secret is saved', asyn
   expect(await screen.findByText('keep-webhook-secret')).toBeVisible();
   vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined as unknown as Clipboard);
   await user.click(screen.getByRole('button', { name: 'Copy secret' }));
-  expect(
-    await screen.findByText('Copy failed. Select the secret and copy it manually.'),
-  ).toBeVisible();
+  expect(await screen.findByText('Could not copy. Select the text and copy it.')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Add destination' }));
   expect(screen.getByRole('button', { name: 'Add destination' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'RabbitMQ' })).toBeNull();

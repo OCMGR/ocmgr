@@ -16,6 +16,9 @@ import { Confirm } from '../../ui/Confirm.js';
 import { inputClass } from '../../ui/Field.js';
 import { Control, cx } from '../../ui/primitives.js';
 import { SettingsHeading } from '../../ui/SettingsHeading.js';
+import { ResultDot } from '../../ui/StatusDot.js';
+import { Switch } from '../../ui/Switch.js';
+import { Tile } from '../../ui/Tile.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { GatewayClients } from './gateway-clients.js';
@@ -23,7 +26,6 @@ import { ScimSection } from './scim-section.js';
 import { message } from './shared.js';
 import { SsoDomainSheet } from './sso-domain-sheet.js';
 import { SsoProviderSheet } from './sso-provider-sheet.js';
-import { LetterTile, SsoStatus } from './sso-shared.js';
 import { TrustedProviders } from './trusted-providers.js';
 
 export function Security({ isOwner }: { isOwner: boolean }) {
@@ -147,9 +149,9 @@ function OwnerSecurity() {
                     </td>
                     <td className="pr-4">
                       <div className="flex items-center gap-1 whitespace-nowrap">
-                        <SsoStatus on={row.status === 'verified'}>
+                        <ResultDot tone={row.status === 'verified' ? 'healthy' : 'empty'}>
                           {row.status === 'verified' ? 'Verified' : 'Waiting for DNS'}
-                        </SsoStatus>
+                        </ResultDot>
                         {row.status === 'pending' && (
                           <button
                             type="button"
@@ -249,16 +251,16 @@ function OwnerSecurity() {
           <div className="flex flex-wrap items-center gap-4 rounded-sheet border border-rule bg-raised p-4">
             {current && info ? (
               <>
-                <LetterTile>{info.tile}</LetterTile>
+                <Tile>{info.tile}</Tile>
                 <div className="min-w-0 grow">
                   <p className="truncate text-row font-medium">{info.name}</p>
                   <p className="mt-1 text-fine text-muted">
                     {info.name} · {current?.protocol === 'saml' ? 'SAML' : 'OIDC'}
                   </p>
                 </div>
-                <SsoStatus on={current.enabled}>
+                <ResultDot tone={current.enabled ? 'healthy' : 'empty'}>
                   {current.enabled ? 'Shown on sign-in page' : 'Hidden from sign-in page'}
-                </SsoStatus>
+                </ResultDot>
                 <Control onClick={() => setProviderSheet(true)}>Test sign-in</Control>
                 <Control onClick={() => setProviderSheet(true)}>Edit</Control>
               </>
@@ -280,28 +282,13 @@ function OwnerSecurity() {
         )}
         {current && (
           <div className="flex flex-col gap-2">
-            <label className="flex items-center justify-between gap-4">
-              <span>
-                <span className="text-base">Require SSO for {current.domain} addresses</span>
-                <span className="mt-1 block text-fine text-muted">
-                  Owners can still use an email link.
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={`Require SSO for ${current.domain} addresses`}
-                className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-rule after:m-0.5 after:block after:size-4 after:rounded-full after:bg-ground after:transition-transform checked:bg-ink checked:after:translate-x-4 disabled:opacity-50"
-                checked={current.requireSso}
-                aria-checked={current.requireSso}
-                disabled={
-                  !current.enabled || current.status !== 'verified' || saveProvider.isPending
-                }
-                onChange={(event) =>
-                  event.target.checked ? setRequiring(true) : void setRequired(false)
-                }
-              />
-            </label>
+            <Switch
+              label={`Require SSO for ${current.domain} addresses`}
+              description="Owners can still use an email link."
+              on={current.requireSso}
+              disabled={!current.enabled || current.status !== 'verified' || saveProvider.isPending}
+              onChange={(on) => (on ? setRequiring(true) : void setRequired(false))}
+            />
             {(!current.enabled || current.status !== 'verified') && (
               <p className="text-fine text-muted">
                 Enable the provider and verify its domain before requiring SSO.
@@ -338,19 +325,12 @@ function OwnerSecurity() {
             A 6-digit code from an authenticator app after the email link. SSO users skip it.
           </p>
         </div>
-        <label className="flex items-center justify-between gap-4">
-          <span className="text-base">Require two-factor for people who don't use SSO</span>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-checked={settings.data?.requireTwoFactor ?? false}
-            aria-label="Require two-factor for people who don't use SSO"
-            checked={settings.data?.requireTwoFactor ?? false}
-            disabled={!settings.data || saveRole.isPending}
-            onChange={(event) => saveRole.mutate({ requireTwoFactor: event.target.checked })}
-            className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-rule after:m-0.5 after:block after:size-4 after:rounded-full after:bg-ground after:transition-transform checked:bg-ink checked:after:translate-x-4 disabled:opacity-50"
-          />
-        </label>
+        <Switch
+          label="Require two-factor for people who don't use SSO"
+          on={settings.data?.requireTwoFactor ?? false}
+          disabled={!settings.data || saveRole.isPending}
+          onChange={(on) => saveRole.mutate({ requireTwoFactor: on })}
+        />
         <p className="text-fine text-muted">
           {users.data
             ? `${users.data.users.filter((user) => user.twoFactorEnabled).length} of ${users.data.users.length} members have set it up.`

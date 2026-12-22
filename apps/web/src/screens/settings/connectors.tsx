@@ -8,7 +8,9 @@ import openaiLogo from '../../assets/agents/openai.svg';
 import { docsUrl } from '../../lib/docs.js';
 import { dayMonthYear } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { CopyButton } from '../../ui/Copy.js';
 import { ChevronDown, Control, Panel } from '../../ui/primitives.js';
+import { StatusDot } from '../../ui/StatusDot.js';
 import { connectionSubject } from './connection-confirm.js';
 import { idpLabel } from './idp-label.js';
 import { message } from './shared.js';
@@ -171,48 +173,28 @@ export function Connectors() {
                   <code className="min-w-0 grow overflow-x-auto font-mono text-fine break-all text-ink">
                     {url}
                   </code>
-                  <Control
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(
-                          agent === 'Claude Code'
-                            ? `claude mcp add --transport http ocmgr ${url}`
-                            : agent === 'Cursor'
-                              ? JSON.stringify({ mcpServers: { ocmgr: { url } } }, null, 2)
-                              : url,
-                        );
-                        toast({ message: 'Copied.' });
-                      } catch {
-                        toast({
-                          message: 'Could not copy. Select the URL and copy it manually.',
-                          tone: 'error',
-                        });
-                      }
-                    }}
+                  <CopyButton
+                    value={
+                      agent === 'Claude Code'
+                        ? `claude mcp add --transport http ocmgr ${url}`
+                        : agent === 'Cursor'
+                          ? JSON.stringify({ mcpServers: { ocmgr: { url } } }, null, 2)
+                          : url
+                    }
                   >
                     {agent === 'Claude Code'
                       ? 'Copy command'
                       : agent === 'Cursor'
                         ? 'Copy configuration'
                         : 'Copy URL'}
-                  </Control>
-                  <Control
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(
-                          `Help me connect ${agent} to my Datum workspace. The MCP server URL is ${url}. Walk me through adding it to ${agent} and signing in, then confirm the connection by reading my workspace statistics.`,
-                        );
-                        toast({ message: 'Setup prompt copied.' });
-                      } catch {
-                        toast({
-                          message: 'Could not copy the setup prompt. Try again.',
-                          tone: 'error',
-                        });
-                      }
-                    }}
+                  </CopyButton>
+                  <CopyButton
+                    what="Setup prompt"
+                    failed="Could not copy the setup prompt. Try again."
+                    value={`Help me connect ${agent} to my Datum workspace. The MCP server URL is ${url}. Walk me through adding it to ${agent} and signing in, then confirm the connection by reading my workspace statistics.`}
                   >
                     Copy setup prompt
-                  </Control>
+                  </CopyButton>
                 </div>
               </Panel>
               <p className="text-fine text-muted">
@@ -317,7 +299,7 @@ export function Connectors() {
                     {connector.enterprise?.disconnectedAt || connector.enterprise?.revokedAt ? (
                       // A state is a word and a dot (DESIGN.md rule 10), not an access chip.
                       <span className="flex items-center gap-[7px] whitespace-nowrap text-cell text-ink">
-                        <span aria-hidden className="size-[7px] rounded-full bg-faint" />
+                        <StatusDot tone="quiet" />
                         {connector.enterprise.disconnectedAt ? 'Disconnected' : 'Revoked'}
                       </span>
                     ) : (

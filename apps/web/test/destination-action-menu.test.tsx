@@ -1,13 +1,13 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { RowMenu } from '../src/screens/Sinks.js';
+import { ActionMenu } from '../src/ui/ActionMenu.js';
 
 it('focuses row actions, skips disabled actions, wraps arrows, and restores focus on Escape and selection', async () => {
   const user = userEvent.setup();
   const select = vi.fn();
   render(
-    <RowMenu
+    <ActionMenu
       name="Example"
       items={[
         { label: 'Edit', onSelect: select },
@@ -42,7 +42,7 @@ it.each([false, true])(
     render(
       <>
         <button type="button">Before</button>
-        <RowMenu name="Example" items={[{ label: 'Edit', onSelect: () => {} }]} />
+        <ActionMenu name="Example" items={[{ label: 'Edit', onSelect: () => {} }]} />
         <button type="button">After</button>
       </>,
     );

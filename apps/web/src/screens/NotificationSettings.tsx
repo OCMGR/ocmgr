@@ -6,7 +6,8 @@ import { useConnections, useDiscoveredTargets } from '../api/queries.js';
 import { useSession } from '../api/session.js';
 import { isMessagingConnection, provider } from '../lib/messaging.js';
 import { Checkbox } from '../ui/Checkbox.js';
-import { Field, inputClass, Select } from '../ui/Field.js';
+import { Field, Select, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { LoadError } from '../ui/LoadError.js';
 import { Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
@@ -245,10 +246,9 @@ function Preferences({
                   checked={summary}
                   onChange={(e) => setSummary(e.target.checked)}
                 />
-                <input
+                <TextInput
                   type="time"
                   aria-label="Summary time"
-                  className={inputClass}
                   value={time}
                   onChange={(e) => setTime(e.target.value)}
                 />
@@ -260,7 +260,7 @@ function Preferences({
             <span className="text-fine text-muted">Preview</span>
             <p>There is an update in Datum · View in Needs attention →</p>
           </div>
-          {save.isError && <p role="alert">Check your account, connection and permissions.</p>}
+          {save.isError && <ErrorLine>Check your account, connection and permissions.</ErrorLine>}
           <Control
             variant="solid"
             className="self-start"

@@ -5,7 +5,8 @@ import { api, type Json200, unwrap } from '../api/client.js';
 import { useSession } from '../api/session.js';
 import { Card } from '../ui/Card.js';
 import { Checkbox } from '../ui/Checkbox.js';
-import { inputClass, Select } from '../ui/Field.js';
+import { inputClass, Select, TextInput } from '../ui/Field.js';
+import { ErrorLine } from '../ui/FormMessage.js';
 import { Segmented } from '../ui/LogTable.js';
 import {
   ActivityIcon,
@@ -21,6 +22,7 @@ import {
 } from '../ui/primitives.js';
 import { SectionHeading } from '../ui/SectionHeading.js';
 import { MobileActionBar, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
+import { Tile } from '../ui/Tile.js';
 import { Toolbar } from '../ui/Toolbar.js';
 import {
   audience,
@@ -97,9 +99,9 @@ export function Chooser({ choose }: { choose: (key: Template) => void }) {
               key={key}
               onClick={() => choose(key)}
             >
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-wash text-muted">
+              <Tile>
                 <Icon />
-              </span>
+              </Tile>
               <span className="flex min-w-0 grow flex-col gap-0.5">
                 <span className="text-row font-medium text-ink">{title}</span>
                 <span className="truncate text-fine text-muted" title={description}>
@@ -678,10 +680,10 @@ export function Builder({
       />
       {custom && (
         <label className="flex items-center gap-2">
-          <input
+          <TextInput
             aria-label="Hours"
             type="number"
-            className={cx(inputClass, 'w-20')}
+            className="w-20"
             min={1}
             max={8760}
             value={d.hours || ''}
@@ -767,9 +769,9 @@ export function Builder({
     </>
   );
   const nameField = (
-    <input
+    <TextInput
       aria-label="Name"
-      className={cx(inputClass, 'w-full md:w-[280px]')}
+      className="w-full md:w-[280px]"
       value={name}
       placeholder="Outcome name"
       maxLength={160}
@@ -961,11 +963,7 @@ export function Builder({
             contributors unless you edit the audience.
           </p>
         )}
-        {save.error && (
-          <p role="alert" className="px-4 pb-6 text-base text-ink md:px-6">
-            {save.error.message}
-          </p>
-        )}
+        <ErrorLine className="px-4 pb-6 md:px-6">{save.error?.message}</ErrorLine>
       </ScrollPage>
       <MobileActionBar desktopFallback>
         <div className="flex w-full shrink-0 items-center justify-end gap-2 md:border-t md:border-rule md:px-6 md:py-3">

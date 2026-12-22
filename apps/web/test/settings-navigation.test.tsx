@@ -168,10 +168,8 @@ describe('Settings review regressions', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Stay here' }));
     expect(secret).toBeVisible();
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'));
-    await user.click(screen.getByRole('button', { name: 'Copy' }));
-    expect(
-      await screen.findByText('Could not copy. Select the key and copy it manually.'),
-    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Copy API key' }));
+    expect(await screen.findByText('Could not copy. Select the text and copy it.')).toBeVisible();
     expect(screen.queryByText('Copied.')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Done' }));
     await user.click(navigation().getByRole('link', { name: 'Members' }));

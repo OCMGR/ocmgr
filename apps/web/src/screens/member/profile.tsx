@@ -9,8 +9,9 @@ import { PEOPLE_CHANGED } from '../../api/queries/shared.js';
 import { invalidate, useSetCustomField } from '../../api/queries.js';
 import { docsUrl } from '../../lib/docs.js';
 import { profileText } from '../../lib/href.js';
-import { inputClass, Select } from '../../ui/Field.js';
-import { Control, cx, Lane } from '../../ui/primitives.js';
+import { Select, TextInput } from '../../ui/Field.js';
+import { ErrorLine } from '../../ui/FormMessage.js';
+import { Control, Lane } from '../../ui/primitives.js';
 import { useToast } from '../../ui/Toast.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { WriteAccess } from '../../ui/WriteAccess.js';
@@ -203,11 +204,7 @@ export function Profile({
           </Control>
         )}
       </header>
-      {reveal.isError && (
-        <p role="alert" className="py-3 text-base text-muted">
-          {reveal.error.message}
-        </p>
-      )}
+      <ErrorLine className="py-3">{reveal.error?.message}</ErrorLine>
       {rows.map((row) => (
         <ProfileRow
           key={row.field}
@@ -382,19 +379,19 @@ function CustomFieldRow({
           }}
         >
           <div className="flex min-w-0 grow flex-col gap-1">
-            <input
+            <TextInput
               aria-label={`Edit ${field.name}`}
               aria-invalid={problem !== undefined}
               aria-describedby={problem !== undefined ? problemId : undefined}
               disabled={setField.isPending}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              className={cx(inputClass, 'w-full')}
+              className="w-full"
             />
             {problem !== undefined && (
-              <span id={problemId} role="alert" className="text-cap text-ink">
+              <ErrorLine id={problemId} as="span">
                 {problem}
-              </span>
+              </ErrorLine>
             )}
           </div>
           <Control type="submit" disabled={setField.isPending || problem !== undefined}>
@@ -538,12 +535,12 @@ function CorrectValue({
           ))}
         </Select>
       )}
-      <input
+      <TextInput
         aria-label={`New ${field}`}
         disabled={mutation.isPending}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        className={cx(inputClass, 'min-w-0 grow')}
+        className="grow"
       />
       <Control type="submit" disabled={!draft.trim() || mutation.isPending}>
         Save correction
@@ -551,7 +548,7 @@ function CorrectValue({
       <Control disabled={mutation.isPending} onClick={() => setOpen(false)}>
         Cancel
       </Control>
-      {mutation.isError && <p role="alert">{mutation.error.message}</p>}
+      <ErrorLine>{mutation.error?.message}</ErrorLine>
     </form>
   );
 }

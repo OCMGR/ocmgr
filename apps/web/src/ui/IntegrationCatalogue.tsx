@@ -3,6 +3,7 @@ import { type ReactNode, useId } from 'react';
 import { SearchInput } from './Field.js';
 import { IntegrationIcon } from './IntegrationIcon.js';
 import { cx } from './primitives.js';
+import { StatusDot } from './StatusDot.js';
 
 export type Integration = {
   kind: string;
@@ -106,7 +107,7 @@ export function IntegrationTile({
         </Title>
         {item.connected && (
           <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-fine text-muted">
-            <span className="size-1.5 rounded-full bg-healthy" />
+            <StatusDot tone="healthy" />
             Connected
           </span>
         )}

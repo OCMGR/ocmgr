@@ -12,13 +12,13 @@ import { webHref } from '../lib/href.js';
 import { sourceName as sourceLabel } from '../lib/language.js';
 import { networkLabels, networkLayout } from '../lib/network-layout.js';
 import { dayKey } from '../lib/since.js';
-import { inputClass } from '../ui/Field.js';
+import { Checkbox } from '../ui/Checkbox.js';
+import { Select } from '../ui/Field.js';
 import { Control, cx, Panel } from '../ui/primitives.js';
 import { Page, PageHeader, usePhone } from '../ui/Shell.js';
 
 type Ranking = 'connections' | 'bridges';
 type Node = NetworkView['nodes'][number];
-const selectStyle = cx(inputClass, 'max-w-full');
 const textAction = 'text-base text-accent-text hover:underline';
 const coverageNote =
   'Connections come from replies and answers. Missing source history may leave connections out.';
@@ -250,9 +250,8 @@ export function Network() {
           )}
         >
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <select
+            <Select
               aria-label="Network period"
-              className={selectStyle}
               value={days}
               onChange={(e) => {
                 setDays(Number(e.target.value));
@@ -262,10 +261,9 @@ export function Network() {
               <option value={30}>Last 30 days</option>
               <option value={90}>Last 90 days</option>
               <option value={365}>Last year</option>
-            </select>
-            <select
+            </Select>
+            <Select
               aria-label="Network source"
-              className={selectStyle}
               value={connection}
               onChange={(e) => {
                 setConnection(e.target.value);
@@ -278,10 +276,9 @@ export function Network() {
                   {c.name}
                 </option>
               ))}
-            </select>
-            <select
+            </Select>
+            <Select
               aria-label="Relationship kind"
-              className={selectStyle}
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value);
@@ -292,18 +289,16 @@ export function Network() {
               <option value="reply">Direct replies</option>
               <option value="root_response">Responses to opening posts</option>
               <option value="answer">Answers</option>
-            </select>
-            <label className="flex items-center gap-2 px-2 text-base">
-              <input
-                type="checkbox"
-                checked={includeTeam}
-                onChange={(e) => {
-                  setIncludeTeam(e.target.checked);
-                  resetSelection();
-                }}
-              />
-              Include team
-            </label>
+            </Select>
+            <Checkbox
+              label="Include team"
+              checked={includeTeam}
+              onChange={(e) => {
+                setIncludeTeam(e.target.checked);
+                resetSelection();
+              }}
+              className="px-2"
+            />
           </div>
           <button
             type="button"
@@ -552,9 +547,9 @@ export function Network() {
                       <Metric value={selectedNode.connections} label="Connections" small />
                       <Metric value={selectedNode.reciprocal} label="Two-way connections" small />
                     </div>
-                    <select
+                    <Select
                       aria-label="Connection peer"
-                      className={`${selectStyle} w-full`}
+                      className="w-full"
                       value={peer ?? ''}
                       onChange={(e) => setPeer(e.target.value || undefined)}
                     >
@@ -567,7 +562,7 @@ export function Network() {
                             {name(id)}
                           </option>
                         ))}
-                    </select>
+                    </Select>
                     <h3 className="text-base font-semibold">Recent replies</h3>
                     {evidence.isPending && (
                       <p role="status" className="text-base text-muted">
