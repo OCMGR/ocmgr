@@ -25,6 +25,16 @@ log() { printf '%s\n' "$*" >&2; }
 fail() { log "FAILED: $*"; exit 1; }
 section() { log ""; log "== $*"; }
 
+# keep_output <file> <command...>: after a failure, save a command's output (a
+# container's logs, a full doctor report) as a 0600 file in $OUT rather than in
+# the CI log, which people and agents read and quote. The path is logged.
+keep_output() {
+  local file=$OUT/$1
+  shift
+  (umask 077 && "$@" > "$file" 2>&1) || true
+  log "kept in $file"
+}
+
 # A secret that must never be printed. Kept in a variable; nothing here echoes it.
 random_hex() { openssl rand -hex "$1"; }
 
