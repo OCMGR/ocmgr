@@ -57,7 +57,7 @@ function selectingIn(row: Element): boolean {
  * not a way out of the menu.
  */
 export function useRowLinks() {
-  return useCallback((body: HTMLTableSectionElement | null) => {
+  return useCallback((body: HTMLElement | null) => {
     if (!body) return;
     const click = (event: MouseEvent) => {
       if (!(event.target instanceof Element) || event.defaultPrevented) return;

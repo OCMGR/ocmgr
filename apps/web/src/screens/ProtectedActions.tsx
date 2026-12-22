@@ -5,6 +5,7 @@ import { type Gateway, useGateways } from '../api/gateways.js';
 import { useApiKeys, useSession } from '../api/session.js';
 import { CONTACT_FIELDS } from '../lib/gateway-fields.js';
 import { Control } from '../ui/primitives.js';
+import './attention.css';
 
 type Rules = Json200<'get_gateway_request'>['rules'];
 function Actions({ rules }: { rules: Rules }) {

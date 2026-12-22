@@ -9,6 +9,8 @@ import { MemberCondition } from '../ui/MemberCondition.js';
 import { Overlay } from '../ui/Overlay.js';
 import { Control } from '../ui/primitives.js';
 import { Workflow, wording } from './Attention.js';
+import './attention.css';
+import './outbox.css';
 
 type Query = NonNullable<operations['list_community_actions']['parameters']['query']>;
 function resultLabel(kind: string, state: string) {

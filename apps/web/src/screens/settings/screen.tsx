@@ -32,6 +32,7 @@ import { Members } from './members.js';
 import { RoutingSettings } from './routing.js';
 import { Security } from './security.js';
 import { Team } from './team.js';
+import '../plumbing-mobile.css';
 
 export function Settings() {
   const session = useSession();
