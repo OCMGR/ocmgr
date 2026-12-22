@@ -132,11 +132,15 @@ const KIND = {
   meta: 'text-cell text-muted',
 } as const;
 
-/** A cell. Its text is one line and cut, never wrapped (rule 9). */
+/**
+ * A cell. Its text is one line and cut, never wrapped (rule 9). `wrap` is for
+ * chips and counts, where a cut would hide one with no way to read it.
+ */
 export function Td({
   kind = 'value',
   align = 'left',
   width,
+  wrap = false,
   className,
   children,
   ...rest
@@ -145,11 +149,13 @@ export function Td({
   align?: 'left' | 'right';
   /** Only for a table without a header; otherwise the `Th` sets the lane. */
   width?: string;
+  wrap?: boolean;
 }) {
   return (
     <td
       className={cx(
-        'truncate px-0 pr-4 first:pl-6 last:pr-6',
+        'px-0 pr-4 first:pl-6 last:pr-6',
+        wrap ? 'py-1.5 whitespace-normal' : 'truncate',
         KIND[kind],
         kind === 'meta' && 'tabular-nums',
         align === 'right' && 'text-right',
