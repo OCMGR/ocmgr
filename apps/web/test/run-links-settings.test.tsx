@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { mountAt } from './render.js';
@@ -101,6 +101,53 @@ it('shows the saved choice and offers a retry when the refresh after it fails', 
   await user.click(section.getByRole('button', { name: 'Try again' }));
   await waitFor(() => expect(section.queryByRole('alert')).toBeNull());
   expect(section.getByText('Off')).toBeVisible();
+});
+
+it('keeps a saved choice when an older read of the list finishes after it', async () => {
+  setAuth({ workflows: true });
+  const { read, change } = fixture([row('a1', 'https://gateway.example.com', true)]);
+  const { user, router } = mountAt('/settings?section=access');
+  const stop = await screen.findByRole('button', { name: /Stop linking to OpenClaw at gateway/ });
+  let save = () => {};
+  const saving = new Promise<void>((done) => {
+    save = done;
+  });
+  let finish = () => {};
+  const older = new Promise<void>((done) => {
+    finish = done;
+  });
+  const began = vi.fn();
+  server.use(
+    http.patch('/v1/run-link-addresses/:id', async (info) => {
+      await saving;
+      return change(info);
+    }),
+    http.get(
+      '/v1/run-link-addresses',
+      async () => {
+        const before = read();
+        began();
+        await older;
+        return before;
+      },
+      { once: true },
+    ),
+  );
+  await user.click(stop);
+  // Leave and come back while the change is still being saved.
+  await act(() => router.navigate({ to: '/settings', search: { section: 'workspace' } }));
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Run links' })).toBeNull());
+  await act(() => router.navigate({ to: '/settings', search: { section: 'access' } }));
+  await waitFor(() => expect(began).toHaveBeenCalled());
+
+  save();
+  await waitFor(() => expect(change).toHaveBeenCalled());
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+  finish();
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+  const section = within(await screen.findByRole('region', { name: 'Run links' }));
+  expect(section.getByText('Off')).toBeVisible();
+  expect(section.queryByText('Allowed')).toBeNull();
 });
 
 it('offers a retry when the list does not load', async () => {

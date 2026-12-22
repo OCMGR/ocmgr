@@ -22,7 +22,8 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
   const cache = useQueryClient();
   const toast = useToast();
   // Under the runs' own key, so a decision made on either screen refreshes both.
-  const queryKey = ['attention', workspace, 'run', 'addresses'];
+  const runs = ['attention', workspace, 'run'];
+  const queryKey = [...runs, 'addresses'];
   const list = useQuery({
     queryKey,
     enabled: isOwner && session?.workflows === true,
@@ -37,13 +38,16 @@ export function RunLinks({ isOwner }: { isOwner: boolean }) {
         }),
       ),
     // Show the saved choice even if the refresh below fails.
-    onSuccess: (saved) =>
+    onSuccess: async (saved) => {
+      // A read that began before the save still holds the old choice.
+      await cache.cancelQueries({ queryKey: runs });
       cache.setQueryData<Addresses>(
         queryKey,
         (old) => old && { addresses: old.addresses.map((r) => (r.id === saved.id ? saved : r)) },
-      ),
+      );
+    },
     onError: (error) => toast({ message: message(error) }),
-    onSettled: () => cache.invalidateQueries({ queryKey: ['attention', workspace, 'run'] }),
+    onSettled: () => cache.invalidateQueries({ queryKey: runs }),
   });
   if (!isOwner || (!list.isError && !list.data?.addresses.length)) return null;
   // The API lists allowed addresses first. Sort by name here, so a row stays

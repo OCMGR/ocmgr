@@ -28,6 +28,7 @@ export function RunLink({
   const workspace = useSession().data?.activeWorkspaceId;
   const cache = useQueryClient();
   const reported = run.link_address;
+  const runs = ['attention', workspace, 'run'];
   const decide = useMutation({
     mutationFn: async (allowed: boolean) =>
       unwrap(
@@ -37,9 +38,13 @@ export function RunLink({
         }),
       ),
     // Show the saved choice even if the refresh below fails.
-    onSuccess: (saved) => cache.setQueryData(['attention', workspace, 'run', run.id], saved),
+    onSuccess: async (saved) => {
+      // A read that began before the save still holds the old choice.
+      await cache.cancelQueries({ queryKey: runs });
+      cache.setQueryData([...runs, run.id], saved);
+    },
     // One decision covers every run from this agent at the address, not only this one.
-    onSettled: () => cache.invalidateQueries({ queryKey: ['attention', workspace, 'run'] }),
+    onSettled: () => cache.invalidateQueries({ queryKey: runs }),
   });
   const host = reported?.address.replace('https://', '');
   const agent = run.agent ?? 'The agent';
