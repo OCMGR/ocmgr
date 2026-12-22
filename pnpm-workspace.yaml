@@ -32,6 +32,8 @@ overrides:
   'zod@>=4.0.0 <4.6.6': 4.6.6
   # GHSA-xjj6-f33q-929c: reject excessive encodings without orphaned body errors.
   'undici@>=8.0.0 <8.12.2': 8.12.2
+  # GHSA-wp8c-jm64-5g84: parse5 denial of service, reached through jsdom.
+  'parse5@>=7.0.0 <8.1.1': 8.1.1
   # GHSA-68fv-2mgg-jv7q: bounded source-map mapping parse (event-loop DoS).
   source-map-js: 1.2.2
   # GHSA-22jm-h49p-29qw / GHSA-46jr-4wx8-v453: task isolation and input limits.

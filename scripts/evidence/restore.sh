@@ -43,8 +43,7 @@ cleanup() {
   done
   if [ "$status" -ne 0 ]; then
     for c in "$DB" "$S3"; do
-      log "--- $c"
-      docker logs --tail 100 "$c" 2>&1 | sed 's/^/  /' >&2 || true
+      keep_output "$c.log" docker logs --tail 100 "$c"
     done
   fi
   docker rm -fv "$DB" "$S3" > /dev/null 2>&1 || true
