@@ -193,6 +193,38 @@ it.each([
   expect(read).not.toHaveBeenCalled();
 });
 
+it('changes one agent and leaves another at the same address alone', async () => {
+  setAuth({ workflows: true });
+  const { change } = fixture([
+    row('a1', 'https://agents.example.com', true),
+    { ...row('a2', 'https://agents.example.com', true), agent: 'Hermes' },
+  ]);
+  const { user } = mountAt('/settings?section=access');
+  const section = within(await screen.findByRole('region', { name: 'Run links' }));
+  const names = () =>
+    section.getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+  expect(names()).toEqual([
+    'Stop linking to Hermes at agents.example.com',
+    'Stop linking to OpenClaw at agents.example.com',
+  ]);
+
+  await user.click(
+    section.getByRole('button', { name: 'Stop linking to Hermes at agents.example.com' }),
+  );
+  await waitFor(() =>
+    expect(names()).toEqual([
+      'Allow links to Hermes at agents.example.com',
+      'Stop linking to OpenClaw at agents.example.com',
+    ]),
+  );
+  expect(section.getAllByText(/^(Allowed|Off)$/).map((node) => node.textContent)).toEqual([
+    'Off',
+    'Allowed',
+  ]);
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(change.mock.calls[0]?.[0].params.id).toBe('a2');
+});
+
 it.each([true, false])('applies a decision to every cached run it covers (%s)', async (allowed) => {
   const cache = new QueryClient();
   const address = 'https://gateway.example.com';

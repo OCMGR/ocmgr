@@ -1100,6 +1100,65 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
     await expect(send(hermes, 'Hermes', true)).rejects.toThrow('execution result');
     expect((await send(hermes, 'Hermes')).state).toBe('completed');
   });
+  it('links a Hermes chat apart from an OpenClaw gateway at the same address', async () => {
+    const { ws, actor, tenant, sub } = await testSubscription();
+    const address = 'https://agents.example.com';
+    const user = { type: 'user' as const, id: 'owner' };
+    const configure = (agent: 'OpenClaw' | 'Hermes') =>
+      t.db.tenant(ws, (tx) =>
+        configureReporting(tx, actor, {
+          id: sub,
+          enabled: true,
+          plan: {
+            agent,
+            name: 'Welcome',
+            steps: [{ key: 'execution', label: 'Run agent', optional: false }],
+          },
+        }),
+      );
+    const send = (reporting_host: string, ids: object) =>
+      t.db.tenant(ws, async (tx) => {
+        const next = randomUUID();
+        const delivery = mcpLiveEventId(ws, next, tenant, sub);
+        await reportingReference(tx, tenant, sub, next, delivery);
+        return startRun(
+          tx,
+          actor,
+          runInput.parse({
+            subscription: sub,
+            delivery,
+            reporting_host,
+            host_run: { address, ...ids },
+            update: {
+              update_id: 'done',
+              sequence: 1,
+              state: 'completed',
+              steps: [{ key: 'execution', state: 'completed' }],
+            },
+          }),
+        );
+      });
+    await configure('Hermes');
+    const session = { session: '20261222_010203_ab12cd' };
+    for (const ids of [
+      { job: 'a', run: 'b' },
+      { ...session, job: 'a' },
+    ]) {
+      const report = await send('Hermes', ids);
+      expect(report.state).toBe('completed');
+      const run = await t.db.tenant(ws, (tx) => showRun(tx, owner, report.id));
+      expect(run.link_address).toBeUndefined();
+      expect(run.link).toBeNull();
+    }
+    const chat = await send('Hermes', session);
+    expect(chat.link).toBeNull();
+    const allowed = await t.db.tenant(ws, (tx) =>
+      decideRunLink(tx, owner, user, { id: chat.id, address, allowed: true }),
+    );
+    expect(allowed.link).toBe(`${address}/#/20261222_010203_ab12cd`);
+    await configure('OpenClaw');
+    expect((await send('OpenClaw', { job: 'a', run: 'b' })).link).toBeNull();
+  });
   it('links an OpenClaw run only after an owner allows the address it reported', async () => {
     const { ws, actor, tenant, sub } = await testSubscription();
     const address = 'https://gateway.example.com/openclaw';
@@ -1138,8 +1197,22 @@ describe.skipIf(databaseUrl() === null)('agent operations', () => {
         },
       }),
     );
+    const badAddresses = [
+      'http://gateway.example.com',
+      'https://user:secret@gateway.example.com',
+      'https://gateway.example.com/',
+      'https://gateway.example.com?next=https://evil.example',
+      'https://gateway.example.com/#x',
+      'https://gateway.example.com/a/../b',
+      'https://GATEWAY.example.com',
+      'javascript:alert(1)',
+    ];
+    const badReports = [];
+    for (const address of badAddresses) badReports.push(await send({ ...host, address }));
     for (const report of [
+      ...badReports,
       await send({ ...host, job: 'two words' }),
+      await send({ address, session: 's1' }),
       await send(host, { reporting_host: undefined }),
     ]) {
       expect(report.state).toBe('completed');

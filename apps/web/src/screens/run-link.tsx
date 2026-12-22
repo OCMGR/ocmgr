@@ -70,6 +70,11 @@ export function RunLink(props: Omit<Parameters<typeof RunLinkView>[0], 'decide'>
   return <RunLinkView {...props} decide={useLinkDecision(props.run)} />;
 }
 
+const LABELS: Record<string, string> = {
+  OpenClaw: 'Open this run in OpenClaw ↗',
+  Hermes: 'Open this chat in Hermes ↗',
+};
+
 /**
  * The link from a run to the app that ran it. An agent can only report an
  * address, so an owner is asked about each new one before anyone sees a link.
@@ -105,7 +110,7 @@ export function RunLinkView({
       rel="noopener noreferrer"
       href={href}
     >
-      {run.agent === 'OpenClaw' ? 'Open this run in OpenClaw ↗' : label}
+      {LABELS[run.agent ?? ''] ?? label}
     </a>
   ) : (
     run.link && <p className="text-muted">{run.link}</p>
