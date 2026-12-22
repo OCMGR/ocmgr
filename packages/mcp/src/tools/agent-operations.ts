@@ -528,7 +528,9 @@ export const preview_outcome = defineTool({
   route: 'POST /v1/outcomes/preview',
   handler: async (ctx, q) => {
     if (!ctx.adminEnabled) throw new ToolAccessError('FORBIDDEN', 'Administrator access required.');
-    return ctx.run((tx) => tracking.previewOutcome(tx, q));
+    return ctx.run((tx) =>
+      tracking.previewOutcome(tx, q, ctx.surface === 'web' && !ctx.agentChannel),
+    );
   },
 });
 export const save_outcome = defineTool({

@@ -378,7 +378,9 @@ function deliveryResult(row: {
 }
 type SubjectRow = { storedMember: string | null; subject: string | null };
 
-async function fillMemberNames(
+// Resolve a visible page in one batch so receipts and automation runs use the
+// same current profile. Unresolved member references never become display names.
+export async function fillDeliveryMemberNames(
   tx: Tx,
   workspace: string,
   page: SubjectRow[],
@@ -423,7 +425,8 @@ export async function listOutbox(tx: Tx, query: Query, scope: Scope) {
   const limit = query.limit ?? 50;
   const page = rows.slice(0, limit);
   const last = page[limit - 1];
-  if (scope.memberNames) await fillMemberNames(tx, scope.workspace, page, scope.memberNames);
+  if (scope.memberNames)
+    await fillDeliveryMemberNames(tx, scope.workspace, page, scope.memberNames);
   const [sync] = (
     await tx.execute<{ complete: Date | null }>(
       sql`select case when count(through)=${new Set(scope.agents.map((a) => a.tenant)).size + 1} then min(through) end as complete from outbox_scans where tenant in (select jsonb_array_elements_text(${JSON.stringify([scope.workspace, ...scope.agents.map((a) => a.tenant)])}::jsonb))`,

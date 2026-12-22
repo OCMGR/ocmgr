@@ -37,7 +37,7 @@ export const TOOL_PRIVACY = {
       'workflows[].name',
     ],
   },
-  preview_outcome: { none: 'Aggregate counts or operational status only.' },
+  preview_outcome: { freeText: ['examples[].name'] },
   save_outcome: { freeText: ['name'] },
   get_outcome_report: {
     freeText: ['entries[].name'],
@@ -46,7 +46,9 @@ export const TOOL_PRIVACY = {
   list_signal_webhooks: { freeText: ['hooks[].name'] },
   create_signal_webhook: { freeText: ['hook.name'], refuse: [EGRESS] },
   manage_signal_webhook: { none: 'Aggregate counts or operational status only.' },
-  list_automations: { freeText: ['runs[].name', 'runs[].executor', 'runs[].step'] },
+  list_automations: {
+    freeText: ['runs[].name', 'runs[].executor', 'runs[].step', 'runs[].subject'],
+  },
   list_community_actions: { members: [{ path: 'actions[]', id: 'member_id' }] },
   get_community_action: { members: [{ path: '', id: 'member_id' }] },
   report_community_action: { members: [{ path: '', id: 'member_id' }] },
