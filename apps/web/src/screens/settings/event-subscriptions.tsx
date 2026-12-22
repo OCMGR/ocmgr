@@ -15,6 +15,7 @@ import openaiLogo from '../../assets/agents/openai.svg';
 import { docsUrl } from '../../lib/docs.js';
 import { dayMonthYear, sourceName } from '../../lib/language.js';
 import { Confirm } from '../../ui/Confirm.js';
+import { Disclosure } from '../../ui/Disclosure.js';
 import { Control, cx } from '../../ui/primitives.js';
 import { eventVerb } from '../Activity.js';
 import { Reporting } from '../ProtectedActions.js';
@@ -265,15 +266,14 @@ export function EventSubscriptions({
                 <dd>{date(subscription.expiresAt)}</dd>
               </dl>
             </div>
-            <details>
-              <summary className="cursor-pointer text-fine text-muted">Trigger details</summary>
-              <div className="space-y-2 pt-3">
+            <Disclosure title="Trigger details">
+              <div className="flex flex-col gap-2">
                 <p>{subscription.triggerLabel ?? subscription.eventName}</p>
                 <p className="text-fine text-muted">
                   {subscriptionFilters(subscription.arguments, labels)}
                 </p>
               </div>
-            </details>
+            </Disclosure>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
               <Link
                 to="/outbox"

@@ -48,17 +48,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 it('starts compact, distinguishes a receipt from a chat update and pages by cursor', async () => {
   const { user } = mountAt('/outbox');
-  expect(await screen.findByLabelText('Row spacing')).toHaveValue('Compact');
-  await user.click(await screen.findByRole('button', { name: /New member/ }));
+  await user.click(await screen.findByRole('button', { name: 'Filter' }));
+  expect(screen.getByLabelText('Row spacing')).toHaveValue('Compact');
+  await user.click(await screen.findByRole('row', { name: /New member/ }));
   expect(screen.getByText(/can’t see whether a task ran/)).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
   await user.click(screen.getByText(/Older deliveries/));
-  expect(await screen.findByRole('button', { name: /Pat.*ChatGPT/ })).toBeVisible();
+  expect(await screen.findByRole('row', { name: /Pat.*ChatGPT/ })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Delivery problems', pressed: false }));
-  expect(await screen.findByRole('button', { name: /Contact updated/ })).toBeVisible();
+  expect(await screen.findByRole('row', { name: /Contact updated/ })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Delivery problems', pressed: true })).toBeVisible();
   expect(screen.getByRole('button', { name: 'All deliveries', pressed: false })).toBeVisible();
-  expect(screen.queryByRole('button', { name: /New member/ })).toBeNull();
+  expect(screen.queryByRole('row', { name: /New member/ })).toBeNull();
 });
 it('opens the destination behind a delivery receipt on its dedicated page', async () => {
   const { user, router } = mountAt('/outbox');
@@ -66,7 +67,7 @@ it('opens the destination behind a delivery receipt on its dedicated page', asyn
     'href',
     '/destinations',
   );
-  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(await screen.findByRole('row', { name: /Contact updated/ }));
   await user.click(screen.getByRole('link', { name: 'Destination settings' }));
   await waitFor(() => expect(router.state.location.pathname).toBe('/destinations'));
   expect(router.state.location.search).toEqual({ destination: 'sink:sink-1' });
@@ -76,7 +77,7 @@ it('requires explicit confirmation before retrying one sink delivery', async () 
   const retry = vi.fn(() => HttpResponse.json({ queued: true }));
   server.use(http.post('/v1/sink-deliveries/r2/retry', retry));
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(await screen.findByRole('row', { name: /Contact updated/ }));
   await user.click(screen.getByText('Retry delivery'));
   expect(retry).not.toHaveBeenCalled();
   await user.click(within(screen.getByRole('dialog')).getByText('Retry delivery'));
@@ -104,7 +105,7 @@ it.each([
     http.get('/v1/events/outbox', () => HttpResponse.json({ deliveries: [{ ...failed, topic }] })),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Archived contacts/ }));
+  await user.click(await screen.findByRole('row', { name: /Archived contacts/ }));
   expect(!!screen.queryByText('Retry delivery')).toBe(allowed);
 });
 
@@ -144,7 +145,7 @@ it('omits receipt retry for disabled webhooks and shows the durable attempt stat
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /hooks.test/ }));
+  await user.click(await screen.findByRole('row', { name: /hooks.test/ }));
   expect(screen.queryByText('Retry delivery')).toBeNull();
   await user.click(screen.getByText(/Delivery attempts/));
   expect(await screen.findByText(/Pending held_published/)).toBeVisible();
@@ -159,7 +160,7 @@ it('uses phone rows and a sheet, with no retry for a member', async () => {
     removeEventListener: vi.fn(),
   }));
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(await screen.findByRole('row', { name: /Contact updated/ }));
   expect(screen.queryByLabelText('Row spacing')).toBeNull();
   expect(screen.getByRole('dialog', { name: 'Delivery receipt' })).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
@@ -188,7 +189,7 @@ it('surfaces a workflow failure while preserving the successful receipt and with
     ),
   );
   const { user } = mountAt('/outbox');
-  const row = await screen.findByRole('button', { name: /New member/ });
+  const row = await screen.findByRole('row', { name: /New member/ });
   expect(within(row).getByText('Workflow failed')).toBeVisible();
   expect(within(row).queryByText('Received')).toBeNull();
   await user.click(row);
@@ -419,7 +420,7 @@ it('refreshes an open request by receipt ID without losing the selection or the 
   );
   const { user } = mountAt('/outbox');
   await user.selectOptions(await screen.findByLabelText('Reason for attention'), 'input');
-  await user.click(await screen.findByRole('button', { name: /New member/ }));
+  await user.click(await screen.findByRole('row', { name: /New member/ }));
   await waitFor(() => expect(ids).toEqual(['r1']));
   expect(await screen.findByText(/Review request/)).toBeVisible();
   answered = true;
@@ -428,7 +429,7 @@ it('refreshes an open request by receipt ID without losing the selection or the 
   expect(screen.queryByText(/Review request/)).toBeNull();
   expect(ids).toEqual(['r1', 'r1']);
   await user.click(screen.getByLabelText('Close receipt'));
-  await waitFor(() => expect(screen.queryByRole('button', { name: /New member/ })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('row', { name: /New member/ })).toBeNull());
   expect(screen.getByLabelText('Reason for attention')).toHaveValue('input');
 });
 
@@ -525,7 +526,7 @@ it('does not assume every held sync needs a reconnect', async () => {
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Contact updated/ }));
+  await user.click(await screen.findByRole('row', { name: /Contact updated/ }));
   expect(screen.getByText(/Review the destination to see why this sync is on hold/)).toBeVisible();
   expect(screen.queryByText('Next attempt')).toBeNull();
   expect(screen.queryByText('Retry delivery')).toBeNull();
@@ -559,7 +560,7 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya.*Welcome new members/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya.*Welcome new members/ }));
   const open = within(screen.getByRole('complementary', { name: 'Receipt' }));
   const session = open.getByRole('link', { name: /Open this session in Claude/ });
   const page = open.getByRole('link', { name: /Open routine in Claude/ });
@@ -573,7 +574,7 @@ it('names a Claude routine and links its page, never the Fire URL', async () => 
   await user.tab();
   expect(page).toHaveFocus();
 
-  await user.click(screen.getByRole('button', { name: /Sam.*Routine trig_WELCOME/ }));
+  await user.click(screen.getByRole('row', { name: /Sam.*Routine trig_WELCOME/ }));
   const failure = within(screen.getByRole('complementary', { name: 'Receipt' }));
   expect(failure.queryByRole('link', { name: /Open this session/ })).toBeNull();
   expect(failure.getByRole('link', { name: /Open routine in Claude/ })).toBeVisible();
@@ -621,16 +622,16 @@ it('links an n8n receipt to its execution and a Zapier receipt to the fixed Zap 
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya.*Newsletter/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya.*Newsletter/ }));
   const history = screen.getByRole('link', { name: /Open Zap history in Zapier/ });
   expect(history).toHaveAttribute('href', 'https://zapier.com/app/history');
   expect(history).toHaveAttribute('target', '_blank');
   expect(history).toHaveAttribute('rel', 'noopener noreferrer');
-  await user.click(screen.getByRole('button', { name: /Sam.*Welcome/ }));
+  await user.click(screen.getByRole('row', { name: /Sam.*Welcome/ }));
   expect(screen.queryByRole('link', { name: /in n8n|in Zapier/ })).toBeNull();
   // Neither receipt has an execution to look up.
   expect(read).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: /Ada.*Welcome/ }));
+  await user.click(screen.getByRole('row', { name: /Ada.*Welcome/ }));
   const direct = await screen.findByRole('link', { name: /Open this execution in n8n/ });
   expect(direct).toHaveAttribute('href', execution);
   expect(direct).toHaveAttribute('target', '_blank');
@@ -664,7 +665,7 @@ it('shows a rejected n8n execution link as text and keeps the in-app run link', 
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya.*Welcome/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya.*Welcome/ }));
   const panel = within(screen.getByRole('complementary', { name: 'Receipt' }));
   expect((await panel.findByText(link)).closest('a')).toBeNull();
   expect(panel.queryByRole('link', { name: /in n8n/ })).toBeNull();
@@ -694,7 +695,7 @@ it('links a ChatGPT conversation from its receipt and automation run', async () 
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya/ }));
   const name = /Open conversation in ChatGPT/;
   expect(screen.getByRole('link', { name })).toHaveAttribute('href', sessionUrl);
   await user.click(screen.getByRole('link', { name: /View run/ }));
@@ -758,7 +759,7 @@ it('keeps a bad session and a lookalike Fire URL out of receipt links and send a
     ),
   );
   const { user } = mountAt('/outbox');
-  await user.click(await screen.findByRole('button', { name: /Priya.*Claude routine/ }));
+  await user.click(await screen.findByRole('row', { name: /Priya.*Claude routine/ }));
   const panel = screen.getByRole('complementary', { name: 'Receipt' });
   expect(within(panel).getByText('Claude routine')).toBeVisible();
   expect(within(panel).getByText('Session link unavailable.')).toBeVisible();

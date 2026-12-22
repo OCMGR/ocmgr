@@ -11,7 +11,17 @@ import { receiptProvider } from '../../lib/messaging.js';
 import { isAuthError, Refused } from '../../ui/Boundary.js';
 import { MergeWith } from '../../ui/MergeWith.js';
 import { Overlay } from '../../ui/Overlay.js';
-import { Avatar, Control, Menu, MenuItem, More, SourceChip, Tag } from '../../ui/primitives.js';
+import {
+  Avatar,
+  Control,
+  controlClass,
+  cx,
+  Menu,
+  MenuItem,
+  More,
+  SourceChip,
+  Tag,
+} from '../../ui/primitives.js';
 import { Page, PageHeader, ScrollPage, usePhone } from '../../ui/Shell.js';
 import { Tooltip } from '../../ui/Tooltip.js';
 import { WriteAccess } from '../../ui/WriteAccess.js';
@@ -222,7 +232,7 @@ function MemberScreen() {
           ) : (
             <>
               <Link
-                className="text-accent text-cell"
+                className={controlClass('ghost')}
                 to="/outcomes"
                 search={{ member: data.memberId }}
               >
@@ -397,7 +407,7 @@ function MemberScreen() {
                     </Control>
                   </WriteAccess>
                   <Link
-                    className="text-accent text-cell"
+                    className={cx(controlClass(), 'h-11 flex-1 justify-center')}
                     to="/outcomes"
                     search={{ member: data.memberId }}
                   >

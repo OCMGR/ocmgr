@@ -593,9 +593,11 @@ function WorkspaceSwitcher({ compact = false }: { compact?: boolean }) {
     <button
       type="button"
       role="menuitem"
-      aria-disabled={atCap || switching.isPending || !settings.data || undefined}
+      // At the cap the row says why, so it stays in reach. Otherwise it only waits.
+      disabled={!atCap && (switching.isPending || !settings.data)}
+      aria-disabled={atCap || undefined}
       onClick={() => {
-        if (atCap || switching.isPending || !settings.data) return;
+        if (atCap) return;
         setOpen(false);
         setCreating(true);
       }}

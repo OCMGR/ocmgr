@@ -94,6 +94,43 @@ export function Th({
   );
 }
 
+/** The page gutter on a phone, for a table that runs edge to edge there. */
+export const phoneGutter = 'max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-child]:pr-4';
+
+/**
+ * The header of a two-lane phone table: read out, never drawn. The first lane
+ * is the name and its muted lines, the second a status over a time.
+ */
+export function PhoneTableHead({ first, second }: { first: string; second: string }) {
+  return (
+    <>
+      <colgroup>
+        <col />
+        <col className="w-[140px]" />
+      </colgroup>
+      <thead className="sr-only">
+        <tr>
+          <th scope="col">{first}</th>
+          <th scope="col">{second}</th>
+        </tr>
+      </thead>
+    </>
+  );
+}
+
+/** What a table says in place of its rows while it loads, when it fails and when it is empty. */
+export function TableMessage({ colSpan, children }: { colSpan: number; children: ReactNode }) {
+  return (
+    <TableBody>
+      <tr>
+        <td colSpan={colSpan} className="px-4 py-6 text-base text-muted md:px-6">
+          {children}
+        </td>
+      </tr>
+    </TableBody>
+  );
+}
+
 export function TableBody(props: ComponentPropsWithRef<'tbody'>) {
   return <tbody {...props} />;
 }

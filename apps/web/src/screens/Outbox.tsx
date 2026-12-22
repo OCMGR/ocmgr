@@ -14,18 +14,45 @@ import openaiLogo from '../assets/agents/openai.svg';
 import { routineLabel, routinePage } from '../lib/claude-routine.js';
 import { useCopyText } from '../lib/clipboard.js';
 import { agentSessionHref, webHref, zapHistory } from '../lib/href.js';
+import { byDay, clock, zone, zoneName } from '../lib/since.js';
 import { Confirm } from '../ui/Confirm.js';
+import { Disclosure } from '../ui/Disclosure.js';
+import { FactList, FactRow } from '../ui/Facts.js';
+import { SearchInput, Select } from '../ui/Field.js';
+import { LoadError } from '../ui/LoadError.js';
+import { ResultDot, type ResultTone, Segmented } from '../ui/LogTable.js';
 import { Overlay } from '../ui/Overlay.js';
 import {
   Control,
   CrossIcon,
+  controlClass,
   cx,
   DestinationsIcon,
   FilterIcon,
-  SearchIcon,
+  IconButton,
+  RefreshIcon,
+  textLink,
 } from '../ui/primitives.js';
-import { PageHeader, usePhone } from '../ui/Shell.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
+import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
+import {
+  CellAnchor,
+  GroupHead,
+  PhoneTableHead,
+  phoneGutter,
+  Table,
+  TableBody,
+  TableFooter,
+  TableHead,
+  TableMessage,
+  TableRow,
+  Td,
+  Th,
+} from '../ui/Table.js';
+import { Toolbar } from '../ui/Toolbar.js';
+import { useRowLinks } from '../ui/useRowLinks.js';
+import { useWidth } from '../ui/useWidth.js';
 
 import { useWorkflowRun, wording } from './Attention.js';
 import { OutboxEmpty } from './empty-states.js';
@@ -38,8 +65,6 @@ import {
   sinkAcceptsRetry,
 } from './OutboxHistory.js';
 import { sinkDestination, sinkSourceKind, vendorOf } from './Sinks.js';
-import './attention.css';
-import './outbox.css';
 
 type Delivery = Json200<'list_outbox_deliveries'>['deliveries'][number];
 type Query = NonNullable<operations['list_outbox_deliveries']['parameters']['query']>;
@@ -62,6 +87,17 @@ const labels: Record<Delivery['status'], string> = {
   rejected: 'Rejected',
   uncertain: 'Check outcome',
 };
+/** The mark beside each status. The words stay ink (DESIGN.md, the colour rule). */
+const tones: Record<Delivery['status'], ResultTone> = {
+  received: 'healthy',
+  saved: 'healthy',
+  held: 'waiting',
+  waiting: 'waiting',
+  skipped: 'quiet',
+  failed: 'attention',
+  rejected: 'attention',
+  uncertain: 'attention',
+};
 const topics: Record<string, string> = {
   'member.created': 'New member',
   'member.updated': 'Member updated',
@@ -82,16 +118,9 @@ function eventName(topic: string | null) {
     .replace('organisation', 'organization');
   return topics[topic] ?? words.charAt(0).toUpperCase() + words.slice(1);
 }
-function time(iso: string, seconds = true) {
-  return new Date(iso).toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    ...(seconds ? { second: '2-digit' } : {}),
-  });
-}
 const date = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-const stamp = (iso: string) => `${date(iso)} ${time(iso)}`;
+const stamp = (iso: string) => `${date(iso)} ${clock(iso)}`;
 
 function isPending(row: Delivery | undefined | null) {
   return (
@@ -100,66 +129,36 @@ function isPending(row: Delivery | undefined | null) {
   );
 }
 
-function Outcome({ d }: { d: Delivery }) {
-  if (d.result && d.workflow) {
-    const display =
-      d.result === 'check_outcome'
-        ? 'Check outcome'
-        : d.result === 'blocked'
-          ? 'Blocked'
-          : d.result === 'workflow_failed'
-            ? 'Workflow failed'
-            : d.result === 'needs_input'
-              ? 'Needs input'
-              : d.result === d.status
-                ? labels[d.status]
-                : wording(d.result);
-    const color = ['check_outcome', 'blocked', 'workflow_failed'].includes(d.result)
-      ? 'failed'
-      : d.result === 'needs_input'
-        ? 'held'
-        : d.result === d.status
-          ? d.status
-          : d.result === 'completed'
-            ? 'received'
-            : 'waiting';
+const outcomes: Record<string, [string, ResultTone]> = {
+  check_outcome: ['Check outcome', 'attention'],
+  blocked: ['Blocked', 'attention'],
+  workflow_failed: ['Workflow failed', 'attention'],
+  needs_input: ['Needs input', 'attention'],
+};
+/** What the row says happened: the workflow's result when it has one, else the receipt. */
+function outcome(d: Delivery): [string, ResultTone] {
+  if (d.result && d.workflow)
     return (
-      <span className="ob-result" data-result={color}>
-        {display}
-        <span className="sr-only"> · Receipt {labels[d.status]}</span>
-      </span>
+      outcomes[d.result] ??
+      (d.result === d.status
+        ? [labels[d.status], tones[d.status]]
+        : [wording(d.result), d.result === 'completed' ? 'healthy' : 'waiting'])
     );
-  }
   if (!['failed', 'rejected', 'uncertain', 'held'].includes(d.status)) {
-    if (d.issueKind === 'issue' || d.workflow === 'failed')
-      return (
-        <span className="ob-result" data-result="failed">
-          Workflow failed
-        </span>
-      );
-    if (d.issueKind === 'request')
-      return (
-        <span className="ob-result" data-result="held">
-          Needs input
-        </span>
-      );
+    if (d.issueKind === 'issue' || d.workflow === 'failed') return ['Workflow failed', 'attention'];
+    if (d.issueKind === 'request') return ['Needs input', 'attention'];
     if (d.workflow)
-      return (
-        <span
-          className="ob-result"
-          data-result={d.workflow === 'completed' ? 'received' : 'waiting'}
-        >
-          {wording(d.workflow)}
-        </span>
-      );
+      return [wording(d.workflow), d.workflow === 'completed' ? 'healthy' : 'waiting'];
   }
-  return <Result status={d.status} />;
+  return [labels[d.status], tones[d.status]];
 }
-function Result({ status }: { status: Delivery['status'] }) {
+function Outcome({ d }: { d: Delivery }) {
+  const [text, tone] = outcome(d);
   return (
-    <span className="ob-result" data-result={status}>
-      {labels[status]}
-    </span>
+    <ResultDot tone={tone}>
+      {text}
+      {d.result && d.workflow && <span className="sr-only"> · Receipt {labels[d.status]}</span>}
+    </ResultDot>
   );
 }
 
@@ -168,20 +167,22 @@ function usePages() {
   return {
     cursor: pages.at(-1),
     reset: () => setPages([]),
-    controls: (next?: string) => (
-      <footer className="ob-footer">
-        <span>{Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ')}</span>
-        {pages.length > 0 && (
-          <button type="button" onClick={() => setPages(pages.slice(0, -1))}>
-            ‹ Newer
-          </button>
-        )}
-        {next && (
-          <button type="button" onClick={() => setPages([...pages, next])}>
-            Older deliveries ›
-          </button>
-        )}
-      </footer>
+    footer: (colSpan: number, older: string, next?: string) => (
+      <TableFooter
+        colSpan={colSpan}
+        action={
+          (pages.length > 0 || next) && (
+            <span className="flex items-center gap-2">
+              {pages.length > 0 && (
+                <Control onClick={() => setPages(pages.slice(0, -1))}>Newer</Control>
+              )}
+              {next && <Control onClick={() => setPages([...pages, next])}>{older}</Control>}
+            </span>
+          )
+        }
+      >
+        Times shown in {zoneName()}
+      </TableFooter>
     ),
   };
 }
@@ -190,10 +191,10 @@ export function Outbox() {
   const phone = usePhone();
   const owner = activeWorkspace(useSession().data)?.role === 'owner';
   const [filters, setFilters] = useState(false);
-  const outcomes = search.view === 'outcomes';
-  const outcome = useQuery({
+  const record = search.view === 'outcomes';
+  const found = useQuery({
     queryKey: ['community-action', useSession().data?.activeWorkspaceId, search.item],
-    enabled: outcomes && !!search.item,
+    enabled: record && !!search.item,
     retry: false,
     queryFn: async () =>
       unwrap(
@@ -202,20 +203,22 @@ export function Outbox() {
         }),
       ),
   });
-  if (outcomes) {
-    if (search.item && outcome.isPending)
-      return <p className="p-6">Finding the original record…</p>;
-    if (outcome.data?.record_type === 'provider_execution')
-      return <Navigate replace to="/automations" search={{ item: outcome.data.id }} />;
-    if (outcome.data?.record_type === 'member_event')
+  if (record) {
+    if (search.item && found.isPending)
+      return <p className="p-6 text-base text-muted">Finding the original record…</p>;
+    if (found.data?.record_type === 'provider_execution')
+      return <Navigate replace to="/automations" search={{ item: found.data.id }} />;
+    if (found.data?.record_type === 'member_event')
       return (
-        <Navigate replace to="/activity" search={{ view: 'milestones', item: outcome.data.id }} />
+        <Navigate replace to="/activity" search={{ view: 'milestones', item: found.data.id }} />
       );
     return (
-      <div className="work-panel p-6">
-        <h2>{search.item ? 'Record unavailable' : 'Community outcomes'}</h2>
-        <Link to="/automations">Automation runs →</Link>
-        <Link to="/activity" search={{ view: 'milestones' }}>
+      <div className="flex flex-col items-start gap-4 p-6">
+        <SectionHeading title={search.item ? 'Record unavailable' : 'Community outcomes'} />
+        <Link className={textLink} to="/automations">
+          Automation runs →
+        </Link>
+        <Link className={textLink} to="/activity" search={{ view: 'milestones' }}>
           Milestones and events →
         </Link>
       </div>
@@ -226,25 +229,35 @@ export function Outbox() {
 
   const back =
     skipped && search.destination ? (
-      <Link to="/outbox" search={{ destination: search.destination }}>
+      <Link
+        className={controlClass('ghost')}
+        to="/outbox"
+        search={{ destination: search.destination }}
+      >
         ← Deliveries
       </Link>
     ) : (
-      <Link to="/outbox">All deliveries</Link>
+      <Link className={controlClass('ghost')} to="/outbox">
+        All deliveries
+      </Link>
     );
   const actions = (
     <>
       {history || skipped ? (
         back
       ) : (
-        <Link to="/outbox" search={{ view: 'events' }}>
-          Trigger history
-        </Link>
+        <>
+          {owner && (
+            <Link className={controlClass('ghost')} to="/outbox/webhooks">
+              Webhook deliveries
+            </Link>
+          )}
+          <Link className={controlClass('ghost')} to="/outbox" search={{ view: 'events' }}>
+            Trigger history
+          </Link>
+        </>
       )}
-      <Link
-        to="/destinations"
-        className="pressable rounded-control border border-rule px-2.5 py-1.5"
-      >
+      <Link to="/destinations" className={controlClass()}>
         Manage destinations
       </Link>
     </>
@@ -260,32 +273,25 @@ export function Outbox() {
             ? 'Changes recorded by Datum and the deliveries we can see'
             : 'What Datum sends to your connected apps'
         }
-        actions={<div className="flex items-center gap-4 text-cell">{actions}</div>}
+        actions={actions}
         phoneActions={
           history || skipped ? (
             back
           ) : (
-            <button
-              type="button"
-              className="flex h-9 items-center gap-1.5 px-2 text-cell"
+            <Control
               aria-label="Filter deliveries"
               aria-expanded={filters}
               onClick={() => setFilters(!filters)}
             >
               <FilterIcon /> Filter
-            </button>
+            </Control>
           )
         }
       />
-      {owner && !history && !skipped && (
-        <Link className="mx-6 my-2 text-cell text-accent" to="/outbox/webhooks">
-          Webhook deliveries →
-        </Link>
-      )}
       {history ? (
-        <History />
+        <History phone={phone} />
       ) : skipped && search.destination ? (
-        <div className="overflow-auto p-4 md:p-6">
+        <div className="grow overflow-auto p-4 md:p-6">
           <SkippedDeliveries sinkId={search.destination} />
         </div>
       ) : (
@@ -318,6 +324,7 @@ function Deliveries({
 
   const [comfortable, setComfortable] = useState(false);
   const [more, setMore] = useState(false);
+  const rowLinks = useRowLinks();
   const [selected, setSelected] = useState<string | undefined>(search.delivery);
   const [days, setDays] = useState(search.delivery ? 31 : search.event ? 14 : 7);
   const [now, setNow] = useState(Date.now);
@@ -442,6 +449,11 @@ function Deliveries({
   const rows = (list.data?.deliveries ?? []).map((d) =>
     active && d.id === active.id ? active : d,
   );
+  // The columns that go first when an open receipt or a small window narrows the list.
+  const [listBox, width] = useWidth();
+  const wide = width > 950,
+    medium = width > 690;
+  const columns = phone ? 2 : 4 + Number(medium) + Number(wide);
   function closeReceipt() {
     setSelected(undefined);
     if (receipt.data !== undefined) void list.refetch();
@@ -483,60 +495,65 @@ function Deliveries({
             ) &&
             !(active.channel === 'routine' && /^(member|organisation)_/.test(active.eventId)))
       }
+      phone={phone}
       close={closeReceipt}
     />
   );
-  const controls = (
-    <>
-      <form
-        className="ob-find"
-        onSubmit={(e) => {
-          e.preventDefault();
-          filter({ eventId: find.trim() || undefined });
-        }}
-      >
-        <SearchIcon />
-        <input
-          type="search"
-          aria-label="Find by event ID"
-          placeholder="Find by event ID"
-          value={find}
-          onChange={(e) => {
-            setFind(e.target.value);
-            if (!e.target.value) filter({ eventId: undefined });
-          }}
-        />
-      </form>
-      <select
-        aria-label="Destination"
-        value={query.destinationId ?? ''}
-        onChange={(e) => filter({ destinationId: e.target.value || undefined })}
-      >
-        <option value="">Destination</option>
-        {query.destinationId && !targets.has(query.destinationId) && (
-          <option>{query.destinationId}</option>
-        )}
-        {[...targets].map(([key, t]) => (
-          <option key={key} value={key}>
-            {t.name}
-            {t.purpose ? ` · ${t.purpose}` : ''}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="Event"
-        value={query.topic ?? ''}
-        onChange={(e) => filter({ topic: e.target.value || undefined })}
-      >
-        <option value="">Event</option>
-        {[...allTopics].map((t) => (
-          <option value={t} key={t}>
-            {eventName(t)}
-          </option>
-        ))}
-      </select>
-    </>
+  const reason = enabled && (
+    <Select
+      label="Reason for attention"
+      className="w-[140px]"
+      value={query.attention ?? ''}
+      onChange={(e) => filter({ attention: (e.target.value || undefined) as Query['attention'] })}
+    >
+      <option value="">All results</option>
+      <option value="any">Needs attention</option>
+      <option value="delivery">Delivery issue</option>
+      <option value="workflow">Workflow issue</option>
+      <option value="input">Needs input</option>
+    </Select>
   );
+  const workflow = enabled && (
+    <Select
+      label="Workflow"
+      className="w-[120px]"
+      value={query.workflow ?? ''}
+      onChange={(e) => filter({ workflow: (e.target.value || undefined) as Query['workflow'] })}
+    >
+      <option value="">Workflow</option>
+      {['running', 'waiting', 'failed', 'completed', 'skipped', 'no_update'].map((s) => (
+        <option value={s} key={s}>
+          {wording(s)}
+        </option>
+      ))}
+    </Select>
+  );
+  const destinationFilter = (
+    <Select
+      label="Destination"
+      className="w-[140px]"
+      value={query.destinationId ?? ''}
+      onChange={(e) => filter({ destinationId: e.target.value || undefined })}
+    >
+      <option value="">Destination</option>
+      {query.destinationId && !targets.has(query.destinationId) && (
+        <option>{query.destinationId}</option>
+      )}
+      {[...targets].map(([key, t]) => (
+        <option key={key} value={key}>
+          {t.name}
+          {t.purpose ? ` · ${t.purpose}` : ''}
+        </option>
+      ))}
+    </Select>
+  );
+  const expanded = phone ? filters : more;
+  const filtered =
+    query.channel ||
+    query.eventId ||
+    query.topic ||
+    (query.status && !attention) ||
+    (phone && (query.destinationId || query.attention || query.workflow));
   // A removed destination can still have receipts in the time picker's
   // second week. Check for one only if the default view looks unused.
   const checkHistory =
@@ -568,7 +585,7 @@ function Deliveries({
   });
   if (
     checkHistory &&
-    !(phone ? filters : more) &&
+    !expanded &&
     older.isSuccess &&
     !older.data.deliveries.length &&
     !older.data.nextCursor &&
@@ -581,107 +598,62 @@ function Deliveries({
         <OutboxEmpty owner={owner} />
       </div>
     );
+  const rangeFilter = (
+    <Select
+      label="Time range"
+      className="w-[104px]"
+      value={days}
+      onChange={(e) => {
+        setDays(Number(e.target.value));
+        filter({});
+      }}
+    >
+      {(days === 31 ? [1, 7, 14, 31] : [1, 7, 14]).map((d) => (
+        <option key={d} value={d}>
+          {d === 1 ? '24 hours' : `${d} days`}
+        </option>
+      ))}
+    </Select>
+  );
   return (
-    <div className="ob">
-      <div className="ob-tools" data-expanded={more}>
-        <div className="ob-tabs">
-          <button
-            type="button"
-            aria-pressed={!attention}
-            onClick={() => filter({ status: undefined, attention: undefined, workflow: undefined })}
-          >
-            All deliveries
-          </button>
-          <button
-            type="button"
-            aria-pressed={attention}
-            onClick={() =>
-              filter({ attention: 'delivery', status: undefined, workflow: undefined })
-            }
-          >
-            Delivery problems
-          </button>
-        </div>
-        {enabled && (
-          <select
-            aria-label="Workflow"
-            value={query.workflow ?? ''}
-            onChange={(e) =>
-              filter({ workflow: (e.target.value || undefined) as Query['workflow'] })
-            }
-          >
-            <option value="">Workflow</option>
-            {['running', 'waiting', 'failed', 'completed', 'skipped', 'no_update'].map((s) => (
-              <option value={s} key={s}>
-                {wording(s)}
-              </option>
-            ))}
-          </select>
-        )}
-        {enabled && (
-          <select
-            aria-label="Reason for attention"
-            value={query.attention ?? ''}
-            onChange={(e) =>
-              filter({ attention: (e.target.value || undefined) as Query['attention'] })
-            }
-          >
-            <option value="">All results</option>
-            <option value="any">Needs attention</option>
-            <option value="delivery">Delivery issue</option>
-            <option value="workflow">Workflow issue</option>
-            <option value="input">Needs input</option>
-          </select>
-        )}
-        <select
-          aria-label="Time range"
-          value={days}
-          onChange={(e) => {
-            setDays(Number(e.target.value));
-            filter({});
-          }}
-        >
-          {(days === 31 ? [1, 7, 14, 31] : [1, 7, 14]).map((d) => (
-            <option key={d} value={d}>
-              {d === 1 ? '24 hours' : `${d} days`}
-            </option>
-          ))}
-        </select>
+    <div className="flex min-h-0 grow flex-col">
+      <Toolbar label="Delivery filters" className={cx(expanded && 'border-b-0 pb-0')}>
+        <Segmented
+          label="Deliveries shown"
+          options={[
+            { value: 'all', label: 'All deliveries' },
+            { value: 'problems', label: 'Delivery problems' },
+          ]}
+          value={attention ? 'problems' : 'all'}
+          onChange={(shown) =>
+            filter({
+              attention: shown === 'problems' ? 'delivery' : undefined,
+              status: undefined,
+              workflow: undefined,
+            })
+          }
+        />
         {!phone && (
           <>
-            {controls}
-            <button
-              type="button"
-              className="ob-btn"
-              aria-expanded={more}
-              onClick={() => setMore(!more)}
-            >
-              <FilterIcon />
-              Filter
-              {query.channel ||
-              query.destinationId ||
-              query.eventId ||
-              query.topic ||
-              query.attention ||
-              query.workflow ||
-              (query.status && !attention)
-                ? ' •'
-                : ''}
-            </button>
-            <select
-              aria-label="Row spacing"
-              value={comfortable ? 'Comfortable' : 'Compact'}
-              onChange={(e) => setComfortable(e.target.value === 'Comfortable')}
-            >
-              <option>Compact</option>
-              <option>Comfortable</option>
-            </select>
+            {reason}
+            {workflow}
           </>
         )}
-        <button
-          type="button"
-          className="ob-refresh"
-          aria-label="Refresh deliveries"
+        {!phone && rangeFilter}
+        {!phone && (
+          <>
+            {destinationFilter}
+            <Control aria-expanded={more} onClick={() => setMore(!more)}>
+              <FilterIcon />
+              Filter
+              {filtered ? ' •' : ''}
+            </Control>
+          </>
+        )}
+        <IconButton
+          variant="ghost"
+          label="Refresh deliveries"
+          icon={<RefreshIcon />}
           onClick={() => {
             if (active) {
               void receipt.refetch();
@@ -690,15 +662,51 @@ function Deliveries({
             setNow(Date.now());
             filter({});
           }}
-        >
-          ↻
-        </button>
-      </div>
-      {(phone ? filters : more) && (
-        <div className="ob-tools ob-more">
-          {phone && controls}
-          <select
-            aria-label="Channel"
+        />
+      </Toolbar>
+      {expanded && (
+        <Toolbar label="More delivery filters">
+          {phone && (
+            <>
+              {reason}
+              {workflow}
+              {rangeFilter}
+              {destinationFilter}
+            </>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              filter({ eventId: find.trim() || undefined });
+            }}
+          >
+            <SearchInput
+              label="Find by event ID"
+              placeholder="Find by event ID"
+              className="w-[170px]"
+              value={find}
+              onChange={(e) => {
+                setFind(e.target.value);
+                if (!e.target.value) filter({ eventId: undefined });
+              }}
+            />
+          </form>
+          <Select
+            label="Event"
+            className="w-[150px]"
+            value={query.topic ?? ''}
+            onChange={(e) => filter({ topic: e.target.value || undefined })}
+          >
+            <option value="">All events</option>
+            {[...allTopics].map((t) => (
+              <option value={t} key={t}>
+                {eventName(t)}
+              </option>
+            ))}
+          </Select>
+          <Select
+            label="Channel"
+            className="w-[140px]"
             value={query.channel ?? ''}
             onChange={(e) => filter({ channel: (e.target.value as Query['channel']) || undefined })}
           >
@@ -708,22 +716,34 @@ function Deliveries({
             <option value="destination">Webhooks and queues</option>
             <option value="sink">Record syncs</option>
             <option value="hold">Paused destinations</option>
-          </select>
-          <select
-            aria-label="Result"
+          </Select>
+          <Select
+            label="Result"
+            className="w-[140px]"
             value={query.status ?? ''}
             onChange={(e) => filter({ status: (e.target.value as Query['status']) || undefined })}
           >
-            <option value="">All results</option>
+            <option value="">All receipts</option>
             {!enabled && <option value="attention">Needs attention</option>}
             {Object.entries(labels).map(([key, v]) => (
               <option key={key} value={key}>
                 {key === 'failed' ? 'Failed' : v}
               </option>
             ))}
-          </select>
-          <button
-            type="button"
+          </Select>
+          {!phone && (
+            <Select
+              label="Row spacing"
+              className="w-[126px]"
+              value={comfortable ? 'Comfortable' : 'Compact'}
+              onChange={(e) => setComfortable(e.target.value === 'Comfortable')}
+            >
+              <option>Compact</option>
+              <option>Comfortable</option>
+            </Select>
+          )}
+          <Control
+            variant="ghost"
             onClick={() => {
               setFind('');
               setQuery({});
@@ -733,12 +753,12 @@ function Deliveries({
             }}
           >
             Clear filters
-          </button>
+          </Control>
           {phone && actions}
-        </div>
+        </Toolbar>
       )}
       {query.destinationId && (
-        <div className="flex items-center justify-between gap-3 px-4 py-2 text-cell">
+        <div className="flex items-center justify-between gap-3 border-b border-rule px-4 py-1.5 text-cell md:px-6">
           <div className="flex items-center gap-2 min-w-0">
             <span className="min-w-0 truncate">
               {sink?.name ??
@@ -747,18 +767,16 @@ function Deliveries({
                 targets.get(query.destinationId)?.name ??
                 query.destinationId}
             </span>
-            <button
-              type="button"
-              aria-label="Clear destination filter"
-              className="shrink-0 text-muted hover:text-ink"
+            <IconButton
+              variant="ghost"
+              label="Clear destination filter"
+              icon={<CrossIcon />}
               onClick={() => filter({ destinationId: undefined })}
-            >
-              <CrossIcon />
-            </button>
+            />
           </div>
           {sink && (
             <Link
-              className="shrink-0 text-accent-text hover:underline"
+              className={cx(textLink, 'shrink-0')}
               to="/outbox"
               search={{ destination: query.destinationId, view: 'skipped' }}
             >
@@ -768,98 +786,147 @@ function Deliveries({
         </div>
       )}
       {lagging && (
-        <p role="status" className="px-5 pb-2 text-fine text-muted">
+        <p role="status" className="border-b border-rule px-4 py-2 text-fine text-muted md:px-6">
           {through
             ? `Remote history is up to date through ${stamp(through)}.`
             : 'Remote delivery history has not finished syncing.'}{' '}
           Some receipts may be missing.
         </p>
       )}
-      <div className={cx('ob-main', active && 'ob-split')}>
-        <section
-          className={cx('ob-list', enabled && 'ob-tracked', comfortable && 'ob-roomy')}
-          aria-label="Deliveries"
+      <div className="relative flex min-h-0 grow">
+        <div
+          ref={listBox}
+          className="contain-inline-size min-w-0 grow overflow-y-auto overscroll-contain"
+          key={JSON.stringify(params)}
         >
-          <div className="ob-scroll" key={JSON.stringify(params)}>
-            {!phone && (
-              <div className="ob-grid ob-head">
-                <span>Time ↓</span>
-                <span>Result</span>
-                <span>Event</span>
-                <span>Subject</span>
-                <span>Destination</span>
-                <span className="ob-count">{enabled ? 'Workflow' : 'Attempts'}</span>
-              </div>
-            )}
-            {list.isError ? (
-              <div className="p-5">
-                Couldn’t load deliveries.{' '}
-                <Control onClick={() => void list.refetch()}>Try again</Control>
-              </div>
-            ) : list.isPending ? (
-              <p className="p-5" role="status">
-                Loading deliveries…
-              </p>
-            ) : !rows.length ? (
-              <p className="p-5">
-                No deliveries in this view. Try another time range or clear the filters.
-              </p>
+          <Table label="Deliveries" ref={rowLinks} className={phoneGutter}>
+            {phone ? (
+              <PhoneTableHead first="Event and destination" second="Result and time" />
             ) : (
-              rows.map((d, i) => {
-                const t = target(d);
-                const app = (
-                  <span className="ob-app">
-                    {t.icon}
-                    <span>{t.name}</span>
-                    {t.purpose && <span className="ob-purpose">· {t.purpose}</span>}
-                  </span>
-                );
-                const event = <strong>{eventName(d.topic)}</strong>;
-                const subject = <span className="text-muted">{d.subject ?? '—'}</span>;
-                return (
-                  <div key={d.id}>
-                    {phone &&
-                      date(rows[i - 1]?.createdAt ?? new Date(0).toISOString()) !==
-                        date(d.createdAt) && <div className="ob-day">{date(d.createdAt)}</div>}
-                    <button
-                      type="button"
-                      className="ob-grid ob-row"
-                      aria-pressed={selected === d.id}
-                      onClick={() => (d.id === selected ? closeReceipt() : setSelected(d.id))}
-                    >
-                      {phone ? (
-                        <>
-                          {app}
-                          <span className="text-muted">{time(d.createdAt, false)}</span>
-                          {event}
-                          <Outcome d={d} />
-                          {subject}
-                        </>
-                      ) : (
-                        <>
-                          <span className="ob-time">{stamp(d.createdAt)}</span>
-                          <Outcome d={d} />
-                          {event}
-                          {subject}
-                          {app}
-                          <span className="ob-count">
-                            {enabled
-                              ? d.workflow
-                                ? wording(d.workflow)
-                                : '—'
-                              : (d.attempts ?? '—')}
-                          </span>
-                          <span aria-hidden="true">›</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                );
-              })
+              <TableHead sticky>
+                <Th width={medium ? 'w-[132px]' : 'w-[108px]'} sorted="descending">
+                  Time{medium && ` (${zone()})`}
+                </Th>
+                <Th width="w-[150px]">Result</Th>
+                <Th>Event</Th>
+                {medium && <Th>Subject</Th>}
+                <Th width={medium ? 'w-[34%]' : 'w-[28%]'}>Destination</Th>
+                {wide && <Th width="w-[110px]">{enabled ? 'Workflow' : 'Attempts'}</Th>}
+              </TableHead>
             )}
-          </div>
-          {pages.controls(list.data?.nextCursor)}
-        </section>
+            {list.isError || list.isPending || !rows.length ? (
+              <TableMessage colSpan={columns}>
+                {list.isError ? (
+                  <LoadError what="deliveries" onRetry={() => void list.refetch()} />
+                ) : list.isPending ? (
+                  <span role="status">Loading deliveries…</span>
+                ) : (
+                  'No deliveries in this view. Try another time range or clear the filters.'
+                )}
+              </TableMessage>
+            ) : (
+              byDay(rows, (d) => d.createdAt).map(([day, group]) => (
+                <TableBody key={day}>
+                  <GroupHead label={day} colSpan={columns} />
+                  {group.map((d) => {
+                    const t = target(d);
+                    const open = (
+                      <button
+                        type="button"
+                        data-row-link
+                        aria-pressed={selected === d.id}
+                        className="max-w-full cursor-pointer truncate"
+                        onClick={() => (d.id === selected ? closeReceipt() : setSelected(d.id))}
+                      >
+                        {eventName(d.topic)}
+                      </button>
+                    );
+                    const app = (
+                      <span className="flex min-w-0 items-center gap-2">
+                        {!phone && t.icon}
+                        <span className="truncate">{t.name}</span>
+                        {t.purpose && wide && (
+                          <span className="min-w-0 flex-1 truncate text-muted" title={t.purpose}>
+                            · {t.purpose}
+                          </span>
+                        )}
+                      </span>
+                    );
+                    return (
+                      <TableRow
+                        key={d.id}
+                        density={phone || comfortable ? 'row' : 'compact'}
+                        selected={selected === d.id}
+                        className="cursor-pointer"
+                      >
+                        {phone ? (
+                          <>
+                            <Td kind="anchor" className="py-2.5">
+                              <CellAnchor
+                                lead={t.icon}
+                                secondary={
+                                  <>
+                                    {app}
+                                    {d.subject && (
+                                      <span className="block truncate">{d.subject}</span>
+                                    )}
+                                  </>
+                                }
+                              >
+                                {open}
+                              </CellAnchor>
+                            </Td>
+                            <Td align="right">
+                              <span className="flex justify-end">
+                                <Outcome d={d} />
+                              </span>
+                              <time
+                                className="block text-fine tabular-nums text-muted"
+                                dateTime={d.createdAt}
+                              >
+                                {clock(d.createdAt)}
+                              </time>
+                            </Td>
+                          </>
+                        ) : (
+                          <>
+                            <Td kind="meta">
+                              <time dateTime={d.createdAt} title={stamp(d.createdAt)}>
+                                {clock(d.createdAt)}
+                              </time>
+                            </Td>
+                            <Td>
+                              <span className="flex">
+                                <Outcome d={d} />
+                              </span>
+                            </Td>
+                            <Td kind="anchor">{open}</Td>
+                            {medium && (
+                              <Td kind="meta" title={d.subject ?? undefined}>
+                                {d.subject ?? '—'}
+                              </Td>
+                            )}
+                            <Td>{app}</Td>
+                            {wide && (
+                              <Td kind="meta">
+                                {enabled
+                                  ? d.workflow
+                                    ? wording(d.workflow)
+                                    : '—'
+                                  : (d.attempts ?? '—')}
+                              </Td>
+                            )}
+                          </>
+                        )}
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              ))
+            )}
+            {pages.footer(columns, 'Older deliveries', list.data?.nextCursor)}
+          </Table>
+        </div>
         {detail &&
           (phone ? (
             <Overlay title="Delivery receipt" onClose={closeReceipt}>
@@ -881,11 +948,13 @@ function Receipt({
   row,
   target,
   canRetry,
+  phone,
   close,
 }: {
   row: Delivery;
   target: Target;
   canRetry: boolean;
+  phone: boolean;
   close: () => void;
 }) {
   const cache = useQueryClient();
@@ -966,163 +1035,146 @@ function Receipt({
     .filter(Boolean)
     .join('\n');
   return (
-    <aside className="ob-receipt" aria-label="Receipt">
-      <header className="hidden md:flex items-center justify-between">
-        <strong>Delivery receipt</strong>
-        <button type="button" aria-label="Close receipt" onClick={close}>
-          <CrossIcon />
-        </button>
-      </header>
-      <h2 className="flex gap-2 items-center">
-        {target.icon}
-        {target.name}
-      </h2>
-      <div className="ob-links">
-        {row.issueId && (
-          <Link className="text-accent-text" to="/attention" search={{ item: row.issueId }}>
-            {row.issueKind === 'issue' ? 'View workflow issue' : 'Review request'} →
-          </Link>
-        )}
-        {row.runId ? (
-          <Link className="text-accent-text" to="/automations" search={{ run: row.runId }}>
-            View run · {wording(row.workflow ?? 'running')} →
-          </Link>
-        ) : row.workflow === 'no_update' ? (
-          <p>No update from the agent yet. The receipt only confirms delivery.</p>
-        ) : null}
-        {session ? (
-          <a
-            className="block w-fit text-accent-text"
-            target="_blank"
-            rel="noopener noreferrer"
-            href={session}
-          >
-            {session.startsWith('https://chatgpt.com/')
-              ? 'Open conversation in ChatGPT ↗'
-              : 'Open this session in Claude ↗'}
-          </a>
-        ) : row.sessionUrl ? (
-          <p>Session link unavailable.</p>
-        ) : null}
-        {target.runLabel && execution ? (
-          <a
-            className="block w-fit text-accent-text"
-            target="_blank"
-            rel="noopener noreferrer"
-            href={execution}
-          >
-            {target.runLabel}
-          </a>
-        ) : target.runLabel && run.data?.link ? (
-          <p>{run.data.link}</p>
-        ) : null}
-        <Result status={row.status} />
+    <aside
+      aria-label="Receipt"
+      className={cx(
+        'flex flex-col gap-5 overflow-y-auto wrap-anywhere text-base',
+        'md:w-[min(42%,480px)] md:shrink-0 md:border-l md:border-rule md:bg-ground md:p-6',
+        // Beside a list this narrow it would leave no room, so it lies over it.
+        'md:max-[1120px]:absolute md:max-[1120px]:inset-y-0 md:max-[1120px]:right-0 md:max-[1120px]:z-[3] md:max-[1120px]:w-[min(85%,430px)] md:max-[1120px]:[box-shadow:var(--shadow-float)]',
+      )}
+    >
+      {!phone && (
+        <SectionHeading
+          title="Delivery receipt"
+          as="h3"
+          level="card"
+          action={
+            <IconButton
+              variant="ghost"
+              label="Close receipt"
+              icon={<CrossIcon />}
+              onClick={close}
+            />
+          }
+        />
+      )}
+      <div className="flex flex-col gap-3">
+        <SectionHeading
+          title={
+            <span className="flex items-center gap-2">
+              {target.icon}
+              {target.name}
+            </span>
+          }
+        />
+        {/* One line each, 8px apart, whichever of them this receipt has. */}
+        <div className="flex flex-col items-start gap-2">
+          <ResultDot tone={tones[row.status]}>{labels[row.status]}</ResultDot>
+          {row.issueId && (
+            <Link className={textLink} to="/attention" search={{ item: row.issueId }}>
+              {row.issueKind === 'issue' ? 'View workflow issue' : 'Review request'} →
+            </Link>
+          )}
+          {row.runId ? (
+            <Link className={textLink} to="/automations" search={{ run: row.runId }}>
+              View run · {wording(row.workflow ?? 'running')} →
+            </Link>
+          ) : row.workflow === 'no_update' ? (
+            <p className="text-muted">
+              No update from the agent yet. The receipt only confirms delivery.
+            </p>
+          ) : null}
+          {session ? (
+            <a className={textLink} target="_blank" rel="noopener noreferrer" href={session}>
+              {session.startsWith('https://chatgpt.com/')
+                ? 'Open conversation in ChatGPT ↗'
+                : 'Open this session in Claude ↗'}
+            </a>
+          ) : row.sessionUrl ? (
+            <p className="text-muted">Session link unavailable.</p>
+          ) : null}
+          {target.runLabel && execution ? (
+            <a className={textLink} target="_blank" rel="noopener noreferrer" href={execution}>
+              {target.runLabel}
+            </a>
+          ) : target.runLabel && run.data?.link ? (
+            <p className="text-muted">{run.data.link}</p>
+          ) : null}
+        </div>
+        <p className="text-muted">{note}</p>
       </div>
-      <p>{note}</p>
-      <dl>
-        <dt>Event</dt>
-        <dd>{eventName(row.topic)}</dd>
-        {row.subject && (
-          <>
-            <dt>Subject</dt>
-            <dd>{row.subject}</dd>
-          </>
-        )}
+      <FactList className="border-y border-rule py-4">
+        <FactRow label="Event">{eventName(row.topic)}</FactRow>
+        <FactRow label="Subject">{row.subject}</FactRow>
         {target.purpose && (
-          <>
-            <dt>Destination</dt>
-            <dd>
-              {target.purpose}
-              {target.page && (
-                <a
-                  className="mt-1 block w-fit text-accent-text"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  href={target.page.href}
-                >
-                  {target.page.label}
-                </a>
-              )}
-            </dd>
-          </>
+          <FactRow label="Destination">
+            {target.purpose}
+            {target.page && (
+              <a
+                className={cx(textLink, 'mt-1 block w-fit')}
+                target="_blank"
+                rel="noopener noreferrer"
+                href={target.page.href}
+              >
+                {target.page.label}
+              </a>
+            )}
+          </FactRow>
         )}
-        {row.providerReceipt && (
-          <>
-            <dt>Provider confirmed</dt>
-            <dd>
-              {
-                {
-                  crm: 'CRM contact saved',
-                  s3: 'Export object stored in S3',
-                  postgres: 'One row written in PostgreSQL',
-                  snowflake: 'One row written in Snowflake',
-                  bigquery: 'One row written in BigQuery',
-                  'google-sheets': 'One row written in Google Sheets',
-                }[row.providerReceipt]
-              }
-            </dd>
-          </>
-        )}
-        <dt>First recorded</dt>
-        <dd>{stamp(row.createdAt)}</dd>
-        <dt>Last update</dt>
-        <dd>{stamp(row.updatedAt)}</dd>
-        {row.attempts !== null && (
-          <>
-            <dt>Attempts</dt>
-            <dd>{row.attempts}</dd>
-          </>
-        )}
-        {row.nextAttemptAt && (
-          <>
-            <dt>Next attempt</dt>
-            <dd>{stamp(row.nextAttemptAt)}</dd>
-          </>
-        )}
-        {row.code && (
-          <>
-            <dt>Response code</dt>
-            <dd>{row.code}</dd>
-          </>
-        )}
-      </dl>
-      <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary>Delivery attempts{row.attempts != null ? ` · ${row.attempts}` : ''}</summary>
-        {!row.transportId && (
-          <p>Only the latest result and available attempt count are retained.</p>
-        )}
-        {row.transportId && attempts.data && !attempts.data.attempts.length && (
-          <p>Attempt details have expired or are still syncing.</p>
-        )}
-        {row.transportId &&
-          (attempts.isError ? (
-            <p>Attempt history unavailable.</p>
+        <FactRow label="Confirmed">
+          {row.providerReceipt &&
+            {
+              crm: 'CRM contact saved',
+              s3: 'Export object stored in S3',
+              postgres: 'One row written in PostgreSQL',
+              snowflake: 'One row written in Snowflake',
+              bigquery: 'One row written in BigQuery',
+              'google-sheets': 'One row written in Google Sheets',
+            }[row.providerReceipt]}
+        </FactRow>
+        <FactRow label="First recorded">{stamp(row.createdAt)}</FactRow>
+        <FactRow label="Last update">{stamp(row.updatedAt)}</FactRow>
+        <FactRow label="Attempts">{row.attempts}</FactRow>
+        <FactRow label="Next attempt">{row.nextAttemptAt && stamp(row.nextAttemptAt)}</FactRow>
+        <FactRow label="Response code">{row.code}</FactRow>
+      </FactList>
+      <div className="flex flex-col gap-2">
+        <Disclosure
+          title="Delivery attempts"
+          {...(row.attempts != null ? { meta: row.attempts } : {})}
+          onToggle={setOpen}
+        >
+          {!row.transportId ? (
+            <p className="text-muted">
+              Only the latest result and available attempt count are retained.
+            </p>
+          ) : attempts.isError ? (
+            <LoadError what="attempts" onRetry={() => void attempts.refetch()} />
           ) : attempts.isPending ? (
-            <p>Checking attempts…</p>
+            <p className="text-muted">Checking attempts…</p>
+          ) : !attempts.data.attempts.length ? (
+            <p className="text-muted">Attempt details have expired or are still syncing.</p>
           ) : (
             attempts.data.attempts.map((a) => (
-              <div key={a.id}>
+              <div key={a.id} className="flex flex-col gap-1">
                 <p>
                   {a.time ? stamp(a.time) : 'Pending'} · {attemptLabel(a)} {a.code}
                 </p>
-                {a.reason && <p>{a.reason}</p>}
+                {a.reason && <p className="text-muted">{a.reason}</p>}
                 {a.memberId && (
-                  <p>
+                  <p className="text-muted">
                     Sent by hand ·{' '}
-                    <Link
-                      className="text-accent-text"
-                      to="/members/$id"
-                      params={{ id: a.memberId }}
-                    >
+                    <Link className={textLink} to="/members/$id" params={{ id: a.memberId }}>
                       View member
                     </Link>
                   </p>
                 )}
                 {a.organisationId && (
-                  <p>
+                  <p className="text-muted">
                     Sent by hand ·{' '}
                     <Link
-                      className="text-accent-text"
+                      className={textLink}
                       to="/organisations/$key"
                       params={{ key: a.organisationId }}
                     >
@@ -1132,41 +1184,33 @@ function Receipt({
                 )}
               </div>
             ))
-          ))}
-      </details>
-      <details>
-        <summary>Technical details</summary>
-        <dl>
-          <dt>Event ID</dt>
-          <dd>{row.eventId}</dd>
-          <dt>Destination ID</dt>
-          <dd>{row.destinationId}</dd>
-          <dt>Delivery ID</dt>
-          <dd>{row.id}</dd>
-          {row.attemptId && (
-            <>
-              <dt>Attempt ID</dt>
-              <dd>{row.attemptId}</dd>
-            </>
           )}
-        </dl>
-      </details>
-      <div className="flex flex-wrap gap-3 items-center">
+        </Disclosure>
+        <Disclosure title="Technical details">
+          <FactList>
+            <FactRow label="Event ID">{row.eventId}</FactRow>
+            <FactRow label="Destination ID">{row.destinationId}</FactRow>
+            <FactRow label="Delivery ID">{row.id}</FactRow>
+            <FactRow label="Attempt ID">{row.attemptId}</FactRow>
+          </FactList>
+        </Disclosure>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
         <Control onClick={() => copy(text, 'Could not copy receipt.')}>Copy receipt</Control>
         {canRetry && !retry.isSuccess && (
           <Control onClick={() => setConfirm(true)}>Retry delivery</Control>
         )}
         <Link
-          className="text-accent-text"
+          className={textLink}
           to="/destinations"
-          search={{
-            ...(row.channel === 'agent'
+          search={
+            row.channel === 'agent'
               ? { subscription: row.destinationId }
               : {
                   destination:
                     row.channel === 'sink' ? sinkDestination(row.destinationId) : row.destinationId,
-                }),
-          }}
+                }
+          }
         >
           Destination settings
         </Link>
@@ -1189,8 +1233,9 @@ function Receipt({
   );
 }
 
-function History() {
+function History({ phone }: { phone: boolean }) {
   const pages = usePages();
+  const rowLinks = useRowLinks();
   const [topic, setTopic] = useState('');
   const catalogue = useEventTopics();
   const log = useDeliveryEvents({
@@ -1201,12 +1246,21 @@ function History() {
       ? { topic: topic as NonNullable<Parameters<typeof useDeliveryEvents>[0]['topic']> }
       : {}),
   });
+  const rows = log.data?.events ?? [];
+  const columns = phone ? 2 : 4;
+  const receipts = (e: (typeof rows)[number]) =>
+    e.deliverySummary?.count
+      ? `${e.deliverySummary.count} visible`
+      : e.status === 'published'
+        ? 'No receipt yet'
+        : (EVENT_STATUS[e.status] ?? e.status);
   return (
-    <section className="ob" aria-label="Trigger history">
-      <div className="ob-tools">
-        <select
+    <>
+      <Toolbar label="Trigger history filters">
+        <Select
+          label="Filter trigger history"
+          className="w-[180px]"
           value={topic}
-          aria-label="Filter trigger history"
           onChange={(e) => {
             pages.reset();
             setTopic(e.target.value);
@@ -1218,37 +1272,76 @@ function History() {
               {eventName(t.topic)}
             </option>
           ))}
-        </select>
-        <span className="text-muted">
+        </Select>
+        <span className="text-base text-muted">
           Published means ready for delivery. Open an event to check individual receipts.
         </span>
-      </div>
-      <div className="ob-scroll">
-        {log.isError ? (
-          <Control onClick={() => void log.refetch()}>Try again</Control>
-        ) : log.isPending ? (
-          <p className="p-5">Loading events…</p>
-        ) : !log.data.events.length ? (
-          <p className="p-5">No events recorded yet.</p>
-        ) : (
-          log.data.events.map((e) => (
-            <Link to="/outbox" key={e.id} search={{ event: e.id }} className="ob-event">
-              <span className="ob-time">{stamp(e.occurredAt)}</span>
-              <strong>{eventName(e.topic)}</strong>
-              <span className="truncate">{eventSummary(e.topic, e.payload)}</span>
-              <span>
-                {e.deliverySummary?.count
-                  ? `${e.deliverySummary.count} visible`
-                  : e.status === 'published'
-                    ? 'No receipt yet'
-                    : (EVENT_STATUS[e.status] ?? e.status)}{' '}
-                ›
-              </span>
-            </Link>
-          ))
-        )}
-      </div>
-      {pages.controls(log.data?.nextCursor)}
-    </section>
+      </Toolbar>
+      <ScrollPage>
+        <Table label="Trigger history" ref={rowLinks} className={phoneGutter}>
+          {phone ? (
+            <PhoneTableHead first="Event" second="Receipts and time" />
+          ) : (
+            <TableHead sticky>
+              <Th width="w-[132px]" sorted="descending">
+                Time ({zone()})
+              </Th>
+              <Th width="w-[26%]">Event</Th>
+              <Th>What happened</Th>
+              <Th width="w-[140px]">Receipts</Th>
+            </TableHead>
+          )}
+          {log.isError || log.isPending || !rows.length ? (
+            <TableMessage colSpan={columns}>
+              {log.isError ? (
+                <LoadError what="events" onRetry={() => void log.refetch()} />
+              ) : log.isPending ? (
+                'Loading events…'
+              ) : (
+                'No events recorded yet.'
+              )}
+            </TableMessage>
+          ) : (
+            byDay(rows, (e) => e.occurredAt).map(([day, group]) => (
+              <TableBody key={day}>
+                <GroupHead label={day} colSpan={columns} />
+                {group.map((e) => {
+                  const summary = eventSummary(e.topic, e.payload);
+                  const time = <time dateTime={e.occurredAt}>{clock(e.occurredAt)}</time>;
+                  return (
+                    <TableRow
+                      key={e.id}
+                      density={phone ? 'row' : 'compact'}
+                      className="cursor-pointer"
+                    >
+                      {!phone && <Td kind="meta">{time}</Td>}
+                      <Td kind="anchor">
+                        <CellAnchor secondary={phone ? summary : undefined}>
+                          <Link to="/outbox" search={{ event: e.id }} data-row-link>
+                            {eventName(e.topic)}
+                          </Link>
+                        </CellAnchor>
+                      </Td>
+                      {phone ? (
+                        <Td align="right">
+                          {receipts(e)}
+                          <span className="block text-fine tabular-nums text-muted">{time}</span>
+                        </Td>
+                      ) : (
+                        <>
+                          <Td title={summary}>{summary ?? '—'}</Td>
+                          <Td kind="meta">{receipts(e)}</Td>
+                        </>
+                      )}
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            ))
+          )}
+          {pages.footer(columns, 'Older events', log.data?.nextCursor)}
+        </Table>
+      </ScrollPage>
+    </>
   );
 }
