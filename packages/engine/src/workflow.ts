@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { type Actor, RequestRefusedError } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { linkFrom, withSpan } from '@ocmgr/telemetry';
@@ -235,6 +236,7 @@ export async function configureReporting(
     .orderBy(desc(definitions.revision))
     .limit(1);
   if (!q.enabled && old?.plan.webhook_key && (a.owner || a.operator)) {
+    if (!old.enabled) return { revision: old.revision, enabled: false };
     await tx.insert(definitions).values({
       subscriptionId: q.id,
       principal: old.principal,
@@ -279,6 +281,18 @@ export async function configureReporting(
     (old.plan.executor || old.plan.webhook_key || old.plan.link || old.plan.allow_trace_links)
   )
     return forbidden('An owner manages this workflow.');
+  // Agents save the plan they already have, sometimes between receiving an event
+  // and starting its run. A new revision would strand that event (see binding).
+  // Leaving out allow_trace_links means false.
+  const comparable = (saved: object) => ({ allow_trace_links: false, ...saved });
+  if (
+    old &&
+    old.enabled === q.enabled &&
+    old.principal === sub.principal &&
+    old.clientId === sub.client_id &&
+    isDeepStrictEqual(comparable(old.plan), comparable(q.plan))
+  )
+    return { revision: old.revision, enabled: old.enabled };
   const revision = (old?.revision ?? 0) + 1;
   await tx.insert(definitions).values({
     subscriptionId: q.id,
