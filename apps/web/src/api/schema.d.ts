@@ -1378,7 +1378,7 @@ export interface paths {
     put?: never;
     /**
      * Start a workflow using the complete received event identifier
-     * @description Start a workflow using the complete received event identifier. For the first run, send only delivery and subscription. Transport receipt and workflow outcome are separate. Only the subscription reporter can write progress.
+     * @description Start a workflow using the complete received event identifier. Transport receipt and workflow outcome are separate. Only the subscription reporter can write progress.
      *
      *     Needs the `write` scope. The same capability is `start_workflow_run` over MCP and `ocmgr events run start` at a terminal.
      */
@@ -11569,26 +11569,17 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
-          /** @description The full eventId of the event you received. */
           delivery: string;
-          /** @description The subscription ID that received the event. */
           subscription: string;
+          /** @default initial */
+          execution_key?: string;
+          /** Format: uuid */
+          previous_run?: string;
           /**
-           * @description Leave out for the first run. Use a new key only to run the same event again.
-           * @default initial
+           * @description For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.
+           * @enum {string}
            */
-          execution_key?: string | null;
-          /**
-           * Format: uuid
-           * @description Leave out for the first run. To run the same event again, give the ID of its latest run.
-           */
-          previous_run?: string | null;
-          /**
-           * @description Leave out unless you are the Datum plugin in Hermes or OpenClaw. For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.
-           * @enum {string|null}
-           */
-          reporting_host?: 'Hermes' | 'OpenClaw' | null;
-          /** @description Optional first report. Leave out to report later with report_workflow_progress. */
+          reporting_host?: 'Hermes' | 'OpenClaw';
           update?: {
             update_id: string;
             sequence: number;
@@ -11600,10 +11591,7 @@ export interface operations {
               attempt?: number;
               /** @enum {string} */
               state: 'running' | 'waiting' | 'failed' | 'completed' | 'skipped';
-              /**
-               * @description Only for a waiting, failed or skipped step. Otherwise leave out.
-               * @enum {string|null}
-               */
+              /** @enum {string} */
               reason?:
                 | 'approval_required'
                 | 'input_required'
@@ -11611,14 +11599,12 @@ export interface operations {
                 | 'rejected'
                 | 'timeout'
                 | 'blocked'
-                | 'unknown'
-                | null;
+                | 'unknown';
             }[];
-            /** @description Your own run ID, if you have one. */
-            external_id?: string | null;
-            request_handoff?: boolean | null;
-            traceparent?: string | null;
-          } | null;
+            external_id?: string;
+            request_handoff?: boolean;
+            traceparent?: string;
+          };
         };
       };
     };
@@ -11804,10 +11790,7 @@ export interface operations {
             attempt?: number;
             /** @enum {string} */
             state: 'running' | 'waiting' | 'failed' | 'completed' | 'skipped';
-            /**
-             * @description Only for a waiting, failed or skipped step. Otherwise leave out.
-             * @enum {string|null}
-             */
+            /** @enum {string} */
             reason?:
               | 'approval_required'
               | 'input_required'
@@ -11815,15 +11798,13 @@ export interface operations {
               | 'rejected'
               | 'timeout'
               | 'blocked'
-              | 'unknown'
-              | null;
+              | 'unknown';
           }[];
-          /** @description Your own run ID, if you have one. */
-          external_id?: string | null;
-          request_handoff?: boolean | null;
-          traceparent?: string | null;
+          external_id?: string;
+          request_handoff?: boolean;
+          traceparent?: string;
           /** Format: uuid */
-          handoff_id?: string | null;
+          handoff_id?: string;
         };
       };
     };

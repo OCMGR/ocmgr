@@ -169,7 +169,7 @@ export const start_workflow_run = defineTool({
   name: 'start_workflow_run',
   title: 'Start a workflow using the complete received event identifier',
   description:
-    'Start a workflow using the complete received event identifier. For the first run, send only delivery and subscription. Transport receipt and workflow outcome are separate. Only the subscription reporter can write progress.',
+    'Start a workflow using the complete received event identifier. Transport receipt and workflow outcome are separate. Only the subscription reporter can write progress.',
   input: runInput,
   output: runOutput,
   annotations: WRITE('Start a workflow using the complete received event identifier', true),

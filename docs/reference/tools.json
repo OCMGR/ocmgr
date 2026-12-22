@@ -395,7 +395,7 @@
   {
     "name": "start_workflow_run",
     "title": "Start a workflow using the complete received event identifier",
-    "description": "Start a workflow using the complete received event identifier. For the first run, send only delivery and subscription. Transport receipt and workflow outcome are separate. Only the subscription reporter can write progress.",
+    "description": "Start a workflow using the complete received event identifier. Transport receipt and workflow outcome are separate. Only the subscription reporter can write progress.",
     "group": "agent-operations",
     "write": true,
     "scope": "write",
@@ -428,28 +428,24 @@
         "delivery": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 512,
-          "description": "The full eventId of the event you received."
+          "maxLength": 512
         },
         "subscription": {
           "type": "string",
-          "maxLength": 256,
-          "description": "The subscription ID that received the event."
+          "maxLength": 256
         },
         "execution_key": {
-          "description": "Leave out for the first run. Use a new key only to run the same event again.",
           "default": "initial",
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,96}$"
         },
         "previous_run": {
-          "description": "Leave out for the first run. To run the same event again, give the ID of its latest run.",
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "reporting_host": {
-          "description": "Leave out unless you are the Datum plugin in Hermes or OpenClaw. For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.",
+          "description": "For automatic MCP reports only. Require a matching host and execution plan before recording the supplied update. OpenClaw announcement evidence applies only to plans with that step.",
           "type": "string",
           "enum": [
             "Hermes",
@@ -457,7 +453,6 @@
           ]
         },
         "update": {
-          "description": "Optional first report. Leave out to report later with report_workflow_progress.",
           "type": "object",
           "properties": {
             "update_id": {
@@ -506,7 +501,6 @@
                     ]
                   },
                   "reason": {
-                    "description": "Only for a waiting, failed or skipped step. Otherwise leave out.",
                     "type": "string",
                     "enum": [
                       "approval_required",
@@ -527,7 +521,6 @@
               }
             },
             "external_id": {
-              "description": "Your own run ID, if you have one.",
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{1,96}$"
             },
@@ -745,7 +738,6 @@
                 ]
               },
               "reason": {
-                "description": "Only for a waiting, failed or skipped step. Otherwise leave out.",
                 "type": "string",
                 "enum": [
                   "approval_required",
@@ -766,7 +758,6 @@
           }
         },
         "external_id": {
-          "description": "Your own run ID, if you have one.",
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,96}$"
         },
