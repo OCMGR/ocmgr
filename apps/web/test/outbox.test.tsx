@@ -785,12 +785,13 @@ it.each([
 
 it('stops asking for an answer once the run has moved on', async () => {
   setAuth({ workflows: true });
+  const id = '018f0000-0000-7000-8000-000000000103';
   server.use(
     http.get('/v1/automations', () =>
       HttpResponse.json({
         runs: [
           {
-            id: '018f0000-0000-7000-8000-000000000103',
+            id,
             at: '2026-12-22T09:00:00.000Z',
             type: 'run',
             origin: 'datum',
@@ -806,9 +807,17 @@ it('stops asking for an answer once the run has moved on', async () => {
         nextCursor: null,
       }),
     ),
+    http.get('/v1/workflow-runs/:id', () =>
+      HttpResponse.json({ id, name: 'Plan a meetup', state: 'completed', plan: [], updates: [] }),
+    ),
   );
-  mountAt('/automations');
+  const { user } = mountAt('/automations');
   const row = within(await screen.findByRole('row', { name: /Plan a meetup/ }));
   expect(row.getByText('Venue')).toBeVisible();
   expect(row.queryByText(/Answer needed/)).toBeNull();
+  await user.click(row.getByRole('link', { name: 'Plan a meetup' }));
+  const run = within(await screen.findByRole('article', { name: 'Automation run' }));
+  expect(await run.findByText('Completed')).toBeVisible();
+  expect(run.queryByText('Answer in n8n')).toBeNull();
+  expect(run.queryByText('Needs input')).toBeNull();
 });
