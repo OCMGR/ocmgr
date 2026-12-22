@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createDb, schema } from '@ocmgr/db';
+import { createDb, lockWorkspace, schema, unlink } from '@ocmgr/db';
 import { mcpLiveEventId, mcpTenantId } from '@ocmgr/events';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -70,6 +70,7 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       member_id: string,
       operation_key: string,
       links: {
+        update_id?: string;
         run_id?: string;
         parent_id?: string;
         kind?: 'welcome' | 'contact' | 'team_card';
@@ -90,12 +91,17 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     const parents = new Map<string, string>();
     const pending = new Map<string, { contact: string; card: string }>();
     for (const { memberId } of [first, second]) {
-      parents.set(memberId, (await report(memberId, `parent_${memberId}`)).id);
+      const parent = await report(memberId, `parent_${memberId}`);
+      parents.set(memberId, parent.id);
       const contact = (
         await report(memberId, `contact_${memberId}`, { kind: 'contact', state: 'attempted' })
       ).id;
       const card = (
-        await report(memberId, `card_${memberId}`, { kind: 'team_card', state: 'attempted' })
+        await report(memberId, `card_${memberId}`, {
+          kind: 'team_card',
+          state: 'attempted',
+          parent_id: parent.id,
+        })
       ).id;
       pending.set(memberId, { contact, card });
     }
@@ -141,6 +147,9 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       absorbed,
       stranger: stranger.memberId,
       parent: parents.get(absorbed.memberId) as string,
+      survivorParent: parents.get(survivor) as string,
+      survivorPending: pending.get(survivor) as { contact: string; card: string },
+      kept: survivor === first.memberId ? first : second,
       pending: pending.get(absorbed.memberId) as { contact: string; card: string },
       actor,
       connection,
@@ -236,8 +245,7 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     });
   });
 
-  it('confirms two receipts in one batch after another merge', async () => {
-    const { ws, key, actor, pending, survivor, stranger, report } = await merged();
+  async function sendContacts(ws: string, key: string, member: string, actions: string[]) {
     const sink = randomUUID();
     const connection = await t.db.tenant(ws, (tx) => seedConnection(tx, 'generic'));
     await t.superuser.query(
@@ -248,15 +256,11 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
       "insert into sinks(id,workspace_id,name,kind,mapping,connection_id,enabled,verified_at) values($1,$2,'Contacts','crm','hubspot',$3,true,now())",
       [sink, ws, connection],
     );
-    const actions = [
-      pending.contact,
-      (await report(survivor, 'second', { kind: 'contact', state: 'attempted' })).id,
-    ];
     for (const action_id of actions) {
       await t.db.tenant(ws, async (tx) => {
         const queued = await sendToSink(
           tx,
-          { sink, action_id, member_ids: [survivor], confirm: true },
+          { sink, action_id, member_ids: [member], confirm: true },
           { type: 'api', id: key },
         );
         expect(queued.queued).toBe(1);
@@ -265,17 +269,40 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
         );
       });
     }
+  }
+
+  async function expectConfirmed(
+    ws: string,
+    actor: ReturnType<typeof operationsAccess>,
+    actions: string[],
+  ) {
+    const meter = measurePool(t.pool);
+    await createDb(meter.pool).tenant(ws, projectAttention);
+    const writes = meter.statements.filter((q) =>
+      /insert into community_action_evidence/i.test(q.text),
+    );
+    expect(writes.map((q) => q.rows)).toEqual([actions.length]);
+    await t.db.tenant(ws, async (tx) => {
+      await projectAttention(tx);
+      for (const id of actions) {
+        const action = await getAction(tx, actor, id);
+        expect(action).toMatchObject({ state: 'succeeded', evidence: 'confirmed' });
+        expect(action.history.filter((h) => h.source === 'crm_receipt')).toHaveLength(1);
+      }
+    });
+  }
+
+  it('confirms two receipts in one batch after another merge', async () => {
+    const { ws, key, actor, pending, survivor, stranger, report } = await merged();
+    const actions = [
+      pending.contact,
+      (await report(survivor, 'second', { kind: 'contact', state: 'attempted' })).id,
+    ];
+    await sendContacts(ws, key, survivor, actions);
     await t.db.tenant(ws, (tx) =>
       mergeMembers(tx, { memberId: survivor, otherMemberId: stranger }),
     );
-    const meter = measurePool(t.pool);
-    await createDb(meter.pool).tenant(ws, projectAttention);
-    expect(
-      meter.statements.filter((q) => /insert into community_action_evidence/i.test(q.text)),
-    ).toHaveLength(1);
-    await t.db.tenant(ws, async (tx) => {
-      for (const id of actions) expect((await getAction(tx, actor, id)).evidence).toBe('confirmed');
-    });
+    await expectConfirmed(ws, actor, actions);
   });
 
   it('follows a split after the merge rather than the survivor', async () => {
@@ -389,5 +416,275 @@ describe.skipIf(databaseUrl() === null)('community actions across merges', () =>
     });
     expect(await timeline(split)).toContain(parent);
     expect(await timeline(survivor)).not.toContain(parent);
+  });
+
+  async function handedOver() {
+    const setup = await merged();
+    const { ws, report, survivor, absorbed, kept, connection } = setup;
+    const during = (await report(survivor, 'during_merge')).id;
+    // Before anchors were recorded, the side with more activity kept the
+    // survivor id on an unmerge, whichever accounts the id had named.
+    const swapped = await t.db.tenant(ws, async (tx) => {
+      await tx.execute(sql`update members set anchor_identity_id=null where id=${survivor}`);
+      await tx.insert(schema.activityEvents).values(
+        [1, 2, 3].map((n) => ({
+          connectionId: connection,
+          externalId: `swap_${n}_${randomUUID()}`,
+          identityId: absorbed.id,
+          type: 'message',
+          occurredAt: new Date(),
+        })),
+      );
+      const [link] = (
+        await tx.execute<{ id: string }>(
+          sql`select id from links where removed_at is null and ${absorbed.id}::uuid in (a_identity_id,b_identity_id)`,
+        )
+      ).rows;
+      await unlink(tx, link?.id as string, { by: { type: 'user', id: 'reviewer' } });
+      const owners = (
+        await tx.execute<{ id: string; member_id: string }>(
+          sql`select id,member_id from identities where id in (${absorbed.id},${kept.id})`,
+        )
+      ).rows;
+      return new Map(owners.map((row) => [row.id, row.member_id]));
+    });
+    // The survivor id now holds only the absorbed person's account.
+    expect(swapped.get(absorbed.id)).toBe(survivor);
+    const moved = swapped.get(kept.id) as string;
+    expect(moved).not.toBe(survivor);
+    return { ...setup, moved, during };
+  }
+
+  it('confirms a handed-over contact and an ordinary contact in the same batch', async () => {
+    const { ws, key, actor, report, survivorPending, moved } = await handedOver();
+    const ordinary = await report(moved, 'ordinary', { kind: 'contact', state: 'attempted' });
+    const actions = [survivorPending.contact, ordinary.id];
+    await sendContacts(ws, key, moved, actions);
+    await expectConfirmed(ws, actor, actions);
+  });
+
+  it('accepts the recorded id only for a replay, even when the parent also changed hands', async () => {
+    const { ws, actor, report, survivor, survivorParent, survivorPending, moved } =
+      await handedOver();
+    const parentKey = `parent_${survivor}`;
+    const update = { update_id: 'follow_up', state: 'attempted' } as const;
+    await expect(report(survivor, parentKey, update)).rejects.toThrow('another action');
+    const parent = await t.db.tenant(ws, (tx) => getAction(tx, actor, survivorParent));
+    expect(parent.history).toHaveLength(1);
+    const updated = await report(moved, parentKey, update);
+    expect(updated.id).toBe(survivorParent);
+    expect(updated.history).toHaveLength(2);
+
+    const child = { parent_id: survivorParent, kind: 'team_card', state: 'attempted' } as const;
+    const key = `card_${survivor}`;
+    const retry = await report(survivor, key, child);
+    expect(retry).toMatchObject({ id: survivorPending.card, member_id: moved });
+    expect(retry.history).toHaveLength(1);
+    await expect(report(survivor, key, { ...child, ...update })).rejects.toThrow('unavailable');
+    await expect(report(survivor, key, { ...child, state: 'succeeded' })).rejects.toThrow(
+      'unavailable',
+    );
+    await expect(report(survivor, 'new_child', child)).rejects.toThrow('unavailable');
+  });
+
+  it('shows an action under its person after an old activity-based unmerge kept the other side', async () => {
+    const { ws, actor, report, survivor, moved, during, parent, survivorParent, survivorPending } =
+      await handedOver();
+    const afterSwap = (await report(survivor, 'after_swap')).id;
+
+    const listed = (member_id?: string) =>
+      t.db.tenant(ws, async (tx) => {
+        const page = await listActions(tx, actor, {
+          ...(member_id ? { member_id } : {}),
+          limit: 50,
+        });
+        return new Map(page.actions.map((row) => [row.id, row.member_id]));
+      });
+    const timeline = (id: string) =>
+      t.db.tenant(ws, async (tx) =>
+        (await memberTimeline(tx, actor, { id, limit: 50 })).items.map((item) => item.id),
+      );
+    // Recorded against the survivor before the merge: about the moved account.
+    expect((await listed()).get(survivorParent)).toBe(moved);
+    expect((await listed(moved)).get(survivorParent)).toBe(moved);
+    expect((await listed(survivor)).has(survivorParent)).toBe(false);
+    expect(await t.db.tenant(ws, (tx) => getAction(tx, actor, survivorParent))).toMatchObject({
+      member_id: moved,
+    });
+    expect(await timeline(moved)).toContain(survivorParent);
+    expect(await timeline(survivor)).not.toContain(survivorParent);
+    // The absorbed id follows its account, which the survivor id now holds.
+    expect((await listed(survivor)).get(parent)).toBe(survivor);
+    // Recorded while merged or after the swap: the id names no single person
+    // from the record, or the person it holds now, so it stays.
+    expect((await listed(survivor)).get(during)).toBe(survivor);
+    expect((await listed(survivor)).get(afterSwap)).toBe(survivor);
+    expect(await timeline(survivor)).toEqual(expect.arrayContaining([parent, during, afterSwap]));
+    // Cards and replays check the same person the history shows.
+    await t.db.tenant(ws, async (tx) => {
+      await expect(checkTeamCard(tx, actor, survivorPending.card, survivor)).rejects.toThrow(
+        'unavailable',
+      );
+      await checkTeamCard(tx, actor, survivorPending.card, moved);
+    });
+    for (const member_id of [survivor, moved])
+      expect((await report(member_id, `parent_${survivor}`)).id).toBe(survivorParent);
+  });
+
+  it.each([false, true])(
+    'groups merges from one matcher pass (reverse order %s)',
+    async (reverse) => {
+      const ws = await seedWorkspace(t.system);
+      const actor = operationsAccess({ type: 'api', id: randomUUID() }, false, false);
+      // A belonged to the survivor before it absorbed B and C. The split put
+      // A on a new member and left B and C together under the survivor's id.
+      const { a, b, c } = await t.db.tenant(ws, async (tx) => {
+        const connection = await seedConnection(tx);
+        const a = await seedIdentity(tx, connection);
+        const b = await seedIdentity(tx, connection);
+        const c = randomUUID();
+        await tx.insert(schema.identities).values({
+          id: c,
+          memberId: b.memberId,
+          connectionId: connection,
+          sourceKind: 'github',
+          externalId: c,
+        });
+        return { a, b, c };
+      });
+      const survivor = b.memberId;
+      const action = await t.db.tenant(ws, (tx) =>
+        reportAction(tx, actor, {
+          member_id: survivor,
+          kind: 'welcome',
+          state: 'succeeded',
+          operation_key: 'welcome',
+          update_id: 'sent',
+        }),
+      );
+      await t.db.tenant(ws, async (tx) => {
+        // Only the A-B link identifies the original account. Fix the audit id
+        // order too so each link really is read first in one of the two cases.
+        const links = [
+          { id: randomUUID(), from: a.id, to: b.id },
+          { id: randomUUID(), from: b.id, to: c },
+        ];
+        if (reverse) links.reverse();
+        const ids = [randomUUID(), randomUUID()].sort();
+        for (const [i, link] of links.entries()) {
+          await tx.execute(sql`
+          insert into links(id,a_identity_id,b_identity_id,confidence,method,created_by_type)
+          values (${link.id},least(${link.from}::uuid,${link.to}::uuid),
+            greatest(${link.from}::uuid,${link.to}::uuid),1,'manual','user')`);
+          await tx.insert(schema.auditEvents).values({
+            id: ids[i] as string,
+            actorType: 'user',
+            action: 'member.merged',
+            createdAt: sql`now()`,
+            subjects: { survivor, loser: randomUUID(), moved: [link.to], linkId: link.id },
+          });
+        }
+        await tx.insert(schema.auditEvents).values({
+          actorType: 'user',
+          action: 'member.split',
+          subjects: {
+            from: survivor,
+            kept: [b.id, c],
+            moves: [{ to: a.memberId, identities: [a.id] }],
+          },
+        });
+        const page = await listActions(tx, actor, { member_id: a.memberId, limit: 50 });
+        expect(page.actions).toMatchObject([{ id: action.id, member_id: a.memberId }]);
+        expect((await getAction(tx, actor, action.id)).member_id).toBe(a.memberId);
+        const timeline = await memberTimeline(tx, actor, { id: a.memberId, limit: 50 });
+        expect(timeline.items.map((item) => item.id)).toEqual([action.id]);
+      });
+    },
+  );
+
+  it('reads actions while another connection holds the exclusive graph fence', async () => {
+    const { ws, actor, survivor, parent } = await merged();
+    await t.db.tenant(ws, async (writer) => {
+      await lockWorkspace(writer, 'exclusive');
+      await t.db.tenant(ws, async (tx) => {
+        await tx.execute(sql`set local lock_timeout = '1s'`);
+        const page = await listActions(tx, actor, { member_id: survivor, limit: 50 });
+        expect(page.actions.map((a) => a.id)).toContain(parent);
+        expect((await getAction(tx, actor, parent)).member_id).toBe(survivor);
+        const timeline = await memberTimeline(tx, actor, { id: survivor, limit: 50 });
+        expect(timeline.items.map((item) => item.id)).toContain(parent);
+      });
+    });
+  });
+
+  it('checks for swaps once when a split belongs to somebody outside the page', async () => {
+    const { ws, actor, report, stranger } = await handedOver();
+    const action = await report(stranger, 'unrelated');
+    const meter = measurePool(t.pool);
+    const page = await createDb(meter.pool).tenant(ws, (tx) =>
+      listActions(tx, actor, { member_id: stranger, limit: 50 }),
+    );
+    expect(page.actions.map((a) => a.id)).toEqual([action.id]);
+    // Exclude the two counts and memberAliasIds' own read of split history.
+    const history = meter.statements.filter(
+      ({ text }) =>
+        /from audit_events/i.test(text) &&
+        !/count\(\*\)|select action, subjects, created_at/i.test(text),
+    );
+    expect(history).toHaveLength(1);
+    expect(history[0]?.rows).toBe(0);
+  });
+
+  it('reads a page from one view of the graph while a split commits', async () => {
+    const { ws, actor, report, survivor, absorbed, parent } = await merged();
+    const after = (await report(survivor, 'after_merge')).id;
+    const reviewer = { type: 'user', id: 'reviewer' } as const;
+    let reads = 0;
+    let committed = false;
+    // A second connection splits the member just before the page's own read.
+    const hooked = new Proxy(t.pool, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver);
+        if (prop !== 'connect' || typeof value !== 'function')
+          return typeof value === 'function' ? value.bind(target) : value;
+        return async () => {
+          const client = await value.call(target);
+          const query = client.query.bind(client);
+          const hookedQuery = async (...args: Parameters<typeof query>) => {
+            const config = args[0] as string | { text?: string };
+            const text = typeof config === 'string' ? config : (config.text ?? '');
+            if (/from "community_actions"/.test(text) && ++reads === 1) {
+              await t.db.tenant(ws, async (tx) => {
+                await tx.execute(sql`set local lock_timeout = '1s'`);
+                await splitMemberIdentity(tx, absorbed.id, {
+                  by: reviewer,
+                  allowPinned: true,
+                  reason: 'Different people after all',
+                });
+              });
+              committed = true;
+            }
+            return query(...args);
+          };
+          return new Proxy(client, {
+            get(target, prop, receiver) {
+              if (prop === 'query') return hookedQuery;
+              const value = Reflect.get(target, prop, receiver);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        };
+      },
+    });
+    const page = await createDb(hooked).tenant(ws, (tx) =>
+      listActions(tx, actor, { member_id: survivor, limit: 50 }),
+    );
+    expect(committed).toBe(true);
+    expect(reads).toBe(2);
+    const shown = new Map(page.actions.map((row) => [row.id, row.member_id]));
+    // The retry must discard the absorbed account from the original filter.
+    expect(shown.get(after)).toBe(survivor);
+    expect(shown.has(parent)).toBe(false);
+    expect(new Set(shown.values())).toEqual(new Set([survivor]));
   });
 });
