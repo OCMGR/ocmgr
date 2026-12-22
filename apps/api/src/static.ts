@@ -164,6 +164,17 @@ function wantsHtml(accept: string | undefined): boolean {
  */
 const HASHED = /-[A-Za-z0-9_-]{8,}\.[a-z0-9]+(\.map)?$/;
 
+// Only use a prebuilt variant when gzip is explicitly accepted. A proxy
+// can still negotiate another encoding if the client asks for one.
+function acceptsGzip(value: string | undefined) {
+  return value?.split(',').some((part) => {
+    const [encoding, ...params] = part.split(';');
+    if (encoding?.trim().toLowerCase() !== 'gzip') return false;
+    const quality = params.find((p) => /^\s*q\s*=/i.test(p));
+    return quality === undefined || Number(quality.split('=')[1]) > 0;
+  });
+}
+
 export interface StaticOptions {
   /** `apps/web/dist`. Nothing is served when it does not exist. */
   root: string;
@@ -212,21 +223,31 @@ export function mountWebUi(app: Hono<ApiEnv>, options: StaticOptions): void {
     if (found === undefined && !wantsHtml(c.req.header('accept'))) return next();
     const file = found ?? indexFile;
 
+    const immutable = file !== indexFile && HASHED.test(file);
+    const compressible = immutable && /\.(js|css|json)$/.test(file);
+    const gzip =
+      compressible && acceptsGzip(c.req.header('accept-encoding'))
+        ? fileIn(root, `${path}.gz`)
+        : undefined;
+    const compressed = gzip === `${file}.gz`;
     const headers = {
       ...SECURITY_HEADERS,
+      ...(compressible ? { vary: 'Accept-Encoding' } : {}),
+      ...(compressed ? { 'content-encoding': 'gzip' } : {}),
       ...transportSecurityHeaders(options.publicUrl),
       'content-type': typeOf(file),
       // The bundle's filenames carry a content hash, so they are immutable;
       // `index.html` and anything else unhashed must not be, or a deploy is
       // invisible until every browser's cache expires.
-      'cache-control':
-        file !== indexFile && HASHED.test(file)
-          ? 'public, max-age=31536000, immutable'
-          : 'no-cache',
+      'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
     };
     // Hono routes HEAD through GET and discards the body without cancelling it.
     // Keep the metadata, but do not open a stream that nobody will consume.
     if (c.req.method === 'HEAD') return c.body(null, 200, headers);
-    return c.body(Readable.toWeb(createReadStream(file)) as ReadableStream, 200, headers);
+    return c.body(
+      Readable.toWeb(createReadStream(compressed ? gzip : file)) as ReadableStream,
+      200,
+      headers,
+    );
   });
 }

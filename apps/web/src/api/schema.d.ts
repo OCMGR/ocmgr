@@ -32102,6 +32102,8 @@ export interface operations {
               recommended: boolean;
               eventsLast7Days: number;
               highVolume: boolean;
+              /** @description Whether an enabled workflow reporting plan is saved. Without one, deliveries never appear in Automations. */
+              reporting: boolean;
             }[];
             failedDeliveries: {
               /** Format: uuid */

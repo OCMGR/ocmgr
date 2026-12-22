@@ -1,3 +1,4 @@
+export const CSV_UPLOAD_MAX_BATCH_BYTES = 768 * 1024;
 export const CSV_UPLOAD_BATCH_TOO_LARGE = 'CSV_UPLOAD_BATCH_TOO_LARGE';
 
 /** A small CSV may expand into many observations. Split only batches explicitly

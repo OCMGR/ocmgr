@@ -1,7 +1,9 @@
 import { proposalFor } from '@ocmgr/connector-catalogue/browser';
+import { CSV_UPLOAD_MAX_BATCH_BYTES } from '@ocmgr/core';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { csvMappings, csvMappingsFrom, importCommands, shellQuote } from '../src/csv-import.js';
+import { csvUploadBatches } from '../src/lib/csv-upload.js';
 import { mountAt } from './render.js';
 
 async function choose(content: string, name = 'contacts.csv') {
@@ -357,4 +359,59 @@ it('retries a failed batch against the source created by the first attempt', asy
   expect(recorded.filter((r) => r.method === 'POST' && r.path === '/v1/connections')).toHaveLength(
     1,
   );
+});
+
+it('checks every data row before saving the source or uploading the first batch', async () => {
+  const { HttpResponse, http } = await import('msw');
+  const { recorded, server } = await import('./server.js');
+  const uploads: number[] = [];
+  server.use(
+    http.post('/v1/connections/:id/csv-upload', async ({ request }) => {
+      const { rows } = (await request.json()) as { rows: string[][] };
+      uploads.push(rows.length);
+      return rows.some((row) => row.some((cell) => cell.length > 100_000))
+        ? HttpResponse.json({ error: { code: 'USAGE', message: 'Invalid batch' } }, { status: 400 })
+        : HttpResponse.json({ rows: rows.length }, { status: 202 });
+    }),
+  );
+  mountAt('/import');
+  await choose(
+    `Email,Full Name\n${'ada@example.test,Ada\n'.repeat(1000)}last@example.test,${'x'.repeat(100_001)}\n`,
+  );
+  fireEvent.click(screen.getByText('Use suggested mapping'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Import rows' }));
+  const alert = await screen.findByRole('alert');
+  expect(uploads).toEqual([]);
+  expect(recorded.some((r) => r.method === 'POST' && r.path === '/v1/connections')).toBe(false);
+  expect(alert).toHaveTextContent(/data row 1001.*100,000 characters/i);
+});
+
+it('rejects a single row that cannot fit even after splitting an upload', async () => {
+  // Each field fits and the raw row is under 512 KiB. Escaping the backslashes
+  // in JSON takes it over 768 KiB, even as a batch of one.
+  const line = Array(4).fill('\\'.repeat(100_000)).join(',');
+  const file = new File([`Email,A,B,C\n${line}\n`], 'people.csv');
+  await expect(csvUploadBatches(file)).rejects.toThrow(/data row 1.*768 KiB/);
+});
+
+it('checks file names and column limits and allows a cell exactly at the limit', async () => {
+  const file = new File([`Email,Name\na@b.test,${'x'.repeat(100_000)}\n`], 'people.csv');
+  await expect(csvUploadBatches(file, 'bad/name.csv')).rejects.toThrow(/file name/);
+  expect((await csvUploadBatches(file))[0]?.rows[0]?.[1]).toHaveLength(100_000);
+  const wide = new File([`Email\na@b.test${','.repeat(512)}\n`], 'people.csv');
+  await expect(csvUploadBatches(wide)).rejects.toThrow(/512 columns/);
+});
+
+it('accepts an exact-size CSV request and rejects one more byte before upload', async () => {
+  const fields = Array<string>(7).fill('x'.repeat(100_000));
+  const make = (last: string) =>
+    csvUploadBatches(new File(['a,b,c,d,e,f,g,h\n', fields.join(','), ',', last, '\n'], 'r.csv'));
+  const bytes = (batch: unknown) => new TextEncoder().encode(JSON.stringify(batch)).length;
+  const size = async (last: string) => {
+    const [batch] = await make(last);
+    return bytes({ id: '0'.repeat(36), ...batch, dry_run: false });
+  };
+  const padding = 'x'.repeat(CSV_UPLOAD_MAX_BATCH_BYTES - (await size('')));
+  expect(await size(padding)).toBe(CSV_UPLOAD_MAX_BATCH_BYTES);
+  await expect(make(`${padding}x`)).rejects.toThrow(/768 KiB/);
 });

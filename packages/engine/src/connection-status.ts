@@ -3,6 +3,7 @@
  * statuses, the held marker, a locked status read) without the release, so a
  * module the release calls into can hold without an import cycle.
  */
+import { HELD_UNTIL_ACTIVE_ISO } from '@ocmgr/core';
 import { schema, type TenantTx } from '@ocmgr/db';
 import { eq } from 'drizzle-orm';
 
@@ -15,7 +16,7 @@ export const STOPPED_STATUSES: readonly string[] = ['paused', 'disconnected', 'n
  * `coalesce(next_attempt_at, …)` never reach it; never `infinity`, which the
  * driver does not read back as a date.
  */
-export const HELD_UNTIL_ACTIVE = new Date('9999-12-31T00:00:00.000Z');
+export const HELD_UNTIL_ACTIVE = new Date(HELD_UNTIL_ACTIVE_ISO);
 
 /** The connection's status, locked against a concurrent activation. */
 export async function lockedConnectionStatus(

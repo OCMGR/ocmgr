@@ -42,6 +42,20 @@ type Cause = {
 };
 type Occurrence = { operation: string; runId?: string; dispatchId?: string; deliveryId?: string };
 
+function issueDetail(item: Item) {
+  return {
+    item_id: item.id,
+    episode: item.episode,
+    revision: item.version,
+    kind: item.kind,
+    source: item.source,
+    service: item.service,
+    reason_code: item.reason,
+    state: item.state,
+    affected_count: item.impact,
+    path: `/attention?item=${item.id}`,
+  };
+}
 export async function journal(
   tx: TenantTx,
   item: Item,
@@ -70,20 +84,9 @@ export async function journal(
     } as Record<string, string | null>
   )[event];
   if (topic && item.principal === 'workspace' && item.kind === 'issue') {
-    const detail = {
-      item_id: item.id,
-      episode: item.episode,
-      revision: item.version,
-      kind: item.kind,
-      source: item.source,
-      service: item.service,
-      reason_code: item.reason,
-      state: item.state,
-      affected_count: item.impact,
-      path: '/attention?item=' + item.id,
-    };
+    const detail = issueDetail(item);
     await tx.execute(
-      sql`select queue_signal(${'attention.' + topic},null,${JSON.stringify(detail)}::jsonb) where not exists(select from attention_followers where item_id=${item.id} and recipient='workspace' and muted_until>now())`,
+      sql`select queue_signal(${`attention.${topic}`},null,${JSON.stringify(detail)}::jsonb) where not exists(select from attention_followers where item_id=${item.id} and recipient='workspace' and muted_until>now())`,
     );
   }
   // Only explicitly subscribed recipients can generate a delivery intent.
@@ -166,6 +169,96 @@ export async function openAttention(tx: TenantTx, c: Cause, o: Occurrence) {
     );
   return next;
 }
+
+export type NewSourceIssue = Pick<Cause, 'key' | 'reason' | 'service' | 'silent'> & {
+  operation: string;
+};
+
+// No one can follow, mute or claim a newly inserted item before commit.
+// Only the workspace preference can apply to these initial notifications.
+// Races and existing episodes use the ordinary locked lifecycle instead.
+export async function openSourceIssues(tx: TenantTx, issues: NewSourceIssue[]) {
+  if (!issues.length) return;
+  const source = { source: 'source_connection', principal: 'workspace', clientId: '' };
+  const created = await tx
+    .insert(items)
+    .values(
+      issues.map((i) => ({
+        ...source,
+        kind: 'issue',
+        sourceKey: i.key,
+        reason: i.reason,
+        service: i.service,
+      })),
+    )
+    .onConflictDoNothing()
+    .returning();
+  const byKey = new Map(issues.map((i) => [i.key, i]));
+  if (created.length) {
+    await tx.insert(links).values(
+      created.map((item) => ({
+        itemId: item.id,
+        episode: item.episode,
+        operation: byKey.get(item.sourceKey)?.operation ?? unavailable(),
+      })),
+    );
+    await tx.insert(history).values(
+      created.map((item) => ({
+        itemId: item.id,
+        actor: 'system',
+        action: 'opened',
+        key: `opened-${item.episode}`,
+      })),
+    );
+    const notify = created.filter((item) => !byKey.get(item.sourceKey)?.silent);
+    if (notify.length) {
+      await tx.execute(sql`select queue_signal('attention.opened',null,detail)
+        from jsonb_array_elements(${JSON.stringify(notify.map(issueDetail))}::jsonb) detail`);
+      await tx.execute(sql`insert into attention_notifications(item_id,recipient,key,kind)
+        select i.id,p.recipient,i.id::text||':'||i.episode||':opened-'||i.episode,'opened'
+        from attention_items i cross join attention_preferences p
+        where i.id=any(${sql.param(notify.map((item) => item.id))}::uuid[])
+        and p.recipient='workspace' and (p.settings->'events') ? 'opened'
+        on conflict do nothing`);
+    }
+    for (const item of created) byKey.delete(item.sourceKey);
+  }
+  for (const issue of byKey.values()) {
+    await openAttention(tx, { ...source, ...issue, client: '' }, { operation: issue.operation });
+  }
+}
+
+// The first delivery opens (or reopens) the episode and journals the original
+// impact of one. The item lock then covers the rest of this same-cause run.
+export async function openDeliveryIssues(
+  tx: TenantTx,
+  cause: Cause,
+  deliveries: Occurrence[],
+): Promise<void> {
+  const [first, ...rest] = deliveries;
+  if (!first) return;
+  const item = await openAttention(tx, cause, first);
+  if (!rest.length) return;
+  if (item.closedAt) {
+    // The first operation was a duplicate on a closed episode.
+    return openDeliveryIssues(tx, cause, rest);
+  }
+  const added = await tx
+    .insert(links)
+    .values(rest.map((o) => ({ ...o, itemId: item.id, episode: item.episode })))
+    .onConflictDoNothing()
+    .returning({ id: links.id });
+  if (added.length)
+    await tx
+      .update(items)
+      .set({
+        impact: item.impact + added.length,
+        version: item.version + added.length,
+        updatedAt: new Date(),
+      })
+      .where(eq(items.id, item.id));
+}
+
 export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recovered') {
   // Use the same item-before-occurrence lock order as ingestion and manual review.
   const affected = await tx
@@ -181,7 +274,7 @@ export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recove
       .update(links)
       .set({ state })
       .where(and(eq(links.itemId, item.id), eq(links.state, 'open'), where))
-      .returning({ id: links.id });
+      .returning({ delivery: links.deliveryId });
     if (!changed.length) continue;
     const impact = Math.max(0, item.impact - changed.length);
     const [next] = await tx
@@ -189,7 +282,9 @@ export async function recoverAttention(tx: TenantTx, where: SQL, state = 'recove
       .set({
         impact,
         updatedAt: new Date(),
-        version: item.version + 1,
+        // A delivery projection advances once per signal. Workflow recoveries
+        // have no delivery id and advance once per affected item.
+        version: item.version + new Set(changed.map((c) => c.delivery)).size,
         ...(impact
           ? {}
           : { state: item.kind === 'request' ? state : 'resolved', closedAt: new Date() }),
