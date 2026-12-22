@@ -385,7 +385,7 @@ it('summarises recent events from what their payloads carry', async () => {
   expect(screen.getByRole('link', { name: /Joined a segment/ })).toBeVisible();
   expect(screen.queryByText('Not sent · delivery not switched on')).toBeNull();
   // The log's status, in the words the docs use.
-  expect(screen.getByText(/Not sent ›/)).toBeVisible();
+  expect(screen.getByText('Not sent')).toBeVisible();
 });
 
 it('keeps archived destinations apart, marked Archived, with no second archive (F-events-8)', async () => {
@@ -1107,7 +1107,7 @@ it('sends a routine test and opens the Claude session from its filtered receipt'
   const link = screen.getByRole('link', { name: /View in Outbox/ });
   expect(link).toHaveAttribute('href', '/outbox?destination=cr_test');
   await user.click(link);
-  await user.click(await screen.findByRole('button', { name: /Direct send/ }));
+  await user.click(await screen.findByRole('row', { name: /Direct send/ }));
   expect(screen.queryByText(/Attempt log/)).toBeNull();
   expect(screen.getByRole('link', { name: /Open this session in Claude/ })).toHaveAttribute(
     'href',
@@ -1138,7 +1138,7 @@ it.each([
       ),
     );
     const { user } = mountAt('/outbox?view=attempts&destination=cr_hand');
-    await user.click(await screen.findByRole('button', { name: /Direct send.*Claude/ }));
+    await user.click(await screen.findByRole('row', { name: /Direct send.*Claude/ }));
     await user.click(screen.getByText(/Delivery attempts/));
     expect(await screen.findByRole('link', { name: label })).toHaveAttribute('href', href);
     expect(screen.getByText(/Sent by hand/)).toBeVisible();
@@ -1311,12 +1311,12 @@ it('shows routine history without Outpost, safe failure advice and retries only 
     http.get('/v1/events/attempts', read),
   );
   const { user } = mountAt('/outbox?view=attempts&destination=cr_direct');
-  await user.click(await screen.findByRole('button', { name: /Failed send.*Claude/ }));
+  await user.click(await screen.findByRole('row', { name: /Failed send.*Claude/ }));
   expect(read).not.toHaveBeenCalled();
   await user.click(screen.getByText(/Delivery attempts/));
   expect(await screen.findByText(/Token rejected or revoked/)).toBeVisible();
   expect(screen.getByText('Retry delivery')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: /Pending send/ }));
+  await user.click(screen.getByRole('row', { name: /Pending send/ }));
   expect(screen.getByText('Next attempt')).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
 });
@@ -1337,7 +1337,7 @@ it('offers no retry from a disabled routine’s receipt', async () => {
     ),
   );
   const { user } = mountAt('/outbox?view=attempts&destination=cr_off');
-  await user.click(await screen.findByRole('button', { name: /Direct send.*Claude/ }));
+  await user.click(await screen.findByRole('row', { name: /Direct send.*Claude/ }));
   expect(screen.getByText('Delivery receipt')).toBeVisible();
   expect(screen.queryByText('Retry delivery')).toBeNull();
 });

@@ -4,18 +4,22 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { activeWorkspace, useSession } from '../api/session.js';
-import { dayKey, localDate, localMidnight } from '../lib/since.js';
+import { byDay, clock, localDate, localMidnight, zone, zoneName } from '../lib/since.js';
 import { inputClass, Select } from '../ui/Field.js';
 import { LoadError } from '../ui/LoadError.js';
-import { Control, controlClass, cx } from '../ui/primitives.js';
+import { Control, controlClass, cx, textLink } from '../ui/primitives.js';
 import { PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import {
   CellAnchor,
   GroupHead,
+  PhoneTableHead,
+  phoneGutter,
   Table,
   TableBody,
   TableFooter,
   TableHead,
+  TableLoadError,
+  TableMessage,
   TableRow,
   Td,
   Th,
@@ -26,7 +30,7 @@ import { useRowLinks } from '../ui/useRowLinks.js';
 import { ActionDrawer, Actions } from './Actions.js';
 import { wording } from './Attention.js';
 import { AutomationsEmpty } from './empty-states.js';
-import { clock, Executor, ExecutorIcon, RunDetail, RunState, textLink } from './RunDetail.js';
+import { Executor, ExecutorIcon, RunDetail, RunState } from './RunDetail.js';
 
 type Filter = NonNullable<operations['list_automations']['parameters']['query']>;
 type Page = Json200<'list_automations'>;
@@ -34,10 +38,6 @@ export type Run = Page['runs'][number];
 
 const status = (s: string) =>
   s === 'no_update' ? 'No update yet' : s === 'unknown' ? 'No final result' : wording(s);
-const zone = () =>
-  new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
-    .formatToParts(new Date())
-    .find((p) => p.type === 'timeZoneName')?.value ?? 'local';
 function Row({ row: r, phone }: { row: Run; phone: boolean }) {
   const search = useSearch({ from: '/automations' });
   const detail =
@@ -170,8 +170,6 @@ export function Automations() {
   });
   const close = () => void navigate({ to: '/automations', search: filters, replace: true });
   const rows = results.data?.pages.flatMap((p) => p.runs) ?? [];
-  const days = new Map<string, Run[]>();
-  for (const r of rows) days.set(dayKey(r.at), [...(days.get(dayKey(r.at)) ?? []), r]);
   const apply = (name: string, value: string) =>
     void navigate({
       to: '/automations',
@@ -344,30 +342,13 @@ export function Automations() {
       )}
       <ScrollPage>
         {actions ? (
-          <div className="px-4 py-5 md:px-6">
-            <Actions initial={item} />
-          </div>
+          <Actions initial={item} />
         ) : firstRun ? (
           <AutomationsEmpty />
         ) : (
-          <Table
-            label="Automation runs"
-            ref={rowLinks}
-            className="max-md:[&_tr>:first-child]:pl-4 max-md:[&_tr>:last-child]:pr-4"
-          >
+          <Table label="Automation runs" ref={rowLinks} className={phoneGutter}>
             {phone ? (
-              <>
-                <colgroup>
-                  <col />
-                  <col className="w-[140px]" />
-                </colgroup>
-                <thead className="sr-only">
-                  <tr>
-                    <th scope="col">Workflow</th>
-                    <th scope="col">Status and time</th>
-                  </tr>
-                </thead>
-              </>
+              <PhoneTableHead first="Workflow" second="Status and time" />
             ) : (
               <TableHead sticky>
                 <Th className="w-[124px]" sorted="descending">
@@ -380,22 +361,25 @@ export function Automations() {
                 <Th width="w-[22%] xl:w-[25%]">Latest update</Th>
               </TableHead>
             )}
-            {results.isPending || results.isError || !rows.length ? (
-              <TableBody>
-                <tr>
-                  <td colSpan={columns} className="px-4 py-6 text-base text-muted md:px-6">
-                    {results.isError ? (
-                      <LoadError what="runs" onRetry={() => void results.refetch()} />
-                    ) : results.isPending ? (
-                      'Checking for runs…'
-                    ) : (
-                      'No matching runs. Enable reporting on a workflow to follow it here.'
-                    )}
-                  </td>
-                </tr>
-              </TableBody>
+            {results.isError && !!rows.length && !results.isFetchNextPageError && (
+              <TableLoadError
+                colSpan={columns}
+                what="the latest runs"
+                onRetry={() => void results.refetch()}
+              />
+            )}
+            {!rows.length ? (
+              <TableMessage colSpan={columns}>
+                {results.isError ? (
+                  <LoadError what="runs" onRetry={() => void results.refetch()} />
+                ) : results.isPending ? (
+                  'Checking for runs…'
+                ) : (
+                  'No matching runs. Enable reporting on a workflow to follow it here.'
+                )}
+              </TableMessage>
             ) : (
-              Array.from(days, ([day, group]) => (
+              byDay(rows, (r) => r.at).map(([day, group]) => (
                 <TableBody key={day}>
                   <GroupHead label={day} colSpan={columns} />
                   {group.map((r) => (
@@ -403,6 +387,13 @@ export function Automations() {
                   ))}
                 </TableBody>
               ))
+            )}
+            {results.isFetchNextPageError && (
+              <TableLoadError
+                colSpan={columns}
+                what="older runs"
+                onRetry={() => void results.fetchNextPage()}
+              />
             )}
             <TableFooter
               colSpan={columns}
@@ -425,7 +416,7 @@ export function Automations() {
                 </span>
               }
             >
-              Times shown in {Intl.DateTimeFormat().resolvedOptions().timeZone}
+              Times shown in {zoneName()}
             </TableFooter>
           </Table>
         )}

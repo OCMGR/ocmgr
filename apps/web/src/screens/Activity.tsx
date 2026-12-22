@@ -56,7 +56,7 @@ import {
   Tag,
 } from '../ui/primitives.js';
 import { Scope, ScopeStatus, scopeFromSearch, scopeSearch } from '../ui/Scope.js';
-import { grouped, PageHeader, usePhone } from '../ui/Shell.js';
+import { grouped, PageHeader, ScrollPage, usePhone } from '../ui/Shell.js';
 import { SlackTargetPicker } from '../ui/SlackTargetPicker.js';
 import { SourceIcon } from '../ui/SourceIcon.js';
 import { VolumeStrip } from '../ui/Sparkline.js';
@@ -268,12 +268,9 @@ export function Activity() {
           counts={{ reply: undefined, first: undefined }}
           onChange={(view) => void navigate({ to: '/activity', search: { view } })}
         />
-        <div className="overflow-auto p-6">
-          <Link to="/automations" className="text-accent" search={{ view: 'actions' }}>
-            Agent actions →
-          </Link>
+        <ScrollPage>
           <Actions outcomes initial={search.item} />
-        </div>
+        </ScrollPage>
       </>
     );
   return <ActivityList search={search} />;

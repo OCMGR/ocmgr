@@ -7,6 +7,7 @@ import { Card, PropertyRow } from '../src/ui/Card.js';
 import { Checkbox } from '../src/ui/Checkbox.js';
 import { DetailHero } from '../src/ui/DetailHero.js';
 import { Disclosure } from '../src/ui/Disclosure.js';
+import { FactList, FactRow } from '../src/ui/Facts.js';
 import { Field, Select, Textarea } from '../src/ui/Field.js';
 import { InlineMarkdown } from '../src/ui/InlineMarkdown.js';
 import { LoadError } from '../src/ui/LoadError.js';
@@ -346,4 +347,16 @@ it('formats inline Markdown in a shared description and leaves other text alone'
   expect(container.querySelector('strong')).toHaveTextContent('verified');
   expect(container.querySelector('em')).toHaveTextContent('your');
   expect(container.querySelector('code')).toHaveTextContent('organisation.*');
+});
+
+it('lists facts and leaves out the ones nobody knows', () => {
+  render(
+    <FactList>
+      <FactRow label="Attempts">{0}</FactRow>
+      <FactRow label="Response code">{undefined}</FactRow>
+      <FactRow label="Reason">{''}</FactRow>
+    </FactList>,
+  );
+  expect(screen.getAllByRole('term').map((term) => term.textContent)).toEqual(['Attempts']);
+  expect(screen.getByRole('definition')).toHaveTextContent('0');
 });

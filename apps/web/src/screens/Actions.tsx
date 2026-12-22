@@ -4,18 +4,46 @@ import { useState } from 'react';
 import { api, type Json200, unwrap } from '../api/client.js';
 import type { operations } from '../api/schema.js';
 import { useSession } from '../api/session.js';
-import { localMidnight } from '../lib/since.js';
+import { byDay, clock, localMidnight, zone } from '../lib/since.js';
+import { inputClass, Select } from '../ui/Field.js';
+import { LoadError } from '../ui/LoadError.js';
+import { ResultDot, type ResultTone } from '../ui/LogTable.js';
 import { MemberCondition } from '../ui/MemberCondition.js';
 import { Overlay } from '../ui/Overlay.js';
-import { Control } from '../ui/primitives.js';
+import { Control, cx, panelStack, textLink } from '../ui/primitives.js';
+import { SectionHeading } from '../ui/SectionHeading.js';
+import { usePhone } from '../ui/Shell.js';
+import {
+  CellAnchor,
+  GroupHead,
+  PhoneTableHead,
+  phoneGutter,
+  Table,
+  TableBody,
+  TableFooter,
+  TableHead,
+  TableLoadError,
+  TableMessage,
+  TableRow,
+  Td,
+  Th,
+} from '../ui/Table.js';
+import { Toolbar } from '../ui/Toolbar.js';
+import { useRowLinks } from '../ui/useRowLinks.js';
+import { useWidth } from '../ui/useWidth.js';
 import { Workflow, wording } from './Attention.js';
-import './attention.css';
-import './outbox.css';
 
 type Query = NonNullable<operations['list_community_actions']['parameters']['query']>;
 function resultLabel(kind: string, state: string) {
   return kind === 'slack_workflow' && state === 'attempted' ? 'No final result' : wording(state);
 }
+const tones: Record<string, ResultTone> = {
+  succeeded: 'healthy',
+  approved: 'healthy',
+  failed: 'attention',
+  declined: 'attention',
+  proposed: 'waiting',
+};
 const at = (v: string) =>
   new Date(v).toLocaleString('en-GB', {
     day: 'numeric',
@@ -35,6 +63,9 @@ export function Actions({
 }) {
   const session = useSession().data;
   const navigate = useNavigate();
+  const phone = usePhone();
+  const [box, width] = useWidth();
+  const rowLinks = useRowLinks();
   const [selected, select] = useState('');
   const id = member ? selected : (initial ?? '');
   function setId(next: string) {
@@ -79,12 +110,26 @@ export function Actions({
   });
   if (!session?.workflows) return null;
   const rows = list.data?.pages.flatMap((p) => p.actions) ?? [];
+  // On a member page the table shares the window with the sidebar and the facts,
+  // so its own width decides when the columns become two lanes.
+  const compact = phone || width < (member ? 640 : 800);
+  const columns = compact ? 2 : member ? 5 : 6;
+  const noun = outcomes ? 'milestones and events' : 'actions';
   return (
-    <div className="work-panel">
-      <div className="flex items-center gap-2 flex-wrap">
-        <strong>{outcomes ? 'Milestones & events' : 'Agent actions'}</strong>
-        <label>
-          From <input type="date" value={since} onChange={(e) => setSince(e.target.value)} />
+    <div ref={box} className={cx('contain-inline-size', member && 'flex flex-col gap-3')}>
+      <Toolbar
+        label={outcomes ? 'Milestone filters' : 'Action filters'}
+        gutter={!member}
+        className={cx(member && 'border-b-0 py-0')}
+      >
+        <label className="flex items-center gap-2 text-fine text-muted">
+          From
+          <input
+            type="date"
+            className={inputClass}
+            value={since}
+            onChange={(e) => setSince(e.target.value)}
+          />
         </label>
         {!member && (
           <MemberCondition
@@ -92,10 +137,16 @@ export function Actions({
             onChange={setMemberFilter}
             disabled={false}
             placeholder="All members"
+            boxed
           />
         )}
         {!outcomes && (
-          <select aria-label="Reported by" value={actor} onChange={(e) => setActor(e.target.value)}>
+          <Select
+            label="Reported by"
+            className="w-[140px]"
+            value={actor}
+            onChange={(e) => setActor(e.target.value)}
+          >
             <option value="">All reporters</option>
             {[...new Set([...rows.map((r) => r.actor), actor].filter((v): v is string => !!v))].map(
               (a) => (
@@ -104,10 +155,11 @@ export function Actions({
                 </option>
               ),
             )}
-          </select>
+          </Select>
         )}
-        <select
-          aria-label="Action type"
+        <Select
+          label="Action type"
+          className="w-[130px]"
           value={kind ?? ''}
           onChange={(e) => choose((e.target.value || undefined) as Query['kind'])}
         >
@@ -140,9 +192,10 @@ export function Actions({
               {wording(s)}
             </option>
           ))}
-        </select>
-        <select
-          aria-label="Action outcome"
+        </Select>
+        <Select
+          label="Action outcome"
+          className="w-[130px]"
           value={state ?? ''}
           onChange={(e) => set((e.target.value || undefined) as Query['state'])}
         >
@@ -155,60 +208,160 @@ export function Actions({
               {outcomes ? resultLabel('slack_workflow', s) : wording(s)}
             </option>
           ))}
-        </select>
+        </Select>
         {!outcomes && (
-          <select
-            aria-label="Evidence"
+          <Select
+            label="Evidence"
+            className="w-[130px]"
             value={evidence ?? ''}
             onChange={(e) => source((e.target.value || undefined) as Query['evidence'])}
           >
             <option value="">All evidence</option>
             <option value="confirmed">Confirmed</option>
             <option value="reported">Reported</option>
-          </select>
+          </Select>
         )}
-      </div>
-      <p className="text-muted">
+      </Toolbar>
+      <p
+        className={cx(
+          'flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 text-base text-muted',
+          !member && 'border-b border-rule px-4 py-2.5 md:px-6',
+        )}
+      >
         {outcomes
           ? 'These events come from your selected sources. Completing a journey doesn’t tell us which agent helped.'
           : 'Actions taken on behalf of the community are separate from member contributions.'}
+        {outcomes && (
+          <Link to="/automations" className={textLink} search={{ view: 'actions' }}>
+            Agent actions →
+          </Link>
+        )}
       </p>
-      {list.isError ? (
-        <Control onClick={() => void list.refetch()}>Couldn’t load actions. Retry</Control>
-      ) : list.isPending ? (
-        <p>Loading actions…</p>
-      ) : !rows.length ? (
-        <p>
-          {outcomes
-            ? 'No matching outcomes yet. Connect Tightknit in Settings → Sources, then run a sync.'
-            : 'No recorded actions in this view.'}
-        </p>
-      ) : (
-        rows.map((r) => (
-          <button
-            type="button"
-            className="flex items-center flex-wrap gap-3 border-b border-rule py-2 text-left"
-            key={r.id}
-            onClick={() => setId(r.id)}
-          >
-            <strong>{wording(r.kind)}</strong>
-            <span>{resultLabel(r.kind, r.state)}</span>
-            {r.provider !== 'slack-workflows' && (
-              <span className="work-state">{wording(r.evidence)}</span>
+      <Table
+        label={outcomes ? 'Milestones and events' : 'Agent actions'}
+        ref={rowLinks}
+        framed={!!member}
+        className={phoneGutter}
+      >
+        {compact ? (
+          <PhoneTableHead first="Action" second="Outcome and time" />
+        ) : (
+          <TableHead sticky={!member}>
+            <Th width="w-[132px]" sorted="descending">
+              Time ({zone()})
+            </Th>
+            <Th>{outcomes ? 'Milestone or event' : 'Action'}</Th>
+            <Th width="w-[132px]">Outcome</Th>
+            <Th width="w-[108px]">Evidence</Th>
+            {!member && <Th width="w-[20%]">Member</Th>}
+            <Th width="w-[17%]">Reported by</Th>
+          </TableHead>
+        )}
+        {list.isError && !!rows.length && !list.isFetchNextPageError && (
+          <TableLoadError
+            colSpan={columns}
+            what={`the latest ${noun}`}
+            onRetry={() => void list.refetch()}
+          />
+        )}
+        {!rows.length ? (
+          <TableMessage colSpan={columns}>
+            {list.isError ? (
+              <LoadError what={noun} onRetry={() => void list.refetch()} />
+            ) : list.isPending ? (
+              outcomes ? (
+                'Loading milestones and events…'
+              ) : (
+                'Loading actions…'
+              )
+            ) : outcomes ? (
+              'No matching outcomes yet. Connect Tightknit in Settings → Sources, then run a sync.'
+            ) : (
+              'No recorded actions in this view.'
             )}
-            {r.provider && <span className="text-muted">{r.actor}</span>}
-            {!member && r.member_id && (
-              <span className="text-muted">
-                {r.member_name ?? `Member ${r.member_id.slice(0, 8)}`}
-              </span>
-            )}
-            <span className="ml-auto text-muted">{at(r.occurred_at)} ›</span>
-          </button>
-        ))
-      )}
-      {list.hasNextPage && (
-        <Control onClick={() => void list.fetchNextPage()}>More actions</Control>
-      )}
+          </TableMessage>
+        ) : (
+          byDay(rows, (r) => r.occurred_at).map(([day, group]) => (
+            <TableBody key={day}>
+              <GroupHead label={day} colSpan={columns} />
+              {group.map((r) => {
+                const who = r.member_id
+                  ? (r.member_name ?? `Member ${r.member_id.slice(0, 8)}`)
+                  : undefined;
+                const by = r.provider ? r.actor : undefined;
+                const evidence = r.provider === 'slack-workflows' ? undefined : wording(r.evidence);
+                const outcome = (
+                  <ResultDot tone={tones[r.state] ?? 'quiet'}>
+                    {resultLabel(r.kind, r.state)}
+                  </ResultDot>
+                );
+                const time = <time dateTime={r.occurred_at}>{clock(r.occurred_at)}</time>;
+                return (
+                  <TableRow
+                    key={r.id}
+                    density={compact ? 'row' : 'compact'}
+                    className="cursor-pointer"
+                  >
+                    {!compact && <Td kind="meta">{time}</Td>}
+                    <Td kind="anchor" className="max-md:py-2.5">
+                      <CellAnchor
+                        secondary={
+                          compact
+                            ? [!member && who, by, evidence].filter(Boolean).join(' · ')
+                            : undefined
+                        }
+                      >
+                        <button
+                          type="button"
+                          data-row-link
+                          className="cursor-pointer"
+                          onClick={() => setId(r.id)}
+                        >
+                          {wording(r.kind)}
+                        </button>
+                      </CellAnchor>
+                    </Td>
+                    {compact ? (
+                      <Td align="right">
+                        <span className="flex justify-end">{outcome}</span>
+                        <span className="block text-fine tabular-nums text-muted">{time}</span>
+                      </Td>
+                    ) : (
+                      <>
+                        <Td>
+                          <span className="flex">{outcome}</span>
+                        </Td>
+                        <Td>{evidence ?? '—'}</Td>
+                        {!member && <Td title={who}>{who ?? '—'}</Td>}
+                        <Td kind="meta" title={by}>
+                          {by ?? '—'}
+                        </Td>
+                      </>
+                    )}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          ))
+        )}
+        {list.isFetchNextPageError && (
+          <TableLoadError
+            colSpan={columns}
+            what={`more ${noun}`}
+            onRetry={() => void list.fetchNextPage()}
+          />
+        )}
+        {list.hasNextPage && (
+          <TableFooter
+            colSpan={columns}
+            action={
+              <Control disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+                {outcomes ? 'Earlier events' : 'More actions'}
+              </Control>
+            }
+          />
+        )}
+      </Table>
       <ActionDrawer id={id} setId={setId} />
     </div>
   );
@@ -224,36 +377,39 @@ export function ActionDrawer({ id, setId }: { id: string; setId: (v: string) => 
   });
   return (
     <>
-      {' '}
       {id && (
         <Overlay title="Action details" mobile="fullscreen" side onClose={() => setId('')}>
           {detail.data ? (
-            <div className="work-panel">
-              <h2>
-                {wording(detail.data.kind)} · {resultLabel(detail.data.kind, detail.data.state)}
-              </h2>
+            <div className={panelStack}>
+              <SectionHeading
+                title={`${wording(detail.data.kind)} · ${resultLabel(detail.data.kind, detail.data.state)}`}
+              />
               {detail.data.kind === 'slack_workflow' && detail.data.state === 'attempted' && (
                 <p>Slack reported activity for this run. We haven’t received a final result yet.</p>
               )}
               {detail.data.member_id && (
-                <Link to="/members/$id" params={{ id: detail.data.member_id }}>
+                <Link className={textLink} to="/members/$id" params={{ id: detail.data.member_id }}>
                   {detail.data.member_name ?? 'View member'} →
                 </Link>
               )}
-              <p>Recorded by {detail.data.actor}</p>
-              <h3>Evidence</h3>
+              <p className="text-muted">Recorded by {detail.data.actor}</p>
+              <SectionHeading level="card" title="Evidence" className="border-t border-rule pt-4" />
               {detail.data.history.map((e) => (
                 <p key={e.source + e.at}>
                   {wording(e.source)} · {wording(e.state)} · {at(e.at)}
                 </p>
               ))}
               {detail.data.evidence === 'reported' && (
-                <p>The reporter supplied this outcome. Datum hasn’t independently verified it.</p>
+                <p className="text-muted">
+                  The reporter supplied this outcome. Datum hasn’t independently verified it.
+                </p>
               )}
               {detail.data.run_id && <Workflow id={detail.data.run_id} />}
             </div>
           ) : (
-            <p>{detail.isError ? 'Action unavailable' : 'Loading…'}</p>
+            <p className="text-base text-muted">
+              {detail.isError ? 'Action unavailable' : 'Loading…'}
+            </p>
           )}
         </Overlay>
       )}
@@ -269,6 +425,7 @@ export function MemberHistory({
   record?: 'member_event';
 }) {
   const session = useSession().data;
+  const rowLinks = useRowLinks();
   const [id, setId] = useState('');
   const history = useInfiniteQuery({
     queryKey: ['community-actions', session?.activeWorkspaceId, 'timeline', member, record],
@@ -290,54 +447,105 @@ export function MemberHistory({
       ),
   });
   const rows = history.data?.pages.flatMap((p) => p.items) ?? [];
+  const what = record ? 'milestones and events' : 'history';
   return (
-    <div className="work-panel">
-      {history.isPending ? (
-        <p>Loading history…</p>
-      ) : history.isError ? (
-        <Control onClick={() => void history.refetch()}>Couldn’t load history. Retry</Control>
-      ) : !rows.length ? (
-        <p>{record ? 'No milestones or events.' : 'No visible contributions or actions.'}</p>
-      ) : null}
-      {rows.map((r) =>
-        r.type === 'action' ? (
-          <button
-            key={`a${r.id}`}
-            type="button"
-            className="flex items-center flex-wrap gap-3 border-b border-rule py-2 text-left"
-            onClick={() => setId(r.id)}
-          >
-            <span className="work-state">
-              {r.record_type === 'member_event' ? 'Milestone or event' : 'Action'}
-            </span>
-            <strong>{wording(r.kind)}</strong>
-            <span>
-              {wording(r.state)} · {wording(r.evidence)}
-            </span>
-            <time className="ml-auto text-muted" dateTime={r.at}>
-              {at(r.at)} ›
-            </time>
-          </button>
+    <>
+      <Table
+        label={record ? 'Milestones and events' : 'Member history'}
+        framed
+        ref={rowLinks}
+        className={phoneGutter}
+      >
+        <TableHead>
+          <Th>Entry</Th>
+          <Th width="w-[132px]" align="right" sorted="descending">
+            Time ({zone()})
+          </Th>
+        </TableHead>
+        {history.isError && !!rows.length && !history.isFetchNextPageError && (
+          <TableLoadError
+            colSpan={2}
+            what={`the latest ${what}`}
+            onRetry={() => void history.refetch()}
+          />
+        )}
+        {!rows.length ? (
+          <TableMessage colSpan={2}>
+            {history.isPending ? (
+              `Loading ${what}…`
+            ) : history.isError ? (
+              <LoadError what={what} onRetry={() => void history.refetch()} />
+            ) : record ? (
+              'No milestones or events.'
+            ) : (
+              'No visible contributions or actions.'
+            )}
+          </TableMessage>
         ) : (
-          <div
-            className="flex items-center flex-wrap gap-3 border-b border-rule py-2"
-            key={`c${r.id}`}
-          >
-            <span className="text-muted">{wording(r.source)}</span>
-            <span>{wording(r.kind)}</span>
-            <strong className="truncate">{r.title}</strong>
-            <time className="ml-auto text-muted" dateTime={r.at}>
-              {at(r.at)}
-            </time>
-          </div>
-        ),
-      )}
-      {history.hasNextPage && (
-        <Control disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
-          Earlier history
-        </Control>
-      )}
+          byDay(rows, (r) => r.at).map(([day, group]) => (
+            <TableBody key={day}>
+              <GroupHead label={day} colSpan={2} />
+              {group.map((r) => (
+                <TableRow
+                  key={r.type + r.id}
+                  className={cx(r.type === 'action' && 'cursor-pointer')}
+                >
+                  <Td kind="anchor">
+                    {r.type === 'action' ? (
+                      <CellAnchor
+                        secondary={[
+                          r.record_type === 'member_event' ? 'Milestone or event' : 'Action',
+                          wording(r.state),
+                          wording(r.evidence),
+                        ].join(' · ')}
+                      >
+                        <button
+                          type="button"
+                          data-row-link
+                          className="cursor-pointer"
+                          onClick={() => setId(r.id)}
+                        >
+                          {wording(r.kind)}
+                        </button>
+                      </CellAnchor>
+                    ) : (
+                      <CellAnchor secondary={`${wording(r.source)} · ${wording(r.kind)}`}>
+                        {r.title || wording(r.kind)}
+                      </CellAnchor>
+                    )}
+                  </Td>
+                  <Td kind="meta" align="right">
+                    <time dateTime={r.at} title={at(r.at)}>
+                      {clock(r.at)}
+                    </time>
+                  </Td>
+                </TableRow>
+              ))}
+            </TableBody>
+          ))
+        )}
+        {history.isFetchNextPageError && (
+          <TableLoadError
+            colSpan={2}
+            what={`earlier ${what}`}
+            onRetry={() => void history.fetchNextPage()}
+          />
+        )}
+        {history.hasNextPage && (
+          <TableFooter
+            colSpan={2}
+            action={
+              <Control
+                disabled={history.isFetchingNextPage}
+                onClick={() => void history.fetchNextPage()}
+              >
+                Earlier history
+              </Control>
+            }
+          />
+        )}
+      </Table>
       <ActionDrawer id={id} setId={setId} />
-    </div>
+    </>
   );
 }
